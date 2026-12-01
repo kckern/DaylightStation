@@ -45,19 +45,43 @@ still plays and pauses the film and `?` lists the keys. Picking a part from the 
 timeline goes back to Review (or Plays).
 
 **Reviewed or not** (owner, 2026-11-22: "verified or not"). A part's status is one of **Not
-reviewed**, **Approved**, **Let play** or **Redo** (and Plays for a part that plays); there is no
-"To do" / "Check" split. A filtered part refine left a `refine-*` reason on (word not found, coarse
-edges, unknown) keeps that doubt on its **timing**: the list's timing icon and the card's timing chip
-are amber, in words ("Word not found", "Rough after refine", "Timing unsure", tooltip "Timing
-unsure: listen before approving"), never a green "Safe window". The rail still counts these parts
+reviewed**, **Kept filtered**, **Lets play** or **Redo** (and Plays for a part that plays); there is no
+"To do" / "Check" split. The part card says it **once**, in one state chip (`PartState.jsx`, words from
+`partState.js`: "Not reviewed", "Kept filtered", "Lets play", "Redo" or "Redo: edges", the refine word,
+"Plays"); the list's status words (`rowStatus`) are the same. There is no separate timing chip, and no
+green "Refined" pill. A filtered part refine left a `refine-*` reason on (word not found, coarse
+edges, unknown) keeps that doubt on its **timing**: the list's timing icon is amber and the card's state chip carries
+the doubt after its word ("Not reviewed · Word not found", "· Rough after refine", "· timing unsure"),
+amber on an open or redo part, never a green "Safe window". The rail still counts these parts
 (`reviewScope.js` `needsCheck`) as "n with unsure timing". Every tab change logs
 `content_filter.review.stage_tab` (`stage`, `from`, `via`: default / click / key / part, `shown`).
 
 **Layout** (Fable design 2026-11-22, owner: "no vertical scroll at all"). The page is exactly the
 window: `.cf-review-page` is `100dvh` less the Admin breadcrumb bar and 24 px of padding, and
-nothing scrolls but the list's rows. At 1440x900: header 40, rail 36, then a 736 px work area of the
-film (`minmax(0, 1fr)`, 16:9, about 668x388), the two timeline lanes (Film and Near, 24 px each),
-and the 280 px part card; the list is `clamp(380px, 30vw, 520px)` wide. Arriving without a
+nothing scrolls but the list's rows; the list is `clamp(380px, 30vw, 520px)` wide. The review
+column (`.cf-review__side`, 2026-12-01: the picture at 38 %, the room to the detail track) is one
+grid and a size container:
+
+| Row | Height | Areas |
+|-----|--------|-------|
+| 1 | `minmax(160px, auto)` | `video` (the picture) and `head` (the part's head panel; `contain: size`, so it stretches without growing the row) |
+| 2 | 36 px | `transport` (Filtered \| Original, Play / pause, Play part, + Part) |
+| 3 | auto | `lanes` (the Film and Near timeline lanes) |
+| 4 | 20 px | `caption` (`.cf-strip-caption`: the I / O label on the left, the saving text on the right) |
+| 5 | `minmax(96px, 1fr)` | `strip` (the timing strip takes what is left) |
+| 6 | 40 px | `fix` (the fix row) |
+| 7 | 48 px | `decide` (the decision bar) |
+| 8 | 28 px | `status` (the key bar, the live region for keyed actions, and notices) |
+
+**Live regions.** The key bar (`aria-live="polite"`) is the live region for keyed actions: the station's last message, the redo prompt and the preview retry. Other announcements are separate and narrow: the strip caption's saving text (`role="status"`), the part card's notice (`RowEditor`), the page notice and the new-part draft's note (`ReviewPage`, `PartDraft`), the run lock (`RunLock`), and `role="alert"` on the header's stuck-run and error lines. The part state chip, the I / O label and the Original badge are static: they do not announce.
+
+Columns are `auto minmax(0, 1fr)`: the picture is 16:9 at `38cqh` tall, but never wider than the
+column less the head's minimum (`--cf-head-min`, 180 px), so on a narrow column the head panel stays
+readable and the picture is sized by width instead; row 1 is the picture's height, so what it gives up
+goes to the strip. Measured with the render harness: 1920x1080 picture 619x348 (0.38 of the column),
+strip 288 px; 1440x900 picture 480x270 (0.37), strip 187 px; 1280x800 picture 368x207 (0.32,
+width-bound), strip 155 px. In the head the state chip wraps rather than cut its words. A new part and the Approve panel are
+boxed panels over rows 4 to 8, both columns. Arriving without a
 permalink selects the first part still to do on the opening tab (no URL change) and puts the film
 4 s before it, **paused** (`previewStore.jumpToCue(cue, { play: false })`). A paused film is the
 frame under review, so the Player's pause overlay is a small corner badge and nothing dims the
@@ -92,7 +116,7 @@ press that does not move is a click and seeks, as before. It saves like any timi
 
 **Peeking and the playhead (owner, 2026-11-30: "the editor needs to be able to peek through to see
 what needs to be censored without changing a setting to Don't filter", and changing the handling or
-filtered/unfiltered must not reset the playhead).** **W** / **Unfiltered** lifts the filter off the part
+filtered/unfiltered must not reset the playhead).** **W** / **Original** lifts the filter off the part
 in hand *where the film is* (`previewStore.peek(id, { seek: false })`); no setting changes and nothing
 is saved. **W** again, or **Enter** / **Filtered** while peeking, puts it back where the film is; Enter
 when not peeking still replays the part from 4 s before. A handling change or a bleep-level change
@@ -101,7 +125,10 @@ refreshes the filter in place and never seeks. Logged: `content_filter.review.pe
 **Seek and step keys (owner, 2026-11-30).** `←` `→` seek the film 1 s (Shift: 5 s) and keep the part
 in hand, so a moment can be found by ear and then marked with I / O; held, they keep seeking.
 `Page Down` / `Page Up` step to the next / previous part (they were `→` / `←` before). A focused
-timing handle or rail tab keeps `←` `→` for itself, as before.
+timing handle or rail tab keeps `←` `→` for itself, as before. What I / O mean depends on where the
+playhead is: from 5 s before the part in hand to 2 s after it they move its edges, elsewhere they mark
+a new part (see [Marking with I and O](#marking-with-i-and-o-2026-12-01)). 5 s is the 4 s a step parks
+the film before a part, plus 1, so I / O on arriving at a part adjust that part.
 
 **Timeline** (`ReviewTimeline.jsx`): two lanes, **Film** (the whole film) and **Near** (90 s around
 the part in hand; its range is the label's tooltip, so the label never changes width). Everything
@@ -145,34 +172,63 @@ readers), the part in hand marked but never expanded (the card carries its detai
 icon is a control**: it takes that row in hand and opens the effect menu (it stays shut when the
 pick is refused, e.g. while unsaved timing holds the cursor).
 
-**Part card** (`RowEditor.jsx`), one 280 px panel of five lines, none of which grows:
+**Part card** (`RowEditor.jsx`, `aria-label="Part under review"`) has no box of its own
+(`.cf-card-part--spread`, `display: contents`): its pieces sit on the review column's grid. The
+**head panel** (`.cf-card-part__head`, beside the picture; the effect family's colour on its left
+edge) holds a run's notice, the identity and the why line; below the lanes come the caption, the
+strip, the fix row, the decision bar and the status line, each a fixed row except the strip, so
+nothing ever moves:
 
-1. **Identity**: the **effect button** (icon, word, ▾, `E`) that opens the **effect menu**; the
+1. **Identity**: the **effect button** (icon, word, ▾; a click target, no key hint) that opens the **effect menu**; the
    label (two lines at most, the span in its tooltip); the channel icon (group and channel in its
-   tooltip); the timing chip; `5/17`; ‹ › (Page Up / Page Down).
-2. **Why** (`whyLine.js`, one line, full text in its tooltip) and **Refine (R)**: filled only when
-   refining is the fix, a quiet "Refine again" once refine has tried the part, its run state in
-   place of the button (Waiting / Refining… / Queued).
+   tooltip); the part state chip. The position and Previous / Next live in the decision bar.
+2. **Why** (`whyLine.js`, up to three lines in the head panel, full text in its tooltip). Refine is no longer here: it sits in
+   the decision bar (More, or alone on the Refine tab).
 3. **Timing**: the strip. There is no Save step: a drag, a ← → nudge or I / O saves itself 0.5 s after
    the last move (never while the pointer is still down), shown as "Saving…" and an amber pulsing
-   marker under the band that settles to grey. Beside it: **Undo** (the last autosaves of this part,
-   back to what each replaced, or to the measured timing if the part had no hand fix) and **Reset**
-   (drop the hand fix). A refused save shows its message and is not retried on the same draft. Each band carries its part's label (the word to listen for;
-   an ellipsis when narrow, full name on hover).
-4. **Actions**: ▶ (Space), **Filtered (Enter)**, **Unfiltered (W)** | **Approve (A)**, **Let it play
-   (X)**, **Redo (D)** (the reason prompt), ↶ (U). On the Refine tab there are no verdict buttons.
+   marker under the band that settles to grey. A refused save shows its message and is not retried on the same draft. Each band carries its part's label (the word to listen for;
+   an ellipsis when narrow, full name on hover). "Saving…" shows only in the strip caption (right end), never in the fix row.
+4. **Fix row** (`FixRow.jsx`, `.cf-fix`, 40 px, always rendered, so the card never changes height).
+   Closed: one quiet line, "E fix timing or effect · , . nudge · I O mark · drag an edge · wheel
+   zooms". Open (`E` on **Fix it**, a drag on a handle, or I / O; Esc closes it after the station's own
+   Esc work; a new part closes it): the **In** and **Out** chips (time to 0.01 s, tabular, fixed width;
+   the active edge is pressed, a second `E` switches edge) each with "−" / "+" buttons (`In 50 ms
+   earlier`, `In 50 ms later`, same for Out), then one button per effect that fits the part (icon,
+   word, key; the current one pressed; no "off", that is **Let it play**), then **Undo timing change**
+   (the last autosaves of this part, back to what each replaced, or to the measured timing if the part
+   had no hand fix) and **Back to measured timing** (drops the hand fix), each only when it applies.
+   Every control has a word and nothing is filled. The full row is drawn first; when it overflows
+   (`scrollWidth > clientWidth`, checked after each layout and on resize) it collapses before paint:
+   the effects become one **Effect** ▾ menu and the ways back read **Undo timing** and **Measured**;
+   if that still overflows, **Undo timing** becomes **Undo**. The row never scrolls. It widens again once the row is as wide
+   as the looser form needed. `NARROW_PX` (600) is only the fallback without a ResizeObserver. Under
+   600 px the key hints go and the edges tighten (`@container`, on the review column).
+5. **Actions**: the film's own controls are not on the card: they sit under the picture (see **Filtered | Original**
+   below). The card's row is the **decision bar**
+   (`DecisionBar.jsx`, `.cf-decide`, `role="toolbar"` "Decide"), left to right: **Undo** `U` (a
+   labelled tool, only when there is a verdict to undo), **More** ▾ (menu: **Redo…** `D`, which opens
+   the reason prompt, and **Refine** / **Refine again** `R` while refining applies), then the three
+   verbs **Let it play** `L`, **Fix it** `E` (`aria-pressed` while the fix row is open) and **Keep
+   it filtered** `F`, a divider, and ‹ **Previous** (Page Up), "17 of 22", **Next** › (Page Down). On
+   the Refine tab there are no verbs and no More: one **Refine** `R` button (filled when refining is
+   the fix, outlined as "Refine again" once it has tried). A part that plays has no verbs and no
+   More. Keep it filtered goes through the station's guarded path, so it is refused while the
+   Original plays. After a saved verdict the status reads "Kept filtered." or "Lets play.", then the
+   usual auto-advance.
 
-**Button roles** (one decision per card). Exactly one button is **primary** (filled): **Approve**
-while the part has no verdict. The rest are
-**secondary** (outlined: the other verdicts, the play buttons) or **tool** (quiet: Undo, Reset,
-↶). A chosen verdict stays visible as a ring plus a check on its button (`aria-pressed`), not as a
-second filled button. Only gray buttons get a gray border.
-5. **Status** (40 px): the station's last message, the redo reasons (one line), notices and run
-   notes. On a card narrower than 600 px (a 1280 window) the play buttons drop their key labels
-   (their tooltips keep them) before anything is clipped.
+**Button roles** (one decision per card). Exactly one button is **primary** (filled, the accent
+colour): **Keep it filtered**, only while the part has no verdict, is not being heard as the original, and
+the card is not on the Refine tab. Everything else is **secondary** (outlined gray: the other verbs,
+the play buttons) or **tool** (quiet: Undo, More, Previous, Next). No orange, no green, and no ring
+or check on any verb: a part that has a verdict is told so by the list and the status line, not by a
+lit button. Only gray buttons get a gray border.
+6. **Status** (28 px): the station's last message, the redo reasons (one line), notices and run
+   notes. The decision bar drops its key labels at 780 px and under (with Undo showing it needs about
+   750 px with them; their tooltips keep the keys); under 600 px (a 1280 window) its buttons tighten and
+   Undo drops its arrow, so Next › stays whole.
 
 The **effect menu** (`EffectMenu.jsx`; a menu, not a cycle, so no effect is saved on the way): the
-effects that fit the part's channel with their keys (said `M` mute, `P` bleep, `K` skip, `F` off;
+effects that fit the part's channel with their keys (said `M` mute, `P` bleep, `K` skip, off (no key: menu only);
 shown `B` blur, `H` hide picture, `K` skip, `F` off; true scenes `K` skip, `B` hide picture, `F`
 off; `O` is the out point), the current one checked; then **Use household settings**; for a word, **More for this
 word…** (a popover: this word in this film, Settings / Play / Mute / Bleep, and all of its group in
@@ -202,7 +258,7 @@ when the re-audit lands, seconds later. Until then a **hold** shows the chosen e
 card and the list (`effectHeld: true`). A fresh audit that agrees lets go of it
 (`content_filter.review.effect_settled`, `settleMs`). One that plays the part differently (Blur on a
 part with nothing to blur plays as hidden) lets go and says so by name: `Blur plays as hidden on
-"<part>".`, or `Skip plays unfiltered on "<part>".` (`…effect_resolved_differently`, `asked`,
+"<part>".`, or `Skip plays without the filter on "<part>".` (`…effect_resolved_differently`, `asked`,
 `plays`). A fresh audit that disagrees is believed only when it answers a reload the page issued
 after the save (the page counts its reloads): the audit digest is content-based, so a save that
 changes nothing leaves the audit fresh and no stale answer ever comes. A hold the audit never
@@ -216,8 +272,8 @@ made while another write is out waits its turn (`content_filter.review.effect` c
 write the server does not answer within 15 s rejects so one hung request cannot stall the film's
 chain; the request itself is not cancelled and may still land late, the queue only stops waiting for it. A failed save puts the row back on what the server has, with the error, unless a later write
 to that part has since succeeded; a part with several cues reloads after a partial failure.
-**A, X and D wait while the part's effect is held**: the page says `Saving the effect: one moment,
-then approve.`, sends nothing and logs `content_filter.review.verdict_refused` (`reason:
+**F, L and D wait while the part's effect is held**: the page says `Saving the effect: one moment,
+then keep it filtered.`, sends nothing and logs `content_filter.review.verdict_refused` (`reason:
 'effect-saving'`), since a verdict would judge the old effect.
 
 While a film-wide refine runs, an effect change (key, effect menu or "use household settings") is refused up front: the page shows the run's sentence and sends nothing, instead of the server's 409, and logs `content_filter.review.effect_refused` (`rk`, `rowId`, `to`, `reason` `run` | `refining` | `channel`).
@@ -230,10 +286,10 @@ band on the timing strip, the part in hand's or a neighbour's; the strip finds t
 and empty track keeps the browser's menu), or the context-menu key / Shift+F10 on a focused list
 row, opens one menu for that part. It takes the part in hand first (`pickPart`; when the pick is
 refused, e.g. by unsaved timing, the menu stays shut). It names the part and its time, then
-**Play filtered (↵)**, **Play unfiltered (W)**, **Jump to it**; the effects that fit with their keys
+**Play filtered (↵)**, **Play original (W)**, **Jump to it**; the effects that fit with their keys
 (current checked; off reads "No effect") and **Use household settings** (`station.handlers.settings`,
-the same `{ effect: 'profile', disabled: false }` PUT as the card's menu); **Approve (A)**, **Let it
-play (X)**, **Redo (D)** (the reason prompt, as the Redo button) unless the part plays; **Refine
+the same `{ effect: 'profile', disabled: false }` PUT as the card's menu); **Keep it filtered (F)**, **Let it
+play (L)**, **Redo (D)** (the reason prompt, as the Redo button) unless the part plays; **Refine
 (R)** unless it plays or is a true scene; **Set in point here (I)** / **Set out point here (O)** for
 a single cue. The keys work inside the menu (Enter is Play filtered unless an item has focus). An
 item runs on the next render, through the same handlers as the keys, and only if that part is still
@@ -241,11 +297,21 @@ in hand: a cursor that moved meanwhile (a verdict's save stepping on) drops it
 (`content_filter.review.part_menu.dropped`), so it never fires on a later visit. Logs `content_filter.review.part_menu` (`rowId`, `from`:
 list | timeline | strip | key) and `content_filter.review.part_menu.action` (`action`, `value`).
 
-**Unfiltered (W)** plays the part from 4 s before with its effect off (`previewStore.peek`). The
-player reports the peek (its peek set publishes `peeking` to the preview store when it starts and
-when the playhead passes the part), and while it is on the player carries an amber **Unfiltered**
-badge and outline and the button is pressed (`content_filter.review.unfiltered`). Filtered (Enter),
-stepping and picking a part end a peek at once (`previewStore.unpeek`).
+**Filtered | Original** (`ModePill.jsx` in `ReviewTransport.jsx`, directly under the picture): one pill
+of two radios (`role="radiogroup"`, "What is playing"; `kbd` W). **Filtered** on is green text and border;
+**Original** on is a filled amber (`--ds-warning`, dark text) and the pill gets an amber edge. Clicking the
+mode that is off is W (`previewStore.peek`, with its effect off where the film is); clicking the one that is
+on does nothing. The pill is the player's own report (its peek set publishes `peeking` to the preview store
+when it starts and when the playhead passes the part), never a guess, so it returns to Filtered by itself
+when the peek ends. While it is on the player carries an amber **Original: filter off** badge and outline
+(`data-original`; the badge is not a live region) (`content_filter.review.unfiltered`). Filtered stays
+clickable whenever Original is on, even when the part in hand has left the list (`peek_off`,
+`via: 'no-part'`). Stepping and picking a
+part end a peek at once (`previewStore.unpeek`). The transport row also holds **Play / pause** `Space`,
+**Play part** `↵` (replays the part from 4 s before) and **+ Part** `/`. **Keep it filtered** (F, the
+button, the part menu, widen) is refused while Original plays: the page says `You are hearing the
+original. Press W for Filtered, then F.` and logs `verdict_refused` (`reason: 'original'`). The part menu
+says **Play original**.
 
 **Refine** (`useReviewStation.js`): R sends a send-back of the part's member cues (on a hand-fixed
 part, the first R warns that refining drops the hand fix and the second sends); Shift+R (on any tab),
@@ -291,7 +357,7 @@ worker's override is saved with the current file's review marks kept (`applyResu
 same per-film write queue as verdicts (`titleQueue`), so a verdict cannot land between its read and
 its write.
 
-**Timing strip** (`TimingStrip.jsx`; owner 2026-11-22: "a mini timeline with handlebars i can
+**Timing strip** (`TimingStrip.jsx`; its edge buttons and times are the fix row's; owner 2026-11-22: "a mini timeline with handlebars i can
 drag", and Fable design 2026-11-22). It fills its grid cell (the strip track is about 500 px for a
 12 s window at 1440x900) and carries **no timecode readout**: the readout changed width and shook
 the row. A window around the part (the part ± 6 s, or ± half its length for a long one, at least
@@ -306,11 +372,26 @@ the next part in the window, never crossing it; a grab keeps its offset (the edg
 to the pointer); while dragging, a bubble shows the edge's time and the paused film follows the
 handle (`previewStore.seekTo`, every 100 ms). The window holds still during a drag and widens by
 3 s when a handle is let go at its edge. Keyboard: Tab to a handle (`role="slider"`, "Start" / "End",
-a neighbour's "heck: Start"): `←` `→` move it 0.1 s, with Shift 0.5 s, `Home` / `End` put it at the
-playhead, `Esc` lets go of it. The start stays at least 0.05 s before the end. A click on the strip
+a neighbour's "heck: Start"): `←` `→` move it 50 ms, with Shift 250 ms (`NUDGE_SEC`, `NUDGE_BIG_SEC`), `Home` / `End` put it at the
+playhead, `Esc` lets go of it. The start stays at least 0.05 s before the end. The part in hand has one **active handle** (`is-active`: brighter and thicker, 6 px; the other is
+mid-grey): the last one dragged, focused, nudged or set with I / O. The station's `,` and `.` nudge it
+the same 50 ms / 250 ms (`TimingStrip` `apiRef.nudge(edge, bySec)`, through the strip's own neighbour and
+minimum-gap limits), autosave and play the whole part like any edit. A click on the strip
 seeks the film there. While a handle has keyboard focus the station's `←` `→` do not seek the film; a
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.
+
+**Waveform** (`Waveform.jsx`, `reviewPeaks.js`; the filter worker cuts the peaks at `nice 19`, see Review clips): the audio under the strip's window, drawn in the band body (below the
+ruler and the band label row) as a mirrored `<canvas class="cf-strip__wave" data-wave="on">` in `--ds-text-mid`, over the bands
+and under the playhead and handles, `pointer-events: none` and out of the accessibility tree. The data is the review clips'
+peaks (`peaksUrl` on a clip in `GET /:rk/clips`; one byte per 5 ms, see Review clips): `usePeaks(from, to)` fetches the peaks
+of the clips that overlap the window as it reaches them, keeps them for the visit, and never asks again for a URL that
+failed. Bars are 1.5 px every 2 px of width, so a 1 s window is still a waveform, not blocks. While the wave shows the
+track carries `has-wave` and its bands take their family colour mixed toward the page background (the wave reads through
+them). **Where it is missing:** a stretch with no clip, a clip without peaks (the worker has not cut them, or the clip has
+no sound) or a failed fetch draws nothing, and a window with none at all renders no canvas, no class and no message: the
+strip is exactly the strip without waveform. Logs: `content-filter.review-peaks.loaded` `{ ratingKey, name, bins }` and
+`content-filter.review-peaks.load-failed` (warn) `{ ratingKey, name, error }`.
 
 **The editing loop (owner, 2026-11-30).** While an edge of the part in hand is dragged, the film loops
 from 1 s before that edge to 0.5 s past it (`previewStore.playSpan`, restarted at most every 0.5 s), so
@@ -351,6 +432,14 @@ Deltas add up and apply once per animation frame. From 1 s to 10 minutes wide, n
 sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
 seconds and the labels to whole seconds. A save keeps the zoom while the saved span is on screen.
 
+**Strip anatomy.** Above the strip sits the caption (`StripCaption.jsx`, one 20 px row): a left slot and,
+at the right, where the timing save stands, "Saving…" or "Timing not saved" (`role="status"`; the fix row
+no longer repeats it). The strip has three bands of height: the ruler (`--cf-ruler-h`, 26 px: ticks and
+their labels), an 18 px row for the band labels, then the wave area; bands start under the ruler and the
+handle bars start under the label row, so a handle never covers a label. The playhead's line starts at
+the ruler's bottom edge and a 7 x 6 px cap marks it at the very top of the ruler (labels start 11 px
+down), so it never crosses a tick label. The lanes' playheads are unchanged.
+
 **Motion.** The playhead on the strip and both timeline lanes is `Playhead.jsx`: it reads the film's
 time every animation frame and writes its own `left` (no React state, nothing written while paused),
 so it moves with the picture and jumps cleanly on a seek. It was polled into state every 100 ms (strip)
@@ -376,7 +465,7 @@ here needs a verdict"; on Refine: what refine does, and "Nothing is left to refi
 do only" (on Review only); Film order (default) or Needs a look first; and **?**, the icon key. A part
 is one line (owner 2026-11-22: "more compact, better icon usage, better visual language"): a status
 icon, its time (`m:ss.s`, `h:mm:ss.s` from an hour on), its effect and channel icons, its label on one
-line, the status in a word on every row (`rowStatus`: To do, Check, Approved, Let play, Redo, Ignored,
+line, the status in a word on every row (`rowStatus`: Not reviewed, Kept filtered, Lets play, Redo, Ignored,
 Plays; owner: an icon "should have a word too"),
 and its timing mark, or a spinner / clock while it is in a refine. The part in hand opens to its
 whole label and the same facts in words (span · group · said/shown · effect, its timing, unsure
@@ -384,7 +473,7 @@ reasons, card). Icons are Tabler SVGs, each with its word as tooltip and accessi
 
 | Meaning | Icon | Colour |
 |---------|------|--------|
-| To do / Check / Approved / Let play / Redo / Plays | circle / alert triangle / circle-check / filter-off / refresh / play | white / amber / green / green / orange / grey |
+| Not reviewed / Kept filtered / Lets play / Redo / Plays | circle / circle-check / circle-check / refresh / play | white / green / green / orange / grey |
 | Muted, Bleeped | volume-off, wave | audio (`--cf-fx-audio`) |
 | Blurred, Picture hidden | blur, eye-off | picture (`--cf-fx-picture`) |
 | Skipped | skip-forward | skip (`--cf-fx-skip`) |
@@ -396,9 +485,9 @@ reasons, card). Icons are Tabler SVGs, each with its word as tooltip and accessi
 **Colour roles.** One colour language across the page. **Green is done** (approved, refined, a stage
 complete). **Orange is redo or needs a look** (Redo, rough or unsure timing, a stuck run). **Effect
 families** each own one colour in the list's icons, the part card's effect button and the
-timeline's and strip's marks: audio (mute, bleep), picture (blur, hide), skip. **Chips are neutral**
-(grey text on a neutral pill); only a chip's icon carries a colour (for timing, `.cf-ico--timing`
-with `is-unsure` for amber), so a row of chips never competes with the verdict colours. Grey plays
+timeline's and strip's marks: audio (mute, bleep), picture (blur, hide), skip. **The state chip** (`.cf-state`) is the one chip on the part card: a fixed-height
+pill whose word ellipsizes, coloured by tone (`done` `--ds-success`, `warn` `--ds-warning`, `busy` /
+`neutral` / `quiet` text tokens). The list's timing icons keep their own colours (`.cf-ico--timing`). Grey plays
 or has nothing to say; the accent blue is the stage in hand and the selection.
 
 ## Adding a part by hand (2026-11-30)
@@ -435,10 +524,49 @@ added on the film's own review page, in the part card's place (`PartDraft.jsx`).
 - **A part added by hand** (`row.hand`) has, in its card's effect menu and in its part menu,
   **Details** (what it is, category, label: `PUT /:rk/parts/:id`, `part_edited`) and **Remove part**
   (`DELETE /:rk/parts/:id`, drops its rulings and mark; `part_removed`). It has no Refine and no
-  "Drop the hand fix"; its timing saves through the usual autosave as its own in/out, and Undo puts
+  "Back to measured timing"; its timing saves through the usual autosave as its own in/out, and Undo puts
   the previous span back. `R` on it says it is not refined; Refine all and rework skip it.
 - **A film started from scratch** (library **Start a filter**) opens with "No parts yet. Press / at a
   moment to add one." in the list and the status card. Its card counts "Parts added by hand".
+
+### Marking with I and O (2026-12-01)
+
+Owner: "whenever it's playing on a space that is sufficiently distant from the segment in question,
+the I and the O buttons should basically create new segments … the trouble is not to confuse it with
+adjusting existing in and out points." So I / O have two modes, decided at the key by the playhead
+(`markMode.js`). The window near the part in hand is asymmetric: from `NEAR_PART_SEC = PREVIEW_LEAD_SEC
++ 1` = 5 s before its in point (so the spot a step parks the film, 4 s before the part, counts as near)
+to `NEAR_AFTER_SEC` = 2 s after its out point (an I pressed after the out point is refused by the card,
+so a wide window there sent the parent the wrong way; past 2 s I starts a new part). The mode is only
+the playhead's position, so the label always matches what the key does. The strip caption's left slot says which
+(`MarkMode.jsx`, `.cf-markmode[data-mode]`, not a live region; nothing before the player reports a time):
+
+- **This part's edges** (`I/O → Part 17 edges`, blue like the part in hand's band): the playhead is
+  inside the part in hand, up to 5 s before it or up to 2 s after it. I / O set its in / out point, as before.
+- **A new part** (`I/O → new part`, a dashed green outline): the playhead is farther away, or no
+  part is in hand. `I` marks the new part's in point there (`markStore`); the part in hand is not
+  touched. `O` alone says "Press I first to start a new part."
+- **Marking** (`marking new part from 1:00:00.0 — O to finish, Esc to cancel`, solid green): an in
+  point is marked. A green band runs from it to the playhead on the Film and Near lanes and on the
+  strip (`PendingMark.jsx`), open at the playhead's end; before the playhead passes it, it is a
+  flag. On the Film lane, among the teal ticks, the mark is a text-high line with a large green flag
+  outlined in text-high. `I` again moves the mark. `O` opens the usual new-part card (Adding a part by hand) with that
+  span and plays it once from 1 s before; O before the mark swaps them ("In and out were swapped."),
+  O at the mark or closer to it than the shortest part (0.05 s, `MIN_PART_SEC`) is refused ("The
+  out point is where the in point is: play on, then press O."). `Esc` cancels the mark (after the `?` sheet, before everything else Esc does); `/` cancels it
+  and opens a part at the playhead as usual; leaving the film drops it. Meanwhile the keys that act
+  on the part in hand (verdicts, Page Up / Down, effect letters, `E`, `,` `.`, `U`, `R`, `Shift+R`,
+  `Shift+D`, `W`, `[` `]`) only say "Finish the new part (O) or cancel it (Esc) first."
+- **Off**: near a part with no single edge to move. The label says why: `I/O off: several parts
+  together`, or `I/O off: this part plays as it is` for a part that plays. I / O do nothing.
+
+While a new part is open, I / O always set that new part's own edges wherever the playhead is, and
+its caption always reads `I/O → this part's edges` (`<MarkMode alwaysEdges>`). A new part that crosses
+a saved part on the same channel (audio with audio, picture with picture: a word inside a blur is
+normal) says so on its card (`Overlaps "bravo"`, `+ n more`) and its band on the strip is hatched
+(`is-overlap`; the same rule for the part in hand). The parts it crosses, on any channel, do not limit
+its handles (only the ones wholly before or after it do). The part menu's **Set in / out point here** always moves the part in hand's
+edge, wherever the playhead is.
 
 ## Review station
 
@@ -448,18 +576,18 @@ last message, the preview retry and the `?` keymap sheet.
 
 - **Keys.** `Space` play/pause the film, always (a focused button is blurred, never pressed);
   `Enter` play the part with its effect from 4 s before (a focused button or link keeps Enter);
-  `W` play it without the effect; `←` / `→` seek the film 1 s (Shift 5 s); `Page Down` / `Page Up` next / previous part; `A` approve; `X` let it play
-  (remove); `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
-  `U` undo; `R` refine this part; `I` / `O` set the single cue's in / out point at the playhead (the
-  timing saves itself a moment later; `F` is the filter-off effect key, not an out point); `Shift+R` refine every rough filtered part; effect keys as above;
+  `W` play it without the effect; `←` / `→` seek the film 1 s (Shift 5 s); `Page Down` / `Page Up` next / previous part; `F` keep it filtered (approve; refused while Original plays); `L` let it play
+  (remove); `E` fix it (opens the fix row, or Handling while a part is being added); `,` / `.` nudge the active timing handle 50 ms (Shift 250 ms, held keys repeat); `A` and `X` are retired and only say "A is now F (Keep it filtered)." / "X is now L (Let it play)."; `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
+  `U` undo; `R` refine this part; `I` / `O` near the part in hand set its single cue's in / out point at the playhead (the
+  timing saves itself a moment later), away from it mark a new part ([Marking with I and O](#marking-with-i-and-o-2026-12-01)); `Shift+R` refine every rough filtered part; effect keys as above;
   `[` / `]` the film's bleep level; `Shift+D` re-refine the parts marked Redo; `/` add a part at the playhead
   and, while one is being added, `S` save it / `Esc` cancel it ([Adding a part by hand](#adding-a-part-by-hand-2026-11-30)); `?` keymap (it lists the timing
-  handles' keys too); `Esc` drops an unsaved timing change, else closes. An effect
+  handles' keys too); `Esc` closes the `?` sheet, else cancels a new part being marked, else drops an unsaved timing change, else closes the fix row. An effect
   key or button applies the effect through `PUT /:rk/cues/:id` / `/scenes/:id`
   (`content_filter.review.effect`), refreshes the player's filter and replays the part with the new
   effect (`previewStore.refresh()` then `jumpToCue`; if the refresh is refused the message says so
   and nothing replays). It records **no verdict** and does not move the cursor: the part waits for
-  `A` ("Mute applied. Watch it, then press A to approve."). While the `?` sheet is open only `?` and `Esc` act.
+  `F` ("Mute applied. Watch it, then press F to keep it filtered."). While the `?` sheet is open only `?` and `Esc` act.
 - **Cursor and scope.** Moving the cursor seeks 4 s before the part and plays. One scope drives the
   list, the timeline and stepping: the rail tab (`stage`) × To do only × order. A part that plays is never
   "open" except on the Plays tab. Stepping does not wrap ("That is the last part in this view.").
@@ -523,7 +651,8 @@ clip's window the review player plays the clip, everywhere else the stream as be
   `out + 2 s` end to end, so a hand fix that moves a part a little needs no new clip.
 - **Asking** (`useReviewClips.js`): opening a film sends `POST /:rk/clips/want`, then reads
   `GET /:rk/clips` every 5 s while the worker is still cutting (`pending`), else every minute, and
-  hands the clips to the player (`previewStore.setClips`). The app also asks when a run settles (so
+  hands the clips to the player (`previewStore.setClips`) and to the strip's waveform (`reviewPeaks.setClips`). `pending` is true
+  only while clips are still to be cut: a batch of only peaks, or a re-check, leaves it false, so "preparing clips" stays off; `peaksPending` (peaks still to be cut) makes the poll fast (5 s) so the wave appears soon. The app also asks when a run settles (so
   a freshly refined film has its clips before anyone opens it) and when an audit lands for a film
   that has clips (moved rows). Nothing waits on a clip: with none, or before they exist, the stream
   plays.
@@ -563,7 +692,7 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `cursor` (debug) | `rk, rowId, via` |
 | `verdict` | `rk, rowId, kind, category, effect, verdict, reason?, change?, dwellMs, replays` |
 | `verdict.recorded` (server) | `ratingKey, rowId, kind, category, verdict, reason, by` (undo: `verdict: 'undo', undid`) |
-| `verdict_refused` | `rk, rowId, reason` (`effect-saving`) |
+| `verdict_refused` | `rk, rowId, reason` (`effect-saving`, `original`) |
 | `undo` | `rk, rowId, undid` |
 | `effect` | `rk, rowId, kind, from, to, waited, saveMs` (the write succeeded; "household settings" omits `waited`/`saveMs`) |
 | `effect_settled` | `rk, rowId, to, settleMs` (the audit shows the asked effect) |
@@ -580,6 +709,11 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `refine`, `refine_queued`, `refine_failed` (warn), `rework` | `rk, cues, what` (`rework`: `rows, cues, kind, reasons`; failed: `error`) |
 | `bleep_level`, `bleep_level_failed`, `cue_bleep_level`, `cue_bleep_level_failed` | `rk, level?, scope?, value, rowId?, error?` |
 | `toggle_play` (debug) | `rk, to` |
+| `mark.mode-changed` (debug) | `rk, from, to, at, rowId`: what I / O mean changed (`edges`, `new`, `pending`, `none`) |
+| `mark.pending` | `rk, at, moved`: a new part's in point marked (`moved`: I again moved it) |
+| `mark.created` | `rk, in, out, swapped, overlaps` (row ids on the same channel the new span crosses): O opened the new part |
+| `mark.cancelled` | `rk, at, via` (`key` Esc, `slash` /, `leave` the film unmounted) |
+| `mark_refused` | `rk, rowId, edge, at` (+ `span`, or `mark` for an O at the pending mark) |
 | `action_failed` (warn) | `rk, rowId, key, to?, error` |
 | `audit_requested` (server) | `ratingKey, reason` |
 

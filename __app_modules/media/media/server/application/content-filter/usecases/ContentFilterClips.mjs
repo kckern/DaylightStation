@@ -1,3 +1,4 @@
+import { checkPeaks } from '../../../domain/content-filter/clipPeaks.mjs';
 import { clipWindows, missingWindows, parseClipFileName } from '../../../domain/content-filter/reviewClips.mjs';
 
 /** A claimed batch the worker has not finished in this long is handed out again. */
@@ -22,6 +23,8 @@ export class ContentFilterClips {
   #queue = new Map();
   /** rk -> when the worker last checked this film (done) */
   #checked = new Map();
+  /** `rk/name` -> when the worker could not cut that clip's peaks (no sound, a decode error): not asked again for a while */
+  #peaksFailed = new Map();
 
   /**
    * @param {{ store: import('../ports/IReviewClipStore.mjs').IReviewClipStore, rowsOf: (rk: string) => Promise<object[]>,
@@ -44,7 +47,12 @@ export class ContentFilterClips {
   async list(ratingKey) {
     const rk = String(ratingKey);
     const { clips } = await this.#current(rk);
-    return { clips: clips.map(({ name, start, end, bytes }) => ({ name, start, end, bytes })), pending: this.#queue.has(rk) };
+    // Pending means clips are still to be cut. A batch of only peaks (or a re-check) leaves every clip in place, so it is not.
+    const e = this.#queue.get(rk);
+    const pending = (e?.windows.length ?? 0) > 0;
+    // Peaks still to be cut: the page looks again soon so the wave appears, without calling the film's clips pending.
+    const peaksPending = (e?.peaks?.length ?? 0) > 0;
+    return { clips: clips.map(({ name, start, end, bytes, peaks }) => ({ name, start, end, bytes, peaks: !!peaks })), pending, peaksPending };
   }
 
   /** Has this film asked for clips before (a list to keep up to date)? */
@@ -64,16 +72,24 @@ export class ContentFilterClips {
     const windows = missingWindows(rows, clips);
     const lastCheck = this.#checked.get(rk);
     const due = lastCheck == null || this.#now() - lastCheck > this.#recheck;
-    if (!rows.length || (!windows.length && !due)) return { queued: false, windows: [] };
+    const peaks = clips.filter((c) => !c.peaks && !this.#peaksGivenUp(rk, c.name)).map(({ name, start, end }) => ({ name, start, end }));
+    if (!rows.length || (!windows.length && !peaks.length && !due)) return { queued: false, windows: [] };
     const prior = this.#queue.get(rk);
-    const entry = { windows, full: clipWindows(rows), sources: source ? [source] : [], wantedAt: this.#now(), reason,
+    const entry = { windows, peaks, full: clipWindows(rows), sources: source ? [source] : [], wantedAt: this.#now(), reason,
       // A batch in the worker's hands stays claimed; it will finish and the next want picks up the rest.
       owner: prior?.owner ?? null, claimedAt: prior?.claimedAt ?? null };
     this.#queue.set(rk, entry);
-    if (!prior || JSON.stringify(prior.windows) !== JSON.stringify(windows)) {
-      this.#logger.info?.('content-filter.clips.wanted', { ratingKey: rk, reason, windows: windows.length, seconds: windows.reduce((s, w) => s + w.end - w.start, 0), have: clips.length });
+    if (!prior || JSON.stringify(prior.windows) !== JSON.stringify(windows) || prior.peaks.length !== peaks.length) {
+      this.#logger.info?.('content-filter.clips.wanted', { ratingKey: rk, reason, windows: windows.length, peaks: peaks.length, seconds: windows.reduce((s, w) => s + w.end - w.start, 0), have: clips.length });
     }
     return { queued: true, windows };
+  }
+
+  #peaksGivenUp(rk, name) {
+    const at = this.#peaksFailed.get(`${rk}/${name}`);
+    if (at == null) return false;
+    if (this.#now() - at > this.#recheck) { this.#peaksFailed.delete(`${rk}/${name}`); return false; }
+    return true;
   }
 
   /** The next film to cut for, or null. */
@@ -84,7 +100,7 @@ export class ContentFilterClips {
       if (e.owner) this.#logger.warn?.('content-filter.clips.claim-expired', { ratingKey: rk, owner: e.owner });
       e.owner = owner; e.claimedAt = now;
       this.#logger.info?.('content-filter.clips.claimed', { ratingKey: rk, owner, windows: e.windows.length });
-      return { ratingKey: rk, windows: e.windows, full: e.full, sources: e.sources };
+      return { ratingKey: rk, windows: e.windows, full: e.full, sources: e.sources, peaks: e.peaks };
     }
     return null;
   }
@@ -110,15 +126,36 @@ export class ContentFilterClips {
     return { bytes, evicted: evicted.length };
   }
 
+  /** Keep the waveform peaks the worker made for one stored clip (the claimer only). */
+  async savePeaks(ratingKey, { owner, name }, body) {
+    const rk = String(ratingKey);
+    this.#mine(rk, owner);
+    const parsed = parseClipFileName(name);
+    if (!parsed) throw Object.assign(new Error('bad clip name'), { status: 400 });
+    if (!this.#store.pathOf(rk, name)) throw Object.assign(new Error('no such clip'), { status: 404 });
+    const checked = checkPeaks(body, parsed);
+    await this.#store.writePeaks(rk, name, JSON.stringify(checked));
+    const bins = Math.floor(checked.peaks.length * 3 / 4) - (checked.peaks.match(/=+$/)?.[0].length ?? 0);
+    this.#logger.info?.('content-filter.clips.peaks-saved', { ratingKey: rk, name, bins });
+    return { ok: true };
+  }
+
+  /** The clip's peaks file for serving, or null. */
+  async peaksFileOf(ratingKey, name) {
+    if (!parseClipFileName(name)) return null;
+    return this.#store.peaksPathOf(String(ratingKey), name);
+  }
+
   /** The worker finished this film's batch (some may have failed). */
-  done(ratingKey, { owner, cut = 0, failed = 0, error = null } = {}) {
+  done(ratingKey, { owner, cut = 0, failed = 0, error = null, peaksFailed = [] } = {}) {
     const rk = String(ratingKey);
     const e = this.#mine(rk, owner);
+    for (const name of peaksFailed) if (parseClipFileName(name)) this.#peaksFailed.set(`${rk}/${name}`, this.#now());
     // Asked again while the worker cut (the list changed): hand the newer windows out again.
     if (e.wantedAt > e.claimedAt) { e.owner = null; e.claimedAt = null; } else this.#queue.delete(rk);
     this.#checked.set(rk, this.#now());
     const log = failed ? 'warn' : 'info';
-    this.#logger[log]?.('content-filter.clips.done', { ratingKey: rk, owner, cut, failed, ...(error ? { error: String(error).slice(0, 300) } : {}) });
+    this.#logger[log]?.('content-filter.clips.done', { ratingKey: rk, owner, cut, failed, ...(peaksFailed.length ? { peaksFailed: peaksFailed.length } : {}), ...(error ? { error: String(error).slice(0, 300) } : {}) });
     return { ok: true };
   }
 

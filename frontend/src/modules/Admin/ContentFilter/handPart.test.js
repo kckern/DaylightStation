@@ -67,3 +67,28 @@ describe('a hand part draft', () => {
     expect(whatOfRow({ modality: 'said' })).toBe('word');
   });
 });
+
+describe('draftSpan and overlapsOf: a new part marked with I and O', () => {
+  it('orders the two marks, rounds to ms and counts as touched', async () => {
+    const { draftSpan } = await import('./handPart.js');
+    expect(draftSpan(62.40001, 60)).toMatchObject({ what: 'word', kind: 'speech', effect: 'mute', span: [60, 62.4], touched: true, label: '', category: '' });
+    expect(draftSpan(5, 9, 'screen')).toMatchObject({ what: 'screen', effect: 'blur', span: [5, 9], touched: true });
+  });
+  it('lists the rows whose span intersects, not ones that only touch', async () => {
+    const { overlapsOf } = await import('./handPart.js');
+    const rows = [{ id: 'a', in: 10, out: 12 }, { id: 'b', in: 12, out: 13 }, { id: 'c', in: 11.5, out: 20 }, { id: 'd', in: 1, out: 2 }];
+    expect(overlapsOf([11, 12], rows).map((r) => r.id)).toEqual(['a', 'c']);
+    expect(overlapsOf([30, 31], rows)).toEqual([]);
+  });
+  it('with a channel, counts only rows on that channel (audio with audio, picture with picture)', async () => {
+    const { overlapsOf, channelOf } = await import('./handPart.js');
+    const rows = [{ id: 'w', in: 10, out: 12, modality: 'said' }, { id: 's', in: 10, out: 12, modality: 'heard' }, { id: 'p', in: 9, out: 20, modality: 'shown' }];
+    expect(overlapsOf([11, 12], rows, 'audio').map((r) => r.id)).toEqual(['w', 's']);
+    expect(overlapsOf([11, 12], rows, 'picture').map((r) => r.id)).toEqual(['p']);
+    expect(channelOf({ kind: 'speech' })).toBe('audio');
+    expect(channelOf({ kind: 'visual' })).toBe('picture');
+    expect(channelOf({ kind: 'sound' })).toBe('audio');
+    expect(channelOf({ modality: 'shown' })).toBe('picture');
+    expect(channelOf({})).toBeNull();
+  });
+});

@@ -48,10 +48,10 @@ describe('ReviewList', () => {
     expect(sel.className).toContain('is-selected');
     expect(sel.querySelector('.cf-review__more')).toBeNull();
     expect(within(sel).queryByText(/1:10.2–1:10.6/)).toBeNull();
-    expect(within(item('Billboard')).getByText('Approved')).toBeTruthy();
+    expect(within(item('Billboard')).getByText('Kept filtered')).toBeTruthy();
     expect(sel.querySelector('.cf-review__glyph').getAttribute('data-status')).toBe('Not reviewed');
     expect(within(sel).getByText('Not reviewed')).toBeTruthy();
-    expect(item('Billboard').querySelector('.cf-review__glyph').getAttribute('data-status')).toBe('Approved');
+    expect(item('Billboard').querySelector('.cf-review__glyph').getAttribute('data-status')).toBe('Kept filtered');
   });
   it('clicking a row selects it (the page seeks)', () => {
     const onSelect = vi.fn();
@@ -83,8 +83,8 @@ describe('ReviewList', () => {
     show({ rows: [{ ...rows[0], timing: 'safe-window', unsure: ['refine-giveup', 'safe-window'], verdict: null, reviewed: null }, rows[1], { ...rows[2], verdict: null, reviewed: null }] });
     const word = (label) => item(label).querySelector('.cf-review__status');
     expect(word('damn').textContent).toBe('Not reviewed');
-    expect(word('Billboard').textContent).toBe('Approved');
-    expect(['Not reviewed', 'Approved', 'Let play', 'Redo', 'Plays']).toContain(word('Fight').textContent);
+    expect(word('Billboard').textContent).toBe('Kept filtered');
+    expect(['Not reviewed', 'Kept filtered', 'Lets play', 'Redo', 'Plays']).toContain(word('Fight').textContent);
     // A word refine did not find is never shown as a plain safe window.
     expect(within(item('damn')).getByRole('img', { name: 'Word not found' }).className).toContain('is-unsure');
     expect(within(item('damn')).queryByRole('img', { name: 'Safe window' })).toBeNull();
@@ -140,10 +140,10 @@ describe('row status words (owner, 2026-11-21: the icons need a word)', () => {
     const r = (o) => ({ id: 'cue:a', kind: 'words', effect: 'mute', ...o });
     expect(rowStatus(r({}))).toMatchObject({ glyph: '·', word: 'Not reviewed' });
     expect(rowStatus(r({ timing: 'rough', unsure: ['refine-giveup'] }))).toMatchObject({ word: 'Not reviewed' });
-    expect(rowStatus(r({ verdict: { verdict: 'approve' } }))).toMatchObject({ glyph: '✓', word: 'Approved' });
-    expect(rowStatus(r({ reviewed: { by: 'p' } }))).toMatchObject({ word: 'Approved' });
+    expect(rowStatus(r({ verdict: { verdict: 'approve' } }))).toMatchObject({ glyph: '✓', word: 'Kept filtered' });
+    expect(rowStatus(r({ reviewed: { by: 'p' } }))).toMatchObject({ word: 'Kept filtered' });
     expect(rowStatus(r({ verdict: { verdict: 'redo' } }))).toMatchObject({ glyph: '↻', word: 'Redo' });
-    expect(rowStatus(r({ acts: false, effect: 'off', why: 'removed' }))).toMatchObject({ glyph: '×', word: 'Let play' });
+    expect(rowStatus(r({ acts: false, effect: 'off', why: 'removed' }))).toMatchObject({ glyph: '×', word: 'Lets play' });
     expect(rowStatus(r({ acts: false, effect: 'off', why: 'settings' }))).toMatchObject({ word: 'Plays' });
   });
   it('every row shows its word', () => {

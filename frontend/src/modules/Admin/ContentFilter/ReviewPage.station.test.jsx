@@ -98,7 +98,7 @@ describe('review station keys', () => {
     let now = 1000; vi.spyOn(Date, 'now').mockImplementation(() => now);
     show();
     now = 4200; press('Enter'); press('Enter'); now = 6000;
-    press('a');
+    press('f');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     expect(reviewCalls()[0]).toEqual({ path: 'api/v1/content-filter/77/review/cue%3Aw1', method: 'PUT',
       body: expect.objectContaining({ span: [10, 10.5], verdict: 'approve', dwellMs: 5000, replays: 2 }) });
@@ -106,13 +106,23 @@ describe('review station keys', () => {
     expect(reload).toHaveBeenCalled();
     expect(verdictLogs()[0][1]).toEqual(expect.objectContaining({ rk: '77', rowId: 'cue:w1', kind: 'words', category: 'profanity', effect: 'bleep', verdict: 'approve', dwellMs: 5000, replays: 2 }));
   });
+  it('after f saves the status says "Kept filtered." and one approve was sent; after l, "Lets play."', async () => {
+    show(); press('f');
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Kept filtered.'));
+    expect(reviewCalls()).toHaveLength(1);
+    expect(reviewCalls()[0].body.verdict).toBe('approve');
+    press('l');
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Lets play.'));
+    expect(reviewCalls()).toHaveLength(2);
+    expect(reviewCalls()[1].body.verdict).toBe('remove');
+  });
   it('auto-advance skips rows that already have a verdict (a verdict cleared by a moved span is open again)', async () => {
     payload = base([row('cue:w1', 'alpha'), row('cue:w2', 'bravo', { verdict: { verdict: 'approve' }, reviewed: { by: 'x' } }), row('cue:w3', 'charlie')]);
-    show(); press('a');
+    show(); press('f');
     await waitFor(() => expect(selected()).toBe('cue:w3'));
   });
   it('X lets the part play (remove), D then a number is a redo with its reason', async () => {
-    show(); press('x');
+    show(); press('l');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     expect(reviewCalls()[0].body.verdict).toBe('remove');
     await waitFor(() => expect(selected()).toBe('cue:w2'));
@@ -124,7 +134,7 @@ describe('review station keys', () => {
     let finish;
     pendingWrite = new Promise(resolve => { finish = resolve; });
     show();
-    press('a');
+    press('f');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     press('d');
     expect(document.querySelector('[data-key="1"]')).toBeTruthy();
@@ -153,7 +163,7 @@ describe('review station keys', () => {
     show();
     press(' ');
     expect(toggle).toHaveBeenCalledTimes(1);
-    const btn = screen.getByRole('button', { name: 'Next part' }); btn.focus();
+    const btn = screen.getByRole('button', { name: /^Next/ }); btn.focus();
     const notPrevented = fireEvent.keyDown(btn, { key: ' ' });
     expect(notPrevented).toBe(false);
     expect(toggle).toHaveBeenCalledTimes(2);
@@ -185,13 +195,13 @@ describe('review station keys', () => {
     // No verdict, no advance: the same part is in hand, and the card says what to do next.
     expect(reviewCalls()).toHaveLength(0);
     expect(selected()).toBe('cue:w1');
-    expect(screen.getByText('Mute applied. Watch it, then press A to approve.')).toBeTruthy();
+    expect(screen.getByText('Mute applied. Watch it, then press F to keep it filtered.')).toBeTruthy();
     expect(log.info).toHaveBeenCalledWith('content_filter.review.effect', expect.objectContaining({ rk: '77', rowId: 'cue:w1', from: 'bleep', to: 'mute' }));
     // The verdict waits for the audit to confirm the effect.
     await waitFor(() => expect(log.info).toHaveBeenCalledWith('content_filter.review.effect_settled', expect.objectContaining({ rowId: 'cue:w1', to: 'mute' })));
     // The hold is dropped in the same commit that logs the settle, so A pressed right away is
     // taken (a loaded test host once caught the card still held here and saw A refused).
-    press('a');
+    press('f');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     expect(reviewCalls()[0].body).toEqual(expect.objectContaining({ verdict: 'approve' }));
     refresh.mockRestore();
@@ -224,8 +234,8 @@ describe('review station keys', () => {
     show();
     press('m');
     await waitFor(() => expect(cardFx(/^Effect: Mute/)).toBeTruthy());
-    press('a');
-    expect(await screen.findByText('Saving the effect: one moment, then approve.')).toBeTruthy();
+    press('f');
+    expect(await screen.findByText('Saving the effect: one moment, then keep it filtered.')).toBeTruthy();
     expect(calls).toHaveLength(1);
     expect(reviewCalls()).toHaveLength(0);
     expect(log.info).toHaveBeenCalledWith('content_filter.review.verdict_refused', expect.objectContaining({ rk: '77', rowId: 'cue:w1', reason: 'effect-saving' }));
@@ -237,7 +247,7 @@ describe('review station keys', () => {
     show();
     press('m');
     await waitFor(() => expect(cardFx(/^Effect: Mute/)).toBeTruthy());
-    press('x');
+    press('l');
     expect(await screen.findByText('Saving the effect: one moment, then try again.')).toBeTruthy();
     press('d');
     expect(reviewCalls()).toHaveLength(0);
@@ -256,11 +266,11 @@ describe('review station keys', () => {
     pendingWrite = new Promise((resolve) => { finish = resolve; });
     press('k');
     await waitFor(() => expect(calls).toHaveLength(2));
-    press('a');
-    expect(await screen.findByText('Saving the effect: one moment, then approve.')).toBeTruthy();
+    press('f');
+    expect(await screen.findByText('Saving the effect: one moment, then keep it filtered.')).toBeTruthy();
     pendingWrite = null; finish({});
     await waitFor(() => expect(log.info).toHaveBeenCalledWith('content_filter.review.effect', expect.objectContaining({ to: 'skip' })));
-    expect(screen.getByText('Saving the effect: one moment, then approve.')).toBeTruthy();
+    expect(screen.getByText('Saving the effect: one moment, then keep it filtered.')).toBeTruthy();
     refresh.mockRestore();
   });
   it('two notes pending at once both show', async () => {
@@ -305,7 +315,7 @@ describe('review station keys', () => {
     await waitFor(() => expect(calls).toHaveLength(2));
     await waitFor(() => expect(log.info).toHaveBeenCalledWith('content_filter.review.effect', expect.objectContaining({ to: 'skip' })));
     expect(screen.queryByText('nope')).toBeNull();
-    expect(screen.getByText('Skip applied. Watch it, then press A to approve.')).toBeTruthy();
+    expect(screen.getByText('Skip applied. Watch it, then press F to keep it filtered.')).toBeTruthy();
     refresh.mockRestore();
   });
   it('a saved timing draft releases the cursor before the audit catches up', async () => {
@@ -358,8 +368,8 @@ describe('review station keys', () => {
   it('a full-blur part lights Blur; a shown part can have its picture hidden (H)', async () => {
     payload = base([row('subject:p1', 'poster', { kind: 'picture', modality: 'shown', effect: 'full-blur', in: 30, out: 34, members: ['p1'] })]);
     show();
-    // The effects are a menu on the effect button (E); the current one is checked.
-    press('e');
+    // The effects are a menu on the effect button; the current one is checked.
+    fireEvent.click(document.querySelector('.cf-card-part__fx'));
     expect((await screen.findByRole('menuitem', { name: /^Blur/ })).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('menuitem', { name: /^Hide picture/ }).getAttribute('aria-checked')).toBe('false');
     press('Escape');
@@ -434,7 +444,7 @@ describe('review station keys', () => {
     press('PageDown');
     expect(selected()).toBe('cue:w1');
     expect(screen.getByText('Timing is saving: one moment, or press Esc to drop it')).toBeTruthy();
-    press('a');
+    press('f');
     fireEvent.click(screen.getByRole('button', { name: 'bravo' }));
     expect(selected()).toBe('cue:w1');
     expect(calls).toHaveLength(0);
@@ -449,12 +459,25 @@ describe('review station keys', () => {
     show();
     const start = screen.getByRole('slider', { name: 'Start' });
     start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
-    press('e');
+    fireEvent.click(document.querySelector('.cf-card-part__fx'));
     await screen.findByRole('menu');
     press('Escape');
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(screen.queryByText('Timing change dropped.')).toBeNull();
     expect(screen.getByRole('status', { name: '' }).textContent).toMatch(/Saving/);
+  });
+  it('Esc closes what is open in order: the help, then the fix row, then nothing', async () => {
+    show();
+    const fix = () => document.querySelector('.cf-fix').getAttribute('data-open');
+    press('e');
+    await waitFor(() => expect(fix()).toBe('true'));
+    press('?');
+    press('Escape');
+    expect(fix()).toBe('true'); // the help took the Esc
+    press('Escape');
+    await waitFor(() => expect(fix()).toBe('false'));
+    press('Escape');
+    expect(fix()).toBe('false');
   });
   it('arriving puts the film at the part in hand, paused', () => {
     const jump = vi.spyOn(previewStore, 'jumpToCue');
@@ -464,9 +487,10 @@ describe('review station keys', () => {
   });
   it('the Redo button opens the same reason prompt as D; a reason is a click or a key', async () => {
     show();
-    fireEvent.click(screen.getByRole('button', { name: /^Redo/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^More for this part/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Redo/ }));
     expect(calls).toHaveLength(0);
-    fireEvent.click(within(screen.getByRole('toolbar', { name: 'Redo reason' })).getByRole('button', { name: /timing/ }));
+    fireEvent.click(within(await screen.findByRole('toolbar', { name: 'Redo reason' })).getByRole('button', { name: /timing/ }));
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     expect(reviewCalls()[0].body).toEqual(expect.objectContaining({ verdict: 'redo', reason: 'timing' }));
   });
@@ -486,7 +510,7 @@ describe('review station keys', () => {
     pendingWrite = new Promise(resolve => { finish = resolve; });
     const jump = vi.spyOn(previewStore, 'jumpToCue');
     show();
-    press('a');
+    press('f');
     expect(reviewCalls()).toEqual([expect.objectContaining({
       path: 'api/v1/content-filter/77/review/cue%3Aw1', method: 'PUT',
       body: expect.objectContaining({ verdict: 'approve' }),
@@ -507,19 +531,19 @@ describe('review station keys', () => {
   it('at the end of scope it stops, no wrap, and says all are reviewed (Review Focus 3)', async () => {
     payload = base([row('cue:w1', 'alpha', { verdict: { verdict: 'approve' }, reviewed: { by: 'x' } }), row('cue:w2', 'bravo')]);
     show(); expect(selected()).toBe('cue:w2'); // the first part still open
-    press('a');
+    press('f');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('All 2 in this view reviewed'));
     expect(selected()).toBe('cue:w2');
   });
   it('at the end with open rows above, says how many are still open instead', async () => {
-    show(); press('PageDown'); press('PageDown'); press('a');
+    show(); press('PageDown'); press('PageDown'); press('f');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/2 .*still open/));
     expect(selected()).toBe('subject:p1');
   });
   it('U undoes the last verdict with a DELETE and returns the cursor to that row', async () => {
-    show(); press('a');
+    show(); press('f');
     await waitFor(() => expect(selected()).toBe('cue:w2'));
     press('u');
     await waitFor(() => expect(calls.at(-1)).toEqual({ path: 'api/v1/content-filter/77/review/cue%3Aw1', body: {}, method: 'DELETE' }));
@@ -530,7 +554,7 @@ describe('review station keys', () => {
     show(); press('m');
     await waitFor(() => expect(calls).toHaveLength(1));
     await waitFor(() => expect(screen.getByText(/Mute applied/)).toBeTruthy());
-    press('a');
+    press('f');
     await waitFor(() => expect(selected()).toBe('cue:w2'));
     calls.length = 0; press('u');
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -538,9 +562,9 @@ describe('review station keys', () => {
   });
   it('a failed undo keeps the same row at the top so retry does not undo the previous verdict', async () => {
     show();
-    press('a');
+    press('f');
     await waitFor(() => expect(selected()).toBe('cue:w2'));
-    press('a');
+    press('f');
     await waitFor(() => expect(verdictLogs()).toHaveLength(2));
 
     failNext = (path, method) => path.includes('/review/') && method === 'DELETE';
@@ -558,7 +582,7 @@ describe('review station keys', () => {
     expect(reviewCalls().at(-1)).toEqual({ path: 'api/v1/content-filter/77/review/cue%3Aw1', body: {}, method: 'DELETE' });
   });
   it('undo is withdrawn once a removed row is gone after the re-audit', async () => {
-    show(); press('x');
+    show(); press('l');
     await waitFor(() => expect(selected()).toBe('cue:w2'));
     payload = base(payload.rows.filter((r) => r.id !== 'cue:w1'));
     press('PageDown'); // re-render with the new payload
@@ -569,15 +593,67 @@ describe('review station keys', () => {
   it('the header counts the filtered parts with a verdict; the card shows the keys for the part\'s channel', async () => {
     payload = base([row('cue:w1', 'alpha', { verdict: { verdict: 'redo' }, reviewed: { by: 'x' } }), row('cue:w2', 'bravo'), row('subject:p1', 'poster', { kind: 'picture', modality: 'shown', effect: 'blur' })]);
     show(); expect(screen.getByText('1 of 3 reviewed', { selector: '.cf-rail__text' })).toBeTruthy();
-    // The effect keys live in the effect menu (E); the card's own buttons carry the rest.
-    const menuKeys = async () => { press('e'); await screen.findByRole('menu'); const k = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent); press('Escape'); await waitFor(() => expect(screen.queryByRole('menu')).toBeNull()); return k; };
+    // The effect keys live in the effect menu (the effect button); the card's own buttons carry the rest.
+    const menuKeys = async () => { fireEvent.click(document.querySelector('.cf-card-part__fx')); await screen.findByRole('menu'); const k = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent); press('Escape'); await waitFor(() => expect(screen.queryByRole('menu')).toBeNull()); return k; };
     expect(selected()).toBe('cue:w2');
-    expect([...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent)).toEqual(expect.arrayContaining(['E', 'A', 'X', 'D', 'W']));
+    expect([...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent)).toEqual(expect.arrayContaining(['E', 'F', 'L']));
     let keys = await menuKeys();
     expect(keys).toEqual(expect.arrayContaining(['M', 'P'])); expect(keys).not.toContain('B');
     press('PageDown');
     keys = await menuKeys();
     expect(keys).toEqual(expect.arrayContaining(['B', 'K'])); expect(keys).not.toContain('M');
+  });
+  it('Keep it filtered is refused while Original plays', async () => {
+    show(); await act(async () => { previewStore.publish({ peeking: 'w1' }); });
+    press('f');
+    expect(await screen.findByText(/You are hearing the original\. Press W for Filtered, then F\./)).toBeTruthy();
+    expect(reviewCalls()).toHaveLength(0);
+    expect(log.info).toHaveBeenCalledWith('content_filter.review.verdict_refused', expect.objectContaining({ rk: '77', rowId: 'cue:w1', reason: 'original' }));
+    await act(async () => { previewStore.publish({ peeking: null }); });
+  });
+  it('the pill follows the player: Original while it peeks, Filtered again when the peek ends, with no Unfiltered anywhere', async () => {
+    show();
+    await screen.findByRole('radiogroup', { name: 'What is playing' });
+    expect(screen.getByRole('radio', { name: 'Filtered' }).getAttribute('aria-checked')).toBe('true');
+    await act(async () => { previewStore.publish({ peeking: 'w1' }); });
+    expect(screen.getByRole('radio', { name: 'Original' }).getAttribute('aria-checked')).toBe('true');
+    expect(document.body.textContent).not.toMatch(/Unfiltered/);
+    await act(async () => { previewStore.publish({ peeking: null }); });
+    expect(screen.getByRole('radio', { name: 'Filtered' }).getAttribute('aria-checked')).toBe('true');
+    expect(document.body.textContent).not.toMatch(/Unfiltered/);
+  });
+  it('the pill never traps you in Original: Filtered stays clickable when the part in hand goes away', async () => {
+    show();
+    await act(async () => { previewStore.publish({ peeking: 'w1' }); });
+    // The part in hand leaves the list (a re-audit dropped it) while the original plays.
+    await act(async () => { payload = base([]); rerender(); });
+    expect(document.querySelector('.cf-card-part')).toBeNull();
+    const filtered = screen.getByRole('radio', { name: 'Filtered' });
+    expect(filtered.disabled).toBe(false);
+    const unpeek = vi.spyOn(previewStore, 'unpeek');
+    fireEvent.click(filtered);
+    expect(unpeek).toHaveBeenCalled();
+    await act(async () => { previewStore.publish({ peeking: null }); });
+  });
+  it('widen is refused while Original plays', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const { useReviewStation } = await import('./useReviewStation.js');
+    const data = three();
+    const { result } = renderHook(() => useReviewStation({ ratingKey: '77', data, reload: vi.fn(), refreshReview: vi.fn(), selected: { id: 'cue:w1' }, select: vi.fn(), activeView: { current: true } }));
+    await act(async () => { previewStore.publish({ peeking: 'w1' }); });
+    calls.length = 0;
+    await act(async () => { result.current.handlers.widen(); });
+    expect(result.current.message).toMatch(/You are hearing the original/);
+    expect(reviewCalls()).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+    await act(async () => { previewStore.publish({ peeking: null }); });
+  });
+  it('A and X write nothing and say which key took over', async () => {
+    show(); press('a');
+    expect(await screen.findByText('A is now F (Keep it filtered).')).toBeTruthy();
+    press('x');
+    expect(await screen.findByText('X is now L (Let it play).')).toBeTruthy();
+    expect(reviewCalls()).toHaveLength(0);
   });
   it('emits session start on load and end on leaving, with the reviewed count', () => {
     const { unmount } = show();
@@ -610,7 +686,7 @@ describe('review station keys', () => {
   });
   it('session.end counts the session', async () => {
     const { unmount } = show();
-    press('a');
+    press('f');
     await waitFor(() => expect(verdictLogs()).toHaveLength(1));
     press('m');
     await waitFor(() => expect(log.info).toHaveBeenCalledWith('content_filter.review.effect', expect.objectContaining({ to: 'mute' })));
@@ -660,7 +736,7 @@ describe('review station keys', () => {
     let finish;
     pendingWrite = new Promise(resolve => { finish = resolve; });
     show();
-    press('a'); fireEvent.click(screen.getByRole('button', { name: 'poster' }));
+    press('f'); fireEvent.click(screen.getByRole('button', { name: 'poster' }));
     await act(async () => { finish({}); });
     expect(reviewCalls()).toHaveLength(1);
     expect(selected()).toBe('subject:p1');
@@ -865,16 +941,16 @@ describe('bleep level keys', () => {
 describe('the part menu (owner, 2026-11-22: "right-click and I can change what it is or how it\'s handled")', () => {
   const menuItem = (name) => screen.queryByRole('menuitem', { name: new RegExp(`^${name}( \\S+)?$`) });
   const rightClick = (name) => fireEvent.contextMenu(screen.getByRole('button', { name }), { clientX: 400, clientY: 300 });
-  it('a part menu lists play, effects, verdicts, refine and in/out, and Approve there gives that part its verdict', async () => {
+  it('a part menu lists play, effects, verdicts, refine and in/out, and Keep it filtered there gives that part its verdict', async () => {
     show();
     rightClick('bravo');
     await screen.findByRole('menu');
     expect(selected()).toBe('cue:w2');
-    for (const name of ['Play filtered', 'Play unfiltered', 'Mute', 'Approve', 'Let it play', 'Redo', 'Refine', 'Set in point here', 'Set out point here']) {
+    for (const name of ['Play filtered', 'Play original', 'Mute', 'Keep it filtered', 'Let it play', 'Redo', 'Refine', 'Set in point here', 'Set out point here']) {
       expect(menuItem(name), name).toBeTruthy();
     }
     expect(log.info).toHaveBeenCalledWith('content_filter.review.part_menu', expect.objectContaining({ rowId: 'cue:w2', from: 'list' }));
-    fireEvent.click(menuItem('Approve'));
+    fireEvent.click(menuItem('Keep it filtered'));
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     expect(reviewCalls()[0]).toEqual(expect.objectContaining({ path: 'api/v1/content-filter/77/review/cue%3Aw2', body: expect.objectContaining({ verdict: 'approve' }) }));
     expect(log.info).toHaveBeenCalledWith('content_filter.review.part_menu.action', expect.objectContaining({ action: 'verdict', value: 'approve' }));
@@ -903,7 +979,7 @@ describe('the part menu (owner, 2026-11-22: "right-click and I can change what i
     let finish;
     pendingWrite = new Promise((resolve) => { finish = resolve; });
     show();
-    press('a');
+    press('f');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     // The menu opens on the part in hand while its verdict saves; the save then moves the cursor on.
     rightClick('alpha');
@@ -911,7 +987,7 @@ describe('the part menu (owner, 2026-11-22: "right-click and I can change what i
     await act(async () => { finish({}); });
     await waitFor(() => expect(selected()).toBe('cue:w2'));
     pendingWrite = null;
-    fireEvent.click(screen.getByRole('menuitem', { name: /^Approve/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Keep it filtered/ }));
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     press('PageUp');
     expect(selected()).toBe('cue:w1');
@@ -944,7 +1020,7 @@ describe('the part menu (owner, 2026-11-22: "right-click and I can change what i
     rightClick('kiss');
     await screen.findByRole('menu');
     expect(menuItem('Mute')).toBeTruthy();
-    for (const name of ['Approve', 'Let it play', 'Redo', 'Refine', 'Set in point here']) expect(menuItem(name), name).toBeNull();
+    for (const name of ['Keep it filtered', 'Let it play', 'Redo', 'Refine', 'Set in point here']) expect(menuItem(name), name).toBeNull();
   });
   it('a part menu on another part is refused while a timing change is still saving', async () => {
     show();

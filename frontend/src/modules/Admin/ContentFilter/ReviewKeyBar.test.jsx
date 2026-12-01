@@ -27,6 +27,13 @@ describe('ReviewKeyBar', () => {
     expect(within(dlg).getByText(/Refine every filtered part/)).toBeTruthy();
     expect(within(dlg).queryByText(/Widen/)).toBeNull();
   });
+  it('lists F, L, E and the nudge keys, and no row for A or X', () => {
+    show({ helpOpen: true });
+    const ks = [...document.querySelectorAll('.cf-keybar__key')].map((n) => n.textContent);
+    expect(ks).toEqual(expect.arrayContaining(['F', 'L', 'E', ', / .']));
+    expect(ks).not.toContain('A');
+    expect(ks).not.toContain('X');
+  });
   it('offers a preview retry', () => {
     let tried = 0;
     show({ previewRecovery: { message: 'The preview could not refresh.', retry: () => { tried++; }, retrying: false } });

@@ -12,15 +12,15 @@ vi.mock('../../../lib/api.mjs', () => ({
 const { PartDraft } = await import('./PartDraft.jsx');
 const { draftAt } = await import('./handPart.js');
 
-function Host({ start, onSaved, onCancel, portsOut }) {
+function Host({ start, onSaved, onCancel, portsOut, neighbours = [] }) {
   const [draft, setDraft] = useState(start);
   const ports = useRef({});
   portsOut.current = ports;
-  return <MantineProvider><PartDraft ratingKey="77" draft={draft} onChange={setDraft} onSaved={onSaved} onCancel={onCancel} ports={ports} by="parent" /></MantineProvider>;
+  return <MantineProvider><PartDraft ratingKey="77" draft={draft} onChange={setDraft} onSaved={onSaved} onCancel={onCancel} ports={ports} by="parent" neighbours={neighbours} /></MantineProvider>;
 }
-const show = (start = draftAt(100, 'word')) => {
+const show = (start = draftAt(100, 'word'), neighbours = []) => {
   const onSaved = vi.fn(); const onCancel = vi.fn(); const portsOut = { current: null };
-  render(<Host start={start} onSaved={onSaved} onCancel={onCancel} portsOut={portsOut} />);
+  render(<Host start={start} onSaved={onSaved} onCancel={onCancel} portsOut={portsOut} neighbours={neighbours} />);
   return { onSaved, onCancel, ports: () => portsOut.current.current };
 };
 
@@ -90,5 +90,30 @@ describe('PartDraft (a part added by hand)', () => {
     expect(onCancel).toHaveBeenCalled();
     cleanup();
     expect(previewStore.getSnapshot().drafts).toBeNull();
+  });
+
+  it('says which saved part it overlaps, the first by name and the rest counted', () => {
+    const near = (id, label, a, b) => ({ id, label, in: a, out: b, effect: 'mute', modality: 'said', acts: true });
+    show({ ...draftAt(100, 'word'), span: [100, 103], touched: true },
+      [near('cue:a', 'alpha', 99, 100.5), near('cue:b', 'bravo', 101, 102), near('cue:c', 'charlie', 102.5, 104), near('cue:d', 'delta', 103, 104)]);
+    expect(screen.getByText('Overlaps "alpha" + 2 more')).toBeTruthy();
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)').classList.contains('is-overlap')).toBe(true);
+  });
+
+  it('a part on another channel is not an overlap: a word inside a blur is normal', () => {
+    show({ ...draftAt(100, 'word'), span: [100, 103], touched: true },
+      [{ id: 'subject:p', label: 'poster', in: 99, out: 110, effect: 'blur', modality: 'shown', acts: true }]);
+    expect(screen.queryByText(/^Overlaps/)).toBeNull();
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)').classList.contains('is-overlap')).toBe(false);
+  });
+
+  it('says nothing about overlaps when it crosses no part', () => {
+    show(draftAt(100, 'word'), [{ id: 'cue:a', label: 'alpha', in: 50, out: 51, effect: 'mute', modality: 'said', acts: true }]);
+    expect(screen.queryByText(/^Overlaps/)).toBeNull();
+  });
+
+  it('its strip caption says I / O set this part\'s edges', () => {
+    show();
+    expect(document.querySelector('.cf-markmode').textContent).toBe('I/O → this part\'s edges');
   });
 });

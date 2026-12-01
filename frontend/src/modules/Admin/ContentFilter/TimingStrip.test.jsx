@@ -187,12 +187,46 @@ describe('TimingStrip', () => {
     fireEvent.pointerUp(end(), { clientX: 900, pointerId: 1 });
     expect(end().getAttribute('aria-valuemax')).toBe('113');
   });
-  it('← → move a focused handle by 0.1 s, with Shift by 0.5 s', () => {
+  it('← → move a focused handle by 50 ms, with Shift by 250 ms', () => {
     show();
     fireEvent.keyDown(start(), { key: 'ArrowLeft' });
     fireEvent.keyDown(start(), { key: 'ArrowLeft', shiftKey: true });
     fireEvent.keyDown(end(), { key: 'ArrowRight' });
-    expect(shown()).toBe('1:39.40–1:44.10, 4.7 s');
+    expect(shown()).toBe('1:39.70–1:44.05, 4.35 s');
+  });
+  it('a handle key, a focus and a drag name the active edge', () => {
+    const onActiveEdge = vi.fn();
+    render(<TimingStrip span={[100, 104]} onActiveEdge={onActiveEdge} />);
+    fireEvent.keyDown(end(), { key: 'ArrowRight' });
+    expect(onActiveEdge).toHaveBeenLastCalledWith(1);
+    fireEvent.focus(start());
+    expect(onActiveEdge).toHaveBeenLastCalledWith(0);
+    fireEvent.pointerDown(end(), { clientX: 420, button: 0, pointerId: 1 });
+    expect(onActiveEdge).toHaveBeenLastCalledWith(1);
+  });
+  it('the handle named by activeEdge is is-active', () => {
+    const { rerender } = render(<TimingStrip span={[100, 104]} activeEdge={0} />);
+    expect(start().className).toContain('is-active');
+    expect(end().className).not.toContain('is-active');
+    rerender(<TimingStrip span={[100, 104]} activeEdge={1} />);
+    expect(end().className).toContain('is-active');
+    expect(start().className).not.toContain('is-active');
+  });
+  it('apiRef.nudge moves an edge by the step through the strip\'s own limits', () => {
+    const apiRef = { current: null };
+    const onChange = vi.fn();
+    render(<TimingStrip span={[70.2, 70.6]} onChange={onChange} apiRef={apiRef} />);
+    expect(apiRef.current.nudge(1, 0.05)).toBe(true);
+    expect(onChange).toHaveBeenLastCalledWith([70.2, 70.65]);
+    expect(apiRef.current.nudge(0, 0.5)).toBe(true);
+    expect(onChange).toHaveBeenLastCalledWith([70.55, 70.6]); // stops at out - minGap (0.05)
+  });
+  it('apiRef.nudge refuses a disabled strip', () => {
+    const apiRef = { current: null };
+    const onChange = vi.fn();
+    render(<TimingStrip span={[70.2, 70.6]} onChange={onChange} apiRef={apiRef} disabled />);
+    expect(apiRef.current.nudge(1, 0.05)).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
   });
   it('Home / End put a handle at the playhead; with no film playing it says so', () => {
     const onNotice = vi.fn();
@@ -243,7 +277,8 @@ describe('the strip in the part card', () => {
   });
   it('Reset (the hand fix dropped) still posts a null nudge', async () => {
     card();
-    fireEvent.click(screen.getByRole('button', { name: 'Drop the hand fix' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
+    fireEvent.click(screen.getByRole('button', { name: /Back to measured timing/ }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ nudge: null });
   });
@@ -260,7 +295,7 @@ describe('the strip in the part card', () => {
     end().focus();
     fireEvent.keyDown(end(), { key: 'ArrowRight' });
     expect(seekBy).not.toHaveBeenCalled();
-    expect(end().getAttribute('aria-valuetext')).toBe('1:44.10');
+    expect(end().getAttribute('aria-valuetext')).toBe('1:44.05');
     end().blur();
     fireEvent.keyDown(document.body, { key: 'ArrowRight' });
     expect(seekBy).toHaveBeenCalledWith(1);
@@ -550,5 +585,70 @@ describe('the strip in the part card picks a neighbour', () => {
     fireEvent.pointerDown(trk, { clientX: 362, button: 0, pointerId: 1 });
     fireEvent.pointerUp(trk, { clientX: 362, pointerId: 1 });
     expect(onPickPart).toHaveBeenCalledWith(next);
+  });
+});
+
+describe('a part in hand that overlaps a neighbour (Task 10: a new part marked across one)', () => {
+  function Over({ other = [101.5, 103], channel = 'audio' }) {
+    const [span, setSpan] = useState([100, 102]);
+    return <><TimingStrip span={span} saved={[100, 102]} onChange={setSpan} channel="audio"
+      neighbours={[{ id: 'cue:n', span: other, saved: other, editable: false, family: 'audio', channel, label: 'heck' }]} /><output>{spanText(span)}</output></>;
+  }
+  it('a neighbour on another channel crossing it is no overlap, and does not limit its handles either', () => {
+    render(<Over channel="picture" />);
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)').classList.contains('is-overlap')).toBe(false);
+    const e = end();
+    e.focus();
+    fireEvent.keyDown(e, { key: 'ArrowRight' });
+    expect(shown()).toMatch(/^1:40\.00–1:42\.05/);
+  });
+  it('hatches its band, and the neighbour it crosses does not limit its handles', () => {
+    render(<Over />);
+    const own = document.querySelector('.cf-strip__band:not(.is-neighbour)');
+    expect(own.classList.contains('is-overlap')).toBe(true);
+    const e = end();
+    e.focus();
+    fireEvent.keyDown(e, { key: 'ArrowRight' });
+    expect(shown()).toMatch(/^1:40\.00–1:42\.05/);
+  });
+  it('a neighbour that only touches it is not an overlap, and still stops the edge', () => {
+    render(<Over other={[102, 103]} />);
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)').classList.contains('is-overlap')).toBe(false);
+    const e = end();
+    e.focus();
+    fireEvent.keyDown(e, { key: 'ArrowRight' });
+    expect(shown()).toMatch(/^1:40\.00–1:42\.00/);
+  });
+});
+
+describe('the part in hand off the window', () => {
+  it('draws no band when the strip shows another stretch of the film (it left a sliver at the edge)', () => {
+    render(<Harness initial={[100, 104]} />);
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)')).toBeTruthy();
+    act(() => { stripView.request([200, 212]); });
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)')).toBeNull();
+  });
+});
+
+describe('the waveform on the strip (Task 13)', () => {
+  it('with no peaks, the strip has no canvas and no wave class', () => {
+    show();
+    expect(document.querySelector('.cf-strip canvas')).toBeNull();
+    expect(document.querySelector('.cf-strip__track.has-wave')).toBeNull();
+  });
+  it('with peaks over the window, the wave sits in the track and the track says so', async () => {
+    const { reviewPeaks } = await import('./reviewPeaks.js');
+    reviewPeaks.setClips('42', [{ name: 'a', start: 90, end: 112, url: '/c/a.mp4', peaksUrl: '/p/a' }]);
+    const peaks = btoa(String.fromCharCode(...Array.from({ length: 22 * 200 }, (_, i) => i % 200)));
+    const api = async () => ({ v: 1, start: 90, end: 112, rate: 200, peaks });
+    const { usePeaks } = await import('./reviewPeaks.js');
+    // The strip uses the default api (mocked above to answer {}); seed the cache through the hook's own api instead.
+    const { renderHook } = await import('@testing-library/react');
+    renderHook(() => usePeaks(94, 108, { api }));
+    await waitFor(() => expect(reviewPeaks.loaded('/p/a')).toBeTruthy());
+    show();
+    expect(document.querySelector('.cf-strip__track canvas.cf-strip__wave[data-wave="on"]')).not.toBeNull();
+    expect(document.querySelector('.cf-strip__track.has-wave')).not.toBeNull();
+    reviewPeaks.setClips(null, []);
   });
 });
