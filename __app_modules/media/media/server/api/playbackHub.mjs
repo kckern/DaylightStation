@@ -67,16 +67,21 @@ function serializeCommandResult(result) {
   };
 }
 
+// The hub declined for a reason a person can act on (nothing playing, the
+// wind-down session is over, its policy says no): not success, not an outage.
+const DECLINED_SKIP_REASONS = new Set(['not_playing', 'session_ended', 'not_allowed']);
+
 /**
  * Decide partial-failure HTTP status for POST /command.
  * @param {{applied: string[], skipped: Array<{color: string, reason: string}>}} result
- * @returns {200 | 502}
+ * @returns {200 | 409 | 502}
  */
 function commandHttpStatus(result) {
   const applied = result.applied ?? [];
   const skipped = result.skipped ?? [];
   if (applied.length > 0) return 200;
   if (skipped.length === 0) return 200;
+  if (skipped.every((s) => DECLINED_SKIP_REASONS.has(s.reason))) return 409;
   // All-skipped: 502 only when every skip is terminal (unreachable / not-found).
   const allTerminal = skipped.every((s) => TERMINAL_SKIP_REASONS.has(s.reason));
   return allTerminal ? 502 : 200;

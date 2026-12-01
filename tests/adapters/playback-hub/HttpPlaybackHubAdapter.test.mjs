@@ -330,7 +330,8 @@ describe('HttpPlaybackHubAdapter', () => {
       server = listening.server;
       adapter = new HttpPlaybackHubAdapter({ httpClient: server?.httpClient,
         baseUrl: `http://127.0.0.1:${listening.port}`,
-        requestTimeoutSec: 0.1
+        requestTimeoutSec: 0.1,
+        commandTimeoutSec: 0.1
       });
       const cmd = new PlayCommand({ action: 'pause' });
       const err = await adapter.sendCommand(cmd, [makeDevice('red')]).then(() => null, e => e);
@@ -442,6 +443,33 @@ describe('HttpPlaybackHubAdapter', () => {
       await adapter.sendCommand(new PlayCommand({ action: 'play', queue: QueueRef.parse('plex:1') }), [makeDevice('red')]);
       expect(seen.body).not.toHaveProperty('shuffle');
       expect(seen.body).not.toHaveProperty('start');
+    });
+  });
+
+  describe('timeouts', () => {
+    const slowHub = (ms) => listenWith((req, res) => {
+      req.on('data', () => {});
+      req.on('end', () => setTimeout(() => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(req.url === '/api/play'
+          ? { ok: true, action: 'stop', applied: ['red'], skipped: [], applied_count: 1, skipped_count: 0 }
+          : []));
+      }, ms));
+    });
+
+    it('commands get commandTimeoutSec, longer than a status read', async () => {
+      const listening = await slowHub(300);
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({
+        httpClient: server.httpClient, baseUrl: 'http://hub', requestTimeoutSec: 0.1, commandTimeoutSec: 2
+      });
+      const result = await adapter.sendCommand(new PlayCommand({ action: 'stop' }), [makeDevice('red')]);
+      expect(result.applied).toEqual(['red']);
+      await expect(adapter.getStatus()).rejects.toMatchObject({ code: 'HUB_TIMEOUT' });
+    });
+
+    it('rejects a non-positive commandTimeoutSec', () => {
+      expect(() => new HttpPlaybackHubAdapter({ baseUrl: 'http://hub', commandTimeoutSec: 0 })).toThrow(InfrastructureError);
     });
   });
 

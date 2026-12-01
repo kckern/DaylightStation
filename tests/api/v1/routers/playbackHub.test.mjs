@@ -247,6 +247,40 @@ describe('POST /api/v1/playback-hub/command', () => {
     expect(container.sendHubCommand.execute).toHaveBeenCalledWith(expect.objectContaining({ shuffle: true, start: 'plex:2' }));
   });
 
+  for (const reason of ['not_playing', 'session_ended', 'not_allowed']) {
+    it(`409 — applied:[], every skip a hub decline (${reason}), body kept`, async () => {
+      const skipped = [{ color: 'red', reason, message: 'Red said no.' }];
+      const container = makeFakeContainer({
+        sendHubCommand: vi.fn().mockResolvedValue({ applied: [], skipped }),
+      });
+      const res = await request(buildApp(container))
+        .post('/api/v1/playback-hub/command')
+        .send({ action: 'pause', target: 'red' });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ ok: true, applied: [], skipped });
+    });
+  }
+
+  it('502 — applied:[], skipped:[unknown_target] (all terminal)', async () => {
+    const container = makeFakeContainer({
+      sendHubCommand: vi.fn().mockResolvedValue({
+        applied: [], skipped: [{ color: 'red', reason: 'unknown_target', message: 'No speaker is called red.' }],
+      }),
+    });
+    const res = await request(buildApp(container)).post('/api/v1/playback-hub/command').send({ action: 'pause', target: 'red' });
+    expect(res.status).toBe(502);
+  });
+
+  it('200 — one applied, others declined', async () => {
+    const container = makeFakeContainer({
+      sendHubCommand: vi.fn().mockResolvedValue({
+        applied: ['blue'], skipped: [{ color: 'red', reason: 'not_playing', message: 'x' }],
+      }),
+    });
+    const res = await request(buildApp(container)).post('/api/v1/playback-hub/command').send({ action: 'pause', target: 'red,blue' });
+    expect(res.status).toBe(200);
+  });
+
   it('502 — applied:[], skipped:[failed] (all terminal: the hub answered with an error)', async () => {
     const container = makeFakeContainer({
       sendHubCommand: vi.fn().mockResolvedValue({

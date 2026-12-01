@@ -75,6 +75,13 @@ export function mapHubStatus(json) {
 /** A Fix waits for audio (~45 s) after a reconnect attempt (~20 s, twice). */
 const FIX_TIMEOUT_MS = 120000;
 
+/**
+ * Commands wait longer than status reads: a play or stop answers at once on a
+ * current hub, but `disconnect` waits up to 25 s for BlueZ, and an older hub
+ * answers a play only after its Home Assistant light call (with retries).
+ */
+export const COMMAND_TIMEOUT_SEC_DEFAULT = 30;
+
 /** How long a /api/features answer (or its absence) stands before asking again. */
 export const FEATURES_TTL_MS = 5 * 60 * 1000;
 
@@ -83,6 +90,7 @@ const skipEntry = (color, reason, message) => (message ? { color, reason, messag
 export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
   /** @type {string} */ #baseUrl;
   /** @type {number} */ #timeoutMs;
+  /** @type {number} */ #commandTimeoutMs;
   /** @type {object} */ #logger;
   /** @type {import('../../0_system/services/HttpClient.mjs').HttpClient} */ #httpClient;
   /** @type {string[]} */ #features = [];
@@ -97,7 +105,7 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
    *   httpClient?: import('../../0_system/services/HttpClient.mjs').HttpClient
    * }} opts
    */
-  constructor({ baseUrl, requestTimeoutSec = 2, logger, httpClient, now } = {}) {
+  constructor({ baseUrl, requestTimeoutSec = 2, commandTimeoutSec = COMMAND_TIMEOUT_SEC_DEFAULT, logger, httpClient, now } = {}) {
     super();
     if (typeof baseUrl !== 'string' || baseUrl.length === 0) {
       throw new InfrastructureError('HttpPlaybackHubAdapter requires baseUrl', {
@@ -111,6 +119,12 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
     }
     this.#baseUrl = baseUrl.replace(/\/$/, '');
     this.#timeoutMs = Math.max(1, Math.round(requestTimeoutSec * 1000));
+    if (typeof commandTimeoutSec !== 'number' || !Number.isFinite(commandTimeoutSec) || commandTimeoutSec <= 0) {
+      throw new InfrastructureError('HttpPlaybackHubAdapter.commandTimeoutSec must be a positive number', {
+        code: 'INVALID_CONFIG', field: 'commandTimeoutSec', value: commandTimeoutSec
+      });
+    }
+    this.#commandTimeoutMs = Math.max(this.#timeoutMs, Math.round(commandTimeoutSec * 1000));
     this.#logger = logger || console;
     this.#httpClient = httpClient || new HttpClient({ logger: this.#logger });
     this.#now = typeof now === 'function' ? now : () => Date.now();
@@ -194,7 +208,7 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
     }
     const targetColors = targets.map(d => d.color.value);
     const body = this.#buildPlayBody(playCommand, targetColors);
-    const response = await this.#request('POST', '/api/play', body);
+    const response = await this.#request('POST', '/api/play', body, this.#commandTimeoutMs);
 
     const listed = response.body && typeof response.body === 'object'
       && Array.isArray(response.body.applied) && Array.isArray(response.body.skipped);

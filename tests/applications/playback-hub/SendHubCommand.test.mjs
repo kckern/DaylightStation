@@ -202,7 +202,23 @@ describe('SendHubCommand', () => {
       { code: 'HUB_HTTP_ERROR', status: 500 }));
     const result = await useCase.execute({ action: 'pause', target: 'red' });
     expect(result.applied).toEqual([]);
-    expect(result.skipped).toEqual([{ color: 'red', reason: 'failed', message: 'playback hub /api/play returned 500' }]);
+    expect(result.skipped).toEqual([{ color: 'red', reason: 'failed',
+      message: "red: the hub couldn't run that command (it may need an update)." }]);
+  });
+
+  it('old hub 500 message names the speaker by its label; the detail goes to the log', async () => {
+    const warns = [];
+    const logger = { info() {}, warn: (evt, data) => warns.push([evt, data]) };
+    useCase = new SendHubCommand({ headsetHubGateway: gateway, hubConfigRepository: repo, logger });
+    repo.setConfig(makeConfig([new HubDevice({
+      position: new SlotPosition(1), color: new SlotColor('grey'), mac: 'AA:BB:CC:00:30:07',
+      class: new SlotClass('private'), volumeBounds: new VolumeBounds({}), extras: { label: 'Bedroom Bulb Speaker' }
+    })]));
+    gateway.setCommandError(new InfrastructureError('playback hub /api/play returned 500', { code: 'HUB_HTTP_ERROR', status: 500 }));
+    const result = await useCase.execute({ action: 'pause', target: 'grey' });
+    expect(result.skipped[0].message).toBe("Bedroom Bulb Speaker: the hub couldn't run that command (it may need an update).");
+    expect(warns.find(([e]) => e === 'playback-hub.command.hub_error')[1])
+      .toMatchObject({ error: 'playback hub /api/play returned 500', status: 500 });
   });
 
   it("hub skip reasons and messages pass through; result shape only gains fields", async () => {

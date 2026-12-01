@@ -35,6 +35,15 @@ import { QueueRef } from "../../../domain/playback-hub/value-objects/QueueRef.mj
 import { CommandResult } from "../../../domain/playback-hub/value-objects/CommandResult.mjs";
 
 const GROUP_TARGETS = new Set(['all', 'all-private', 'all-public']);
+/** The name a person knows a speaker by: its configured label or name, else its color. */
+function speakerLabel(device) {
+  const extras = device?.extras && typeof device.extras === 'object' ? device.extras : {};
+  for (const key of ['label', 'name']) {
+    if (typeof extras[key] === 'string' && extras[key].trim()) return extras[key].trim();
+  }
+  return device?.color?.value ?? 'The speaker';
+}
+
 const TRANSPORT_CAUSE = Object.freeze({ HUB_TIMEOUT: 'timeout', HUB_NETWORK_ERROR: 'network' });
 
 export class SendHubCommand {
@@ -122,11 +131,16 @@ export class SendHubCommand {
           });
           skipped.push({ color, reason: 'unreachable', cause });
         } else {
-          // The hub answered, with an error (an older hub answers 500 on a skip).
+          // The hub answered, with an error (an older hub answers 500 on a
+          // skip). The person reads a sentence; the detail stays in the log.
           this.#logger.warn?.('playback-hub.command.hub_error', {
             color, action, code: err.code, status: err.context?.status ?? err.status, error: err.message
           });
-          skipped.push({ color, reason: 'failed', message: err.message });
+          skipped.push({
+            color,
+            reason: 'failed',
+            message: `${speakerLabel(device)}: the hub couldn't run that command (it may need an update).`
+          });
         }
       }
     }
