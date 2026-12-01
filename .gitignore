@@ -103,6 +103,7 @@ config.app-local.yml
 !scripts/audit-ui-tokens.test.mjs
 !scripts/audit-css-ownership.mjs
 !scripts/audit-css-ownership.baseline.json
+!scripts/audit-direct-fs-cli-baseline.json
 !scripts/audit-css-ownership.test.mjs
 !scripts/audit-public-tree.mjs
 *.log
