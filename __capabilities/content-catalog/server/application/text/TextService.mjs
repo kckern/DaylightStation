@@ -131,8 +131,9 @@ export class TextService {
     // the text, its anchors and its id are that chapter's.
     const own = item.id ? canonicalTextId(item.id) : null;
     // Talks only: LocalContentAdapter answers a conference id (`talk:ldsgc/ldsgc202510`)
-    // with a talk it picked from the folder. A conference has no text of its own, so a
-    // talk that is not the one asked for is not_found (scripture keeps the chapter pick).
+    // or a folder alias (a `latest`-style id) with a talk it picked from the folder.
+    // Neither has text of its own, so a talk that is not the one asked for is
+    // not_found (scripture keeps the chapter pick for a volume id).
     if (kind === 'talk' && own && own !== requested) return { kind: 'not_found' };
     const id = own && textKindOf(own) === kind ? own : requested;
     const blocks = this.#blocks(kind, item);

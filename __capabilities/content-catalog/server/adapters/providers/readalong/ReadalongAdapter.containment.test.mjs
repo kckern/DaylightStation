@@ -38,6 +38,26 @@ describe('ReadalongAdapter scripture containment', () => {
   });
 
   it.each([
+    ['a chapter reference', 'readalong:scripture/alma-32'],
+    ['a text version and a reference', 'readalong:scripture/sebom/alma-32'],
+    ['a bare verse id', 'readalong:scripture/34541'],
+    ['the full volume/version/verse path', 'readalong:scripture/bom/sebom/34541'],
+  ])('still resolves %s', async (_, id) => {
+    const item = await adapter.getItem(id);
+    expect(item?.id).toBe('readalong:scripture/bom/sebom/34541');
+    expect(item?.content?.data?.[0]?.text).toBe('The real chapter.');
+  });
+
+  it('still selects a chapter for a volume id', async () => {
+    const item = await adapter.getItem('readalong:scripture/bom');
+    expect(item?.id).toBe('readalong:scripture/bom/sebom/34541');
+    expect(item?.content?.data?.[0]?.text).toBe('The real chapter.');
+  });
+
+  it.each([
+    'readalong:scripture/sebom/../alma-32',
+    'readalong:scripture/sebom/./alma-32',
+    'readalong:scripture/sebom//alma-32',
     'readalong:scripture/bom/../34541',
     'readalong:scripture/bom/./34541',
     'readalong:scripture/../rex/34541',

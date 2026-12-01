@@ -3,9 +3,9 @@ import { splatPath } from '#api/utils/wildcard.mjs';
 
 const TEXT_CACHE_CONTROL = 'private, max-age=3600';
 
-/** A whole number >= 0 from a JSON number or a numeric string; NaN for anything else. */
+/** A whole number >= 0 from a JSON number or a string of digits only; NaN for anything else. */
 function wholeNumber(v) {
-  const n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : NaN);
   return Number.isInteger(n) && n >= 0 ? n : NaN;
 }
 
@@ -34,7 +34,7 @@ function anchorBody(body) {
  * POST /anchors/:source/<id>   body `{block, positionMs, rev}` ("The reading is here", spec 4.4)
  *   200 `{timing}`, the merged timing (source `anchored`), with the new ETag
  *   400 no id, or a body that is not a whole block index, a whole position in ms and a rev
- *       (numeric strings are accepted and coerced; the service is never called)
+ *       (strings of digits are accepted and coerced; the service is never called)
  *   404 unknown item, a container, or an item with no text
  *   409 `{error:'refused', why}` (`rev` | `not-timed` | `position` | `order`)
  *   502 the catalog or the anchor file could not be read or written
@@ -74,6 +74,8 @@ export function createTextRouter({ textService, logger = {} } = {}) {
     }
   });
 
+  // app.mjs already parses JSON bodies for every route; this parser keeps the router
+  // whole when it is mounted alone (router tests) and is skipped once a body is parsed.
   router.post('/anchors/:source{/*splat}', express.json({ limit: '4kb' }), async (req, res) => {
     const { source } = req.params;
     const localId = splatPath(req);

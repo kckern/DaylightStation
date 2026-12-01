@@ -18,6 +18,15 @@ import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.
 import { generateReference } from 'scripture-guide';
 
 /**
+ * True when an item path has an empty, `.` or `..` segment. The scripture resolver
+ * copies id segments into the text and audio paths (a version, a recording), so such
+ * an id could move a read; it answers no item, checked once before the resolver runs.
+ */
+function hasUnsafeSegment(itemPath) {
+  return itemPath.split('/').some(seg => seg === '' || seg === '.' || seg === '..');
+}
+
+/**
  * Adapter for follow-along readalong content (scripture, talks, poetry).
  * Uses the 'readalong:' prefix for compound IDs.
  *
@@ -87,6 +96,7 @@ export class ReadalongAdapter {
     const localId = id.replace(/^readalong:/, '');
     const [collection, ...rest] = localId.split('/');
     let itemPath = rest.join('/');
+    if (itemPath && hasUnsafeSegment(itemPath)) return null;
     const collectionPath = path.join(this.dataPath, collection);
     const mediaCollectionPath = path.join(this._getMediaBasePath(collection), collection);
 
@@ -152,11 +162,7 @@ export class ReadalongAdapter {
     // content (poetry, talks), use exact path matching.
     let metadata;
     if (resolvedMeta?.verseId) {
-      // The resolver copies id segments into textPath, so `.` / `..` there would move
-      // the folder read (to the volume, or the collection root): no item for those.
-      const textDir = path.dirname(textPath);
-      const climbs = textDir.split('/').some(seg => seg === '.' || seg === '..');
-      const parentDir = climbs ? null : buildContainedPath(path.resolve(collectionPath), textDir);
+      const parentDir = buildContainedPath(path.resolve(collectionPath), path.dirname(textPath));
       if (!parentDir) return null;
       metadata = loadYamlByPrefix(parentDir, resolvedMeta.verseId);
     } else {
@@ -962,6 +968,7 @@ export class ReadalongAdapter {
     const localId = id.replace(/^readalong:/, '');
     const [collection, ...rest] = localId.split('/');
     const itemPath = rest.join('/');
+    if (itemPath && hasUnsafeSegment(itemPath)) return null;
     const collectionPath = path.join(this.dataPath, collection);
     const mediaCollectionPath = path.join(this._getMediaBasePath(collection), collection);
 
@@ -997,11 +1004,7 @@ export class ReadalongAdapter {
     // Load item metadata (prefix-based for scripture, exact for others)
     let metadata;
     if (resolvedMeta?.verseId) {
-      // The resolver copies id segments into textPath, so `.` / `..` there would move
-      // the folder read (to the volume, or the collection root): no item for those.
-      const textDir = path.dirname(textPath);
-      const climbs = textDir.split('/').some(seg => seg === '.' || seg === '..');
-      const parentDir = climbs ? null : buildContainedPath(path.resolve(collectionPath), textDir);
+      const parentDir = buildContainedPath(path.resolve(collectionPath), path.dirname(textPath));
       if (!parentDir) return null;
       metadata = loadYamlByPrefix(parentDir, resolvedMeta.verseId);
     } else {

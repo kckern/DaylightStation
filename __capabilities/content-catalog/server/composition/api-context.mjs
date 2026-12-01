@@ -138,10 +138,13 @@ export function createTextApi({ contentCatalog, configService, dataPath, logger 
   const textLogger = logger?.child?.({ module: 'text' }) ?? logger;
   // With no household path there is nowhere to keep anchors: a null store answers no
   // anchors (no warning on every read) and refuses saves (an anchor post answers failed).
-  const anchorStore = typeof configService?.getHouseholdPath === 'function'
-    ? new YamlTextAnchorStore({ resolvePath: (rel) => `${configService.getHouseholdPath(rel)}.yml` })
-    : new NullTextAnchorStore();
-  if (anchorStore instanceof NullTextAnchorStore) textLogger?.warn?.('text.anchor.store-unavailable', { reason: 'no household path' });
+  let anchorStore;
+  if (typeof configService?.getHouseholdPath === 'function') {
+    anchorStore = new YamlTextAnchorStore({ resolvePath: (rel) => `${configService.getHouseholdPath(rel)}.yml` });
+  } else {
+    anchorStore = new NullTextAnchorStore();
+    textLogger?.warn?.('text.anchor.store-unavailable', { reason: 'no household path' });
+  }
   const textService = new TextService({
     contentCatalog,
     anchorStore,
