@@ -326,3 +326,44 @@ describe('invalidate reaches the shared completion read', () => {
     expect(forwarded).toEqual(['learner1']);
   });
 });
+
+describe('TermVerdictService live days are computed together (2026-12-01: ~2 s board term reads)', () => {
+  it('today and yesterday are projected concurrently, not one after the other', async () => {
+    const started = [];
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const completion = {
+      async execute({ learnerId, studyDay = null }) {
+        started.push(studyDay ?? TODAY);
+        await gate;
+        return { learnerId, studyDate: studyDay ?? TODAY, excused: [], faults: [], state: 'complete', sections: [] };
+      },
+    };
+    const service = new TermVerdictService({
+      getLearnerDayCompletion: completion, cache: new MemoryCache(), academicPeriods: periods,
+      window: { from: '2026-09-01' }, timezone: 'America/Los_Angeles', clock: () => new Date(NOW), logger: silent,
+    });
+    const reading = service.read('kid');
+    await settle();
+    expect(started.sort()).toEqual(['2026-09-08', TODAY]);
+    release();
+    expect((await reading).days.at(-1).studyDay).toBe(TODAY);
+  });
+});
+
+describe('TermVerdictService.invalidateAll', () => {
+  it('voids every learner\'s fresh live rows (a calendar or plan edit announces no learner)', async () => {
+    let at = NOW;
+    const completion = completionDouble();
+    const service = new TermVerdictService({
+      getLearnerDayCompletion: completion, cache: new MemoryCache(), academicPeriods: periods,
+      window: { from: '2026-09-01' }, timezone: 'America/Los_Angeles', clock: () => new Date(at), logger: silent,
+    });
+    await service.read('kid'); await service.read('other'); await settle();
+    at = `${TODAY}T18:00:10.000Z`;
+    completion.asked.length = 0;
+    service.invalidateAll();
+    await service.read('kid'); await service.read('other');
+    expect(completion.asked.sort()).toEqual(['2026-09-08', '2026-09-08', TODAY, TODAY]);
+  });
+});

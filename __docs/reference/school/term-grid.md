@@ -165,7 +165,10 @@ widens them.
 `household/school/records/verdicts/<learnerId>/<termId>.yml` holds the
 ladder's output per day with the ladder's version. It is a cache, not a
 record: delete it and the next read rebuilds. Today and yesterday are
-recomputed on read (held for a minute so the board can poll — and shared in
+recomputed on read, both at once, and then held until new evidence for the
+learner (any completion input or School fact on the bus; a fact naming no
+learner voids everyone's) or 15 minutes, whichever comes first — so the board's
+5-minute poll is a cache read. They are also shared in
 memory from the moment one read starts them, so concurrent reads and the
 earnings roster's per-learner reads project each live day once rather than
 waiting for the queued cache write); older days are

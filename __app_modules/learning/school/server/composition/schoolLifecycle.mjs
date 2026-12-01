@@ -189,6 +189,9 @@ import { studentDisplayName } from "./studentNames.mjs";
 import { vendorFontDirFor, setDefaultVendorFontDir } from "../rendering/documents/vendorFonts.mjs";
 import { remediationHoldAfterStudyDays, remediationMaxRounds } from "../domain/sessions/remediationLineage.mjs";
 
+/** Backstop for the term grid's today/yesterday rows; invalidation is the real freshness. */
+const TERM_LIVE_ROW_FRESH_MS = 15 * 60_000;
+
 /**
  * Tokens are printed and carried around a house; a predictable stream would let
  * one child's ticket be guessed from another's. `crypto.randomUUID` is seeded
@@ -1720,6 +1723,11 @@ export async function createSchoolLifecycle({
       window: lifecycleCfg.board?.term ?? null,
       timezone, clock, logger, householdSchedule: liveCalendar.schedule,
       makeupPolicy,
+      // Freshness comes from invalidation (completion inputs and every School
+      // fact, below); this is only the backstop for what nothing announces.
+      // At 60 s every 5-minute board poll replayed today and yesterday for
+      // each learner (~2 s a read under load, 2026-12-01).
+      freshMs: TERM_LIVE_ROW_FRESH_MS,
     });
     // Any completion input makes today's cached row out of date at once, so a
     // payout settled seconds later reads the day as it now is.
@@ -1757,6 +1765,12 @@ export async function createSchoolLifecycle({
     schoolRealtime.onDayReadInputChanged(({ learnerId = null, scope = null } = {}) => (
       learnerId ? dayReadIndex.invalidate(learnerId, { scope }) : dayReadIndex.invalidateAll()
     ));
+    // The same facts make the term grid's live cells out of date.
+    if (termVerdicts) {
+      schoolRealtime.onDayReadInputChanged(({ learnerId = null } = {}) => (
+        learnerId ? termVerdicts.invalidate(learnerId) : termVerdicts.invalidateAll()
+      ));
+    }
   }
   const lifecycleAgendaResource = new SchoolLifecycleAgendaResource({
     buildAgenda, previewAgenda, pngRenderer: receiptPngRenderer, roster: schoolRoster,

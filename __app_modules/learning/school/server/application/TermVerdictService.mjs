@@ -50,6 +50,7 @@ export class TermVerdictService {
   #householdSchedule = null;
   #makeupPolicy = () => DEFAULT_MAKEUP_POLICY;
   #changedAt = new Map(); // learnerId -> ms of the last completion input (see `invalidate`)
+  #changedAllAt = -Infinity; // ms of the last input that named no learner (see `invalidateAll`)
   // `${learnerId}|${day}|${today}` -> {startedMs, promise}: today's/yesterday's
   // live projections, shared while they are in flight and for `freshMs` after,
   // by the same rule as a cached row. The cache only learns of a row when its
@@ -146,6 +147,19 @@ export class TermVerdictService {
     // The shared in-flight projection behind every completion read must not
     // be joined by a read that arrives after the evidence did.
     this.#completion.invalidate?.(learnerId);
+  }
+
+  /**
+   * An input that names no learner (a calendar, plan or config edit): every
+   * learner's today and yesterday rows computed before it are void.
+   */
+  invalidateAll() {
+    this.#changedAllAt = this.#clock().getTime();
+    this.#completion.invalidateAll?.();
+  }
+
+  #changedAtFor(learnerId) {
+    return Math.max(this.#changedAt.get(learnerId) ?? -Infinity, this.#changedAllAt);
   }
 
   /** The term the grid draws for `today` (or the named one). Null outside every period. */
@@ -260,19 +274,18 @@ export class TermVerdictService {
     const stale = [];
     const rows = {};
 
-    const changedAt = this.#changedAt.get(learnerId) ?? -Infinity;
+    const changedAt = this.#changedAtFor(learnerId);
     const owned = [];
+    // Today and yesterday are projected together (each is a full replay,
+    // ~1 s under load): started here, awaited after the walk.
+    const liveDays = [];
     for (const day of termDaysFor(term.from, last)) {
       const row = valid[day] ?? null;
       const computedMs = row?.computedAt ? Date.parse(row.computedAt) : NaN;
       const recent = nowMs - computedMs < this.#freshMs && computedMs > changedAt;
       if ((day === today || day === yesterday) && !recent) {
-        const live = this.#liveDay(learnerId, day, today, { nowMs, changedAt });
-        // eslint-disable-next-line no-await-in-loop
-        const row = await live.promise;
-        rows[day] = row;
-        // Only the read that computed the row queues its merge.
-        if (live.owner) { fresh[day] = row; owned.push(live); }
+        rows[day] = null; // keeps the term's day order
+        liveDays.push({ day, live: this.#liveDay(learnerId, day, today, { nowMs, changedAt }) });
         continue;
       }
       const retryDue = row?.state === 'unknown' && row.reason !== 'pending'
@@ -287,6 +300,13 @@ export class TermVerdictService {
       stale.push(day);
       rows[day] = row ?? pendingRow(day, today);
     }
+
+    const settled = await Promise.all(liveDays.map(({ live }) => live.promise));
+    liveDays.forEach(({ day, live }, i) => {
+      rows[day] = settled[i];
+      // Only the read that computed the row queues its merge.
+      if (live.owner) { fresh[day] = settled[i]; owned.push(live); }
+    });
 
     if (Object.keys(fresh).length) {
       // Once the merge lands the cache answers for these rows again.
