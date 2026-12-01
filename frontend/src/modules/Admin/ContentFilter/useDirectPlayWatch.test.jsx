@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useDirectPlayWatch } from './useDirectPlayWatch.js';
 
+const warns = [];
+vi.mock('../../../lib/logging/Logger.js', () => { const l = { warn: (...a) => warns.push(a), info() {}, debug() {}, error() {}, child: () => l }; return { default: () => l }; });
+
 const mkEl = (over = {}) => Object.assign(new EventTarget(), {
   readyState: 0, paused: true, seeking: false, currentTime: 0, error: null,
 }, over);
@@ -29,6 +32,26 @@ describe('useDirectPlayWatch', () => {
     vi.advanceTimersByTime(1000);
     el2.error = { code: 4 }; el2.dispatchEvent(new Event('error'));
     expect(onFail).toHaveBeenCalledWith(expect.objectContaining({ cause: 'unsupported', code: 4 }));
+  });
+
+  it('an element already loaded when attached does not fall back while paused', () => {
+    el.readyState = 2;
+    mount();
+    vi.advanceTimersByTime(20000);
+    expect(onFail).not.toHaveBeenCalled();
+  });
+
+  it('an element already in error when attached fails at once', () => {
+    el.error = { code: 4 };
+    mount();
+    expect(onFail).toHaveBeenCalledWith(expect.objectContaining({ cause: 'unsupported', code: 4 }));
+  });
+
+  it('logs the digits-only ratingKey', () => {
+    warns.length = 0;
+    el.error = { code: 3 };
+    mount({ ratingKey: 'plex:101' });
+    expect(warns.at(-1)[1]).toMatchObject({ ratingKey: '101' });
   });
 
   it('a network error (code 2) does not fail by itself', () => {

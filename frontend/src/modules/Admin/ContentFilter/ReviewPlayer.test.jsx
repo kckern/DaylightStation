@@ -7,7 +7,7 @@ const seen = [];
 const clipsAskedFor = [];
 vi.mock('./useReviewClips.js', () => ({ useReviewClips: (rk) => { clipsAskedFor.push(rk); } }));
 const fallBack = vi.fn();
-let playback = { mode: 'transcode', reason: 'server-no-direct', startSeconds: null };
+let playback = { mode: 'transcode', reason: 'browser-cannot-play', startSeconds: null };
 const watchArgs = [];
 vi.mock('./useReviewPlayback.js', () => ({ useReviewPlayback: () => ({ ...playback, fallBack }) }));
 vi.mock('./useDirectPlayWatch.js', () => ({ useDirectPlayWatch: (args) => { watchArgs.push(args); } }));
@@ -15,7 +15,7 @@ vi.mock('../../../../../__app_modules/media/media/browser/playback.mjs', () => (
 const { ReviewPlayer } = await import('./ReviewPlayer.jsx');
 
 describe('ReviewPlayer', () => {
-  beforeEach(() => { cleanup(); seen.length = 0; watchArgs.length = 0; fallBack.mockClear(); playback = { mode: 'transcode', reason: 'server-no-direct', startSeconds: null }; });
+  beforeEach(() => { cleanup(); seen.length = 0; watchArgs.length = 0; fallBack.mockClear(); playback = { mode: 'transcode', reason: 'browser-cannot-play', startSeconds: null }; });
   it('forces the filter on before the Player renders, without resume or progress logging (auxiliary), and clears it on unmount', async () => {
     const { findByTestId } = render(<MantineProvider><ReviewPlayer ratingKey="77" /></MantineProvider>);
     await findByTestId('player');

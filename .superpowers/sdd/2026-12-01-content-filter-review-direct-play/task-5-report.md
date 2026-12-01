@@ -23,3 +23,12 @@
 - `key` is `direct` for both direct and stream (they never switch between each other), `transcode` after fallback, so the Player remounts on fallback.
 ## Concerns
 - The `Suspense` fallback is now redundant with the pending branch but harmless (covers the lazy import).
+
+## Final fix wave
+- `useDirectPlayWatch.attach` now sets `loadedOnce = el.readyState >= 2` and fails at once on an `el.error` with code 3/4. The watch logs the digits-only `ratingKey`.
+- `reviewPlayback.js`: new reason `high-bit-depth` (in `REVIEW_PLAYBACK_REASONS`); a non-raw file with any video stream `bitDepth > 8` gets `transcode`, not `stream`. An empty or non-positive `level` is treated as missing (28 hex). 
+- Tests added: already-loaded element does not fall back; already-errored element fails at once; digits-only log key; high-bit-depth; level default; MKV fixture asserts `stream` and the `video/mp4; codecs=...` probe.
+- RED (new tests against the old source): 4 failed (2 watch, 2 playback); the MKV test already passed, as expected.
+- Page-spec and ReviewPlayer mocks now use reason `browser-cannot-play` for transcode.
+- Doc: Reasons list gained `multi-part`, `probe-unavailable`, `browser-can-play`, `high-bit-depth`, plus the code-4 sentence.
+- GREEN: `frontend/src/modules/Admin/ContentFilter` + `__app_modules/media/media/browser/content-filter`: 68 files passed, 1033 tests passed.

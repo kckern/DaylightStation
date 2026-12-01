@@ -7,6 +7,7 @@
 export const REVIEW_PLAYBACK_REASONS = Object.freeze([
   'fell-back', 'metadata-unavailable', 'multi-part', 'server-no-direct',
   'probe-unavailable', 'metadata-timeout', 'codec-string-unknown', 'browser-cannot-play', 'browser-can-play',
+  'high-bit-depth',
 ]);
 
 const PROFILE_HEX = { baseline: '42E0', 'constrained baseline': '42E0', main: '4D40', high: '6400' };
@@ -25,7 +26,7 @@ export function reviewMimeType(media0) {
   const profile = PROFILE_HEX[String(v?.profile ?? media0.videoProfile ?? '').toLowerCase()];
   if (!profile) return null;
   const lvl = Number(v?.level);
-  const level = (v?.level != null && Number.isFinite(lvl) ? lvl : 40)
+  const level = (Number.isFinite(lvl) && lvl > 0 ? lvl : 40)
     .toString(16).toUpperCase().padStart(2, '0');
   const aac = String(a?.profile || '').toLowerCase() === 'he-aac' ? 'mp4a.40.5' : 'mp4a.40.2';
   return `video/mp4; codecs="avc1.${profile}${level}, ${aac}"`;
@@ -53,5 +54,8 @@ export function chooseReviewPlayback({ media, probe, fallenBack = false }) {
   try { verdict = probe(mime); } catch { verdict = ''; }
   if (verdict !== 'probably') return out('transcode', 'browser-cannot-play', mime);
   const raw = media.mediaType === 'video' && /\/library\/parts\//.test(media.mediaUrl || '');
-  return raw ? out('direct', 'browser-can-play', mime) : out('stream', 'server-no-direct', mime);
+  if (raw) return out('direct', 'browser-can-play', mime);
+  // A 10-bit stream cannot be remuxed for an 8-bit decoder: Plex would re-encode it at full size.
+  if (streams(media0).some((s) => Number(s.streamType) === 1 && Number(s.bitDepth) > 8)) return out('transcode', 'high-bit-depth', mime);
+  return out('stream', 'server-no-direct', mime);
 }

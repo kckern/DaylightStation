@@ -28,6 +28,7 @@ export function useDirectPlayWatch({
 
   useEffect(() => {
     if (!active) return undefined;
+    const key = String(ratingKey ?? '').replace(/\D/g, '');
     let failed = false; let el = null; let loadedOnce = false; let waited = 0;
     const fail = (failure) => {
       if (failed) return;
@@ -38,7 +39,7 @@ export function useDirectPlayWatch({
       const target = e?.target || el;
       const code = target?.error?.code ?? el?.error?.code ?? null;
       if (code !== 3 && code !== 4) return;
-      logger().warn('content-filter.review-playback.error', { ratingKey, code, at: el?.currentTime ?? null });
+      logger().warn('content-filter.review-playback.error', { ratingKey: key, code, at: el?.currentTime ?? null });
       fail({ cause: code === 3 ? 'decode-error' : 'unsupported', code, at: el?.currentTime ?? null, waitedMs: null });
     };
     const onLoaded = () => { loadedOnce = true; };
@@ -46,7 +47,12 @@ export function useDirectPlayWatch({
       if (el) { el.removeEventListener('error', onError); el.removeEventListener('loadeddata', onLoaded); }
       el = next;
       loadedOnce = false; waited = 0;
-      if (el) { el.addEventListener('error', onError); el.addEventListener('loadeddata', onLoaded); }
+      if (el) {
+        el.addEventListener('error', onError); el.addEventListener('loadeddata', onLoaded);
+        // Events before this tick found the element are not replayed: read its state now.
+        loadedOnce = el.readyState >= 2;
+        if (el.error) onError({ target: el });
+      }
     };
     const resolve = () => { const next = getElRef.current?.() || null; if (next !== el) attach(next); };
     resolve();
@@ -56,7 +62,7 @@ export function useDirectPlayWatch({
       const waiting = !clipRef.current() && el.readyState < 3 && (el.seeking || !el.paused || !loadedOnce);
       waited = waiting ? waited + tickMs : 0;
       if (waited >= stallMs) {
-        logger().warn('content-filter.review-playback.stalled', { ratingKey, waitedMs: waited, readyState: el.readyState, at: el.currentTime });
+        logger().warn('content-filter.review-playback.stalled', { ratingKey: key, waitedMs: waited, readyState: el.readyState, at: el.currentTime });
         fail({ cause: 'stall', code: null, at: el.currentTime ?? null, waitedMs: waited });
       }
     }, tickMs);

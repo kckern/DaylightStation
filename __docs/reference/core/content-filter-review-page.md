@@ -699,13 +699,16 @@ loading state.
 - `server-no-direct`: Plex has no direct file, so the mode is `stream` when the browser can decode.
 - `codec-string-unknown` and `browser-cannot-play`: `transcode`.
 - `metadata-timeout` (Plex info took longer than the 3 s budget) and `metadata-unavailable` (the read failed): `transcode`.
+- `multi-part` (more than one version or part) and `probe-unavailable` (no `canPlayType` probe): `transcode`.
+- `browser-can-play`: the `direct` reason.
+- `high-bit-depth`: a video stream deeper than 8 bits is never `stream` (Plex would re-encode it at full size); `transcode`.
 - `fell-back`: `transcode` for the rest of the page load.
 
 The `mime` on the decided log is a probe string, `video/mp4; codecs=...`, even for an MKV film.
 
 **The watch** (`useDirectPlayWatch`) is active for `direct` and `stream`. A MediaError of code 3 (decode) or 4 (unsupported) fails at once. 8 s of wanting to play with fewer than 3 frames ready is a stall. Code 2 (network) is left to `__docs/reference/player/media-source-healing.md`. A paused stream and a stretch where a review clip plays never count.
 
-**The fallback.** A failure switches to `transcode` once per film per page load, and the capped Player starts at the position where it failed (`startSeconds`). A film that has fallen back is not tried direct again until the page reloads.
+**The fallback.** A failure switches to `transcode` once per film per page load, and the capped Player starts at the position where it failed (`startSeconds`). A film that has fallen back is not tried direct again until the page reloads. A code-4 error on a direct file falls back at once, and the film stays on transcode until reload.
 
 **Log events** (component `content-filter-review-playback`):
 - `content-filter.review-playback.decided` (info): `ratingKey`, `mode`, `reason`, `container`, `videoCodec`, `audioCodec`, `mime`, `decideMs`.

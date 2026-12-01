@@ -39,6 +39,23 @@ describe('reviewMimeType', () => {
   });
 });
 
+describe('final fix wave', () => {
+  it('a 10-bit video stream is refused for stream with high-bit-depth', () => {
+    const tenBit = { ...mkv, metadata: { Media: [withVideo({ bitDepth: 10 })].map((m) => ({ ...m, container: 'mkv' })) } };
+    expect(chooseReviewPlayback({ media: tenBit, probe: () => 'probably' })).toMatchObject({ mode: 'transcode', reason: 'high-bit-depth' });
+    expect(REVIEW_PLAYBACK_REASONS).toContain('high-bit-depth');
+  });
+  it('an empty or non-positive level is missing and defaults to 28 hex', () => {
+    expect(reviewMimeType(withVideo({ level: '' }))).toBe('video/mp4; codecs="avc1.640028, mp4a.40.2"');
+    expect(reviewMimeType(withVideo({ level: 0 }))).toBe('video/mp4; codecs="avc1.640028, mp4a.40.2"');
+  });
+  it('an MKV film streams, probed with the video/mp4 string', () => {
+    const probe = vi.fn(() => 'probably');
+    expect(chooseReviewPlayback({ media: mkv, probe })).toMatchObject({ mode: 'stream', reason: 'server-no-direct', container: 'mkv', mime: 'video/mp4; codecs="avc1.640028, mp4a.40.2"' });
+    expect(probe).toHaveBeenCalledWith('video/mp4; codecs="avc1.640028, mp4a.40.2"');
+  });
+});
+
 describe('chooseReviewPlayback', () => {
   it('plays direct when the server serves the raw part and the browser says probably', () => {
     const probe = vi.fn(() => 'probably');
