@@ -15,6 +15,7 @@ const loadFitnessConfig = (hid) => {
     haGateway: dependencies.householdAdapters?.has?.('home_automation') ? dependencies.householdAdapters.get('home_automation') : null,
     loadFitnessConfig,
     openaiAdapter: scopedGateway(dependencies.sharedAiGateway, { app: 'fitness' }),
+    onEvidenceChanged: dependencies.onEvidenceChanged ?? null,
     logger: rootLogger.child({ module: 'fitness' })
   });
   return { loadFitnessConfig, fitnessServices };

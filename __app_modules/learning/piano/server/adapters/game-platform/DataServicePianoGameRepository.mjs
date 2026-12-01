@@ -66,10 +66,19 @@ export class DataServicePianoGameRepository extends IPianoGameRepository {
   // first full read a listing costs one stat per file.
   #summaries = new Map();
 
-  constructor({ dataService, configService }) {
+  #onEvidenceChanged;
+
+  /** `onEvidenceChanged(source)` is told after a game is saved (a win can be a gem: the economy's Gem Board). */
+  constructor({ dataService, configService, onEvidenceChanged = null }) {
     super();
     this.dataService = dataService;
     this.configService = configService;
+    this.#onEvidenceChanged = onEvidenceChanged;
+  }
+
+  #told(written) {
+    try { this.#onEvidenceChanged?.('piano.board-game'); } catch { /* never fails the save */ }
+    return written;
   }
 
   /**
@@ -146,17 +155,17 @@ export class DataServicePianoGameRepository extends IPianoGameRepository {
   }
 
   saveRecord(gameId, userId, record) {
-    return this.dataService.user.write(
+    return this.#told(this.dataService.user.write(
       `apps/${gameId}/games/${Date.now()}.yml`, stamp({ ...record, user_id: userId }, 'created_at'), userId,
-    );
+    ));
   }
 
   saveArchive(gameId, userSegment, record) {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(record.played_on || '')
       ? record.played_on : new Date().toISOString().slice(0, 10);
-    return this.dataService.household.write(
+    return this.#told(this.dataService.household.write(
       `gaming/log/${gameId}/${day}/${userSegment}-${Date.now()}.yml`, stamp(record, 'archived_at'),
-    );
+    ));
   }
 
   // Async on purpose: a cold read is ~2000 files with full move lists (about

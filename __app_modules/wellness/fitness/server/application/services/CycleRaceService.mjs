@@ -12,10 +12,16 @@ import { parseRivalPoolQuery, rivalPoolEntries } from "../../domain/services/cyc
  * and the pace-rival pool (cycleRivalPool) read from the same index.
  */
 export class CycleRaceService {
-  constructor({ datastore, logger = null } = {}) {
+  /**
+   * @param {object} deps
+   * @param {(source: string) => void} [deps.onEvidenceChanged] - told after a race is saved
+   *   (the economy's Gem Board drops its kept board; a save announces nothing on the bus)
+   */
+  constructor({ datastore, logger = null, onEvidenceChanged = null } = {}) {
     if (!datastore) throw new Error('CycleRaceService requires datastore');
     this.datastore = datastore;
     this.logger = logger;
+    this.onEvidenceChanged = onEvidenceChanged;
   }
 
   save(record, householdId) {
@@ -25,7 +31,12 @@ export class CycleRaceService {
     const totalDistanceM = Object.values(record?.participants || {})
       .reduce((sum, p) => sum + (Number(p?.final_distance_m) || 0), 0);
     if (totalDistanceM <= 0) return null;
-    return this.datastore.save(record, householdId);
+    const saved = this.datastore.save(record, householdId);
+    const told = (file) => {
+      try { this.onEvidenceChanged?.('fitness.cycle-race'); } catch { /* never fails the save */ }
+      return file;
+    };
+    return typeof saved?.then === 'function' ? saved.then(told) : told(saved);
   }
   get(raceId, householdId) { return this.datastore.findById(raceId, householdId); }
   listByDate(date, householdId) { return this.datastore.findByDate(date, householdId); }

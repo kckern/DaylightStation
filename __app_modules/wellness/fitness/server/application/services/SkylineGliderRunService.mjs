@@ -14,11 +14,13 @@ function valid(record) {
 }
 
 export class SkylineGliderRunService {
-  constructor({ datastore, progress = null, logger = console } = {}) {
+  /** `onEvidenceChanged(source)` is told after a NEW run is saved (the economy's Gem Board). */
+  constructor({ datastore, progress = null, logger = console, onEvidenceChanged = null } = {}) {
     if (!datastore) throw new Error('SkylineGliderRunService requires datastore');
     this.datastore = datastore;
     this.progress = progress;
     this.logger = logger;
+    this.onEvidenceChanged = onEvidenceChanged;
   }
   async save(record, householdId) {
     if (!valid(record)) { const error = new Error('invalid Skyline Glider run'); error.code = 'INVALID_RUN'; throw error; }
@@ -36,6 +38,7 @@ export class SkylineGliderRunService {
     } catch (error) {
       this.logger.warn?.('fitness.skyline_glider.progress.record_failed', { runId: record.run.id, error: error.message });
     }
+    try { this.onEvidenceChanged?.('fitness.skyline-glider-run'); } catch { /* never fails the save */ }
     return { created: true, record, file };
   }
   get(runId, householdId) { return this.datastore.findById(runId, householdId); }

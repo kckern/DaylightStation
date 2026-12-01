@@ -89,7 +89,7 @@ import { readBoardCache, writeBoardCache } from "./boardCache.js";
 import TermModal from "./TermModal.jsx";
 import CoinCeremony from "./CoinCeremony.jsx";
 import { useCoinCeremony } from "./useCoinCeremony.js";
-import { SCHOOL_REFRESH_EVENTS, DAY_SCOPED_EVENTS, COINS_CHANGED, GEMS_LOOK_EVENT, coalescer } from "./schoolRefreshEvents.js";
+import { SCHOOL_REFRESH_EVENTS, DAY_SCOPED_EVENTS, COINS_CHANGED, coalescer } from "./schoolRefreshEvents.js";
 
 const REFRESH_MS = 5 * 60_000;
 /**
@@ -987,17 +987,10 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
   // change mid-burst is not read stale.
   const refreshCoinsRef = useRef(refreshCoins);
   refreshCoinsRef.current = refreshCoins;
-  // Coins minted or a day finished can mean a gem: the Portal's gem ceremony
-  // (SchoolApp) looks now instead of waiting out its minute poll. Each look is
-  // a fresh read, so a payout burst asks once, with the coalesced coin read.
-  const lookForGems = useCallback(() => {
-    try { window.dispatchEvent(new Event(GEMS_LOOK_EVENT)); } catch { /* no window, no ceremony */ }
-  }, []);
   const coinsBurst = useMemo(() => coalescer(() => {
     if (!aliveRef.current) return;
     refreshCoinsRef.current();
-    lookForGems();
-  }), [lookForGems]);
+  }), []);
   useEffect(() => () => coinsBurst.cancel(), [coinsBurst]);
   const onSchool = useCallback((payload) => {
     const event = payload?.event;
@@ -1027,7 +1020,7 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
     });
     rereadForEvent(learnerId, event, boardChangeFromSchoolEvent(payload));
     refreshCoins();
-  }, [studyDay, rosterIds, refreshCoins, coinsBurst, lookForGems, rereadForEvent]);
+  }, [studyDay, rosterIds, refreshCoins, coinsBurst, rereadForEvent]);
   useWebSocketSubscription('school', onSchool, [onSchool]);
 
   const onStateGates = useCallback((event) => {
@@ -1043,7 +1036,6 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
       const sameDay = !change?.studyDay || !studyDay || change.studyDay === studyDay;
       rereadForEvent(dayLearner, 'school.day-complete', sameDay ? change : null);
       refreshCoins();
-      lookForGems();
       return;
     }
     const current = event?.payload?.current;
@@ -1059,7 +1051,7 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
     refreshRings();
     refreshCoins();
     refresh(learnerId ? [learnerId] : null);
-  }, [rosterIds, refreshRings, refreshCoins, refresh, lookForGems, rereadForEvent, studyDay]);
+  }, [rosterIds, refreshRings, refreshCoins, refresh, rereadForEvent, studyDay]);
   useWebSocketSubscription('state-gates', onStateGates, [onStateGates]);
   // Date-scoped event handling above stays local; shared repair covers missed
   // notifications when the existing connection or the surface returns.

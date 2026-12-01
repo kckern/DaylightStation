@@ -24,7 +24,7 @@ import { NodeAsyncScheduler } from '#adapters/scheduling/NodeAsyncScheduler.mjs'
 import { createSheetMusicAdminService } from './composition/sheetMusicAdmin.mjs';
 
 /** Installed Piano assembly; callers supply cross-product contracts explicitly. */
-export async function createPianoModule({configService, userService, rootLogger, contentRegistry, householdId, contentPath, fitnessPlayableService, contentServices, eventBus, shortId, pianoBoardGameDayService, schoolLearnerDirectory, PianoConfigProjection, legitDecisionGateway = null, segmentDecisionGateway = null}) {
+export async function createPianoModule({configService, userService, rootLogger, contentRegistry, householdId, contentPath, fitnessPlayableService, contentServices, eventBus, shortId, pianoBoardGameDayService, schoolLearnerDirectory, PianoConfigProjection, legitDecisionGateway = null, segmentDecisionGateway = null, onEvidenceChanged = null}) {
   const pianoStudioDatastore = new YamlPianoStudioDatastore({
     configService,
     userService,
@@ -79,12 +79,15 @@ export async function createPianoModule({configService, userService, rootLogger,
     configService, userService, householdId,
     logger: rootLogger.child({ module: 'school-teacher-gate' }),
   });
+  // onEvidenceChanged: the economy's late-bound hook. A challenge attempt, a
+  // piece entry or a Polish award drops the Gem Board's kept board.
   const pianoAttemptStore = new YamlPianoAttemptStore({
     usersDir: join(configService.getDataDir(), 'users'),
+    onEvidenceChanged,
   });
   // Dated whole-piece Silver/Gold and Polish gem/diamond, read by the gem
   // economy's `piano-piece`, `piano-polish-gem` and `piano-polish-diamond` milestones.
-  const pianoPieceLog = createPianoPieceLog({ configService, logger: rootLogger.child({ module: 'piano-learn-coach' }) });
+  const pianoPieceLog = createPianoPieceLog({ configService, logger: rootLogger.child({ module: 'piano-learn-coach' }), onEvidenceChanged });
   // The segments the kiosk teaches (a household override, else the admin-approved
   // Learn file), so the home strip and the Polish reward follow a new
   // segmentation at once rather than at each child's next take.
@@ -241,5 +244,7 @@ export async function createPianoModule({configService, userService, rootLogger,
   // `segmentDecisionGateway` arrives scoped to { app: 'piano', feature: 'sheetmusic-segments' }.
   const sheetMusicAdminService = createSheetMusicAdminService({ configService, pianoStudioDatastore, rootLogger, segmentDecisionGateway });
 
-  return {router, sheetMusicAdminService, pianoStudioDatastore, composerSongStore, pianoContainer, pianoGameBudgetService, pianoDayActivity, pianoChallengeProfileService, schoolPianoChallengeCompletionService, schoolTeacherGate};
+  // The attempt store and piece log go out too, so the gem economy's piano
+  // achievements share their parse caches instead of building their own.
+  return {router, sheetMusicAdminService, pianoStudioDatastore, composerSongStore, pianoContainer, pianoGameBudgetService, pianoDayActivity, pianoChallengeProfileService, schoolPianoChallengeCompletionService, schoolTeacherGate, pianoAttemptStore, pianoPieceLog};
 }
