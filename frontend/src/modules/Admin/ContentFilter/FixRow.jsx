@@ -1,7 +1,8 @@
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@mantine/core';
-import { IconArrowBackUp, IconMinus, IconPlus, IconRestore } from '@tabler/icons-react';
+import { IconArrowBackUp, IconChevronDown, IconMinus, IconPlus, IconRestore } from '@tabler/icons-react';
 import { fineTimecode } from './TimingStrip.jsx';
-import { blurCaption, isCurrentEffect } from './EffectMenu.jsx';
+import { EffectMenu, blurCaption, isCurrentEffect } from './EffectMenu.jsx';
 import { EffectValueIcon } from './partVisuals.jsx';
 
 /**
@@ -11,30 +12,52 @@ import { EffectValueIcon } from './partVisuals.jsx';
  * carries a word; no accent colour (the chip of the active edge is outlined, not filled).
  */
 const STEP = 0.05;
+/** At or under this width (px) the effects collapse into one Effect menu and the two ways back shorten. */
+export const NARROW_PX = 600;
 const EDGES = [['In', 'In'], ['Out', 'Out']];
 
 export function FixRow({ open = false, row = null, span = [0, 0], activeEdge = 0, onActiveEdge = () => {}, onNudge = () => {},
   effects = [], onEffect = () => {}, canUndoTiming = false, onUndoTiming = () => {}, canReset = false, onReset = () => {},
-  disabled = false, maxHideSec = null, note = null }) {
+  disabled = false, edgesDisabled = false, maxHideSec = null, note = null }) {
+  // Measured, not a CSS switch: the narrow layout swaps controls, so only one set is ever in the page.
+  const root = useRef(null);
+  const [narrow, setNarrow] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    const el = root.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => { const w = el.getBoundingClientRect().width; setNarrow(w > 0 && w <= NARROW_PX); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const stepOff = disabled || edgesDisabled;
   return (
-    <div className="cf-fix" data-open={open ? 'true' : 'false'} role="group" aria-label="Fix timing or effect">
+    <div className="cf-fix" ref={root} data-open={open ? 'true' : 'false'} data-narrow={narrow ? 'true' : 'false'} role="group" aria-label="Fix timing or effect">
       {open ? (
-        <>
+        <div className="cf-fix__controls">
           {EDGES.map(([name], edge) => (
             <span key={name} className="cf-fix__edge">
-              <Button size="compact-sm" variant="default" className="cf-fix__step" disabled={disabled} aria-label={`${name} 50 ms earlier`}
+              <Button size="compact-sm" variant="default" className="cf-fix__step" disabled={stepOff} aria-label={`${name} 50 ms earlier`}
                 onClick={() => { onActiveEdge(edge); onNudge(edge, -STEP); }}><IconMinus size={14} aria-hidden="true" /></Button>
               <button type="button" className="cf-fix__chip" aria-pressed={activeEdge === edge} onClick={() => onActiveEdge(edge)}
                 title={`${name} edge: , and . nudge it`}>
                 <span className="cf-fix__chip-name">{name}</span>
                 <span className="cf-fix__time">{fineTimecode(span[edge])}</span>
               </button>
-              <Button size="compact-sm" variant="default" className="cf-fix__step" disabled={disabled} aria-label={`${name} 50 ms later`}
+              <Button size="compact-sm" variant="default" className="cf-fix__step" disabled={stepOff} aria-label={`${name} 50 ms later`}
                 onClick={() => { onActiveEdge(edge); onNudge(edge, STEP); }}><IconPlus size={14} aria-hidden="true" /></Button>
             </span>
           ))}
           <span className="cf-fix__divider" aria-hidden="true" />
-          {effects.map(([k, label, value]) => (
+          {narrow ? (
+            <EffectMenu row={row} maxHideSec={maxHideSec} opened={menuOpen} onChange={setMenuOpen} disabled={disabled}
+              onPick={(letter) => onEffect(letter)} position="top-start"
+              target={(
+                <Button size="compact-sm" variant="default" className="cf-fix__fx" disabled={disabled}>
+                  <span className="cf-fix__fx-in">Effect<IconChevronDown size={14} aria-hidden="true" /></span>
+                </Button>
+              )} />
+          ) : effects.map(([k, label, value]) => (
             <Button key={k} size="compact-sm" variant="default" className="cf-fix__fx" disabled={disabled} aria-pressed={isCurrentEffect(row, value)}
               title={value === 'blur' && blurCaption(row, maxHideSec) ? `${label}: ${blurCaption(row, maxHideSec)}` : undefined}
               onClick={() => onEffect(k.toLowerCase())}>
@@ -43,17 +66,18 @@ export function FixRow({ open = false, row = null, span = [0, 0], activeEdge = 0
           ))}
           {canUndoTiming || canReset ? <span className="cf-fix__divider" aria-hidden="true" /> : null}
           {canUndoTiming ? (
-            <Button size="compact-sm" variant="subtle" color="gray" className="cf-fix__back" disabled={disabled} onClick={onUndoTiming}>
-              <span className="cf-fix__fx-in"><IconArrowBackUp size={14} aria-hidden="true" />Undo timing change</span>
+            <Button size="compact-sm" variant="subtle" color="gray" className="cf-fix__back" disabled={disabled} onClick={onUndoTiming}
+              aria-label="Undo timing change" title="Undo timing change">
+              <span className="cf-fix__fx-in"><IconArrowBackUp size={14} aria-hidden="true" />{narrow ? 'Undo' : 'Undo timing change'}</span>
             </Button>
           ) : null}
           {canReset ? (
             <Button size="compact-sm" variant="subtle" color="gray" className="cf-fix__back" disabled={disabled} onClick={onReset}
-              title="Drop the hand fix and use the measured timing">
-              <span className="cf-fix__fx-in"><IconRestore size={14} aria-hidden="true" />Back to measured timing</span>
+              aria-label="Back to measured timing" title="Back to measured timing: drop the hand fix">
+              <span className="cf-fix__fx-in"><IconRestore size={14} aria-hidden="true" />{narrow ? 'Measured' : 'Back to measured timing'}</span>
             </Button>
           ) : null}
-        </>
+        </div>
       ) : (
         <span className="cf-fix__hint"><kbd className="cf-keybar__key">E</kbd> fix timing or effect · , . nudge · I O mark · drag an edge · wheel zooms</span>
       )}

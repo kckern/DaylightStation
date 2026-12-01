@@ -466,6 +466,19 @@ describe('review station keys', () => {
     expect(screen.queryByText('Timing change dropped.')).toBeNull();
     expect(screen.getByRole('status', { name: '' }).textContent).toMatch(/Saving/);
   });
+  it('Esc closes what is open in order: the help, then the fix row, then nothing', async () => {
+    show();
+    const fix = () => document.querySelector('.cf-fix').getAttribute('data-open');
+    press('e');
+    await waitFor(() => expect(fix()).toBe('true'));
+    press('?');
+    press('Escape');
+    expect(fix()).toBe('true'); // the help took the Esc
+    press('Escape');
+    await waitFor(() => expect(fix()).toBe('false'));
+    press('Escape');
+    expect(fix()).toBe('false');
+  });
   it('arriving puts the film at the part in hand, paused', () => {
     const jump = vi.spyOn(previewStore, 'jumpToCue');
     show();

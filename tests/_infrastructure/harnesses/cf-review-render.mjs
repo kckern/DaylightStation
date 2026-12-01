@@ -6,7 +6,7 @@
  * aborted, so a render never joins a live session or writes anything.
  *
  *   node tests/_infrastructure/harnesses/cf-review-render.mjs --serve --out /tmp/x.png \
- *     [--state default|nudge-out|fix|original|refine|pending-mark|draft|no-peaks|unsure] [--size 1920x1080]
+ *     [--state default|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|pending-mark|draft|no-peaks|unsure] [--size 1920x1080]
  *
  * `--serve` (the way Render tasks call it) starts the worktree's vite from frontend/ on a free port
  * (3150 by default, `--port` to change; never 3111-3113), waits for it, and kills its whole process group on the
@@ -31,6 +31,12 @@ const STORE_URL = `/@fs${repo}/__app_modules/media/media/browser/content-filter/
 const STATE_ACTIONS = {
   default: async () => {},
   fix: async ({ press }) => press('e'),
+  // The fix row at its fullest: a hand-fixed word part nudged once, so Undo timing change and Back to measured timing both show.
+  'fix-hand': async ({ press, page }) => { await press('e'); await press(','); await page.waitForTimeout(2000); },
+  // A shown part: every effect that fits a picture.
+  'fix-picture': async ({ press }) => press('e'),
+  // Both at once: a hand-fixed picture part with timing history.
+  'fix-worst': async ({ press, page }) => { await press('e'); await press(','); await page.waitForTimeout(2000); },
   original: async ({ press }) => press('w'),
   refine: async ({ page }) => page.getByRole('tab', { name: /Refine/ }).click(),
   'pending-mark': async ({ press, setPosition }) => { await setPosition(3600); await press('i'); await setPosition(3604); },
@@ -58,6 +64,10 @@ values.base = values.serve ? `http://localhost:${values.port}` : values.base;
 const [width, height] = values.size.split('x').map(Number);
 const origin = new URL(values.base).origin;
 const fixture = reviewRenderFixture();
+// Fixture variants the fix-row states need: the part in hand (cue:c17) as a hand-fixed word, a shown part, or both.
+const IN_HAND = { 'fix-hand': { handFixed: true }, 'fix-picture': { kind: 'picture', modality: 'shown', group: 'sex_any', effect: 'blur' },
+  'fix-worst': { handFixed: true, kind: 'picture', modality: 'shown', group: 'sex_any', effect: 'blur' } };
+if (IN_HAND[values.state]) Object.assign(fixture.review.rows.find((r) => r.id === 'cue:c17'), IN_HAND[values.state]);
 const API = `/api/v1/content-filter/${fixture.ratingKey}`;
 const peaksPath = new URL(fixture.clips.clips[0].peaksUrl, origin).pathname;
 

@@ -49,7 +49,7 @@ export function DecisionBar({ row, stage = 'review', verdict = null, locked = fa
       {verbs ? (
         <>
           <KeyButton k="L" role="secondary" color="gray" disabled={locked || busy} title={busy ? 'Let it play waits until the refine finishes' : undefined} onClick={() => handlers.verdict?.('remove')}>Let it play</KeyButton>
-          <KeyButton k="E" role="secondary" color="gray" aria-pressed={fixOpen} disabled={busy} onClick={handlers.fix}>Fix it</KeyButton>
+          <KeyButton k="E" role="secondary" color="gray" aria-pressed={fixOpen} disabled={busy} title="E again: switch In / Out · Esc closes" onClick={handlers.fix}>Fix it</KeyButton>
           <KeyButton k="F" role={primary && stage !== 'refine' ? 'primary' : 'secondary'} color={primary ? undefined : 'gray'} disabled={locked} onClick={() => handlers.verdict?.('approve')}>Keep it filtered</KeyButton>
         </>
       ) : null}

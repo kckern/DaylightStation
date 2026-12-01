@@ -23,14 +23,15 @@ import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow } from './handPart.js'
 
 /**
  * The part in hand, as one fixed-height panel (Fable design 2026-11-22, owner: "consolidate, make
- * better use of the space, the buttons should be more prominent"). Five lines (the play buttons and the decision bar share the fourth), none of which grows:
+ * better use of the space, the buttons should be more prominent"). Six lines (the play buttons and the decision bar share the fifth), none of which grows:
  *   1. identity: the effect (a menu, E), the label, its channel and its timing
  *   2. why it gets its effect
  *   3. the timing strip with every part in its window; a drag, a nudge or I / O saves itself
- *      (AUTOSAVE_MS after the last move), with Undo for the last saves and Reset to the measured timing
- *   4. play (Space), filtered (Enter), unfiltered (W), then the decision bar (DecisionBar.jsx): Undo, More |
+ *      (AUTOSAVE_MS after the last move)
+ *   4. the fix row (FixRow.jsx): In / Out steps, the effects, Undo timing change, Back to measured timing
+ *   5. play (Space), filtered (Enter), unfiltered (W), then the decision bar (DecisionBar.jsx): Undo, More |
  *      Let it play, Fix it, Keep it filtered | Previous, 17 of 22, Next
- *   5. one status line for messages, the redo reasons and run notes
+ *   6. one status line for messages, the redo reasons and run notes
  * Every button carries its key. The full keymap is behind ? in the header.
  */
 const logger = createAppLogger('admin').child('content-filter');
@@ -337,6 +338,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     ? { show: true, primary: Boolean(why.refine && row.timing === 'rough' && !why.tried), label: row.timing === 'rough' && !why.tried ? 'Refine' : 'Refine again' }
     : null;
   const showStrip = single && !playing;
+  // The same guard as the nudge port: a part with no strip (several parts together, or one that plays) has no edges to step.
+  const edgesOff = stripDisabled || !showStrip;
   const fx = playing ? (row.why === 'removed' ? 'Plays (removed)' : 'Plays') : effectChip(row.effect);
   const family = effectFamily(row);
   const settingsItem = (
@@ -447,7 +450,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       </div>
 
       <FixRow open={fixOpen} row={row} span={span} activeEdge={activeEdge} onActiveEdge={setActiveEdge}
-        onNudge={(edge, by) => { setActiveEdge(edge); stripApi.current?.nudge(edge, by); }}
+        onNudge={(edge, by) => { if (edgesOff) return; setActiveEdge(edge); stripApi.current?.nudge(edge, by); }}
+        edgesDisabled={edgesOff}
         effects={effectOptions(row).filter(([, , v]) => v !== 'off')} onEffect={(letter) => handlers.effect?.(letter)} maxHideSec={maxHideSec}
         canUndoTiming={!unsaved && pending !== 'nudge' && Boolean(history.current[row.id]?.length)} onUndoTiming={undoTiming}
         canReset={!unsaved && pending !== 'nudge' && Boolean(row.handFixed && !row.hand)} onReset={() => act('nudge', rule({ nudge: null }), 'Hand fix dropped.')}

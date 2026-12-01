@@ -381,6 +381,15 @@ describe('the decision bar on the part card (2026-12-01)', () => {
     expect(r).toBe(false);
     expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('false');
   });
+  it('a part with no strip has dead edge steps disabled and nothing nudges', () => {
+    const ports = { current: {} };
+    show({ ...word, members: ['w1', 'w2'], id: 'group:g1' }, { ports });
+    act(() => ports.current.fix());
+    for (const n of ['In 50 ms earlier', 'In 50 ms later', 'Out 50 ms earlier', 'Out 50 ms later']) {
+      expect(screen.getByRole('button', { name: n }).disabled, n).toBe(true);
+    }
+    expect(document.querySelector('.cf-strip')).toBeNull();
+  });
   it('a drag on a handle opens the fix row', () => {
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 0, width: 400, height: 34, right: 500, bottom: 34, x: 100, y: 0, toJSON: () => ({}) });
     show(word);

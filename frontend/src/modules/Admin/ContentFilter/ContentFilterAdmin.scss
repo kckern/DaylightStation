@@ -213,6 +213,8 @@
 // The fix row (FixRow.jsx): one 40 px line that is always there. Closed, a quiet hint; open, the
 // two edges (time with - and +), one button per effect, the ways back. Nothing here is filled.
 .cf-fix { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; overflow: hidden; box-sizing: border-box; }
+// The controls give way before the saving note does: the note never leaves the row.
+.cf-fix__controls { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: inherit; }
 .cf-fix__hint { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--ds-text-low); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cf-fix__hint .cf-keybar__key { margin-right: 4px; }
 .cf-fix__edge { flex: none; display: inline-flex; align-items: center; gap: 2px; }
@@ -229,10 +231,9 @@
 .cf-fix__fx-in .cf-keybar__key { min-width: 16px; font-size: 10px; opacity: 0.55; background: transparent; border-color: currentColor; }
 .cf-fix__note { flex: none; margin-left: auto; font-size: 12px; color: var(--ds-text-mid); white-space: nowrap; }
 // A narrow card keeps the row on one line: key hints go (titles keep them), then the edge's
-// buttons, chips and the effect buttons tighten and the effect icons give way to their words. A row
-// with still more (a shown part's four effects, Undo and Back) scrolls sideways rather than clip.
-.cf-fix { overflow-x: auto; scrollbar-width: none; }
-@container (max-width: 760px) {
+// buttons and chips tighten. The effects collapse into one Effect menu and the ways back shorten
+// (FixRow.jsx measures the row, NARROW_PX), so the row never needs to scroll.
+@container (max-width: 1100px) {
   .cf-fix__fx-in .cf-keybar__key { display: none; }
   .cf-fix { gap: 4px; }
 }
@@ -241,9 +242,8 @@
   .cf-fix__chip { padding: 0 6px; gap: 4px; }
   .cf-fix__time { min-width: 62px; }
   .cf-fix__divider { margin: 6px 2px; }
+  .cf-fix__back svg { display: none; }
   .cf-fix .mantine-Button-root:not(.cf-fix__step) { padding: 0 7px; }
-  .cf-fix__fx-in svg { display: none; }
-  .cf-fix__fx-in { gap: 0; }
 }
 .cf-card__btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cf-card__btn .cf-keybar__key { flex: none; }
