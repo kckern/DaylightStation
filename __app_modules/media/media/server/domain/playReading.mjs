@@ -65,7 +65,7 @@ function sittingKey(row, kind) {
  * @param {{gapMs?:number, maxSpanMs?:number, appScreens?:Object<string,string>, includeNotHousehold?:boolean}} [opts]
  * @returns {Array<{deviceId:string, kind:string, surface:string|null, launchedFrom:Object|null, origin:Object|string|null,
  *   audience:string[], startedAt:string, lastStartedAt:string, localTime:string|null, count:number,
- *   items:Array<{contentId,title,kind,parentId,grandparentId,startedAt}>}>}
+ *   items:Array<{contentId,title,kind,parentId,grandparentId,startedAt,localTime}>}>}
  *   newest sitting first; `audience` is every household user any of its plays named, in order of first appearance
  */
 export function groupSittings(rows, {
@@ -116,10 +116,69 @@ export function groupSittings(rows, {
       sitting.items.push({
         contentId: row.contentId, title: row.title ?? null, kind: row.kind ?? null,
         parentId: row.parentId ?? null, grandparentId: row.grandparentId ?? null, startedAt: row.startedAt,
+        localTime: row.localTime ?? null,
       });
     }
   }
   return sittings
     .sort((a, b) => b._lastT - a._lastT)
     .map(({ _firstT, _lastT, _date, _seen, _audience, ...sitting }) => sitting);
+}
+
+const APP_LABELS = Object.freeze({ piano: 'Piano lesson', fitness: 'Workout', school: 'School' });
+const NOTHING_NAMED = 'Something played';
+
+function words(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/** "A", "A & B", "A, B & C". */
+function joinNames(names) {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} & ${names.at(-1)}`;
+}
+
+function kindLabel(sitting, appScreens) {
+  const from = sitting.launchedFrom && typeof sitting.launchedFrom === 'object' ? sitting.launchedFrom : {};
+  switch (sitting.kind) {
+    case 'occasion':
+      return words(from.name) ?? 'A household list';
+    case 'scheduled': {
+      const origin = sitting.origin && typeof sitting.origin === 'object' ? sitting.origin : {};
+      return words(origin.name) ?? words(from.name) ?? 'Routine';
+    }
+    case 'app': {
+      const surface = sitting.surface ?? appScreens?.[sitting.deviceId] ?? null;
+      return APP_LABELS[surface] ?? 'In an app';
+    }
+    case 'ambient':
+      return sitting.surface === 'car' ? 'In the car' : 'Music';
+    default: {
+      const first = Array.isArray(sitting.items) ? sitting.items[0] : null;
+      if (!first) return NOTHING_NAMED;
+      const series = first.type === 'episode' ? words(first.grandparentTitle) : null;
+      return series ?? words(first.title) ?? words(first.parentTitle) ?? words(first.grandparentTitle) ?? NOTHING_NAMED;
+    }
+  }
+}
+
+/**
+ * What a sitting is called on the History page: an occasion by its list, a
+ * routine by its name, an app by its activity ("Piano lesson", "Workout",
+ * "School"), ambient listening as "In the car" or "Music", and a media sitting
+ * by its first item's series or title. The people who were there follow
+ * ("Piano lesson · <name>"). Always words, never an id or "undefined".
+ *
+ * @param {Object|null} sitting - from groupSittings; media items may carry display fields
+ *   (type, grandparentTitle)
+ * @param {{appScreens?: Object<string,string>, nameOf?: (userId:string) => string|null}} [opts]
+ * @returns {string}
+ */
+export function sittingLabel(sitting, { appScreens = {}, nameOf = null } = {}) {
+  if (!sitting || typeof sitting !== 'object') return NOTHING_NAMED;
+  const label = kindLabel(sitting, appScreens);
+  const names = (Array.isArray(sitting.audience) ? sitting.audience : [])
+    .map((id) => (typeof nameOf === 'function' ? words(nameOf(id)) : null))
+    .filter(Boolean);
+  return names.length ? `${label} · ${joinNames(names)}` : label;
 }

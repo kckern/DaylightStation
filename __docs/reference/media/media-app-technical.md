@@ -450,7 +450,9 @@ falls back to the screen path.
   Media app's 60 s rule on the speaker's own state decides.
 - **Refused** (`ok: false`, `failedStep: "load"`, `refusal: <code>`, `error:
   <plain words>`): `not-set-up` (no hub), `unsupported-source`, `no-queue` (an
-  add, Play Next or Play First), `handoff-unsupported`, `nothing-to-play`,
+  add, Play Next or Play First, or a play of several items as one queue, such
+  as History's replay: an `itemAction` with more than one `collectionItems`
+  entry), `handoff-unsupported`, `nothing-to-play`,
   `invalid-request`, `unknown_target` (a colour the hub config lacks), and
   every hub skip reason other than `unreachable` (`unknown_target`,
   `session_ended`, `not_allowed`, `not_playing`, `released`, `failed`, and
@@ -914,6 +916,85 @@ suggestions. **400** on an unparseable `from`/`to`.
 
 **Response:** `{ "items": [PlayLedgerRow], "ledger": true }` (`ledger: false`
 with no ledger wired).
+
+#### `GET /household/history?days=14&limit=60`
+
+History (media-app.md, "History (job 6)"): the play ledger over the last
+`days` (default 14, at most 90, the ledger's retention), grouped into
+sittings and named on the server. `limit` caps the sittings (default 60, at
+most 200), newest first.
+
+- Rows are grouped by `groupSittings` in
+  `__app_modules/media/media/server/domain/playReading.mjs`: one screen, one
+  kind of play, one surface and one launched-from, with no gap over 45 min
+  between starts, no start more than 4 h after the first, and one local date.
+- A play that is not household use (a `development` or `test` tag) is left
+  out. Removal is applied after grouping: an item removed from the household
+  list at or after its first play in a sitting (`isHiddenByRemoval` against
+  that play's `localTime`) leaves the sitting, `count` drops by one, and a
+  sitting left with no items goes. A removal never splits a sitting.
+- Rows from before play contexts read by `play_reading.app_screens`: a
+  context-less play on a configured app screen is an app play, and its
+  sitting's `surface` is that screen's app.
+- `label` is `sittingLabel(sitting, { appScreens, nameOf })`: an occasion by
+  its list name ("A household list" without one), a routine by its name
+  ("Routine" without one), an app by its activity ("Piano lesson", "Workout",
+  "School", else "In an app"), ambient listening as "In the car" (surface
+  `car`) or "Music", a media sitting by its first item's series (episodes) or
+  title, else "Something played". The audience's names follow:
+  "Piano lesson · Name A", "Workout · Name A & Name B".
+- The first three items of each sitting are described from the catalog under
+  one request budget, newest sittings first and each content id once, so when
+  the budget runs out it is the oldest rows that lack pictures (`degraded:
+  true`; the page reads once more ten seconds later). Later items keep the
+  ledger's title and kind, with no picture.
+- `audience` keeps only members of the asking household: a user id whose
+  profile exists, whose `household_id` is this household (the default one
+  without `?household=`), and which has a `display_name` or `name`. Anyone
+  else is dropped from `audience` and from `label`; no name is made from an
+  id. Photos are `/static/img/users/<id>`.
+- `tz` is the household's IANA zone (`configService.getTimezone()`, the
+  system `timezone`). The page groups days by each sitting's `localTime` date
+  and formats clock times in `tz`.
+
+**Response:**
+
+```
+{ "sittings": [{
+    "id": "<deviceId>|<startedAt>", "deviceId", "screenId" (devices.yml key, null for a browser),
+    "kind": "media|app|occasion|ambient|scheduled", "surface": string|null,
+    "launchedFrom": {kind, id, name}|null, "origin": object|string|null,
+    "startedAt", "lastStartedAt" (ISO: the first start and the LAST PLAY'S START, not an end; the ledger has starts only),
+    "localTime" (the first start, household-local),
+    "count" (distinct items), "label",
+    "audience": [{ "id", "name" }],
+    "items": [{ "contentId", "title", "thumbnail", "type", "startedAt", "localTime", "parentId", "grandparentId",
+                "grandparentTitle"?, "parentTitle"? }]
+  }],
+  "tz": "<IANA zone>"|null,
+  "degraded": false }
+```
+
+`items` keeps up to 50 per sitting, in play order; `count` counts them all.
+Without a ledger wired the answer is `{ sittings: [], tz, degraded: false }`.
+The read logs `media.history.read {days, rows, sittings, described, degraded}`
+at debug.
+
+The page's ▶ on a sitting never sends a list id: a show or season carries on
+from its newest item through the usual play (its saved spot), and anything
+else plays the sitting's own item ids as one queue (one item action with
+`collectionItems`, at most 50). See media-app.md, "History (job 6)".
+
+**On the wire.** A play on a screen carries its `itemAction` as JSON in the
+load URL's query, so such a list is compacted (`compactCollection` in
+`shared/contracts/media/item-action.mjs`): each entry is `{ contentId, title? }`
+(what a queue entry needs; the Player reads the rest), titles are cut to 48
+characters and kept in play order only while the encoded entries stay within
+4,000 characters, and the play context is sent once as
+`collectionPlayContext`. Every decoder (`decodeItemAction`, and Play here
+through `collectionItemsOf`) gives each entry that context back, known fields
+only. Fifty History items build a URL of about 5 KB (25 KB before), under the
+8 KB a proxy accepts. A speaker refuses such a play with `no-queue`.
 
 #### Favourites
 

@@ -94,6 +94,9 @@ export function speakerPlayRequest(query = {}) {
     try { action = decodeItemAction(query.itemAction); } catch { action = null; }
     if (!action) return { refusal: 'invalid-request' };
     if (!PLAY_ITEM_KINDS.has(action.kind)) return { refusal: 'no-queue' };
+    // Several items played as one queue (History's replay): the hub plays one
+    // thing, so playing the first alone would be something other than asked.
+    if (Array.isArray(action.collectionItems) && action.collectionItems.length > 1) return { refusal: 'no-queue' };
     raw = action.item.contentId; kind = action.kind;
   } else if (QUEUE_OPS.has(query.op) || query['play-next'] != null) {
     return { refusal: 'no-queue' };

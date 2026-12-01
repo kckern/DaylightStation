@@ -32,7 +32,7 @@ export function isCollection(item) {
 }
 
 export function useItemVerbs() {
-  const { dispatch, dispatchLeafVerb, playContainerAsQueue, addContainerToQueue } = useContentDispatch();
+  const { dispatch, dispatchLeafVerb, playContainerAsQueue, playItemsAsQueue, addContainerToQueue } = useContentDispatch();
   const { push } = useNav();
   const household = useHouseholdActions();
   const nameFor = useScreenNamer();
@@ -85,6 +85,14 @@ export function useItemVerbs() {
         if (route === 'ask') { setOneShot({ kind: 'playOn', item, ...from }); return 'picker'; }
         return route;
       }
+      // `ctx.items`: several leaf items played as one queue, in order (History's ▶).
+      case 'playItems': {
+        const items = Array.isArray(ctx.items) && ctx.items.length ? ctx.items : [item];
+        const at = Array.isArray(ctx.targetIds) ? { ...from, targetIds: ctx.targetIds } : from;
+        const route = playItemsAsQueue?.(items, at);
+        if (route === 'ask') { setOneShot({ kind: 'playOn', item, items, ...from }); return 'picker'; }
+        return route;
+      }
       case 'playHere':
         return dispatchLeafVerb('playNow', item.id, collection ? { ...item, itemType: 'container' } : item,
           collection ? { ...from, targetIds: [], collection: true } : { ...from, targetIds: [] });
@@ -113,7 +121,7 @@ export function useItemVerbs() {
       default:
         return undefined;
     }
-  }, [dispatch, playLeaf, push, playContainerAsQueue, addContainerToQueue, dispatchLeafVerb, household, phoneKeeps]);
+  }, [dispatch, playLeaf, push, playContainerAsQueue, playItemsAsQueue, addContainerToQueue, dispatchLeafVerb, household, phoneKeeps]);
 
   const choose = useCallback((startAt, spot) => {
     const current = choice;

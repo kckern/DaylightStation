@@ -37,6 +37,7 @@
  * - DELETE /household/continue/hide/:contentId — Undo of the hide
  * - POST   /household/watched      — Mark {contentId, watched: boolean}
  * - GET    /household/plays        — Play ledger (?deviceId=&from=&to=&limit=)
+ * - GET    /household/history      — Plays grouped into named sittings (?days=&limit=)
  */
 import express from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
@@ -307,6 +308,11 @@ export function createMediaRouter(config) {
     });
     logger.info?.('media.continue.review', { decision, all: all === true, count: result.decided.length, householdId: resolveHid(req) ?? null });
     res.json(result);
+  }));
+
+  router.get('/household/history', asyncHandler(async (req, res) => {
+    if (!requireHouseholdMemory(res)) return;
+    res.json(await householdMediaMemory.history({ householdId: resolveHid(req), days: req.query.days, limit: req.query.limit }));
   }));
 
   router.get('/household/plays', asyncHandler(async (req, res) => {
