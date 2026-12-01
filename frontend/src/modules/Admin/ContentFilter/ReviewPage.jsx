@@ -89,7 +89,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const [notice, setNotice] = useState(null);
   // Original is what the player reports (its peek set), never a guessed timer (review 2026-11-22).
   const original = useFilterPreview().peeking != null;
-  // The part card's E (effect menu) and S (save timing), held while the card is mounted.
+  // The part card's E (fix row) and S (save timing), held while the card is mounted.
   const cardPorts = useRef({});
   const activeView = useRef(true);
   const approval = useFilmApproval({ ratingKey, owner, data, error, reload, activeView });
@@ -250,6 +250,8 @@ function FilmReview({ ratingKey, rowId, owner }) {
     const fn = baseHandlers[name];
     baseHandlers[name] = (...args) => (markStore.get() != null ? station.handlers.say(MARK_OPEN) : fn?.(...args));
   }
+  // Redo and the part menu's effect item are not keys, so they wait on a pending mark here.
+  const markWait = (fn) => (markStore.get() != null ? station.handlers.say(MARK_OPEN) : fn());
   // While a part is being added, the keys that act on the part in hand wait: S saves, Esc cancels,
   // Enter plays the new part filtered, I / O / E reach its card (a draft keeps I / O for its own edges).
   const inert = () => setDraftNote(DRAFT_OPEN);
@@ -277,10 +279,10 @@ function FilmReview({ ratingKey, rowId, owner }) {
     if (action === 'play') keyHandlers.replay?.();
     else if (action === 'original') keyHandlers.playWithout();
     else if (action === 'jump') previewStore.jumpToCue({ in: r.in }, { play: false });
-    else if (action === 'effect') station.handlers.effect?.(value, r);
+    else if (action === 'effect') markWait(() => station.handlers.effect?.(value, r));
     else if (action === 'settings') station.handlers.settings?.(r);
     // Redo asks for its reason like the Redo button and D.
-    else if (action === 'verdict') { if (value === 'redo') openRedo(); else keyHandlers.verdict?.(value); }
+    else if (action === 'verdict') { if (value === 'redo') markWait(openRedo); else keyHandlers.verdict?.(value); }
     else if (action === 'refine') keyHandlers.refine?.();
     // The menu's "Set in / out point here" is this part's edge wherever the playhead is.
     else if (action === 'in') cardPorts.current.markIn?.();
@@ -348,7 +350,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const keyBar = <ReviewKeyBar redoOpen={redoOpen} helpOpen={station.helpOpen} onCloseHelp={station.handlers.escape}
     message={station.message} previewRecovery={station.previewRecovery} onRedo={onRedo} />;
   // The Redo button asks for a reason like D does.
-  const cardHandlers = { ...keyHandlers, redo: openRedo };
+  const cardHandlers = { ...keyHandlers, redo: () => markWait(openRedo) };
   return (
     // A pointer never moves focus on this page (Space then pauses the film and outlines nothing);
     // text fields and menus keep theirs.

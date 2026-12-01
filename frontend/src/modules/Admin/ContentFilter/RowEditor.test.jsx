@@ -582,6 +582,13 @@ describe('the strip caption says why I / O are off (Task 10 review)', () => {
     expect(label.getAttribute('data-mode')).toBe('none');
     expect(label.textContent).toBe('I/O off: this part plays as it is');
   });
+  it('a run holds the film: "a run holds this film", never "Part N edges"', () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.4);
+    show(word, { busyText: 'A run holds this film: effects and timing can change when it finishes.' });
+    const label = document.querySelector('.cf-markmode');
+    expect(label.getAttribute('data-mode')).toBe('none');
+    expect(label.textContent).toBe('I/O off: a run holds this film');
+  });
   it('several parts together: "several parts together"', () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.4);
     show({ ...word, id: 'subject:g', members: ['w1', 'w2'] });

@@ -235,7 +235,7 @@ describe('review station keys', () => {
     press('m');
     await waitFor(() => expect(cardFx(/^Effect: Mute/)).toBeTruthy());
     press('f');
-    expect(await screen.findByText('Saving the effect: one moment, then approve.')).toBeTruthy();
+    expect(await screen.findByText('Saving the effect: one moment, then keep it filtered.')).toBeTruthy();
     expect(calls).toHaveLength(1);
     expect(reviewCalls()).toHaveLength(0);
     expect(log.info).toHaveBeenCalledWith('content_filter.review.verdict_refused', expect.objectContaining({ rk: '77', rowId: 'cue:w1', reason: 'effect-saving' }));
@@ -267,10 +267,10 @@ describe('review station keys', () => {
     press('k');
     await waitFor(() => expect(calls).toHaveLength(2));
     press('f');
-    expect(await screen.findByText('Saving the effect: one moment, then approve.')).toBeTruthy();
+    expect(await screen.findByText('Saving the effect: one moment, then keep it filtered.')).toBeTruthy();
     pendingWrite = null; finish({});
     await waitFor(() => expect(log.info).toHaveBeenCalledWith('content_filter.review.effect', expect.objectContaining({ to: 'skip' })));
-    expect(screen.getByText('Saving the effect: one moment, then approve.')).toBeTruthy();
+    expect(screen.getByText('Saving the effect: one moment, then keep it filtered.')).toBeTruthy();
     refresh.mockRestore();
   });
   it('two notes pending at once both show', async () => {

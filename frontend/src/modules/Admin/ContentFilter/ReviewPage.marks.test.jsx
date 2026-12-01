@@ -208,6 +208,22 @@ describe('I / O marks a new part away from the part in hand', () => {
     expect(markStore.get()).toBe(60);
   });
 
+  it('Redo (More menu) and the part menu effect item wait while a mark is pending, and Keep it filtered is not the primary', async () => {
+    show();
+    at(60); press('i');
+    expect(screen.getByRole('button', { name: /^Keep it filtered/ })).not.toHaveClass('is-primary');
+    fireEvent.click(screen.getByRole('button', { name: /^More for this part/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Redo/ }));
+    expect(screen.queryByRole('toolbar', { name: 'Redo reason' })).toBeNull();
+    expect(screen.getByText('Finish the new part (O) or cancel it (Esc) first.')).toBeTruthy();
+    fireEvent.contextMenu(document.querySelector('[data-row-id="cue:w1"] .cf-review__pick'), { clientX: 400, clientY: 300 });
+    await screen.findByRole('menu');
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Mute/ }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(writes()).toHaveLength(0);
+    expect(markStore.get()).toBe(60);
+  });
+
   it('/ with a mark pending cancels it and opens a part at the playhead', () => {
     show();
     at(60); press('i');

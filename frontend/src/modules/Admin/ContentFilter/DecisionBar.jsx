@@ -1,4 +1,5 @@
 import { forwardRef } from 'react';
+import { usePendingMark } from './markStore.js';
 import { Button, Menu } from '@mantine/core';
 import { IconArrowBackUp, IconChevronDown, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { plays } from './reviewScope.js';
@@ -28,7 +29,8 @@ export function DecisionBar({ row, stage = 'review', verdict = null, locked = fa
     <KeyButton k="R" role={refine.primary ? 'primary' : 'secondary'} color="gray" disabled={locked} onClick={handlers.refine}>{refine.label}</KeyButton>
   ) : null;
   const verbs = stage !== 'refine' && !plays(row);
-  const primary = !verdict && !original;
+  const markPending = usePendingMark() != null;
+  const primary = !verdict && !original && !markPending;
   return (
     <div className="cf-decide" role="toolbar" aria-label="Decide">
       {canUndo ? (

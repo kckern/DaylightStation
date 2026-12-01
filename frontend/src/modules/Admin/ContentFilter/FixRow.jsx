@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { NUDGE_SEC } from './useReviewKeys.js';
 import { Button } from '@mantine/core';
 import { IconArrowBackUp, IconChevronDown, IconMinus, IconPlus, IconRestore } from '@tabler/icons-react';
 import { fineTimecode } from './TimingStrip.jsx';
@@ -11,7 +12,6 @@ import { EffectValueIcon } from './partVisuals.jsx';
  * time with "−" and "+" (50 ms), then one button per effect and the two ways back. Every control
  * carries a word; no accent colour (the chip of the active edge is outlined, not filled).
  */
-const STEP = 0.05;
 /**
  * The row collapses when the full row does not fit: measured overflow, not a width. Step 1: the effects
  * become one Effect menu and the ways back read "Undo timing" and "Measured". Step 2, if that still
@@ -69,14 +69,14 @@ export function FixRow({ open = false, row = null, span = [0, 0], activeEdge = 0
           {EDGES.map(([name], edge) => (
             <span key={name} className="cf-fix__edge">
               <Button size="compact-sm" variant="default" className="cf-fix__step" disabled={stepOff} aria-label={`${name} 50 ms earlier`}
-                onClick={() => { onActiveEdge(edge); onNudge(edge, -STEP); }}><IconMinus size={14} aria-hidden="true" /></Button>
+                onClick={() => { onActiveEdge(edge); onNudge(edge, -NUDGE_SEC); }}><IconMinus size={14} aria-hidden="true" /></Button>
               <button type="button" className="cf-fix__chip" aria-pressed={activeEdge === edge} onClick={() => onActiveEdge(edge)}
                 title={`${name} edge: , and . nudge it`}>
                 <span className="cf-fix__chip-name">{name}</span>
                 <span className="cf-fix__time">{fineTimecode(span[edge])}</span>
               </button>
               <Button size="compact-sm" variant="default" className="cf-fix__step" disabled={stepOff} aria-label={`${name} 50 ms later`}
-                onClick={() => { onActiveEdge(edge); onNudge(edge, STEP); }}><IconPlus size={14} aria-hidden="true" /></Button>
+                onClick={() => { onActiveEdge(edge); onNudge(edge, NUDGE_SEC); }}><IconPlus size={14} aria-hidden="true" /></Button>
             </span>
           ))}
           <span className="cf-fix__divider" aria-hidden="true" />

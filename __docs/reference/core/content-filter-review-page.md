@@ -67,11 +67,13 @@ grid and a size container:
 | 1 | `minmax(160px, auto)` | `video` (the picture) and `head` (the part's head panel; `contain: size`, so it stretches without growing the row) |
 | 2 | 36 px | `transport` (Filtered \| Original, Play / pause, Play part, + Part) |
 | 3 | auto | `lanes` (the Film and Near timeline lanes) |
-| 4 | 20 px | `caption` (`.cf-strip-caption`, empty for now) |
+| 4 | 20 px | `caption` (`.cf-strip-caption`: the I / O label on the left, the saving text on the right) |
 | 5 | `minmax(96px, 1fr)` | `strip` (the timing strip takes what is left) |
 | 6 | 40 px | `fix` (the fix row) |
 | 7 | 48 px | `decide` (the decision bar) |
-| 8 | 28 px | `status` (the key bar, the one live region, and notices) |
+| 8 | 28 px | `status` (the key bar, the live region for keyed actions, and notices) |
+
+**Live regions.** The key bar (`aria-live="polite"`) is the live region for keyed actions: the station's last message, the redo prompt and the preview retry. Other announcements are separate and narrow: the strip caption's saving text (`role="status"`), the part card's notice (`RowEditor`), the page notice and the new-part draft's note (`ReviewPage`, `PartDraft`), the run lock (`RunLock`), and `role="alert"` on the header's stuck-run and error lines. The part state chip, the I / O label and the Original badge are static: they do not announce.
 
 Columns are `auto minmax(0, 1fr)`: the picture is 16:9 at `38cqh` tall, but never wider than the
 column less the head's minimum (`--cf-head-min`, 180 px), so on a narrow column the head panel stays
@@ -185,7 +187,7 @@ nothing ever moves:
 3. **Timing**: the strip. There is no Save step: a drag, a ← → nudge or I / O saves itself 0.5 s after
    the last move (never while the pointer is still down), shown as "Saving…" and an amber pulsing
    marker under the band that settles to grey. A refused save shows its message and is not retried on the same draft. Each band carries its part's label (the word to listen for;
-   an ellipsis when narrow, full name on hover). "Saving…" shows at the right end of the fix row.
+   an ellipsis when narrow, full name on hover). "Saving…" shows only in the strip caption (right end), never in the fix row.
 4. **Fix row** (`FixRow.jsx`, `.cf-fix`, 40 px, always rendered, so the card never changes height).
    Closed: one quiet line, "E fix timing or effect · , . nudge · I O mark · drag an edge · wheel
    zooms". Open (`E` on **Fix it**, a drag on a handle, or I / O; Esc closes it after the station's own
@@ -271,7 +273,7 @@ write the server does not answer within 15 s rejects so one hung request cannot 
 chain; the request itself is not cancelled and may still land late, the queue only stops waiting for it. A failed save puts the row back on what the server has, with the error, unless a later write
 to that part has since succeeded; a part with several cues reloads after a partial failure.
 **F, L and D wait while the part's effect is held**: the page says `Saving the effect: one moment,
-then approve.`, sends nothing and logs `content_filter.review.verdict_refused` (`reason:
+then keep it filtered.`, sends nothing and logs `content_filter.review.verdict_refused` (`reason:
 'effect-saving'`), since a verdict would judge the old effect.
 
 While a film-wide refine runs, an effect change (key, effect menu or "use household settings") is refused up front: the page shows the run's sentence and sends nothing, instead of the server's 409, and logs `content_filter.review.effect_refused` (`rk`, `rowId`, `to`, `reason` `run` | `refining` | `channel`).
@@ -575,7 +577,7 @@ last message, the preview retry and the `?` keymap sheet.
 - **Keys.** `Space` play/pause the film, always (a focused button is blurred, never pressed);
   `Enter` play the part with its effect from 4 s before (a focused button or link keeps Enter);
   `W` play it without the effect; `←` / `→` seek the film 1 s (Shift 5 s); `Page Down` / `Page Up` next / previous part; `F` keep it filtered (approve; refused while Original plays); `L` let it play
-  (remove); `E` fix it (opens the effect menu, or Handling while a part is being added); `,` / `.` nudge the active timing handle 50 ms (Shift 250 ms, held keys repeat); `A` and `X` are retired and only say "A is now F (Keep it filtered)." / "X is now L (Let it play)."; `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
+  (remove); `E` fix it (opens the fix row, or Handling while a part is being added); `,` / `.` nudge the active timing handle 50 ms (Shift 250 ms, held keys repeat); `A` and `X` are retired and only say "A is now F (Keep it filtered)." / "X is now L (Let it play)."; `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
   `U` undo; `R` refine this part; `I` / `O` near the part in hand set its single cue's in / out point at the playhead (the
   timing saves itself a moment later), away from it mark a new part ([Marking with I and O](#marking-with-i-and-o-2026-12-01)); `Shift+R` refine every rough filtered part; effect keys as above;
   `[` / `]` the film's bleep level; `Shift+D` re-refine the parts marked Redo; `/` add a part at the playhead

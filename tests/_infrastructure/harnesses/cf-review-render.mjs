@@ -180,7 +180,7 @@ try {
     process.stdout.write(`zoom: window ${await windowWidth()} s\n`);
   }
   // No video exists here: hide the player's own config text and spinner so the picture reads as plain black.
-  await page.addStyleTag({ content: '.cf-review__player > :not(.cf-review__unfiltered) { visibility: hidden !important; }' });
+  await page.addStyleTag({ content: '.cf-review__player > :not(.cf-review__original) { visibility: hidden !important; }' });
   await page.waitForTimeout(800);
   mkdirSync(dirname(resolve(values.out)), { recursive: true });
   await page.screenshot({ path: values.out });

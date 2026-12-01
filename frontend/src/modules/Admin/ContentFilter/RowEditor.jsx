@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { Button, Menu, Popover, SegmentedControl, Select, Text, TextInput, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconEye, IconPlayerPlay } from '@tabler/icons-react';
+import { IconChevronDown } from '@tabler/icons-react';
 import { DaylightAPI } from '../../../lib/api.mjs';
 import { createAppLogger } from '../../../lib/ui/index.js';
 import { queueWrite } from './effectHolds.js';
@@ -20,13 +20,13 @@ import { StripCaption } from './StripCaption.jsx';
 import { MarkMode } from './MarkMode.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
-import { DecisionBar, Key, KeyButton } from './DecisionBar.jsx';
+import { DecisionBar } from './DecisionBar.jsx';
 import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow, channelOf } from './handPart.js';
 
 /**
  * The part in hand, as one fixed-height panel (Fable design 2026-11-22, owner: "consolidate, make
  * better use of the space, the buttons should be more prominent"). Six lines (the play buttons and the decision bar share the fifth), none of which grows:
- *   1. identity: the effect (a menu, E), the label, its channel and its timing
+ *   1. identity: the effect (a menu, by click), the label, its channel and its timing
  *   2. why it gets its effect
  *   3. the timing strip with every part in its window; a drag, a nudge or I / O saves itself
  *      (AUTOSAVE_MS after the last move)
@@ -324,7 +324,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   // E: closed, opens the fix row; open, switches the active edge (In / Out).
   const fixKey = () => { if (fxDisabled) return; if (!fixOpen) setFixOpen(true); else setActiveEdge(activeEdge === 0 ? 1 : 0); };
   useEffect(() => { setFixOpen(false); }, [row.id]);
-  // E opens the effect menu and S saves the timing (ReviewPage wires the keys to these).
+  // E opens the fix row and S saves the timing (ReviewPage wires the keys to these).
   useEffect(() => {
     if (!ports) return undefined;
     ports.current = { fix: fixKey,
@@ -445,7 +445,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         </div>
       </div>
 
-      <StripCaption left={<MarkMode part={{ id: row.id, in: span[0], out: span[1] }} adjustable={showStrip} offReason={playing ? 'plays' : 'several'} index={position?.index ?? null} ratingKey={ratingKey} />}
+      <StripCaption left={<MarkMode part={{ id: row.id, in: span[0], out: span[1] }} adjustable={showStrip && !stripDisabled} offReason={stripDisabled ? 'run' : playing ? 'plays' : 'several'} index={position?.index ?? null} ratingKey={ratingKey} />}
         saving={pending === 'nudge' ? 'saving' : unsaved ? (refusedError ? 'refused' : 'saving') : null} />
 
       <div className="cf-card-part__timing">

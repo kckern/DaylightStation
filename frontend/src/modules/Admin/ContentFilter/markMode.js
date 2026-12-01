@@ -36,6 +36,7 @@ export function markLabel(mode, { index = null, pending = null, reason = 'severa
   if (mode === 'edges') return index == null ? 'I/O → this part\'s edges' : `I/O → Part ${index + 1} edges`;
   if (mode === 'new') return 'I/O → new part';
   if (mode === 'pending') return `marking new part from ${timecode(pending)} — O to finish, Esc to cancel`;
+  if (reason === 'run') return 'I/O off: a run holds this film';
   return reason === 'plays' ? 'I/O off: this part plays as it is' : 'I/O off: several parts together';
 }
 

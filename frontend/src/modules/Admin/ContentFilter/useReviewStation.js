@@ -289,7 +289,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     // A verdict on a part whose effect is still saving would judge the old effect (review 2026-11-23).
     if (row.effectHeld) {
       refuse('content_filter.review.verdict_refused', { rk, rowId: row.id, reason: 'effect-saving' });
-      setMessage(v === 'approve' ? 'Saving the effect: one moment, then approve.' : 'Saving the effect: one moment, then try again.');
+      setMessage(v === 'approve' ? 'Saving the effect: one moment, then keep it filtered.' : 'Saving the effect: one moment, then try again.');
       return;
     }
     // A refine moves the part, which drops a verdict on it: wait for the new timing (review 2026-11-21).
@@ -329,7 +329,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     const waited = writesWaiting(rk);
     const held = effectHolds?.hold(row.id, to, label) ?? null;
     const current = () => held == null || effectHolds.isCurrent(row.id, held);
-    setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press F to keep it filtered.`);
+    setMessage(to === 'off' ? 'Off: this part now plays. Press Page Down for the next part.' : `${label} applied. Watch it, then press F to keep it filtered.`);
     const queuedAt = Date.now();
     let sentCalls = 0;
     queueWrite(rk, async () => {
@@ -344,7 +344,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
       logger.info('content_filter.review.effect', { rk, rowId: row.id, kind: row.kind, from, to, waited, saveMs: Date.now() - queuedAt });
       if (!activeView.current) return;
       // The last message wins: an earlier click's failure may have landed after this one was shown.
-      if (current() && errorShown.current) { errorShown.current = false; setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press F to keep it filtered.`); }
+      if (current() && errorShown.current) { errorShown.current = false; setMessage(to === 'off' ? 'Off: this part now plays. Press Page Down for the next part.' : `${label} applied. Watch it, then press F to keep it filtered.`); }
       reload();
       if (!current()) return;
       // The player reads its filter once: refresh it where the film is. The playhead stays put
