@@ -502,6 +502,23 @@ or `name`; anything else is dropped to null) or legacy free text (≤ 64).
 When a start reports none, the ledger takes the origin a load noted for that
 screen within the last 3 min (routine or remote send, §2.6).
 
+`play/log` also accepts an optional `context`: how the play started, as the
+surface that started it recorded it (spec: `media-app.md`, "The context of a
+play"; shape in `domain/playContext.mjs`):
+
+- `surface`: `media`, `screen-menu`, `fitness`, `piano`, `school`, `routine`,
+  `share`, `phone`, `car`, `external`
+- `initiation`: `picked`, `resumed`, `queue`, `scheduled`, `sent`, `app`
+- `entry`: `{point, section, position}`; `point` is `search`, `browse`,
+  `home`, `details`, `queue`, `history` or `link`
+- `launchedFrom`: `{kind, id, name}`
+- `tags`: up to 8 lowercase slugs; `audience`: up to 8 household user ids
+
+Unknown values are dropped, and a context with nothing left is null. Only the
+first report of a playback session is stored (on the ledger row's `context`);
+later heartbeats' contexts are ignored. Absent means unknown and is never
+guessed.
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides
@@ -578,7 +595,7 @@ closes when the item changes.
 ```
 
 `origin` is null when unknown; rows written before 2026-10-03 may hold a
-legacy string.
+legacy string. `context` (above) is null when the start reported none.
 
 #### `GET /household/recent?limit=24`
 

@@ -50,6 +50,19 @@ describe('PlayLedgerRecorder', () => {
     await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:1', ...at(40) });
     expect(rows).toHaveLength(2);
   });
+  it('stores the play context a start reports', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:1', context: { surface: 'piano', initiation: 'app' }, ...at(0) });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].context).toEqual({ surface: 'piano', initiation: 'app' });
+  });
+  it('keeps the first report\'s context: a later heartbeat with another context appends nothing', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:1', context: { surface: 'piano', initiation: 'app' }, ...at(0) });
+    await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:1', context: { surface: 'media', initiation: 'picked' }, ...at(1) });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].context).toEqual({ surface: 'piano', initiation: 'app' });
+  });
   it('a store failure is logged, never thrown into play/log', async () => {
     const { recorder, store } = build();
     store.append.mockRejectedValueOnce(new Error('disk'));

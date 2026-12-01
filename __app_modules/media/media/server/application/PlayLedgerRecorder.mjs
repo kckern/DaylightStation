@@ -49,10 +49,12 @@ export class PlayLedgerRecorder {
 
   /**
    * A progress report from a screen.
-   * @param {{deviceId:string, contentId:string, atEpoch:number, startedAt:string, localTime:string, metadata?:Object, origin?:string|null}} report
+   * The first report of a playback session is the one stored: its `context` (how the
+   * play started, see ../domain/playContext.mjs) is kept, later heartbeats' are not.
+   * @param {{deviceId:string, contentId:string, atEpoch:number, startedAt:string, localTime:string, metadata?:Object, origin?:string|null, context?:Object|null}} report
    * @returns {Promise<{opened:boolean, written:boolean}>}
    */
-  async observe({ deviceId, contentId, atEpoch, startedAt, localTime, metadata = null, origin = null }) {
+  async observe({ deviceId, contentId, atEpoch, startedAt, localTime, metadata = null, origin = null, context = null }) {
     if (!deviceId || !contentId) return { opened: false, written: false };
     // A shared video is played once and kept nowhere: never a start in the ledger. But
     // the screen IS now playing it, not what it played before, so that earlier
@@ -72,8 +74,8 @@ export class PlayLedgerRecorder {
     if (!opened) return { opened: false, written: false };
     if (!origin && this.#originHints) origin = this.#originHints.take(deviceId, atEpoch);
     try {
-      await this.#store.append(buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, metadata, origin }));
-      this.#logger.info?.('media.play-ledger.started', { deviceId, contentId, origin: origin ?? null });
+      await this.#store.append(buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, metadata, origin, context }));
+      this.#logger.info?.('media.play-ledger.started', { deviceId, contentId, origin: origin ?? null, surface: context?.surface ?? null });
       return { opened: true, written: true };
     } catch (error) {
       this.#logger.warn?.('media.play-ledger.write_failed', { deviceId, contentId, error: error.message });

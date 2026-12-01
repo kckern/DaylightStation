@@ -1523,8 +1523,9 @@ was built before this standard. Measured on 2026-12-01:
   was opened 7 times. 21 of 25 plays went where the remembered destination
   pointed.
 - A play records its device, item, start time and, for routines and casts
-  only, an `origin`. Surface, initiation, entry point, launched-from and
-  outcome are not recorded. Fitness, Piano, household-list, phone, car and
+  only, an `origin`. `play/log` now accepts and stores a `context` (surface,
+  initiation, entry point, launched-from), but no surface sends one yet, so
+  none is recorded in practice; outcome is not recorded. Fitness, Piano, household-list, phone, car and
   development plays are therefore indistinguishable from media plays, and
   time actually played is unknown.
 - A play does not record the section it started from, so no section's use can
