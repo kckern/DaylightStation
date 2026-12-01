@@ -17,6 +17,7 @@ import { fileExists, ensureDir, readBinaryFromPath, deleteFile } from '#system/u
 import path from 'path';
 import { promisify } from 'util';
 import { clipFileName } from '../../server/domain/content-filter/reviewClips.mjs';
+import { peaksFromPcm, encodePeaks, PEAK_SAMPLE_RATE, PEAKS_PER_SEC } from '../../server/domain/content-filter/clipPeaks.mjs';
 
 export const CLIP_HEIGHT = 480;
 export const CLIP_POLL_MS = 10000;
@@ -54,6 +55,19 @@ export function clipArgs({ src, proxy = null, copyVideo = false, start, end, aud
 }
 
 /**
+ * ffmpeg arguments for one clip's waveform: the film's sound track Plex plays, mono 8 kHz signed
+ * 16-bit little-endian PCM on stdout. The seek is before the input, so only the window is read.
+ */
+export function peakArgs({ src, start, end, audio = null }) {
+  return [
+    '-hide_banner', '-nostdin', '-v', 'error',
+    '-ss', String(start), '-t', String(end - start), '-i', src,
+    '-map', audio != null ? `0:${audio}?` : '0:a:0?',
+    '-ac', '1', '-ar', String(PEAK_SAMPLE_RATE), '-f', 's16le', '-threads', '2', '-',
+  ];
+}
+
+/**
  * What to cut: the windows asked for, or every window of the list when the clips the app holds were
  * cut from another copy of the film (the file was replaced; their times may no longer match).
  */
@@ -71,12 +85,15 @@ export function selectedAudioIndex(part) {
 const execFileP = promisify(execFile);
 const defaultRun = (args, { timeout = CLIP_CUT_TIMEOUT_MS } = {}) => execFileP('nice', ['-n', '19', 'ffmpeg', ...args], { maxBuffer: 4 * 1024 * 1024, timeout });
 
+const defaultRunPcm = async (args, { timeout = CLIP_CUT_TIMEOUT_MS } = {}) =>
+  (await execFileP('nice', ['-n', '19', 'ffmpeg', ...args], { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout })).stdout;
+
 /**
- * @param {{ api: { claimClips, putClip, clipsDone }, owner: string, resolveFilm: (rk: string) => Promise<{ src, proxy?, audio?, source }>,
+ * @param {{ api: { claimClips, putClip, putPeaks, clipsDone }, owner: string, resolveFilm: (rk: string) => Promise<{ src, proxy?, audio?, source }>,
  *   scratch: string, run?: Function, log?: Function, sleep?: Function, pollMs?: number, ticks?: number, readFile?: Function }} p
  */
 export async function runClipWorker({ api, owner, resolveFilm, scratch, run = defaultRun, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  pollMs = CLIP_POLL_MS, ticks = Infinity, readFile = readBinaryFromPath }) {
+  pollMs = CLIP_POLL_MS, ticks = Infinity, readFile = readBinaryFromPath, runPcm = defaultRunPcm }) {
   log('content-filter.clips.worker.started', { owner });
   for (let i = 0; i < ticks; i++) {
     let claimed = null;
@@ -87,11 +104,30 @@ export async function runClipWorker({ api, owner, resolveFilm, scratch, run = de
     if (!claimed) { await sleep(pollMs); continue; }
     const rk = String(claimed.ratingKey);
     let cut = 0; let failed = 0; let error = null;
+    const peaksFailed = [];
+    const peaksDone = new Set();
     try {
       const film = await resolveFilm(rk);
       const { cuts, replaced } = planCuts(claimed, film.source);
       log('content-filter.clips.worker.claimed', { owner, ratingKey: rk, cuts: cuts.length, replaced, picture: film.proxy ? (film.copyVideo ? 'copy' : 'copy-encoded') : 'film', kind: film.kind ?? null });
       ensureDir(scratch);
+      // A peaks failure (no sound, a decode error) never fails the clip; the app is told the name so it stops asking.
+      const makePeaks = async (name, w) => {
+        if (peaksDone.has(name)) return;
+        peaksDone.add(name);
+        const t1 = Date.now();
+        try {
+          const pcm = await runPcm(peakArgs({ src: film.src, start: w.start, end: w.end, audio: film.audio ?? null }));
+          const peaks = peaksFromPcm(pcm, { sampleRate: PEAK_SAMPLE_RATE, rate: PEAKS_PER_SEC });
+          await api.putPeaks(rk, name, encodePeaks({ start: w.start, end: w.end, rate: PEAKS_PER_SEC, peaks }), owner);
+          log('content-filter.clips.worker.peaks', { ratingKey: rk, name, bins: peaks.length, ms: Date.now() - t1 });
+        } catch (e) {
+          // An app without the peaks route answers 404: quiet, and nothing to remember.
+          if (/HTTP 404/.test(String(e.message)) && !e.stderr) return;
+          peaksFailed.push(name);
+          log('content-filter.clips.worker.peaks-failed', { ratingKey: rk, name, error: String(e.stderr || e.message || e).slice(-300) });
+        }
+      };
       for (const w of cuts) {
         const name = clipFileName({ source: film.source, start: w.start, end: w.end });
         const out = path.join(scratch, `${rk}-${name}`);
@@ -102,6 +138,7 @@ export async function runClipWorker({ api, owner, resolveFilm, scratch, run = de
           await api.putClip(rk, name, body, owner);
           cut++;
           log('content-filter.clips.worker.cut', { ratingKey: rk, name, bytes: body.length, ms: Date.now() - t0 });
+          await makePeaks(name, w);
         } catch (e) {
           failed++; error = String(e.stderr || e.message || e).slice(-300);
           log('content-filter.clips.worker.cut-failed', { ratingKey: rk, name, error });
@@ -111,11 +148,12 @@ export async function runClipWorker({ api, owner, resolveFilm, scratch, run = de
           deleteFile(out);
         }
       }
+      if (!replaced) for (const p of claimed.peaks || []) await makePeaks(p.name, p);
     } catch (e) {
       failed++; error = String(e.message || e).slice(-300);
       log('content-filter.clips.worker.error', { owner, ratingKey: rk, error });
     }
-    await api.clipsDone(rk, { owner, cut, failed, error }).catch((e) => log('content-filter.clips.worker.error', { owner, ratingKey: rk, error: e.message }));
+    await api.clipsDone(rk, { owner, cut, failed, error, ...(peaksFailed.length ? { peaksFailed } : {}) }).catch((e) => log('content-filter.clips.worker.error', { owner, ratingKey: rk, error: e.message }));
     log('content-filter.clips.worker.done', { owner, ratingKey: rk, cut, failed });
   }
 }
@@ -134,6 +172,7 @@ export function httpClipApi(appUrl, { fetchImpl = fetch } = {}) {
   return {
     claimClips: (owner) => post(`${base}/clips/claim`, { owner }),
     putClip: (rk, name, body, owner) => send(`${base}/${rk}/clips/${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'content-type': 'video/mp4', 'x-clip-owner': owner }, body }),
+    putPeaks: (rk, name, body, owner) => send(`${base}/${rk}/clips/${encodeURIComponent(name)}/peaks`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-clip-owner': owner }, body: JSON.stringify(body) }),
     clipsDone: (rk, body) => post(`${base}/${rk}/clips/done`, body),
   };
 }

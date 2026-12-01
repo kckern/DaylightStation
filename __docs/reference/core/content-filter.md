@@ -1090,6 +1090,15 @@ quietly every 10 s.
   clip a `peaksUrl` when it has them. A film whose clips all cover its list is still queued when a
   clip lacks peaks, and the claim carries `peaks: [{ name, start, end }]` to make. Removing a clip
   removes its peaks; peaks are not counted in the size cap, so eviction is unchanged.
+- **Peaks in the worker**: after each clip is put, and then for each `peaks` entry of the claim (not when
+  the film was replaced, its clips being cut afresh), the worker reads the same window of the film's own
+  sound track (the Plex-selected one, else the first) as mono 8 kHz PCM from ffmpeg's stdout (`-ss`
+  before `-i`, `nice 19`, 2 threads), bins it at 200 a second and `PUT`s it. Cost: one extra read of the
+  audio only, a second or so a clip. Logs: `content-filter.clips.worker.peaks` `{ ratingKey, name, bins, ms }`
+  and `content-filter.clips.worker.peaks-failed` `{ ratingKey, name, error }`. A failure never counts the
+  clip as failed; the worker names it in `done` (`peaksFailed: [names]`) and the app keeps those in memory
+  and leaves them out of `peaks` (so out of `want()`'s queueing) for 6 h, so a film with no sound is not
+  retried on every visit. An app without the peaks route (404) is tolerated quietly.
 - **Worker**: the film's first part (the copy the list is timed on), read through
   `CONTENT_FILTER_PATH_MAP` when local, else from Plex. Picture: the cached 480p copy
   (`CONTENT_FILTER_PROXY_DIR`) when it fits the film (`proxyFit`) and is H.264 yuv420p, copied as it is

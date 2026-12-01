@@ -50,11 +50,11 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
         throw error;
       }
     }));
-    // POST /:rk/clips/done { owner, cut, failed, error? } -> { ok } (the worker, after its batch)
+    // POST /:rk/clips/done { owner, cut, failed, error?, peaksFailed? } -> { ok } (the worker, after its batch)
     router.post('/:ratingKey/clips/done', asyncHandler(async (req, res) => {
       if (!clipOwner(req)) return res.status(400).json({ error: 'owner required' });
       const b = req.body || {};
-      try { res.json(contentFilterClips.done(rkOf(req), { owner: clipOwner(req), cut: Number(b.cut) || 0, failed: Number(b.failed) || 0, error: b.error || null })); } catch (error) { clipError(res, error); }
+      try { res.json(contentFilterClips.done(rkOf(req), { owner: clipOwner(req), cut: Number(b.cut) || 0, failed: Number(b.failed) || 0, error: b.error || null, peaksFailed: Array.isArray(b.peaksFailed) ? b.peaksFailed.filter((n) => typeof n === 'string').slice(0, 500) : [] })); } catch (error) { clipError(res, error); }
     }));
     // PUT /:rk/clips/:name (video/mp4 body, X-Clip-Owner) -> { bytes } (the worker, one clip)
     router.put('/:ratingKey/clips/:name', asyncHandler(async (req, res) => {

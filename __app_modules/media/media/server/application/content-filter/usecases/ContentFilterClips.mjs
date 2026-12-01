@@ -23,6 +23,8 @@ export class ContentFilterClips {
   #queue = new Map();
   /** rk -> when the worker last checked this film (done) */
   #checked = new Map();
+  /** `rk/name` -> when the worker could not cut that clip's peaks (no sound, a decode error): not asked again for a while */
+  #peaksFailed = new Map();
 
   /**
    * @param {{ store: import('../ports/IReviewClipStore.mjs').IReviewClipStore, rowsOf: (rk: string) => Promise<object[]>,
@@ -65,7 +67,7 @@ export class ContentFilterClips {
     const windows = missingWindows(rows, clips);
     const lastCheck = this.#checked.get(rk);
     const due = lastCheck == null || this.#now() - lastCheck > this.#recheck;
-    const peaks = clips.filter((c) => !c.peaks).map(({ name, start, end }) => ({ name, start, end }));
+    const peaks = clips.filter((c) => !c.peaks && !this.#peaksGivenUp(rk, c.name)).map(({ name, start, end }) => ({ name, start, end }));
     if (!rows.length || (!windows.length && !peaks.length && !due)) return { queued: false, windows: [] };
     const prior = this.#queue.get(rk);
     const entry = { windows, peaks, full: clipWindows(rows), sources: source ? [source] : [], wantedAt: this.#now(), reason,
@@ -76,6 +78,13 @@ export class ContentFilterClips {
       this.#logger.info?.('content-filter.clips.wanted', { ratingKey: rk, reason, windows: windows.length, peaks: peaks.length, seconds: windows.reduce((s, w) => s + w.end - w.start, 0), have: clips.length });
     }
     return { queued: true, windows };
+  }
+
+  #peaksGivenUp(rk, name) {
+    const at = this.#peaksFailed.get(`${rk}/${name}`);
+    if (at == null) return false;
+    if (this.#now() - at > this.#recheck) { this.#peaksFailed.delete(`${rk}/${name}`); return false; }
+    return true;
   }
 
   /** The next film to cut for, or null. */
@@ -133,14 +142,15 @@ export class ContentFilterClips {
   }
 
   /** The worker finished this film's batch (some may have failed). */
-  done(ratingKey, { owner, cut = 0, failed = 0, error = null } = {}) {
+  done(ratingKey, { owner, cut = 0, failed = 0, error = null, peaksFailed = [] } = {}) {
     const rk = String(ratingKey);
     const e = this.#mine(rk, owner);
+    for (const name of peaksFailed) if (parseClipFileName(name)) this.#peaksFailed.set(`${rk}/${name}`, this.#now());
     // Asked again while the worker cut (the list changed): hand the newer windows out again.
     if (e.wantedAt > e.claimedAt) { e.owner = null; e.claimedAt = null; } else this.#queue.delete(rk);
     this.#checked.set(rk, this.#now());
     const log = failed ? 'warn' : 'info';
-    this.#logger[log]?.('content-filter.clips.done', { ratingKey: rk, owner, cut, failed, ...(error ? { error: String(error).slice(0, 300) } : {}) });
+    this.#logger[log]?.('content-filter.clips.done', { ratingKey: rk, owner, cut, failed, ...(peaksFailed.length ? { peaksFailed: peaksFailed.length } : {}), ...(error ? { error: String(error).slice(0, 300) } : {}) });
     return { ok: true };
   }
 

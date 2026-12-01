@@ -145,6 +145,19 @@ describe('ContentFilterClips', () => {
       expect(await clips.want('42')).toEqual({ queued: false, windows: [] });
     });
 
+    it('does not ask again for peaks the worker could not cut, until the recheck passes', async () => {
+      const clips = make();
+      await clips.want('42'); clips.claim('w');
+      await clips.save('42', { owner: 'w', name: '7-100_85-116.mp4' }, body(mp4()));
+      await clips.save('42', { owner: 'w', name: '7-100_885-916.mp4' }, body(mp4()));
+      await clips.savePeaks('42', { owner: 'w', name: '7-100_885-916.mp4' }, peaksBody(885, 916));
+      clips.done('42', { owner: 'w', cut: 2, peaksFailed: ['7-100_85-116.mp4'] });
+      expect(await clips.want('42')).toEqual({ queued: false, windows: [] });
+      t += 7 * 3600e3;
+      expect((await clips.want('42')).queued).toBe(true);
+      expect(clips.claim('w')).toMatchObject({ peaks: [{ name: '7-100_85-116.mp4', start: 85, end: 116 }] });
+    });
+
     it('removes a clip\'s peaks with the clip', async () => {
       const clips = await stored(make());
       await clips.savePeaks('42', { owner: 'w', name: '7-100_85-116.mp4' }, peaksBody(85, 116));
