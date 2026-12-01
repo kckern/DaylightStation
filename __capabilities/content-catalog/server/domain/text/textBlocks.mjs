@@ -22,8 +22,10 @@ export function scriptureBlocks(verses) {
     const h = v?.headings || {};
     for (const [key, role] of NOTE_ORDER) if (h[key]) blocks.push({ t: 'note', role, text: cleanScriptureLine(h[key]) });
     if (h.heading) blocks.push({ t: 'heading', text: cleanScriptureLine(h.heading) });
-    // D&C date and place ("August 1831 • Missouri River"); title, subheading, section_subtitle are not shown.
-    if (h.subtitle) blocks.push({ t: 'note', role: 'subtitle', text: cleanScriptureLine(h.subtitle) });
+    // A subtitle is shown only when there is no section_title: that keeps the D&C date and place
+    // ("August 1831 • Missouri River") and drops the Book of Mormon's book-range caption ("1 Nephi–Omni"),
+    // which belongs to its title. title, subheading and section_subtitle are never shown.
+    if (h.subtitle && !h.section_title) blocks.push({ t: 'note', role: 'subtitle', text: cleanScriptureLine(h.subtitle) });
     if (h.headnote) blocks.push({ t: 'note', role: 'headnote', text: cleanScriptureLine(h.headnote) });
     const lines = verseLines(v?.text);
     if (lines.length) blocks.push({ t: 'verse', n: String(v?.verse ?? ''), lines, chars: sum(lines) });

@@ -26,6 +26,15 @@ describe('textBlocks', () => {
       { t: 'note', role: 'headnote', text: 'A headnote.' },
     ]);
   });
+  it('scripture: a subtitle beside a section_title (Book of Mormon book-range caption) is not shown', () => {
+    const blocks = scriptureBlocks([
+      { verse: '1', headings: { title: 'The Small Plates', subtitle: '1 Nephi–Omni', section_title: 'The First Book of Nephi', heading: 'Lehi’s Vision' }, text: 'I, Nephi.' },
+    ]);
+    expect(blocks.filter(b => b.t !== 'verse')).toEqual([
+      { t: 'note', role: 'section', text: 'The First Book of Nephi' },
+      { t: 'heading', text: 'Lehi’s Vision' },
+    ]);
+  });
   it('every builder answers [] for null and non-array input', () => {
     for (const build of [scriptureBlocks, talkBlocks, stanzaBlocks]) {
       for (const input of [null, undefined, 'text', 42, { a: 1 }]) expect(build(input)).toEqual([]);
