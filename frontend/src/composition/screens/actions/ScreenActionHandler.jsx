@@ -38,6 +38,7 @@ function useScreenAction(action,handler){
 }
 let _logger;
 import { withLoopAlias } from './loopAlias.js';
+import { withCurrentInitiation } from '../../../../../__capabilities/playback/browser/player/lib/playContextFields.js';
 function logger() {
   if (!_logger) _logger = getLogger().child({ component: 'ScreenActionHandler' });
   return _logger;
@@ -288,7 +289,8 @@ export function ScreenActionHandler({ actions = {}, inputType = null }) {
       if (startEpochRef.current !== epochAtStart || (reason === 'power-restore' && held)) {
         return { ok: false, code: 'RESTORE_SUPERSEDED' };
       }
-      const next = structuredClone(snapshot);
+      // A restored play continues someone's play: its context says `resumed`.
+      const next = withCurrentInitiation(structuredClone(snapshot), 'resumed');
       next.meta = { ...next.meta };
       delete next.meta.playbackOwner;
       delete next.meta.queueOwner;

@@ -15,13 +15,16 @@ describe('screen item actions', () => {
     const url = buildDispatchUrl({ deviceId: 'office-tv', play: 'plex:900', dispatchId: 'd-1', itemAction: sent });
     const received = decodeItemAction(new URLSearchParams(url.split('?')[1]).get('itemAction'));
     const c = createLocalSessionController({ clientId: 'screen' });
+    // The snapshot handed to the screen's Player (the local controller here
+    // stands in for its capture; its own adopt would mark a move `resumed`).
+    const adopted = [];
     const actions = createScreenItemActions({ source: {
       capture: c.portability.capture,
       applyQueue: queue => { c.store.replace({ ...c.getSnapshot(), queue }); return { ok: true }; },
-      adopt: c.portability.adopt,
+      adopt: (snapshot, options) => { adopted.push(structuredClone(snapshot)); return c.portability.adopt(snapshot, options); },
     }, targetId: 'screen' });
     expect(await actions.execute(received)).toMatchObject({ ok: true });
-    const snap = c.getSnapshot();
+    const snap = adopted.at(-1);
     // The item the screen's Player plays carries what it was sent…
     expect(snap.currentItem.playContext).toEqual(playContext);
     // …and the one its queue reaches next says the queue reached it.

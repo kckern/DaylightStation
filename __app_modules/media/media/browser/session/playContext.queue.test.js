@@ -73,3 +73,97 @@ describe('the local session: a queued second item reached by advancing', () => {
     expect(current.playContext).toEqual({ ...picked, initiation: 'queue' });
   });
 });
+
+describe('a person starting an entry the queue had marked: picked', () => {
+  const make = () => {
+    const controller = createLocalSessionController({ clientId: 'ctx-client' });
+    controller.setPlayerHandle({ play: vi.fn(), pause: vi.fn(), seek: vi.fn() });
+    return controller;
+  };
+
+  it('Add to an idle session, then Play, starts it as picked', () => {
+    const c = make();
+    c.queue.add(input('a'));
+    expect(c.getSnapshot().queue.items[0].playContext.initiation).toBe('queue');
+    c.transport.play();
+    const snap = c.getSnapshot();
+    expect(snap.currentItem.contentId).toBe('plex:a');
+    expect(snap.currentItem.playContext).toEqual({ ...picked, initiation: 'picked' });
+    expect(snap.queue.items[0].playContext.initiation).toBe('picked');
+  });
+
+  it('a tap on the third queue row picks it', () => {
+    const c = make();
+    c.queue.playNow(input('a'), { clearRest: true });
+    c.queue.add(input('b'));
+    c.queue.add(input('c'));
+    const third = c.getSnapshot().queue.items[2];
+    c.queue.jump(third.queueItemId);
+    expect(c.getSnapshot().currentItem.contentId).toBe('plex:c');
+    expect(c.getSnapshot().currentItem.playContext.initiation).toBe('picked');
+  });
+
+  it('an automatic advance from the previous item still says queue', () => {
+    const c = make();
+    c.queue.playNow(input('a'), { clearRest: true });
+    c.queue.add(input('b'));
+    c.onPlayerEnded();
+    expect(c.getSnapshot().currentItem.contentId).toBe('plex:b');
+    expect(c.getSnapshot().currentItem.playContext.initiation).toBe('queue');
+  });
+
+  it('Play next into an empty queue starts it as picked', () => {
+    const c = make();
+    c.queue.playNext(input('a'));
+    expect(c.getSnapshot().currentItem.playContext.initiation).toBe('picked');
+  });
+});
+
+describe('a reload and a move continue a play: resumed', () => {
+  const playing = () => {
+    const c = createLocalSessionController({ clientId: 'ctx-source' });
+    c.setPlayerHandle({ play: vi.fn(), pause: vi.fn(), seek: vi.fn() });
+    c.queue.playNow(input('a', { format: 'video' }), { clearRest: true });
+    c.queue.add(input('b', { format: 'video' }));
+    return c;
+  };
+
+  it('a restored persisted session resumes its current item and keeps every other field', () => {
+    const persistedSnapshot = { ...playing().getSnapshot(), state: 'playing' };
+    const c = createLocalSessionController({ clientId: 'ctx-client', persistedSnapshot });
+    const snap = c.getSnapshot();
+    expect(snap.currentItem.playContext).toEqual({ ...picked, initiation: 'resumed' });
+    expect(snap.queue.items[0].playContext).toEqual({ ...picked, initiation: 'resumed' });
+    expect(snap.queue.items[1].playContext.initiation).toBe('queue');
+  });
+
+  it('an adopted session (Move here) resumes its current item', () => {
+    const moved = playing().portability.capture().snapshot;
+    const c = createLocalSessionController({ clientId: 'ctx-target' });
+    c.setPlayerHandle({ play: vi.fn(), pause: vi.fn(), seek: vi.fn() });
+    expect(c.portability.adopt(moved, { autoplay: true })).toMatchObject({ ok: true });
+    expect(c.getSnapshot().currentItem.playContext).toEqual({ ...picked, initiation: 'resumed' });
+    expect(c.getSnapshot().queue.items[1].playContext.initiation).toBe('queue');
+  });
+
+  it('a quality change keeps the visit\'s own context', async () => {
+    const c = playing();
+    expect(await c.quality.setOverrides({ contentId: 'plex:a', quality: { maxResolution: '720' } })).toMatchObject({ ok: true });
+    expect(c.getSnapshot().currentItem.playContext.initiation).toBe('picked');
+  });
+});
+
+describe('a book continued at its part in progress', () => {
+  it('starts that part as resumed and queues the rest', async () => {
+    const bodies = {
+      '/api/v1/list/plex/727787/expand': { items: [1, 2, 3].map((n) => ({ id: `plex:${n}`, title: `Part ${n}`, itemType: 'leaf', type: 'track' })) },
+      '/api/v1/queue/plex/727787?limit=1': { items: [{ contentId: 'plex:3' }], startIndex: 0 },
+    };
+    const fetchImpl = vi.fn(async (url) => ({ ok: true, json: async () => bodies[url] }));
+    const c = createLocalSessionController({ clientId: 'ctx-book', fetchImpl });
+    c.setPlayerHandle({ play: vi.fn(), pause: vi.fn(), seek: vi.fn() });
+    await c.queue.playNow({ contentId: 'plex:727787', title: 'A Book', itemType: 'container', format: 'audio', playContext: picked }, { clearRest: true });
+    await vi.waitFor(() => expect(c.getSnapshot().currentItem?.contentId).toBe('plex:3'));
+    expect(c.getSnapshot().queue.items.map((item) => item.playContext.initiation)).toEqual(['queue', 'queue', 'resumed']);
+  });
+});

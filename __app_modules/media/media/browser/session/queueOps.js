@@ -12,6 +12,7 @@
 //    both reason about the band, never about a global upNext count.
 
 import { normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
+import { withInitiation } from "../../../../../__capabilities/playback/browser/player/lib/playContextFields.js";
 
 function uid() {
   try {
@@ -74,12 +75,27 @@ function isPlayContext(value) {
  * are left alone (the ledger keeps its plain gap rule for them).
  */
 function queued(item) {
-  if (!isPlayContext(item.playContext) || item.playContext.initiation === 'queue') return item;
-  return { ...item, playContext: { ...item.playContext, initiation: 'queue' } };
+  return withInitiation(item, 'queue');
 }
 
 function toQueueItems(inputs, opts) {
   return (Array.isArray(inputs) ? inputs : [inputs]).map((i) => toQueueItem(i, opts));
+}
+
+/**
+ * The snapshot with one entry's context initiation changed (a person started
+ * it: Play on a held queue, a tap on its row). The current item follows when
+ * it is that entry. Entries with no context are unchanged.
+ */
+export function markInitiation(snapshot, queueItemId, initiation) {
+  const items = snapshot.queue.items;
+  const index = items.findIndex((item) => item.queueItemId === queueItemId);
+  if (index < 0) return snapshot;
+  const marked = withInitiation(items[index], initiation);
+  if (marked === items[index]) return snapshot;
+  const next = { ...snapshot, queue: { ...snapshot.queue, items: items.map((item, i) => (i === index ? marked : item)) } };
+  if (snapshot.queue.currentIndex === index && snapshot.currentItem) next.currentItem = withInitiation(snapshot.currentItem, initiation);
+  return next;
 }
 
 /** Queue entries none of which starts now. */

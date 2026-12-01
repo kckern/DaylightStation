@@ -688,6 +688,28 @@ describe('createPlayerSessionBridge', () => {
     );
     bridge.stop();
   });
+
+  it('a moved play arrives as resumed: it continues someone\'s play (media tech doc, "The item channel")', () => {
+    const adoptSessionSnapshot = vi.fn(() => ({ ok: true }));
+    const handle = {
+      ...makeHandle({ el: makeMediaEl({ paused: true }), meta: { contentId: 'plex:a', format: 'video' } }),
+      getPlayerInstanceId: () => 'move-player',
+      getPlaybackIdentity: () => ({ ownerInstanceId: 'owner', playbackRevision: 1, queueRevision: 1 }),
+      subscribeMountedMediaOperations: () => ({ observerId: 'observer', unsubscribe: vi.fn() }),
+      adoptSessionSnapshot,
+    };
+    const bridge = startBridge(() => handle);
+    const playContext = { surface: 'media', initiation: 'sent', entry: { point: 'home', section: 'new', position: 0 } };
+    bridge.queueController.adoptAndBeginHandoffStart({
+      operationId: 'move', targetSeconds: 30,
+      snapshot: { state: 'playing', position: 30, currentItem: { contentId: 'plex:a', playContext },
+        queue: { currentIndex: 0, items: [{ queueItemId: 'q1', contentId: 'plex:a', playContext }] } },
+    });
+    const adopted = adoptSessionSnapshot.mock.calls[0][0];
+    expect(adopted.currentItem.playContext).toEqual({ ...playContext, initiation: 'resumed' });
+    expect(adopted.queue.items[0].playContext.initiation).toBe('resumed');
+    bridge.stop();
+  });
 });
 
 describe('createRegistrySessionSource', () => {
