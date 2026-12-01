@@ -269,6 +269,10 @@
 .cf-strip__handle::before { content: ''; position: absolute; top: 24px; bottom: 4px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); /* data-color: white drag handle with dark edge, readable on any band */ }
 .cf-strip__handle.is-start::before { left: 14px; }
 .cf-strip__handle.is-end::before { left: 2px; }
+.cf-strip__handle:not(.is-neighbour)::before { background: var(--ds-text-mid); }
+.cf-strip__handle.is-active::before { background: var(--ds-text-high); width: 6px; }
+.cf-strip__handle.is-active.is-start::before { left: 13px; }
+.cf-strip__handle.is-active.is-end::before { left: 1px; }
 .cf-strip__handle.is-neighbour::before { width: 2px; background: var(--ds-text-high); opacity: 0.8; }
 .cf-strip__handle:hover::before, .cf-strip__handle.is-dragging::before { background: var(--admin-accent-hover); }
 .cf-strip__handle:focus { outline: none; }

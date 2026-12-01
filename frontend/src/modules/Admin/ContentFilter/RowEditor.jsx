@@ -72,6 +72,9 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const [span, setSpan] = useState([row.in, row.out]);
   const [drafts, setDrafts] = useState({});
   const [gripped, setGripped] = useState(false);
+  // The edge , and . nudge: the last one dragged, focused, nudged or marked with I / O.
+  const [activeEdge, setActiveEdge] = useState(0);
+  const stripApi = useRef(null);
   // The editing loop (owner, 2026-11-30): while an edge is dragged the film loops around it; once a
   // change settles (a drag let go, I / O, a nudge, a moved part dropped) it plays the whole part from
   // LOOP_LEAD_SEC before the in point to LOOP_TAIL_SEC past the out point, then pauses.
@@ -276,6 +279,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     if (edge === 0 && v > span[1] - gap) { refuse("The playhead is at or after this part's end: move to before the out point, or set the out point first (O)."); return; }
     if (edge === 1 && v < span[0] + gap) { refuse("The playhead is at or before this part's start: move past the in point, or set the in point first (I)."); return; }
     setNotice(null);
+    setActiveEdge(edge);
     editSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
   };
   const resetDrafts = () => { setSpan([row.in, row.out]); setDrafts({}); setNotice(null); };
@@ -321,6 +325,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   useEffect(() => {
     if (!ports) return undefined;
     ports.current = { openEffect: () => { if (!fxDisabled) setMenuOpen(true); }, markIn: () => mark(0), markOut: () => mark(1),
+      nudge: (by) => { if (stripDisabled || !single || playing) return false; return stripApi.current?.nudge(activeEdge, by) ?? false; }, activeEdge: () => activeEdge,
       openBleepLevel: () => { if (!disabled && bleepCue) setPanel('bleep'); }, openDetails, removePart };
     return () => { ports.current = {}; };
   });
@@ -441,7 +446,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
       <div className="cf-card-part__timing">
         {showStrip ? (
-          <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
+          <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
             row={row} onPartMenu={onPartMenu} onPick={onPickPart} applying={pending === 'nudge'} />
         ) : (

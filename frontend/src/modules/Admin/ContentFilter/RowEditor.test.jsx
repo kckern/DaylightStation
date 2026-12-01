@@ -486,6 +486,21 @@ describe('the editing loop (owner, 2026-11-30)', () => {
     const [from, to] = play.mock.calls.at(-1);
     expect(from).toBeCloseTo(69.2, 3); expect(to).toBeCloseTo(71.9, 3);
   });
+  it('nudge moves the active edge, autosaves it, and plays the whole part', async () => {
+    const play = vi.spyOn(previewStore, 'playSpan').mockImplementation(() => {});
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.6);
+    const ports = { current: {} };
+    show(word, { ports }); // 70.2-70.6
+    act(() => ports.current.markOut());
+    expect(ports.current.activeEdge()).toBe(1);
+    act(() => { ports.current.nudge(-0.05); });
+    expect(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuenow')).toBe('70.55');
+    await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
+    expect(calls[0].body).toEqual({ nudge: { in: 70.2, out: 70.55 } });
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    const [from, to] = play.mock.calls.at(-1);
+    expect(from).toBeCloseTo(69.2, 3); expect(to).toBeCloseTo(71.55, 3);
+  });
   it('dragging an edge loops around that edge; letting go plays the whole part', async () => {
     const play = vi.spyOn(previewStore, 'playSpan').mockImplementation(() => {});
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 0, width: 400, height: 34, right: 500, bottom: 34, x: 100, y: 0, toJSON: () => ({}) });

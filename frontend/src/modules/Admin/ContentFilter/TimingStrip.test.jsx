@@ -187,12 +187,46 @@ describe('TimingStrip', () => {
     fireEvent.pointerUp(end(), { clientX: 900, pointerId: 1 });
     expect(end().getAttribute('aria-valuemax')).toBe('113');
   });
-  it('← → move a focused handle by 0.1 s, with Shift by 0.5 s', () => {
+  it('← → move a focused handle by 50 ms, with Shift by 250 ms', () => {
     show();
     fireEvent.keyDown(start(), { key: 'ArrowLeft' });
     fireEvent.keyDown(start(), { key: 'ArrowLeft', shiftKey: true });
     fireEvent.keyDown(end(), { key: 'ArrowRight' });
-    expect(shown()).toBe('1:39.40–1:44.10, 4.7 s');
+    expect(shown()).toBe('1:39.70–1:44.05, 4.35 s');
+  });
+  it('a handle key, a focus and a drag name the active edge', () => {
+    const onActiveEdge = vi.fn();
+    render(<TimingStrip span={[100, 104]} onActiveEdge={onActiveEdge} />);
+    fireEvent.keyDown(end(), { key: 'ArrowRight' });
+    expect(onActiveEdge).toHaveBeenLastCalledWith(1);
+    fireEvent.focus(start());
+    expect(onActiveEdge).toHaveBeenLastCalledWith(0);
+    fireEvent.pointerDown(end(), { clientX: 420, button: 0, pointerId: 1 });
+    expect(onActiveEdge).toHaveBeenLastCalledWith(1);
+  });
+  it('the handle named by activeEdge is is-active', () => {
+    const { rerender } = render(<TimingStrip span={[100, 104]} activeEdge={0} />);
+    expect(start().className).toContain('is-active');
+    expect(end().className).not.toContain('is-active');
+    rerender(<TimingStrip span={[100, 104]} activeEdge={1} />);
+    expect(end().className).toContain('is-active');
+    expect(start().className).not.toContain('is-active');
+  });
+  it('apiRef.nudge moves an edge by the step through the strip\'s own limits', () => {
+    const apiRef = { current: null };
+    const onChange = vi.fn();
+    render(<TimingStrip span={[70.2, 70.6]} onChange={onChange} apiRef={apiRef} />);
+    expect(apiRef.current.nudge(1, 0.05)).toBe(true);
+    expect(onChange).toHaveBeenLastCalledWith([70.2, 70.65]);
+    expect(apiRef.current.nudge(0, 0.5)).toBe(true);
+    expect(onChange).toHaveBeenLastCalledWith([70.55, 70.6]); // stops at out - minGap (0.05)
+  });
+  it('apiRef.nudge refuses a disabled strip', () => {
+    const apiRef = { current: null };
+    const onChange = vi.fn();
+    render(<TimingStrip span={[70.2, 70.6]} onChange={onChange} apiRef={apiRef} disabled />);
+    expect(apiRef.current.nudge(1, 0.05)).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
   });
   it('Home / End put a handle at the playhead; with no film playing it says so', () => {
     const onNotice = vi.fn();
@@ -260,7 +294,7 @@ describe('the strip in the part card', () => {
     end().focus();
     fireEvent.keyDown(end(), { key: 'ArrowRight' });
     expect(seekBy).not.toHaveBeenCalled();
-    expect(end().getAttribute('aria-valuetext')).toBe('1:44.10');
+    expect(end().getAttribute('aria-valuetext')).toBe('1:44.05');
     end().blur();
     fireEvent.keyDown(document.body, { key: 'ArrowRight' });
     expect(seekBy).toHaveBeenCalledWith(1);

@@ -306,8 +306,11 @@ the next part in the window, never crossing it; a grab keeps its offset (the edg
 to the pointer); while dragging, a bubble shows the edge's time and the paused film follows the
 handle (`previewStore.seekTo`, every 100 ms). The window holds still during a drag and widens by
 3 s when a handle is let go at its edge. Keyboard: Tab to a handle (`role="slider"`, "Start" / "End",
-a neighbour's "heck: Start"): `←` `→` move it 0.1 s, with Shift 0.5 s, `Home` / `End` put it at the
-playhead, `Esc` lets go of it. The start stays at least 0.05 s before the end. A click on the strip
+a neighbour's "heck: Start"): `←` `→` move it 50 ms, with Shift 250 ms (`NUDGE_SEC`, `NUDGE_BIG_SEC`), `Home` / `End` put it at the
+playhead, `Esc` lets go of it. The start stays at least 0.05 s before the end. The part in hand has one **active handle** (`is-active`: brighter and thicker, 6 px; the other is
+mid-grey): the last one dragged, focused, nudged or set with I / O. The station's `,` and `.` nudge it
+the same 50 ms / 250 ms (`TimingStrip` `apiRef.nudge(edge, bySec)`, through the strip's own neighbour and
+minimum-gap limits), autosave and play the whole part like any edit. A click on the strip
 seeks the film there. While a handle has keyboard focus the station's `←` `→` do not seek the film; a
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.

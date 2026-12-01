@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Playhead } from './Playhead.jsx';
 import { stripView } from './stripView.js';
+import { NUDGE_SEC, NUDGE_BIG_SEC } from './useReviewKeys.js';
 import { previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 
 /**
  * A part's timing as a mini timeline (owner, 2026-11-22: "a mini timeline with handlebars i can
  * drag"): a window around the part with a tick every second, the part's span as a band with a
  * handle at each end, and the film's playhead. Drag a handle, or focus it with Tab and use ← →
- * (0.1 s; with Shift 0.5 s) and Home / End (put it at the playhead). A handle dragged with the
+ * (50 ms; with Shift 250 ms) and Home / End (put it at the playhead). A handle dragged with the
  * pointer does not keep the keyboard: ← → go on stepping through the parts (review 2026-11-22).
  * Each band carries its part's label (the word to listen for); a band too narrow for it shows an
  * ellipsis, and hovering the band names it in full. Bands take pointer events only for that tooltip:
@@ -120,7 +121,8 @@ const GRAB_PX = 16;
  * part in hand's band passes `row`, a neighbour's its own `row`.
  */
 export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, lockedText = null, saving = false, minGap = MIN_GAP, onEdgeMove = null, neighbours = [], onNeighbourChange = () => {},
-  row = null, onPartMenu = null, onPick = null, applying = false, onDragging = () => {} }) {
+  row = null, onPartMenu = null, onPick = null, applying = false, onDragging = () => {},
+  activeEdge = 0, onActiveEdge = () => {}, apiRef = null }) {
   const [win, setWin] = useState(() => windowFor(saved));
   const [dragging, setDragging] = useState(null);
   // A pan of the ruler or a range being drawn on empty track ('pan' | 'range'), and that range.
@@ -225,7 +227,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   };
   const move = (id, edge, t, { grow = true } = {}) => {
     const cur = spanOf(id);
-    if (!cur) return;
+    if (!cur) return false;
     // A part never crosses another one in the window (review 2026-11-22: neighbours overlapped).
     const others = parts.filter((x) => x.id !== id);
     const floor = Math.max(0, ...others.filter((x) => x.span[1] <= cur[0] + 1e-6).map((x) => x.span[1]));
@@ -235,8 +237,12 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     v = round3(v);
     if (grow && v <= win[0]) setWin([Math.max(0, Math.floor(v - 3)), win[1]]);
     else if (grow && v >= win[1]) setWin([win[0], Math.ceil(v + 3)]);
-    if (v !== cur[edge]) report(id, edge === 0 ? [v, cur[1]] : [cur[0], v]);
+    if (v === cur[edge]) return false;
+    report(id, edge === 0 ? [v, cur[1]] : [cur[0], v]);
+    return true;
   };
+  // The review keys' , and . reach the part in hand's edge through this (limits as for a drag).
+  if (apiRef) apiRef.current = { nudge: (edge, bySec) => { if (disabled) return false; const cur = spanOf(FOCUS); return cur ? move(FOCUS, edge, cur[edge] + bySec) === true : false; } };
 
   // The track decides which handle a press means: the nearest edge bar within GRAB_PX, so two close
   // parts' handles never steal each other (review 2026-11-22). A press farther away is a click (seek).
@@ -298,6 +304,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
       return;
     }
     capture();
+    if (best.id === FOCUS && best.edge !== 'both') onActiveEdge(best.edge);
     const t = timeAt(e.clientX);
     const from = spanOf(best.id);
     drag.current = { id: best.id, edge: best.edge, offset: t == null ? 0 : t - (best.edge === 'both' ? from[0] : from[best.edge]), x: e.clientX, moved: false };
@@ -401,7 +408,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   const onKey = (id, edge) => (e) => {
     if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape') { e.currentTarget.blur(); return; }
-    const by = e.shiftKey ? 0.5 : 0.1;
+    const by = e.shiftKey ? NUDGE_BIG_SEC : NUDGE_SEC;
+    if (id === FOCUS) onActiveEdge(edge);
     const cur = spanOf(id);
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') move(id, edge, cur[edge] + (e.key === 'ArrowLeft' ? -by : by));
     else if (e.key === 'Home' || e.key === 'End') {
@@ -445,9 +453,9 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
       <span key={`${part.id}:${edge}`} data-part={part.id} data-edge={edge} role="slider" tabIndex={disabled ? -1 : 0} aria-label={name} aria-orientation="horizontal" aria-disabled={disabled || undefined}
         aria-valuemin={edge === 0 ? win[0] : round3(part.span[0] + (part.minGap ?? MIN_GAP))} aria-valuemax={edge === 0 ? round3(part.span[1] - (part.minGap ?? MIN_GAP)) : win[1]}
         aria-valuenow={value} aria-valuetext={fineTimecode(value)}
-        title={`${name} ${fineTimecode(value)}: drag, or Tab to it and use ← → (Shift 0.5 s); Home or End sets it at the playhead`}
-        className={`cf-strip__handle is-${edge === 0 ? 'start' : 'end'}${part.focus ? '' : ' is-neighbour'}${live ? ' is-dragging' : ''}`} style={{ left: pct(value) }}
-        onMouseDown={(e) => e.preventDefault()} onKeyDown={onKey(part.id, edge)}>
+        title={`${name} ${fineTimecode(value)}: drag, or Tab to it and use ← → (50 ms; Shift 250 ms); Home or End sets it at the playhead`}
+        className={`cf-strip__handle is-${edge === 0 ? 'start' : 'end'}${part.focus ? '' : ' is-neighbour'}${part.focus && edge === activeEdge ? ' is-active' : ''}${live ? ' is-dragging' : ''}`} style={{ left: pct(value) }}
+        onMouseDown={(e) => e.preventDefault()} onFocus={() => { if (part.focus) onActiveEdge(edge); }} onKeyDown={onKey(part.id, edge)}>
         {live ? <span className="cf-strip__bubble">{fineTimecode(value)}</span> : null}
       </span>
     );

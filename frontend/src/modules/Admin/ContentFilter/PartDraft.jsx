@@ -27,6 +27,8 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
   const [saving, setSaving] = useState(false);
   const [handlingOpen, setHandlingOpen] = useState(false);
   const handlingRef = useRef(null);
+  const [activeEdge, setActiveEdge] = useState(0);
+  const stripApi = useRef(null);
   const latest = useRef(draft);
   latest.current = draft;
   const set = (patch) => { setNotice(null); onChange({ ...latest.current, ...patch }); };
@@ -45,6 +47,7 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
     const [a, b] = latest.current.span;
     const span = edge === 0 ? [v, Math.max(b, r3(v + MIN_GAP))] : [Math.min(a, r3(v - MIN_GAP)), v];
     if (span[0] < 0) { setNotice('The playhead is at the start of the film.'); return; }
+    setActiveEdge(edge);
     set({ span, touched: true });
     pass(span);
   };
@@ -68,7 +71,8 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
 
   useEffect(() => {
     if (!ports) return undefined;
-    ports.current = { markIn: () => mark(0), markOut: () => mark(1), openEffect: () => { handlingRef.current?.focus(); setHandlingOpen(true); }, save };
+    ports.current = { markIn: () => mark(0), markOut: () => mark(1),
+      nudge: (by) => { if (saving) return false; const ok = stripApi.current?.nudge(activeEdge, by) ?? false; if (ok) setNotice(null); return ok; }, activeEdge: () => activeEdge, openEffect: () => { handlingRef.current?.focus(); setHandlingOpen(true); }, save };
     return () => { ports.current = {}; };
   });
 
@@ -97,7 +101,7 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
           disabled={saving} comboboxProps={{ withinPortal: false }} onChange={(v) => { if (v) set({ effect: v, effectChosen: true }); setHandlingOpen(false); }} />
       </div>
       <div className="cf-card-part__timing">
-        <TimingStrip span={draft.span} saved={draft.span} minGap={MIN_GAP} disabled={saving} neighbours={near}
+        <TimingStrip span={draft.span} saved={draft.span} minGap={MIN_GAP} disabled={saving} neighbours={near} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
           row={{ id: 'hand-draft', label: draft.label.trim() || k.label }}
           onChange={(span) => set({ span, touched: true })} onNotice={setNotice}
           onDragging={(on) => { if (!on) pass(latest.current.span); }} />

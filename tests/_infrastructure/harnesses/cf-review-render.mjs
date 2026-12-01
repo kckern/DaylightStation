@@ -6,7 +6,7 @@
  * aborted, so a render never joins a live session or writes anything.
  *
  *   node tests/_infrastructure/harnesses/cf-review-render.mjs --serve --out /tmp/x.png \
- *     [--state default|fix|original|refine|pending-mark|draft|no-peaks] [--size 1920x1080]
+ *     [--state default|nudge-out|fix|original|refine|pending-mark|draft|no-peaks] [--size 1920x1080]
  *
  * `--serve` (the way Render tasks call it) starts the worktree's vite from frontend/ on a free port
  * (3150 by default, `--port` to change; never 3111-3113), waits for it, and kills its whole process group on the
@@ -34,6 +34,7 @@ const STATE_ACTIONS = {
   original: async ({ press }) => press('w'),
   refine: async ({ page }) => page.getByRole('tab', { name: /Refine/ }).click(),
   'pending-mark': async ({ press, setPosition }) => { await setPosition(3600); await press('i'); await setPosition(3604); },
+  'nudge-out': async ({ press, setPosition }) => { await setPosition(3508.2); await press('o'); await press('.'); }, // Out becomes the active handle, then moves 50 ms
   draft: async ({ press }) => press('/'),
   'no-peaks': async () => {}, // the peaks route answers 404 for this state
 };
