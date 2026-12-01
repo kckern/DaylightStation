@@ -428,7 +428,8 @@ added on the film's own review page, in the part card's place (`PartDraft.jsx`).
   open the keys that act on the part in hand (verdicts, Page Up / Down, effect letters, U, R, W)
   only say "Save the new part (S) or cancel it (Esc) first."
 - **After Save** the part is in hand and marked approved by the admin who added it. Until the
-  re-audit lists it, the page shows the row the save answered with (`withHandEdits`).
+  re-audit lists it, the page shows the row built from the saved part (`provisionalRow`, `withHandEdits`); a part removed
+  before then stays gone.
 - **What you mark is what is hidden** (owner ruling 2): a hand part is never padded, snapped,
   refined, turned into a line skip or into a hidden picture.
 - **A part added by hand** (`row.hand`) has, in its card's effect menu and in its part menu,

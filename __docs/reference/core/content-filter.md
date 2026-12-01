@@ -106,7 +106,10 @@ also bypass global synchronization.
 **Hand-added parts** (`source: household`, ids `hand-<base36 ms>`; review page, see
 [Hand-added parts and films started from scratch](#hand-added-parts-and-films-started-from-scratch)) resolve
 hand-fixed and ruled: never padded (`widenCue`), never re-read as a line or exchange (R4), never
-turned into a hidden picture (`longHide.js`), never snapped (`contentfilter snap` skips them,
+turned into a hidden picture (`longHide.js`), never merged into or trimmed by a cue-list picture
+piece (the cue-list piece is trimmed around a hand piece of the same area or a stronger one; under a
+stronger cue-list piece the hand piece is drawn beneath it, and the audit's picture-overlap check
+leaves pairs with a hand piece alone), so each hand part keeps its own row, never snapped (`contentfilter snap` skips them,
 `snapTargets.mjs`) and never refined. Rulings on them (handling, card, bleep level) live in
 `cueOverrides` by id like any cue. Every override writer keeps `addCues`; a finished worker run
 saves its claim-time override with the current hand parts, their rulings, review marks and a
@@ -1171,7 +1174,7 @@ Design: `ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-d
 what was marked; default handling by channel). Domain: `domain/content-filter/householdFilm.mjs`.
 
 ```text
-POST   /:rk/parts      { kind: speech|visual|sound, category, label, in, out, effect, by? } -> { part, row }
+POST   /:rk/parts      { kind: speech|visual|sound, category, label, in, out, effect, by? } -> { part }
 PUT    /:rk/parts/:id  { kind?, category?, label? }                                          -> { part }
 DELETE /:rk/parts/:id                                                                         -> { removed }
 GET    /library/plex-movies?q=   -> { movies: [{ ratingKey, title, year, hasFilter }] }  (2+ characters, at most 20)
@@ -1181,7 +1184,9 @@ POST   /:rk/start      { by? }   -> { ratingKey, title, year }   404 not a Plex 
 - `addPart` (`ContentFilterReview`) checks the fields (400 in the card's words: "Choose a category for
   this part.", "Say what this part is (a word or a few words).", "A part must be at least 0.05 seconds
   long."), appends the part to `addCues`, writes an `approve` review mark for `cue:<id>` by `by` and
-  answers with the row the next audit will list (built by the audit's own resolver and `reviewRows`).
+  answers with the part. The page builds the row the next audit will list from it (`provisionalRow` in
+  `handPart.js`: the player's resolver and `reviewRows`, browser code the backend never loads: plain Node
+  refuses its extensionless imports, `plainNodeImport.test.mjs` guards every use case).
   Each parts write re-audits the film and goes through the film's write queue.
 - **Timing** of a hand part goes through the usual `PUT /:rk/cues/:id { nudge }`: for a hand id the
   server writes the part's own `in`/`out` (local, ms, at least 0.05 s), no clock conversion;
