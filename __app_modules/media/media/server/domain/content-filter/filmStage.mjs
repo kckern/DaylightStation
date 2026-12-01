@@ -10,13 +10,18 @@ export const STAGE_LABELS = {
 
 /**
  * @param {{ hasRefined?: boolean, hasScenesKey?: boolean, audit?: { ok: boolean, fresh: boolean }|null,
- *   certificationLevel?: string, job?: { status: string }|null }} facts
+ *   certificationLevel?: string, job?: { status: string }|null, household?: boolean }} facts
+ *   household: a film started from scratch (no refined list, no scenes): only its audit and level count
  */
-export function filmStage({ hasRefined = false, hasScenesKey = false, audit = null, certificationLevel = 'none', job = null } = {}) {
+export function filmStage({ hasRefined = false, hasScenesKey = false, audit = null, certificationLevel = 'none', job = null, household = false } = {}) {
   if (job && (job.status === 'queued' || job.status === 'running')) return 'running';
-  if (!hasRefined) return 'rough';
-  if (!hasScenesKey) return 'refined';
-  if (!audit) return 'scenes';
+  if (household) {
+    if (!audit) return 'audited';
+  } else {
+    if (!hasRefined) return 'rough';
+    if (!hasScenesKey) return 'refined';
+    if (!audit) return 'scenes';
+  }
   const passed = audit.ok === true && audit.fresh === true;
   if (passed && certificationLevel === 'parent') return 'parent';
   if (passed && certificationLevel === 'machine') return 'machine';
