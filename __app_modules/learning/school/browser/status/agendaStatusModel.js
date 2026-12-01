@@ -273,12 +273,16 @@ export function summarize(sections, sessions, entries = [], readingActivity = nu
       && target > 0 && completed > 0;
     const subject = entry?.subject ?? item.subject ?? section.subject;
     const icon = iconName(item.icon) ?? iconName(entry?.icon);
+    // The plan's own count, kept so an event can step the disc without a
+    // re-read (`applyBoardChange`): a second maze of two is green, a first is not.
+    const counted = Number.isFinite(completed) && Number.isFinite(target) && target > 0;
     byUnit.set(item.unitId, {
       unitId: item.unitId,
       subject,
       label: nameFor(subject),
       state: inProgress ? 'in-progress' : 'pending',
       ...(icon ? { icon } : {}),
+      ...(counted ? { progress: { completed, target } } : {}),
     });
   };
   for (const section of planned) {
@@ -510,4 +514,116 @@ export function makeupLines(makeup, studyDay = null) {
   const deadline = typeof makeup?.deadline === 'string' ? makeup.deadline : null;
   const due = !deadline ? null : deadline === studyDay ? 'today' : weekdayOf(deadline);
   return { days, due };
+}
+
+/**
+ * WHAT A SCHOOL EVENT SAYS ABOUT ONE DISC (2026-12-01), so the board can paint
+ * it the moment the event lands instead of after its re-read (0.5-1 s on the
+ * loaded host). Display only: the re-read still runs and its answer wins
+ * (`AgendaStatusBoard`, `status-board.reconcile-mismatch`). Never a guess: an
+ * event that does not name the disc and what happened to it is `null`, and
+ * the board only re-reads.
+ *
+ *   assessment-changed {unitId, result}  -> that disc passed / needs-retry
+ *   session-issued {unitId}               -> in progress (a sheet in hand)
+ *   media-lesson-complete {unitId}        -> in progress (questions next)
+ *   piano-lesson-complete {unitId}        -> passed (sent only once the day's
+ *                                            lesson is done)
+ *   story-read / printed-activity-complete {unitId}
+ *                                         -> one more of the plan's count
+ *
+ * @returns {{kind:'unit', unitId, state}|{kind:'step', unitId, key}|null}
+ */
+export function boardChangeFromSchoolEvent(payload) {
+  const unitId = typeof payload?.unitId === 'string' && payload.unitId ? payload.unitId : null;
+  if (!unitId) return null;
+  switch (payload.event) {
+    case 'assessment-changed':
+      if (payload.result === 'passed') return { kind: 'unit', unitId, state: 'passed' };
+      if (payload.result === 'needs_remediation') return { kind: 'unit', unitId, state: 'needs-retry' };
+      return null;
+    case 'session-issued':
+    case 'media-lesson-complete':
+      return { kind: 'unit', unitId, state: 'in-progress' };
+    case 'piano-lesson-complete':
+      return { kind: 'unit', unitId, state: 'passed' };
+    case 'story-read':
+    case 'printed-activity-complete': {
+      // One read or sheet is one step; a repeat of the same one (a retried
+      // broadcast) must not step twice.
+      const id = payload.pickId ?? payload.at ?? null;
+      return { kind: 'step', unitId, key: id ? `${payload.event}|${id}` : null };
+    }
+    default:
+      return null;
+  }
+}
+
+/** The day gate's verdict on a `state-gates` GateStateChanged, or null. */
+export function boardChangeFromGateEvent(event) {
+  if (event?.kind !== 'GateStateChanged') return null;
+  const change = event.payload ?? {};
+  if (change.gateId !== 'school.day-complete' || typeof change.to !== 'string') return null;
+  const periodId = typeof change.period?.id === 'string' ? change.period.id : null;
+  return {
+    kind: 'day',
+    done: change.to === 'satisfied',
+    studyDay: periodId?.startsWith('school-day:') ? periodId.slice('school-day:'.length) : null,
+  };
+}
+
+const countsOf = (segments) => {
+  const counted = segments.filter((segment) => !segment.supplemental);
+  return { total: counted.length, done: counted.filter((segment) => segment.state === 'passed').length };
+};
+
+/**
+ * `summary` with `change` applied, as `{summary, applied}`, or null when the
+ * change names nothing on this card or would change nothing. A disc is never
+ * lowered (the ranking `summarize` uses for two sessions of one unit), the
+ * input is never mutated, and the server's day verdict is replaced only by
+ * the day gate's own word. `applied` is what the re-read is checked against:
+ * `{unitId, state}` or `{serverDone}`.
+ */
+export function applyBoardChange(summary, change) {
+  if (!summary || !change) return null;
+  if (change.kind === 'day') {
+    if (summary.serverDone === change.done) return null;
+    return { summary: { ...summary, serverDone: change.done }, applied: { serverDone: change.done } };
+  }
+  const index = (summary.segments ?? []).findIndex((segment) => segment.unitId === change.unitId);
+  if (index < 0) return null;
+  const segment = summary.segments[index];
+  let next;
+  if (change.kind === 'unit') {
+    const state = better(segment.state, change.state);
+    if (state === segment.state) return null;
+    next = { ...segment, state };
+  } else if (change.kind === 'step') {
+    if (segment.state === 'passed') return null;
+    const { progress } = segment;
+    if (progress) {
+      const completed = Math.min(progress.target, progress.completed + 1);
+      next = { ...segment, progress: { ...progress, completed }, state: completed >= progress.target ? 'passed' : 'in-progress' };
+    } else {
+      // No count on the plan: the work has started, and that is all it says.
+      if (segment.state !== 'pending') return null;
+      next = { ...segment, state: 'in-progress' };
+    }
+  } else {
+    return null;
+  }
+  const segments = summary.segments.slice();
+  segments[index] = next;
+  return { summary: { ...summary, segments, ...countsOf(segments) }, applied: { unitId: next.unitId, state: next.state } };
+}
+
+/** What a re-read's summary says about what `applied` claimed. */
+export function serverViewOf(summary, applied) {
+  if (!applied) return null;
+  if ('serverDone' in applied) {
+    if (!summary) return null;
+    return summary.serverDone ?? (summary.total > 0 && summary.done >= summary.total);
+  }
+  return (summary?.segments ?? []).find((segment) => segment.unitId === applied.unitId)?.state ?? null;
 }

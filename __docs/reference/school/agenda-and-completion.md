@@ -544,6 +544,37 @@ of work on one study day; the board ignores one whose `studyDay` is not the day
 it shows. A backdated `book-log-changed` still re-reads, because it changes
 today's reading circle.
 
+**The event is painted first, the re-read confirms it** (2026-12-01). A
+learner's fresh recompute took 0.5-1 s on the loaded host, and the disc waited
+for it. Where an event names a disc and what happened to it, the board paints
+that in the same render (`rereadForEvent`; `boardChangeFromSchoolEvent`,
+`boardChangeFromGateEvent` and `applyBoardChange` in `agendaStatusModel.js`),
+then re-reads as before:
+
+| Event (topic) | Field the board reads | Disc |
+| --- | --- | --- |
+| `assessment-changed` (`school`) | `unitId`, `result` | `passed` → green, `needs_remediation` → retry. A grade correction sends no `result` and only re-reads. |
+| `session-issued` (`school`) | `unitId` | started (amber) |
+| `media-lesson-complete` (`school`) | `unitId` | started (the questions come next) |
+| `piano-lesson-complete` (`school`) | `unitId` (the enrolled `piano-course:<courseId>`) | green; sent only once the day's lesson is done |
+| `story-read`, `printed-activity-complete` (`school`) | `unitId` (`story-time:daily`, `printed-activity:<corpusId>`) | one step of the plan's own count (`progress` from `obligationProgress`): green at the target, else started; with no count, started. A repeat of one read or sheet (`pickId` / `at`) never steps twice. |
+| `school.day-complete` `GateStateChanged` (`state-gates`) | `to`, `period.id` | the server's day verdict: the check mark at `satisfied` (that study day only) |
+
+A disc is never lowered, an event for another study day or a unit not on the
+card paints nothing, and nothing is guessed: an event without these fields only
+re-reads. The `unitId` on `story-read`, `printed-activity-complete` and
+`piano-lesson-complete`, and the `result` on `assessment-changed`, were added
+to the broadcasts for this. The re-read's answer replaces the whole card; when
+it disagrees with the paint the board logs `status-board.reconcile-mismatch`
+(`learnerId`, `event`, `unitId`, `applied`, `server`). Display only: no credit,
+gate or payout reads the board.
+
+Every event-driven re-read is timed from the moment the event arrived:
+`school.selfservice.status-board.event-applied` (`learnerId`, `event`,
+`msFromEvent`) once the paint is committed, and
+`school.selfservice.status-board.reread-landed` (same fields) when the
+server's answer lands, after any retries.
+
 **Banners for work done elsewhere.** A session settled away from the tablet
 also sends `work-complete` (`learnerId`, `sessionId`, `unitId`, `title`,
 `studyDay`), and the Portal plays **Lesson done!** naming the lesson. Only a

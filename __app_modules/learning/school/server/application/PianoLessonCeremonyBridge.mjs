@@ -248,8 +248,18 @@ export class PianoLessonCeremonyBridge {
       learnerId, courseId, studyDate, lesson,
     });
 
-    this.#broadcast({ learnerId, student, courseId, lesson, status, studyDate });
+    this.#broadcast({ learnerId, student, courseId, lesson, status, studyDate, unitId: this.#assignmentUnitId(enrollment) });
     await this.#fireHook({ learnerId, student, courseId, lesson, status, studyDate });
+  }
+
+  /**
+   * The ENROLLED assignment's unit id, as the plan names it
+   * (`appendAssignedProgramEntries`): the disc the Portal board turns green on
+   * this event. Not the active course of a sequence: the disc is the enrollment's.
+   */
+  #assignmentUnitId(enrollment) {
+    const courseId = enrollment?.courseId ?? enrollment?.corpusId ?? null;
+    return courseId ? `${this.#launcher.id}:${courseId}` : null;
   }
 
   /**
@@ -280,7 +290,7 @@ export class PianoLessonCeremonyBridge {
       const servedTitle = status?.servedWork?.[0]?.title ?? null;
       const lesson = servedTitle ?? 'PianoChallenge';
       this.#logger.info?.('school.piano-challenge-ceremony.satisfied', { learnerId, courseId, descriptorId, studyDate, lesson });
-      this.#broadcast({ learnerId, student, courseId, lesson, status, studyDate });
+      this.#broadcast({ learnerId, student, courseId, lesson, status, studyDate, unitId: this.#assignmentUnitId(enrollment) });
       // The phone never shows the internal 'PianoChallenge' token; with no
       // served title the composer says 'Piano lesson'.
       await this.#fireHook({ learnerId, student, courseId, lesson, pushLesson: servedTitle, status, studyDate });
@@ -397,12 +407,14 @@ export class PianoLessonCeremonyBridge {
    * The Portal's on-screen half. A missing or failed realtime limb degrades to
    * the household hook rather than invalidating the completion.
    */
-  #broadcast({ learnerId, student, courseId, lesson, status, studyDate }) {
+  #broadcast({ learnerId, student, courseId, lesson, status, studyDate, unitId = null }) {
     try {
       this.#realtime.schoolCeremony({
         learnerId,
         student,
         courseId,
+        // Sent only once the day's lesson is done: the board turns this disc green.
+        ...(unitId ? { unitId } : {}),
         lesson,
         progressLabel: status?.progressLabel ?? null,
         score: status?.score ?? null,

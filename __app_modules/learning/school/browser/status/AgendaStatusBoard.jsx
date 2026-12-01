@@ -77,7 +77,10 @@ import { useSchoolRingGates } from './useSchoolRingGates.js';
 import { schoolLog } from "../schoolLog.js";
 import DayGrid from "../shared/dayGrid/DayGrid.jsx";
 import { weekStart, addDays } from "../shared/dayGrid/dayGridModel.js";
-import { dayOffTitle, dayStatus, makeupLines, summarize, ringProgressByLearner, triangleRows, earningsByLearner, figureInWeek } from "./agendaStatusModel.js";
+import {
+  dayOffTitle, dayStatus, makeupLines, summarize, ringProgressByLearner, triangleRows, earningsByLearner, figureInWeek,
+  applyBoardChange, boardChangeFromSchoolEvent, boardChangeFromGateEvent, serverViewOf,
+} from "./agendaStatusModel.js";
 import CoinIcon from "../../../../../frontend/src/lib/icons/CoinIcon.jsx";
 import { coinFigure } from "../../../../../frontend/src/lib/coins/coinFigure.js";
 import RewardsChest from '../rewards/RewardsChest.jsx';
@@ -99,6 +102,10 @@ const REFRESH_MS = 5 * 60_000;
  * that lands resets it.
  */
 export const REREAD_RETRY_MS = [15_000, 30_000, 60_000, 120_000];
+
+/** A monotonic clock for event latency; `Date.now` where there is none. */
+const clockMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function'
+  ? performance.now() : Date.now());
 
 // The subject wall's own icon set, addressed by subject id (icons/MANIFEST.md:
 // "filenames are the subject ids"), so the board and the wall say the same
@@ -495,6 +502,44 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
   // Per learner: the pending retry timer and how many retries in a row failed.
   const retryRef = useRef({});
   const refreshRef = useRef(null);
+  // EVENT MARKS (2026-12-01), per learner: each event that re-read a card,
+  // `{event, receivedAt, generation, applied}`. The read that lands with that
+  // generation (or a later one) logs `reread-landed` and checks what the event
+  // painted (`applied`) against the server (`reconcile-mismatch`).
+  const eventMarksRef = useRef({});
+  // Painted from an event and waiting for React to commit: mark -> learnerId,
+  // logged as `event-applied` by the effect below.
+  const appliedPendingRef = useRef(new Map());
+  // Step events already painted (story reads, printed sheets), key -> the
+  // painting change, so a repeated broadcast of one never steps a disc twice.
+  const stepKeysRef = useRef(new Map());
+  /**
+   * A re-read landed for `kidId` at `generation`: every event mark it answers
+   * is measured (`reread-landed`) and, where the event painted the card, the
+   * paint is checked against the server's answer, which is what stays.
+   * Refs only, so the copy `refresh` closed over is as good as this one.
+   */
+  function landEventMarks(kidId, generation, summary) {
+    const marks = eventMarksRef.current[kidId];
+    if (!marks?.length) return;
+    const now = clockMs();
+    const answered = marks.filter((mark) => mark.generation != null && mark.generation <= generation);
+    eventMarksRef.current[kidId] = marks.filter((mark) => !answered.includes(mark));
+    for (const mark of answered) {
+      schoolLog.selfService('status-board.reread-landed', {
+        learnerId: kidId, event: mark.event, msFromEvent: Math.round(now - mark.receivedAt),
+      });
+      if (!mark.applied) continue;
+      const server = serverViewOf(summary, mark.applied);
+      const applied = 'serverDone' in mark.applied ? mark.applied.serverDone : mark.applied.state;
+      if (server !== applied) {
+        schoolLog.selfService('status-board.reconcile-mismatch', {
+          learnerId: kidId, event: mark.event, unitId: mark.applied.unitId ?? null, applied, server,
+        });
+      }
+    }
+  }
+
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -649,6 +694,7 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
     const settle = (kidId, generation, patch) => {
       if (!aliveRef.current || generationRef.current[kidId] !== generation) return;
       settledRef.current.add(kidId);
+      landEventMarks(kidId, generation, patch.summary);
       setRows((current) => (current ?? []).map((row) => (
         row.kid.id === kidId ? { ...row, ...patch, loading: false } : row
       )));
@@ -811,6 +857,60 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
   }, [kids, day, schoolApi]);
   refreshRef.current = refresh;
 
+  /**
+   * AN EVENT CHANGES THE CARD NOW, ITS RE-READ CONFIRMS IT (2026-12-01).
+   *
+   * The re-read below is still the answer: a learner's fresh recompute took
+   * 0.5-1 s on the loaded host, and the disc waited for it. So where the event
+   * itself names the disc and what happened to it (`boardChangeFromSchoolEvent`,
+   * `boardChangeFromGateEvent`: a sheet graded, a lesson finished, the day
+   * gate satisfied), that is painted first, in the same render. The re-read
+   * replaces the whole card when it lands; if it disagrees with the paint,
+   * `status-board.reconcile-mismatch` says so. Display only: nothing here
+   * credits, gates or pays anything.
+   *
+   * Every event-driven re-read is measured from the moment the event arrived:
+   * `event-applied` once the paint is committed, `reread-landed` when the
+   * server's answer replaces it.
+   */
+  const rereadForEvent = useCallback((learnerId, event, change = null) => {
+    const mark = { event, receivedAt: clockMs(), applied: null, generation: null };
+    if (change) {
+      const token = change;
+      setRows((current) => (current ?? []).map((row) => {
+        if (row.kid.id !== learnerId || !row.summary || row.loading) return row;
+        // The same story read or sheet, broadcast again, is not a second one.
+        const owner = change.key ? stepKeysRef.current.get(change.key) : null;
+        if (owner && owner !== token) return row;
+        const result = applyBoardChange(row.summary, change);
+        if (!result) return row;
+        // Idempotent: React may run this updater twice.
+        if (change.key) {
+          if (stepKeysRef.current.size > 500) stepKeysRef.current.clear();
+          stepKeysRef.current.set(change.key, token);
+        }
+        mark.applied = result.applied;
+        appliedPendingRef.current.set(mark, learnerId);
+        return { ...row, summary: result.summary };
+      }));
+    }
+    refresh([learnerId]);
+    mark.generation = generationRef.current[learnerId] ?? null;
+    (eventMarksRef.current[learnerId] ??= []).push(mark);
+  }, [refresh]);
+
+  // The paint is on screen: how long it took from the event.
+  useEffect(() => {
+    if (!appliedPendingRef.current.size) return;
+    const now = clockMs();
+    for (const [mark, learnerId] of appliedPendingRef.current) {
+      schoolLog.selfService('status-board.event-applied', {
+        learnerId, event: mark.event, msFromEvent: Math.round(now - mark.receivedAt),
+      });
+    }
+    appliedPendingRef.current.clear();
+  }, [rows]);
+
   // First read, and again whenever the roster or the pinned day changes.
   useEffect(() => {
     refresh();
@@ -851,10 +951,12 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
    *
    * So the board listens to the same `omr` topic the ceremony does and to the
    * School events emitted by story time, piano, and program bypasses, then
-   * simply re-reads. It does NOT paint a result from the payload: the payload
-   * carries `percent`/`correctCount`, and re-reading keeps this board unable to
-   * display a score even by accident. It also means one code path produces the
-   * discs, so a pushed update and a polled one can never disagree.
+   * re-reads. It never reads a score off the `omr` payload (`percent`,
+   * `correctCount`): this board cannot display one even by accident. Since
+   * 2026-12-01 a `school` event that names a disc and its new STATE (passed,
+   * needs a retry, started) is painted first (`rereadForEvent`); the re-read's
+   * answer still replaces the card, so a pushed update and a polled one end
+   * up the same, and a disagreement is logged.
    *
    * It re-reads ONLY the learner the event names (every learner when a scan
    * names none), so one child's scan flips that child's disc and leaves the
@@ -873,10 +975,10 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
     schoolLog.scan('status-board.refresh', {
       source: 'omr', event, learnerId, studyDay,
     });
-    refresh(learnerId ? [learnerId] : null);
+    if (learnerId) rereadForEvent(learnerId, event); else refresh(null);
     // Graded work is what moves the week's silver.
     refreshCoins();
-  }, [studyDay, rosterIds, refresh, refreshCoins]);
+  }, [studyDay, rosterIds, refresh, refreshCoins, rereadForEvent]);
   useWebSocketSubscription('omr', onScan, [onScan]);
 
   // Coins moved on the ledger (gold after a convert): the coin figures only,
@@ -923,9 +1025,9 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
     schoolLog.selfService('status-board.refresh', {
       source: 'school', event, learnerId, studyDay: eventStudyDay ?? studyDay,
     });
-    refresh([learnerId]);
+    rereadForEvent(learnerId, event, boardChangeFromSchoolEvent(payload));
     refreshCoins();
-  }, [studyDay, rosterIds, refresh, refreshCoins, coinsBurst, lookForGems]);
+  }, [studyDay, rosterIds, refreshCoins, coinsBurst, lookForGems, rereadForEvent]);
   useWebSocketSubscription('school', onSchool, [onSchool]);
 
   const onStateGates = useCallback((event) => {
@@ -935,7 +1037,11 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
       const dayLearner = event.payload.subject?.id ?? null;
       if (!dayLearner || !rosterIds.has(dayLearner)) return;
       schoolLog.selfService('status-board.refresh', { source: 'state-gates', event: 'school.day-complete', learnerId: dayLearner });
-      refresh([dayLearner]);
+      // The gate's own word on the day, painted now, unless it is about
+      // another day than the one on screen.
+      const change = boardChangeFromGateEvent(event);
+      const sameDay = !change?.studyDay || !studyDay || change.studyDay === studyDay;
+      rereadForEvent(dayLearner, 'school.day-complete', sameDay ? change : null);
       refreshCoins();
       lookForGems();
       return;
@@ -953,7 +1059,7 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
     refreshRings();
     refreshCoins();
     refresh(learnerId ? [learnerId] : null);
-  }, [rosterIds, refreshRings, refreshCoins, refresh, lookForGems]);
+  }, [rosterIds, refreshRings, refreshCoins, refresh, lookForGems, rereadForEvent, studyDay]);
   useWebSocketSubscription('state-gates', onStateGates, [onStateGates]);
   // Date-scoped event handling above stays local; shared repair covers missed
   // notifications when the existing connection or the surface returns.

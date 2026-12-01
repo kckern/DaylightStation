@@ -77,6 +77,8 @@ describe('RecordPrintedActivityScan', () => {
     await uc.execute({ ...KEY, device: 'kitchen-scanner' });
     expect(realtime.printedActivityScanned).toHaveBeenCalledTimes(1);
     expect(realtime.printedActivityScanned.mock.calls[0][0]).toMatchObject({ learnerId: 'learner_a', studyDay: '2026-11-14' });
+    // The assignment's disc on the Portal board (the plan's printed-activity unit).
+    expect(realtime.printedActivityScanned.mock.calls[0][0].unitId).toBe('printed-activity:mazes');
     await uc.execute({ ...KEY, device: 'kitchen-scanner' });   // a repeat scan is not news
     expect(realtime.printedActivityScanned).toHaveBeenCalledTimes(1);
   });

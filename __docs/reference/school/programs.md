@@ -771,7 +771,7 @@ logged.
 
 A counted sheet is also announced on the `school` WebSocket topic as
 `printed-activity-complete` (`learnerId`, `corpusId`, `kind`, `title`,
-`studyDay`, `at`). The status board re-reads that learner at once, the Portal
+`studyDay`, `at`, `unitId`: the plan's `printed-activity:<corpusId>`). The status board steps that disc at once and re-reads the learner, the Portal
 plays the **Sheet done!** ceremony (the child who cannot read the slip still
 sees it counted), and the completion bridge re-checks the day, so a sheet that
 finishes it turns the day green and opens what the day unlocks. A repeat scan

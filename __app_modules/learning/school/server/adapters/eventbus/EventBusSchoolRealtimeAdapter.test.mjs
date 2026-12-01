@@ -73,9 +73,13 @@ it('broadcasts authoritative assessment invalidations and subscribes completion 
   const bus = busDouble(), gateway = new EventBusSchoolRealtimeAdapter({ eventBus: bus });
   const change = vi.fn(); gateway.onCompletionInputChanged(change);
   gateway.sessionOutcomeRecorded({ learnerId: 'kid', unitId: 'lesson', sessionId: 'session', result: 'passed' });
-  expect(bus.sent).toContainEqual({ topic: 'school', payload: { event: 'assessment-changed', learnerId: 'kid', unitId: 'lesson', sessionId: 'session' } });
+  // The settled result rides along, so the Portal board can turn the disc at
+  // once (display only; its re-read is the answer that stays).
+  expect(bus.sent).toContainEqual({ topic: 'school', payload: { event: 'assessment-changed', learnerId: 'kid', unitId: 'lesson', sessionId: 'session', result: 'passed' } });
   gateway.sessionGradeChanged({ learnerId: 'kid', unitId: 'lesson', sessionId: 'session' });
   expect(bus.sent.filter(x => x.payload.event === 'assessment-changed')).toHaveLength(2);
+  // A grade correction names no result: the board only re-reads.
+  expect(bus.sent.filter(x => x.payload.event === 'assessment-changed')[1].payload).not.toHaveProperty('result');
   expect(bus.sent).toContainEqual({ topic: 'school.session.outcome-recorded', payload: { learnerId: 'kid', sessionId: 'session' } });
   gateway.sessionGradeChanged({ learnerId: 'kid', unitId: 'lesson', sessionId: 'session', studyDay: '2026-10-07' });
   expect(bus.sent).toContainEqual({ topic: 'school.session.outcome-recorded', payload: { learnerId: 'kid', sessionId: 'session', studyDay: '2026-10-07' } });
@@ -109,7 +113,7 @@ it('an assessment change carries the study day of the session it settled', () =>
   const bus = busDouble();
   const gateway = new EventBusSchoolRealtimeAdapter({ eventBus: bus });
   gateway.sessionOutcomeRecorded({ learnerId: 'kid', unitId: 'u', sessionId: 's', result: 'passed', studyDay: '2026-11-13' });
-  expect(bus.sent).toContainEqual({ topic: 'school', payload: { event: 'assessment-changed', learnerId: 'kid', unitId: 'u', sessionId: 's', studyDay: '2026-11-13' } });
+  expect(bus.sent).toContainEqual({ topic: 'school', payload: { event: 'assessment-changed', learnerId: 'kid', unitId: 'u', sessionId: 's', result: 'passed', studyDay: '2026-11-13' } });
 });
 
 it('a lesson finished away from the tablet is broadcast for its banner', () => {

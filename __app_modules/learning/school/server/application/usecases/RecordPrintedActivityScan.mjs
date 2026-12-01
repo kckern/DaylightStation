@@ -36,7 +36,7 @@
  */
 import { studyDayForInstant } from '../../domain/studyDay.mjs';
 import { noticeDocument } from '../../domain/documents/receipts.mjs';
-import { PRINTED_ACTIVITY_PROGRAM_ID } from '../../domain/printedActivity.mjs';
+import { PRINTED_ACTIVITY_PROGRAM_ID, servedUnitId } from '../../domain/printedActivity.mjs';
 
 const FAILED_MESSAGE = 'That scan could not be recorded. Scan it again, or check the School log.';
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
@@ -146,6 +146,8 @@ export class RecordPrintedActivityScan {
       this.#realtime?.printedActivityScanned?.({
         learnerId: open.learnerId, corpusId: open.corpusId, kind: issuance.kind ?? open.kind ?? null,
         title: issuance.title ?? open.title ?? null, studyDay, at: now.toISOString(),
+        // The assignment's disc on the Portal board, which steps it at once.
+        unitId: servedUnitId(open.corpusId),
       });
     } catch (err) {
       this.#log('warn', 'school.printed-activity.broadcast-failed', { learnerId: open.learnerId, error: err?.message ?? String(err) });

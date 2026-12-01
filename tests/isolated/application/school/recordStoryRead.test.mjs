@@ -33,7 +33,7 @@ describe('RecordStoryRead', () => {
     });
     await useCase.execute({ learnerId: 'user_5', title: 'The Jungle Book' });
     expect(sent[0].topic).toBe('school');
-    expect(sent[0].payload).toMatchObject({ event: 'story-read', learnerId: 'user_5', title: 'The Jungle Book' });
+    expect(sent[0].payload).toMatchObject({ event: 'story-read', learnerId: 'user_5', title: 'The Jungle Book', unitId: 'story-time:daily' });
   });
 
   it('still records the read when the broadcast throws', async () => {

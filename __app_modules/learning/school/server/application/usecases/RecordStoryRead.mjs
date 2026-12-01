@@ -19,6 +19,7 @@
  * that mistake cannot be made quietly.
  */
 import { ValidationError } from '#domains/core/errors/index.mjs';
+import { STORY_TIME_PROGRAM_ID } from '../../domain/storyTime.mjs';
 
 export class RecordStoryRead {
   #readingLog; #realtime; #studyDay; #clock; #logger;
@@ -70,7 +71,11 @@ export class RecordStoryRead {
 
     // Live acknowledgement is best-effort; durable evidence was written first.
     try {
-      this.#realtime?.storyReadRecorded?.({ learnerId, title, contentId, at, studyDay, pickId });
+      // `unitId` names the story-time disc on the Portal board, which steps it
+      // at once (display only).
+      this.#realtime?.storyReadRecorded?.({
+        learnerId, title, contentId, at, studyDay, pickId, unitId: `${STORY_TIME_PROGRAM_ID}:daily`,
+      });
     } catch (err) {
       this.#logger.warn?.('school.story-time.broadcast-failed', { learnerId, error: err.message });
     }

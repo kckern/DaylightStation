@@ -170,8 +170,19 @@ export class EventBusSchoolRealtimeAdapter extends ISchoolRealtimeGateway {
 
   languageDayCompleted(fact) { return this.#publish('school.language.day-complete', fact); }
   cardPracticeDayCompleted(fact) { return this.#publish('school.card-ladder.day-complete', fact); }
-  #assessmentChanged({ learnerId, unitId, sessionId, studyDay = null }) {
-    if (unitId) return this.#broadcast('school', { event: 'assessment-changed', learnerId, unitId, sessionId, ...(studyDay ? { studyDay } : {}) });
+  /**
+   * `result` (passed | needs_remediation) rides along when the settle knows it,
+   * so the Portal board can turn that disc at once; display only, the board's
+   * re-read is the answer that stays. A grade correction sends none.
+   */
+  #assessmentChanged({ learnerId, unitId, sessionId, result = null, studyDay = null }) {
+    if (unitId) {
+      return this.#broadcast('school', {
+        event: 'assessment-changed', learnerId, unitId, sessionId,
+        ...(typeof result === 'string' && result ? { result } : {}),
+        ...(studyDay ? { studyDay } : {}),
+      });
+    }
   }
   sessionOutcomeRecorded(fact) {
     const published = this.#publish('school.session.outcome-recorded', fact);

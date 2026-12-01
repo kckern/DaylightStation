@@ -76,7 +76,7 @@ describe('PianoLessonCeremonyBridge', () => {
       completedLessonsToday: [successorLesson], completedLessons: [successorLesson],
     } });
     await c.bus.emit('piano.lesson.completed', { userId: 'learner4', plexId: 'plex:694788', title: 'Lesson 15' });
-    expect(c.bus.sent[0].payload).toMatchObject({ event: 'piano-lesson-complete', courseId: 'plex:694771' });
+    expect(c.bus.sent[0].payload).toMatchObject({ event: 'piano-lesson-complete', courseId: 'plex:694771', unitId: `piano-course:${COURSE}` });
     expect(c.fired[0]).toMatchObject({ result: 'satisfied', course: 'plex:694771', lesson: 'Lesson 15' });
     expect(c.evidence[0].learning.courseId).toBe('plex:694771');
   });
@@ -108,7 +108,7 @@ describe('PianoLessonCeremonyBridge', () => {
       userId: 'learner4', descriptorId: 'unit-3-c-major', completedAt: '2026-08-25T18:00:00.000Z',
     });
     expect(c.bus.sent[0]).toMatchObject({
-      topic: 'school', payload: { event: 'piano-lesson-complete', learnerId: 'learner4', lesson: 'Unit 3 Lesson 7' },
+      topic: 'school', payload: { event: 'piano-lesson-complete', learnerId: 'learner4', lesson: 'Unit 3 Lesson 7', unitId: `piano-course:${COURSE}` },
     });
     expect(c.fired[0]).toMatchObject({ result: 'satisfied', learnerId: 'learner4', lesson: 'Unit 3 Lesson 7' });
     expect(c.evidence[0]).toMatchObject({
@@ -126,6 +126,9 @@ describe('PianoLessonCeremonyBridge', () => {
     expect(ctx.bus.sent[0].topic).toBe('school');
     expect(ctx.bus.sent[0].payload).toMatchObject({
       event: 'piano-lesson-complete', learnerId: 'learner4', lesson: 'Unit 3 Lesson 7', courseId: COURSE,
+      // The ENROLLED assignment's disc on the Portal board, which this event
+      // turns green at once (only sent once the day's lesson is done).
+      unitId: `piano-course:${COURSE}`,
     });
 
     expect(ctx.fired).toHaveLength(1);
