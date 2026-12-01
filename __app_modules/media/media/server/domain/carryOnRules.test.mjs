@@ -37,6 +37,11 @@ describe('carryOnVerdict', () => {
     expect(carryOnVerdict(next, { kind: 'app', now: NOW }).reason).toBe('kind:app');
     expect(carryOnVerdict({ ...next, afterPlayedAt: '2026-10-01 20:00:00' }, { kind: 'media', now: NOW }).reason).toBe('stale');
   });
+  it('a Continue listening row keeps its own judgement: ambient and track plays stay, app plays go', () => {
+    const book = { contentId: 'plex:book', reason: 'unfinished', type: 'track', continueListening: true, duration: 3000, playhead: 30, percent: 1, lastPlayed: '2026-10-20 08:00:00' };
+    expect(carryOnVerdict(book, { kind: 'ambient', now: NOW })).toEqual({ keep: true, reason: null });
+    expect(carryOnVerdict(book, { kind: 'app', now: NOW }).reason).toBe('kind:app');
+  });
   it('unknown kind is treated as a media play, so nothing vanishes for lack of history', () => {
     expect(carryOnVerdict(film(), { kind: null, now: NOW }).keep).toBe(true);
   });

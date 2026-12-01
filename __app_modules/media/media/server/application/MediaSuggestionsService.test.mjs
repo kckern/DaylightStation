@@ -77,13 +77,16 @@ describe('MediaSuggestionsService', () => {
     expect(memory.carryOn).toHaveBeenCalledTimes(2);
   });
 
-  it('household-wide parts are built once per household; only time of day is per screen', async () => {
+  it('household-wide parts are built once per household; carry on and time of day are per screen', async () => {
     const { service, memory, recentAdditions } = build({ rows: blueyRows('fleet:livingroom-tv') });
     await service.suggest({ deviceId: 'fleet:livingroom-tv' });
     await service.suggest({ deviceId: 'fleet:office-tv' });
-    await service.suggest({ deviceId: 'browser:a' });
-    expect(memory.carryOn).toHaveBeenCalledTimes(1);
+    await service.suggest({ deviceId: 'fleet:office-tv' });
     expect(recentAdditions.list).toHaveBeenCalledTimes(1);
+    // Carry on ranks the asking screen's own spots a little higher, so it is asked per screen.
+    expect(memory.carryOn).toHaveBeenCalledTimes(2);
+    expect(memory.carryOn).toHaveBeenNthCalledWith(1, expect.objectContaining({ deviceId: 'fleet:livingroom-tv', limit: 12 }));
+    expect(memory.carryOn).toHaveBeenNthCalledWith(2, expect.objectContaining({ deviceId: 'fleet:office-tv' }));
   });
 
   it('the per-screen cache is capped', async () => {

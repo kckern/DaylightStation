@@ -13,6 +13,8 @@ export const CARRY_ON_RULES = Object.freeze({
   staleDays: Object.freeze({ movie: 30, episode: 21, default: 14 }),
 });
 
+const LISTENING_DROPPED_KINDS = new Set(['app', 'scheduled', 'not-household']);
+
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/;
 
 /** Local wall-clock text → a comparable epoch (both sides use the same clock, so no zone is needed). */
@@ -35,6 +37,14 @@ function ageDays(entry, now) {
  */
 export function carryOnVerdict(entry, { kind, now, rules = CARRY_ON_RULES }) {
   const drop = (reason) => ({ keep: false, reason });
+  // A Continue listening row (a book, a talk) was already judged by its own
+  // rules (listened time, length, finished, unplayed days: continueListening.mjs),
+  // the same answer the phone reads. Audio is listened to in the car and on a
+  // phone, so its plays read as ambient; only an app's, a routine's or a test
+  // play takes it out here.
+  if (entry.continueListening === true) {
+    return LISTENING_DROPPED_KINDS.has(kind) ? drop(`kind:${kind}`) : { keep: true, reason: null };
+  }
   if (kind && kind !== 'media') return drop(`kind:${kind}`);
   if (entry.type === 'track') return drop('song');
   const age = ageDays(entry, now);
@@ -69,7 +79,14 @@ export function carryOnScore(entry, { now, thisScreenIds = [], momentum = 0 }) {
   return 0.45 * recency + 0.2 * invested + 0.15 * Math.min(1, momentum / 3) + 0.1 * fit + 0.1 * here;
 }
 
-function seriesKey(entry) {
+/**
+ * What "one per series" groups by: an episode by its show, a part by its parent,
+ * anything else by itself. Takes a carry-on entry, or a ledger row with
+ * `type` set from the row's `kind`.
+ * @param {{contentId: string, type?: string|null, parentId?: string|null, grandparentId?: string|null}} entry
+ * @returns {string}
+ */
+export function seriesKey(entry) {
   const source = String(entry.contentId).split(':')[0];
   const parent = entry.grandparentId ?? (entry.type === 'episode' || entry.type === 'track' ? entry.parentId : null);
   return parent ? `${source}:${String(parent).split(':').pop()}` : entry.contentId;

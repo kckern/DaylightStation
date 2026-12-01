@@ -37,6 +37,8 @@ import {
   finishedEpisodeCandidates,
 } from "../domain/householdMediaList.mjs";
 import { readPlayReadingConfig } from "./playReadingConfig.mjs";
+import { kindOfPlay } from "../domain/playReading.mjs";
+import { rankCarryOn, seriesKey, localEpoch } from "../domain/carryOnRules.mjs";
 import { openSpotsOf, isSpotFinished, compareTimestamps } from "../../../../../__capabilities/playback/server/spot-history.mjs";
 import {
   continueSettings,
@@ -66,6 +68,12 @@ const NEXT_EPISODE_OFFERS = 8;
 const NEXT_EPISODE_SCAN = 40;
 const NEXT_EPISODE_LOOKUPS = 24;
 const RECENT_LEDGER_DAYS = 14;
+// Carry on: candidates read before ranking (dropped ones must not starve the
+// list), the ledger window that says what kind each play was, and the window
+// momentum counts in.
+const CARRY_ON_CANDIDATES = 40;
+const CARRY_ON_LEDGER_DAYS = 45;
+const MOMENTUM_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Songs are replayed, not resumed: a half-played track is not "carry on".
 const NOT_RESUMABLE_TYPES = new Set(['track']);
@@ -116,6 +124,7 @@ export class HouseholdMediaMemoryService {
   #continueConfig;
   #libraryKinds;
   #playReadingConfig;
+  #screenAliases;
   /** @type {Map<string, {at:number, value:Array|null}>} a book's parts, by book id */
   #partsCache = new Map();
   /** @type {Map<string, {at:number, ttl:number, value:Object|null}>} */
@@ -162,6 +171,9 @@ export class HouseholdMediaMemoryService {
     // () => the household media config, read for `play_reading.app_screens`
     // (screens that belong to an app, for plays recorded before contexts).
     playReadingConfig = () => null,
+    // (deviceId, householdId) => the screen's id plus its merged duplicates
+    // (ScreenRegistryService.aliasesOf); absent = the id alone.
+    screenAliases = null,
   }) {
     if (typeof progressMemory?.listAllProgress !== 'function') throw new TypeError('HouseholdMediaMemoryService requires progressMemory.listAllProgress');
     if (!listsStore) throw new TypeError('HouseholdMediaMemoryService requires listsStore');
@@ -182,6 +194,7 @@ export class HouseholdMediaMemoryService {
     this.#continueConfig = typeof continueConfig === 'function' ? continueConfig : () => null;
     this.#libraryKinds = typeof libraryKinds === 'function' ? libraryKinds : () => null;
     this.#playReadingConfig = typeof playReadingConfig === 'function' ? playReadingConfig : () => null;
+    this.#screenAliases = typeof screenAliases === 'function' ? screenAliases : async (id) => [id];
   }
 
   /** Whether watched/unwatched marks are wired (the router answers 501 if not). */
@@ -228,7 +241,14 @@ export class HouseholdMediaMemoryService {
     return { items, degraded: budget.degraded };
   }
 
-  async carryOn({ householdId, limit } = {}) {
+  /**
+   * Carry on: only plays someone would resume (not an app's, a routine's, a
+   * song, a clip, a finished or a stale spot), one per series, ranked by
+   * recency, time put in, momentum, fit and this screen (domain/carryOnRules.mjs).
+   * @param {{householdId?: string, limit?: number|string, deviceId?: string|null}} [q] - `deviceId`: the
+   *   asking screen; its spots rank a little higher
+   */
+  async carryOn({ householdId, limit, deviceId = null } = {}) {
     const max = clampLimit(limit, 20);
     const budget = this.#budget();
     const [records, removed, live] = await Promise.all([
@@ -242,7 +262,7 @@ export class HouseholdMediaMemoryService {
     // Display lookups hit the media server (whose requests serialize), so only
     // the newest few times the limit are described; songs filtered out of
     // those leave room without a second pass.
-    const { items, nowOn } = buildCarryOn(records, { removed, nowPlaying: live.list, limit: max * 3 });
+    const { items, nowOn } = buildCarryOn(records, { removed, nowPlaying: live.list, limit: Math.max(max * 3, CARRY_ON_CANDIDATES) });
     // Long audio (books, talks) is Continue listening's answer, the same one the
     // phone reads: listened, one row per book. It is left out of the plain list.
     const kinds = this.#kinds();
@@ -258,12 +278,13 @@ export class HouseholdMediaMemoryService {
       .map((row) => ({ item: this.#asCarryOnEntry(row), at: row.lastPlayed }));
     const nextEpisodes = (await this.#nextEpisodes(records, removed, live.list, Math.min(max, NEXT_EPISODE_OFFERS), budget))
       .map((item) => ({ item, at: item.afterPlayedAt }));
-    const merged = [...unfinished, ...listening, ...nextEpisodes]
+    const candidates = [...unfinished, ...listening, ...nextEpisodes]
       .sort((a, b) => compareTimestamps(b.at, a.at))
-      .slice(0, max)
+      .slice(0, Math.max(max, CARRY_ON_CANDIDATES))
       .map(({ item }) => item);
+    const ranked = await this.#rankCarryOn(candidates, { householdId, deviceId, limit: max });
     return {
-      items: merged,
+      items: ranked,
       nowOn: await this.#withDisplay(nowOn, budget),
       nowPlayingKnown: live.known,
       degraded: budget.degraded,
@@ -456,6 +477,65 @@ export class HouseholdMediaMemoryService {
     } catch (error) {
       this.#logger.warn?.('media.household-list.ledger_read_failed', { error: error.message });
       return [];
+    }
+  }
+
+  /**
+   * Qualify and rank carry-on candidates. The kind of an item is the reading
+   * of its newest ledger play (an item with no ledger row is kept: nothing
+   * vanishes for lack of history); momentum is media plays of the same series
+   * in the last week.
+   */
+  async #rankCarryOn(candidates, { householdId, deviceId, limit }) {
+    const now = this.#nowTimestamp();
+    const [plays, thisScreenIds] = await Promise.all([
+      this.#ledgerPlays({ from: new Date(this.#clock.now() - CARRY_ON_LEDGER_DAYS * DAY_MS).toISOString() }),
+      this.#screenIdsOf(deviceId, householdId),
+    ]);
+    const appScreens = this.appScreens();
+    const newest = new Map();
+    for (const row of plays) {
+      if (!row?.contentId) continue;
+      const prev = newest.get(row.contentId);
+      if (!prev || (Date.parse(row.startedAt) || 0) > (Date.parse(prev.startedAt) || 0)) newest.set(row.contentId, row);
+    }
+    const latestKind = new Map([...newest].map(([id, row]) => [id, kindOfPlay(row, { appScreens })]));
+    const nowMs = localEpoch(now);
+    const momentumSets = new Map();
+    for (const row of plays) {
+      const at = localEpoch(row?.localTime);
+      if (!row?.contentId || at === null || nowMs === null || nowMs - at > MOMENTUM_DAYS * DAY_MS) continue;
+      if (kindOfPlay(row, { appScreens }) !== 'media') continue;
+      const key = seriesKey({ contentId: row.contentId, type: row.kind ?? null, parentId: row.parentId ?? null, grandparentId: row.grandparentId ?? null });
+      if (!momentumSets.has(key)) momentumSets.set(key, new Set());
+      momentumSets.get(key).add(row.contentId);
+    }
+    const { items, dropped } = rankCarryOn(candidates, {
+      now,
+      // A Continue listening row is a book: its plays are its parts'.
+      kindOf: (id, entry) => latestKind.get(entry?.playContentId ?? id) ?? null,
+      thisScreenIds,
+      momentumOf: (key) => momentumSets.get(key)?.size ?? 0,
+      limit,
+    });
+    const byReason = {};
+    for (const { reason } of dropped) byReason[reason] = (byReason[reason] ?? 0) + 1;
+    this.#logger.info?.('media.carry-on.ranked', {
+      householdId: householdId ?? null, deviceId: deviceId ?? null, candidates: candidates.length,
+      kept: items.length, dropped: byReason, ledgerRows: plays.length,
+    });
+    return items;
+  }
+
+  /** The asking screen's id plus every duplicate merged into it; [] when none asked. */
+  async #screenIdsOf(deviceId, householdId) {
+    if (!deviceId) return [];
+    try {
+      const ids = await this.#screenAliases(deviceId, householdId);
+      return Array.isArray(ids) && ids.length ? ids : [deviceId];
+    } catch (error) {
+      this.#logger.warn?.('media.carry-on.screen_aliases_failed', { deviceId, error: error.message });
+      return [deviceId];
     }
   }
 
@@ -682,6 +762,8 @@ export class HouseholdMediaMemoryService {
     return {
       ...row,
       reason: 'unfinished',
+      // Judged by Continue listening's rules, not carry on's (carryOnRules.mjs).
+      continueListening: true,
       namespaceId: null,
       percent,
       finished: false,

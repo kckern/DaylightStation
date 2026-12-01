@@ -191,8 +191,9 @@ describe('carry on ordering and songs', () => {
   it('a recent next episode is not crowded out by older unfinished items', async () => {
     const records = [
       P('plex:12', { playhead: 1400, duration: 1400, lastPlayed: '2026-10-02 18:00:00', completedAt: 'x' }),
-      P('plex:film', { playhead: 4800, duration: 7200, lastPlayed: '2026-09-01 21:00:00' }),
-      P('plex:doc', { playhead: 4800, duration: 7200, lastPlayed: '2026-09-02 21:00:00' }),
+      // Older, but not yet stale (a film goes stale after 30 days).
+      P('plex:film', { playhead: 4800, duration: 7200, lastPlayed: '2026-09-20 21:00:00' }),
+      P('plex:doc', { playhead: 4800, duration: 7200, lastPlayed: '2026-09-21 21:00:00' }),
     ];
     const { service } = build({ records });
     const { items } = await service.carryOn({ limit: 2 });
@@ -355,5 +356,74 @@ describe('list-change listeners and degraded reads (batch A review)', () => {
   it('is not degraded when every lookup answered (even "not found")', async () => {
     const { service } = build({ records: [P('plex:missing', { playhead: 4800, duration: 7200, lastPlayed: '2026-10-01 21:00:00' })] });
     expect((await service.carryOn({})).degraded).toBe(false);
+  });
+});
+
+describe('carry on keeps only plays someone would resume, ranked (Phase 4)', () => {
+  // now = 2026-10-02 23:00 (build's nowTimestamp)
+  const filmRecord = (over = {}) => P('plex:film', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', lastDevice: 'fleet:livingroom-tv', spots: tvSpot, ...over });
+  const row = (over) => ({ startedAt: '2026-10-02T04:00:00.000Z', localTime: '2026-10-01 21:00:00', deviceId: 'fleet:livingroom-tv', contentId: 'plex:film', kind: 'movie', context: null, origin: null, ...over });
+  const withLedger = (records, rows, extra = {}) => {
+    const { deps } = build({ records, ...extra });
+    const playLedger = { plays: vi.fn(async () => rows) };
+    return { service: new HouseholdMediaMemoryService({ ...deps, playLedger, ...extra.deps }), deps, playLedger };
+  };
+
+  it('leaves out an item whose newest play was in an app (context.surface fitness)', async () => {
+    const { service, deps } = withLedger([filmRecord()], [row({ deviceId: 'browser:test-garage', context: { surface: 'fitness' } })]);
+    expect((await service.carryOn({})).items).toEqual([]);
+    expect(deps.logger.info).toHaveBeenCalledWith('media.carry-on.ranked', expect.objectContaining({ kept: 0, dropped: { 'kind:app': 1 } }));
+  });
+
+  it('a play recorded before contexts on a configured app screen is an app play; a later Media play brings it back', async () => {
+    const config = { play_reading: { app_screens: { 'browser:test-garage': 'fitness' } } };
+    const appRow = row({ deviceId: 'browser:test-garage', startedAt: '2026-10-02T03:00:00.000Z', localTime: '2026-10-01 20:00:00' });
+    const app = withLedger([filmRecord()], [appRow], { deps: { playReadingConfig: () => config } });
+    expect((await app.service.carryOn({})).items).toEqual([]);
+
+    const later = row({ context: { surface: 'media' } });
+    const media = withLedger([filmRecord()], [appRow, later], { deps: { playReadingConfig: () => config } });
+    expect((await media.service.carryOn({})).items.map((i) => i.contentId)).toEqual(['plex:film']);
+  });
+
+  it('three unfinished episodes of one show return one entry', async () => {
+    const ep = (id, lastPlayed) => P(id, { playhead: 600, duration: 1400, lastPlayed });
+    const { service } = build({ records: [ep('plex:11', '2026-10-01 18:00:00'), ep('plex:12', '2026-10-02 18:00:00'), ep('plex:21', '2026-09-30 18:00:00')] });
+    const { items } = await service.carryOn({});
+    expect(items.map((i) => i.contentId)).toEqual(['plex:12']);
+  });
+
+  it('with no ledger at all, a half-watched film is still returned (unknown kind is kept)', async () => {
+    const { service } = build({ records: [filmRecord()] });
+    expect((await service.carryOn({})).items.map((i) => i.contentId)).toEqual(['plex:film']);
+  });
+
+  it('nowOn still lists an app play that is on a screen now', async () => {
+    const { service } = withLedger([filmRecord()], [row({ deviceId: 'browser:test-garage', context: { surface: 'fitness' } })], {
+      nowPlaying: [{ deviceId: 'browser:test-garage', screenId: null, contentId: 'plex:film', state: 'playing', position: 2500 }],
+    });
+    const result = await service.carryOn({});
+    expect(result.items).toEqual([]);
+    expect(result.nowOn).toEqual([expect.objectContaining({ contentId: 'plex:film', deviceId: 'browser:test-garage' })]);
+  });
+
+  it('this screen (by any of its aliases) breaks a tie', async () => {
+    const records = [
+      P('plex:film', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'browser:test-old-tab': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),
+      P('plex:doc', { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00', spots: { 'fleet:test-other': { playhead: 2400, duration: 7200, lastPlayed: '2026-10-01 21:00:00' } } }),
+    ];
+    const screenAliases = vi.fn(async (id) => (id === 'fleet:test-here' ? [id, 'browser:test-old-tab'] : [id]));
+    const { deps } = build({ records });
+    const here = await new HouseholdMediaMemoryService({ ...deps, screenAliases }).carryOn({ deviceId: 'fleet:test-here' });
+    expect(screenAliases).toHaveBeenCalledWith('fleet:test-here', undefined);
+    expect(here.items.map((i) => i.contentId)).toEqual(['plex:film', 'plex:doc']);
+    const other = await new HouseholdMediaMemoryService({ ...deps, screenAliases }).carryOn({ deviceId: 'fleet:test-other' });
+    expect(other.items.map((i) => i.contentId)).toEqual(['plex:doc', 'plex:film']);
+  });
+
+  it('reads 45 days of the ledger and at least 40 candidates before cutting to the limit', async () => {
+    const { service, playLedger } = withLedger([filmRecord()], []);
+    await service.carryOn({ limit: 1 });
+    expect(playLedger.plays).toHaveBeenCalledWith(expect.objectContaining({ from: new Date(0 - 45 * 86_400_000).toISOString() }));
   });
 });
