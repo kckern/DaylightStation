@@ -68,7 +68,7 @@ function splitContentId(contentId) {
   return { source: contentId.slice(0, idx), localId: contentId.slice(idx + 1) };
 }
 
-function childToQueueInput(item, { containerTitle, containerContentId, inheritedFormat }) {
+function childToQueueInput(item, { containerTitle, containerContentId, inheritedFormat, playContext }) {
   const contentId = item?.play?.contentId ?? item?.id ?? null;
   if (typeof contentId !== 'string' || contentId.length === 0) return null;
   return {
@@ -84,6 +84,9 @@ function childToQueueInput(item, { containerTitle, containerContentId, inherited
     containerContentId: containerContentId ?? null,
     // The next-episode countdown recognises episodes (RQ-STEER-20).
     ...(typeOf(item) === 'episode' ? { type: 'episode' } : {}),
+    // How the container's play started: every child carries it to the Player
+    // (the queue marks the ones it reaches later as `initiation: 'queue'`).
+    ...(playContext ? { playContext } : {}),
   };
 }
 
@@ -114,6 +117,7 @@ export async function expandContainerInput(input, {
   const containerContentId = typeof input?.contentId === 'string' ? input.contentId : null;
   const inheritedFormat = input?.format ?? null;
   const inheritedQuality = normalizePlaybackQuality(input ?? {});
+  const playContext = input?.playContext && typeof input.playContext === 'object' ? input.playContext : null;
   const out = [];
 
   const fetchChildren = async (contentId) => {
@@ -140,7 +144,7 @@ export async function expandContainerInput(input, {
         }
         continue;
       }
-      const queueInput = childToQueueInput(child, { containerTitle, containerContentId, inheritedFormat });
+      const queueInput = childToQueueInput(child, { containerTitle, containerContentId, inheritedFormat, playContext });
       if (queueInput) out.push(queueInput.format === 'video' ? { ...queueInput, ...inheritedQuality } : queueInput);
     }
   };

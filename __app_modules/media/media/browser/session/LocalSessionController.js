@@ -51,6 +51,8 @@ function itemFromQueueEntry(entry) {
     // PLAY.4a: an explicitly chosen start reaches the Player (see toQueueItem).
     ...(Number.isFinite(entry.seconds) ? { seconds: entry.seconds } : {}),
     ...(entry.resume === false ? { resume: false } : {}),
+    // How the play started reaches the Player, which reports it (playContextFields.js).
+    ...(entry.playContext && typeof entry.playContext === 'object' ? { playContext: entry.playContext } : {}),
   };
 }
 
