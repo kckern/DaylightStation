@@ -1160,6 +1160,10 @@ export function coachFeedback(result, task, { barLabel = defaultBarLabel, bar = 
   if (result?.status === 'completed' && !receivedInput(result)) return {
     title: 'No notes were received', detail: 'Check the piano connection, then try when you’re ready. Your progress is safe.', reason: 'no-input',
   };
+  // A due review that passed (Stage 4): the unit is fresh again. No coin, no ceremony: reviews pay nothing.
+  if (task.review && task.reason === 'freshness' && passedFor(result, task)) return {
+    title: 'Still sharp!', detail: `You can still play ${lowerFirst(barLabel(task.range.start, task.range.end))}.`, reason: 'still-sharp',
+  };
   if (task.assist === 'none') {
     const bars = lowerFirst(barLabel(task.range.start, task.range.end));
     // `bar` is the unit's Silver bar before this take (`silverBarProgress`): a pass is a take the bar counts, and one

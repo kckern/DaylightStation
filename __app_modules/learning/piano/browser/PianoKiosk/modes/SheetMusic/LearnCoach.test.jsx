@@ -487,3 +487,81 @@ describe('Silver bar words', () => {
     expect(silverBarWords('wide')).toBe('Play it once more to open Gold');
   });
 });
+
+// Stage 4: the in-piece review queue on the kiosk (recommended first, skippable after one try, pays nothing).
+describe('due reviews', () => {
+ const DAY = '2026-12-01';
+ const plan2 = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: { testOutFirst: false, ...OLD_SILVER_POLICY }, freshness: { rolloutDay: '2026-11-01' },
+  segments: [{ id: 'a', barLabel: 'Bars 1–4', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }, { id: 'b', barLabel: 'Bars 5–8', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] }] });
+ const task = (id, skill) => plan2.tasks.find((t) => t.passageId === id && t.skill === skill);
+ const reviewCoach = () => {
+  let n = 0;
+  let state = ['right', 'left', 'together', 'silver'].reduce((s, skill) => applyCoachEvent(s, { id: `y${n += 1}`, type: 'outcome', task: task('a', skill), result: passed }, { plan: plan2, now: '2026-11-30T18:00:00Z', dayKey: '2026-11-30' }), null);
+  const apply = (event) => { state = applyCoachEvent(state, event, { plan: plan2, now: `${DAY}T18:00:00Z`, dayKey: DAY }); };
+  return { profileId: 'learner4', loaded: true, get projection() { return projectCoach({ plan: plan2, state, dayKey: DAY }); }, get state() { return state; }, saveStatus: 'saved',
+   selectTask: vi.fn(), setAside: vi.fn(), skipRhythm: vi.fn(),
+   record: vi.fn((played, raw) => apply({ id: raw.assessmentId, type: 'outcome', task: played, result: raw })),
+   skipReview: vi.fn((played) => apply({ id: `skip${n += 1}`, type: 'review-skip', task: played })) };
+ };
+ const at = (id, coach, extra = {}) => <LearnCoach {...props} plan={plan2} segment={plan2.segments.find((s) => s.id === id)} coach={coach} skipping={{ default: 'open' }} {...extra} />;
+ const missed = { ...passed, verdict: { passed: false }, criteria: { completeness: .5, cleanliness: 1 } };
+
+ it('a unit with a due review opens on it, ahead of its Gold lap', () => {
+  render(at('a', reviewCoach()));
+  expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', assist: 'none', review: true, reason: 'freshness' });
+ });
+ it('another unit says "Quick check first" with a button that opens the review; it is never forced', () => {
+  const onPassageChange = vi.fn();
+  render(at('b', reviewCoach(), { onPassageChange }));
+  expect(h.lab.coachingTask.passageId).toBe('b');
+  expect(screen.getByText('Quick check first: bars 1–4')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Play the quick check, bars 1–4' }));
+  expect(onPassageChange).toHaveBeenCalledWith('a');
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.review.open', expect.objectContaining({ passageId: 'a', from: 'b' }));
+ });
+ it('a passing review says "Still sharp!" with no ceremony, and earns nothing', async () => {
+  const coach = reviewCoach();
+  const before = { ...coach.state.achievements };
+  render(at('a', coach));
+  await outcome({ ...passed, assessmentId: 'review-pass' });
+  expect(coach.record).toHaveBeenCalledWith(expect.objectContaining({ review: true, reason: 'freshness' }), expect.anything());
+  expect(h.lab.ceremony).toBeNull();
+  expect(h.lab.card.copy.headline).toBe('Still sharp!');
+  expect(coach.state.achievements).toEqual(before);
+  expect(coach.state.retention.a).toMatchObject({ level: 1, lastDay: DAY });
+  expect(coach.projection.dueReviews).toEqual([]);
+ });
+ it('Skip is offered only after one try, on the result card, and leaves the review for today', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  expect(screen.queryByRole('button', { name: 'Skip the quick check' })).toBeNull();
+  await outcome({ ...missed, assessmentId: 'review-miss' });
+  fireEvent.click(screen.getByRole('button', { name: 'Skip the quick check' }));
+  expect(coach.skipReview).toHaveBeenCalledWith(expect.objectContaining({ passageId: 'a', review: true, reason: 'freshness' }));
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.review.skip', expect.objectContaining({ passageId: 'a' }));
+  expect(coach.state.reviewSkipped).toEqual({ a: DAY });
+  expect(h.lab.coachingTask.review).toBeFalsy();
+ });
+ it('a passed no-beat drill returns to its Gold step, not to the review recommended meanwhile', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  act(() => h.lab.onPickStep({ id: task('a', 'mastery').key }));
+  const lostTimed = { ...passed, verdict: { passed: false }, criteria: { completeness: .4, cleanliness: .7, placement: .3 } };
+  await outcome({ ...lostTimed, assessmentId: 'm1' });
+  await outcome({ ...lostTimed, assessmentId: 'm2' });
+  fireEvent.click(screen.getByRole('button', { name: 'Play it without the beat' }));
+  expect(h.lab.coachingTask.reason).toBe('no-beat');
+  await outcome({ ...passed, assessmentId: 'nb1' });
+  await outcome({ ...passed, assessmentId: 'nb2' });
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'mastery' });
+  expect(h.lab.coachingTask.review).toBeFalsy();
+ });
+ it('"Go for Gold" leaves a review for the unit\'s Gold lap without skipping it', () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  fireEvent.click(screen.getByRole('button', { name: 'Go for Gold' }));
+  expect(h.lab.coachingTask).toMatchObject({ reason: 'warm-up' });
+  expect(coach.skipReview).not.toHaveBeenCalled();
+  expect(coach.projection.dueReviews.map((t) => t.passageId)).toEqual(['a']);
+ });
+});

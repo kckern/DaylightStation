@@ -82,9 +82,12 @@ const goldTake=[[60,48],[62,50],[64,52],[65,53],[60,48],[62,50],[64,52],[65,53]]
 const openGold=async(page,step)=>{await openStep(page,'On your own');
  await page.evaluate(async(list)=>{for(const frame of list){window.__hold(frame);await new Promise(r=>setTimeout(r,70));}},goldTake);
  await curtain(page,'Piece Silver!').waitFor({timeout:15000});await page.locator('.piano-learn-coach').waitFor({state:'detached',timeout:20000});
- await page.evaluate(()=>window.__serverToday());await page.getByRole('button',{name:'A in time, bars 1–2',exact:true}).click({timeout:15000});await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Warm up'}).waitFor();await armed(page);
- // Gold is played the day after piece Silver, and the day's first Gold opens on the R4 warm-up (nothing was played on the
- // unit today); tapping a step picks it, the way a child skips the warm-up. From here the server stamps today.
+ await page.evaluate(()=>window.__serverToday());await page.getByRole('button',{name:'A in time, bars 1–2',exact:true}).click({timeout:15000});await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Play it on your own'}).waitFor();
+ // Gold is played the day after piece Silver. That day the unit is also due its first review (Stage 4), recommended first: the
+ // passage opens on its hints-off check. "Go for Gold" leaves it for the Gold lap (a review is never forced), which opens on the
+ // R4 warm-up (nothing was played on the unit today); tapping a step picks it, the way a child skips the warm-up. From here the
+ // server stamps today.
+ await click(page,'Go for Gold');await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Warm up'}).waitFor();await armed(page);
  await page.locator('button.drill-cluster').and(page.getByRole('button',{name:STEP_NAMES[step],exact:true})).click();await page.locator('.piano-learn-lab__heading strong').filter({hasText:STEP_NAMES[step]}).waitFor();await armed(page);};
 const STEP_NAMES={'On your own':'Play it on your own','100%':'Play at score tempo','Rhythm':'Tap the rhythm'};
 const card=(page,text)=>page.locator('.rep-card').filter({hasText:text});
@@ -216,10 +219,12 @@ describe('real Learn journey',()=>{
    // The score itself celebrates nothing: no banner, no sentence, and nothing again on a reload.
    expect(await page.getByText(/whole piece/i).count()).toBe(0);expect(await page.locator('.gate-ceremony').count()).toBe(0);
    expect((await page.evaluate(()=>window.__logs)).filter(l=>l.event==='piano.learn.celebrate')).toHaveLength(1);
-   // The path's next token opens the passage on one tap, on the day's first Gold: the R4 warm-up (Silver was earned on the
-   // server's "yesterday"), its own set leading the Gold lap's strip.
+   // The path's next token opens the passage on one tap. Silver was earned on the server's "yesterday", so today the unit is
+   // due its first review (Stage 4), recommended ahead of Gold: it opens on the hints-off check, played as a review.
    expect(await page.locator('.piano-passage-path__caption').innerText()).toBe('A in time');
-   await click(page,'A in time, bars 1–2');await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Warm up'}).waitFor();await page.screenshot({path:path.join(ARTIFACTS,'silver-certified.png')});
+   await click(page,'A in time, bars 1–2');await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Play it on your own'}).waitFor();
+   // Not forced: "Go for Gold" opens the day's first Gold, the R4 warm-up, its own set leading the Gold lap's strip.
+   await click(page,'Go for Gold');await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Warm up'}).waitFor();await page.screenshot({path:path.join(ARTIFACTS,'silver-certified.png')});
    // The Gold lap's steps only, none done yet; the ladder's word is Gold now.
    // The warm-up's own set leads the Gold lap's seven.
    expect(await page.locator('.drill-cluster').count()).toBe(8);expect(await page.locator('.drill-cluster[data-done]').count()).toBe(0);
@@ -240,7 +245,8 @@ describe('real Learn journey',()=>{
    expect(await coin(page).getAttribute('data-state')).toBe('silver');
    expect(await page.locator('.piano-passage-path__token').getAttribute('data-state')).toBe('silver');
    // The same coin on the drill's rail, and its freshness logged once per passage open.
-   await click(page,'A in time, bars 1–2');await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Warm up'}).waitFor();
+   // A due unit opens on its review (Stage 4).
+   await click(page,'A in time, bars 1–2');await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Play it on your own'}).waitFor();
    expect(await coin(page,'.piano-passage-path--rail').evaluate((el)=>el.classList.contains('is-dull'))).toBe(true);
    expect(await coin(page,'.piano-passage-path--rail').getAttribute('data-state')).toBe('silver');
    const logged=(await page.evaluate(()=>window.__logs)).filter(l=>l.event==='piano.learn.freshness');

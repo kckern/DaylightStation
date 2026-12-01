@@ -257,3 +257,20 @@ describe('serializeCoachPlan carries the freshness policy', () => {
     expect(createCoachPlan(serialize(plan)).freshness).toEqual({ rolloutDay: '2027-01-04' });
   });
 });
+
+describe('a queued review skip', () => {
+  it('is kept across a reload like the other events, and saved once online', async () => {
+    let offline = true; const h = setup({ intercept: async (path, options) => { if (offline && path.endsWith('/coach') && options.method === 'POST') throw new Error('offline'); } });
+    await h.client.load(scope, h.f.plan);
+    const review = { ...h.f.plan.tasks.find((task) => task.assist === 'none'), review: true, reason: 'freshness' };
+    await h.client.enqueue(scope, { id: 'skip-one', type: 'review-skip', profileId: scope.profileId, task: review }, h.f.plan);
+    expect(h.client.get(scope)).toMatchObject({ saveStatus: 'error', pendingCount: 1 });
+    h.client.dispose(); offline = false;
+    const next = createLearnCoachClient({ request: h.request, storage: h.storage, dayKey: () => '2026-10-26' });
+    await next.load(scope, h.f.plan);
+    expect(next.get(scope)).toMatchObject({ saveStatus: 'saved', pendingCount: 0 });
+    expect(next.recoveryData(scope).quarantined ?? []).toHaveLength(0);
+    expect((await h.service.get('learner4', scope.scoreKey)).state.reviewSkipped).toEqual({ opening: '2026-10-26' });
+    next.dispose();
+  });
+});

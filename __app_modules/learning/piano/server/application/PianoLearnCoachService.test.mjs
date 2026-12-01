@@ -91,6 +91,19 @@ describe('acknowledged piano coaching', () => {
       expect(info.find(([name]) => name === 'piano.learn.review.skip')[1]).toMatchObject({ passageId: 'opening' });
     });
 
+    it('a review take pays nothing: no piece note, no certification, no new achievement', async () => {
+      const f = pianoCoachFixture(); const notes = []; const info = [];
+      const service = new PianoLearnCoachService({ ...f, pieceLog: { note: (entry) => notes.push(entry) }, logger: { info: (name, data) => info.push([name, data]), warn() {} } });
+      await service.record('learner4', SCORE, f.outcome('silver-take', { task: silverTask(f) }));
+      expect(notes).toHaveLength(1);
+      const before = structuredClone(f.records.get(`learner4/${SCORE}`).learnCoach.achievements);
+      info.length = 0;
+      await service.record('learner4', SCORE, f.outcome('review-take', { task: { ...silverTask(f), review: true, reason: 'freshness' } }));
+      expect(notes).toHaveLength(1);
+      expect(info.filter(([name]) => name === 'piano.learn.certified')).toEqual([]);
+      expect(f.records.get(`learner4/${SCORE}`).learnCoach.achievements).toEqual(before);
+    });
+
     it('round-trips the step-back count (regressions) and clears it on set-aside', async () => {
       const f = pianoCoachFixture(); const { service } = withLog(f);
       await service.record('learner4', SCORE, f.outcome('attempt-one'));

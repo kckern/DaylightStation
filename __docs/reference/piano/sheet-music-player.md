@@ -751,8 +751,8 @@ up to the join; a step down that keeps missing can step down again, and inside a
 bar ladder takes over. It is practice, never a demotion: no coin is taken, the half's
 certificate is not asked for again, and the drill has its own key (tagged `step-down`) and
 proves none of the half's steps (no counts, evidence or achievements; `carryGold` ignores
-it). The retention run of the whole piece steps down the same way when it is missed twice
-(a drill under a review is offered even though the piece is certified). The server accepts
+it). A review of a join (see **Review** below) steps down the same way when it is missed twice
+(a drill under a review is offered even though the unit is certified). The server accepts
 a step down only when its bars are exactly the named half's. Words: the result card says
 **Play C–D** (the half's name on the path), the drill's title is `Play C–D`, the path's
 caption `Play C–D first` with the half's token ringed (on the drill's coach rail, the half's coin
@@ -764,16 +764,17 @@ before joins existed (every passage Silver) stays and is never paid twice; that 
 meets the joins next. **Join Gold** unlocks when the join has Silver and both halves are
 Gold: it tests out at score tempo (both hands), then 50%, 75%, 100%. The final join has no
 Learn Gold: its timed play is Polish, which opens (`piece.polishReady`) when every passage
-and every join below the top is Gold. **Retention**: three days after piece Silver, the
-final join's check comes back once as a review (`reason: retention`, the "Review a
-passage" button), then every three days.
+and every join below the top is Gold. The final join is reviewed like any other unit, on
+its check, when its freshness comes due (**Review** below; this replaced the old retention
+run every three days).
 
 Each passage keeps its two certifications: the first moves the learner on, **Gold**
 certifies playing with the metronome at score tempo. Gold is optional and never changes
 the recommended next step. Passing Gold also grants the first certificate.
 
 The recommendation is the first unfinished Silver-track step in the first unit of the
-current lap without its first certificate. A drill in progress comes first. Gold work and
+current lap without its first certificate. A drill in progress comes first, then a due
+review (**Review** below). Gold work and
 reviews keep their own resume slot. On the Gold lap the score offers the next Gold unit.
 A Gold won off the lap (before piece Silver) leaves for the coach's next unit.
 
@@ -2594,8 +2595,8 @@ on day two the first stop is the warm-up, then the Gold step) and `LearnCoach.si
 
 ### Freshness: a due unit's coin is drawn dull
 
-A certified unit comes due to be played again on an expanding schedule. Freshness is drawn only: it recommends
-nothing, gates nothing and pays nothing (the review queue that will use it is a later stage). It never removes a
+A certified unit comes due to be played again on an expanding schedule. A due unit's coin is drawn dull, and the
+unit joins the review queue (**Review** below); freshness gates nothing and pays nothing. It never removes a
 coin and never changes a coin's state, shape or words (`STATE_WORDS` is untouched; nothing says "expired").
 
 **The schedule.** Intervals are **1, 3, 7, 16 and 35 days** (`FRESH_INTERVALS` in `shared/music/learnFreshness.mjs`).
@@ -2643,10 +2644,55 @@ sheetmusic:
 
 **Logs.** `piano.learn.freshness` (sampled), once per passage open as soon as the unit has a coin:
 `{ scoreId, passageId, level, lapses, dueDay, due }`; and `piano.learn.freshness.piece` (sampled), once per piece open
-once the learner's state has loaded, with every certified unit: `{ scoreId, units: { <unitId>: { dueDay, level, lapses } } }`. Read the spread of seeded due days in the log store before review
-recommendations are turned on. Tests: `shared/music/learnFreshness.test.mjs`, `shared/music/learnCoach.freshness.test.mjs`,
+once the learner's state has loaded, with every certified unit: `{ scoreId, units: { <unitId>: { dueDay, level, lapses } } }`. Read the spread of seeded due days in the log store after the rollout day. Tests: `shared/music/learnFreshness.test.mjs`, `shared/music/learnCoach.freshness.test.mjs`,
 `passageRail.test.js`, `PassagePath.test.jsx`, `LearnCoach.test.jsx` and the real-Chromium journey in
 `LearnCoach.journey.test.jsx` (a coin earned yesterday is dull, one earned today is bright, both `data-state="silver"`).
+
+### Review: due units first, at most two a day
+
+A certified unit whose freshness is due is reviewed: played once more as its proof, recommended before new work and
+never forced. Reviews pay nothing and never change a certification.
+
+**The queue** (`projection.dueReviews` in `shared/music/learnCoach.mjs`): every unit whose freshness is `due`, oldest
+`dueDay` first (ties in plan order). Left out: a unit held on its Silver bar (`silverGated`; its clean check is already
+the recommendation), a unit skipped today (`state.reviewSkipped[unitId] === dayKey`) and a unit set aside today. At most
+**two** a household day (`REVIEWS_PER_SITTING`), counting the reviews already played that day (a refresh or a lapse
+writes `state.retention[unitId].lastDay`). With the rollout spread of old coins over seven days, no sitting gets more.
+Each entry is the unit's proof task flagged `review: true, reason: 'freshness'`, with the same key as the step:
+
+| Unit | Its review |
+|------|------------|
+| Gold | its score-tempo `mastery` step (else its fastest both-hands timed step) |
+| Silver only (a passage's Bronze, a join's Silver, the final join) | its hints-off check (`assist: 'none'`) |
+
+**Where it is offered.** `recommended` is a live recovery drill first, then the first queued review, then the lap's
+own step (the Gold lap's stop included). `piece.nextPassageId` stays the lap's next unit. The board's **Review a passage**
+button opens `projection.review`: the first queued review, else a mastery review of a Gold unit. In the kiosk
+(`LearnCoach.jsx`) a unit with a due review opens on it. On a review of a unit whose Gold lap is open, **Go for Gold**
+goes to that lap instead and the review stays queued (logged `piano.learn.review.to-gold`). On any other unit of the
+piece, while a review is queued, one line in the status slot says **Quick check first: bars 5–8** with a **Play it**
+button that opens that unit (`piano.learn.review.open`); the office keyboard-only screen draws the line without the
+button, and its passage picker opens the unit.
+
+**Skip.** Skippable after one try: only the result card of a take of the review (or of a drill under it) offers
+**Skip** (on the office screen, **Skip check** in the menu). It sends `review-skip` (`useLearnCoach.skipReview`), which
+sets `state.reviewSkipped[unitId] = dayKey`: the unit leaves the queue until tomorrow, and a saved review or recovery
+drill on it is no longer resumed. Nothing is earned, lapsed or refreshed. The coaching service accepts and persists
+it and logs `piano.learn.review.skip`; the kiosk logs the same event with the take's depth.
+
+**A pass** refreshes the unit (`freshnessUpdate`: up one level) and the result card says **Still sharp!**
+(`coachFeedback` reason `still-sharp`), with no coin, no ceremony and no chime.
+
+**A miss** lapses a due unit (level 0, due tomorrow, one more lapse; the coin stays) and the normal recovery follows
+on the second miss: a Gold unit's score-tempo review steps back to **Without the beat** (R1, a notes miss) or the slower
+beat, a Silver unit's check to the usual smaller drills. A lapse is that day's write for the unit, so it does not
+refresh again that day.
+
+**Pays nothing.** A review's key is its step's, which is already earned, so no achievement is written; it cannot
+change a certification, so the piece log (`piano-piece`) and the household economy see nothing. Tests:
+`shared/music/learnCoach.freshness.test.mjs` (Stage 4), `learnCoach.joins.test.mjs`, `PianoLearnCoachService.test.mjs`
+(a review take pays nothing; `review-skip` persists), `learnCoachClient.test.js`, `LearnCoach.test.jsx` (due reviews) and
+the journeys in `LearnCoach.journey.test.jsx` (a passage opened the day after its Silver opens on its review).
 
 ### Per-learner assist (`sheetmusic.learners`)
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
-import { applyCoachEvent, createCoachPlan, makeCoachTask, projectCoach } from './learnCoach.mjs';
+import { applyCoachEvent, coachFeedback, createCoachPlan, makeCoachTask, projectCoach } from './learnCoach.mjs';
 
 // Stage 3 (freshness): ops:docs/superpowers/plans/2026-12-01-learn-coach-regression-reinforcement.md
 const DAY = '2026-12-01';
@@ -312,5 +312,15 @@ describe('Stage 3 review fixes', () => {
     const state = ['right', 'left', 'together'].reduce((s, skill) => play(s, plan, step(plan, 'tail', skill), good), undefined);
     const after = applyCoachEvent(state, { id: 'legacy-check', type: 'outcome', task: check(plan, 'tail'), result: good }, { plan, now: `${DAY}T12:00:00Z`, dayKey: DAY, legacy });
     expect(after.retention).toBeUndefined();
+  });
+});
+
+describe('Stage 4: the words for a review', () => {
+  it('a passing freshness review says "Still sharp!", a check and a score-tempo take alike', () => {
+    const plan = planOf();
+    expect(coachFeedback(perfect, { ...check(plan, 'tail'), review: true, reason: 'freshness' })).toMatchObject({ title: 'Still sharp!', reason: 'still-sharp' });
+    expect(coachFeedback(perfect, { ...mastery(plan, 'tail'), review: true, reason: 'freshness' })).toMatchObject({ title: 'Still sharp!', reason: 'still-sharp' });
+    // A miss is worded like any take of that step.
+    expect(coachFeedback(lost, { ...check(plan, 'tail'), review: true, reason: 'freshness' }).reason).not.toBe('still-sharp');
   });
 });

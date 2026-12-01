@@ -77,7 +77,9 @@ export default function useLearnCoach({ plan, legacy = {} }) {
   const setAside = useCallback((task) => send({ id: freshId(), type: 'set-aside', task }), [send]);
   // The rhythm step passed over for this unit: it earns nothing and is not offered here again.
   const skipRhythm = useCallback((task) => send({ id: freshId(), type: 'skip-rhythm', task }), [send]);
+  // A due review skipped for today (after one try): it leaves the review queue until tomorrow and earns nothing.
+  const skipReview = useCallback((task) => send({ id: freshId(), type: 'review-skip', task }), [send]);
   const retry = useCallback(() => client.retry(scope), [client, scope]);
   const recoveryData = useCallback(() => client.recoveryData(scope), [client, scope]);
-  return { ...active, state: active.state ?? projection.state, projection, record, selectTask, setAside, skipRhythm, retry, recoveryData, profileId: scope.profileId };
+  return { ...active, state: active.state ?? projection.state, projection, record, selectTask, setAside, skipRhythm, skipReview, retry, recoveryData, profileId: scope.profileId };
 }
