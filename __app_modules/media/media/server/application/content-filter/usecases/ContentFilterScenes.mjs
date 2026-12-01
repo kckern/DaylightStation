@@ -293,8 +293,10 @@ export class ContentFilterScenes {
       const refined = raw ? await this.#repo.getRefinedEdl(raw) : null;
       // A film with no refined EDL yet (not refined, or a source with none) plays its rough cues,
       // and the player applies cueOverrides to those by id, so rule them there.
-      if (!(refined || raw)?.cues?.some((c) => c.id === cueId)) return null;
+      // A part added by hand (override.addCues) is ruled the same way: the player applies cueOverrides to it by id.
       const override = (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` };
+      const known = (refined || raw)?.cues?.some((c) => c.id === cueId) || (override.addCues || []).some((c) => c.id === cueId);
+      if (!known) return null;
       const all = { ...(override.cueOverrides || {}) };
       const next = { ...(all[cueId] || {}) };
       if (effect !== undefined) {

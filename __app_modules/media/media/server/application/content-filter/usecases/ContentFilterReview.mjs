@@ -11,6 +11,10 @@ import { certify, signOff } from '../../../domain/content-filter/refine/certific
 import { filmStage } from '../../../domain/content-filter/filmStage.mjs';
 import { createTitleQueue } from '../titleQueue.mjs';
 import { REVIEW_ROWS_VERSION } from '../../../domain/content-filter/reviewRowsVersion.mjs';
+import { HAND_SOURCE, isHouseholdFilm, handPartsOf, householdCertification } from '../../../domain/content-filter/householdFilm.mjs';
+// The provisional row of a part just added is built by the same resolver and row builder the audit uses.
+import { resolveEffectiveCues } from '../../../../browser/content-filter/contentFilter.js';
+import { reviewRows } from '../../../../cli/contentfilter/reviewRows.mjs';
 
 export class ReviewError extends Error {
   constructor(message, status, extra = {}) { super(message); this.name = 'ReviewError'; this.status = status; Object.assign(this, extra); }
@@ -48,6 +52,36 @@ function markHolds(m, r) {
   return Math.abs(want[0] - r.in) <= tol && Math.abs(want[1] - r.out) <= tol;
 }
 const ms3 = (t) => Math.round(t * 1000) / 1000;
+
+/**
+ * Hand-added parts (ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-design.md):
+ * what it is (`kind`: the channel), a category path as the sources spell it, a label, local in/out.
+ */
+export const PART_KINDS = new Set(['speech', 'visual', 'sound']);
+export const PART_EFFECTS = new Set(['mute', 'bleep', 'blur', 'full-blur', 'blackout', 'skip']);
+export const MIN_PART_SEC = 0.05;
+const CATEGORY = /^[a-z0-9_]+(\/[a-z0-9_'*-]+)*$/i;
+const LABEL_MAX = 80;
+const MAX_PARTS = 2000;
+const today = (clock) => clock().toISOString().slice(0, 10);
+
+/** One field of a part, checked; throws a ReviewError in the words the card shows. */
+function checkField(key, v) {
+  if (key === 'kind' && !PART_KINDS.has(v)) throw new ReviewError(`Unknown kind of part: ${v}`, 400);
+  if (key === 'category' && !(typeof v === 'string' && CATEGORY.test(v.trim()))) {
+    throw new ReviewError(String(v ?? '').trim() ? `Not a category: ${v}` : 'Choose a category for this part.', 400);
+  }
+  if (key === 'label' && !(typeof v === 'string' && v.trim())) throw new ReviewError('Say what this part is (a word or a few words).', 400);
+  if (key === 'label' && v.trim().length > LABEL_MAX) throw new ReviewError(`Keep the label under ${LABEL_MAX} characters.`, 400);
+  if (key === 'effect' && !PART_EFFECTS.has(v)) throw new ReviewError(`Unknown handling: ${v}`, 400);
+}
+/** A part's span, local seconds rounded to the ms: at least MIN_PART_SEC long, never before 0. */
+function checkSpan(a, b) {
+  const i = Number(a); const o = Number(b);
+  if (!Number.isFinite(i) || !Number.isFinite(o) || i < 0) throw new ReviewError('That time is outside this copy of the film.', 400);
+  if (o - i < MIN_PART_SEC - 1e-9) throw new ReviewError(`A part must be at least ${MIN_PART_SEC} seconds long.`, 400);
+  return [ms3(i), ms3(o)];
+}
 
 /** Marks that still count against the audit rows: { reviewed, changed } (a moved row's mark is `changed`). */
 export function countReviewed(rows = [], marks = {}) {
@@ -119,6 +153,10 @@ export class ContentFilterReview {
 
   async #nudge({ ratingKey, id, nudge, key }) {
     return this.#queue.run(ratingKey, async () => {
+      // A hand part's timing is its own in/out, on this copy's clock (no clock conversion, no reset).
+      const stored = key === 'cueOverrides' ? await this.#repo.getOverride(ratingKey) : null;
+      const handPart = handPartsOf(stored).find((c) => String(c.id) === String(id));
+      if (handPart) return this.#nudgeHandPart(ratingKey, stored, handPart, nudge);
       const { refined, override } = await this.#film(ratingKey);
       const item = key === 'cueOverrides' ? refined.cues?.find((c) => c.id === id) : refined.scenes?.find((s) => s.id === id);
       if (!item) throw new ReviewError(`Unknown ${key === 'cueOverrides' ? 'cue' : 'scene'}: ${id}`, 404);
@@ -130,6 +168,91 @@ export class ContentFilterReview {
       await this.#repo.saveOverride(ratingKey, { ...override, [key]: all });
       this.#logger.info?.('content-filter.nudge', { ratingKey, [key === 'cueOverrides' ? 'cue' : 'scene']: id, startMs: next.startMs ?? null, endMs: next.endMs ?? null });
       return next;
+    });
+  }
+
+  async #nudgeHandPart(ratingKey, override, part, nudge) {
+    if (nudge == null) throw new ReviewError('A part you added has no measured timing to go back to.', 400);
+    const [a, b] = checkSpan(nudge.in, nudge.out);
+    const next = { ...part, in: a, out: b };
+    await this.#repo.saveOverride(ratingKey, { ...override, addCues: (override.addCues || []).map((c) => (c === part ? next : c)) });
+    this.#logger.info?.('content-filter.part.edited', { ratingKey, partId: part.id, in: a, out: b, was: [part.in, part.out] });
+    return { in: a, out: b };
+  }
+
+  /** Is this a film started from scratch (EDL source household)? */
+  async isHouseholdFilm(ratingKey) { return isHouseholdFilm(await this.#repo.getEdl(ratingKey)); }
+
+  /**
+   * Add a part by hand: `{ kind, category, label, in, out, effect }` (local seconds). It is saved
+   * reviewed (approved by `by`), and its provisional row is returned for the page to hold until the
+   * re-audit lands.
+   */
+  async addPart({ ratingKey, part, by }) {
+    const p = part || {};
+    for (const k of ['kind', 'category', 'label', 'effect']) checkField(k, p[k]);
+    const [a, b] = checkSpan(p.in, p.out);
+    return this.#queue.run(ratingKey, async () => {
+      const raw = await this.#repo.getEdl(ratingKey);
+      if (!raw) throw new ReviewError('This film has no filter yet.', 404);
+      const override = (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` };
+      const addCues = override.addCues || [];
+      if (addCues.length >= MAX_PARTS) throw new ReviewError('This film has too many parts added by hand.', 400);
+      const taken = new Set(addCues.map((c) => String(c.id)));
+      let t = this.#clock().getTime();
+      while (taken.has(`hand-${t.toString(36)}`)) t += 1;
+      const who = String(by || 'admin');
+      const saved = { id: `hand-${t.toString(36)}`, source: HAND_SOURCE, kind: p.kind, category: p.category.trim(), label: p.label.trim(),
+        in: a, out: b, precision: 'ms', effect: p.effect, by: who, at: today(this.#clock) };
+      const rowId = `cue:${saved.id}`;
+      const mark = { by: who, at: this.#clock().toISOString(), span: [a, b], verdict: 'approve' };
+      const next = { ...override, contentId: override.contentId || `plex:${ratingKey}`, addCues: [...addCues, saved], review: { ...(override.review || {}), [rowId]: mark } };
+      await this.#repo.saveOverride(ratingKey, next);
+      this.#logger.info?.('content-filter.part.added', { ratingKey, partId: saved.id, kind: saved.kind, category: saved.category, effect: saved.effect, in: a, out: b, by: who });
+      return { part: saved, row: ContentFilterReview.#rowOf(saved, mark) };
+    });
+  }
+
+  /** The row the next audit will list for a new hand part, built as the audit builds it (resolver + reviewRows). */
+  static #rowOf(part, mark) {
+    const ov = { addCues: [part] };
+    const cues = resolveEffectiveCues({ edl: { cues: [] }, profile: {}, override: ov });
+    const row = reviewRows({ cues, source: [part], refined: { cues: [] }, override: ov }).find((r) => r.id === `cue:${part.id}`) || null;
+    if (!row) return null;
+    return { ...row, reviewed: { by: mark.by, at: mark.at }, verdict: { verdict: 'approve', by: mark.by, at: mark.at }, bleepLevel: null };
+  }
+
+  /** What a hand part is, its category and label (`PUT /:rk/parts/:id`). */
+  async editPart({ ratingKey, id, kind, category, label }) {
+    const patch = {};
+    if (kind !== undefined) { checkField('kind', kind); patch.kind = kind; }
+    if (category !== undefined) { checkField('category', category); patch.category = category.trim(); }
+    if (label !== undefined) { checkField('label', label); patch.label = label.trim(); }
+    return this.#queue.run(ratingKey, async () => {
+      const override = await this.#repo.getOverride(ratingKey);
+      const part = handPartsOf(override).find((c) => String(c.id) === String(id));
+      if (!part) throw new ReviewError(`No part added by hand: ${id}`, 404);
+      const next = { ...part, ...patch };
+      await this.#repo.saveOverride(ratingKey, { ...override, addCues: override.addCues.map((c) => (c === part ? next : c)) });
+      this.#logger.info?.('content-filter.part.edited', { ratingKey, partId: part.id, ...patch });
+      return next;
+    });
+  }
+
+  /** Remove a hand part with its rulings and review mark (`DELETE /:rk/parts/:id`). */
+  async removePart({ ratingKey, id }) {
+    return this.#queue.run(ratingKey, async () => {
+      const override = await this.#repo.getOverride(ratingKey);
+      const part = handPartsOf(override).find((c) => String(c.id) === String(id));
+      if (!part) throw new ReviewError(`No part added by hand: ${id}`, 404);
+      const { addCues: _a, cueOverrides: _c, review: _r, ...rest } = override;
+      const addCues = override.addCues.filter((c) => c !== part);
+      const cueOverrides = { ...(override.cueOverrides || {}) }; delete cueOverrides[part.id];
+      const review = { ...(override.review || {}) }; delete review[`cue:${part.id}`];
+      const next = { ...rest, ...(addCues.length ? { addCues } : {}), ...(Object.keys(cueOverrides).length ? { cueOverrides } : {}), ...(Object.keys(review).length ? { review } : {}) };
+      await this.#repo.saveOverride(ratingKey, next);
+      this.#logger.info?.('content-filter.part.removed', { ratingKey, partId: part.id, kind: part.kind, category: part.category, in: part.in, out: part.out });
+      return { removed: part.id };
     });
   }
 
@@ -347,7 +470,11 @@ export class ContentFilterReview {
     const audit = record?.audit || null;
     // A list stored in an older row shape is out of date too: opening the film rebuilds it.
     const fresh = !!audit && audit.digest === (await this.#digestOf(ratingKey)) && audit.rowsVersion === REVIEW_ROWS_VERSION;
-    const cert = refined ? certify(refined, { at: refined.certification?.machine?.at ?? null, cueOverrides: override.cueOverrides || {} }) : { level: 'none', blocking: null };
+    // A film started from scratch is certified from its hand parts; its sign-off lives in the override.
+    const household = !refined && isHouseholdFilm(raw);
+    const handParts = household ? handPartsOf(override).length : 0;
+    const cert = refined ? certify(refined, { at: refined.certification?.machine?.at ?? null, cueOverrides: override.cueOverrides || {} })
+      : household ? householdCertification(override) : { level: 'none', blocking: null };
     const marks = override.review || {};
     let reviewed = 0; let changed = 0; let redo = 0;
     // Every part is a row; only the ones the filter acts on (`acts`, absent on older audits) need a
@@ -379,7 +506,8 @@ export class ContentFilterReview {
     }
     // Review on rough timing is allowed, but approval needs measured timing (review 2026-11-21: a
     // parent who reviewed every part first met a sign-off card that named nothing).
-    if (!refined) missing.push('Refine the filtered parts first: approval needs their measured timing');
+    if (household && !handParts) missing.push('No parts yet: press / at a moment to add one');
+    else if (!refined && !household) missing.push('Refine the filtered parts first: approval needs their measured timing');
     if (audit && audit.ok === false) missing.push('The final check found a problem');
     if (!fresh) missing.push(auditing ? 'The check is still running' : 'The check is out of date. It runs again when this page is open.');
     const open = total - reviewed - changed;
@@ -390,7 +518,8 @@ export class ContentFilterReview {
     const profile = (await this.#repo.getProfile('family')) || {};
     const auditError = record?.auditError || null;
     const status = filmStatus({ rawCueCount: (raw?.cues || []).length, refined, audit: audit ? { fresh } : null, auditRunning: auditing, auditFailed: !!auditError,
-      job: run, certificationLevel: refined ? cert.level : 'none', rowsOpen: total - reviewed + redo, signOffReady: !!refined && missing.length === 0 });   // unreviewed (incl. moved since review) + redo
+      job: run, certificationLevel: refined || household ? cert.level : 'none', rowsOpen: total - reviewed + redo, signOffReady: (!!refined || household) && missing.length === 0,
+      household, handParts });   // unreviewed (incl. moved since review) + redo
     return {
       status,
       auditRunning: auditing,
@@ -398,6 +527,7 @@ export class ContentFilterReview {
       ...(auditError ? { auditError } : {}),
       title: raw?.title ?? null,
       hasRefined: !!refined,
+      ...(household ? { household: true } : {}),
       certification: { level: cert.level, ...(cert.blocking ? { blocking: cert.blocking } : {}) },
       audit: audit ? { ok: audit.ok, at: audit.at, fresh, running: auditing, failures: audit.failures || [] } : null,
       wordRulings: override.profilePatch?.languageWords || {},
@@ -406,7 +536,7 @@ export class ContentFilterReview {
       maxHideSec: maxHideSec(profile.treatments),
       rows, reviewed, total, redo, parts,
       job: run ? { id: run.id, kind: run.kind, status: run.status, step: run.step, steps: run.steps, ...(run.cues ? { cues: run.cues } : {}), ...(run.worker ? { remote: true } : {}) } : null,
-      signOff: { ready: !!refined && missing.length === 0, missing, parent: refined?.certification?.parent || null },
+      signOff: { ready: (!!refined || household) && missing.length === 0, missing, parent: (household ? override.certification?.parent : refined?.certification?.parent) || null },
     };
   }
 
@@ -417,8 +547,16 @@ export class ContentFilterReview {
         this.#logger.info?.('content-filter.signoff.refused', { ratingKey, missing: state.signOff.missing });
         throw new ReviewError('Not ready to approve.', 409, { missing: state.signOff.missing });
       }
-      const { raw, refined } = await this.#film(ratingKey);
       const at = this.#clock().toISOString();
+      if (isHouseholdFilm(await this.#repo.getEdl(ratingKey))) {
+        // A film started from scratch: the sign-off is household data (override.certification).
+        const override = (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` };
+        const next = { ...override, certification: { ...(override.certification || {}), parent: { by: String(by || 'admin'), at } } };
+        await this.#repo.saveOverride(ratingKey, next);
+        this.#logger.info?.('content-filter.signoff.approved', { ratingKey, by, household: true });
+        return householdCertification(next);
+      }
+      const { raw, refined } = await this.#film(ratingKey);
       const certification = signOff({ certification: { ...refined.certification, level: 'machine' } }, { by: String(by || 'admin'), at });
       await this.#repo.saveRefinedEdl(raw, { ...refined, certification });
       this.#logger.info?.('content-filter.signoff.approved', { ratingKey, by });
@@ -428,6 +566,15 @@ export class ContentFilterReview {
 
   async withdraw({ ratingKey, by }) {
     return this.#queue.run(ratingKey, async () => {
+      if (isHouseholdFilm(await this.#repo.getEdl(ratingKey))) {
+        const override = (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` };
+        const { parent: _p, ...kept } = override.certification || {};
+        const { certification: _c, ...rest } = override;
+        const next = Object.keys(kept).length ? { ...rest, certification: kept } : rest;
+        await this.#repo.saveOverride(ratingKey, next);
+        this.#logger.info?.('content-filter.signoff.withdrawn', { ratingKey, by, household: true });
+        return householdCertification(next);
+      }
       const { raw, refined } = await this.#film(ratingKey);
       const { parent: _p, ...rest } = refined.certification || {};
       const certification = { ...rest, level: rest.level === 'parent' ? 'machine' : (rest.level || 'none') };

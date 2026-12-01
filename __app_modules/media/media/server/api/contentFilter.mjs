@@ -122,6 +122,13 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const view = req.query.view === 'active' ? 'active' : null;
       res.json(await contentFilterLibrary.list({ stage, q, view }));
     }));
+    // GET /library/plex-movies?q= -> { movies: [{ ratingKey, title, year, hasFilter }] }: "Start a filter"
+    // searches the library's own Plex movie snapshot (no Plex call per keystroke).
+    if (typeof contentFilterLibrary.plexMovies === 'function') {
+      router.get('/library/plex-movies', asyncHandler(async (req, res) => {
+        res.json(await contentFilterLibrary.plexMovies({ q: String(req.query.q || '').slice(0, 100) }));
+      }));
+    }
   }
 
   // Pipeline runs (Admin "Make filter"; ContentFilterJobs). Registered before /:ratingKey.
@@ -174,6 +181,14 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const { kind = 'make', cues = null, stage = null, reasons = null } = req.body || {};
       if (cues != null && !(Array.isArray(cues) && cues.every((c) => /^[A-Za-z0-9_-]+$/.test(String(c))))) {
         return res.status(400).json({ error: 'cues must be cue ids' });
+      }
+      // A part added by hand keeps the parent's timing: refine never measures it (owner ruling 2, 2026-11-30).
+      if (cues != null && cues.some((c) => /^hand-/.test(String(c)))) {
+        return res.status(400).json({ error: 'A part added by hand keeps your timing; it is not refined.' });
+      }
+      // A film started from scratch has no cue list for a run to refine: its parts are all hand-timed.
+      if (await contentFilterReview?.isHouseholdFilm?.(ratingKey)) {
+        return res.status(409).json({ error: 'This film was started here: its parts are added by hand, so there is nothing to refine.' });
       }
       if (reasons != null && !(typeof reasons === 'object' && !Array.isArray(reasons)
         && Object.keys(reasons).length <= 500
@@ -395,6 +410,26 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
         res.json({ ok: true });
       } catch (e) { send(res, e); }
     }));
+    // Hand-added parts (ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-design.md).
+    // Each write re-audits the film through the middleware above, like a ruling.
+    //   POST   /:rk/parts { kind, category, label, in, out, effect, by } -> { part, row }
+    //   PUT    /:rk/parts/:id { kind?, category?, label? }              -> { part }
+    //   DELETE /:rk/parts/:id                                           -> { removed }
+    const HAND = /^hand-[a-z0-9]+$/;
+    router.post('/:ratingKey/parts', asyncHandler(async (req, res) => {
+      const b = req.body || {};
+      const part = { kind: b.kind, category: b.category, label: b.label, in: b.in, out: b.out, effect: b.effect };
+      try { res.json(await contentFilterReview.addPart({ ratingKey: key(req), part, by: b.by })); } catch (e) { send(res, e); }
+    }));
+    router.put('/:ratingKey/parts/:id', asyncHandler(async (req, res) => {
+      if (!HAND.test(req.params.id)) return res.status(400).json({ error: 'Not a part added by hand.' });
+      const { kind, category, label } = req.body || {};
+      try { res.json({ part: await contentFilterReview.editPart({ ratingKey: key(req), id: req.params.id, kind, category, label }) }); } catch (e) { send(res, e); }
+    }));
+    router.delete('/:ratingKey/parts/:id', asyncHandler(async (req, res) => {
+      if (!HAND.test(req.params.id)) return res.status(400).json({ error: 'Not a part added by hand.' });
+      try { res.json(await contentFilterReview.removePart({ ratingKey: key(req), id: req.params.id })); } catch (e) { send(res, e); }
+    }));
     // PUT /:rk/words/:word { value: off|mute|bleep|null } -> this film's ruling for one word
     router.put('/:ratingKey/words/:word', asyncHandler(async (req, res) => {
       try { res.json(await contentFilterReview.setTitleWord({ ratingKey: key(req), word: req.params.word, value: req.body?.value ?? null })); } catch (e) { send(res, e); }
@@ -405,6 +440,21 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
     }));
     router.delete('/:ratingKey/signoff', asyncHandler(async (req, res) => {
       try { res.json({ certification: await contentFilterReview.withdraw({ ratingKey: key(req), by: req.body?.by }) }); } catch (e) { send(res, e); }
+    }));
+  }
+
+  // POST /:rk/start { by } -> { ratingKey, title, year }: start a filter for a Plex film with no cue
+  // list (an empty household cue list); 404 not a Plex movie, 409 it already has one.
+  if (contentFilterLibrary && typeof contentFilterLibrary.startFilm === 'function') {
+    router.post('/:ratingKey/start', asyncHandler(async (req, res) => {
+      const ratingKey = String(req.params.ratingKey).replace(/[^0-9]/g, '');
+      if (!ratingKey) return res.status(400).json({ error: 'invalid ratingKey' });
+      try {
+        res.json(await contentFilterLibrary.startFilm({ ratingKey, by: req.body?.by ? String(req.body.by).slice(0, 80) : null }));
+      } catch (error) {
+        if (error.status === 404 || error.status === 409) return res.status(error.status).json({ error: error.message });
+        throw error;
+      }
     }));
   }
 
