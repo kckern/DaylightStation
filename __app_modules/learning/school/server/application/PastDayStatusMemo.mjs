@@ -18,7 +18,8 @@
  * session, a day-read write, a completion input) — bumps the learner's
  * generation, and `invalidateAll()` bumps every one. A replay that started
  * before an invalidation still answers its waiters but is not kept, and a call
- * made after it never joins it (the same per-learner generation rule as
+ * made after it never joins it. A replay pending longer than `maxPendingMs`
+ * (15 s) is not joined either: the next caller starts a fresh one (the same per-learner generation rule as
  * `GetLearnerDayCompletion`). A throw or an `{ error: true }` answer is never
  * kept. Entries also expire after `maxAgeMs` (a backstop for evidence that
  * arrives by a path nothing invalidates on) and the least recently used are
@@ -31,6 +32,7 @@
  */
 const DEFAULT_MAX_AGE_MS = 30 * 60_000;
 const DEFAULT_MAX_ENTRIES = 2048;
+const DEFAULT_MAX_PENDING_MS = 15_000;
 
 const UNCLONEABLE = Symbol('uncloneable');
 
@@ -40,7 +42,7 @@ function copyOf(value, fallback = value) {
 }
 
 export class PastDayStatusMemo {
-  #liveStudyDay; #now; #maxAgeMs; #maxEntries; #logger;
+  #liveStudyDay; #now; #maxAgeMs; #maxEntries; #maxPendingMs; #logger;
   /** key -> { learnerId, generation, promise, settled, at, value } (Map order = LRU) */
   #entries = new Map();
   #learnerGeneration = new Map();
@@ -53,17 +55,21 @@ export class PastDayStatusMemo {
    * @param {() => number} [deps.now]
    * @param {number} [deps.maxAgeMs]
    * @param {number} [deps.maxEntries]
+   * @param {number} [deps.maxPendingMs] - a replay still pending after this
+   *   long is no longer joined: the next caller starts a fresh one, so one
+   *   hung launcher call cannot hold every later projection.
    * @param {object} [deps.logger]
    */
   constructor({
     liveStudyDay, now = () => Date.now(), maxAgeMs = DEFAULT_MAX_AGE_MS,
-    maxEntries = DEFAULT_MAX_ENTRIES, logger = console,
+    maxEntries = DEFAULT_MAX_ENTRIES, maxPendingMs = DEFAULT_MAX_PENDING_MS, logger = console,
   } = {}) {
     if (typeof liveStudyDay !== 'function') throw new Error('PastDayStatusMemo requires liveStudyDay');
     this.#liveStudyDay = liveStudyDay;
     this.#now = now;
     this.#maxAgeMs = maxAgeMs;
     this.#maxEntries = maxEntries;
+    this.#maxPendingMs = maxPendingMs;
     this.#logger = logger;
   }
 
@@ -130,7 +136,7 @@ export class PastDayStatusMemo {
     const generation = this.#generationOf(learnerId);
     const existing = this.#entries.get(key);
     if (existing && existing.generation === generation
-      && (!existing.settled || this.#now() - existing.at < this.#maxAgeMs)) {
+      && this.#now() - existing.at < (existing.settled ? this.#maxAgeMs : this.#maxPendingMs)) {
       // Most recently used goes to the end.
       this.#entries.delete(key);
       this.#entries.set(key, existing);
@@ -142,7 +148,14 @@ export class PastDayStatusMemo {
       return copyOf(await existing.promise);
     }
 
+    if (existing && !existing.settled && existing.generation === generation) {
+      this.#logger.warn?.('school.past-day-status.pending-abandoned', {
+        learnerId, launcher: launcherId, day: args.day, pendingMs: this.#now() - existing.at,
+      });
+    }
     this.#misses += 1;
+    // Replacing the map entry is what keeps an abandoned or stale replay from
+    // ever being kept: its settle finds a different entry under its key.
     const entry = { learnerId, generation, settled: false, at: this.#now(), value: undefined, promise: null };
     entry.promise = Promise.resolve().then(() => launcher.status(args));
     this.#entries.delete(key);

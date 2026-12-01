@@ -999,9 +999,11 @@ export async function createSchoolLifecycle({
     ));
   }
   if (realtimeSubscriptionsAvailable && typeof schoolRealtime?.onDayReadInputChanged === 'function') {
-    schoolRealtime.onDayReadInputChanged(({ learnerId = null } = {}) => (
-      learnerId ? pastDayStatuses.invalidate(learnerId) : pastDayStatuses.invalidateAll()
-    ));
+    // Coins never change a launcher's status: an economy fact keeps them.
+    schoolRealtime.onDayReadInputChanged(({ learnerId = null, scope = null } = {}) => {
+      if (scope === 'economy') return;
+      if (learnerId) pastDayStatuses.invalidate(learnerId); else pastDayStatuses.invalidateAll();
+    });
   }
   const planProjection = new PlanProjection({
     stages: readStages, pastDayStatuses,

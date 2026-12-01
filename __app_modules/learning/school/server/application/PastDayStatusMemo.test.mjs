@@ -183,4 +183,25 @@ describe('PastDayStatusMemo', () => {
     expect(staged.replayable).toBe(true);
     expect(staged.id).toBe('story');
   });
+
+  it('a replay pending past maxPendingMs is not joined; a fresh call is made', async () => {
+    let now = 1_000;
+    const { launcher, calls } = counting({
+      answer: (_a, n) => (n === 1 ? new Promise(() => {}) : { doneToday: true }),
+    });
+    const memo = memoWith({ now: () => now, maxPendingMs: 100 });
+    const hung = ask(memo, launcher, { userId: 'kid1', day: PAST });
+    hung.catch(() => {});
+    now += 50;
+    const joined = ask(memo, launcher, { userId: 'kid1', day: PAST });
+    joined.catch(() => {});
+    await Promise.resolve();
+    expect(calls).toHaveLength(1); // still within the bound: joined
+    now += 51;
+    expect(await ask(memo, launcher, { userId: 'kid1', day: PAST })).toEqual({ doneToday: true });
+    expect(calls).toHaveLength(2);
+    // The fresh answer is the one kept.
+    expect(await ask(memo, launcher, { userId: 'kid1', day: PAST })).toEqual({ doneToday: true });
+    expect(calls).toHaveLength(2);
+  });
 });

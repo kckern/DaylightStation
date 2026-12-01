@@ -93,11 +93,14 @@ an entry: `invalidate(learnerId)` on every completion input and day-read input
 fact (subscribed before the completion bridge, so its recompute never reads a
 stale past day) and on every successful School write (the router's write hook),
 `invalidateAll()` on a fact that names no learner, a 30-minute age, and
-least-recently-used past 2,048 entries. A replay that started before an
-invalidation still answers its waiters but is not kept; a throw or an
+least-recently-used past 2,048 entries. Economy facts (`scope: 'economy'`,
+coins) drop nothing: coins never change a launcher status. A replay that started
+before an invalidation still answers its waiters but is not kept; a replay
+still pending after 15 s is not joined (the next caller starts a fresh one, so
+a hung launcher cannot hold the piano-games gate); a throw or an
 `{ error: true }` is never kept. Grown-up day bypasses are applied outside the
 memo, so a bypass is read fresh every time. `stats()` reports
-`{ hits, misses, joins }`.
+`{ hits, misses, joins, size }`.
 
 ### 3. Keep display answers until the evidence changes
 
