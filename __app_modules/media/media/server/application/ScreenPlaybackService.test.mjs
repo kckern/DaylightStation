@@ -168,7 +168,7 @@ describe('ScreenPlaybackService.startedBy', () => {
       personName: (id) => ({ 'test-learner': 'Learner' }[id] ?? null) });
     expect(await service.startedBy({ deviceId: 'livingroom-tv' })).toMatchObject({
       surface: 'piano',
-      audiencePeople: [{ id: 'test-learner', name: 'Learner' }, { id: 'test-guest', name: null }],
+      audiencePeople: [{ id: 'test-learner', name: 'Learner' }],
     });
   });
 

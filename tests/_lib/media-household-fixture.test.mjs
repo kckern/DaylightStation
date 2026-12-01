@@ -125,14 +125,15 @@ describe('seeded household (real services over a temp data dir)', () => {
     expect(body.items.map((i) => i.contentId)).not.toContain(ID.ANATOMY);
   });
 
-  it('suggests rows in order for the screen: favourites, carry on (no time of day, no new)', async () => {
+  it('suggests rows in order for the screen: carry on, favourites (no time of day, no new); a favourite in progress stays in carry on', async () => {
     const f = make();
     const house = createMediaHouseFixture({ deviceId: 'acceptance-media', name: 'Acceptance receiver', room: 'Virtual browser',
       deviceLiveness: { getLastSnapshot: () => null }, logger: quiet, household: f, registrySeed: f.seeded.registry, routineSnapshot: f.seeded.routines });
     const { body } = await request(house.app).get('/suggestions?deviceId=fleet:acceptance-media').expect(200);
-    expect(body.rows.map((r) => r.id)).toEqual(['favourites', 'carry-on']);
-    const fav = body.rows.find((r) => r.id === 'favourites').items.find((i) => i.id === ID.BLUEY);
-    expect(fav.continue).toMatchObject({ contentId: ID.KEEPY });
+    expect(body.rows.map((r) => r.id)).toEqual(['carry-on', 'favourites']);
+    // Bluey is a favourite the household is partway through: its next episode is Carry on's, the show is not repeated.
+    expect(body.rows.find((r) => r.id === 'carry-on').items.map((i) => i.id)).toContain(ID.KEEPY);
+    expect(body.rows.find((r) => r.id === 'favourites').items.map((i) => i.id)).toEqual([ID.RED_COAST]);
     // The removed item never appears anywhere.
     expect(JSON.stringify(body)).not.toContain(ID.ANATOMY);
   });

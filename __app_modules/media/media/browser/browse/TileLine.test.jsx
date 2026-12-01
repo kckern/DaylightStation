@@ -2,7 +2,7 @@
 // sideways scroll; what does not fit is counted under "See all (k)".
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 
 vi.mock("../logging/mediaLog.js", () => {
@@ -33,7 +33,8 @@ describe('TileLine', () => {
   const original = { rect: proto.getBoundingClientRect, client: Object.getOwnPropertyDescriptor(proto, 'clientWidth') };
   beforeEach(() => {
     proto.getBoundingClientRect = function rect() {
-      const width = this.classList?.contains('home-line-cell') ? 200 : 0;
+      // A hidden cell has no box, as in a browser.
+      const width = this.classList?.contains('home-line-cell') && !this.hidden ? 200 : 0;
       return { width, height: 100, top: 0, left: 0, right: width, bottom: 100, x: 0, y: 0 };
     };
     Object.defineProperty(proto, 'clientWidth', { configurable: true, get() { return this.classList?.contains('home-line') ? lineWidth : 0; } });
@@ -75,6 +76,27 @@ describe('TileLine', () => {
       expect(shown * 200 + (shown - 1) * 16 <= width || shown === 1).toBe(true);
       expect((shown + 1) * 200 + shown * 16 > width).toBe(true);
       unmount();
+    }
+  });
+
+  it('a width change re-measures in the observer callback itself, hidden tiles included', () => {
+    const observers = [];
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb; observers.push(this); } observe() {} disconnect() {} };
+    try {
+      lineWidth = 432; // two tiles
+      renderLine(9);
+      const shown = () => [...document.querySelectorAll('.home-line-cell')].filter((c) => !c.hidden).length;
+      expect(shown()).toBe(2);
+      lineWidth = 900; // room for four: the hidden tiles must be measured, not read as 0 px
+      act(() => { observers.forEach((o) => o.cb([])); });
+      expect(shown()).toBe(4);
+      expect(screen.getByRole('button', { name: 'See all (5)' })).toBeInTheDocument();
+      lineWidth = 216;
+      act(() => { observers.forEach((o) => o.cb([])); });
+      expect(shown()).toBe(1);
+    } finally {
+      globalThis.ResizeObserver = original;
     }
   });
 });

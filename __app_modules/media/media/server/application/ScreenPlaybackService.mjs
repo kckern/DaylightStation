@@ -88,12 +88,15 @@ export class ScreenPlaybackService {
     this.#personName = typeof personName === 'function' ? personName : null;
   }
 
+  /** Audience ids this household's directory names; anyone it does not know is left out. */
   #people(ids, householdId) {
-    return ids.map((id) => {
+    const out = [];
+    for (const id of ids) {
       let name = null;
       try { name = this.#personName?.(id, householdId) ?? null; } catch { name = null; }
-      return { id, name };
-    });
+      if (typeof name === 'string' && name) out.push({ id, name });
+    }
+    return out;
   }
 
   async #ids(deviceId, householdId) {
@@ -163,8 +166,8 @@ export class ScreenPlaybackService {
    * How the screen's current playback started.
    * Never carries an origin across a change of player; null when the current
    * play's origin is unknown. `audience` is the current play's recorded
-   * `context.audience` (household user ids), or []; `audiencePeople` the same
-   * ids with their names. `surface` is the app that started the current play
+   * `context.audience` (household user ids), or []; `audiencePeople` the ones
+   * this household's directory names, with their names (others left out). `surface` is the app that started the current play
    * (its recorded `context.surface`: media, piano, fitness, school, ...), or null.
    * @returns {Promise<{deviceId, playing:{contentId,title}|null, startedBy:{kind,id,name}|null, at:string|null,
    *   source:'snapshot'|'ledger'|null, runStartedAt:string|null, audience:string[],

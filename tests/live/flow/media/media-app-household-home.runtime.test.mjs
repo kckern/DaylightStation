@@ -120,15 +120,11 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       await expect(page.getByTestId('home-row-carry-on').locator('.home-tile').first()).toHaveClass(/home-tile--large/);
       // A pick says why it is offered.
       await expect(page.getByTestId('home-tile-picks-plex:675677')).toContainText('Added this week');
-      // Favourites follow the library areas, under Find.
-      const fav = page.getByTestId(`home-tile-favourites-${BLUEY}`);
-      await expect(page.getByTestId('home-row-find').getByTestId(`home-tile-favourites-${BLUEY}`)).toHaveCount(1);
-      await expect(fav).toContainText('Bluey');
-      // The next part lives in the tile's ⋯ menu (no per-tile action bar).
-      await fav.scrollIntoViewIfNeeded();
-      await fav.getByTestId(`home-tile-favourites-${BLUEY}-more`).click();
-      await expect(page.getByTestId(`home-tile-favourites-${BLUEY}-verb-continue`)).toContainText(/Continue Keepy Uppy/);
-      await page.keyboard.press('Escape');
+      // Favourites follow the library areas, under Find. Bluey is a favourite the
+      // household is partway through, so it is Carry on's (its next episode), not repeated here.
+      await expect(page.getByTestId('home-row-find').getByTestId(`home-tile-favourites-${RED_COAST}`)).toHaveCount(1);
+      await expect(page.getByTestId(`home-tile-favourites-${BLUEY}`)).toHaveCount(0);
+      await expect(page.getByTestId(`home-tile-carry-on-${SEED.KEEPY}`)).toContainText('Keepy Uppy');
       // Unfinished means 5 minutes or 5 %: Countdown (200 s, 6 %) is carry on, Red Coast (170 s, 4 %) is not,
       // and Anatomy of a Fall (310 s but on the removed list) is nowhere.
       await expect(page.getByTestId(`home-tile-carry-on-${COUNTDOWN}`)).toHaveCount(1);
@@ -137,8 +133,6 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       await expect(page.getByTestId(`home-tile-carry-on-${HOSPITAL}`)).toHaveCount(0);
       await expect(page.getByTestId(`home-tile-carry-on-${FAITH}`)).toHaveCount(0);
       await expect(page.locator(`[data-testid$="-${ANATOMY}"]`)).toHaveCount(0);
-      // A favourite item and a favourite collection, both in the favourites line.
-      await expect(page.getByTestId(`home-tile-favourites-${RED_COAST}`)).toHaveCount(1);
       // Carry on: where it stopped, the next episode, and both spots when screens differ.
       const arrival = page.getByTestId(`home-tile-carry-on-${ARRIVAL}`);
       await expect(arrival).toContainText('1 h 26 min left');
@@ -146,9 +140,6 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       const disclosure = page.getByTestId(`home-tile-carry-on-${DISCLOSURE}`);
       await expect(disclosure).toContainText("12 m on Kid's tablet");
       await expect(disclosure).toContainText('1 h 20 m on Acceptance receiver');
-      await expect(fav).toContainText('Next: Keepy Uppy');
-      // The next episode of a favourite show is that favourite's Continue.
-      await expect(page.getByTestId('home-row-carry-on')).not.toContainText('Keepy Uppy');
       // Nothing scrolls sideways, and no line shows a partial tile.
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
@@ -162,7 +153,7 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
         const hidden = await page.getByTestId('home-line-carry-on').locator('.home-line-cell[hidden]').count();
         await expect(seeAll).toHaveText(`See all (${hidden})`);
       }
-      await expect.poll(() => page.locator(`[data-testid="home-tile-favourites-${BLUEY}-picture"] img`).evaluate(img => img.naturalWidth), { timeout: 30000 }).toBeGreaterThan(0);
+      await expect.poll(() => page.locator(`[data-testid="home-tile-favourites-${RED_COAST}-picture"] img`).evaluate(img => img.naturalWidth), { timeout: 30000 }).toBeGreaterThan(0);
       await shot(page, `home-${size}`);
     });
 
@@ -262,11 +253,10 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       test.setTimeout(120000);
       await installHousehold(page);
       await openHome(page);
-      // A collection's picture opens it.
-      await page.getByTestId(`home-tile-favourites-${BLUEY}-picture`).click();
-      await expect(page.getByTestId('browse-view')).toBeVisible({ timeout: 30000 });
-      await expect(page.getByTestId('browse-dispatch-header')).toBeVisible();
-      await page.getByTestId('browse-crumb-home').click();
+      // A favourite's picture opens it (looking, never playing).
+      await page.getByTestId(`home-tile-favourites-${RED_COAST}-picture`).click();
+      await expect(page.getByTestId('detail-view')).toBeVisible({ timeout: 30000 });
+      await page.goBack();
       await expect(page.getByTestId('home-row-carry-on')).toBeVisible();
       // Every item has the same verbs as anywhere else.
       await revealTile(page, 'carry-on', `home-tile-carry-on-${ARRIVAL}`);

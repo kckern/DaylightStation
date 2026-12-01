@@ -31,7 +31,7 @@ const blueyRows = (deviceId) => [1, 2, 3].map((d) => ({
 }));
 
 describe('MediaSuggestionsService', () => {
-  it('builds favourites then carry on, and nothing else (no time-of-day, no new)', async () => {
+  it('builds carry on then favourites, and nothing else (no time-of-day, no new)', async () => {
     const { service } = build({
       rows: blueyRows('fleet:livingroom-tv'),
       favourites: [{ id: 'plex:fav', kind: 'collection', title: 'Fav' }],
@@ -40,8 +40,8 @@ describe('MediaSuggestionsService', () => {
     const result = await service.suggest({ deviceId: 'fleet:livingroom-tv' });
     expect(result.empty).toBe(false);
     expect(result.rows.map((r) => [r.id, r.title, r.items.map((i) => i.id)])).toEqual([
-      ['favourites', 'Favourites', ['plex:fav']],
       ['carry-on', 'Carry on', ['plex:film']],
+      ['favourites', 'Favourites', ['plex:fav']],
     ]);
   });
 

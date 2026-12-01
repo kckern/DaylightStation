@@ -497,7 +497,8 @@ tiles left out, which opens that section as a wrapping grid (the
    title, "<screen> · started by <name or routine>, <time>" (`GET
    /started-by`), who is in the room as faces from
    `/static/img/users/<id>` with their names (the screen's own audience, else
-   the play's recorded `audience`), and a progress bar with the time left from
+   the play's recorded `audience`, named only for members of this household),
+   and a progress bar with the time left from
    the screen's live snapshot. Then **Pause** / **Resume** and **Stop** (on
    that screen, through its session controls; Stop asks "Keep the music?" for
    a slideshow with music behind), **Remote** (that screen's remote), **Move
@@ -514,17 +515,20 @@ tiles left out, which opens that section as a wrapping grid (the
    the notice says so. Nothing on here is ever offered as Carry on.
 2. **Carry on** (job 2), absent when empty (`GET
    /suggestions?deviceId=<this device>`, its `carry-on` row, already
-   qualified and ranked by the server; see Carry on below). The first card is
-   larger; each says how much is left and on which screen, a series' next
+   qualified and ranked by the server; see Carry on below). A favourite the
+   household is partway through is here, not under Favourites. The first card
+   is larger; each says how much is left and on which screen, a series' next
    episode, or, when screens hold different spots, both ("12 m on Kid's
    tablet · 1 h 20 m on Living Room TV").
 3. *(Occasions, job 3: not built yet. Their section goes here, between Carry
    on and Something for now: `SECTION_ORDER` in `HomeView.jsx`.)*
 4. **Something for now** (job 5): today's picks from the household's own
-   library (`GET /picks`, technical §2.9a), at most five, the same all day,
-   each with its reason as the tile's line ("Not watched yet", "A favourite,
+   library (`GET /picks`, technical §2.9a), at most five, chosen once for the
+   day (kept across a restart; only what is playing, removed or marked watched
+   drops out), each with its reason as the tile's line ("Not watched yet", "A favourite,
    last played 64 days ago", "Added this week", "Next in Bluey"). **Surprise
-   me** plays one of them where ▶ plays, and pressed again plays another.
+   me** plays one of them where ▶ plays, and pressed again plays another. A
+   failed read shows one line with **Try again** in the section's place.
 5. **Find** (job 4): the library's main areas as tiles, one per search scope
    in the media config (Movies, TV Shows, Music, Audiobooks, …), and **Browse
    everything**. An area that is one Plex library opens Browse at that

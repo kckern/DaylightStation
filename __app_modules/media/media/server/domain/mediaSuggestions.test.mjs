@@ -5,27 +5,26 @@ describe('assembleSuggestions', () => {
   const fav = (id, extra = {}) => ({ id, kind: 'collection', title: id, ...extra });
   const carry = (id, extra = {}) => ({ id, kind: 'item', title: id, ...extra });
 
-  it('orders rows favourites → carry on, hides empty rows; there is no time-of-day or new row', () => {
+  it('orders rows carry on → favourites, hides empty rows; there is no time-of-day or new row', () => {
     const { rows, empty } = assembleSuggestions({
       favourites: [fav('plex:a')], carryOn: [carry('plex:c')], timeOfDay: [carry('plex:t')], fresh: [carry('plex:n')],
     });
     expect(empty).toBe(false);
     expect(rows.map((r) => [r.id, r.title, r.items.map((i) => i.id)])).toEqual([
-      ['favourites', 'Favourites', ['plex:a']],
       ['carry-on', 'Carry on', ['plex:c']],
+      ['favourites', 'Favourites', ['plex:a']],
     ]);
   });
 
-  it('dedupes with precedence favourites > carry on, matching collections; the favourite keeps a "continue"', () => {
+  it('carry on wins over favourites: a favourite in progress stays in Carry on, matching through its show', () => {
     const { rows } = assembleSuggestions({
-      favourites: [fav('plex:bluey')],
+      favourites: [fav('plex:bluey'), fav('plex:film'), fav('plex:other')],
       carryOn: [carry('plex:e7', { title: 'S2E7', parentId: 'plex:s2', grandparentId: 'plex:bluey' }), carry('plex:film')],
     });
     expect(rows.map((r) => [r.id, r.items.map((i) => i.id)])).toEqual([
-      ['favourites', ['plex:bluey']],
-      ['carry-on', ['plex:film']],
+      ['carry-on', ['plex:e7', 'plex:film']],
+      ['favourites', ['plex:other']],
     ]);
-    expect(rows[0].items[0].continue).toEqual({ contentId: 'plex:e7', title: 'S2E7' });
   });
 
   it('two carry-on episodes of one show: the second is dropped, and an item never gains a "continue"', () => {

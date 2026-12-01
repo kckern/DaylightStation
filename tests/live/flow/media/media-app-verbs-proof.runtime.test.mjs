@@ -169,15 +169,17 @@ test('[PLAY.2a/AC1][PLAY.2a/AC2][PLAY.2a/AC3][PLAY.3a/AC1][PLAY.3a/AC2][PLAY.3a/
   await expect(page.getByTestId('detail-play-now')).toBeVisible();
   await openDetailMore(page);
   await expect(page.getByTestId('detail-shuffle')).toBeVisible();
-  await page.keyboard.press('Escape');
+  // The album becomes a favourite, so it has a home tile (the seed's favourite
+  // show is in progress and lives in Carry on instead).
+  await page.getByTestId('detail-favourite').click();
   await gotoMedia(page, '/media');
   await expect(page.getByTestId('home-row-favourites')).toBeVisible({ timeout: 60000 });
-  await page.getByTestId('home-tile-favourites-plex:59493').getByRole('button', { name: /More actions for/ }).click();
-  // The tile menu leads with four verbs (Continue <part> takes Play Now's
-  // place when the show has a next part); the rest are behind More (k).
-  await page.getByTestId('home-tile-favourites-plex:59493-verb-more-more').click();
-  await expect(page.getByTestId('home-tile-favourites-plex:59493-verb-playNow')).toBeVisible();
-  await expect(page.getByTestId('home-tile-favourites-plex:59493-verb-shuffle')).toBeVisible();
+  const albumTile = await revealTile(page, 'favourites', `home-tile-favourites-${ALBUM}`);
+  await albumTile.getByRole('button', { name: /More actions for/ }).click();
+  // The tile menu leads with four verbs; the rest are behind More (k).
+  await page.getByTestId(`home-tile-favourites-${ALBUM}-verb-more-more`).click();
+  await expect(page.getByTestId(`home-tile-favourites-${ALBUM}-verb-playNow`)).toBeVisible();
+  await expect(page.getByTestId(`home-tile-favourites-${ALBUM}-verb-shuffle`)).toBeVisible();
   await page.keyboard.press('Escape');
 
   // AC2/AC3: Play from the browse header: the first part, the rest in order, queue replaced, shuffle off, confirmation + Undo.

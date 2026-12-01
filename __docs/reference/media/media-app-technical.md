@@ -1272,9 +1272,12 @@ when the tab's current item is the one playing, its `origin` answers as
 are null when the run has no known origin (a person at the screen itself, or a
 start before origins were recorded). `kind` may be `unknown` for legacy text.
 `audience` is the current play's recorded `context.audience` (household user
-ids); `audiencePeople` is the same list with each member's name from the
-household directory (their profile's `group_label`, `display_name` or `name`;
-`null` for an id it does not know). `surface` is the current play's recorded
+ids); `audiencePeople` is the ones this household's directory names, each with
+its name: a user profile that exists and whose `household_id` is the asking
+household (the default household when none is asked), named by its
+`display_name`, else `name` (`composition/mediaHouse.mjs`
+`householdPersonName`, the same rule as History's `householdMember`). Anyone
+else is left out; there is no fallback to an id or a group label. `surface` is the current play's recorded
 `context.surface` (`media`, `piano`, `fitness`, `school`, …), or null for a
 play recorded without one; the start page names a play from an app surface as
 that app's activity.
@@ -1343,21 +1346,22 @@ anything but a screen id `^(fleet|browser|screen):[A-Za-z0-9._-]{1,96}$` is
 ```json
 { "deviceId": "fleet:livingroom-tv", "generatedAt": "2026-10-03T08:29:34.859Z", "empty": false,
   "rows": [
-    { "id": "favourites", "title": "Favourites", "items": [ { "id": "plex:10005", "kind": "collection", "type": "show", "title": "Bluey", "thumbnail": "…", "continue": { "contentId": "plex:10006", "title": "Bingo" } } ] },
-    { "id": "carry-on", "title": "Carry on", "items": [ { "id": "plex:10007", "kind": "item", "type": "movie", "title": "…", "thumbnail": "…", "reason": "unfinished", "percent": 40, "playhead": 720, "duration": 1800, "playedOn": "fleet:livingroom-tv", "parentId": null, "grandparentId": null } ] } ] }
+    { "id": "carry-on", "title": "Carry on", "items": [ { "id": "plex:10007", "kind": "item", "type": "movie", "title": "…", "thumbnail": "…", "reason": "unfinished", "percent": 40, "playhead": 720, "duration": 1800, "playedOn": "fleet:livingroom-tv", "parentId": null, "grandparentId": null } ] },
+    { "id": "favourites", "title": "Favourites", "items": [ { "id": "plex:10005", "kind": "collection", "type": "show", "title": "Bluey", "thumbnail": "…" } ] } ] }
 ```
 
 Rows, in order, empty rows hidden:
 
 | Row | From |
 |---|---|
-| Favourites | `GET /household/favourites` (read on every request) |
 | Carry on | `GET /household/carry-on` items, ranked for the asking screen |
+| Favourites | `GET /household/favourites` (read on every request) |
 
 Rules: **≤ 12 per row, ≤ 24 in all** (the page shows the whole tiles that fit
 on one line and offers the rest under See all); duplicates removed with
-precedence favourites > carry on, matching through show/album ids (a dropped
-carry-on episode of a favourite show becomes that favourite's `continue`);
+precedence **carry on > favourites**, matching through show/album ids, so a
+favourite the household is partway through stays in Carry on (with its spot or
+next part) and is not repeated under Favourites;
 anything **playing on any screen now** (and its show/album) and anything
 **removed from the household list** is left out. Nothing at all →
 `{ rows: [], empty: true }`. The build (carry on's candidates and catalog
@@ -1407,17 +1411,28 @@ reason, the same all day. Service:
 Choosing: each reason's candidates are shuffled with a seed of
 `<local date>|<household>` and the reasons are taken in turn (next, favourite,
 added, unwatched, then round again) until five are chosen, one entry per
-show/album. The day's picks are built once per household per local date and
-kept in memory; a restart rebuilds the same ones from the same sources. On
-every read, anything **playing now** or **removed from the household list**
-drops out (the line may then hold fewer than five; nothing is drawn in its
-place that day). A watched mark (`reason: 'watched'` on the household-list
-change) rebuilds the day's picks. A failing source is logged and left empty;
-a build where every source failed is not kept.
+show/album. **The day is chosen once** per household per local date and
+stored, in memory and in `household[-{id}]/media/picks-today.yml`
+(`YamlMediaPicksDayDatastore`: `{date, items, watched}`), so a restart the
+same day reads the same picks; it is chosen again only when the local date
+changes. A day whose **library source failed** (Plex `recentlyAdded` read
+with `strict: true`, or `getUnwatched` answering `failed: [sectionIds]`), or
+where every source failed, is neither stored nor held: the next read chooses
+again. Nothing during the day reshuffles; it only filters. On every read,
+anything **playing now** (and the season and show of a playing episode,
+through `describeMany`), anything **removed from the household list** and
+anything **marked watched** since the day was chosen drops out. A watched
+mark (`reason: 'watched'`, now with `watched: true|false`, on the
+household-list change) is added to (or taken from) the stored day's
+`watched` list (`MediaPicksService.noteWatched`). The line may then hold fewer
+than five; nothing is drawn in its place that day. Any other failing source is
+logged and left empty.
 
 Log events: `media.picks.built` (info: date, candidates per reason, the
 reasons picked, ms); `media.picks.source_failed`, `.ledger_read_failed`,
-`.now_playing_failed`, `.removed_read_failed`, `plex.unwatched.failed` (warn).
+`.now_playing_failed`, `.removed_read_failed`, `.day_not_kept` (a library
+source failed), `.day_read_failed`, `.day_write_failed`, `plex.unwatched.failed`,
+`plex.recently_added.failed` (warn).
 
 **Verified by (§2.5–2.9):**
 `__backend/src/2_domains/media/{screenRegistry,routineCatalog,routineHistory,mediaSuggestions,playLedger}.test.mjs`,
@@ -1491,7 +1506,8 @@ How the Media frontend consumes §2.4–2.9 (`frontend/src/modules/Media/househo
 Log events (frontend, `mediaLog`): `home.shown` (`sections`, counts), `home.see-all`
 (`section`, `shown`, `hidden`), `home.line-fit` (debug), `home.find-opened` (`area`, `kind`),
 `home.surprise` (`contentId`, `reason`), `home.history-opened`, `home.playing-now-command`
-(`deviceId`, `action`), `home.picks-failed`, `household.load-failed`,
+(`deviceId`, `action`), `home.picks-failed` (and the section shows "Couldn't load picks for
+now." with Try again), `household.load-failed`,
 `household.favourite-toggled`, `household.removed`, `household.restored`,
 `household.watched-marked`, `household.action-failed`, `play.spot-choice-shown`,
 `play.spot-chosen`, `outcome.start-over`, `outcome.start-over-failed`, `move-here.initiated`,

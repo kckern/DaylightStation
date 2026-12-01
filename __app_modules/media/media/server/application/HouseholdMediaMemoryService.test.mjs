@@ -318,7 +318,7 @@ describe('list-change listeners and degraded reads (batch A review)', () => {
     expect(seen).toEqual([
       { householdId: 'h1', reason: 'removed', id: 'plex:1' },
       { householdId: 'h1', reason: 'restored', id: 'plex:1' },
-      { householdId: null, reason: 'watched', id: 'plex:1' },
+      { householdId: null, reason: 'watched', id: 'plex:1', watched: true },
     ]);
     off();
     await service.removeFromList('h1', 'plex:2');

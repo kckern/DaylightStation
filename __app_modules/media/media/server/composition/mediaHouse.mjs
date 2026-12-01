@@ -24,6 +24,22 @@ import { ScreenPlaybackService } from "../application/ScreenPlaybackService.mjs"
 import { MediaSuggestionsService } from "../application/MediaSuggestionsService.mjs";
 import { MediaPicksService } from "../application/MediaPicksService.mjs";
 import { MediaSurfaceConfigService } from "../application/MediaSurfaceConfigService.mjs";
+import { YamlMediaPicksDayDatastore } from "../adapters/persistence/YamlMediaPicksDayDatastore.mjs";
+
+/**
+ * Audience ids are named only when they are members of THIS household (the
+ * same rule as History's `householdMember` in api-runtime.mjs): a profile that
+ * exists with a matching `household_id`, named by `display_name`, else `name`.
+ * No other fallback; an unknown person has no name (and is left out).
+ */
+export function householdPersonName(configService) {
+  return (id, householdId) => {
+    const profile = configService.getUserProfile?.(id);
+    const hid = householdId ?? configService.getDefaultHouseholdId?.() ?? null;
+    if (!profile || !hid || profile.household_id !== hid) return null;
+    return profile.display_name || profile.name || null;
+  };
+}
 
 /** The Plex library sections the household's search scopes name (`plex.libraryId=6,12`). */
 export function plexLibraryIdsFromScopes(scopes) {
@@ -126,11 +142,7 @@ export function createMediaHouseModule({
   const screenPlayback = playLedger
     ? new ScreenPlaybackService({
       playLedger, livenessService, memory: householdMediaMemory, screens: screenRegistry, browserPlayback, logger: log('media-screen-playback'),
-      // Audience ids named the way the household directory names them.
-      personName: (id) => {
-        const profile = configService.getUserProfile?.(id) ?? null;
-        return profile?.group_label || profile?.display_name || profile?.name || null;
-      },
+      personName: householdPersonName(configService),
     })
     : null;
 
@@ -153,14 +165,17 @@ export function createMediaHouseModule({
       memory: householdMediaMemory,
       playLedger,
       library: {
+        // strict: a Plex failure throws, so the day is not kept and the next read tries again.
         recentlyAdded: typeof plexAdapter?.getRecentlyAdded === 'function'
-          ? ({ since, limit }) => plexAdapter.getRecentlyAdded({ since, limit })
+          ? ({ since, limit }) => plexAdapter.getRecentlyAdded({ since, limit, strict: true })
           : null,
         unwatched: typeof plexAdapter?.getUnwatched === 'function'
           ? ({ limit }) => plexAdapter.getUnwatched({ libraryIds: plexLibraryIdsFromScopes(surfaceConfig.get().searchScopes), limit })
           : null,
       },
       nowLocal,
+      // The day's picks survive a restart (household media/picks-today.yml).
+      dayStore: typeof configService.getHouseholdPath === 'function' ? new YamlMediaPicksDayDatastore({ configService }) : null,
       logger: log('media-picks'),
     })
     : null;
@@ -176,10 +191,11 @@ export function createMediaHouseModule({
       else suggestions.invalidate(householdId);
     });
   }
-  // A watched mark changes what is "not watched yet"; removals apply on read.
+  // A watched mark filters the day's picks (never chooses them again);
+  // removals and what is playing apply on read.
   if (picks && typeof householdMediaMemory?.onListChanged === 'function') {
-    householdMediaMemory.onListChanged(({ reason }) => {
-      if (reason === 'watched') picks.invalidateAll();
+    householdMediaMemory.onListChanged(({ reason, id, watched }) => {
+      if (reason === 'watched') picks.noteWatched(id, watched !== false).catch(() => {});
     });
   }
 

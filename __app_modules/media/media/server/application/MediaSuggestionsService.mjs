@@ -1,6 +1,6 @@
 /**
  * MediaSuggestionsService — the start page's suggestions, built server-side
- * (RQ-FIND-16, FIND.7a): Favourites → Carry on. Rules:
+ * (RQ-FIND-16, FIND.7a): Carry on → Favourites (carry on wins a duplicate). Rules:
  * #domains/media/mediaSuggestions.mjs. ("Usually at this time" and "New" were
  * removed 2026-12-01; picks for now are MediaPicksService.)
  *

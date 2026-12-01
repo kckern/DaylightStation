@@ -8,7 +8,9 @@
 //
 // Measuring: every tile renders first; a layout effect (before paint) reads the
 // line's width and each tile's width and hides the ones past the fit. When the
-// line's width changes the fit is measured again from all tiles.
+// line's width changes, the ResizeObserver callback measures at once: hidden
+// cells are shown for the synchronous read and hidden again (no paint between),
+// so no frame ever shows the old count at the new width.
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Title } from '@mantine/core';
 import mediaLog from "../logging/mediaLog.js";
@@ -61,7 +63,12 @@ export function TileLine({ id, title, tiles, onSeeAll = null, action = null, lev
     const line = lineRef.current;
     if (!line) return;
     const cells = [...line.children];
+    // Read every tile's width, hidden ones included: show them for this
+    // synchronous read, then put the attribute back (React owns it).
+    const wasHidden = cells.map((cell) => cell.hidden);
+    for (const cell of cells) cell.hidden = false;
     const widths = cells.map((cell) => cell.getBoundingClientRect().width);
+    cells.forEach((cell, i) => { cell.hidden = wasHidden[i]; });
     const next = fitCount(widths, line.clientWidth, gapOf(line));
     setFit((prev) => {
       if (prev !== next) mediaLog.homeLineFit({ section: id, shown: next, total: widths.length, width: line.clientWidth });
@@ -90,11 +97,11 @@ export function TileLine({ id, title, tiles, onSeeAll = null, action = null, lev
       const width = lineRef.current?.clientWidth ?? null;
       if (width === widthRef.current) return;
       widthRef.current = width;
-      setFit(null);
+      measure();
     });
     observer.observe(line);
     return () => observer.disconnect();
-  }, []);
+  }, [measure]);
 
   const shown = fit === null ? total : Math.min(fit, total);
   const hidden = total - shown;

@@ -190,7 +190,7 @@ export function createMediaHouseholdFixture({ catalog, livenessService = null, s
     memory, playLedger, nowLocal, logger,
     library: { recentlyAdded: async () => (seeded?.recentAdditions || []).map((item) => ({ ...item })) },
   });
-  memory.onListChanged?.(({ reason }) => { if (reason === 'watched') picks.invalidateAll(); });
+  memory.onListChanged?.(({ reason, id, watched }) => { if (reason === 'watched') picks.noteWatched(id, watched !== false).catch(() => {}); });
 
   const router = createMediaRouter({
     mediaQueueService: {},

@@ -5,14 +5,26 @@ const NOW = Date.parse('2026-12-01T18:00:00.000Z');
 const DAY = 24 * 60 * 60 * 1000;
 const ago = (days) => new Date(NOW - days * DAY).toISOString();
 
-function build({ rows = [], favourites = [], candidates = [], ranked = [], added = [], unwatched = [], nowPlaying = [], removed = [] } = {}) {
-  let local = '2026-12-01 11:00:00';
+/** A day store shared across "restarts" (new service instances). */
+function memoryStore() {
+  const files = new Map();
+  return {
+    files,
+    load: vi.fn(async (hid) => (files.has(hid ?? '') ? structuredClone(files.get(hid ?? '')) : null)),
+    save: vi.fn(async (hid, day) => { files.set(hid ?? '', structuredClone(day)); }),
+  };
+}
+
+function build({ rows = [], favourites = [], candidates = [], ranked = [], added = [], unwatched = [], nowPlaying = [], removed = [],
+  described = {}, store = null, local: startLocal = '2026-12-01 11:00:00' } = {}) {
+  let local = startLocal;
   const memory = {
     listFavourites: vi.fn(async () => ({ items: favourites })),
     carryOnBuild: vi.fn(async () => ({ candidates, nowOn: [] })),
     rankCarryOnBuild: vi.fn(async () => ({ items: ranked })),
     nowPlaying: vi.fn(async () => ({ known: true, list: nowPlaying })),
     listRemoved: vi.fn(async () => ({ items: removed.map((id) => ({ id })) })),
+    describeMany: vi.fn(async (ids) => new Map(ids.map((id) => [id, described[id] ?? null]))),
   };
   const library = {
     recentlyAdded: vi.fn(async () => added),
@@ -24,6 +36,7 @@ function build({ rows = [], favourites = [], candidates = [], ranked = [], added
     playLedger: { plays: vi.fn(async () => rows) },
     nowLocal: () => local,
     clock: { now: () => NOW },
+    dayStore: store,
   });
   return { service, memory, library, logger, setLocal: (v) => { local = v; } };
 }
@@ -92,5 +105,61 @@ describe('MediaPicksService', () => {
     const { items } = await service.picks({});
     expect(items.map((p) => p.id)).toEqual(['plex:u']);
     expect(logger.warn).toHaveBeenCalledWith('media.picks.source_failed', expect.objectContaining({ source: 'added' }));
+  });
+
+  it('a day whose library failed is not kept: the next read chooses again, and only a whole day is stored', async () => {
+    const store = memoryStore();
+    const { service, library } = build({ store, unwatched: [{ id: 'plex:u', type: 'movie' }],
+      added: [{ id: 'plex:new', type: 'movie', addedAt: ago(1) }] });
+    // Plex answered for one library and failed another: not a day to hold until midnight.
+    library.unwatched.mockResolvedValueOnce({ items: [], failed: ['6'] });
+    expect((await service.picks({})).items.map((p) => p.id)).toEqual(['plex:new']);
+    expect(store.save).not.toHaveBeenCalled();
+    const again = await service.picks({});
+    expect(library.unwatched).toHaveBeenCalledTimes(2);
+    expect(again.items.map((p) => p.id).sort()).toEqual(['plex:new', 'plex:u']);
+    expect(store.save).toHaveBeenCalledTimes(1);
+    await service.picks({});
+    expect(library.unwatched).toHaveBeenCalledTimes(2);
+  });
+
+  it('a restart on the same day reads the same picks, even when the library changed meanwhile', async () => {
+    const store = memoryStore();
+    const unwatched = Array.from({ length: 12 }, (_, i) => ({ id: `plex:u${i}`, type: 'movie' }));
+    const first = build({ store, unwatched });
+    const before = (await first.service.picks({})).items.map((p) => p.id);
+    // A new process, later the same day, with a different library answer.
+    const second = build({ store, unwatched: unwatched.slice(3).reverse(), local: '2026-12-01 20:00:00' });
+    expect((await second.service.picks({})).items.map((p) => p.id)).toEqual(before);
+    expect(second.library.unwatched).not.toHaveBeenCalled();
+    // The next day is chosen again.
+    const third = build({ store, unwatched, local: '2026-12-02 08:00:00' });
+    await third.service.picks({});
+    expect(third.library.unwatched).toHaveBeenCalledTimes(1);
+  });
+
+  it('a watched mark filters the day\'s picks and never chooses them again, across a restart too', async () => {
+    const store = memoryStore();
+    const unwatched = Array.from({ length: 12 }, (_, i) => ({ id: `plex:u${i}`, type: 'movie' }));
+    const { service, library } = build({ store, unwatched });
+    const before = (await service.picks({})).items.map((p) => p.id);
+    await service.noteWatched(before[1], true);
+    const after = (await service.picks({})).items.map((p) => p.id);
+    expect(after).toEqual(before.filter((id) => id !== before[1]));
+    expect(library.unwatched).toHaveBeenCalledTimes(1);
+    const restarted = build({ store, unwatched, local: '2026-12-01 22:00:00' });
+    expect((await restarted.service.picks({})).items.map((p) => p.id)).toEqual(after);
+    // Unmarking brings it back in its place.
+    await restarted.service.noteWatched(before[1], false);
+    expect((await restarted.service.picks({})).items.map((p) => p.id)).toEqual(before);
+  });
+
+  it('a picked show leaves while one of its episodes is playing', async () => {
+    const { service, memory } = build({
+      unwatched: [{ id: 'plex:show', type: 'show' }, { id: 'plex:film', type: 'movie' }],
+      described: { 'plex:ep3': { parentId: '701', grandparentId: 'show' } },
+    });
+    memory.nowPlaying.mockResolvedValue({ known: true, list: [{ contentId: 'plex:ep3' }] });
+    expect((await service.picks({})).items.map((p) => p.id)).toEqual(['plex:film']);
   });
 });

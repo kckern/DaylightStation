@@ -3,6 +3,7 @@
 // never for the screen: a household member can do nothing with them.
 const NOUNS = {
   suggestions: 'suggestions',
+  picks: 'picks for now',
   recent: 'recent items',
   section: 'this section',
   item: 'this item',

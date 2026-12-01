@@ -137,6 +137,7 @@ export function HomeView({ section = null }) {
   // The same read SearchProvider makes for its scopes (shared request).
   const config = useApiResource(CONFIG_PATH, { label: 'Media search scopes' });
   const { regionProps: suggestionsRegion, retry: retrySuggestions } = useRetryRegion(suggestions.reload, suggestions.loading || suggestions.revalidating);
+  const { regionProps: picksRegion, retry: retryPicks } = useRetryRegion(picks.reload, picks.loading || picks.revalidating);
   useRetryDegradedResource(suggestions, deviceId);
   useRetryDegradedResource(carryOn, deviceId);
   const favourites = useFavourites();
@@ -268,9 +269,16 @@ export function HomeView({ section = null }) {
   // Carry on and Something for now (SECTION_ORDER).
   const occasionsSection = null;
 
+  // A failed read says so in one line with Try again, in the section's place.
   const picksSection = (
-    <PicksLine items={pickItems} onSurprise={surprise} onSeeAll={seeAll('picks')}
-      tileFor={(item, position) => tileFor('picks', item, null, position)} />
+    <div className="home-section-slot" data-testid="home-picks-region" {...picksRegion}>
+      {picks.error && !picks.data
+        ? <LoadErrorLine kind="picks" testId="home-picks-error" onRetry={retryPicks} />
+        : (
+          <PicksLine items={pickItems} onSurprise={surprise} onSeeAll={seeAll('picks')}
+            tileFor={(item, position) => tileFor('picks', item, null, position)} />
+        )}
+    </div>
   );
 
   const findSection = (
