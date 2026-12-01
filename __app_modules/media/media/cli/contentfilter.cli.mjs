@@ -1231,7 +1231,8 @@ async function main() {
       });
     } catch (err) {
       console.error(`subtitles ${rk} failed: ${err.message}`);
-      process.exit(1);
+      // Not process.exit: the CLI ledger's appends are async, and a failed run's Jev spend must still land.
+      process.exitCode = 1;
     }
     return;
   }

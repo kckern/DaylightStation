@@ -7,8 +7,8 @@
  *
  *  - Streams: `--streams` gives the ids to try, in order; else `pickSubtitleStreams` on the
  *    film's first part. The first stream whose clock fits this copy is used.
- *  - Word pass (bad-words.yml) when the subtitles are English and the film's audio is English
- *    or unknown; the situation pass always.
+ *  - Word pass (bad-words.yml) when the subtitles and the film's audio are each English or
+ *    untagged; a skipped word pass is named in the note. The situation pass always runs.
  *  - Progress: "Read n/N stretches" on stderr (refineProgress.mjs reads it); the note is the
  *    last stderr line.
  *  - `--write` saves the EDL only while the film still has none, and the override
@@ -21,7 +21,7 @@ import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync } fr
 import path from 'path';
 import yaml from 'js-yaml';
 import {
-  pickSubtitleStreams, audioLanguageOf, subtitleLines, clockCheck, isEnglish,
+  pickSubtitleStreams, audioLanguageOf, subtitleLines, clockCheck, isEnglish, plexFlag,
 } from '../../server/domain/content-filter/subtitleSource.mjs';
 import { passConfig, subtitleEdl } from '../../server/domain/content-filter/subtitleCues.mjs';
 import { compileWordList } from '../../server/domain/content-filter/subtitleWords.mjs';
@@ -77,7 +77,7 @@ function candidatesOf(part, streamsFlag, audioLanguage) {
       language: r ? String(r.languageCode ?? r.language ?? '').toLowerCase() || null : null,
       codec: r?.codec ? String(r.codec).toLowerCase() : null,
       label: r?.displayTitle || r?.title || null,
-      forced: false, hearingImpaired: false, external: !!r?.key,
+      forced: plexFlag(r?.forced), hearingImpaired: plexFlag(r?.hearingImpaired), external: !!r?.key,
     };
   });
   return { streams, reason: streams.length ? null : picked.reason };
@@ -150,7 +150,14 @@ export async function runSubtitles({
   }
   if (!chosen) throw new Error(CLOCK_TEXT[lastClock] || UNFETCHED_TEXT);
 
-  const wordPass = isEnglish(chosen.language) && (audioLanguage == null || isEnglish(audioLanguage));
+  // The word list is English: a stream or a soundtrack with no language tag is read as English.
+  const untagged = (l) => !l || l === 'und';
+  const englishOrUntagged = (l) => untagged(l) || isEnglish(l);
+  let wordsSkipped = null;
+  if (!englishOrUntagged(chosen.language)) wordsSkipped = `${chosen.language} subtitles`;
+  else if (!englishOrUntagged(audioLanguage)) wordsSkipped = `${audioLanguage} audio`;
+  const wordPass = !wordsSkipped;
+  if (wordsSkipped) log('content-filter.subtitles.words-skipped', { contentId, why: wordsSkipped });
   let wordList = null;
   if (wordPass) {
     const p = path.join(dataFilterDir, 'bad-words.yml');
@@ -180,7 +187,9 @@ export async function runSubtitles({
   const situations = result.cues.filter((c) => c.subtitles?.pass === 'situations').length;
   const label = chosen.label || chosen.language || `stream ${chosen.id}`;
   const unread = result.stretches.failed;
-  const note = `${words} words, ${situations} situations from ${label}${unread ? `, ${unread} stretches unread` : ''}`;
+  // A skipped word pass never reads as "0 words".
+  const wordsPart = wordsSkipped ? `words not read: ${wordsSkipped}` : `${words} words`;
+  const note = `${wordsPart}, ${situations} situations from ${label}${unread ? `, ${unread} stretches unread` : ''}`;
 
   let written = false;
   if (write) {

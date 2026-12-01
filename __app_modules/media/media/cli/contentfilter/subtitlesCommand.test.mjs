@@ -200,6 +200,40 @@ describe('runSubtitles', () => {
     });
     expect(out.edl.cues.filter((c) => c.subtitles?.pass === 'words')).toEqual([]);
     expect(gateway.evaluate.mock.calls.some(([, q]) => 'use' in q)).toBe(false);
+    expect(out.note).toBe('words not read: fra subtitles, 0 situations from Français');
+  });
+
+  it('says the words were not read when the film speaks another language', async () => {
+    const out = await run({ metadata: meta([textStream(1)], 'jpn'), streams: { 1: FITS } });
+    expect(out.edl.cues.filter((c) => c.subtitles?.pass === 'words')).toEqual([]);
+    expect(out.note).toBe('words not read: jpn audio, 0 situations from English 1');
+  });
+
+  it('an untagged stream with English audio gets the word pass', async () => {
+    const untagged = { id: 1, streamType: 3, codec: 'srt', displayTitle: 'Unknown' };
+    const out = await run({ metadata: meta([untagged]), streams: { 1: FITS } });
+    expect(out.edl.cues.filter((c) => c.subtitles?.pass === 'words').map((c) => c.label)).toEqual(['hell']);
+    expect(out.note).toBe('1 words, 0 situations from Unknown');
+  });
+
+  it('an untagged stream with untagged audio gets the word pass', async () => {
+    const untagged = { id: 1, streamType: 3, codec: 'srt', displayTitle: 'Unknown' };
+    const m = meta([untagged]);
+    delete m.Media[0].Part[0].Stream[1].languageCode;
+    const out = await run({ metadata: m, streams: { 1: FITS } });
+    expect(out.note).toBe('1 words, 0 situations from Unknown');
+  });
+
+  it('says Plex did not hand over its subtitles when every fetch fails', async () => {
+    await expect(run({ metadata: meta([textStream(1), textStream(2)]), streams: { 1: new Error('a'), 2: new Error('b') } }))
+      .rejects.toThrow('Plex did not hand over its subtitles; nothing was read.');
+  });
+
+  it('--streams reads forced and hearingImpaired from the stream record', async () => {
+    const out = await run({
+      metadata: meta([textStream(1, { forced: '1', hearingImpaired: true })]), streams: { 1: QUIET }, flags: { streams: '1' },
+    });
+    expect(out.edl.subtitles).toMatchObject({ streamId: 1, forced: true, hearingImpaired: true });
   });
 
   it('prints Read n/N progress lines, then the note last', async () => {
