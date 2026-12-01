@@ -161,6 +161,15 @@ assert_eq "1" "$(n_lines "^5 graceful" "$STOPS")" "3: end_session stops the slot
 assert_eq "no" "$(armed 5)" "3: disarmed"
 assert_eq "on" "$(light)" "3: light still on"
 
+# 3s. a scheduled wake (alarm) that never connects keeps its critical alert
+reset on; arm 5 false false
+armed_update 5 '.source = "scheduled:morning-bedroom-wake"'
+ladder
+assert_eq "1" "$(n_lines "^scheduled_fail Bedroom Bulb: scheduled morning-bedroom-wake did not connect" "$ALERTS")" \
+    "3s: critical scheduled_fail names the wake"
+assert_eq "0" "$(n_lines "^cast_connect_fail" "$ALERTS")" "3s: not downgraded to a cast warning"
+assert_eq "no" "$(armed 5)" "3s: disarmed"
+
 # 3b. unreadable light -> never cycled
 reset ""; arm 5 true false
 ladder
@@ -244,6 +253,19 @@ assert_eq "1" "$(n_lines "^pair hci1" "$REPAIRS")" "5d: pair attempted after the
 assert_false '[[ -f "$(slot_dir 5)/.cast_unbonded" ]]' "5d: marker cleared by the pair"
 assert_eq "off" "$(light)" "5d: light put back off after the pair"
 assert_eq "0" "$(n_lines "^cast_connect_fail" "$ALERTS")" "5d: no connect-fail alert for a stopped cast"
+
+# 5d2. stop during the re-pair's boot wait (the stop switches the light off) ->
+#      the speaker is powered for the pair, pairs, and the light goes back off
+reset on; arm 5 true false
+armed_update 5 '.cast_power_cycles = 1'
+echo "sleep:$CAST_BOOT_SEC stop_cast" > "$HOOK"
+ladder
+assert_eq "1" "$(n_lines "^pair hci1" "$REPAIRS")" "5d2: pair attempted"
+assert_false '[[ -f "$(slot_dir 5)/.cast_unbonded" ]]' "5d2: pair succeeded on a powered speaker"
+assert_eq "0" "$(n_lines "^cast_unpaired" "$ALERTS")" "5d2: no unpaired alert"
+assert_true 'events 5 | grep -q "\"evt\":\"cast.light_on_for_repair\".*\"reason\":\"stopped_during_boot\""' \
+    "5d2: forced light-on logged with its reason"
+assert_eq "off" "$(light)" "5d2: light ends off, as the stop left it"
 
 # 5e. owner switched the light off before the power-cycle -> end, keep, no HA calls
 reset on; arm 5 true false

@@ -2078,6 +2078,17 @@ cast_repair() {
             fi ;;
     esac
     cast_sleep "$CAST_BOOT_SEC"
+    # A stop during the boot wait ends the session, which can switch the light
+    # (the speaker's power) back off. The bond is already gone, so pairing an
+    # unpowered speaker would fail and leave it unpaired for nothing: power it
+    # for the pair and put the light back off afterwards (the `gone` rule below).
+    if [[ "$(cast_fate "$slot" "$id")" == gone && "$forced" != yes \
+          && "$(ha_get_state "$entity" 2>/dev/null)" == "off" ]]; then
+        logev "$tag" cast.light_on_for_repair entity="$entity" reason=stopped_during_boot
+        ha_call_service switch turn_on "$entity" || true
+        forced=yes
+        cast_sleep "$CAST_BOOT_SEC"
+    fi
 
     if bt_repair_on_controller "$ctrl" "$mac"; then
         rm -f "$dir/.cast_unbonded" "$dir/.cast_unbonded_alerted"
@@ -2174,8 +2185,17 @@ cast_connect_ladder() {
     fi
 
     cast_mine "$slot" "$id" || return 0
-    dispatch_alert warning cast_connect_fail \
-        "$label: did not connect after page, power-cycle and re-pair"
+    # A scheduled wake (an alarm) that never sounds is worth more than a warning:
+    # keep the critical `scheduled_fail` it raised before the ladder took over.
+    local src
+    src=$(armed_field "$slot" source)
+    if [[ "$src" == scheduled:* ]]; then
+        dispatch_alert critical scheduled_fail \
+            "$label: scheduled ${src#scheduled:} did not connect after page, power-cycle and re-pair"
+    else
+        dispatch_alert warning cast_connect_fail \
+            "$label: did not connect after page, power-cycle and re-pair"
+    fi
     logev "$tag" cast.ended reason=no_connect
     end_session "$slot" "$tag"
 }
