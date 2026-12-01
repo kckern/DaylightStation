@@ -232,6 +232,21 @@ ha_call_service() {
     return 1
 }
 
+# State of one HA entity through DaylightStation ("on", "off", …), or empty when it
+# cannot be read. Empty is never taken to mean "off": the caller then does not claim
+# the light, so the end of the cast leaves it alone.
+#
+# Usage: ha_get_state <entity_id>
+ha_get_state() {
+    local entity_id="$1" base_url state_path timeout body
+    base_url=$(jq -r '.daylight_station.base_url // empty' "$CONFIG_FILE" 2>/dev/null)
+    state_path=$(jq -r '.daylight_station.ha_state_path // "/api/v1/home-automation/ha/state"' "$CONFIG_FILE" 2>/dev/null)
+    timeout=$(jq -r '.daylight_station.request_timeout_sec // 10' "$CONFIG_FILE" 2>/dev/null)
+    [[ -z "$base_url" ]] && { echo ""; return 1; }
+    body=$(curl -sf --connect-timeout 5 --max-time "$timeout" "${base_url}${state_path}/${entity_id}") || { echo ""; return 1; }
+    jq -r '.state // empty' <<< "$body" 2>/dev/null || { echo ""; return 1; }
+}
+
 # Today's day name (mon|tue|wed|thu|fri|sat|sun, lowercase).
 today_day_name() {
     date +%a | tr '[:upper:]' '[:lower:]' | cut -c1-3
