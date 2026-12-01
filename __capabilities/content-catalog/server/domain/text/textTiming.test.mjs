@@ -35,4 +35,38 @@ describe('textTiming', () => {
     expect(mergeAnchor([{ block: 2, positionMs: 9000, rev: 'r' }], { block: 3, positionMs: 8000, rev: 'r' }, ctx)).toEqual({ ok: false, why: 'order' });
     expect(mergeAnchor([], { block: 1, positionMs: -5, rev: 'r' }, ctx)).toEqual({ ok: false, why: 'position' });
   });
+  it('refuses a missing anchor or a block index that is not an integer, without throwing', () => {
+    const ctx = { blocks, rev: 'r' };
+    expect(mergeAnchor([], null, ctx)).toEqual({ ok: false, why: 'not-timed' });
+    expect(mergeAnchor([], undefined, ctx)).toEqual({ ok: false, why: 'not-timed' });
+    expect(mergeAnchor([], { block: '1', positionMs: 1, rev: 'r' }, ctx)).toEqual({ ok: false, why: 'not-timed' });
+    expect(mergeAnchor([], { block: 1.5, positionMs: 1, rev: 'r' }, ctx)).toEqual({ ok: false, why: 'not-timed' });
+  });
+  it('refuses equal neighbouring positions', () => {
+    expect(mergeAnchor([{ block: 1, positionMs: 5000, rev: 'r' }], { block: 2, positionMs: 5000, rev: 'r' }, { blocks, rev: 'r' }))
+      .toEqual({ ok: false, why: 'order' });
+  });
+  it('accepts positionMs 0', () => {
+    expect(mergeAnchor([], { block: 1, positionMs: 0, rev: 'r' }, { blocks, rev: 'r' }))
+      .toEqual({ ok: true, anchors: [{ block: 1, positionMs: 0, rev: 'r' }] });
+  });
+  it('refuses a replacement that breaks order with a neighbour and leaves the existing set unchanged', () => {
+    const existing = [{ block: 1, positionMs: 1000, rev: 'r' }, { block: 2, positionMs: 5000, rev: 'r' }, { block: 3, positionMs: 9000, rev: 'r' }];
+    const copy = JSON.parse(JSON.stringify(existing));
+    expect(mergeAnchor(existing, { block: 2, positionMs: 9500, rev: 'r' }, { blocks, rev: 'r' })).toEqual({ ok: false, why: 'order' });
+    expect(existing).toEqual(copy);
+  });
+  it('returns anchors sorted by block', () => {
+    const r = mergeAnchor([{ block: 3, positionMs: 9000, rev: 'r' }], { block: 1, positionMs: 1000, rev: 'r' }, { blocks, rev: 'r' });
+    expect(r.anchors.map(a => a.block)).toEqual([1, 3]);
+  });
+  it('rounds and clamps lead-in and tail; non-finite values become 0', () => {
+    expect(timingAnswer({ blocks, anchors: [], leadInMs: 1234.6, tailMs: -50 })).toEqual({ source: 'estimated', leadInMs: 1235, tailMs: 0 });
+    expect(timingAnswer({ blocks, anchors: [], leadInMs: NaN, tailMs: Infinity })).toEqual({ source: 'estimated', leadInMs: 0, tailMs: 0 });
+    expect(timingAnswer({ blocks, anchors: [], leadInMs: undefined, tailMs: null })).toEqual({ source: 'estimated', leadInMs: 0, tailMs: 0 });
+  });
+  it('starts are written only for timed blocks; a stored anchor naming a heading stays null', () => {
+    expect(timingAnswer({ blocks, anchors: [{ block: 0, positionMs: 100 }, { block: 3, positionMs: 20000 }] }).starts)
+      .toEqual([null, null, null, 20000]);
+  });
 });

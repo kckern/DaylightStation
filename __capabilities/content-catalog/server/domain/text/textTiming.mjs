@@ -21,16 +21,22 @@ export function textRev(blocks) {
  * `anchored` with one start per block (null where unknown).
  */
 export function timingAnswer({ blocks, anchors, leadInMs = 0, tailMs = 0 }) {
-  const base = { leadInMs: Math.max(0, Math.round(leadInMs)), tailMs: Math.max(0, Math.round(tailMs)) };
+  const base = { leadInMs: nonNegativeMs(leadInMs), tailMs: nonNegativeMs(tailMs) };
   if (!anchors?.length) return { source: 'estimated', ...base };
+  const timed = new Set(timedIndexes(blocks));
   const starts = (blocks || []).map(() => null);
-  for (const a of anchors) if (a.block >= 0 && a.block < starts.length) starts[a.block] = a.positionMs;
+  for (const a of anchors) if (timed.has(a?.block)) starts[a.block] = a.positionMs;
   return { source: 'anchored', ...base, starts };
+}
+
+function nonNegativeMs(v) {
+  return Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
 }
 
 /** Adds one anchor: newest per block, older-rev anchors dropped, out-of-order refused. */
 export function mergeAnchor(existing, anchor, { blocks, rev }) {
-  if (anchor?.rev !== rev) return { ok: false, why: 'rev' };
+  if (!anchor || !Number.isInteger(anchor.block)) return { ok: false, why: 'not-timed' };
+  if (anchor.rev !== rev) return { ok: false, why: 'rev' };
   if (!TIMED.has(blocks?.[anchor.block]?.t)) return { ok: false, why: 'not-timed' };
   if (!Number.isFinite(anchor.positionMs) || anchor.positionMs < 0) return { ok: false, why: 'position' };
   const kept = (existing || []).filter(a => a.rev === rev && a.block !== anchor.block);
