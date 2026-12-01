@@ -5,6 +5,7 @@ import { fileExists } from '#system/utils/FileIO.mjs';
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { PlayableItem } from "../../../items.mjs";
 import { segmentItems } from "../../../domain/services/surroundSegments.mjs";
+import { listItemMatchesDay } from "../../../domain/services/ListPlaybackPolicy.mjs";
 
 /** Percentage threshold above which a video is considered "watched". */
 const WATCHED_THRESHOLD = 90;
@@ -25,6 +26,7 @@ export class QueryAdapter {
   #registry;
   #surroundSegments;
   #random;
+  #now;
 
   /**
    * @param {Object} deps
@@ -35,14 +37,16 @@ export class QueryAdapter {
    * @param {{ read: (works: string) => Array }} [deps.surroundSegments] - Timed
    *   segment reader for surround-segments queries (YamlSurroundSegmentReader)
    * @param {() => number} [deps.random] - Uniform [0, 1) for query-owned shuffles
+   * @param {() => Date} [deps.now] - Clock for per-entry `days:` filtering
    */
-  constructor({ savedQueryService, fileAdapter, mediaProgressMemory, registry, surroundSegments, random } = {}) {
+  constructor({ savedQueryService, fileAdapter, mediaProgressMemory, registry, surroundSegments, random, now } = {}) {
     this.#savedQueryService = savedQueryService;
     this.#fileAdapter = fileAdapter || null;
     this.#mediaProgressMemory = mediaProgressMemory || null;
     this.#registry = registry || null;
     this.#surroundSegments = surroundSegments || null;
     this.#random = typeof random === 'function' ? random : Math.random;
+    this.#now = typeof now === 'function' ? now : () => new Date();
   }
 
   get source() { return 'query'; }
@@ -123,9 +127,18 @@ export class QueryAdapter {
     if (!query) return [];
 
     const allItems = [];
+    // An entry may carry its own `audio:` (the music that goes with it); the
+    // first entry that plays today wins over the query's root `audio:`.
+    let entryAudio = null;
+    const today = this.#now().getDay();
 
     for (let i = 0; i < query.items.length; i++) {
       const entry = query.items[i];
+
+      // `days:` (same spelling as program items: Sunday, M, T•Th, weekdays...)
+      // keeps an entry out of every other day's queue.
+      if (!listItemMatchesDay(entry, today)) continue;
+      if (entry.audio && !entryAudio) entryAudio = entry.audio;
 
       if (entry.type === 'titlecard') {
         allItems.push(this.#buildTitleCardItem(entry, name, i));
@@ -135,6 +148,7 @@ export class QueryAdapter {
       if (entry.query) {
         const subItems = await this.resolvePlayables(`query:${entry.query}`);
         allItems.push(...subItems);
+        if (subItems.audio && !entryAudio) entryAudio = subItems.audio;
         // A sub-query that owns its order (surround-segments) keeps it here.
         if (subItems.preserveOrder) allItems.preserveOrder = true;
         continue;
@@ -145,7 +159,7 @@ export class QueryAdapter {
       allItems.push(...contentItems);
     }
 
-    if (query.audio) allItems.audio = query.audio;
+    if (entryAudio || query.audio) allItems.audio = entryAudio || query.audio;
     // A surround-segments entry shuffles its own clips (and keeps two of the
     // same song apart); a second shuffle by the queue would undo that.
     if (query.items.some((entry) => (entry.source || entry.type) === 'surround-segments')) {
