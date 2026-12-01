@@ -66,9 +66,6 @@ const verdictLogs = () => log.info.mock.calls.filter((c) => c[0] === 'content_fi
 
 beforeEach(() => { resetWriteQueues(); toneLevels = []; calls.length = 0; vi.clearAllMocks(); failNext = null; pendingWrite = null; ignoreEffects = false; deferRerender = false; previewStore.reset(); payload = three(); });
 
-// The key bar's message; the part card's state chip is a status too (PartState.jsx).
-const keybarStatus = () => screen.getAllByRole('status').find((el) => el.classList.contains('cf-keybar__message')) || screen.getByRole('status');
-
 describe('review station keys', () => {
   it('← → seek the film 1 s (Shift 5 s) and keep the part in hand (owner, 2026-11-30)', () => {
     const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
@@ -111,11 +108,11 @@ describe('review station keys', () => {
   });
   it('after f saves the status says "Kept filtered." and one approve was sent; after l, "Lets play."', async () => {
     show(); press('f');
-    await waitFor(() => expect(keybarStatus().textContent).toContain('Kept filtered.'));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Kept filtered.'));
     expect(reviewCalls()).toHaveLength(1);
     expect(reviewCalls()[0].body.verdict).toBe('approve');
     press('l');
-    await waitFor(() => expect(keybarStatus().textContent).toContain('Lets play.'));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Lets play.'));
     expect(reviewCalls()).toHaveLength(2);
     expect(reviewCalls()[1].body.verdict).toBe('remove');
   });
@@ -523,13 +520,13 @@ describe('review station keys', () => {
     show(); expect(selected()).toBe('cue:w2'); // the first part still open
     press('f');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
-    await waitFor(() => expect(keybarStatus().textContent).toContain('All 2 in this view reviewed'));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('All 2 in this view reviewed'));
     expect(selected()).toBe('cue:w2');
   });
   it('at the end with open rows above, says how many are still open instead', async () => {
     show(); press('PageDown'); press('PageDown'); press('f');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
-    await waitFor(() => expect(keybarStatus().textContent).toMatch(/2 .*still open/));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/2 .*still open/));
     expect(selected()).toBe('subject:p1');
   });
   it('U undoes the last verdict with a DELETE and returns the cursor to that row', async () => {
@@ -577,7 +574,7 @@ describe('review station keys', () => {
     payload = base(payload.rows.filter((r) => r.id !== 'cue:w1'));
     press('PageDown'); // re-render with the new payload
     calls.length = 0; press('u');
-    await waitFor(() => expect(keybarStatus().textContent).toMatch(/already gone/));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/already gone/));
     expect(calls).toHaveLength(0);
   });
   it('the header counts the filtered parts with a verdict; the card shows the keys for the part\'s channel', async () => {
@@ -730,7 +727,7 @@ describe('bleep level keys', () => {
     expect(settingsPuts()).toHaveLength(0);
     await waitFor(() => expect(settingsPuts()).toHaveLength(1));
     expect(settingsPuts()[0]).toEqual({ path: 'api/v1/content-filter/77/settings', method: 'PUT', body: { settings: { bleepLevel: 0.35 } } });
-    expect(keybarStatus().textContent).toMatch(/Bleep level 35%/);
+    expect(screen.getByRole('status').textContent).toMatch(/Bleep level 35%/);
     await new Promise((r) => setTimeout(r, 50));
     expect(jump).not.toHaveBeenCalled(); // the playhead stays put (2026-11-30)
   });

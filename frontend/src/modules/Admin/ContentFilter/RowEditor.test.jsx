@@ -29,9 +29,9 @@ const item = (name) => screen.getByRole('menuitem', { name: new RegExp(`^${name}
 
 describe('RowEditor (the part card)', () => {
   beforeEach(() => { calls.length = 0; fail = null; vi.restoreAllMocks(); });
-  it('the part state is said once: one status chip, no timing chip, no "Refined" pill', () => {
+  it('the part state is said once: one state chip, no timing chip, no "Refined" pill', () => {
     const { container } = render(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, timing: 'refined', unsure: [] }} onChanged={vi.fn()} /></MantineProvider>);
-    const states = container.querySelectorAll('[role="status"].cf-state');
+    const states = container.querySelectorAll('.cf-state');
     expect(states).toHaveLength(1);
     expect(states[0].textContent).toBe('Not reviewed');
     expect(container.querySelector('.cf-card-part__chip')).toBeNull();

@@ -35,7 +35,7 @@ const REFINING = { 'Refining…': IconLoader2, Waiting: IconClock, Queued: IconC
 export function timingState(row) {
   if (!row?.timing) return null;
   if (triedRefine(row) && !row.handFixed) {
-    if ((row.unsure || []).some((u) => u === 'refine-giveup' || u === 'refine-not-found')) return { key: 'unsure', word: 'Word not found', Icon: IconAlertTriangle, unsure: true };
+    if ((row.unsure || []).includes('refine-giveup')) return { key: 'unsure', word: 'Word not found', Icon: IconAlertTriangle, unsure: true };
     if (row.timing === 'rough') return { key: 'rough-left', word: 'Rough after refine', Icon: IconAlertTriangle, unsure: true };
     return { key: 'unsure', word: 'Timing unsure: listen before approving', Icon: IconAlertTriangle, unsure: true };
   }
@@ -73,7 +73,7 @@ export function StatusIcon({ status, size }) {
   const Icon = STATUS[status.word] || IconCircle;
   return <span className={`cf-ico cf-ico--status is-${status.tone}`} aria-hidden="true"><Icon size={size || 16} stroke={1.8} /></span>;
 }
-const STATE_ICON = { open: IconCircle, kept: IconCircleCheck, 'lets-play': IconCircleCheck, redo: IconRefresh, plays: IconPlayerPlay };
+const STATE_ICON = { open: IconCircle, kept: IconCircleCheck, ignored: IconMinus, 'lets-play': IconCircleCheck, redo: IconRefresh, plays: IconPlayerPlay };
 /** The icon of a part's state (partState.js): a spinner while it is in a refine. It takes the chip's colour. */
 export function StateIcon({ state, size = 14 }) {
   if (state.key === 'refining') return <RefiningIcon state={state.text} size={size} />;
