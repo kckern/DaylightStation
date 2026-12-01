@@ -38,4 +38,12 @@ describe('LegacyLocalContentService', () => {
     expect(await missing.getScripture('1-nephi-1')).toEqual({ kind: 'not_found', input: '1-nephi-1', resolved: 'bom/se/31103' });
     expect(await unconfigured.getScripture('1-nephi-1')).toEqual({ kind: 'unconfigured' });
   });
+
+  it('getTalk answers the speaker line as written, office included', async () => {
+    const talk = { id: 'talk:ldsgc/ldsgc202504/13', title: 'T', mediaUrl: '/v', duration: 600, subtitle: 'By Elder X • Of the Seventy',
+      metadata: { speaker: 'Elder X', office: 'Of the Seventy', content: [] } };
+    const svc = new LegacyLocalContentService({ repository: repository({ getItem: async () => talk }) });
+    const r = await svc.getTalk('ldsgc/ldsgc202504/13');
+    expect(r.value.speaker).toBe('By Elder X • Of the Seventy');
+  });
 });

@@ -24,7 +24,8 @@ function conferenceFromId(id) {
 
 /**
  * The fields to spread last into a playable text item's metadata:
- * `textKind` always; a talk adds `picture: true`, `speaker` (the byline), `conference`
+ * `textKind` always; a talk adds `picture: true`, `speaker` (the byline), `office` (the
+ * " • …" part of the speaker line, when present), `conference`
  * and `session` (only when the data names one); scripture adds `reference`.
  * Answers `{}` for anything that is not a text item. Call it for playable items only,
  * never for containers (textKindOf answers for containers too).
@@ -37,12 +38,13 @@ export function textMetadata(id, meta = {}, title = null) {
   const kind = textKindOf(id);
   if (!kind) return {};
   if (kind === 'talk') {
-    const speaker = meta.speaker ? talkByline(meta.speaker).byline : null;
+    const { byline: speaker, office } = meta.speaker ? talkByline(meta.speaker) : { byline: null, office: null };
     const conference = conferenceFromId(id) || meta.parentTitle || null;
     return {
       textKind: 'talk',
       picture: true,
       ...(speaker ? { speaker } : {}),
+      ...(office ? { office } : {}),
       ...(conference ? { conference } : {}),
       ...(meta.session ? { session: meta.session } : {}),
     };

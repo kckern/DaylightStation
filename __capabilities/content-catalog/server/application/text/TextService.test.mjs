@@ -41,6 +41,13 @@ describe('TextService.item', () => {
     expect(r.text.context.session).toBeUndefined();
     expect(r.text.blocks.map(b => b.t)).toEqual(['para', 'heading', 'para']);
   });
+  it('talk as the adapters build it: byline in speaker, office and conference beside it', async () => {
+    const talk = { id: 'talk:ldsgc/ldsgc202504/13', title: 'T', mediaUrl: '/v',
+      metadata: { speaker: 'Elder X', office: 'Of the Seventy', conference: 'April 2025', parentTitle: 'General Conference April 2025', content: ['Words.'] } };
+    const cat = { resolve: id => ({ id }), getItem: async () => talk };
+    const r = await svc({ contentCatalog: cat }).item('talk', 'ldsgc/ldsgc202504/13');
+    expect(r.text).toMatchObject({ byline: 'Elder X', context: { office: 'Of the Seventy', conference: 'April 2025' } });
+  });
   it('talk: a session only from the data, a YAML date as a day', async () => {
     const talk = { id: 'talk:ldsgc/x/1', title: 'T', mediaUrl: '/v', metadata: { speaker: 'Presented by Someone', session: 'Saturday Morning', date: new Date('2025-10-04T00:00:00Z'), content: ['Words.'] } };
     const cat = { resolve: id => ({ id }), getItem: async () => talk };

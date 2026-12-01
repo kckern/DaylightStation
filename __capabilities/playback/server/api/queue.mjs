@@ -103,6 +103,7 @@ export function toQueueItem(item) {
       ...(item.metadata.textKind && { textKind: item.metadata.textKind }),
       ...(item.metadata.picture === true && { picture: true }),
       ...(item.metadata.speaker && { speaker: item.metadata.speaker }),
+      ...(item.metadata.office && { office: item.metadata.office }),
       ...(item.metadata.conference && { conference: item.metadata.conference }),
       ...(item.metadata.session && { session: item.metadata.session }),
       ...(item.metadata.reference && { reference: item.metadata.reference }),

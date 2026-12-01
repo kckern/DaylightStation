@@ -38,6 +38,9 @@ beforeAll(() => {
     'title: Blessed Are the Peacemakers\nspeaker: By Elder Gary E. Stevenson\ncontent:\n- First paragraph.\n- "## Peace"\n- Second paragraph.\n');
   write(path.join(content, 'readalong/talks/manifest.yml'), 'contentType: paragraphs\ntiming:\n  default: { leadIn: 2, tail: 1 }\n');
   write(path.join(media, 'video/readalong/talks/ldsgc/ldsgc202510/12.mp4'), 'x');
+  write(path.join(content, 'readalong/talks/ldsgc/ldsgc202504/13.yaml'),
+    'title: A Seventy Speaks\nspeaker: By Elder X • Of the Seventy\ncontent:\n- Words.\n');
+  write(path.join(media, 'video/readalong/talks/ldsgc/ldsgc202504/13.mp4'), 'x');
 
   write(path.join(content, 'readalong/poetry/remedy/01.yaml'),
     'title: The Peace of Wild Things\nauthor: Wendell Berry\nverses:\n  - - When despair for the world grows in me\n    - and I wake in the night\n');
@@ -88,6 +91,13 @@ describe('/text/item over the real registry', () => {
     expect(r.headers.etag).toMatch(/^"[0-9a-f]{16}"$/);
     expect(r.headers['cache-control']).toBe('private, max-age=3600');
     await request(app).get('/text/item/talk/ldsgc/ldsgc202510/12').set('If-None-Match', r.headers.etag).expect(304);
+  });
+
+  it('a talk keeps its office and names its conference as metadata does', async () => {
+    const r = await request(app).get('/text/item/talk/ldsgc/ldsgc202504/13').expect(200);
+    expect(r.body).toMatchObject({ byline: 'Elder X', context: { office: 'Of the Seventy', conference: 'April 2025' } });
+    const item = await registry.resolve('talk:ldsgc/ldsgc202504/13').adapter.getItem('talk:ldsgc/ldsgc202504/13');
+    expect(item.metadata).toMatchObject({ speaker: 'Elder X', office: 'Of the Seventy', conference: 'April 2025' });
   });
 
   it('the legacy readalong:talks id answers the same canonical talk', async () => {

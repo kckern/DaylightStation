@@ -268,6 +268,7 @@ export function toListItem(item, { capabilities } = {}) {
       textKind: md.textKind,
       ...(md.picture === true && { picture: true }),
       ...(md.speaker && { speaker: md.speaker }),
+      ...(md.office && { office: md.office }),
       ...(md.conference && { conference: md.conference }),
       ...(md.session && { session: md.session }),
       ...(md.reference && { reference: md.reference }),

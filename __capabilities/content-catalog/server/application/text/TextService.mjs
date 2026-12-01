@@ -177,9 +177,12 @@ export class TextService {
       };
     }
     if (kind === 'talk') {
-      const { byline, office } = talkByline(md.speaker);
+      // Adapters put the byline in speaker and the office beside it (textMetadata); talkByline
+      // is idempotent on a clean name and still splits a raw line from an older item.
+      const parsed = talkByline(md.speaker);
+      const office = md.office ?? parsed.office;
       // Session only when the data names one (plan P2); never derived from the file number.
-      return { title, byline, context: compact({ conference: md.parentTitle, session: md.session, date: dayOf(md.date), office }) };
+      return { title, byline: parsed.byline, context: compact({ conference: md.conference ?? md.parentTitle, session: md.session, date: dayOf(md.date), office }) };
     }
     if (kind === 'poem') return { title, byline: md.author ?? '', context: {} };
     const number = md.number ?? md.hymn_num;

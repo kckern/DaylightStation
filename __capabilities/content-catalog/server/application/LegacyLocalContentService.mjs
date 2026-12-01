@@ -99,7 +99,9 @@ export class LegacyLocalContentService {
     }
     const duration = item.duration || await this.repository.resolveTalkDuration(item) || 0;
     return { kind: 'found', value: {
-      title: item.title, speaker: item.metadata?.speaker, assetId: item.id, mediaUrl: item.mediaUrl,
+      title: item.title,
+      // The speaker line as written ("By Elder … • Of the …"); metadata.speaker is the byline alone.
+      speaker: item.subtitle ?? item.metadata?.speaker, assetId: item.id, mediaUrl: item.mediaUrl,
       duration, date: item.metadata?.date, description: item.metadata?.description, content: item.metadata?.content || [],
     } };
   }

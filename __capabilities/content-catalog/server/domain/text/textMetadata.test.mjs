@@ -4,7 +4,7 @@ import { textMetadata } from './textMetadata.mjs';
 describe('textMetadata', () => {
   it('a talk: kind, picture, speaker, conference, no session unless given', () => {
     expect(textMetadata('talk:ldsgc/ldsgc202510/12', { speaker: 'By Elder Gary E. Stevenson • Of the Twelve', parentTitle: 'October 2025' }))
-      .toEqual({ textKind: 'talk', picture: true, speaker: 'Elder Gary E. Stevenson', conference: 'October 2025' });
+      .toEqual({ textKind: 'talk', picture: true, speaker: 'Elder Gary E. Stevenson', office: 'Of the Twelve', conference: 'October 2025' });
     expect(textMetadata('talk:x/y/1', { speaker: 'A', parentTitle: 'C', session: 'Saturday Morning' }).session).toBe('Saturday Morning');
   });
   it('a talk names its conference from the id, whatever parentTitle says', () => {
@@ -13,6 +13,10 @@ describe('textMetadata', () => {
     expect(textMetadata('talk:ldsgc202510/13', { speaker: 'By Elder A' }).conference).toBe('October 2025');
     expect(textMetadata('readalong:talks/ldsgc/ldsgc202510/12', { speaker: 'By Elder A' }))
       .toEqual({ textKind: 'talk', picture: true, speaker: 'Elder A', conference: 'October 2025' });
+  });
+  it('office only when the speaker line names one', () => {
+    expect('office' in textMetadata('talk:ldsgc/ldsgc202510/12', { speaker: 'By Elder A' })).toBe(false);
+    expect(textMetadata('talk:ldsgc/ldsgc202510/12', { speaker: 'By\u00a0Elder A  •  Of the Seventy ' }).office).toBe('Of the Seventy');
   });
   it('a talk with no speaker or conference carries neither', () => {
     expect(textMetadata('talk:x/y/1', {})).toEqual({ textKind: 'talk', picture: true });
