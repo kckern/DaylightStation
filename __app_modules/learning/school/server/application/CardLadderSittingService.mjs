@@ -474,6 +474,11 @@ export class CardLadderSittingService {
     const speaking = item.type === 'say' ? item.mode : item.type === 'drill' ? item.step : null;
 
     if (item.type === 'flashcard' || item.type === 'copy' || item.type === 'drill-offer') return { ...item, word: card() };
+    // The day-done result card names each card that climbed; a word gone from
+    // the lexicon since is left out rather than drawn blank.
+    if (item.type === 'summary' && Array.isArray(item.movedUp)) {
+      return { ...item, movedUp: item.movedUp.map((m) => ({ ...m, term: lexicon.entries.get(m.wordId)?.term ?? null })).filter((m) => m.term) };
+    }
     if (item.type === 'match') return { ...item, board: board(item.board) };
     if (item.type === 'listen') {
       return {
