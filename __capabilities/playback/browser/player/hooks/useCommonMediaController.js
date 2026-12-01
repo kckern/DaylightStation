@@ -27,6 +27,7 @@ import { getLogger } from '../../../../../frontend/src/lib/logging/Logger.js';
 import { evaluatePlayheadProgress } from '../lib/playheadProgress.js';
 import { getRecoveryLedger } from '../lib/recoveryLedger.js';
 import { shouldArmAutoplay } from './shouldArmAutoplay.js';
+import { playContextFields } from '../lib/playContextFields.js';
 
 // UI clips use a relative clock; durable play logs always use original content seconds.
 function contentProgress(nativeSeconds, nativeDuration, meta, isVideo) {
@@ -1169,6 +1170,7 @@ export function useCommonMediaController({
             // Speed scales the listened time home measures between reports (lookup spec §13).
             ...(Number.isFinite(mediaEl.playbackRate) && mediaEl.playbackRate !== 1 ? { rate: mediaEl.playbackRate } : {}),
             ...(meta?.origin ? { origin: meta.origin } : {}),
+            ...playContextFields(meta),
           });
         }
       }
@@ -1772,6 +1774,7 @@ export function useCommonMediaController({
       recordPlaybackProgress({
         title, type: capturedType, assetId: capturedAssetId, seconds: pos, percent: pct,
         listId: capturedMeta?.listId || null, ...(capturedMeta?.origin ? { origin: capturedMeta.origin } : {}),
+        ...playContextFields(capturedMeta),
       });
     };
   }, [assetId]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -4,6 +4,7 @@ import { usePlayerKeyboard } from "../../../../frontend/src/lib/keyboard/keyboar
 import { acquirePlayerKeyboard } from "./playerKeyboardOwnership.js";
 import { createMediaTransportAdapter } from "./mediaTransportAdapter.js";
 import { recordPlaybackProgress } from '../player/lib/recordPlaybackProgress.js';
+import { playContextFields } from '../player/lib/playContextFields.js';
 import { playbackLog } from "../contracts.mjs";
 import { getChildLogger } from "../../../../frontend/src/lib/logging/singleton.js";
 import { resolveContentId } from "../surround-segments.mjs";
@@ -241,7 +242,7 @@ export function useMediaKeyboardHandler(config) {
         const title = meta.title + (meta.grandparentTitle ? ` (${meta.grandparentTitle} - ${meta.parentTitle})` : '');
         const progressPercent = Number.isFinite(percent) ? percent : 100;
         const logType = meta.source || (meta.plex ? 'plex' : null) || type;
-        recordPlaybackProgress({ title, type: logType, assetId, seconds: currentTime, percent: progressPercent, listId: meta?.listId || null });
+        recordPlaybackProgress({ title, type: logType, assetId, seconds: currentTime, percent: progressPercent, listId: meta?.listId || null, ...playContextFields(meta) });
         DaylightAPI('api/v1/harvest/watchlist').catch((error) => {
           playbackLog('watchlist.harvest.failed', { message: error?.message || 'unknown' }, { level: 'warn' });
         });

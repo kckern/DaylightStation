@@ -176,6 +176,7 @@ export function ReadalongScroller({
         onSeekRequestConsumed={onSeekRequestConsumed}
         remountDiagnostics={remountDiagnostics}
         listId={listId}
+        playContext={initialData?.playContext ?? null}
       />
     </div>
   );

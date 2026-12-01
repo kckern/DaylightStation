@@ -1526,10 +1526,13 @@ was built before this standard. Measured on 2026-12-01:
   pointed.
 - A play records its device, item, start time and, for routines and casts
   only, an `origin`. `play/log` now accepts and stores a `context` (surface,
-  initiation, entry point, launched-from), but no surface sends one yet, so
-  none is recorded in practice; outcome is not recorded. Fitness, Piano,
-  household-list, phone, car and development plays are therefore
-  indistinguishable from media plays, and time actually played is unknown.
+  initiation, entry point, launched-from). Piano and Fitness send one on every
+  report: their surface, `initiation: 'app'`, the course (Piano) or launch
+  context (Fitness: the show, season or playlist the episode was launched
+  from) as launched-from, and the pupil or the household riders as audience
+  where known. No other surface sends one yet, so household-list, phone, car
+  and development plays are still indistinguishable from media plays; outcome
+  is not recorded, and time actually played is unknown.
 - A play does not record the section it started from, so no section's use can
   be measured.
 

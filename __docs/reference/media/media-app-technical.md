@@ -527,6 +527,19 @@ the gap stores `initiation: "resumed"`, other fields as sent; after a backend
 restart that cannot be told and the client's `initiation` is kept. Absent
 means unknown and is never guessed.
 
+**The item channel.** The shared Player posts `play/log` itself (position
+heartbeats, the unmount save, a keyboard skip, scroller progress and
+completion), and those reports usually open the row before the host app's
+own. So an app that hands an item to the shared Player puts its context on
+the item as `playContext`, and the Player forwards it as `context` on every
+progress report it makes (`player/lib/playContextFields.js`; SinglePlayer
+keeps it on the resolved media info). Build it with the same function the
+app's own reports use (Fitness `fitnessPlayContext`, Piano
+`pianoPlayContext`) so both paths send the same context. The item's context
+is fixed when the item is first resolved: an audience that changes mid-item
+(a rider joining) shows only in the app's own reports, and the row keeps
+whichever context opened it.
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides

@@ -21,8 +21,9 @@ beforeAll(() => {
 });
 beforeEach(() => { DaylightAPI.mockClear(); });
 
-const renderPoem = (onAdvance = vi.fn()) => render(
+const renderPoem = (onAdvance = vi.fn(), extra = {}) => render(
   <ContentScroller
+    {...extra}
     type="poetry"
     title="your Task"
     assetId="readalong:poetry/remedy/60"
@@ -53,6 +54,13 @@ describe('ContentScroller completion log', () => {
       { title: 'your Task', type: 'readalong', assetId: 'readalong:poetry/remedy/60', seconds: 17, percent: 100, listId: 'office-program' },
     ]]);
     expect(onAdvance).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards the item play context on the completion log', () => {
+    const playContext = { surface: 'routine', initiation: 'app' };
+    const { container } = renderPoem(vi.fn(), { playContext });
+    endedAt(container.querySelector('audio'), 17);
+    expect(playLogCalls()[0][1]).toMatchObject({ context: playContext });
   });
 
   it('logs the completion once even if ended fires twice', () => {
