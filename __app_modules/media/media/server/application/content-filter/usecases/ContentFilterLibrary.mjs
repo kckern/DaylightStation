@@ -24,6 +24,10 @@
 import { filmStage } from '../../../domain/content-filter/filmStage.mjs';
 import { filmMatch } from '../../../domain/content-filter/plexMatch.mjs';
 import { countReviewed, railCounts } from './ContentFilterReview.mjs';
+import { isHouseholdFilm, handPartsOf, householdCertification, HAND_SOURCE } from '../../../domain/content-filter/householdFilm.mjs';
+
+/** Movies a "Start a filter" search lists at most. */
+export const PLEX_SEARCH_LIMIT = 20;
 
 /** A rough film nobody has run or reviewed: the Admin's "Not started" (the "Started" test inverted). */
 export const isUntouched = (f) => f.stage === 'rough' && !f.reviewed && !f.job;
@@ -51,11 +55,48 @@ function runShape(run) {
 }
 
 export class ContentFilterLibrary {
-  #repo; #jobs; #digestOf; #now; #plex; #live = null; #liveAt = null; #liveGoodAt = null; #liveP = null; #gen = 0; #index = null; #workAt = new Map(); #indexAt = 0; #facts = new Map();
+  #repo; #jobs; #digestOf; #now; #plex; #logger; #live = null; #liveAt = null; #liveGoodAt = null; #liveP = null; #gen = 0; #index = null; #workAt = new Map(); #indexAt = 0; #facts = new Map();
 
-  constructor({ contentFilterRepository, jobs, digestOf, now = () => Date.now(), plex = null }) {
+  constructor({ contentFilterRepository, jobs, digestOf, now = () => Date.now(), plex = null, logger = console }) {
     if (!contentFilterRepository || !jobs || !digestOf) throw new Error('ContentFilterLibrary requires contentFilterRepository, jobs and digestOf');
-    this.#repo = contentFilterRepository; this.#jobs = jobs; this.#digestOf = digestOf; this.#now = now; this.#plex = plex;
+    this.#repo = contentFilterRepository; this.#jobs = jobs; this.#digestOf = digestOf; this.#now = now; this.#plex = plex; this.#logger = logger;
+  }
+
+  /**
+   * "Start a filter": Plex movies whose title holds `q` (2+ characters), from the library's own movie
+   * snapshot (swept every INDEX_TTL_MS), with whether each already has a cue list.
+   */
+  async plexMovies({ q = '' } = {}) {
+    const needle = String(q || '').trim().toLowerCase();
+    if (needle.length < 2) return { movies: [] };
+    const live = await this.#liveMovies();
+    if (!live) return { movies: [] };
+    const hits = [...live.entries()].filter(([, m]) => String(m.title || '').toLowerCase().includes(needle))
+      .sort((a, b) => String(a[1].title).localeCompare(String(b[1].title)) || (a[1].year ?? 0) - (b[1].year ?? 0))
+      .slice(0, PLEX_SEARCH_LIMIT);
+    const movies = [];
+    for (const [rk, m] of hits) movies.push({ ratingKey: rk, title: m.title, year: m.year, hasFilter: !!(await this.#repo.getEdl(rk)) });
+    return { movies };
+  }
+
+  /**
+   * Start a filter for a Plex movie with no cue list: an empty household cue list
+   * (`edl/<rk>.edl.yml`, source household) and an override, so the film can be reviewed and its
+   * parts added by hand. 404 when the key is not a live Plex movie, 409 when it already has an EDL.
+   */
+  async startFilm({ ratingKey, by = null }) {
+    const rk = String(ratingKey);
+    if (await this.#repo.getEdl(rk)) throw Object.assign(new Error('This film already has a filter.'), { status: 409 });
+    const movie = (await this.#liveMovies({ fresh: true }))?.get(rk);
+    if (!movie) throw Object.assign(new Error('That is not a film in Plex.'), { status: 404 });
+    await this.#repo.saveEdl(rk, { contentId: `plex:${rk}`, title: movie.title ?? null, year: movie.year ?? null, source: HAND_SOURCE,
+      sourceRef: { ratingKey: rk }, runtimeUnalteredSec: movie.runtimeSec ?? null, precision: 'ms', cues: [] });
+    // An override at the key makes it household data (contentfilter map keeps those keys).
+    if (!(await this.#repo.getOverride(rk))) await this.#repo.saveOverride(rk, { contentId: `plex:${rk}` });
+    if (this.#index && !this.#index.has(rk)) this.#index.set(rk, { kind: 'edl', title: movie.title ?? null });
+    this.#facts.delete(rk);
+    this.#logger.info?.('content-filter.film.started', { ratingKey: rk, title: movie.title ?? null, year: movie.year ?? null, by });
+    return { ratingKey: rk, title: movie.title ?? null, year: movie.year ?? null };
   }
 
   /** Forget one film's facts (or everything, with no key: the index too). */
@@ -150,7 +191,9 @@ export class ContentFilterLibrary {
     const audit = record?.audit || null;
     const run = (record?.runs || []).at(-1) || null;
     const failedStep = run && (run.status === 'failed' || run.status === 'interrupted') ? run.steps?.find((s) => s.name === run.step) : null;
-    const override = refined && audit ? await this.#repo.getOverride(rk) : null;
+    // A film started from scratch: its parts are hand-added, its level comes from them (householdFilm.mjs).
+    const household = !refined && isHouseholdFilm(live);
+    const override = (refined && audit) || household ? await this.#repo.getOverride(rk) : null;
     const counts = audit ? countReviewed(audit.rows || [], override?.review || {}) : null;
     // What the film page's rail counts, so a card can say the same next step ("15 to refine").
     const rail = audit ? railCounts(audit.rows || [], override?.review || {}) : null;
@@ -159,10 +202,11 @@ export class ContentFilterLibrary {
       title: indexTitle ?? raw?.title ?? refined?.title ?? null,
       year: refined?.year ?? raw?.year ?? null,
       stage: filmStage({
-        hasRefined: !!refined, hasScenesKey: Array.isArray(refined?.scenes),
-        audit: audit ? { ok: audit.ok, fresh: refined ? audit.digest === (await this.#digestOf(rk)) : false } : null,
-        certificationLevel: refined?.certification?.level ?? 'none', job: run,
+        hasRefined: !!refined, hasScenesKey: Array.isArray(refined?.scenes), household,
+        audit: audit ? { ok: audit.ok, fresh: refined || household ? audit.digest === (await this.#digestOf(rk)) : false } : null,
+        certificationLevel: household ? householdCertification(override).level : refined?.certification?.level ?? 'none', job: run,
       }),
+      ...(household ? { household: true, parts: handPartsOf(override).length } : {}),
       job: run ? { status: run.status, step: run.step ?? null, error: failedStep?.error ?? null, ...runShape(run) } : null,
       reviewed: counts ? { n: counts.reviewed, m: counts.total } : null,
       rail,

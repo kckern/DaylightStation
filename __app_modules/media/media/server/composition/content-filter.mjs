@@ -34,7 +34,7 @@ export async function createContentFilterRuntime({ configService, rootLogger, ai
   contentFilterScenes = new ContentFilterScenes({ contentFilterRepository, aiGateway, logger, titleQueue });
   const plexClient = contentRegistry?.get?.('plex')?.client || null;
   const contentFilterReview = new ContentFilterReview({ contentFilterRepository, jobs, digestOf, logger, titleQueue });
-  const contentFilterLibrary = new ContentFilterLibrary({ contentFilterRepository, jobs, digestOf, plex: plexClient });
+  const contentFilterLibrary = new ContentFilterLibrary({ contentFilterRepository, jobs, digestOf, plex: plexClient, logger });
   // Review clips: cut by the filter worker around each part of a film's list (Admin review plays them).
   const contentFilterClips = new ContentFilterClips({
     store: new FilesystemReviewClipStore({ mediaDir: configService.getMediaDir() }),
