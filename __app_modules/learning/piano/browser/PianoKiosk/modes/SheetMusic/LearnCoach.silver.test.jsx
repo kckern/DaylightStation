@@ -215,6 +215,50 @@ describe('Silver in LearnCoach', () => {
     expect(onPassageChange).toHaveBeenCalledWith('join:a:b');
   });
 
+  describe('a pass held for its trouble-spot badges (ExerciseRun reports it first, onHoldEnd starts the next take)', () => {
+    const setup = (canSetAside = false) => {
+      const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]); const right = plan.tasks.find((t) => t.skill === 'right' && t.passageId === 'a');
+      let state = null; const onPassageChange = vi.fn();
+      let coach = fakeCoach(plan, state, '2026-11-18');
+      const refresh = () => { coach = { ...coach, state, projection: { ...projectCoach({ plan, state, dayKey: '2026-11-18' }), ...(canSetAside ? { canSetAside: { a: true } } : {}) } }; };
+      coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); });
+      const ui = () => <LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={onPassageChange} />;
+      const view = render(ui());
+      act(() => h.lab.onPickStep({ id: right.key }));
+      return { plan, right, view, ui, refresh, get coach() { return coach; }, onPassageChange };
+    };
+    const reportHeld = (id) => act(async () => { h.lab.onStarted(); h.lab.onOutcome(clean(id), { held: true }); });
+
+    it('records the pass at once and starts the next take only when the hold ends', async () => {
+      const t = setup();
+      await reportHeld('h1');
+      t.refresh(); t.view.rerender(t.ui());
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+      expect(h.lab.coachingTask.key).toBe(t.right.key);
+      act(() => h.lab.onHoldEnd());
+      expect(h.lab.coachingTask.key).not.toBe(t.right.key);
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('a tap on Later during the hold keeps the pass and opens Later', async () => {
+      const t = setup(true);
+      await reportHeld('h2');
+      t.refresh(); t.view.rerender(t.ui());
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+      fireEvent.click(button('Come back to this later'));
+      expect(t.coach.setAside).toHaveBeenCalledTimes(1);
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('a pass that arrives after the drill closed is still recorded, once, and sets no screen state', async () => {
+      const t = setup();
+      const outcome = h.lab.onOutcome; const started = h.lab.onStarted;
+      t.view.unmount();
+      act(() => { started(); outcome(clean('h3'), { held: true }); outcome(clean('h3'), { held: true }); });
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('after a Gold in the Gold lap the child goes to the lap\'s one target, projection.recommended', async () => {
     vi.useFakeTimers();
     const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]); const gold = plan.tasks.find((t) => t.skill === 'mastery' && t.passageId === 'a');

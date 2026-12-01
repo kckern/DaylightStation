@@ -94,7 +94,7 @@ function learningTempoTake(rung, tempoPercent, rhythm = false) {
   return tempoPercent != null && Number.isFinite(percent) && percent < 100;
 }
 
-export default function LearnLab({ score, revision, segment, segments = {}, rung, creditRung = rung, tempo = {}, feedback = SHEET_MUSIC_DEFAULTS.learn.feedback, launchSource = 'recommended', creditEligible = true, startOnReady = false, coachingTask = null, assist = null, drill = null, card = null, ceremony = null, onCardDone, notice = null, extraControls = null, resultLabel = null, resultActions = null, resultContinueLabel = null, onResultContinue = null, onPickStep = null, onListen = null, tempoChoice = null, player = null, railStart = null, railEnd = null, onStarted, onOutcome, onRecord, onClose, onChangePractice, onRungPassed, onMastered, onFinished, onUnavailable, maxCueRestarts }) {
+export default function LearnLab({ score, revision, segment, segments = {}, rung, creditRung = rung, tempo = {}, feedback = SHEET_MUSIC_DEFAULTS.learn.feedback, launchSource = 'recommended', creditEligible = true, startOnReady = false, coachingTask = null, onHoldEnd = null, assist = null, drill = null, card = null, ceremony = null, onCardDone, notice = null, extraControls = null, resultLabel = null, resultActions = null, resultContinueLabel = null, onResultContinue = null, onPickStep = null, onListen = null, tempoChoice = null, player = null, railStart = null, railEnd = null, onStarted, onOutcome, onRecord, onClose, onChangePractice, onRungPassed, onMastered, onFinished, onUnavailable, maxCueRestarts }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-learn-lab' }), []);
   const reactRunId = useId();
   const runIdRef = useRef(`learn-${reactRunId.replace(/[^a-z0-9_-]/gi, '')}`);
@@ -205,8 +205,8 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
     completesPassage: creditRung.completes === 'passage', completion: creditRung.completion,
     segments,
   }) : null, [takeCreditEligible, creditRung, onRecord, revision, segment.id, segments]);
-  const settle = useCallback((result) => {
-    if (coachingTask) { reportOutcome(result, { placementShare, tempoPercent }); return; }
+  const settle = useCallback((result, passMeta = {}) => {
+    if (coachingTask) { reportOutcome(result, { placementShare, tempoPercent, held: passMeta.held === true }); return; }
     const outcome = recordResult(result);
     logger.info('piano.learn.terminal', {
       runId: runIdRef.current, scoreId: score.id, revision, passageId: segment.id, rungId: rung.id,
@@ -431,7 +431,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       scoreCursorPolicy="always" keyboardHintPolicy={keyboardHintPolicyFor(assist, { rhythm, check: coachingTask?.assist === 'none' })}
       fullKeyboardHints={assist?.keyboardHints === 'always'} wrongNoteGhosts={assist?.wrongNoteGhosts === true && !rhythm}
       incompleteAfterMs={coachingTask?.assist === 'none' && coachingTask.stallSeconds ? coachingTask.stallSeconds * 1000 : null}
-      failurePresentation="local" resultPresentation="docked" resultLabel={resultLabel} resultActions={resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={onResultContinue} onPickStep={onPickStep} onStarted={takeStarted} onExit={onClose} onPassed={settle}
+      failurePresentation="local" resultPresentation="docked" resultLabel={resultLabel} resultActions={resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={onResultContinue} onPickStep={onPickStep} onStarted={takeStarted} onExit={onClose} onPassed={settle} onHoldEnd={onHoldEnd}
       onFailed={failTake} onPhase={setRunPhase} slots={runSlots} keyboard={Boolean(keyOnly) || (!rhythm && assist?.keyboardHints !== 'never')}
       demonstration={listening ? { playing: listening === 'playing', onDone: () => stopListening('end') } : null}
       onUnavailable={(reason, detail) => onUnavailable?.(detail || reason)}

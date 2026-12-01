@@ -716,9 +716,15 @@ states are written. A one-passage piece has no joins; its Bronze is piece Silver
    is recommended or offered on the path while a passage is short of Bronze.
 2. **Silver lap**: the joins in merge-tree order, lowest level first (A+B, C+D, E+F, then
    A–D, …), the whole piece last. A join's level is one more than its highest member's.
-3. **Gold lap** (after piece Silver): passages, then the joins below the top, same order
-   (`piece.nextGoldPassageId`; null before piece Silver). The rhythm and metronome steps
-   are Gold-lap steps.
+3. **Gold lap** (after piece Silver): one interleaved order for every piece, the final join's tree
+   walked bottom-up in play order so each join comes straight after its second half (A, B, A+B, C, D,
+   C+D, then the joins of joins; the final join has no Gold and stays out, `goldLapOrder`). Each stop
+   is the unit's clean Silver check when it is *held* (Silver earned under an older bar, the new one
+   not met: "Play it with no wrong notes to open Gold"), else its next Gold step. The target is the first
+   unit not yet Gold; a join is never the target before both halves have Gold, and a unit set aside today
+   goes to the back. The target is ONE value, `projection.recommended` with `piece.nextPassageId` (null
+   before piece Silver), and the passage rail, the home strip and the step after a celebration read only
+   those. The rhythm and metronome steps are Gold-lap steps.
 4. **Diamond**: Polish.
 
 `projectCoach` exposes `lap` (`bronze | silver | gold | diamond`) and `lapProgress`
@@ -805,9 +811,9 @@ Trouble-spot badges). Logged as `piano.learn.silver-bar` `{ unit, kind, cleanlin
 met, allowanceOpen }` when a check is judged. A unit's check keeps its key whatever its bar, so earned
 certificates are kept.
 
-**Certificates earned under an older bar** keep their coin, but Gold on that unit (and the Gold lap's next
-unit) does not open until the unit's bar is met. The coach then recommends the unit's Silver check with
-`reason: 'silver-bar'` (`projection.silverBarNext`), worded "Play it with no wrong notes to open Gold" for a
+**Certificates earned under an older bar** keep their coin, but Gold on that unit does not open until the
+unit's bar is met. The Gold lap routes through it: the coach recommends the unit's Silver check with
+`reason: 'silver-bar'` (see Gold lap above; `projection.recommended`), worded "Play it with no wrong notes to open Gold" for a
 passage or pair and "Play it once more to open Gold" for a wide join. Only units that have Gold are gated (the
 final join has none), and units with no check of their own (Gold or legacy certificates) are not gated. A gated
 unit's Gold steps are locked in every skipping mode, so a Gold step cannot be picked around the bar; it offers
@@ -988,7 +994,7 @@ ring, and a line of its own for the bars caption):
 - **After Silver the path opens out for Gold.** Once the piece is played through
   (`piece.pieceSilver`) the passages stand on their own again, the seam of every
   join played through drawn as a thick silver link, and the target is the next Gold
-  unit (`nextGoldPassageId`). A Gold join folds its halves into a gold coin; the
+  unit (the coach's `recommended`). A Gold join folds its halves into a gold coin; the
   next Gold join is a gold-ringed socket. A one-passage piece never opens out. While
   a join's Silver lands on the drill screen the host holds the Silver drawing
   (`railModel({ lap: 'silver' })`) so the coin turns where it was earned.
@@ -2475,10 +2481,14 @@ above the higher of the staff's top line and the note's own ledger or stem. It s
 which pitches were played**. The live wrong-note ghost (per-learner `wrongNoteGhosts`) is separate and unchanged.
 It applies to every learner; it is not gated by `sheetmusic.learners`.
 
-- **Passed take with a flagged note.** The finished staff holds with the badges and the caption "Circled notes
-  took extra tries" in the status line until any piano key or `TROUBLE_HOLD_MS` (6 s), then the next take starts.
-  The key that ends the hold is already down when the next take is installed, so it is never one of its notes. A
-  clean pass keeps the ordinary 700 ms resolve hold and shows no badges.
+- **Passed take with a flagged note.** The pass is **recorded first**: `ExerciseRun` reports it (`onPassed(result,
+  { held: true })`) the moment it resolves, so nothing that happens during the hold can lose it. The finished staff
+  then holds with the badges and the caption "Circled notes took extra tries" in the status line until any piano key
+  or `TROUBLE_HOLD_MS` (6 s), and only then tells the host (`onHoldEnd`) to start the next take. Any tap during the
+  hold (Listen, Later, a step) is safe: the result is already saved, and a new take that begins under the hold ends
+  it. The key that ends the hold is already down when the next take is installed, so it is never one of its notes.
+  A pass that arrives as the drill closes is still recorded once (by `assessmentId`). A clean pass keeps the
+  ordinary 700 ms resolve hold, reports after it, and shows no badges.
 - **Failed take.** The docked result card already keeps the staff up; the flagged notes carry the same red badges
   (the notes the child never reached are not painted green).
 - Marks belong to that take only and are gone when the next one begins.

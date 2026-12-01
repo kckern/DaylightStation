@@ -178,7 +178,7 @@ const HINT_REVEAL_MS = 12000;
  * only then does the host hear about it.
  */
 export const RESOLVE_HOLD_MS = 700;
-/** A passed Bronze or Silver take with trouble spots keeps its badges up this long, or until any piano key. */
+/** A passed Bronze or Silver take with trouble spots keeps its badges up this long, or until any piano key (the pass is already recorded). */
 export const TROUBLE_HOLD_MS = 6000;
 /**
  * How long a failed take's result card must have been on screen before a key
@@ -395,6 +395,10 @@ export function runPassed(result, { challenge = false, passScore = null } = {}) 
  *   which reads `instance.events` — is never called for a score.
  * @param {object|null} [props.requirement] What this run is judged by, chosen
  *   above. Practice passes none.
+ * @param {((result:object, meta?:{held:true})=>void)} [props.onPassed] A passed take. A Learn free take with trouble spots
+ *   reports at once with `{ held: true }` and then holds its finished staff (badges) before the host starts the next take:
+ *   `onHoldEnd` says the hold is over (any piano key, or TROUBLE_HOLD_MS). Every other pass reports after the resolve hold.
+ * @param {(() => void)} [props.onHoldEnd] The trouble-spot hold ended; the host may start the next take.
  * @param {((result:object)=>void)} [props.onFailed] A JUDGED attempt that did
  *   not pass — one the child actually played. Two results reach it: a
  *   `completed` attempt below its bar, and a `timeout` one, which is a free
@@ -468,7 +472,7 @@ export function runPassed(result, { challenge = false, passScore = null } = {}) 
 const PEDAL_CONTROLLERS = Object.freeze([64, 66, 67]);
 const NO_TARGETS = new Map();
 
-export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onUnavailable }) {
+export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, onUnavailable }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-exercise-run' }), []);
   const { currentUser } = usePianoUser();
   const { activeNotes: pressedNotes } = usePianoMidiNotes();
@@ -975,6 +979,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // untouched. Unmounting cancels the pending callback.
   const onPassedRef = useRef(onPassed);
   const onFailedRef = useRef(onFailed);
+  const onHoldEndRef = useRef(onHoldEnd);
+  onHoldEndRef.current = onHoldEnd;
   onPassedRef.current = onPassed;
   onFailedRef.current = onFailed;
   const [resolveHold, setResolveHold] = useState(null);
@@ -1164,13 +1170,18 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   useEffect(() => {
     if (!judgedResult || !resultPassed || !onPassed || passTakenRef.current) return;
     passTakenRef.current = true;
-    const firePass = () => {
-      logger.info('piano.exercise-pass-taken', { ...traceFieldsRef.current, via: 'automatic' });
-      onPassedRef.current?.({ ...judgedResult, assessmentId: assessmentIdRef.current });
+    const firePass = (meta) => {
+      logger.info('piano.exercise-pass-taken', { ...traceFieldsRef.current, via: 'automatic', ...(meta ? { held: true } : {}) });
+      const passed = { ...judgedResult, assessmentId: assessmentIdRef.current };
+      // Hosts that know nothing of the hold are called exactly as before: one argument.
+      if (meta) onPassedRef.current?.(passed, meta); else onPassedRef.current?.(passed);
     };
     const flagged = troubleStepFree
       ? troubleSpots(wrongTallyRef.current, askEventsOf(instance, snapshot).map((event) => event.id)).flagged.length : 0;
-    if (flagged > 0) holdTrouble(flagged, firePass); else holdResolve('passed', firePass, true);
+    // RECORD FIRST: a pass with trouble spots is reported the moment it resolves, so nothing that happens to the take
+    // during the hold (a tap, a remount, leaving) can lose it. The hold only delays the NEXT take (`onHoldEnd`).
+    if (flagged > 0) { firePass({ held: true }); holdTrouble(flagged, () => onHoldEndRef.current?.()); }
+    else holdResolve('passed', () => firePass(), true);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once, when the take passes
   }, [judgedResult, resultPassed, onPassed, logger, holdResolve, holdTrouble]);
   // Any piano key struck during the trouble hold ends it. It was struck while input was held, so it is never a note

@@ -78,7 +78,7 @@ const roll=async(page,keys)=>{for(const m of keys)await press(page,m);};
 
 describe('trouble-spot badges at the end of a Bronze or Silver run',()=>{
  for(const [name,viewport] of [['kiosk',{width:1280,height:800}],['office',{width:1280,height:720}]]) it(`flags the note that took wrong keys, greens the rest, holds until a key, and starts the next take clean (${name})`,async()=>{
-  const{page,errors}=await open(viewport);try{
+  const{page,f,errors}=await open(viewport);try{
    await openPassage(page);
    // C, D, then two wrong keys while E is owed (any pitches: the badge never says which), then E and F.
    await roll(page,[60,62,67,61]);
@@ -91,6 +91,10 @@ describe('trouble-spot badges at the end of a Bronze or Silver run',()=>{
    // The badge sits above the staff and inside the engraving's box.
    const geometry=await page.evaluate(()=>{const b=document.querySelector('.piano-score-passage__trouble').getBoundingClientRect();const svg=document.querySelector('.piano-score-passage svg').getBoundingClientRect();return{top:b.top,svgTop:svg.top,bottom:b.bottom};});
    expect(geometry.top).toBeGreaterThanOrEqual(geometry.svgTop-0.5);
+   // RECORD FIRST: the pass is already the coach's while its badges are held.
+   expect((await logged(page,'piano.learn.coach.take')).map(t=>t.passed)).toEqual([true]);
+   const evidence=()=>[...f.records.values()].reduce((total,record)=>total+(record.learnCoach?.evidence?.length??0),0);
+   await expect.poll(evidence,{timeout:15000}).toBe(1);
    // It holds: no take has been handed on a second and a half later.
    await page.waitForTimeout(1500);
    expect(await badges(page)).toHaveLength(1);
@@ -110,6 +114,24 @@ describe('trouble-spot badges at the end of a Bronze or Silver run',()=>{
    expect(await page.evaluate(()=>{const end=window.__logs.find(l=>l.event==='piano.learn.trouble-spots.hold').at;return window.__logs.filter(l=>l.at>=end&&l.event==='piano.exercise-observation'&&/hit|onset_complete|partial/.test(l.data.eventType)).length;})).toBe(0);
    const spots=await logged(page,'piano.learn.trouble-spots');
    expect(spots.at(-1)).toMatchObject({notes:8,flagged:1,worst:2});
+   expect(errors).toEqual([]);
+  }finally{await page.close();}
+ },120000);
+ it('tapping Listen during the hold keeps the pass, and the next take is not blocked by the held one',async()=>{
+  const{page,f,errors}=await open();try{
+   await openPassage(page);
+   await roll(page,[60,62,67,64,65,67,65,64,62]);
+   await page.locator('.piano-score-passage__trouble').first().waitFor({timeout:15000});
+   const evidence=()=>[...f.records.values()].reduce((total,record)=>total+(record.learnCoach?.evidence?.length??0),0);
+   await expect.poll(evidence,{timeout:15000}).toBe(1);
+   await page.getByRole('button',{name:'Listen',exact:true}).click();
+   await page.waitForTimeout(400);
+   expect(evidence()).toBe(1);
+   await page.evaluate(()=>{const stop=[...document.querySelectorAll('button')].find(b=>/^Stop$/.test(b.innerText.trim()));stop?.click();});
+   // The held pass does not block the next one: a clean take is recorded too.
+   await armed(page);
+   await roll(page,[60,62,64,65,67,65,64,62]);
+   await expect.poll(evidence,{timeout:15000}).toBe(2);
    expect(errors).toEqual([]);
   }finally{await page.close();}
  },120000);

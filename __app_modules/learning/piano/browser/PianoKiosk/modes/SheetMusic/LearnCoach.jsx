@@ -200,6 +200,11 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const measuresRef = useRef(measures); measuresRef.current = measures;
   const [selected, setSelected] = useState(null);
   const [lane, setLane] = useState(null); // 'gold' once the child is working on Gold here
+  // A passed take with trouble spots is recorded at once, and its finished staff is held on screen (ExerciseRun); the next
+  // take waits until the hold ends (a key, the timer) or the child chooses something else.
+  const [holding, setHolding] = useState(false);
+  const recordedTakes = useRef(new Set());
+  const holdingRef = useRef(false); holdingRef.current = holding;
   // The key of the Silver step a child is practising again on a unit that already has Silver (2026-12-01:
   // once a piece had Silver the coach offered only Gold, and a child who wanted Silver could not play it).
   const [replayKey, setReplayKey] = useState(null);
@@ -260,6 +265,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   }, [logger, score.id, segment.id, task?.key, task?.skill, task?.mode, task?.depth, task?.reason]);
 
   const begin = (wanted) => {
+    setHolding(false);
     setSelected(wanted ?? null); setRun(null); setResult(null); setMoment(null);
     if (wanted) {
       setLane(isGoldWork(wanted) ? 'gold' : null);
@@ -272,11 +278,14 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     const playing = taskRef.current;
     if (!playing) return;
     setRun(playing); setResult(null);
+    // A new take began under a held pass (Listen, a restart): the hold is over, and its pending advance is stale.
+    if (holdingRef.current) { setHolding(false); setMoment(null); }
     coach.selectTask(playing);
   };
-  const finish = (raw, { placementShare = null, tempoPercent: playedTempo = null } = {}) => {
-    if (!live.current) return;
+  const finish = (raw, { placementShare = null, tempoPercent: playedTempo = null, held = false } = {}) => {
+    // A take is recorded once, even when the drill is closing as it arrives; the screen is only touched while mounted.
     const step = taskRef.current;
+    if (!step) return;
     // A take at a tempo the child chose is recorded at that tempo, with the step's own beside it: a pass
     // tests out the unit's Gold steps up to it, a miss changes nothing (learnCoach.mjs `chosenTempo`).
     const chosen = step.mode !== 'free' && Number.isFinite(playedTempo) && playedTempo !== step.tempoPercent;
@@ -302,8 +311,11 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       placement: roundScore(raw.criteria?.placement), completeness: roundScore(raw.criteria?.completeness), cleanliness: roundScore(raw.criteria?.cleanliness),
       // A whole-beat shifted entry the run tested for: ±k, 0 none named, null not tested.
       entryShiftBeats: entryShiftBeats(raw) });
-    setLane(isGoldWork(played) ? 'gold' : null);
+    if (recordedTakes.current.has(raw.assessmentId)) return;
+    recordedTakes.current.add(raw.assessmentId);
     coach.record(played, raw);
+    if (!live.current) return;
+    setLane(isGoldWork(played) ? 'gold' : null);
     // Two misses in a row at a chosen tempo go back to the step's own; two on the rhythm step offer the skip.
     const missed = (misses[step.key] ?? 0) + 1;
     setMisses((counts) => ({ ...counts, [step.key]: passed ? 0 : missed }));
@@ -311,7 +323,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     if (backTo != null) { setChoice(null); setMisses((counts) => ({ ...counts, [step.key]: 0 }));
       logger.info('piano.learn.tempo.snap-back', { scoreId: score.id, passageId: segment.id, skill: step.skill, from: playedTempo, to: backTo }); }
     if (passed) setChoice(null);
-    if (passed) { setMoment({ id: raw.assessmentId, task: played, step, raw, was: { silver: Boolean(certification.silver), gold: Boolean(certification.gold), flower: Boolean(projected?.flower) } }); setResult(null); }
+    if (passed) { if (held) setHolding(true); setMoment({ id: raw.assessmentId, task: played, step, raw, was: { silver: Boolean(certification.silver), gold: Boolean(certification.gold), flower: Boolean(projected?.flower) } }); setResult(null); }
     // A "close" Silver take (the allowance cannot help any more) is a try again, whatever the run's verdict said.
     else if (raw.verdict?.passed === true && message.reason !== 'silver-close') {
       // The run took this take as a pass and showed no result card, so a "try again" card set now has no
@@ -338,13 +350,13 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   // A pass that does not certify moves straight on, the way a drill's next rep
   // arrives under its card. A Silver or Gold stays on the finished take.
   useEffect(() => {
-    if (!moment || celebrated || moment.advanced) return;
+    if (!moment || celebrated || moment.advanced || holding) return;
     setMoment({ ...moment, advanced: true });
     // A chosen step stays chosen until its set is clear, so its next rep follows.
     const played = moment.step ?? moment.task;
     const cleared = (played.depth ?? 0) > 0 || projected?.skills.find((skill) => skill.key === played.key)?.ready === true;
     setSelected(cleared ? null : played); setRun(null); setRunNumber((number) => number + 1);
-  }, [moment, celebrated, projected]);
+  }, [moment, celebrated, projected, holding]);
   const momentDone = () => {
     if (!live.current) return;
     const finished = celebrated;
@@ -438,6 +450,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     const target = coach.projection.afterSetAside?.[segment.id];
     logger.info('piano.learn.coach.set-aside', { scoreId: score.id, passageId: segment.id, next: target ?? null });
     coach.setAside(silverTask ?? task);
+    setHolding(false);
     if (target && onPassageChange) onPassageChange(target); else onBack?.();
   };
   // A short word on the status line's fixed slot; the name says it whole.
@@ -480,6 +493,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     if (from && from.key !== wanted.key && !wanted.ready) {
       logger.info('piano.learn.coach.skip', { userId: coach.profileId, scoreId: score.id, passageId: segment.id, from: from.skill, to: wanted.skill, mode: skipMode });
     }
+    setHolding(false);
     setSelected(wanted); setRun(null); setResult(null); setMoment(null); setLane(isGoldWork(wanted) ? 'gold' : null);
     setReplayKey(certification.silver && !isGoldWork(wanted) ? wanted.key : null);
     setRunNumber((number) => number + 1);
@@ -570,7 +584,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       coachingTask={task} assist={assist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
       extraControls={keyOnly || result ? null : <>{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
-      onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} player={player} {...railProps}
+      onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} onHoldEnd={() => setHolding(false)} player={player} {...railProps}
       onListen={() => onListen?.(task)}
       tempo={{ ...tempo, tempoMap: plan.tempoMap, adjustable: false }} feedback={feedback}
       onClose={onBack}
