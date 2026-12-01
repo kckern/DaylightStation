@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
-import { applyCoachEvent, coachFeedback, createCoachPlan, makeCoachTask, projectCoach } from './learnCoach.mjs';
+import { applyCoachEvent, coachFeedback, coachSummary, createCoachPlan, makeCoachTask, projectCoach, reviewsPlayedOn } from './learnCoach.mjs';
 
 // Stage 3 (freshness): ops:docs/superpowers/plans/2026-12-01-learn-coach-regression-reinforcement.md
 const DAY = '2026-12-01';
@@ -322,5 +322,52 @@ describe('Stage 4: the words for a review', () => {
     expect(coachFeedback(perfect, { ...mastery(plan, 'tail'), review: true, reason: 'freshness' })).toMatchObject({ title: 'Still sharp!', reason: 'still-sharp' });
     // A miss is worded like any take of that step.
     expect(coachFeedback(lost, { ...check(plan, 'tail'), review: true, reason: 'freshness' }).reason).not.toBe('still-sharp');
+  });
+});
+
+describe('Stage 5: the summary and the household cap', () => {
+  const four = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, inMeasure: i * 4, outMeasure: i * 4 + 3, playableParts: ['rh', 'lh'] }));
+  const staggered = (plan) => ['a', 'b', 'c', 'd'].reduce((s, id, i) => silverOf(s, plan, id, `2026-11-${20 + i}`), undefined);
+
+  it('coachSummary carries each certified unit\'s freshness, the due count and the next due day', () => {
+    const plan = planOf(four);
+    const projection = view(plan, staggered(plan), '2026-11-22');
+    const { fresh } = coachSummary(projection, { now: '2026-11-22T12:00:00Z' });
+    // Certified a day apart from 11-20: a and b are due on 11-22, c falls due on 11-23 and d on 11-24.
+    expect(fresh.due).toBe(2);
+    expect(fresh.nextDueDay).toBe('2026-11-23');
+    expect(fresh.units).toEqual([
+      { id: 'a', dueDay: '2026-11-21', level: 0, due: true },
+      { id: 'b', dueDay: '2026-11-22', level: 0, due: true },
+      { id: 'c', dueDay: '2026-11-23', level: 0, due: false },
+      { id: 'd', dueDay: '2026-11-24', level: 0, due: false },
+    ]);
+  });
+
+  it('a summary with nothing certified has no due units and no next day', () => {
+    const plan = planOf(four);
+    expect(coachSummary(view(plan, undefined), { now: 'x' }).fresh).toEqual({ due: 0, nextDueDay: null, units: [] });
+  });
+
+  it('reviewsPlayedOn counts the units a review touched that household day', () => {
+    const plan = planOf(four);
+    const base = staggered(plan);
+    const once = play(base, plan, view(plan, base).dueReviews[0], good, DAY);
+    expect(reviewsPlayedOn(base, DAY)).toBe(0);
+    expect(reviewsPlayedOn(once, DAY)).toBe(1);
+    expect(reviewsPlayedOn(once, '2026-12-02')).toBe(0);
+    expect(reviewsPlayedOn(null, DAY)).toBe(0);
+  });
+
+  it('reviews played in other pieces today count against the same two', () => {
+    const plan = planOf(four);
+    const state = staggered(plan);
+    expect(projectCoach({ plan, state, dayKey: DAY, reviewedElsewhere: 1 }).dueReviews.map((t) => t.passageId)).toEqual(['a']);
+    expect(projectCoach({ plan, state, dayKey: DAY, reviewedElsewhere: 2 }).dueReviews).toEqual([]);
+    // With none queued, the recommendation is the lap again (the review is not forced).
+    expect(projectCoach({ plan, state, dayKey: DAY, reviewedElsewhere: 2 }).recommended?.review).toBeFalsy();
+    // Played here and elsewhere add up.
+    const once = play(state, plan, view(plan, state).dueReviews[0], good, DAY);
+    expect(projectCoach({ plan, state: once, dayKey: DAY, reviewedElsewhere: 1 }).dueReviews).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { createLearnCoachClient, coachScopeKey } from './learnCoachClient.js';
+import { createLearnCoachClient, coachScopeKey, reviewedElsewhereOn } from './learnCoachClient.js';
 import { PianoLearnCoachService } from '../../../../server/application/PianoLearnCoachService.mjs';
 import { pianoCoachFixture } from '../../../../../../../tests/_lib/pianoCoachFixture.mjs';
 import { createCoachPlan, projectCoach } from '../../../../../../../shared/music/learnCoach.mjs';
@@ -272,5 +272,24 @@ describe('a queued review skip', () => {
     expect(next.recoveryData(scope).quarantined ?? []).toHaveLength(0);
     expect((await h.service.get('learner4', scope.scoreKey)).state.reviewSkipped).toEqual({ opening: '2026-10-26' });
     next.dispose();
+  });
+});
+
+describe('reviews played today in other pieces (Stage 5)', () => {
+  it('the load carries the count, and a saved take keeps it', async () => {
+    const h = setup();
+    h.f.records.set('learner4/another-piece', { learnCoach: { retention: { a: { level: 1, lapses: 0, lastDay: '2026-10-26', dueDay: '2026-10-29' } } } });
+    await h.client.load(scope, h.f.plan);
+    expect(h.client.get(scope).reviewsToday).toEqual({ dayKey: '2026-10-26', elsewhere: 1 });
+    await h.client.enqueue(scope, h.event(), h.f.plan);
+    expect(h.client.get(scope).reviewsToday).toEqual({ dayKey: '2026-10-26', elsewhere: 1 });
+  });
+
+  it('counts only on the household day it was read for', () => {
+    expect(reviewedElsewhereOn({ dayKey: '2026-10-26', elsewhere: 2 }, '2026-10-26')).toBe(2);
+    // Past midnight the count is yesterday's: today starts at none.
+    expect(reviewedElsewhereOn({ dayKey: '2026-10-26', elsewhere: 2 }, '2026-10-27')).toBe(0);
+    expect(reviewedElsewhereOn(null, '2026-10-26')).toBe(0);
+    expect(reviewedElsewhereOn({ dayKey: '2026-10-26', elsewhere: -1 }, '2026-10-26')).toBe(0);
   });
 });

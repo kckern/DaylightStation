@@ -1,4 +1,4 @@
-import { applyCoachEvent, coachSummary, createCoachPlan, coachTaskKey, isGoldWork, projectCoach, COACH_VERSION, MAX_DRILL_DEPTH } from '#shared/music/learnCoach.mjs';
+import { applyCoachEvent, coachSummary, createCoachPlan, coachTaskKey, isGoldWork, projectCoach, reviewsPlayedOn, COACH_VERSION, MAX_DRILL_DEPTH } from '#shared/music/learnCoach.mjs';
 import { resolveSkipMode, stepAccess } from '#shared/music/learnSkipping.mjs';
 import { practiceKeyOfScore as keyOfScore } from '../../portable/music/practiceKey.mjs';
 
@@ -102,10 +102,27 @@ export class PianoLearnCoachService {
     return { state, revision: state?.revision ?? 0, duplicate,
       legacy: { fingerprint: record.fingerprint, learn: record.learn, measures: record.measures, polish: record.polish } };
   }
+  /**
+   * Reviews the learner played today in their OTHER pieces (Stage 5): the household day's two reviews are one cap across
+   * pieces, so the kiosk projects this piece with them (`projectCoach({ reviewedElsewhere })`) when the day still matches.
+   * Null without a household timezone or when the records cannot be listed (the kiosk then caps per piece).
+   */
+  #reviewsToday(userId, scoreKey) {
+    if (!this.timezone || typeof this.datastore.listPractice !== 'function') return null;
+    try {
+      const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: this.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(this.clock());
+      const elsewhere = (this.datastore.listPractice(userId) ?? []).filter((entry) => entry?.scoreKey !== scoreKey)
+        .reduce((sum, entry) => sum + reviewsPlayedOn(entry.record?.learnCoach, dayKey), 0);
+      return { dayKey, elsewhere };
+    } catch (error) {
+      this.logger?.warn?.('piano.learn.coach.reviews-today-unreadable', { userId, scoreKey, error: error.message });
+      return null;
+    }
+  }
   async get(userId, scoreKey, wanted = null) {
     return this.#serial(userId, scoreKey, () => {
       this.#scope(userId, scoreKey);this.#recover(userId, scoreKey);
-      return this.#response(this.#scope(userId, scoreKey), wanted?.fingerprint ? wanted : null);
+      return { ...this.#response(this.#scope(userId, scoreKey), wanted?.fingerprint ? wanted : null), reviewsToday: this.#reviewsToday(userId, scoreKey) };
     });
   }
   #plan(source, scoreKey) {

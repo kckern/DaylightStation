@@ -9,7 +9,7 @@ import PassageCoin from '../modes/SheetMusic/PassageCoin.jsx';
 import Icon from '../../ui/icons/Icon.jsx';
 import GemIcon from '../../../../../../frontend/src/lib/icons/GemIcon.jsx';
 import { polishStone } from '../modes/SheetMusic/polishAwards.js';
-import { cardBadge, coinLayout, lessonNumber, lessonTitle, nextSkill, nextStep, passageFaded, pieceLabel, scoreHeading, shownCard, stripGroups, piecePolishing, swipeTarget } from './deskModel.js';
+import { cardBadge, coinLayout, lessonNumber, lessonTitle, nextSkill, nextStep, passageFaded, pieceLabel, quickCheckLabel, scoreHeading, shownCard, stripGroups, piecePolishing, swipeTarget } from './deskModel.js';
 import useCardSwipe from './useCardSwipe.js';
 import { coursesDisabledFor } from '../courseAccessPolicy.js';
 import './PianoHomeDesk.scss';
@@ -53,7 +53,7 @@ export function PassageMap({ piece, focusId }) {
         const current = passage.id === focusId;
         return (
           <i key={passage.id} data-state={passage.state} data-current={current || undefined} data-faded={passageFaded(passage, current) || undefined}>
-            <PassageCoin state={passage.state} size="100%" />
+            <PassageCoin state={passage.state} size="100%" dull={passage.due === true} />
           </i>
         );
       })}
@@ -173,6 +173,8 @@ const TABS = [
  */
 function ChildPanel({ group, card, disabled, onChoose, onSwipe, onOpen }) {
   const [enter, setEnter] = useState(null);
+  // A Quick check card is named by its piece's title (read once per score, shared with the card).
+  const checkTitle = usePrintedTitle(card.quickCheck ? card.piece.scoreId : null);
   const many = group.cards.length > 1;
   const swipe = useCardSwipe({
     enabled: many && !disabled,
@@ -209,7 +211,7 @@ function ChildPanel({ group, card, disabled, onChoose, onSwipe, onOpen }) {
         {...swipe.handlers}>
         <button type="button" key={card.key} className="piano-desk__card" data-kind={card.kind} disabled={disabled}
           data-rows={rows} data-enter={enter || undefined}
-          aria-label={card.kind === 'piece' ? pieceLabel(card.name, card.piece) : `${card.name}: ${card.course.next?.title ?? card.course.courseTitle}`}
+          aria-label={card.quickCheck ? quickCheckLabel(card.name, checkTitle) : card.kind === 'piece' ? pieceLabel(card.name, card.piece) : `${card.name}: ${card.course.next?.title ?? card.course.courseTitle}`}
           onClick={() => onOpen(card)}>
           {card.kind === 'piece' ? <PieceCard card={card} /> : <CourseCard card={card} />}
         </button>
@@ -259,7 +261,11 @@ export default function PianoHomeDesk({ disabled, onOpenPassage, onOpenCourse, c
     setChosen((prev) => ({ ...prev, [userId]: to }));
   };
   const open = (card) => {
-    if (card.kind === 'piece' && piecePolishing(card.piece)) {
+    if (card.quickCheck) {
+      // A due review in another piece: open that piece on the passage to check.
+      logger.info('piano.desk.open-review', { userId: card.userId, scoreId: card.piece.scoreId, passageId: card.focus?.id ?? null });
+      onOpenPassage?.(card.userId, card.piece.scoreId, card.focus?.id);
+    } else if (card.kind === 'piece' && piecePolishing(card.piece)) {
       // All Gold: the next thing is Polish, the whole piece with the metronome.
       logger.info('piano.desk.open-polish', { userId: card.userId, scoreId: card.piece.scoreId });
       onOpenPassage?.(card.userId, card.piece.scoreId, null, { mode: 'polish' });

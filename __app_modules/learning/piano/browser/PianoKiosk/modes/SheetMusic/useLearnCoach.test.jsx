@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { createCoachPlan, applyCoachEvent } from '../../../../../../../shared/music/learnCoach.mjs';
 
-const h = vi.hoisted(() => ({ user: 'learner4', states: new Map(), calls: [], defer: null, logs: [] }));
+const h = vi.hoisted(() => ({ user: 'learner4', states: new Map(), calls: [], defer: null, logs: [], reviewsToday: undefined }));
 vi.mock('../../PianoUserContext.jsx', () => ({ usePianoUser: () => ({ currentUser: h.user }) }));
 vi.mock('../../PianoConfig.jsx', () => ({ usePianoKioskConfigOptional: () => ({ config: { timezone: 'America/Los_Angeles' } }) }));
 vi.mock('../../../../../../../frontend/src/lib/logging/Logger.js', () => ({ default: () => ({ child: () => ({ info() {}, warn() {}, error() {}, sampled: (...args) => h.logs.push(args) }) }) }));
@@ -12,12 +12,12 @@ vi.mock('../../../../../../../frontend/src/lib/api.mjs', () => ({ DaylightAPI: a
   const user = path.split('/users/')[1].split('/')[0];
   if (path.endsWith('/attempts')) { if (h.defer) await h.defer;return body; }
   if (method === 'POST') h.states.set(user, applyCoachEvent(h.states.get(user), body.event, { plan, now: '2026-10-26T18:00:00Z', dayKey: '2026-10-26' }));
-  const state = h.states.get(user) ?? null;return { state, revision: state?.revision ?? 0, legacy: {} };
+  const state = h.states.get(user) ?? null;return { state, revision: state?.revision ?? 0, legacy: {}, ...(method === 'POST' || h.reviewsToday === undefined ? {} : { reviewsToday: h.reviewsToday }) };
 } }));
 import useLearnCoach from './useLearnCoach.js';
 const plan = createCoachPlan({ scoreId: 'files:test.musicxml', fingerprint: 'content-a', segments: [{ id: 'opening', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }], tempoMap: [{ onsetQuarter: 0, bpm: 100 }] });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1 }, verdict: { passed: true }, diagnostics: { expected_notes: 3, matched_notes: 3, wrong_notes: 0, missed_notes: 0 } };
-beforeEach(() => { localStorage.clear();h.user = 'learner4';h.states.clear();h.calls = [];h.defer = null;h.logs = []; });
+beforeEach(() => { localStorage.clear();h.user = 'learner4';h.states.clear();h.calls = [];h.defer = null;h.logs = [];h.reviewsToday = undefined; });
 
 describe('Learn coaching lifecycle', () => {
   it('loads and saves after React replays the effect lifecycle in StrictMode', async () => {
@@ -110,5 +110,30 @@ describe('the piece\'s freshness log', () => {
     const other = renderHook(() => useLearnCoach({ plan }));
     await waitFor(() => expect(other.result.current.loaded).toBe(true));
     expect(h.logs.filter(([event]) => event === 'piano.learn.freshness.piece')).toHaveLength(0);
+  });
+});
+
+describe('the household cap across pieces (Stage 5)', () => {
+  const flush = async () => { for (let i = 0; i < 10; i += 1) await act(async () => { await Promise.resolve(); }); };
+  // A piece certified weeks ago, with a rollout day before it: its unit is due for review today.
+  const older = createCoachPlan({ scoreId: 'files:test.musicxml', fingerprint: 'content-a', segments: [{ id: 'opening', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }],
+    tempoMap: [{ onsetQuarter: 0, bpm: 100 }], freshness: { rolloutDay: '2026-10-01' } });
+  const check = older.tasks.find((task) => task.assist === 'none');
+  const certified = () => ['c1', 'c2'].reduce((state, id) => applyCoachEvent(state, { id, type: 'outcome', task: check, result: good }, { plan: older, now: '2026-10-10T18:00:00Z', dayKey: '2026-10-10' }), undefined);
+  const open = async (reviewsToday) => {
+    h.states.set('learner4', certified());h.reviewsToday = reviewsToday;
+    const { result } = renderHook(() => useLearnCoach({ plan: older }));
+    await flush();
+    return result.current.projection.dueReviews.map((task) => task.passageId);
+  };
+  it('two reviews played today in other pieces leave this piece none; on another day they do not count', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-10-26T18:00:00Z'));
+      expect(await open(null)).toEqual(['opening']);
+      expect(await open({ dayKey: '2026-10-26', elsewhere: 1 })).toEqual(['opening']);
+      expect(await open({ dayKey: '2026-10-26', elsewhere: 2 })).toEqual([]);
+      expect(await open({ dayKey: '2026-10-25', elsewhere: 2 })).toEqual(['opening']);
+    } finally { vi.useRealTimers(); }
   });
 });

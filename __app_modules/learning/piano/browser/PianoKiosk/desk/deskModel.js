@@ -51,8 +51,13 @@ export function stripCards({ pieces, courses }) {
     const piece = deskPlayer?.piece ?? null;
     const course = coursePlayer?.courses?.[0] ?? null;
     const name = deskPlayer?.name ?? coursePlayer?.name ?? userId;
+    // A due review queued first in another piece takes the piece slot as a Quick check of that piece (Stage 5).
+    const check = deskPlayer?.reviewPiece?.review ? deskPlayer.reviewPiece : null;
     const cards = [];
-    if (piece) cards.push({ key: `${userId}:piece`, userId, name, kind: 'piece', at: piece.practicedAt ?? '', piece, focus: piecePolishing(piece) ? null : pieceFocus(piece) });
+    if (check) {
+      cards.push({ key: `${userId}:piece`, userId, name, kind: 'piece', at: piece?.practicedAt ?? check.practicedAt ?? '', piece: check, quickCheck: true,
+        focus: check.passages?.find((passage) => passage.id === check.review.passageId) ?? null });
+    } else if (piece) cards.push({ key: `${userId}:piece`, userId, name, kind: 'piece', at: piece.practicedAt ?? '', piece, focus: piecePolishing(piece) ? null : pieceFocus(piece) });
     if (course) cards.push({ key: `${userId}:course`, userId, name, kind: 'course', at: course.lastPlayedAt ?? coursePlayer?.lastPlayedAt ?? '', course });
     return { latest: cards.map((card) => String(card.at)).sort().at(-1) ?? '', cards };
   }).filter((child) => child.cards.length)
@@ -100,6 +105,7 @@ export const lessonTitle = (title) => {
  * episode's still says which lesson is next.
  */
 export function cardBadge(card) {
+  if (card.quickCheck) return { level: 'silver', label: 'Quick check' };
   const { silver, total, polish, pieceSilver } = card.piece;
   if (piecePolishing(card.piece)) {
     if (polish?.diamond === true) return { level: 'diamond', label: 'Diamond' };
@@ -129,6 +135,7 @@ export function lessonNumber(course) {
 export function nextStep(card) {
   // An assigned piece (or a track's first score) not practised yet: the server sends it with no passages.
   if (card.kind === 'piece' && card.piece?.fresh === true) return 'Start here';
+  if (card.kind === 'piece' && card.quickCheck) return passageBars(card.focus);
   if (card.kind === 'piece') return piecePolishing(card.piece) ? 'Whole piece' : passageBars(card.focus);
   const number = lessonNumber(card.course);
   return number ? `Lesson ${number}` : '';
@@ -140,6 +147,7 @@ export function nextStep(card) {
  * Nothing while polishing: the card opens Polish, not that skill.
  */
 export const nextSkill = (card) => {
+  if (card.kind === 'piece' && card.quickCheck) return String(card.piece.review?.label ?? '').trim();
   if (card.kind !== 'piece' || piecePolishing(card.piece)) return '';
   const label = String(card.piece?.next?.label ?? '').trim();
   // On the day the piece got Silver nothing is next until its Gold steps open: the same words as the Learn rail.
@@ -217,6 +225,9 @@ export const coinSize = (count, extra = 0) => coinLayout(count, extra).size;
 
 // A passage's first certificate is Bronze; Silver is the piece played through (its joins).
 export const pieceCount = (piece) => `${piece.silver} of ${piece.total} Bronze`;
+
+/** A Quick check card's name for a screen reader: a due review in a piece other than the child's own. */
+export const quickCheckLabel = (name, title) => `${name}: Quick check: ${title}`;
 
 /** A piece card's name for a screen reader: the Silver count, and the Polish stone when it holds one. */
 export const pieceLabel = (name, piece) => {

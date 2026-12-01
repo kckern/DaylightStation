@@ -20,8 +20,17 @@
  * other learner's track. An assigned piece, or a track, with nothing practised
  * yet shows fresh (no passages, `fresh: true`). An entry is one learner's only;
  * see ../deskAssignment.mjs.
+ *
+ * Due reviews (freshness, Stage 5): each passage carries `due`, so the strip draws
+ * its coin dull like the Learn rail. The household day's REVIEWS_PER_SITTING is one
+ * cap across a child's pieces: reviews played today in every piece are counted first
+ * (`reviewsPlayedOn`), and each piece is projected with the ones played elsewhere, so
+ * no piece recommends a third. `reviews` is the child's line across pieces: each
+ * piece's queue oldest first, taken round robin (pieces by their oldest due day),
+ * capped at what is left of the two. When its first entry is in a piece other than
+ * the card's, `reviewPiece` is that piece, for the strip's Quick check card.
  */
-import { passageProgress } from '#shared/music/learnCoach.mjs';
+import { passageProgress, reviewsPlayedOn, REVIEWS_PER_SITTING } from '#shared/music/learnCoach.mjs';
 import { projectRecord, recordFingerprint, recordSegments } from '../coachRecordProjection.mjs';
 import { practiceKeyOfScore } from '../../../portable/music/practiceKey.mjs';
 import { inTrack, resolveDeskAssignments } from '../deskAssignment.mjs';
@@ -31,6 +40,24 @@ export { practiceKeyOfScore };
 function latestActivity(record) {
   return [record?.learnCoach?.evidence?.at?.(-1)?.at, record?.learnCoach?.summary?.updatedAt, record?.updatedAt]
     .filter(Boolean).map(String).sort().at(-1) ?? '';
+}
+
+/** A piece as the desk answers it: its own queue stays on the server (the child's review line carries it). */
+const strip = ({ dueReviews: _queue, ...piece }) => piece;
+
+/**
+ * A child's due reviews across pieces for today: each piece's queue oldest due day first, the pieces in order of their
+ * oldest due day, taken one from each in turn (round robin) and capped at `left` (what remains of the household day's two).
+ */
+export function reviewLine(pieces, left = REVIEWS_PER_SITTING) {
+  const queues = pieces.map((piece) => [...(piece.dueReviews ?? [])].sort((a, b) => String(a.dueDay).localeCompare(String(b.dueDay))))
+    .filter((queue) => queue.length)
+    .sort((a, b) => String(a[0].dueDay).localeCompare(String(b[0].dueDay)));
+  const line = [];
+  for (let round = 0; line.length < left && queues.some((queue) => queue.length > round); round += 1) {
+    for (const queue of queues) if (queue[round] && line.length < left) line.push(queue[round]);
+  }
+  return line;
 }
 
 export class GetPianoDesk {
@@ -58,7 +85,7 @@ export class GetPianoDesk {
     return new Intl.DateTimeFormat('en-CA', { timeZone: this.#timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
   }
 
-  #piece({ scoreKey, record }, scoreIds, dayKey) {
+  #piece({ scoreKey, record }, scoreIds, dayKey, reviewedElsewhere = 0) {
     const scoreId = record?.learnCoach?.scoreId ?? scoreIds().get(scoreKey);
     const fingerprint = recordFingerprint(record);
     if (!scoreId || !fingerprint) return null;
@@ -71,8 +98,10 @@ export class GetPianoDesk {
     const goldLadder = { tempos: piece?.goldTempos ?? learn?.goldTempos, minBpm: piece?.minBpm ?? learn?.minBpm };
     // Freshness's rollout day: household-only, as the kiosk resolves it.
     const freshness = learn?.freshness;
-    const projection = projectRecord({ record, scoreId, segments, certification, goldLadder, freshness, dayKey });
-    const passages = projection.segments.filter((segment) => segment.kind !== 'join').map(passageProgress);
+    const projection = projectRecord({ record, scoreId, segments, certification, goldLadder, freshness, dayKey, reviewedElsewhere });
+    // `due`: the unit's freshness review is due, so its coin is drawn dull (as on the Learn rail).
+    const passages = projection.segments.filter((segment) => segment.kind !== 'join')
+      .map((segment) => ({ ...passageProgress(segment), due: Boolean(projection.freshness?.[segment.id]?.due) }));
     // A piece someone only opened or tried is not one they are learning.
     if (!passages.some((passage) => passage.steps.done > 0 || passage.state === 'silver' || passage.state === 'gold')) return null;
     const next = projection.recommended;
@@ -86,6 +115,9 @@ export class GetPianoDesk {
       // The day the Gold lap's Gold steps open, on the day the piece got Silver (else null): the card says so.
       goldOpensOn: projection.goldOpensOn ?? null,
       passages,
+      // This piece's queue of due reviews for today (already within the household cap), oldest due day first.
+      dueReviews: projection.dueReviews.map((task) => ({ scoreId, scoreKey, passageId: task.passageId, skill: task.skill, label: task.label,
+        start: task.range.start, end: task.range.end, dueDay: projection.freshness?.[task.passageId]?.dueDay ?? null })),
     };
   }
 
@@ -109,11 +141,14 @@ export class GetPianoDesk {
   #pieces(userId, scoreIds, dayKey, limit) {
     const records = [...(this.#datastore.listPractice(userId) ?? [])]
       .sort((a, b) => latestActivity(b.record).localeCompare(latestActivity(a.record)));
+    // Reviews played today in each record, so every piece is projected with the ones played in the others.
+    const played = records.map((entry) => reviewsPlayedOn(entry.record?.learnCoach, dayKey));
+    const total = played.reduce((sum, count) => sum + count, 0);
     const pieces = [];
     const seen = new Set();
-    for (const entry of records) {
+    for (const [index, entry] of records.entries()) {
       let piece = null;
-      try { piece = this.#piece(entry, scoreIds, dayKey); } catch (error) {
+      try { piece = this.#piece(entry, scoreIds, dayKey, total - played[index]); } catch (error) {
         this.#logger.warn?.('piano.desk.record_skipped', { userId, scoreKey: entry.scoreKey, error: error.message });
       }
       // Two records can name one score (an older key beside a coached one): the newer wins.
@@ -122,6 +157,7 @@ export class GetPianoDesk {
       pieces.push({ ...piece, polish: this.#polish(userId, piece.scoreId) });
       if (pieces.length >= limit) break;
     }
+    pieces.reviewsLeft = Math.max(0, REVIEWS_PER_SITTING - total);
     return pieces;
   }
 
@@ -131,8 +167,13 @@ export class GetPianoDesk {
   }
 
   #player(userId, scoreIds, dayKey, assignments) {
-    const piece = this.#card(userId, this.#pieces(userId, scoreIds, dayKey, Infinity), assignments, scoreIds);
-    return { userId, name: this.#name(userId), piece };
+    const pieces = this.#pieces(userId, scoreIds, dayKey, Infinity);
+    const piece = this.#card(userId, pieces, assignments, scoreIds);
+    const reviews = reviewLine(pieces, pieces.reviewsLeft);
+    const top = reviews[0];
+    const other = top && top.scoreId !== piece?.scoreId ? pieces.find((item) => item.scoreId === top.scoreId) : null;
+    return { userId, name: this.#name(userId), piece: piece && strip(piece), reviews,
+      reviewPiece: other ? { ...strip(other), review: top } : null };
   }
 
   /**
@@ -207,7 +248,8 @@ export class GetPianoDesk {
     const pieces = this.#pieces(userId, scoreIds, this.#dayKey(), Infinity);
     // The strip's card leads, so the picker and the home card never disagree.
     const card = this.#card(userId, pieces, this.#assignments(), scoreIds);
-    return { userId, name: this.#name(userId), pieces: card ? [card, ...pieces.filter((piece) => piece.scoreId !== card.scoreId)] : pieces };
+    const listed = card ? [card, ...pieces.filter((piece) => piece.scoreId !== card.scoreId)] : pieces;
+    return { userId, name: this.#name(userId), pieces: listed.map(strip) };
   }
 
   execute() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { piecePolishing, cardBadge, coinLayout, coinSize, lessonNumber, lessonTitle, nextSkill, swipeTarget, mapColumns, mapRows, nextStep, passageBars, passageFaded, pieceCount, pieceFocus, pieceLabel, relativeTime, scoreHeading, shownCard, stripCards, stripGroups } from './deskModel.js';
+import { piecePolishing, quickCheckLabel, cardBadge, coinLayout, coinSize, lessonNumber, lessonTitle, nextSkill, swipeTarget, mapColumns, mapRows, nextStep, passageBars, passageFaded, pieceCount, pieceFocus, pieceLabel, relativeTime, scoreHeading, shownCard, stripCards, stripGroups } from './deskModel.js';
 
 const passages = [{ id: 'a', start: 0, end: 4, state: 'silver' }, { id: 'b', start: 5, end: 8, state: 'todo' }];
 const piece = { total: 2, silver: 1, gold: 0, practicedAt: '2026-11-18T10:00:00Z', next: { passageId: 'b' }, nextPassageId: 'a', passages };
@@ -164,3 +164,28 @@ describe('deskModel', () => {
     expect(shownCard({ userId: 'a', cards: [] })).toBeNull();
   });
 });
+
+describe('the Quick check card (Stage 5: due reviews across pieces)', () => {
+  const other = { scoreId: 'files:other.mxl', total: 2, silver: 2, gold: 2, polishReady: true, practicedAt: '2026-11-10T10:00:00Z',
+    passages: [{ id: 'x', start: 0, end: 3, state: 'gold', due: true }, { id: 'y', start: 4, end: 7, state: 'gold' }],
+    review: { scoreId: 'files:other.mxl', passageId: 'x', skill: 'mastery', label: 'Play it at full speed', start: 0, end: 3, dueDay: '2026-11-12' } };
+  const cardsOf = (reviewPiece) => stripCards({ pieces: [{ userId: 'a', name: 'A', piece, reviewPiece }], courses: [{ userId: 'a', courses: [course] }] });
+
+  it('takes the piece slot when the top review is in another piece, at its review passage', () => {
+    const [card] = cardsOf(other);
+    expect(card).toMatchObject({ kind: 'piece', key: 'a:piece', quickCheck: true, piece: other, at: piece.practicedAt });
+    expect(card.focus.id).toBe('x');
+    expect(cardBadge(card)).toEqual({ level: 'silver', label: 'Quick check' });
+    // The review's bars and words, even on a piece that is open for Polish.
+    expect(nextStep(card)).toBe('Bars 1–4');
+    expect(nextSkill(card)).toBe('Play it at full speed');
+    expect(quickCheckLabel('A', 'Other Song')).toBe('A: Quick check: Other Song');
+  });
+
+  it('without one, the slot is the child\'s piece as before', () => {
+    const [card] = cardsOf(null);
+    expect(card.quickCheck).toBeUndefined();
+    expect(card.piece).toBe(piece);
+  });
+});
+

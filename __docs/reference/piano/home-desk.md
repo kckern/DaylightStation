@@ -102,6 +102,22 @@ or long-pressed out of the card.
   bar with the percent of lessons done. There is no badge: the still says which lesson
   is next. Tapping plays that lesson.
 
+### Due reviews
+
+A passage whose freshness review is due ([sheet-music-player.md](sheet-music-player.md#freshness-a-due-units-coin-is-drawn-dull))
+draws its coin **dull** on the passage map, the same dulled metal as the Learn rail (`passage.due` from the desk,
+`PassageCoin` `dull`; no filter or opacity). The office piece picker's coins do the same.
+
+A child's due reviews are one line across their pieces (`players[].reviews`): each piece's queue oldest due day first,
+the pieces in order of their oldest due day, taken one from each in turn (round robin, `reviewLine` in
+`GetPianoDesk.mjs`), at most the household day's **two in total**, less the reviews already played today in any piece.
+When the first one is in a piece other than the card's, the piece slot shows that piece as a **Quick check** card
+(`players[].reviewPiece`, the piece with its `review`): the same card, badge **Quick check**, the review's bars and the
+review's step words (`Play it on your own`), named `Ada: Quick check: <title>` for a screen reader. A tap opens that
+piece on the review passage (`piano.desk.open-review`, info, `{ userId, scoreId, passageId }`). When the first review
+is in the card's own piece the card needs nothing more: its `next` already is the review. Once the review is played or
+skipped the line moves on, and with none left the child's own piece is back.
+
 Tapping a card also makes that child the current player (owner-requested 2026-07-28).
 Choosing a player otherwise stays in the "Who's playing" modal. A child with neither
 a piece nor a course has no card.
@@ -154,6 +170,7 @@ included), the rest follow newest first. The office screen's Sheet Music piece p
 reads it (`sheet-music-player.md`, Office screen); its first piece is always the strip's card.
 
 `GET /api/v1/piano/activity/desk` returns each roster child's card piece ([Which piece](#which-piece)), with its `cover` when the library has one, and
+`reviews` and `reviewPiece` ([Due reviews](#due-reviews); each passage carries `due`), and
 `polish: { gem, diamond }`: the piece's Polish awards, read from the piece log
 (`polish-gem` / `polish-diamond` entries; an unreadable log answers both false and
 logs `piano.desk.polish_unreadable`). Each piece is
@@ -207,5 +224,5 @@ Curfew applies only on the piano's own tablet (the client whose kiosk device id 
 check disable every card and tab. Under curfew an owed lesson is shown alone, without the
 strip or the Sheet Music column (see [README.md](./README.md), Curfew). An owed video lesson replaces the tiles, but not the strip, with that lesson and a 224px column beside it: the child's latest piece (`LatestPieceCard`: poster, play disc, Silver count, title; one tap opens it at its next passage) over the Sheet Music tile (browse every score): sheet music is the one mode an owed lesson leaves open (owner, 2026-11-19), through that tile or a piece card on the strip. A PianoChallenge still takes the whole screen. The lesson is one card that is one button: the course poster on the left, then the lesson title over the lesson's still, which fills its area (cropping slightly rather than leaving a band), with a small play disc on it. There is no separate Start button, and no description, course or unit line.
 
-Logs: `piano.desk.view` (the cards shown), `piano.desk.tab`, `piano.desk.swipe`, `piano.desk.open-passage`, `piano.desk.open-polish`, `piano.desk.open-course`, server
+Logs: `piano.desk.view` (the cards shown), `piano.desk.tab`, `piano.desk.swipe`, `piano.desk.open-passage`, `piano.desk.open-polish`, `piano.desk.open-review`, `piano.desk.open-course`, server
 `piano.desk.record_skipped`, `piano.desk.player_skipped`, `piano.sheetmusic.learn-read-failed`, `piano.sheetmusic.learn-invalid`.

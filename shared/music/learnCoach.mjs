@@ -614,7 +614,20 @@ function freshCertificate(state, segment) {
 const unitFreshness = (plan, state, segment, dayKey) => freshnessOf({ certificate: freshCertificate(state, segment), entry: state.retention?.[segment.id] ?? null,
   dayKey, id: segment.id, rolloutDay: plan.freshness?.rolloutDay });
 
-export function projectCoach({ plan, state, legacy = {}, dayKey }) {
+/**
+ * How many units a review touched on `dayKey` in one piece's state: a refresh or a lapse writes `retention[unit].lastDay`.
+ * The household cap (REVIEWS_PER_SITTING) is counted across every piece, so the home desk and the kiosk add these up.
+ */
+export function reviewsPlayedOn(state, dayKey) {
+  if (!dayKey || !state?.retention) return 0;
+  return Object.values(state.retention).filter((entry) => entry?.lastDay === dayKey).length;
+}
+
+/**
+ * `reviewedElsewhere`: reviews already played today in the learner's OTHER pieces (the cap is per household day across
+ * pieces, Stage 5). The home desk counts them from every record; the kiosk gets the count with the coach state it loads.
+ */
+export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhere = 0 }) {
   const current = stateFor(plan, state);
   const compatibleLegacy = !legacy.fingerprint?.contentSha256 || legacy.fingerprint.contentSha256 === plan.fingerprint ? legacy : {};
   const segments = plan.segments.map((segment) => segmentProjection(plan, current, compatibleLegacy, segment, dayKey));
@@ -717,7 +730,7 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
     const timed = segment.tasks.filter((task) => task.track === 'gold' && task.mode === 'cued' && !task.rhythm && sameParts(task.parts, segment.playableParts));
     return timed.find((task) => task.mastery) ?? [...timed].sort((a, b) => b.tempoPercent - a.tempoPercent)[0] ?? null;
   };
-  const reviewedToday = dayKey ? Object.values(current.retention ?? {}).filter((entry) => entry?.lastDay === dayKey).length : 0;
+  const reviewedToday = reviewsPlayedOn(current, dayKey) + (Number.isInteger(reviewedElsewhere) && reviewedElsewhere > 0 ? reviewedElsewhere : 0);
   const dueReviews = !dayKey ? [] : segments
     .filter((segment) => freshness[segment.id]?.due && !segment.silverGated && current.reviewSkipped?.[segment.id] !== dayKey && !setAsideToday(segment.id))
     .map((segment) => ({ segment, task: reviewOf(segment) })).filter((item) => item.task)
@@ -762,6 +775,13 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
 }
 
 const certificateStamp = (value) => (value ? value.at ?? 'legacy' : null);
+function freshSummary(freshness = {}) {
+  const units = Object.entries(freshness ?? {}).filter(([, value]) => value)
+    .map(([id, value]) => ({ id, dueDay: value.dueDay, level: value.level, due: Boolean(value.due) }))
+    .sort((a, b) => a.dueDay.localeCompare(b.dueDay) || a.id.localeCompare(b.id));
+  const ahead = units.filter((unit) => !unit.due).map((unit) => unit.dueDay);
+  return { due: units.filter((unit) => unit.due).length, nextDueDay: ahead[0] ?? null, units };
+}
 
 /** The per-passage mastery other surfaces read, stored with each saved coaching event. */
 export function coachSummary(projection, { now, state = projection.state }) {
@@ -772,6 +792,8 @@ export function coachSummary(projection, { now, state = projection.state }) {
     joins: projection.piece.joins, pieceSilver: projection.piece.pieceSilver,
     passages: projection.segments.filter((segment) => segment.kind !== 'join').map((segment) => ({ id: segment.id, start: segment.inMeasure, end: segment.outMeasure, parts: segment.playableParts,
       silver: certificateStamp(segment.certification.silver), gold: certificateStamp(segment.certification.gold) })),
+    // FRESHNESS (Stage 5): every certified unit's schedule, how many are due, and the next day one falls due.
+    fresh: freshSummary(projection.freshness),
     updatedAt: now };
 }
 

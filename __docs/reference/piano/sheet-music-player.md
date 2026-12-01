@@ -857,7 +857,8 @@ all its notes, each struck since the cursor arrived, are down at the same moment
 
 Each saved coaching event stores `learnCoach.summary` in the practice record:
 `total`, `silver`, `gold`, `nextPassageId`, `setAside`, `updatedAt` and `passages[]`
-with `id`, `start`, `end`, `silver` and `gold`. Certification values are timestamps,
+with `id`, `start`, `end`, `silver` and `gold`, and `fresh: { due, nextDueDay, units: [{ id, dueDay, level, due }] }`
+(every certified unit's freshness, how many are due, and the next day one falls due). Certification values are timestamps,
 `legacy`, or null. Logs: `piano.learn.silver-check`, `piano.learn.certified`,
 `piano.learn.set-aside`.
 
@@ -2624,7 +2625,9 @@ the same coin and letter, its metal about 35% less saturated and 12% of the way 
 `DULL_SATURATION` / `DULL_DARKEN` in `PassageCoin.jsx`), its light sheen ring drawn in the face colour so it reads
 matte, and no shine animation. Silver is nearly achromatic, so the darkening and the missing sheen are what show on a
 joined coin. All of it is mixed into the coin's own fills, since state is never carried by opacity or a CSS filter. The
-home strip's coins come from `passageProgress`, not the rail, and are not dulled.
+home strip and the office piece picker draw letterless coins from the desk's passages, which carry `due`
+(`GetPianoDesk`, from `projection.freshness`); `PassageCoin` with `dull` passes the same dulled metal to `CoinIcon` as its
+`palette`, with class `is-dull`, so the rail and the desk agree ([home-desk.md](home-desk.md#due-reviews)).
 
 **Rollout seeding.** A coin earned before freshness existed would otherwise all come due on day one. Any certificate
 whose natural first due day falls before the rollout day (or that has no date, such as a legacy one) is spread over
@@ -2657,7 +2660,13 @@ never forced. Reviews pay nothing and never change a certification.
 `dueDay` first (ties in plan order). Left out: a unit held on its Silver bar (`silverGated`; its clean check is already
 the recommendation), a unit skipped today (`state.reviewSkipped[unitId] === dayKey`) and a unit set aside today. At most
 **two** a household day (`REVIEWS_PER_SITTING`), counting the reviews already played that day (a refresh or a lapse
-writes `state.retention[unitId].lastDay`). With the rollout spread of old coins over seven days, no sitting gets more.
+writes `state.retention[unitId].lastDay`, counted by `reviewsPlayedOn`). The two are **one cap across the learner's
+pieces**: `projectCoach({ reviewedElsewhere })` subtracts the reviews played today in their other pieces. The kiosk gets
+that count with the coach state it loads (`GET …/practice/:scoreKey/coach` answers `reviewsToday: { dayKey, elsewhere }`,
+from every other practice record; `reviewedElsewhereOn` counts it only while the household day still matches, and null,
+when the server has no timezone or cannot list the records, means a per-piece cap); the home desk counts it from every
+record itself. So a third review is never recommended after two in other pieces. With the rollout spread of old coins
+over seven days, no sitting gets more.
 Each entry is the unit's proof task flagged `review: true, reason: 'freshness'`, with the same key as the step:
 
 | Unit | Its review |

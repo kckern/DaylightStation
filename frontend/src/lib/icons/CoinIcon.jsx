@@ -11,7 +11,9 @@
  * `metal` picks a palette: 'gold' (the original fills, and the default) or
  * 'silver'. `color` (a hex) is the escape hatch shared with TicketIcon and
  * GemIcon. It rebuilds the five roles as a tint ladder around that one colour
- * (`iconColor.relight`) and wins over `metal`. The only id is the labelled
+ * (`iconColor.relight`) and wins over `metal`. `palette` (all five roles as
+ * hexes) draws exactly those fills and wins over both: how a caller draws a
+ * variant of a metal, such as the piano's dulled coin. The only id is the labelled
  * <title>'s, from useId, so a board can draw any number of these.
  */
 import { useId } from 'react';
@@ -60,15 +62,19 @@ const PATHS = [
   ['light', 'M26.457 11.757a.529.529 0 0 1-.529.529H10.071a.53.53 0 0 1 0-1.058l15.857.003a.527.527 0 0 1 .529.526z'],
 ];
 
+const ROLES = ['rim', 'face', 'highlight', 'inner', 'light'];
+const fullPalette = (palette) => Boolean(palette) && ROLES.every((role) => typeof palette[role] === 'string' && HEX.test(palette[role]));
+
 export default function CoinIcon({
   metal = 'gold',
   size = '1em',
   color = null,
+  palette = null,
   label = null,
   className = '',
 }) {
   const titleId = `coin-${useId().replace(/[^a-zA-Z0-9]/g, '')}-title`;
-  const paint = coinPalette(metal, color);
+  const paint = fullPalette(palette) ? palette : coinPalette(metal, color);
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"

@@ -136,6 +136,24 @@ describe('acknowledged piano coaching', () => {
     });
   });
 
+  describe('reviews played today in the learner\'s other pieces (Stage 5: one household cap across pieces)', () => {
+    const retentionOn = (lastDay, ids) => ({ learnCoach: { retention: Object.fromEntries(ids.map((id) => [id, { level: 1, lapses: 0, lastDay, dueDay: '2026-11-01' }])) } });
+    it('counts them for the household day, leaving out this piece', async () => {
+      const f = pianoCoachFixture();
+      f.records.set(`learner4/${SCORE}`, retentionOn('2026-10-26', ['x']));
+      f.records.set('learner4/other-piece', retentionOn('2026-10-26', ['a', 'b']));
+      f.records.set('learner4/older-piece', retentionOn('2026-10-25', ['a']));
+      f.records.set('learner5/theirs', retentionOn('2026-10-26', ['a']));
+      // The fixture clock is 2026-10-26 18:00 UTC: 11:00 that day in the household's timezone.
+      expect((await new PianoLearnCoachService(f).get('learner4', SCORE)).reviewsToday).toEqual({ dayKey: '2026-10-26', elsewhere: 2 });
+    });
+    it('is null without a household timezone, or when the records cannot be listed', async () => {
+      const f = pianoCoachFixture();
+      expect((await new PianoLearnCoachService({ ...f, timezone: null }).get('learner4', SCORE)).reviewsToday).toBeNull();
+      const broken = { ...f.datastore, listPractice: () => { throw new Error('disk'); } };
+      expect((await new PianoLearnCoachService({ ...f, datastore: broken }).get('learner4', SCORE)).reviewsToday).toBeNull();
+    });
+  });
   it('rejects reuse of an event ID with a different task payload', async () => {
     const f = pianoCoachFixture();const s = new PianoLearnCoachService(f);const body = f.outcome('attempt-one');
     await s.record('learner4', SCORE, body);

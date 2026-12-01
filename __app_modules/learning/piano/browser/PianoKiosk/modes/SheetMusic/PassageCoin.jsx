@@ -74,14 +74,18 @@ export function LetterCoin({ state, letter, size = '1em', ring = 'silver', class
  * bronze coin (a passage), silver coin (a join) and gold coin. With a `letter`
  * it is the lettered coin or disc of the Learn path instead: a plain disc is a
  * passage not started, wearing a small tomato when `tomato` is on. The path, the board and the Silver and Gold
- * ceremonies all draw this one mark.
+ * ceremonies all draw this one mark. `dull` (freshness) dulls a coin's metal, lettered or not (the home strip's and the
+ * office picker's letterless coins agree with the rail): `dulled()` into the CoinIcon's own fills, class `is-dull`.
  */
 export default function PassageCoin({ state, size = '1em', label = null, className = '', letter = null, ring, tomato = false, dull = false }) {
   if (letter != null) return <LetterCoin state={state} letter={letter} size={size} ring={ring} className={className} tomato={tomato} dull={dull} />;
   // A passage's first certificate (stored as `silver`) is BRONZE; a join's (`joined`) is the silver coin.
-  if (state === 'gold') return <CoinIcon metal="gold" size={size} label={label} className={className} />;
-  if (state === 'joined') return <CoinIcon metal="silver" size={size} label={label} className={className} />;
-  if (state === 'silver') return <CoinIcon color={BRONZE} size={size} label={label} className={`piano-passage-coin--bronze ${className}`.trim()} />;
+  const metal = state === 'gold' ? coinPalette('gold') : state === 'joined' ? coinPalette('silver') : state === 'silver' ? coinPalette('gold', BRONZE) : null;
+  const palette = dull && metal ? dullPalette(metal) : null;
+  const dullClass = palette ? ' is-dull' : '';
+  if (state === 'gold') return <CoinIcon metal="gold" palette={palette} size={size} label={label} className={`${className}${dullClass}`.trim()} />;
+  if (state === 'joined') return <CoinIcon metal="silver" palette={palette} size={size} label={label} className={`${className}${dullClass}`.trim()} />;
+  if (state === 'silver') return <CoinIcon color={BRONZE} palette={palette} size={size} label={label} className={`piano-passage-coin--bronze ${className}${dullClass}`.trim()} />;
   if (state === 'learning') return <FlowerIcon size={size} label={label} className={className} />;
   return <TomatoIcon size={size} label={label} className={className} />;
 }

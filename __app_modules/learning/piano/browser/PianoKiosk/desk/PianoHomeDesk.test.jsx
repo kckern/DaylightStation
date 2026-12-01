@@ -510,3 +510,40 @@ describe('PianoHomeDesk progress strip', () => {
     expect(handlers.onOpenPassage).toHaveBeenCalledWith('kid', fresh.scoreId, undefined);
   });
 });
+
+describe('due reviews on the strip (Stage 5)', () => {
+  beforeEach(() => {
+    __clearPianoListCache();
+    h.logs = [];
+    h.recent = { players: [] };
+  });
+  const other = { scoreId: 'files:docs/sheet-music/other.mxl', practicedAt: '2026-11-10T10:00:00Z', total: 2, silver: 2, gold: 0, pieceSilver: true,
+    next: { passageId: 'x' }, nextPassageId: 'x',
+    passages: [{ id: 'x', start: 0, end: 3, state: 'silver', due: true }, { id: 'y', start: 4, end: 7, state: 'silver', due: false }],
+    review: { scoreId: 'files:docs/sheet-music/other.mxl', passageId: 'x', skill: 'silver', label: 'Play it on your own', start: 0, end: 3, dueDay: '2026-11-12' } };
+
+  it('draws a due passage\'s coin dull, like the Learn rail', async () => {
+    const due = { ...piece, passages: piece.passages.map((p) => (p.id === 'a' ? { ...p, due: true } : p)) };
+    h.desk = { players: [{ userId: 'kid', name: 'Kid', piece: due }] };
+    mount();
+    const card = await screen.findByRole('button', { name: 'Kid: 1 of 3 Bronze' });
+    const coins = [...card.querySelectorAll('.piano-desk__map i svg')];
+    expect(coins.map((coin) => coin.classList.contains('is-dull'))).toEqual([true, false, false]);
+    // The same metal, dulled into its own fills: no filter, no opacity.
+    expect(coins[0].getAttribute('style') ?? '').not.toMatch(/filter|opacity/);
+    expect(coins[0].querySelector('circle').getAttribute('fill')).not.toBe(card.querySelector('.piano-desk__count svg circle').getAttribute('fill'));
+  });
+
+  it('shows Quick check on the piece with the review in it, and opens that passage', async () => {
+    h.desk = { players: [{ userId: 'kid', name: 'Kid', piece, reviews: [other.review], reviewPiece: other }] };
+    const { onOpenPassage } = mount();
+    const card = await screen.findByRole('button', { name: 'Kid: Quick check: Jesu Joy' });
+    expect(card.querySelector('.piano-desk__badge').textContent).toBe('Quick check');
+    expect(card.querySelector('.piano-desk__step').textContent).toBe('Bars 1–4');
+    expect(card.querySelector('.piano-desk__skill').textContent).toBe('Play it on your own');
+    fireEvent.click(card);
+    expect(onOpenPassage).toHaveBeenCalledWith('kid', other.scoreId, 'x');
+    expect(h.logs.find((log) => log.event === 'piano.desk.open-review')?.data).toEqual({ userId: 'kid', scoreId: other.scoreId, passageId: 'x' });
+  });
+});
+

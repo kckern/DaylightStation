@@ -5,7 +5,7 @@ import getLogger from '../../../../../../../frontend/src/lib/logging/Logger.js';
 import { usePianoUser } from '../../PianoUserContext.jsx';
 import { usePianoKioskConfigOptional } from '../../PianoConfig.jsx';
 import { practiceKeyOf } from './practiceKey.js';
-import { coachScopeKey, createLearnCoachClient } from './learnCoachClient.js';
+import { coachScopeKey, createLearnCoachClient, reviewedElsewhereOn } from './learnCoachClient.js';
 
 const request = (path, { method = 'GET', body } = {}) => DaylightAPI(path, body ?? {}, method);
 const freshId = () => `coach-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
@@ -56,7 +56,10 @@ export default function useLearnCoach({ plan, legacy = {} }) {
   useEffect(() => () => client.dispose(), [client]);
   const active = snapshot?.key === key ? snapshot : { state: null, legacy: {}, loaded: currentUser === 'guest', saveStatus: currentUser === 'guest' ? 'guest' : 'loading' };
   const mergedLegacy = useMemo(() => ({ ...legacy, ...active.legacy }), [legacy, active.legacy]);
-  const projection = useMemo(() => projectCoach({ plan, state: active.state, legacy: mergedLegacy, dayKey: today }), [plan, active.state, mergedLegacy, today]);
+  // The household's two reviews a day are one cap across pieces: the load says how many were played today in the others.
+  const reviewedElsewhere = reviewedElsewhereOn(active.reviewsToday, today);
+  const projection = useMemo(() => projectCoach({ plan, state: active.state, legacy: mergedLegacy, dayKey: today, reviewedElsewhere }),
+    [plan, active.state, mergedLegacy, today, reviewedElsewhere]);
   // FRESHNESS: one line per piece open with every certified unit's schedule, once the learner's state has loaded, so the
   // spread of due days (and lapses) can be read per piece in the log store. The per-passage line is LearnCoach's.
   const freshnessLogged = useRef(null);
