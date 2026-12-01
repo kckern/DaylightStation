@@ -59,6 +59,7 @@ import {
 import { SubtitleCueReview, carryForwardDecisions } from '../server/application/content-filter/SubtitleCueReview.mjs';
 import { createLogger } from '#system/logging/logger.mjs';
 import { readDotEnv } from './_env.mjs';
+import { snapTargets } from './contentfilter/snapTargets.mjs';
 
 const VA_BASE = 'https://api.vidangel.com';
 
@@ -911,22 +912,12 @@ async function main() {
     const edl = yaml.load(readFileSync(edlPath, 'utf8'));
     const overridePath = path.join(filterCacheDir(), 'overrides', `${rk}.yml`);
     const override = existsSync(overridePath) ? (yaml.load(readFileSync(overridePath, 'utf8')) || {}) : {};
-    const off = override?.sync?.offsetSec || 0;
-    const scale = override?.sync?.scale ?? 1;
     const window = Number(flags.window) || 6;
 
     // Every matchable mute cue -> its EXPECTED local time (EDL cues via sync;
     // srt addCues are already local). Whisper finds the true word boundary there.
-    const targets = [];
-    for (const c of edl.cues || []) {
-      if ((c.type !== 'mute' && c.effect !== 'mute') || !stemsFor(c.category)) continue;
-      targets.push({ kind: 'edl', id: c.id, sec: c.in * scale + off, stems: stemsFor(c.category) });
-    }
-    for (const c of override.addCues || []) {
-      if (c.effect !== 'mute' && c.type !== 'mute') continue;
-      const stems = stemsFor(c.category) || (c.label ? [c.label.toLowerCase()] : null);
-      if (stems) targets.push({ kind: 'add', id: c.id, sec: c.in, stems });
-    }
+    // Hand-added parts (source household) are never snapped (snapTargets.mjs).
+    const targets = snapTargets({ edl, override, stemsFor });
     const picked = args.includes('--limit') ? targets.slice(0, Number(flags.limit) || 10) : targets;
     console.error(`Snapping ${picked.length}/${targets.length} mute cues via Whisper (model ${flags.model}, ±${window}s)…`);
 
