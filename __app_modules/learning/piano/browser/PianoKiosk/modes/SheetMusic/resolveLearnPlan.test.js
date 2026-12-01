@@ -193,3 +193,14 @@ describe('a pickup is named, never "bar 0"', () => {
     expect(barRangeLabel('5', '5')).toBe('Bar 5');
   });
 });
+
+describe('Freshness policy', () => {
+  it('defaults the rollout day, takes the household value, and never changes the plan revision', () => {
+    const base = resolveLearnPlan({ score: score() });
+    expect(base.freshness).toEqual({ rolloutDay: '2026-12-08' });
+    const tuned = resolveLearnPlan({ score: score(), defaults: { ...SHEET_MUSIC_DEFAULTS.learn, freshness: { rolloutDay: '2027-01-04' } } });
+    expect(tuned.freshness).toEqual({ rolloutDay: '2027-01-04' });
+    expect(tuned.revision).toBe(base.revision);
+    expect(resolveLearnPlan({ score: score(), defaults: { ...SHEET_MUSIC_DEFAULTS.learn, freshness: { rolloutDay: 'soon' } } }).freshness).toEqual({ rolloutDay: '2026-12-08' });
+  });
+});

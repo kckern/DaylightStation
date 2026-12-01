@@ -1,4 +1,7 @@
 /** Versioned, deterministic teaching policy. No clocks, IO, MIDI or React. */
+import { freshnessOf, lapsed, normalizeFreshness, refreshed } from './learnFreshness.mjs';
+
+export { FRESH_INTERVALS, FRESHNESS_DEFAULTS, normalizeFreshness } from './learnFreshness.mjs';
 export const COACH_VERSION = 1;
 const PITCH = Object.freeze({ completeness: 1, cleanliness: 0.8 });
 const TIMED = Object.freeze({ ...PITCH, placement: 0.8 });
@@ -192,15 +195,16 @@ function playOrder(id, byId) {
   return unit?.kind === 'join' ? [...unit.members.flatMap((member) => playOrder(member, byId)), id] : [id];
 }
 
-export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredLadder = false, tempoMap = [], criteria = {}, certification, goldLadder }) {
+export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredLadder = false, tempoMap = [], criteria = {}, certification, goldLadder, freshness }) {
   const content = fingerprintOf(fingerprint);
   if (!scoreId || !content) throw new Error('Coaching requires a score and content fingerprint');
   const policy = normalizeCertification(certification);
   const ladderPolicy = normalizeGoldLadder(goldLadder);
   // The timed steps' speeds, read by every consumer from the plan (never hard-coded): the ladder, recovery, the strip.
   const goldTempos = goldTemposFor(ladderPolicy, tempoMap);
+  // Freshness (`sheetmusic.learn.freshness`): drawn only (Stage 3); its rollout day seeds certificates earned before it.
   const plan = { version: COACH_VERSION, scoreId, fingerprint: content, authoredLadder, tempoMap, criteria: { ...criteria }, certification: policy,
-    goldLadder: ladderPolicy, goldTempos, segments: [], tasks: [] };
+    goldLadder: ladderPolicy, goldTempos, freshness: normalizeFreshness(freshness), segments: [], tasks: [] };
   const noteStep = { track: 'silver', required: policy.silver.stepPasses, legacyRequired: LEGACY_STEP_PASSES };
   // Joins are derived, never input: a plan handed back to this function (the kiosk posts its plan to the
   // server, which rebuilds it) must not turn its own joins into passages.
@@ -591,6 +595,20 @@ function bypassesUntriedGoldStep(segments, state, task) {
   return segment.skills.slice(0, at).some((skill) => ONE_HAND_BEAT.test(skill.skill) && !skill.ready && !tried(skill.key));
 }
 
+/**
+ * The certificate freshness reads for a projected unit: its Gold if it has one, else its Silver, with the household
+ * day of the achievement that earned it when there is one (`{ at, dayKey }`), else null.
+ */
+function freshCertificate(state, segment) {
+  const gold = segment.certification.gold;
+  const coin = gold ?? segment.certification.silver;
+  if (!coin) return null;
+  const task = gold ? segment.tasks.find((item) => item.mastery) : segment.tasks.find((item) => item.assist === 'none');
+  return { at: coin.at ?? null, dayKey: (task && state.achievements[task.key]?.dayKey) || null };
+}
+const unitFreshness = (plan, state, segment, dayKey) => freshnessOf({ certificate: freshCertificate(state, segment), entry: state.retention?.[segment.id] ?? null,
+  dayKey, id: segment.id, rolloutDay: plan.freshness?.rolloutDay });
+
 export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   const current = stateFor(plan, state);
   const compatibleLegacy = !legacy.fingerprint?.contentSha256 || legacy.fingerprint.contentSha256 === plan.fingerprint ? legacy : {};
@@ -700,6 +718,9 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   return { segments, recommended, review, state: current, lap, lapProgress, baseBpm,
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
+    // FRESHNESS (Stage 3, drawn only): per certified unit `{ level, lapses, dueDay, due }`, else null. A due unit's coin is
+    // drawn dull; nothing is recommended or gated by it yet.
+    freshness: by((segment) => unitFreshness(plan, current, segment, dayKey)),
     // The day the Gold lap's Gold steps are recommended again, when the piece got Silver today (else null).
     goldOpensOn: lap === 'gold' ? goldOpensOn : null,
     // The Gold lap's units in walk order (the final join and units without Gold excluded).
@@ -1031,12 +1052,14 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
     ...(passedFor(result, task) ? [task.key] : [])])];
   const entry = { id: event.id, task, at: now, dayKey, eligible, passedCredits,
     result: { criteria: result.criteria, diagnostics: result.diagnostics, spans: result.spans, parts: result.parts } };
+  let checkCounted = false;
   const next = { ...current, revision: current.revision + 1, evidence: [...current.evidence, entry].slice(-128),
     achievements: { ...current.achievements }, counts: { ...current.counts }, reviews: { ...current.reviews }, [slot]: task };
   // A judged Silver check moves its unit's bar (before the achievements below read it).
   const checkTask = task.assist === 'none' && !task.review ? plan.tasks.find((item) => item.key === task.key && item.unitKind) : null;
   if (checkTask) {
     const taken = silverBarTake(silverBarProgress(checkTask, current, dayKey), result);
+    checkCounted = Boolean(taken.counted);
     if (taken.counted) next.silverBar = { ...current.silverBar, [checkTask.passageId]: { clean: taken.clean, allowed: taken.allowed, lastDay: dayKey ?? null } };
     else if (dayKey && !taken.close) {
       const prior = current.silverFails?.[checkTask.passageId];
@@ -1052,6 +1075,8 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
     }
   }
   if ((task.mastery || (task.review && task.assist === 'none')) && passedCredits.includes(task.key)) next.reviews[task.passageId] = { at: now, dayKey };
+  const retention = freshnessUpdate(plan, current, task, result, { dayKey, legacy, passed: passedCredits.includes(task.key), checkCounted });
+  if (retention) next.retention = { ...current.retention, [task.passageId]: retention };
   const equivalent = next.evidence.filter((item) => item.task.key === task.key);
   const successful = equivalent.slice(-3).filter((item) => item.passedCredits.includes(task.key)).length >= 2;
   if (task.parent && successful) next[slot] = backChain(plan, task) ?? task.parent;
@@ -1068,6 +1093,30 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   }
   else if (ready(next, task)) next[slot] = null;
   return next;
+}
+
+/**
+ * FRESHNESS (Stage 3): the unit's new `state.retention` entry after this take, or null for no change. A proof take refreshes a
+ * unit that was certified before it and is due: a hints-off check that counted under the current Silver bar (a 'close' take
+ * does not), or a passing mastery (score-tempo Gold) take. Note steps, drills, step-downs, the no-beat step and chosen tempos
+ * below mastery never do (the warm-up and chosen tempos return before this). A failed review take lapses the unit. At most one
+ * write per unit per household day (`lastDay`). Reviews pay nothing: no achievement or count is touched here.
+ */
+function freshnessUpdate(plan, current, task, result, { dayKey, legacy, passed, checkCounted }) {
+  if (!dayKey || task.parent || (task.depth ?? 0) > 0 || task.stepDown || noBeatLineage(task)) return null;
+  const segment = plan.segments.find((item) => item.id === task.passageId);
+  if (!segment) return null;
+  const entry = current.retention?.[segment.id] ?? null;
+  if (entry?.lastDay === dayKey) return null;
+  const fresh = unitFreshness(plan, current, segmentProjection(plan, current, legacy, segment, dayKey), dayKey);
+  if (!fresh) return null;
+  // A review take is not judged on the unit's bar (it must not move the bar): read what it would have counted.
+  const barCheck = task.assist === 'none' ? plan.tasks.find((item) => item.key === task.key && item.unitKind) : null;
+  const counted = checkCounted || (barCheck && task.review ? Boolean(silverBarTake(silverBarProgress(barCheck, current, dayKey), result).counted) : false);
+  const proof = task.assist === 'none' ? (barCheck ? counted : passed) : Boolean(task.mastery) && task.mode === 'cued' && task.tempoPercent >= 100 && passed;
+  if (proof) return fresh.due ? refreshed(entry ?? fresh, dayKey) : null;
+  if (task.review && !passed) return lapsed(entry ?? fresh, dayKey);
+  return null;
 }
 
 const defaultBarLabel = (start, end) => (start === end ? `Bar ${start + 1}` : `Bars ${start + 1}-${end + 1}`);

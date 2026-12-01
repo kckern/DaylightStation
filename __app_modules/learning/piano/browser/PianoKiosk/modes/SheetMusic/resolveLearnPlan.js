@@ -199,6 +199,8 @@ export function resolveLearnPlan({ defaults = SHEET_MUSIC_DEFAULTS.learn, catego
     certification: normalized.certification,
     // Household `goldTempos` / `minBpm`, overridden per piece (`pieces.<scoreId>`) like every Learn setting.
     goldLadder: normalized.goldLadder,
+    // Freshness (`freshness.rolloutDay`), merged over the layers like every Learn setting.
+    freshness: normalized.freshness,
     // Household-only, exactly as the server reads it (`sheetmusic.learn.skipping`): a category or
     // piece layer must not open steps the server would refuse.
     skipping: normalizeSkipping(defaults?.skipping),

@@ -247,3 +247,13 @@ describe('serializeCoachPlan carries the Gold ladder', () => {
     expect(again.tasks.map((task) => task.key)).toEqual(plan.tasks.map((task) => task.key));
   });
 });
+
+describe('serializeCoachPlan carries the freshness policy', () => {
+  it('posts the rollout day, so the server reads the same due days', async () => {
+    const { createCoachPlan } = await import('../../../../../../../shared/music/learnCoach.mjs');
+    const { serializeCoachPlan: serialize } = await import('./learnCoachClient.js');
+    const plan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'f', freshness: { rolloutDay: '2027-01-04' },
+      segments: [{ id: 'a', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
+    expect(createCoachPlan(serialize(plan)).freshness).toEqual({ rolloutDay: '2027-01-04' });
+  });
+});
