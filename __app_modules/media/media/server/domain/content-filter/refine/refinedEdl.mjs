@@ -16,7 +16,8 @@ const idOf = (v) => ((typeof v === 'number' || typeof v === 'string') && ID.test
 
 /**
  * File name of a rough EDL's refined EDL, by its source: VidAngel `<workId>-<tagSetId>.edl.yml`
- * (an EDL with no `source` and both ids is VidAngel's), VideoSkip `videoskip-<skipFileId>.edl.yml`.
+ * (an EDL with no `source` and both ids is VidAngel's), VideoSkip `videoskip-<skipFileId>.edl.yml`,
+ * subtitles `subtitles-<ratingKey>.edl.yml` (the cue list was read from this household's own copy).
  * Null when the source has no refined EDL or an id is missing or not digits.
  */
 export function refinedEdlNameOf(edl) {
@@ -30,13 +31,17 @@ export function refinedEdlNameOf(edl) {
     const skip = idOf(ref.skipFileId);
     return skip ? `videoskip-${skip}.edl.yml` : null;
   }
+  if (source === 'subtitles') {
+    const rk = idOf(ref.ratingKey);
+    return rk ? `subtitles-${rk}.edl.yml` : null;
+  }
   return null;
 }
 
 /** As refinedEdlNameOf, for callers that cannot go on without one (the CLI commands). */
 export function refinedEdlName(edl) {
   const name = refinedEdlNameOf(edl);
-  if (!name) throw new Error('refined EDL needs a source id (vidangel workId+tagSetId, or videoskip skipFileId)');
+  if (!name) throw new Error('refined EDL needs a source id (vidangel workId+tagSetId, videoskip skipFileId, or subtitles ratingKey)');
   return name;
 }
 

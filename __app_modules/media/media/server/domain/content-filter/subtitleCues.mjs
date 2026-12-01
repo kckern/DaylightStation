@@ -1,0 +1,182 @@
+/**
+ * Subtitle cues: a film's text subtitles turned into a rough cue list (`source: subtitles`).
+ * ops:docs/superpowers/specs/2026-12-01-content-filter-subtitle-to-cue-pipeline-design.md ("The cue shape")
+ *
+ * Pure. A word cue is one word-list hit with Jev's judgement of its use; a situation cue is
+ * something a stretch of dialogue implies (violence, frightening, sex, alcohol or drugs). Both
+ * stay on the subtitle clock at `srt-line` precision; refine fits that clock to the file.
+ * Jev never removes a cue: an innocent or unjudged word stays, marked for review.
+ */
+import { SITUATION_GROUPS } from '../../../../../../shared/contracts/content-filter/categories.mjs';
+import { HAND_SOURCE } from './householdFilm.mjs';
+
+export const SUBTITLES_SOURCE = 'subtitles';
+const PRECISION = 'srt-line';
+
+/** A cue list read from subtitles, rough (its source) or refined (its clock). */
+export const isSubtitlesFilm = (edl) => edl?.source === SUBTITLES_SOURCE || edl?.timebase?.clock === SUBTITLES_SOURCE;
+
+/** The pass's knobs; `household/content-filter/subtitle-pass.yml` may override any of them. */
+export const SUBTITLE_PASS_DEFAULTS = Object.freeze({
+  linesPerBatch: 12, overlap: 2, maxBatches: 150, maxLinesPerBatch: 40,
+  minPresent: 0.6, minConfidence: 0.75, maxWordChecks: 300,
+  timeoutMs: 20000, retries: 1, maxUnreadShare: 0.5, mergeGapSec: 5,
+});
+
+/** The defaults with any finite number from the household file laid over them (known keys only). */
+export function passConfig(doc) {
+  const out = { ...SUBTITLE_PASS_DEFAULTS };
+  for (const k of Object.keys(out)) {
+    const v = doc?.[k];
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Line index ranges `[from, to)` for the situation pass, one Jev call each. A stretch is
+ * `linesPerBatch` lines, longer when the film would need more than `maxBatches`; past
+ * `maxLinesPerBatch` the film is refused. Stretches overlap by `overlap` lines, less when the
+ * overlap alone would push the count past `maxBatches` (every line is always read).
+ */
+export function stretchesOf(lines, { linesPerBatch, overlap = 0, maxBatches, maxLinesPerBatch } = SUBTITLE_PASS_DEFAULTS) {
+  const n = lines?.length || 0;
+  if (!n) return [];
+  const size = Math.max(linesPerBatch, Math.ceil(n / maxBatches));
+  if (size > maxLinesPerBatch) throw new Error('too many subtitle lines');
+  const count = (step) => (n <= size ? 1 : 1 + Math.ceil((n - size) / step));
+  let o = Math.max(0, Math.min(overlap, size - 1));
+  while (o > 0 && count(size - o) > maxBatches) o--;
+  const step = size - o;
+  const out = [];
+  for (let from = 0; ; from += step) {
+    const to = Math.min(from + size, n);
+    out.push({ index: out.length, from, to });
+    if (to >= n) break;
+  }
+  return out;
+}
+
+const evidenceOf = (line) => ({ at: line.start, text: line.text ?? '' });
+
+/**
+ * The mute cue for one word-list hit (`findWordHits`), with Jev's judgement of its use
+ * (`SubtitleCueReview` item.jev) or null when Jev could not judge it.
+ */
+export function wordCue(hit, line, judgement, { minConfidence = SUBTITLE_PASS_DEFAULTS.minConfidence } = {}) {
+  let judged = 'agree'; let category = hit.category;
+  if (!judgement) judged = 'unjudged';
+  else if (judgement.category === 'none') judged = 'innocent';
+  else if (judgement.category && judgement.category !== hit.group && (judgement.categoryConfidence ?? 0) >= minConfidence) {
+    judged = 'differs';
+    category = `language/${judgement.category}/${hit.leaf}`;
+  }
+  return {
+    id: hit.cueId, source: SUBTITLES_SOURCE, type: 'mute', channel: 'audio', category, label: hit.leaf,
+    severity: judgement?.severity || hit.severity,
+    in: hit.in, out: hit.out, precision: PRECISION,
+    confidence: judgement ? (judgement.categoryConfidence ?? null) : null,
+    evidence: line ? [evidenceOf(line)] : [],
+    subtitles: { pass: 'words', judged },
+  };
+}
+
+const NEIGHBOUR_GAP_SEC = 4;
+const groupOf = (key) => SITUATION_GROUPS.find((g) => g.key === key) || null;
+const groupOfCategory = (category) => SITUATION_GROUPS.find((g) => String(category || '').split('/')[0] === g.path) || null;
+
+/**
+ * A situation cue anchored on `lines[anchor]` (the stretch's lines): the anchor line plus each
+ * neighbour in the stretch that sits within 4 s of it. Its category is the chosen leaf, or the
+ * group's own path when the group has no leaves (or the leaf is not one of them).
+ */
+export function situationCue({ group, leaf = null, anchor, lines, probability }) {
+  const g = groupOf(group);
+  if (!g) throw new Error(`unknown situation group ${group}`);
+  const a = lines[anchor];
+  if (!a) throw new Error(`situation anchor ${anchor} is not a line of the stretch`);
+  const span = [a];
+  const prev = lines[anchor - 1]; const next = lines[anchor + 1];
+  if (prev && a.start - prev.end <= NEIGHBOUR_GAP_SEC) span.unshift(prev);
+  if (next && next.start - a.end <= NEIGHBOUR_GAP_SEC) span.push(next);
+  const known = g.leaves && leaf && g.leaves[leaf];
+  return {
+    id: `sit${Math.round(a.start * 1000)}-${g.key}`, source: SUBTITLES_SOURCE, type: 'skip', channel: 'both',
+    category: known ? leaf : g.path, label: known ? g.leaves[leaf] : g.label,
+    in: Math.min(...span.map((l) => l.start)), out: Math.max(...span.map((l) => l.end)),
+    precision: PRECISION, confidence: probability ?? null,
+    evidence: span.map(evidenceOf),
+    subtitles: { pass: 'situations' },
+  };
+}
+
+const isSituation = (c) => c?.subtitles?.pass === 'situations';
+
+/**
+ * Same-group situation cues that overlap or sit within `mergeGapSec` become one: the union of
+ * spans and evidence, the highest confidence, the leaf of the surest member, the earliest id.
+ * Other cues pass through. Returned in time order.
+ */
+export function mergeSituations(cues, { mergeGapSec = SUBTITLE_PASS_DEFAULTS.mergeGapSec } = {}) {
+  const byTime = (a, b) => a.in - b.in || a.out - b.out;
+  const others = cues.filter((c) => !isSituation(c));
+  const groups = new Map();
+  for (const c of cues.filter(isSituation)) {
+    const key = groupOfCategory(c.category)?.key ?? c.category;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(c);
+  }
+  const merged = [];
+  for (const list of groups.values()) {
+    let cur = null;
+    for (const c of [...list].sort(byTime)) {
+      if (cur && c.in <= cur.out + mergeGapSec) { cur = mergeTwo(cur, c); continue; }
+      if (cur) merged.push(cur);
+      cur = c;
+    }
+    if (cur) merged.push(cur);
+  }
+  return [...others, ...merged].sort(byTime);
+}
+
+function mergeTwo(a, b) {
+  const surer = (b.confidence ?? 0) > (a.confidence ?? 0) ? b : a;
+  const seen = new Set();
+  const evidence = [...a.evidence, ...b.evidence].sort((x, y) => x.at - y.at)
+    .filter((e) => (seen.has(e.at) ? false : seen.add(e.at)));
+  return {
+    ...a, category: surer.category, label: surer.label,
+    in: Math.min(a.in, b.in), out: Math.max(a.out, b.out),
+    confidence: Math.max(a.confidence ?? 0, b.confidence ?? 0),
+    evidence,
+  };
+}
+
+/**
+ * The film's EDL from its subtitle pass. With no cues it is the household EDL of a film started
+ * from scratch (project 1), with the subtitles noted in its header; otherwise a rough
+ * `source: subtitles` cue list in time order.
+ * @param {object} p
+ * @param {{ total: number, read: number, failed: number }} p.stretches
+ * @param {Array<{ in: number, out: number }>} p.unread - spans of stretches Jev did not answer
+ */
+export function subtitleEdl({ ratingKey, title = null, year = null, runtimeSec = null, stream = {}, lines = [], cues = [],
+  stretches = { total: 0, read: 0, failed: 0 }, unread = [], linesPerBatch = SUBTITLE_PASS_DEFAULTS.linesPerBatch, model = null, at = null }) {
+  const rk = String(ratingKey);
+  const subtitles = {
+    streamId: stream?.id ?? null, language: stream?.language ?? null, codec: stream?.codec ?? null, label: stream?.label ?? null,
+    forced: !!stream?.forced, hearingImpaired: !!stream?.hearingImpaired,
+    lines: lines?.length || 0,
+    stretches: { total: stretches?.total ?? 0, read: stretches?.read ?? 0, failed: stretches?.failed ?? 0 },
+    unread: (unread || []).map((u) => ({ in: u.in, out: u.out })),
+    linesPerBatch, model, at,
+  };
+  const head = { contentId: `plex:${rk}`, title, year };
+  if (!cues.length) {
+    return { ...head, source: HAND_SOURCE, sourceRef: { ratingKey: rk }, runtimeUnalteredSec: runtimeSec, precision: 'ms', subtitles, cues: [] };
+  }
+  return {
+    ...head, source: SUBTITLES_SOURCE, sourceRef: { ratingKey: rk }, runtimeUnalteredSec: runtimeSec, precision: PRECISION,
+    subtitles, cues: [...cues].sort((a, b) => a.in - b.in || a.out - b.out),
+  };
+}
