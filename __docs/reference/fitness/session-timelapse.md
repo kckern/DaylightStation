@@ -93,6 +93,16 @@ quiet host, so the ffmpeg adapter's 120s default failed under load, and because 
 failed recap is retried hourly and every retry re-renders all frames on the backend's
 main thread, one timeout cost hours of event-loop stalls.
 
+**The render rests between frames.** Each frame is drawn on the main thread (node-canvas,
+2x supersample, then downscaled); its JPEG is encoded on the libuv pool (the callback
+form of `toBuffer`). After each frame the use case waits as long as that frame took,
+capped at `MAX_FRAME_REST_MS` (2 s, `GenerateSessionTimelapse.mjs`, injectable as
+`frameRest`), so the render never holds more than about half of the event loop. Added
+2026-11-30: a 1,605-frame recap rendered back to back at about a second a frame pushed
+event-loop p99 from ~100 ms to 1-1.8 s for its whole run, every School read on the
+Portal timed out, and a child's finished day did not turn green on the status board.
+A recap takes up to twice as long; nobody is waiting on it.
+
 ### Settle window (why the recap waits)
 
 An interrupted workout that is resumed — or manually stitched — shortly after is treated

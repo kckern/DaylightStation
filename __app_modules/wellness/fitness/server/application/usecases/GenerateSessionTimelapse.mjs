@@ -20,6 +20,21 @@ export const STALE_PROCESSING_MS = 30 * 60 * 1000;
 const MIN_CLEAN_COVERAGE = 0.8;
 
 /**
+ * THE RENDER RESTS BETWEEN FRAMES (2026-11-30). A frame is drawn on the main
+ * thread (node-canvas at 2x supersample, then downscaled), about a second each
+ * on a busy host. Rendered back to back, a 1,605-frame recap held the event loop
+ * for 27 minutes: p99 lag went from ~100 ms to 1-1.8 s and every School read on
+ * the Portal timed out, so a child's finished day never turned green. After each
+ * frame the render now waits as long as the frame took (capped), so it gets at
+ * most half the event loop and requests are served between frames. A recap is
+ * background work; taking twice as long costs nothing anyone is waiting on.
+ */
+export const MAX_FRAME_REST_MS = 2_000;
+const defaultFrameRest = (renderMs) => new Promise((resolve) => {
+  setTimeout(resolve, Math.max(0, Math.min(renderMs, MAX_FRAME_REST_MS)));
+});
+
+/**
  * Use case: render a session's silent time-lapse recap.
  *
  * Orchestrates pure domain mapping + rendering with adapter-backed I/O (snapshot
@@ -36,7 +51,7 @@ export class GenerateSessionTimelapse {
       sessionDatastore, snapshotStore, frameMapper, frameRenderer,
       posterProvider, avatarProvider, equipmentProvider,
       resolveName, resolveColor, resolveGroupLabel, cadenceDevices, cadenceColors,
-      artifactStore, config, logger
+      artifactStore, config, logger, frameRest = defaultFrameRest
     } = this.#d;
 
     const startedAt = Date.now();
@@ -169,9 +184,11 @@ export class GenerateSessionTimelapse {
         }
         const posterBuffer = await resolvePoster(d, posterCache, posterProvider, logger);
         if (posterBuffer) posterUsed = true;
+        const frameStart = Date.now();
         const frameBuffer = await frameRenderer.renderFrame({ cameraBuffer, playerBuffer, posterBuffer, avatarBuffers, equipmentBuffers, descriptor: d });
         await artifactStore.writeFrame(workspace, { index: written, bytes: frameBuffer });
         written++;
+        await frameRest(Date.now() - frameStart);
       }
       if (!written) throw new Error('no-frames-rendered');
       logger.info?.('fitness.timelapse.frames_rendered', {

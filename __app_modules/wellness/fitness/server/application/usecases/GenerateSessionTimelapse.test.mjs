@@ -117,6 +117,26 @@ test('encoder failure -> failed status, no cleanup', async () => {
   assert.equal(f.saved.at(-1).timelapse.status, 'failed');
 });
 
+// 2026-11-30: a 1,605-frame recap rendered back to back on the main thread from
+// 20:00, and the backend's event-loop p99 went from ~100 ms to 1-1.8 s for the
+// whole render. Every School read on the Portal timed out (35 s), so a child's
+// finished day never turned green on the status board. The render now rests
+// between frames, so requests get the event loop back.
+test('rests between frames so the render never holds the event loop back to back', async () => {
+  const f = fakes();
+  f.frameMapper = { buildFrames: () => [0, 1, 2].map((i) => ({
+    frameIndex: i, cameraTimestamp: 0, playerTimestamp: 100, playerContentId: 'plex:1',
+    title: 'X', showTitle: 'Show', participants: [], elapsedRealMs: 0, wallClockMs: 0,
+  })) };
+  const rests = [];
+  f.frameRest = async (renderMs) => { rests.push(renderMs); };
+  const res = await new GenerateSessionTimelapse(f).execute({ sessionId: '20260612180809', householdId: 'h' });
+  assert.equal(res.status, 'ready');
+  assert.equal(f.calls.frames.length, 3);
+  assert.equal(rests.length, 3);
+  for (const ms of rests) assert.ok(Number.isFinite(ms) && ms >= 0);
+});
+
 test('mp4 not written (0 bytes) -> failed, frames NOT cleaned (kept for retry)', async () => {
   const f = fakes();
   f.artifactStore.encode = async () => ({
