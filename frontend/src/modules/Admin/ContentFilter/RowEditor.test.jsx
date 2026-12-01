@@ -49,6 +49,9 @@ describe('RowEditor (the part card)', () => {
     const list = screen.getByRole('list', { name: 'From the subtitles' });
     const lines = [...list.querySelectorAll('li')].map((li) => li.textContent);
     expect(lines).toEqual(['1:10Oh damn, the bus.', '1:02:05Damn it all.']);
+    // One line each (ellipsis when narrow): the full line is the tooltip, so every timestamp shows.
+    expect([...list.querySelectorAll('li')].map((li) => li.getAttribute('title'))).toEqual(['1:10 Oh damn, the bus.', '1:02:05 Damn it all.']);
+    expect(list.querySelector('li .cf-card-part__evidence-text')).toBeTruthy();
     expect(screen.getByText('From the subtitles')).toBeTruthy();
     // No new control: the list is text only.
     expect(list.querySelector('button, a, input')).toBeNull();

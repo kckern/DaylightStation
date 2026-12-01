@@ -57,7 +57,8 @@ export function RunLock({ ratingKey, job, onChanged = () => {} }) {
       </div>
       {now ? <Text size="sm">{now.count ? `${now.label} — ${now.count.done} of ${now.count.total}` : `${now.label}…`}{eta ? ` · ${eta} left` : ''}</Text> : null}
       {now?.count ? <Progress value={(100 * now.count.done) / now.count.total} size="sm" aria-label="Measured" /> : <Progress value={100} size="sm" striped animated aria-label="Working" />}
-      <Text size="sm">{LOCKED[job.kind] || LOCKED.other}</Text>
+      {/* Only while the subtitles are being read is there no card yet; a later step (the check) locks as any run does. */}
+      <Text size="sm">{now?.key === 'subtitles' ? LOCKED.subtitles : LOCKED.other}</Text>
       <div className="cf-runlock__actions">
         {confirm ? (
           <>

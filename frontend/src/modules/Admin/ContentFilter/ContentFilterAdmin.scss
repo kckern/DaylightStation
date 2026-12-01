@@ -264,8 +264,18 @@
 // The head scrolls when they do not fit, so nothing else moves.
 .cf-card-part__evidence { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .cf-card-part__evidence-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 16px; color: var(--ds-text-mid); }
-.cf-card-part__evidence-lines li { display: flex; gap: 8px; min-width: 0; }
-.cf-card-part__evidence-at { flex: none; min-width: 44px; font-variant-numeric: tabular-nums; color: var(--ds-text-low); }
+// One line each, so every timestamp shows; the full line is the item's tooltip.
+.cf-card-part__evidence-lines li { display: flex; gap: 8px; min-width: 0; white-space: nowrap; }
+.cf-card-part__evidence-at { flex: none; font-variant-numeric: tabular-nums; color: var(--ds-text-low); }
+.cf-card-part__evidence-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+// A narrow review column (the head is near its 180 px minimum): the why line gives way to the evidence.
+// It also packs closer (padding, gaps, line height), so three subtitle lines fit under it at 1280x800.
+@container (max-width: 780px) {
+  .cf-card-part--spread > .cf-card-part__head { padding: 8px 10px; gap: 4px; }
+  .cf-card-part__head .cf-card-part__identity { row-gap: 4px; }
+  .cf-card-part__head .cf-card-part__whytext { -webkit-line-clamp: 2; font-size: 13px; line-height: 18px; }
+  .cf-card-part__evidence, .cf-card-part__evidence-lines { gap: 0; }
+}
 .cf-part-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
 .cf-card-part__whytext { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ds-text-mid); }
 .cf-card-part__timing { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; min-width: 0; }

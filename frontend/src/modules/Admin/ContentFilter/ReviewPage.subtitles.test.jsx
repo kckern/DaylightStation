@@ -57,10 +57,17 @@ describe('review page: a film started from its subtitles', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 
-  it('a read that settled done re-reads the film', () => {
-    payload = { ...reading, job: { ...reading.job, status: 'done' } };
-    show();
-    expect(reload).toHaveBeenCalled();
+  it('when the read lands, the next read of the film is its review', () => {
+    payload = reading;
+    const view = show();
+    expect(screen.getByText(/Reading this film’s subtitles/)).toBeTruthy();
+    // The poll's next GET answers with the film's review once its list is saved.
+    payload = household;
+    view.rerender(<MantineProvider><MemoryRouter initialEntries={['/admin/content/filter/700804']}><Routes>
+      <Route path="/admin/content/filter/:ratingKey" element={<ContentFilterReview />} /></Routes></MemoryRouter></MantineProvider>);
+    expect(view.container.querySelector('.cf-review-page')).toBeTruthy();
+    expect(screen.getAllByText('Its subtitles had nothing to flag. Press / at a moment to add a part.').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Reading this film’s subtitles/)).toBeNull();
   });
 
   it('an empty subtitles film says nothing was flagged', () => {

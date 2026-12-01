@@ -135,13 +135,6 @@ function FilmReview({ ratingKey, rowId, owner }) {
     previewStore.jumpToCue({ in: found.in });
   }, [rowId, data, ratingKey]);
   useEffect(() => { logger.info('review.mounted', { ratingKey }); }, [ratingKey]);
-  // A subtitles read that has settled done has its list: read the film again (the poll stops with the run).
-  const pendingStatus = data?.pending === 'subtitles' ? data.job?.status ?? null : null;
-  useEffect(() => {
-    if (pendingStatus !== 'done') return;
-    logger.info('content_filter.review.subtitles_landed', { rk: ratingKey });
-    reload();
-  }, [pendingStatus]); // eslint-disable-line react-hooks/exhaustive-deps
   // The keyboard station: the cursor is `selected`; scope, verdicts and stepping live in the hook.
   // Not matched to Plex: a key that still holds household work shows its review; runs are refused.
   const notMatched = data?.match === 'unmatched';
@@ -424,7 +417,8 @@ function FilmReview({ ratingKey, rowId, owner }) {
 /**
  * A film started from its subtitles, before it has a list (GET review -> { pending: 'subtitles', job }):
  * the run lock while they are read; a read that failed or stopped says why and offers Start empty
- * instead or Try again. A read that lands done is re-read by the page (FilmReview).
+ * instead or Try again. The page polls while the read is open (`running`); once the list is saved the
+ * next GET answers with the film's review (a pending payload never carries a done run), so it lands.
  */
 function PendingSubtitles({ ratingKey, data, reload }) {
   const navigate = useNavigate();

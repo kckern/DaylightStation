@@ -34,6 +34,12 @@ describe('RunLock', () => {
     expect(screen.getByText(/Its parts appear here when the read finishes/)).toBeTruthy();
     expect(screen.queryByText(/Effects, timing and the card are locked/)).toBeNull();
   });
+  it('a subtitles run past its read (checking the result) says what is locked, as any run does', () => {
+    const audit = { id: 'r3', kind: 'subtitles', status: 'running', step: 'audit', steps: [{ name: 'subtitles', status: 'done', startedAt: started }, { name: 'audit', status: 'running' }] };
+    wrap(<RunLock ratingKey="77" job={audit} />);
+    expect(screen.getByText(/Effects, timing and the card are locked until it finishes/)).toBeTruthy();
+    expect(screen.queryByText(/Its parts appear here/)).toBeNull();
+  });
   it('Stop asks first, then cancels the run', async () => {
     const onChanged = vi.fn();
     wrap(<RunLock ratingKey="77" job={job} onChanged={onChanged} />);

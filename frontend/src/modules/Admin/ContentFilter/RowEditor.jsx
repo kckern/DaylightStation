@@ -449,7 +449,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
             <Text size="xs" fw={600} c="dimmed" id={`cf-evidence-${row.id}`}>From the subtitles</Text>
             <ul className="cf-card-part__evidence-lines" aria-labelledby={`cf-evidence-${row.id}`}>
               {row.evidence.map((e) => (
-                <li key={e.at}><span className="cf-card-part__evidence-at">{clock(e.at)}</span><span>{e.text}</span></li>
+                <li key={e.at} title={`${clock(e.at)} ${e.text}`}><span className="cf-card-part__evidence-at">{clock(e.at)}</span><span className="cf-card-part__evidence-text">{e.text}</span></li>
               ))}
             </ul>
           </div>
