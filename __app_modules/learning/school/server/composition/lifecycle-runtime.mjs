@@ -526,7 +526,8 @@ try {
   // (SchoolDayReadPrefetch): the index hears the event before the Portal
   // does, so the board's re-read joins a computation already running. Only
   // the live day's teacher-day row and JSON preview, and only answers someone
-  // was reading. Off with DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off.
+  // was reading. Off with DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off (which also
+  // turns off the backstop refresh below).
   if (dependencies.schoolLifecycle?.dayReadIndex && (getTeacherToday || agendaResource?.previewData)
     && process.env.DAYLIGHT_SCHOOL_DAY_READ_PREFETCH !== 'off') {
     const { SchoolDayReadPrefetch } = await import("../application/SchoolDayReadPrefetch.mjs");
@@ -556,6 +557,10 @@ try {
       ].filter(Boolean),
       // Past the publisher's turn, before the Portal's request can arrive.
       schedule: (run) => { setImmediate(run); },
+      // Watched answers near the 30-minute backstop are refreshed in the
+      // background, one learner at a time, so the board never reads one cold.
+      // Off with DAYLIGHT_SCHOOL_DAY_READ_REFRESH=off.
+      ...(process.env.DAYLIGHT_SCHOOL_DAY_READ_REFRESH === 'off' ? { sweepEveryMs: 0 } : {}),
       logger: schoolLifecycleLogger,
     }).start();
   }

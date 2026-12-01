@@ -158,5 +158,92 @@ describe('SchoolDayReadIndex', () => {
     expect(dayReadKeys.agendaPreview('2026-11-30', { named: true, economy: false })).toBe('agenda-preview|2026-11-30|named|plain');
     expect(dayReadKeys.agendaPng('2026-11-30', { learnerName: 'A' })).toBe('agenda-png|2026-11-30|live|economy|A');
   });
-});
 
+  // 2026-12-01: the 30-minute backstop used to make the next ordinary read a
+  // cold recompute. A watched answer is now refreshed BEFORE it expires, while
+  // readers keep the kept one.
+  describe('backstop refresh', () => {
+    it('names only watched, settled answers near the backstop as due', async () => {
+      let now = 0;
+      const index = new SchoolDayReadIndex({ maxAgeMs: 1000, now: () => now });
+      await index.read('learner1', 'watched', async () => ({}));
+      await index.read('learner1', 'watched', async () => ({})); // read again: watched
+      const forget = index.expectPrefetch('learner2', ['unwatched']);
+      await index.read('learner2', 'unwatched', async () => ({})); // only the prefetcher read it
+      forget();
+      now = 500;
+      expect(index.dueForRefresh({ aheadMs: 200 })).toEqual([]);
+      now = 800;
+      expect(index.dueForRefresh({ aheadMs: 200 })).toEqual([{ learnerId: 'learner1', key: 'watched' }]);
+    });
+
+    it('a refresh recomputes while readers keep the kept answer, then replaces it', async () => {
+      let now = 0;
+      const index = new SchoolDayReadIndex({ maxAgeMs: 1000, now: () => now });
+      let n = 0;
+      const gate = deferred();
+      await index.read('learner1', 'k', async () => ({ n: ++n }));
+      now = 900;
+      const forget = index.expectRefresh('learner1', ['k']);
+      const refreshing = index.read('learner1', 'k', async () => { const v = { n: ++n }; await gate.promise; return v; });
+      forget();
+      // An ordinary read during the refresh is a hit on the kept answer.
+      expect(await index.read('learner1', 'k', async () => ({ n: 99 }))).toEqual({ n: 1 });
+      gate.resolve();
+      expect(await refreshing).toEqual({ n: 2 });
+      // The replacement is kept from when it landed: past the old backstop it is still a hit.
+      now = 1500;
+      expect(await index.read('learner1', 'k', async () => ({ n: 99 }))).toEqual({ n: 2 });
+      expect(index.stats()).toMatchObject({ refreshes: 1 });
+      // A refreshed answer nobody has read yet is not due again.
+      const fresh = new SchoolDayReadIndex({ maxAgeMs: 1000, now: () => now });
+      expect(fresh.dueForRefresh({ aheadMs: 1000 })).toEqual([]);
+    });
+
+    it('a reader past the backstop joins a refresh under way instead of starting its own', async () => {
+      let now = 0;
+      const index = new SchoolDayReadIndex({ maxAgeMs: 1000, now: () => now });
+      const gate = deferred();
+      await index.read('learner1', 'k', async () => ({ n: 1 }));
+      now = 950;
+      const forget = index.expectRefresh('learner1', ['k']);
+      const refreshing = index.read('learner1', 'k', async () => { await gate.promise; return { n: 2 }; });
+      forget();
+      now = 1100; // the kept answer has now expired
+      const compute = vi.fn(async () => ({ n: 3 }));
+      const reader = index.read('learner1', 'k', compute);
+      gate.resolve();
+      expect(await reader).toEqual({ n: 2 });
+      expect(await refreshing).toEqual({ n: 2 });
+      expect(compute).not.toHaveBeenCalled();
+    });
+
+    it('evidence during a refresh wins: the refreshed answer is never kept', async () => {
+      let now = 0;
+      const index = new SchoolDayReadIndex({ maxAgeMs: 1000, now: () => now });
+      const gate = deferred();
+      await index.read('learner1', 'k', async () => ({ n: 1 }));
+      now = 900;
+      const forget = index.expectRefresh('learner1', ['k']);
+      const refreshing = index.read('learner1', 'k', async () => { await gate.promise; return { n: 2 }; });
+      forget();
+      index.invalidate('learner1');
+      gate.resolve();
+      await refreshing;
+      expect(await index.read('learner1', 'k', async () => ({ n: 3 }))).toEqual({ n: 3 });
+    });
+
+    it('a failed refresh keeps the kept answer until its backstop', async () => {
+      let now = 0;
+      const index = new SchoolDayReadIndex({ maxAgeMs: 1000, now: () => now });
+      await index.read('learner1', 'k', async () => ({ n: 1 }));
+      now = 900;
+      const forget = index.expectRefresh('learner1', ['k']);
+      await expect(index.read('learner1', 'k', async () => { throw new Error('down'); })).rejects.toThrow('down');
+      forget();
+      expect(await index.read('learner1', 'k', async () => ({ n: 2 }))).toEqual({ n: 1 });
+      now = 1100;
+      expect(await index.read('learner1', 'k', async () => ({ n: 3 }))).toEqual({ n: 3 });
+    });
+  });
+});

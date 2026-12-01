@@ -34,6 +34,16 @@
  * disk by another process, a course gaining an episode in Plex. Whatever goes
  * stale that way heals within it.
  *
+ * THE BACKSTOP IS REFRESHED, NOT WAITED ON (2026-12-01). An expired answer
+ * used to be dropped by the next read, which then paid the whole recompute
+ * (0.5-0.9 s per learner on the loaded host) every 30 minutes. `dueForRefresh`
+ * names the watched answers close to it; the prefetcher marks the keys it is
+ * about to refresh (`expectRefresh`) and its read computes a replacement while
+ * every other reader keeps the kept answer. The replacement takes over when it
+ * lands, unless evidence dropped the answer meanwhile (then it is never kept,
+ * like any computation an invalidation overtook). A reader that finds the kept
+ * answer already expired joins a refresh under way instead of starting its own.
+ *
  * READY BEFORE THE BOARD ASKS. `onInvalidate(listener)` hears which kept
  * answers an invalidation dropped, and whether anyone had read each one
  * (`consumed`). The prefetcher (`SchoolDayReadPrefetch`) recomputes the live
@@ -76,10 +86,12 @@ export class SchoolDayReadIndex {
   #entries = new Map(); // `${learnerId}${SEP}${key}` -> entry
   #byLearner = new Map(); // learnerId -> Set<entryKey>
   #maxAgeMs; #maxEntries; #now; #logger;
-  #stats = { hits: 0, joins: 0, misses: 0, invalidations: 0 };
+  #stats = { hits: 0, joins: 0, misses: 0, invalidations: 0, refreshes: 0 };
   #listeners = new Set();
   /** entry keys a prefetch is about to fill (see `expectPrefetch`). */
   #prefetching = new Set();
+  /** entry keys a backstop refresh is about to recompute (see `expectRefresh`). */
+  #refreshing = new Set();
 
   constructor({
     maxAgeMs = DEFAULT_DAY_READ_MAX_AGE_MS, maxEntries = DEFAULT_MAX_ENTRIES,
@@ -105,7 +117,22 @@ export class SchoolDayReadIndex {
     }
     const entryKey = `${learnerId}${SEP}${key}`;
     let entry = this.#entries.get(entryKey);
+    // The prefetcher's backstop refresh: compute a replacement while every
+    // other reader keeps the kept answer.
+    if (entry?.settled && !entry.refresh && this.#refreshing.delete(entryKey)) {
+      return structuredClone(await this.#refresh(learnerId, key, entryKey, entry, compute));
+    }
     if (entry && entry.settled && this.#now() - entry.at >= this.#maxAgeMs) {
+      if (entry.refresh) {
+        // Expired, but its replacement is already being computed: join it.
+        this.#stats.joins += 1;
+        entry.refresh.consumed = true;
+        try {
+          return structuredClone(await entry.refresh.promise);
+        } catch {
+          return this.read(learnerId, key, compute);
+        }
+      }
       this.#drop(learnerId, entryKey);
       entry = null;
     }
@@ -120,7 +147,10 @@ export class SchoolDayReadIndex {
     this.#stats.misses += 1;
     const startedAt = this.#now();
     // A miss the prefetcher announced is not a reader; anyone after it is.
-    const consumed = !this.#prefetching.delete(entryKey);
+    // (A refresh whose answer was dropped meanwhile lands here too.)
+    const byPrefetch = this.#prefetching.delete(entryKey);
+    const byRefresh = this.#refreshing.delete(entryKey);
+    const consumed = !(byPrefetch || byRefresh);
     entry = { settled: false, at: startedAt, promise: null, consumed };
     entry.promise = Promise.resolve().then(compute);
     this.#entries.set(entryKey, entry);
@@ -139,6 +169,58 @@ export class SchoolDayReadIndex {
       if (this.#entries.get(entryKey) === entry) this.#drop(learnerId, entryKey);
     });
     return structuredClone(await entry.promise);
+  }
+
+  /** The backstop refresh behind `read`: the kept entry serves until this lands. */
+  #refresh(learnerId, key, entryKey, entry, compute) {
+    this.#stats.refreshes += 1;
+    const startedAt = this.#now();
+    // Nobody has read the replacement yet: once nobody watches, it is not
+    // refreshed again.
+    const next = { settled: false, at: startedAt, promise: null, consumed: false };
+    next.promise = Promise.resolve().then(compute);
+    entry.refresh = next;
+    next.promise.then(() => {
+      if (entry.refresh === next) entry.refresh = null;
+      // Evidence dropped the answer meanwhile: never kept.
+      if (this.#entries.get(entryKey) !== entry) return;
+      next.settled = true;
+      next.at = this.#now();
+      this.#entries.delete(entryKey);
+      this.#entries.set(entryKey, next);
+      this.#logger?.debug?.('school.day-read.refreshed', { learnerId, key, durationMs: next.at - startedAt });
+    }, () => {
+      if (entry.refresh === next) entry.refresh = null;
+    });
+    return next.promise;
+  }
+
+  /**
+   * The watched answers (settled, read since they were computed, no refresh
+   * running) whose backstop is within `aheadMs`, or already past.
+   * @returns {Array<{learnerId: string, key: string}>}
+   */
+  dueForRefresh({ aheadMs = 0 } = {}) {
+    const now = this.#now();
+    const threshold = this.#maxAgeMs - Math.max(0, aheadMs);
+    const due = [];
+    for (const [entryKey, entry] of this.#entries) {
+      if (!entry.settled || !entry.consumed || entry.refresh || now - entry.at < threshold) continue;
+      const at = entryKey.indexOf(SEP);
+      due.push({ learnerId: entryKey.slice(0, at), key: entryKey.slice(at + 1) });
+    }
+    return due;
+  }
+
+  /**
+   * The prefetcher is about to refresh these kept answers: the next read of
+   * each computes a replacement instead of hitting. Returns a function that
+   * forgets whichever marks no read used.
+   */
+  expectRefresh(learnerId, keys = []) {
+    const marked = keys.map((key) => `${learnerId}${SEP}${key}`);
+    for (const entryKey of marked) this.#refreshing.add(entryKey);
+    return () => { for (const entryKey of marked) this.#refreshing.delete(entryKey); };
   }
 
   /**

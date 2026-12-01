@@ -372,6 +372,25 @@ queues one more round (the running answer is not kept). A failed read logs
 `DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off` turns it off. The index keys live in
 one place (`dayReadKeys`), shared by the readers and the prefetcher.
 
+**The backstop is refreshed, not waited on** (2026-12-01). The 30-minute age
+used to drop an answer on the next read, which then paid the whole cold
+recompute (0.5-0.9 s per learner on the loaded host). Every minute the
+prefetcher asks the index for watched answers (settled and read since they
+were computed) within 5 minutes of the backstop, or past it
+(`dueForRefresh`), and refreshes the live-day keys it owns at low priority:
+only when no evidence round is waiting, one learner per round, an event-loop
+turn between rounds. A refresh marks its keys (`expectRefresh`) so its own read
+computes a replacement while every other reader keeps the kept answer; the
+replacement takes over when it lands, unless evidence dropped the answer
+meanwhile (then it is never kept). A reader that finds the kept answer already
+expired joins a refresh under way. A failed refresh keeps the kept answer until
+its backstop. A replacement nobody reads is not refreshed again, so an unwatched
+board stops after one refresh. Each refresh round logs
+`school.day-read.backstop-refreshed` (debug), each replacement
+`school.day-read.refreshed` (debug); `stats()` counts `refreshes`.
+`DAYLIGHT_SCHOOL_DAY_READ_REFRESH=off` turns the refresh off (the prefetch
+switch above turns off both).
+
 A computation that was running when its learner's evidence arrived reaches the
 readers that joined it but is never kept. Failures are not kept. Readers get
 copies. The index serves display reads only: the day-complete and piano lesson

@@ -25,19 +25,34 @@
  * survives it. It only reads through the same use cases the board calls, and
  * never throws: a failed read is logged at warn and the next one runs.
  *
+ * THE BACKSTOP, REFRESHED AHEAD (2026-12-01). The index keeps an answer for
+ * at most 30 minutes; the next read after that paid a cold recompute. Every
+ * `sweepEveryMs` this asks the index which watched answers are within
+ * `refreshAheadMs` of that backstop (`dueForRefresh`) and refreshes the ones
+ * its reads own for the live day, at LOW PRIORITY: only when no evidence
+ * round is waiting, one learner per round, a turn yielded between rounds. A
+ * refresh recomputes beside the kept answer (`expectRefresh`), so a reader
+ * never waits on it. A refreshed answer nobody reads is not refreshed again.
+ *
  * Display reads only, like the index: no gate or credit answer comes from it.
  *
  * @module applications/school/SchoolDayReadPrefetch
  */
+export const DEFAULT_SWEEP_EVERY_MS = 60_000;
+export const DEFAULT_REFRESH_AHEAD_MS = 5 * 60_000;
+
 export class SchoolDayReadPrefetch {
   #index; #reads; #liveStudyDay; #schedule; #logger; #now;
+  #sweepEveryMs; #refreshAheadMs; #timers; #sweepTimer = null;
   /** learnerId -> Set<read name>, waiting for the next turn. */
   #queued = new Map();
+  /** learnerId -> Set<read name> whose backstop is near: after `#queued`. */
+  #due = new Map();
   /** learnerIds whose reads are running now. */
   #running = new Set();
   #draining = false;
   #unsubscribe = null;
-  #stats = { rounds: 0, reads: 0, failed: 0 };
+  #stats = { rounds: 0, reads: 0, failed: 0, refreshes: 0 };
 
   /**
    * @param {object} deps
@@ -48,10 +63,17 @@ export class SchoolDayReadPrefetch {
    * @param {() => string|null} deps.liveStudyDay
    * @param {(run: () => void) => void} [deps.schedule] - defers the round past
    *   the publisher's own turn (composition passes `setImmediate`).
+   * @param {number} [deps.sweepEveryMs] - how often to look for answers near
+   *   the backstop; 0 turns the backstop refresh off.
+   * @param {number} [deps.refreshAheadMs] - how long before the backstop a
+   *   watched answer is refreshed.
+   * @param {{setInterval: Function, clearInterval: Function}} [deps.timers]
    */
   constructor({
     index, reads = [], liveStudyDay, schedule = (run) => { Promise.resolve().then(run); },
     logger = console, now = () => Date.now(),
+    sweepEveryMs = DEFAULT_SWEEP_EVERY_MS, refreshAheadMs = DEFAULT_REFRESH_AHEAD_MS,
+    timers = { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (handle) => clearInterval(handle) },
   } = {}) {
     if (typeof index?.onInvalidate !== 'function') throw new Error('SchoolDayReadPrefetch requires a day-read index');
     if (typeof liveStudyDay !== 'function') throw new Error('SchoolDayReadPrefetch requires liveStudyDay');
@@ -61,21 +83,59 @@ export class SchoolDayReadPrefetch {
     this.#schedule = schedule;
     this.#logger = logger;
     this.#now = now;
+    this.#sweepEveryMs = Number.isFinite(sweepEveryMs) && sweepEveryMs > 0 ? sweepEveryMs : 0;
+    this.#refreshAheadMs = Number.isFinite(refreshAheadMs) && refreshAheadMs >= 0 ? refreshAheadMs : DEFAULT_REFRESH_AHEAD_MS;
+    this.#timers = timers;
   }
 
   /** Start listening to the index. Idempotent; returns `stop`. */
   start() {
     this.#unsubscribe ??= this.#index.onInvalidate((change) => this.#onInvalidate(change));
+    if (this.#sweepEveryMs && !this.#sweepTimer && typeof this.#index.dueForRefresh === 'function') {
+      this.#sweepTimer = this.#timers.setInterval(() => this.sweep(), this.#sweepEveryMs);
+      this.#sweepTimer?.unref?.(); // never holds the process open
+    }
     return () => this.stop();
   }
 
   stop() {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
+    if (this.#sweepTimer) this.#timers.clearInterval(this.#sweepTimer);
+    this.#sweepTimer = null;
     this.#queued.clear();
+    this.#due.clear();
   }
 
-  stats() { return { ...this.#stats, queued: this.#queued.size }; }
+  stats() { return { ...this.#stats, queued: this.#queued.size, due: this.#due.size }; }
+
+  /**
+   * Queue a low-priority refresh of every watched live-day answer this owns
+   * that is near its backstop. Runs on the sweep timer; public for tests.
+   */
+  sweep() {
+    const day = this.#liveStudyDay();
+    if (!day || typeof this.#index.dueForRefresh !== 'function') return;
+    const due = new Map();
+    for (const { learnerId, key } of this.#index.dueForRefresh({ aheadMs: this.#refreshAheadMs })) {
+      const names = this.#reads.filter((read) => read.keys(day).includes(key)).map((read) => read.name);
+      if (!names.length) continue;
+      if (!due.has(learnerId)) due.set(learnerId, new Set());
+      names.forEach((name) => due.get(learnerId).add(name));
+    }
+    for (const [learnerId, names] of due) {
+      const queued = this.#due.get(learnerId) ?? new Set();
+      names.forEach((name) => queued.add(name));
+      this.#due.set(learnerId, queued);
+    }
+    if (due.size) this.#kick();
+  }
+
+  #kick() {
+    if (this.#draining) return;
+    this.#draining = true;
+    this.#schedule(() => { this.#drain().catch(() => {}); });
+  }
 
   #onInvalidate({ learnerId, dropped = [] } = {}) {
     const day = this.#liveStudyDay();
@@ -91,32 +151,48 @@ export class SchoolDayReadPrefetch {
     const queued = this.#queued.get(learnerId) ?? new Set();
     names.forEach((name) => queued.add(name));
     this.#queued.set(learnerId, queued);
-    if (!this.#draining) {
-      this.#draining = true;
-      this.#schedule(() => { this.#drain().catch(() => {}); });
-    }
+    this.#kick();
   }
 
   async #drain() {
     try {
-      while (this.#queued.size) {
-        const [learnerId, names] = this.#queued.entries().next().value;
-        this.#queued.delete(learnerId);
+      while (this.#queued.size || this.#due.size) {
+        if (this.#queued.size) {
+          const [learnerId, names] = this.#queued.entries().next().value;
+          this.#queued.delete(learnerId);
+          // An evidence round recomputes these anyway: its refresh is covered.
+          const due = this.#due.get(learnerId);
+          if (due) {
+            names.forEach((name) => due.delete(name));
+            if (!due.size) this.#due.delete(learnerId);
+          }
+          // eslint-disable-next-line no-await-in-loop
+          await this.#round(learnerId, names);
+          continue;
+        }
+        // Low priority: one learner, then a turn for whatever else is waiting.
+        const [learnerId, names] = this.#due.entries().next().value;
+        this.#due.delete(learnerId);
         // eslint-disable-next-line no-await-in-loop
-        await this.#round(learnerId, names);
+        await this.#round(learnerId, names, { refresh: true });
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => { this.#schedule(resolve); });
       }
     } finally {
       this.#draining = false;
     }
   }
 
-  async #round(learnerId, names) {
+  async #round(learnerId, names, { refresh = false } = {}) {
     const day = this.#liveStudyDay();
     if (!day) return;
     const reads = this.#reads.filter((read) => names.has(read.name));
-    const forget = this.#index.expectPrefetch(learnerId, reads.flatMap((read) => read.keys(day)));
+    const keys = reads.flatMap((read) => read.keys(day));
+    const forget = refresh
+      ? this.#index.expectRefresh(learnerId, keys)
+      : this.#index.expectPrefetch(learnerId, keys);
     const startedAt = this.#now();
-    this.#stats.rounds += 1;
+    this.#stats[refresh ? 'refreshes' : 'rounds'] += 1;
     this.#running.add(learnerId);
     try {
       const results = await Promise.all(reads.map(async ({ name, read }) => {
@@ -130,7 +206,7 @@ export class SchoolDayReadPrefetch {
           return name;
         }
       }));
-      this.#logger.debug?.('school.day-read.prefetched', {
+      this.#logger.debug?.(refresh ? 'school.day-read.backstop-refreshed' : 'school.day-read.prefetched', {
         learnerId, studyDay: day, reads: reads.map((read) => read.name),
         failed: results.filter(Boolean), durationMs: this.#now() - startedAt,
       });
