@@ -12,8 +12,10 @@ vi.mock("../../../../../frontend/src/lib/api.mjs", () => ({
 }));
 const dispatch = vi.fn(); const dispatchLeafVerb = vi.fn();
 const playContainerAsQueue = vi.fn();
+const playItemsAsQueue = vi.fn(() => 'local');
+const addContainerToQueue = vi.fn();
 vi.mock("../search/useContentDispatch.js", () => ({
-  useContentDispatch: () => ({ dispatch, dispatchLeafVerb, playContainerAsQueue, addContainerToQueue: vi.fn() }),
+  useContentDispatch: () => ({ dispatch, dispatchLeafVerb, playContainerAsQueue, playItemsAsQueue, addContainerToQueue }),
 }));
 vi.mock("../shell/NavProvider.jsx", () => ({ useNav: () => ({ push: vi.fn() }) }));
 vi.mock("../logging/mediaLog.js", () => {
@@ -24,7 +26,7 @@ vi.mock("../logging/mediaLog.js", () => {
 import { HistoryView } from "./HistoryView.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import { resetApiResourceCache } from "../../../../../frontend/src/lib/hooks/useApiResource.js";
-import { groupByDay, sittingTimeLine, spanLabel, countLabel, sittingPlayTarget } from "./historyModel.js";
+import { groupByDay, sittingTimeLine, spanLabel, countLabel, sittingPlayTarget, clockLabel, sittingDate } from "./historyModel.js";
 
 const HISTORY = 'api/v1/media/household/history?days=14&limit=60';
 
@@ -128,6 +130,106 @@ describe('HistoryView', () => {
       { entry: { point: 'history', position: 2 } });
   });
 
+  it('the car sitting\'s ▶ replays its own songs as one queue, in played order', async () => {
+    renderView();
+    fireEvent.click(within(await screen.findByTestId('history-sitting-0')).getByTestId('history-sitting-0-play'));
+    expect(playItemsAsQueue).toHaveBeenCalledTimes(1);
+    const [items, opts] = playItemsAsQueue.mock.calls[0];
+    expect(items.map((i) => i.id)).toEqual(carSongs.map((s) => s.contentId));
+    expect(items.every((i) => i.itemType === 'leaf')).toBe(true);
+    expect(opts).toEqual({ entry: { point: 'history', position: 0 } });
+    expect(dispatchLeafVerb).not.toHaveBeenCalled();
+  });
+
+  it('an FHE sitting replays the clips it played, never the list id', async () => {
+    const fhe = {
+      id: 'fleet:test-tv|f', deviceId: 'fleet:test-tv', kind: 'occasion', surface: 'screen-menu',
+      launchedFrom: { kind: 'list', id: 'menu:fhe', name: 'Family Home Evening' }, origin: null,
+      startedAt: localAt(0, 19, 0), lastStartedAt: localAt(0, 19, 20), count: 2, label: 'Family Home Evening', audience: [],
+      items: [
+        { contentId: 'plex:clip2', title: 'Clip B', thumbnail: null, type: 'clip', startedAt: localAt(0, 19, 0) },
+        { contentId: 'plex:clip1', title: 'Clip A', thumbnail: null, type: 'clip', startedAt: localAt(0, 19, 20) },
+      ],
+    };
+    historyAnswer = () => Promise.resolve({ sittings: [fhe], degraded: false });
+    renderView();
+    fireEvent.click(await screen.findByTestId('history-sitting-0-play'));
+    expect(playItemsAsQueue.mock.calls[0][0].map((i) => i.id)).toEqual(['plex:clip2', 'plex:clip1']);
+    const sent = JSON.stringify([playItemsAsQueue.mock.calls, playContainerAsQueue.mock.calls, dispatchLeafVerb.mock.calls, dispatch.mock.calls]);
+    expect(sent).not.toContain('menu:fhe');
+  });
+
+  it('a show\'s sitting carries on from its newest episode, not from the first', async () => {
+    const ep = (n, minute) => ({ contentId: `plex:ep${n}`, title: `Episode ${n}`, thumbnail: null, type: 'episode',
+      startedAt: localAt(0, 18, minute), parentId: 'plex:s1', grandparentId: 'plex:show' });
+    const show = {
+      id: 'fleet:test-tv|s', deviceId: 'fleet:test-tv', kind: 'media', surface: 'media', launchedFrom: null, origin: null,
+      startedAt: localAt(0, 18, 0), lastStartedAt: localAt(0, 18, 50), count: 3, label: 'Show A', audience: [],
+      items: [ep(1, 0), ep(2, 25), ep(3, 50)],
+    };
+    historyAnswer = () => Promise.resolve({ sittings: [show], degraded: false });
+    renderView();
+    fireEvent.click(await screen.findByTestId('history-sitting-0-play'));
+    expect(playItemsAsQueue).not.toHaveBeenCalled();
+    expect(dispatchLeafVerb).toHaveBeenCalledWith('playNow', 'plex:ep3', expect.objectContaining({ id: 'plex:ep3', itemType: 'leaf' }),
+      { entry: { point: 'history', position: 0 } });
+  });
+
+  it('a mixed media sitting (a film and an episode) replays both as a queue', async () => {
+    const mixed = {
+      id: 'fleet:test-tv|m', deviceId: 'fleet:test-tv', kind: 'media', surface: 'media', launchedFrom: null, origin: null,
+      startedAt: localAt(0, 13, 0), lastStartedAt: localAt(0, 13, 40), count: 2, label: 'Film A', audience: [],
+      items: [
+        { contentId: 'plex:film', title: 'Film A', thumbnail: null, type: 'movie', startedAt: localAt(0, 13, 0) },
+        { contentId: 'plex:ep9', title: 'Episode 9', thumbnail: null, type: 'episode', startedAt: localAt(0, 13, 40), grandparentId: 'plex:show' },
+      ],
+    };
+    historyAnswer = () => Promise.resolve({ sittings: [mixed], degraded: false });
+    renderView();
+    fireEvent.click(await screen.findByTestId('history-sitting-0-play'));
+    expect(playItemsAsQueue.mock.calls[0][0].map((i) => i.id)).toEqual(['plex:film', 'plex:ep9']);
+  });
+
+  it('days and times are the household\'s, not this browser\'s', async () => {
+    const before = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles';
+    try {
+      // 10:30 UTC is 2:30 AM in the browser's zone and 12:30 AM the next day in the household's (UTC+14).
+      const now = new Date();
+      const utcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 2, 10, 30)).toISOString();
+      const householdDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Kiritimati', year: 'numeric', month: '2-digit', day: '2-digit' })
+        .format(new Date(utcDay));
+      const film = { ...filmSitting, startedAt: utcDay, lastStartedAt: utcDay, localTime: `${householdDate} 00:30:00`,
+        items: [{ ...filmSitting.items[0], startedAt: utcDay }] };
+      historyAnswer = () => Promise.resolve({ sittings: [film], tz: 'Pacific/Kiritimati', degraded: false });
+      renderView();
+      const row = await screen.findByTestId('history-sitting-0');
+      expect(within(row).getByTestId('history-sitting-0-line')).toHaveTextContent(/^Test TV · 12:30 AM$/);
+      // The day heading is the household date of `localTime`, a day after the browser's date for this start.
+      expect(screen.getByTestId(`history-day-${householdDate}`)).toBeInTheDocument();
+    } finally {
+      process.env.TZ = before;
+    }
+  });
+
+  it('reads once more, about 10 s later, when the answer was degraded; never twice', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      historyAnswer = () => Promise.resolve({ sittings: [filmSitting], degraded: true });
+      renderView();
+      await screen.findByTestId('history-sitting-0');
+      const reads = () => apiMock.mock.calls.filter((c) => c[0] === HISTORY).length;
+      expect(reads()).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_500);
+      await waitFor(() => expect(reads()).toBe(2));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads()).toBe(2);
+      expect(mediaLog.householdDegradedReload).toHaveBeenCalledWith(expect.objectContaining({ resource: HISTORY }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says what will show up here when nothing has played', async () => {
     historyAnswer = () => Promise.resolve({ sittings: [], degraded: false });
     renderView();
@@ -192,11 +294,34 @@ describe('historyModel', () => {
     expect(groupByDay([{ startedAt: 'nope', items: [] }])[0].label).toBe('Earlier');
     expect(sittingTimeLine({ count: 1, label: 'Film A', startedAt: null, items: [{ contentId: 'x', title: 'Film A' }] }, () => null)).toBe('');
   });
-  it('▶ plays the list a sitting came from when it has one, else its first item', () => {
-    const occasion = { kind: 'occasion', count: 3, label: 'Family Home Evening', launchedFrom: { kind: 'list', id: 'menu:fhe', name: 'Family Home Evening' },
-      items: [{ contentId: 'plex:1', title: 'Clip' }] };
-    expect(sittingPlayTarget(occasion)).toMatchObject({ id: 'menu:fhe', itemType: 'container', title: 'Family Home Evening' });
-    expect(sittingPlayTarget({ ...occasion, launchedFrom: null })).toMatchObject({ id: 'plex:1', itemType: 'leaf' });
+  it('▶ replays the items an occasion, album or playlist sitting played, never its list id', () => {
+    const occasion = { kind: 'occasion', count: 2, label: 'Family Home Evening', launchedFrom: { kind: 'list', id: 'menu:fhe', name: 'Family Home Evening' },
+      items: [{ contentId: 'plex:1', title: 'Clip', type: 'clip' }, { contentId: 'plex:2', title: 'Clip 2', type: 'clip' }] };
+    expect(sittingPlayTarget(occasion)).toMatchObject({ mode: 'queue', items: [{ id: 'plex:1', itemType: 'leaf' }, { id: 'plex:2', itemType: 'leaf' }] });
+    const album = { ...occasion, kind: 'ambient', launchedFrom: { kind: 'album', id: 'plex:album', name: 'Album' } };
+    expect(sittingPlayTarget(album).items.map((i) => i.id)).toEqual(['plex:1', 'plex:2']);
+    expect(JSON.stringify([sittingPlayTarget(occasion), sittingPlayTarget(album)])).not.toMatch(/menu:fhe|plex:album/);
     expect(sittingPlayTarget({ ...occasion, kind: 'scheduled' })).toBe(null);
+    expect(sittingPlayTarget({ ...occasion, kind: 'app' })).toBe(null);
+  });
+  it('episodes of one show in an occasion still replay as played, not as the show', () => {
+    const ep = (n) => ({ contentId: `plex:${n}`, title: `E${n}`, type: 'episode', grandparentId: 'plex:show', startedAt: `2026-12-01T1${n}:00:00Z` });
+    expect(sittingPlayTarget({ kind: 'occasion', count: 2, items: [ep(1), ep(2)] }).mode).toBe('queue');
+    expect(sittingPlayTarget({ kind: 'media', count: 2, items: [ep(1), ep(2)] })).toMatchObject({ mode: 'continue', item: { id: 'plex:2' } });
+    expect(sittingPlayTarget({ kind: 'media', count: 2, items: [ep(1), { ...ep(2), grandparentId: 'plex:other' }] }).mode).toBe('queue');
+  });
+  it('a sitting of more than 50 items replays the first 50', () => {
+    const items = Array.from({ length: 60 }, (_, i) => ({ contentId: `plex:${i}`, title: `S${i}`, type: 'track' }));
+    expect(sittingPlayTarget({ kind: 'ambient', count: 60, items }).items).toHaveLength(50);
+  });
+  it('times and days read in the household\'s zone', () => {
+    expect(clockLabel('2026-12-01T10:30:00Z', 'Pacific/Kiritimati')).toBe('12:30 AM');
+    expect(clockLabel('2026-12-01T10:30:00Z', 'UTC')).toBe('10:30 AM');
+    expect(spanLabel('2026-12-01T10:30:00Z', '2026-12-01T11:10:00Z', 'Pacific/Kiritimati')).toBe('12:30 to 1:10 AM');
+    const now = new Date('2026-12-02T12:00:00Z'); // Dec 3, 2:00 AM in the household's zone
+    const days = groupByDay([{ startedAt: '2026-12-01T10:30:00Z', localTime: '2026-12-02 00:30:00', items: [] }], { tz: 'Pacific/Kiritimati', now });
+    expect(days[0]).toMatchObject({ key: '2026-12-02', label: 'Yesterday' });
+    expect(sittingDate({ startedAt: '2026-12-01T10:30:00Z' }, 'Pacific/Kiritimati')).toBe('2026-12-02');
+    expect(sittingDate({ startedAt: '2026-12-01T10:30:00Z' }, 'UTC')).toBe('2026-12-01');
   });
 });

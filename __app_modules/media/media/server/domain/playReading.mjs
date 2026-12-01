@@ -65,7 +65,7 @@ function sittingKey(row, kind) {
  * @param {{gapMs?:number, maxSpanMs?:number, appScreens?:Object<string,string>, includeNotHousehold?:boolean}} [opts]
  * @returns {Array<{deviceId:string, kind:string, surface:string|null, launchedFrom:Object|null, origin:Object|string|null,
  *   audience:string[], startedAt:string, lastStartedAt:string, localTime:string|null, count:number,
- *   items:Array<{contentId,title,kind,parentId,grandparentId,startedAt}>}>}
+ *   items:Array<{contentId,title,kind,parentId,grandparentId,startedAt,localTime}>}>}
  *   newest sitting first; `audience` is every household user any of its plays named, in order of first appearance
  */
 export function groupSittings(rows, {
@@ -116,6 +116,7 @@ export function groupSittings(rows, {
       sitting.items.push({
         contentId: row.contentId, title: row.title ?? null, kind: row.kind ?? null,
         parentId: row.parentId ?? null, grandparentId: row.grandparentId ?? null, startedAt: row.startedAt,
+        localTime: row.localTime ?? null,
       });
     }
   }

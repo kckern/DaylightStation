@@ -134,7 +134,8 @@ export class HouseholdMediaMemoryService {
   #libraryKinds;
   #playReadingConfig;
   #screenAliases;
-  #displayName;
+  #householdMember;
+  #timezone;
   /** @type {Map<string, {at:number, value:Array|null}>} a book's parts, by book id */
   #partsCache = new Map();
   /** @type {Map<string, {at:number, ttl:number, value:Object|null}>} */
@@ -184,8 +185,12 @@ export class HouseholdMediaMemoryService {
     // (deviceId, householdId) => the screen's id plus its merged duplicates
     // (ScreenRegistryService.aliasesOf); absent = the id alone.
     screenAliases = null,
-    // (userId) => a household member's display name, or null (History's audience).
-    displayName = null,
+    // (userId, householdId|null) => {name} when the user is a member of that
+    // household (null = the default one) with a name, else null. History names
+    // only these; anyone else is left out of a sitting's audience and label.
+    householdMember = null,
+    // () => the IANA timezone the ledger's `localTime` stamps are written in.
+    timezone = null,
   }) {
     if (typeof progressMemory?.listAllProgress !== 'function') throw new TypeError('HouseholdMediaMemoryService requires progressMemory.listAllProgress');
     if (!listsStore) throw new TypeError('HouseholdMediaMemoryService requires listsStore');
@@ -207,7 +212,8 @@ export class HouseholdMediaMemoryService {
     this.#libraryKinds = typeof libraryKinds === 'function' ? libraryKinds : () => null;
     this.#playReadingConfig = typeof playReadingConfig === 'function' ? playReadingConfig : () => null;
     this.#screenAliases = typeof screenAliases === 'function' ? screenAliases : async (id) => [id];
-    this.#displayName = typeof displayName === 'function' ? displayName : () => null;
+    this.#householdMember = typeof householdMember === 'function' ? householdMember : () => null;
+    this.#timezone = typeof timezone === 'function' ? timezone : () => null;
   }
 
   /** Whether watched/unwatched marks are wired (the router answers 501 if not). */
@@ -431,46 +437,65 @@ export class HouseholdMediaMemoryService {
   /**
    * History (job 6): the ledger's plays over `days`, grouped into sittings
    * (groupSittings: one screen, kind and container, close in time), newest
-   * first. Plays that are not household use are left out, and so are plays of
-   * an item removed from the household list at or after them. Each sitting is
-   * named server-side (sittingLabel), its first few items are described from
-   * the catalog, the rest keep the ledger's title. Rows from before play
-   * contexts read by the configured app screens.
+   * first. Plays that are not household use are left out. Removal is applied
+   * after grouping: an item removed from the household list at or after its
+   * play leaves its sitting (a sitting left empty goes), so a removal never
+   * splits a sitting in two. Each sitting is named server-side (sittingLabel);
+   * the first few items of each are described from the catalog, newest
+   * sittings first, each content id once. `audience` keeps only members of
+   * this household. `tz` is the timezone the `localTime` stamps are in.
    * @param {{householdId?: string, days?: number|string, limit?: number|string}} [q]
-   * @returns {Promise<{sittings: Object[], degraded: boolean}>}
+   * @returns {Promise<{sittings: Object[], tz: string|null, degraded: boolean}>}
    */
   async history({ householdId, days, limit } = {}) {
     const window = clampLimit(days, HISTORY_DAYS, HISTORY_MAX_DAYS);
     const max = clampLimit(limit, HISTORY_SITTINGS);
-    if (!this.#playLedger) return { sittings: [], degraded: false };
+    const tz = this.#readTimezone();
+    if (!this.#playLedger) return { sittings: [], tz, degraded: false };
     const [plays, removed] = await Promise.all([
       this.#ledgerPlays({ from: new Date(this.#clock.now() - window * DAY_MS).toISOString() }),
       this.#listsStore.loadRemoved(householdId),
     ]);
-    const kept = plays.filter((row) => row?.contentId && !isHiddenByRemoval(removed, row.contentId, row.localTime ?? row.startedAt));
     const appScreens = this.appScreens();
-    const sittings = groupSittings(kept, { appScreens }).slice(0, max);
+    const sittings = [];
+    for (const sitting of groupSittings(plays, { appScreens })) {
+      if (sittings.length >= max) break;
+      const items = sitting.items.filter((item) => !isHiddenByRemoval(removed, item.contentId, item.localTime ?? item.startedAt));
+      if (!items.length) continue;
+      sittings.push({ ...sitting, items, count: Math.max(items.length, sitting.count - (sitting.items.length - items.length)) });
+    }
+    // Newest sittings first, each id once: when the budget runs out, the
+    // older rows are the ones left without pictures.
     const budget = this.#budget();
-    const names = new Map();
-    const nameOf = (userId) => {
-      if (!names.has(userId)) names.set(userId, this.#personName(userId));
-      return names.get(userId);
+    const wanted = [...new Set(sittings.flatMap((s) => s.items.slice(0, HISTORY_DESCRIBED_ITEMS).map((i) => i.contentId)))];
+    const displays = new Map();
+    await Promise.all(wanted.map(async (id) => { displays.set(id, await this.#describe(id, budget)); }));
+    const members = new Map();
+    const memberName = (userId) => {
+      if (!members.has(userId)) members.set(userId, this.#memberName(userId, householdId));
+      return members.get(userId);
     };
-    const out = await Promise.all(sittings.map(async (sitting) => {
-      const items = await Promise.all(sitting.items.map(async (item, index) => {
-        const display = index < HISTORY_DESCRIBED_ITEMS ? await this.#describe(item.contentId, budget) : null;
+    const out = sittings.map((sitting) => {
+      const items = sitting.items.map((item, index) => {
+        const display = index < HISTORY_DESCRIBED_ITEMS ? displays.get(item.contentId) ?? null : null;
         return {
           contentId: item.contentId,
           title: display?.title ?? item.title ?? null,
           thumbnail: display?.thumbnail ?? null,
           type: display?.type ?? item.kind ?? null,
           startedAt: item.startedAt,
+          localTime: item.localTime ?? null,
+          parentId: item.parentId ?? null,
+          grandparentId: item.grandparentId ?? null,
           ...(display?.grandparentTitle ? { grandparentTitle: display.grandparentTitle } : {}),
           ...(display?.parentTitle ? { parentTitle: display.parentTitle } : {}),
         };
-      }));
+      });
+      const audience = sitting.audience
+        .map((id) => ({ id, name: memberName(id) }))
+        .filter((person) => person.name);
       const surface = sitting.surface ?? (sitting.kind === 'app' ? appScreens[sitting.deviceId] ?? null : null);
-      const described = { ...sitting, surface, items };
+      const described = { ...sitting, surface, items, audience: audience.map((person) => person.id) };
       return {
         id: `${sitting.deviceId}|${sitting.startedAt}`,
         deviceId: sitting.deviceId,
@@ -483,23 +508,34 @@ export class HouseholdMediaMemoryService {
         lastStartedAt: sitting.lastStartedAt,
         localTime: sitting.localTime,
         count: sitting.count,
-        label: sittingLabel(described, { appScreens, nameOf }),
-        audience: sitting.audience.map((id) => ({ id, name: nameOf(id) })),
+        label: sittingLabel(described, { appScreens, nameOf: memberName }),
+        audience,
         items,
       };
-    }));
-    this.#logger.debug?.('media.history.read', {
-      householdId: householdId ?? null, days: window, rows: plays.length, sittings: out.length, degraded: budget.degraded,
     });
-    return { sittings: out, degraded: budget.degraded };
+    this.#logger.debug?.('media.history.read', {
+      householdId: householdId ?? null, days: window, rows: plays.length, sittings: out.length,
+      described: wanted.length, degraded: budget.degraded,
+    });
+    return { sittings: out, tz, degraded: budget.degraded };
   }
 
-  /** A household member's name; their id, capitalised, when the directory has none. */
-  #personName(userId) {
-    let name = null;
-    try { name = this.#displayName(userId); } catch { name = null; }
-    if (typeof name === 'string' && name.trim()) return name.trim();
-    return userId.charAt(0).toUpperCase() + userId.slice(1);
+  /** A member of this household's name; null for anyone else, or a member with no name. */
+  #memberName(userId, householdId) {
+    if (typeof userId !== 'string' || !userId) return null;
+    let member = null;
+    try { member = this.#householdMember(userId, householdId ?? null); } catch { member = null; }
+    const name = typeof member?.name === 'string' ? member.name.trim() : '';
+    return name || null;
+  }
+
+  #readTimezone() {
+    try {
+      const tz = this.#timezone();
+      return typeof tz === 'string' && tz ? tz : null;
+    } catch {
+      return null;
+    }
   }
 
   /**

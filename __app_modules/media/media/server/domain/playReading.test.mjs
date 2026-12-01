@@ -129,6 +129,9 @@ describe('groupSittings', () => {
     expect(sittings).toHaveLength(1);
     expect(sittings[0].count).toBe(1);
   });
+  it('an item keeps its first play\'s local time, for rules that compare household-local stamps', () => {
+    expect(groupSittings([at(0)])[0].items[0]).toMatchObject({ startedAt: at(0).startedAt, localTime: '2026-12-01 08:00:00' });
+  });
   it('rows with equal start times keep ledger order', () => {
     const same = '2026-12-01T16:00:00.000Z';
     const sitting = groupSittings([at(0, { contentId: 'plex:b', startedAt: same }), at(0, { contentId: 'plex:a', startedAt: same })])[0];

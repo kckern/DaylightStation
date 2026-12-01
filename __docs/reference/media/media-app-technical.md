@@ -927,8 +927,10 @@ most 200), newest first.
   kind of play, one surface and one launched-from, with no gap over 45 min
   between starts, no start more than 4 h after the first, and one local date.
 - A play that is not household use (a `development` or `test` tag) is left
-  out, and so is a play of an item removed from the household list at or
-  after the play (`isHiddenByRemoval` against the row's `localTime`).
+  out. Removal is applied after grouping: an item removed from the household
+  list at or after its first play in a sitting (`isHiddenByRemoval` against
+  that play's `localTime`) leaves the sitting, `count` drops by one, and a
+  sitting left with no items goes. A removal never splits a sitting.
 - Rows from before play contexts read by `play_reading.app_screens`: a
   context-less play on a configured app screen is an app play, and its
   sitting's `surface` is that screen's app.
@@ -940,10 +942,18 @@ most 200), newest first.
   title, else "Something played". The audience's names follow:
   "Piano lesson · Name A", "Workout · Name A & Name B".
 - The first three items of each sitting are described from the catalog under
-  one request budget (`degraded: true` when a lookup ran out of time); later
-  items keep the ledger's title and kind, with no picture.
-- Audience names come from the household user profiles (`display_name`, else
-  `name`, else the id capitalised). Photos are `/static/img/users/<id>`.
+  one request budget, newest sittings first and each content id once, so when
+  the budget runs out it is the oldest rows that lack pictures (`degraded:
+  true`; the page reads once more ten seconds later). Later items keep the
+  ledger's title and kind, with no picture.
+- `audience` keeps only members of the asking household: a user id whose
+  profile exists, whose `household_id` is this household (the default one
+  without `?household=`), and which has a `display_name` or `name`. Anyone
+  else is dropped from `audience` and from `label`; no name is made from an
+  id. Photos are `/static/img/users/<id>`.
+- `tz` is the IANA zone the ledger's `localTime` stamps are written in (the
+  zone `play/log` stamps with, `DEFAULT_TIMEZONE`). The page groups days by
+  each sitting's `localTime` date and formats clock times in `tz`.
 
 **Response:**
 
@@ -952,17 +962,26 @@ most 200), newest first.
     "id": "<deviceId>|<startedAt>", "deviceId", "screenId" (devices.yml key, null for a browser),
     "kind": "media|app|occasion|ambient|scheduled", "surface": string|null,
     "launchedFrom": {kind, id, name}|null, "origin": object|string|null,
-    "startedAt", "lastStartedAt" (ISO, the first and last start), "localTime" (the first start's local time),
+    "startedAt", "lastStartedAt" (ISO: the first start and the LAST PLAY'S START, not an end; the ledger has starts only),
+    "localTime" (the first start, household-local),
     "count" (distinct items), "label",
     "audience": [{ "id", "name" }],
-    "items": [{ "contentId", "title", "thumbnail", "type", "startedAt", "grandparentTitle"?, "parentTitle"? }]
+    "items": [{ "contentId", "title", "thumbnail", "type", "startedAt", "localTime", "parentId", "grandparentId",
+                "grandparentTitle"?, "parentTitle"? }]
   }],
+  "tz": "<IANA zone>"|null,
   "degraded": false }
 ```
 
 `items` keeps up to 50 per sitting, in play order; `count` counts them all.
-Without a ledger wired the answer is `{ sittings: [], degraded: false }`. The
-read logs `media.history.read {days, rows, sittings, degraded}` at debug.
+Without a ledger wired the answer is `{ sittings: [], tz, degraded: false }`.
+The read logs `media.history.read {days, rows, sittings, described, degraded}`
+at debug.
+
+The page's ▶ on a sitting never sends a list id: a show or season carries on
+from its newest item through the usual play (its saved spot), and anything
+else plays the sitting's own item ids as one queue (one item action with
+`collectionItems`, at most 50). See media-app.md, "History (job 6)".
 
 #### Favourites
 

@@ -1529,12 +1529,16 @@ contexts plays come from are the things the start page offers to start.
   names Home). It reads `GET /api/v1/media/household/history?days=14&limit=60`
   (technical doc §2.4): two weeks of plays, grouped into sittings and named
   on the server (`sittingLabel` in `server/domain/playReading.mjs`).
-  - One vertical list under the title "History", grouped by the day a sitting
-    started: "Today", "Yesterday", then dates ("Mon, Nov 30").
+  - One vertical list under the title "History", grouped by the household
+    date a sitting started on (its `localTime`): "Today", "Yesterday", then
+    dates ("Mon, Nov 30"). Days and clock times are the household's (the
+    response's `tz`), whatever zone the browser is in.
   - One row per sitting, newest first: up to three small pictures from its
     first items, overlapping (an icon for its kind when none has a picture:
     a car, a note, a piano, a barbell, a school, a calendar, a list, a film);
-    its name; then "<screen> · 8:28 to 9:08 AM · 7 songs". A sitting of one
+    its name; then "<screen> · 8:28 to 9:08 AM · 7 songs". The second time is
+    when the sitting's last play started (the ledger records starts only),
+    not when it ended. A sitting of one
     item reads "<screen> · 7:05 PM", with the item's title after it when the
     name is not already that title. Counts use the item kind (songs,
     episodes, films, videos), "things" when the kinds are mixed or unknown.
@@ -1544,22 +1548,39 @@ contexts plays come from are the things the start page offers to start.
     its first item's series or title. When the plays recorded who was there,
     their names follow ("Piano lesson · <name>") and their photos
     (`/static/img/users/<id>`, the generic user photo if one is missing) sit
-    at the row's end.
-  - Media, occasion and ambient rows carry ▶: the list, album or playlist the
-    sitting was played from when it has an id and more than one item, else
-    its first item. App and routine rows have no ▶: that app or routine
-    decides what plays next.
+    at the row's end. Only members of this household are named: an id whose
+    profile is missing or belongs to another household is left out of the
+    name and asks for no photo.
+  - Media, occasion and ambient rows carry ▶, and it replays what the sitting
+    played, nothing else (`sittingPlayTarget` in `browse/historyModel.js`):
+    - a show or a season (a media sitting whose items are all episodes of
+      one series) carries on from its newest episode, through the usual play
+      with its saved spot, rather than starting again at the first episode;
+      a sitting of one item plays that item the same way;
+    - anything else (an occasion such as a household list, ambient listening,
+      an album, a playlist, or a mix) plays the sitting's own items as one
+      queue, in the order they played, at most 50
+      (`useContentDispatch.playItemsAsQueue`: one item action with
+      `collectionItems`, here or on a screen; with no screen chosen yet, Play
+      on… sends the same list).
+    - A list, album or playlist id is never played: what a list holds today is
+      not what was played that evening.
+    App and routine rows have no ▶: that app or routine decides what plays
+    next.
   - A press on the row opens it in place (one open at a time) to its items,
     each with picture, title and the time it started, a press to open it,
     and the full ⋯ verbs (`useItemVerbs`); a play from there records the
     entry point `{ point: 'history', position }`.
+  - A read the server marks `degraded` (catalog lookups ran out of time, so
+    some pictures are missing) is read once more ten seconds later, like the
+    start page's (`household/useRetryDegradedResource.js`).
   - The first read shows five skeleton rows; a failed read is one line,
     "Couldn't load history.", with Try again; nothing played says "Things
     played on any screen will show up here."
   - Rows from before play contexts (2026-12-01) have many null kinds and
     some missing titles. They still read as words: "Something played", "2
     things", "Untitled"; no id or "undefined" reaches the page.
-  - Logged: `history.shown {sittings, days, kinds, degraded}` and
+  - Logged: `history.shown {sittings, days, kinds, degraded, tz}` and
     `history.sitting-opened {kind, surface, count, position}` (info).
 
 ### The header: what, and where

@@ -208,7 +208,7 @@ describe('GET /media/household/history', () => {
 
   it('with no ledger wired, an empty answer', async () => {
     const res = await request(makeApp().app).get('/api/v1/media/household/history').expect(200);
-    expect(res.body).toEqual({ sittings: [], degraded: false });
+    expect(res.body).toEqual({ sittings: [], tz: null, degraded: false });
   });
 });
 

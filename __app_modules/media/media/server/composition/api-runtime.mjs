@@ -3,6 +3,7 @@ import { MediaSurfaceConfigService } from "../application/MediaSurfaceConfigServ
 import { MediaQueueEvents } from "#apps/events/RealtimePublications.mjs";
 import { MediaQueue } from "../domain/entities/MediaQueue.mjs";
 import path from "path";
+import { DEFAULT_TIMEZONE } from '#domains/core/utils/timezone.mjs';
 
 export async function createMediaApiRuntime({ configService, mediaProgressMemory, contentServices, deviceLivenessService, playLedger, rootLogger, v1Routers, mediaServices, eventBus, loadOriginHints, contentRegistry, notificationStack, contentProxyService }) {
   // Household media memory — recent across screens, carry on with per-screen
@@ -42,11 +43,17 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       // plays recorded before play contexts existed.
       playReadingConfig: () => configService.getHouseholdAppConfig?.(null, 'media') ?? null,
       screenAliases: async (id, householdId) => (screenRegistry ? screenRegistry.aliasesOf(id, householdId) : [id]),
-      // History names the people a play recorded (context.audience user ids).
-      displayName: (userId) => {
+      // History names the people a play recorded (context.audience user ids),
+      // only when the profile belongs to the asking household.
+      householdMember: (userId, householdId) => {
         const profile = configService.getUserProfile?.(userId);
-        return profile?.display_name || profile?.name || null;
+        const hid = householdId ?? configService.getDefaultHouseholdId?.() ?? null;
+        if (!profile || !hid || profile.household_id !== hid) return null;
+        const name = profile.display_name || profile.name || null;
+        return name ? { name } : null;
       },
+      // The zone play/log's local stamps (nowTs24, the ledger's localTime) use.
+      timezone: () => DEFAULT_TIMEZONE,
       logger: rootLogger.child({ module: 'household-media-memory' }),
     });
   }

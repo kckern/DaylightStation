@@ -89,3 +89,40 @@ describe('the context of a play from the Media app', () => {
     expect(playSent).toHaveBeenCalledWith(expect.objectContaining({ contentId: 'plex:1', initiation: 'picked', entry: HOME }));
   });
 });
+
+describe('several leaf items as one queue (History ▶)', () => {
+  const items = [
+    { id: 'plex:a', title: 'Song A', itemType: 'leaf' },
+    { id: 'plex:b', title: 'Song B', itemType: 'leaf' },
+    { id: 'plex:c', title: 'Song C', itemType: 'leaf' },
+  ];
+  const HISTORY = { point: 'history', position: 0 };
+
+  it('here: one action replaces the queue with the items, in played order', async () => {
+    const { result } = renderHook(() => useContentDispatch(), { wrapper: withFleet });
+    await act(async () => { result.current.playItemsAsQueue(items, { entry: HISTORY }); await Promise.resolve(); await Promise.resolve(); });
+    const snap = controller.getSnapshot();
+    expect(snap.queue.items.map((entry) => entry.contentId)).toEqual(['plex:a', 'plex:b', 'plex:c']);
+    expect(snap.currentItem.contentId).toBe('plex:a');
+    expect(snap.currentItem.playContext.entry).toMatchObject(HISTORY);
+  });
+
+  it('on a screen: the item action carries the ids as collectionItems, and never a container', async () => {
+    aim = { targetIds: ['office-tv'], mode: 'fork' };
+    const { result } = renderHook(() => useContentDispatch(), { wrapper: withFleet });
+    await act(async () => { result.current.playItemsAsQueue(items, { entry: HISTORY }); await Promise.resolve(); });
+    const call = dispatchToTarget.mock.calls.at(-1)[0];
+    expect(call.play).toBe('plex:a');
+    expect(call.itemAction.clearRest).toBe(true);
+    expect(call.itemAction.collectionItems.map((entry) => entry.contentId)).toEqual(['plex:a', 'plex:b', 'plex:c']);
+    expect(call.itemAction.collectionItems[1].playContext).toMatchObject({ surface: 'media', initiation: 'sent' });
+  });
+
+  it('sends at most 50 items', async () => {
+    aim = { targetIds: ['office-tv'], mode: 'fork' };
+    const many = Array.from({ length: 60 }, (_, i) => ({ id: `plex:${i}`, title: `S${i}`, itemType: 'leaf' }));
+    const { result } = renderHook(() => useContentDispatch(), { wrapper: withFleet });
+    await act(async () => { result.current.playItemsAsQueue(many, {}); await Promise.resolve(); });
+    expect(dispatchToTarget.mock.calls.at(-1)[0].itemAction.collectionItems).toHaveLength(50);
+  });
+});

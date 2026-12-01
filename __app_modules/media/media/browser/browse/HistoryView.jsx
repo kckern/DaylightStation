@@ -2,9 +2,10 @@
 // (GET /api/v1/media/household/history). One list grouped by day, one row per
 // sitting: up to three small pictures, its name ("In the car", "Piano lesson ·
 // <name>", "Family Home Evening", a show or film), and "<screen> · 8:28 to
-// 9:08 · 7 songs". A row opens in place to its items, each with the usual ⋯
-// verbs. An app's or a routine's sitting has no ▶ on its row: that app or
-// routine decides what plays next.
+// 9:08 · 7 songs" in the household's time. A row opens in place to its items,
+// each with the usual ⋯ verbs. A row's ▶ replays what the sitting played
+// (historyModel.sittingPlayTarget); an app's or a routine's sitting has none:
+// that app or routine decides what plays next.
 // Spec: __docs/reference/media/media-app.md, "History (job 6)".
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActionIcon, Title, UnstyledButton } from '@mantine/core';
@@ -13,6 +14,8 @@ import {
   IconPiano, IconPlayerPlayFilled, IconSchool,
 } from '@tabler/icons-react';
 import { useApiResource } from "../../../../../frontend/src/lib/hooks/useApiResource.js";
+import { getDeviceId } from "../../../../../frontend/src/lib/deviceIdentity.js";
+import { useRetryDegradedResource } from "../household/useRetryDegradedResource.js";
 import { DaylightMediaPath } from "../../../../../frontend/src/lib/api.mjs";
 import Skeleton from '@/lib/ui/Skeleton.jsx';
 import { useRetryRegion } from '@/lib/ui/useRetryRegion.js';
@@ -86,7 +89,7 @@ function Faces({ audience }) {
   );
 }
 
-function SittingItems({ sitting, testId, favourites, run }) {
+function SittingItems({ sitting, testId, favourites, run, tz }) {
   return (
     <ul className="history-items" data-testid={`${testId}-items`}>
       {sitting.items.map((row, position) => {
@@ -94,7 +97,7 @@ function SittingItems({ sitting, testId, favourites, run }) {
         const item = toItem({ ...row, title, kind: 'item' });
         if (!item) return null;
         const itemTestId = `${testId}-item-${position}`;
-        const meta = [row.grandparentTitle, clockLabel(row.startedAt)].filter(Boolean).join(' · ');
+        const meta = [row.grandparentTitle, clockLabel(row.startedAt, tz)].filter(Boolean).join(' · ');
         return (
           <li key={`${row.contentId}-${row.startedAt}`} className="history-item" data-testid={itemTestId} data-content-id={row.contentId}>
             <UnstyledButton className="history-item-main" aria-label={`Open ${title}`}
@@ -117,11 +120,18 @@ function SittingItems({ sitting, testId, favourites, run }) {
   );
 }
 
-function SittingRow({ sitting, position, open, onToggle, nameFor, favourites, run }) {
+function playSitting(target, run, position) {
+  const entryPoint = { point: 'history', position };
+  if (target.mode === 'continue') return run('playNow', target.item, { entryPoint });
+  return run('playItems', target.items[0], { items: target.items, entryPoint });
+}
+
+function SittingRow({ sitting, position, open, onToggle, nameFor, favourites, run, tz }) {
   const testId = `history-sitting-${position}`;
   const title = sittingTitle(sitting);
-  const line = sittingTimeLine(sitting, nameFor);
+  const line = sittingTimeLine(sitting, nameFor, tz);
   const target = isPlayableSitting(sitting) ? sittingPlayTarget(sitting) : null;
+  const targetTitle = target?.mode === 'continue' ? target.item.title : title;
   const itemsId = `${testId}-items`;
   return (
     <li className="history-sitting" data-testid={testId} data-kind={sitting.kind ?? 'unknown'} data-open={open ? 'true' : 'false'}>
@@ -138,15 +148,15 @@ function SittingRow({ sitting, position, open, onToggle, nameFor, favourites, ru
         </UnstyledButton>
         {target && (
           <ActionIcon variant="subtle" size="lg" radius="xl" className="history-play"
-            aria-label={`Play ${target.title ?? title}`} data-testid={`${testId}-play`}
-            onClick={() => run('playNow', target, { entryPoint: { point: 'history', position } })}>
+            aria-label={`Play ${targetTitle}`} data-testid={`${testId}-play`} data-play-mode={target.mode}
+            onClick={() => playSitting(target, run, position)}>
             <IconPlayerPlayFilled size={16} aria-hidden />
           </ActionIcon>
         )}
       </div>
       {open && (
         <div id={itemsId}>
-          <SittingItems sitting={sitting} testId={testId} favourites={favourites} run={run} />
+          <SittingItems sitting={sitting} testId={testId} favourites={favourites} run={run} tz={tz} />
         </div>
       )}
     </li>
@@ -170,9 +180,12 @@ function HistorySkeleton() {
 }
 
 export function HistoryView() {
-  const { data, hasResult, loading, error, reload, revalidating } = useApiResource(HOUSEHOLD_PATHS.history, {
+  const history = useApiResource(HOUSEHOLD_PATHS.history, {
     swr: true, label: 'media-history', logger: householdResourceLogger,
   });
+  const { data, hasResult, loading, error, reload, revalidating } = history;
+  // Cold catalog lookups can leave the first read without pictures: one more read.
+  useRetryDegradedResource(history, getDeviceId());
   const busy = loading || revalidating;
   const { regionProps, retry } = useRetryRegion(reload, busy);
   const nameFor = useScreenNamer();
@@ -186,7 +199,9 @@ export function HistoryView() {
   );
   const invalid = hasResult && !Array.isArray(data?.sittings);
   const readError = error ?? (invalid && !busy ? new Error('The history response did not include a sittings list.') : null);
-  const days = useMemo(() => groupByDay(sittings), [sittings]);
+  // The household's zone: day headings and clock times are the household's, not this browser's.
+  const tz = typeof data?.tz === 'string' && data.tz ? data.tz : undefined;
+  const days = useMemo(() => groupByDay(sittings, { tz }), [sittings, tz]);
 
   useEffect(() => {
     if (!hasResult || invalid) return;
@@ -195,6 +210,7 @@ export function HistoryView() {
       days: days.length,
       kinds: sittings.reduce((acc, s) => ({ ...acc, [s.kind ?? 'unknown']: (acc[s.kind ?? 'unknown'] ?? 0) + 1 }), {}),
       degraded: data?.degraded === true,
+      tz: tz ?? null,
     });
   }, [data, hasResult, invalid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -227,7 +243,7 @@ export function HistoryView() {
                 const at = position++;
                 return (
                   <SittingRow key={keyOf(sitting)} sitting={sitting} position={at} open={openId === keyOf(sitting)}
-                    onToggle={() => toggle(sitting, at)} nameFor={nameFor} favourites={favourites} run={run} />
+                    onToggle={() => toggle(sitting, at)} nameFor={nameFor} favourites={favourites} run={run} tz={tz} />
                 );
               })}
             </ul>
