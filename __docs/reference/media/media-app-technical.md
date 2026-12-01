@@ -553,6 +553,20 @@ title `Song (Artist - undefined)` (a track's album is `metadata.album`, not
 `parentTitle`). `playLogTitle` now builds the client title from the parts
 that exist. Readers must not guess a kind from those titles.
 
+**One reporting Player per screen.** The recorder keeps one session per
+screen and opens a row whenever the reported item changes. Two Players on one
+page that both report (music behind a video, a backdrop behind music) flip the
+session on every heartbeat, and the ledger gets a row about every 5 seconds
+alternating the two items, though neither restarted. A Player that plays
+behind the main one is `auxiliary` (`player/lib/auxiliaryPlayerContext.js`):
+it posts no `play/log`, so it writes no ledger row, spot or progress, and it
+takes no screen queue commands. Auxiliary today: music behind a slideshow
+(`MusicBehindLayer`), the audio layer, Fitness workout music
+(`FitnessMusicPlayer`) and the Dance Party / ambience backdrop video (its songs
+still report). Fitness music and the dance backdrop were not auxiliary before
+2026-12-01, which is where most rows that restart the same item on the same
+screen within 60 s came from (garage Fitness browser, 2026-10 to 2026-11).
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides
