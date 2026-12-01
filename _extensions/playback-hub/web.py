@@ -495,6 +495,11 @@ def slot_status(device, bt_records=None, bt_ok=False):
         "slot": slot,
         "session": session,
         "name": device.get("name", ""),
+        # What a person calls the speaker (device `label`, else its name),
+        # and a public speaker's cast defaults (None when not configured).
+        "label": device.get("label") or device.get("name", ""),
+        "cast_volume": device.get("cast_volume"),
+        "cast_max_min": device.get("cast_max_min"),
         "mac": device.get("mac", ""),
         "connected": connected,
         "playing": playing,

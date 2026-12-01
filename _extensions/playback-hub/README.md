@@ -215,13 +215,19 @@ devices:
         end: '21:00'
         queue: plex:675465
         shuffle: true
+    label: Upstairs bulb                 # optional name people see (status `label`); defaults to `name`
     # For class:public slots only:
     ha_entity_id: switch.1_bedroom_main_lights
+    cast_volume: 30                      # start volume for a cast that names no --volume (else volume.default)
+    cast_max_min: 120                    # a cast that names no --duration ends after this many minutes (else 120)
 ```
 
 Notes:
 - `queue` accepts a bare Plex ratingKey, a `plex:<id>` prefix, or a full URL. The bare form is expanded to `https://daylightlocal.{env.domain}/api/v1/queue/plex/<id>`.
 - `class: public` gates playback on a separate "public class enabled" toggle and turns on the linked HA entity when audio is firing.
+- A cast (`cmd play`) to a `class: public` slot first reads its `ha_entity_id` through DaylightStation. If the light is off, the hub turns it on and records `lit_by_play: true` in the slot's `.armed.json`; when the session ends (`end_session`: stop, Bluetooth drop, auto-stop) the hub turns it off again. A hand-back (`cmd disconnect`) leaves it on, because the light powers the speaker the phone is taking back (`cast.light_kept`). A light that was already on is left on, before and after. If the state cannot be read, the hub still turns the light on for a disconnected speaker but does not claim it, so the end of the cast leaves it alone. Each decision is logged as `cast.light` (and `cast.light_restored` at the end).
+- A cast to a `class: public` slot ends when its override expires (`cast_max_min`, or the play's `--duration`): the self-check stops mpv, disarms, and restores the light (`cast.expired`), instead of the looping playlist running until Bluetooth drops. A private slot's expired override only disarms.
+- `daylight_station` (top level) points the hub at DaylightStation for Home Assistant: `base_url` (required), `ha_call_path` (optional, default `/api/v1/home-automation/ha/call`), `ha_state_path` (optional, default `/api/v1/home-automation/ha/state`; the hub GETs `<ha_state_path>/<entity_id>`), `request_timeout_sec` (optional, default 10).
 - A slot can have zero `schedules` (always-on with the fallback `queue`) or any number; the daemon iterates them in order on each refresh and uses the first window currently active.
 
 ### Wind-down sessions
@@ -325,6 +331,8 @@ If the API is unreachable, the daemon falls back to the existing cached `playlis
 | `POST` | `/api/bt/pair` / `/api/bt/unpair` | `{mac}` |
 | `POST` | `/api/service/restart` | Restart the playback-hub daemon |
 | `POST` | `/api/fix/<color\|slot>` | Fix: reconnect → restart player → replay, or bounded pairing; `{ok, code, result}` |
+
+**`/api/play` timing and volume.** A `play` returns once the slot is armed (about 2 s); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
 
 **`/api/bt/paired` covers every controller.** It lists each device BlueZ knows as paired, bonded, trusted or connected on ANY adapter (BlueZ ObjectManager via `busctl`, one call), with per-device `paired`/`bonded`/`trusted`/`connected`/`adapter`/`probe`/`source`. While a scan has discovered devices, `busctl --json` GetManagedObjects exits 1 with no output (systemd 255), so it then reads each `/org/bluez/hciN/dev_*` path with `busctl get-property` (`source: "dbus-tree"`). If D-Bus is unavailable it falls back to `bluetoothctl` (default controller only), probing `info` concurrently under an overall budget; a probe that times out keeps its device with `probe: "timeout"` and `null` flags — never read a missing answer as "unpaired". `/api/bt/scan`'s `paired` flag comes from the same inventory. Tests: `tests/test_bt_inventory.py`.
 
@@ -727,6 +735,15 @@ Prefer that shape over `class: public` for a share-with-a-phone speaker: public 
 validator-required to carry an `ha_entity_id`, and the daemon calls it as
 `ha_call_service switch turn_on`, hardcoded to the `switch` domain. A device with
 no HA power switch cannot satisfy it.
+
+The hub reaches Home Assistant only through the backend: `POST
+/api/v1/home-automation/ha/call` (body `{domain, service, data}`) switches
+things, and `GET /api/v1/home-automation/ha/state/:entityId` reads one entity,
+answering `{ok: true, entityId, state}` (`state: null` for an unknown entity, 400
+for an id that is not `domain.object_id`, 503 when Home Assistant is not
+configured). The read lets a cast learn whether a speaker's light was already on
+before switching it on, so it switches the light off afterwards only when the
+cast turned it on.
 
 ### §5 — Pairing a new device
 

@@ -18,6 +18,7 @@ import express from 'express';
 import request from 'supertest';
 
 import { createHomeAutomationRouter } from "../../../../__app_modules/household/home/server/api/homeAutomation.mjs";
+import { ReadHomeAssistantEntity } from "../../../../__capabilities/home-control/server/application/ReadHomeAssistantEntity.mjs";
 import { LegacyHomeAutomationService } from "../../../../__app_modules/household/home/server/application/home-automation/LegacyHomeAutomationService.mjs";
 
 const silentLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
@@ -27,12 +28,13 @@ const silentLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: (
  * HA-call endpoints need. Other adapters left undefined; non-HA endpoints
  * just return 503 in that case (which is fine — we don't exercise them).
  */
-function buildApp({ callHomeAssistantService, haGateway } = {}) {
+function buildApp({ callHomeAssistantService, readHomeAssistantEntity, haGateway } = {}) {
   const app = express();
   app.use(express.json());
   app.use('/api/v1/home', createHomeAutomationRouter({
     homeAutomationService: new LegacyHomeAutomationService(),
     callHomeAssistantService,
+    readHomeAssistantEntity,
     logger: silentLogger,
   }));
   return app;
@@ -128,6 +130,33 @@ describe('POST /api/v1/home/ha/script/:scriptId (delegates to CallHomeAssistantS
       service: 'turn_on',
       data: { entity_id: 'script.notify_dinner' },
     });
+  });
+});
+
+describe('GET /api/v1/home/ha/state/:entityId (delegates to ReadHomeAssistantEntity)', () => {
+  it("answers the entity's state", async () => {
+    const getState = vi.fn().mockResolvedValue({ entityId: 'switch.a', state: 'off' });
+    const app = buildApp({ readHomeAssistantEntity: new ReadHomeAssistantEntity({ haGateway: { getState } }) });
+    const res = await request(app).get('/api/v1/home/ha/state/switch.a');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true, entityId: 'switch.a', state: 'off' });
+    expect(getState).toHaveBeenCalledWith('switch.a');
+  });
+
+  it('answers 400 for an id that is not domain.object_id', async () => {
+    const getState = vi.fn();
+    const app = buildApp({ readHomeAssistantEntity: new ReadHomeAssistantEntity({ haGateway: { getState } }) });
+    const res = await request(app).get('/api/v1/home/ha/state/bad%20id');
+    expect(res.status).toBe(400);
+    expect(res.body.ok).toBe(false);
+    expect(res.body.error).toMatch(/entityId/);
+    expect(getState).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 when Home Assistant is not configured', async () => {
+    const res = await request(buildApp()).get('/api/v1/home/ha/state/switch.a');
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ ok: false, error: 'Home Assistant not configured' });
   });
 });
 

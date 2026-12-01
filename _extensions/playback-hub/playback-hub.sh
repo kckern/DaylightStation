@@ -232,6 +232,21 @@ ha_call_service() {
     return 1
 }
 
+# State of one HA entity through DaylightStation ("on", "off", …), or empty when it
+# cannot be read. Empty is never taken to mean "off": the caller then does not claim
+# the light, so the end of the cast leaves it alone.
+#
+# Usage: ha_get_state <entity_id>
+ha_get_state() {
+    local entity_id="$1" base_url state_path timeout body
+    base_url=$(jq -r '.daylight_station.base_url // empty' "$CONFIG_FILE" 2>/dev/null)
+    state_path=$(jq -r '.daylight_station.ha_state_path // "/api/v1/home-automation/ha/state"' "$CONFIG_FILE" 2>/dev/null)
+    timeout=$(jq -r '.daylight_station.request_timeout_sec // 10' "$CONFIG_FILE" 2>/dev/null)
+    [[ -z "$base_url" ]] && { echo ""; return 1; }
+    body=$(curl -sf --connect-timeout 5 --max-time "$timeout" "${base_url}${state_path}/${entity_id}") || { echo ""; return 1; }
+    jq -r '.state // empty' <<< "$body" 2>/dev/null || { echo ""; return 1; }
+}
+
 # Today's day name (mon|tue|wed|thu|fri|sat|sun, lowercase).
 today_day_name() {
     date +%a | tr '[:upper:]' '[:lower:]' | cut -c1-3
@@ -351,8 +366,13 @@ configured_slots() {
 # `played` records whether the override ever actually reached mpv, which is
 # what separates a live override riding out a flap from a wake that never
 # landed at all.
+#
+# `lit_by_play` (6th arg, true|false, default false) records that this play
+# switched the speaker's light on, so the end of the session turns it off again.
 arm_slot() {
     local slot="$1" queue="$2" volume="$3" duration_min="$4" source="$5"
+    local lit_by_play="${6:-false}"
+    [[ "$lit_by_play" == "true" ]] || lit_by_play=false
     local dir armed_path payload ttl_sec
     dir=$(slot_dir "$slot")
     mkdir -p "$dir"
@@ -373,11 +393,12 @@ arm_slot() {
         --arg src "$source" \
         --arg t "$(date +%s)" \
         --arg ttl "$ttl_sec" \
+        --argjson lit "$lit_by_play" \
         '{queue:$queue, volume:($vol|tonumber? // null),
           duration_min:($dur|tonumber? // null), source:$src,
           armed_at: ($t|tonumber),
           expires_at: (($t|tonumber) + ($ttl|tonumber)),
-          played: false}')
+          played: false, lit_by_play: $lit}')
     atomic_write_json "$armed_path" "$payload"
 }
 
@@ -413,6 +434,17 @@ armed_field() {
     path=$(slot_dir "$slot")/.armed.json
     [[ -f "$path" ]] || { echo ""; return; }
     jq -r --arg f "$field" '.[$f] // empty' "$path" 2>/dev/null
+}
+
+# The volume an armed play asked for, clamped to [min, max]; empty when the
+# slot is not armed or the play named no volume (the caller keeps its default).
+armed_start_volume() {
+    local slot="$1" vmin="$2" vmax="$3" v
+    v=$(armed_field "$slot" "volume")
+    [[ "$v" =~ ^[0-9]+$ ]] || { echo ""; return; }
+    (( v < vmin )) && v=$vmin
+    (( v > vmax )) && v=$vmax
+    echo "$v"
 }
 
 # Poll BlueZ until the device is Connected, or timeout. Returns 0 on
@@ -562,42 +594,67 @@ selfcheck_loop() {
         done
 
         # 3) Expired overrides, and arms that never landed.
-        #
-        # An override ends when its clock runs out — NOT because mpv happens to
-        # be down when this loop looks. A flapping headset takes mpv with it
-        # every few seconds; the old rule ("armed >5 min && no mpv → disarm")
-        # read that as a stuck flag and reverted the slot to its scheduled
-        # queue, so a 30-second flap silently cancelled an explicit request.
-        # Once an override has actually played, only expiry clears it.
-        for slot in $(configured_slots); do
-            path=$(slot_dir "$slot")/.armed.json
-            [[ -f "$path" ]] || continue
-            age=$((now_epoch - $(stat -c %Y "$path" 2>/dev/null || echo "$now_epoch")))
+        self_check_overrides_once "$now_epoch"
+    done
+}
 
-            if armed_expired "$slot"; then
-                logev "$slot" override.expired age_min="$((age/60))"
+# One pass of selfcheck_loop step 3: expired overrides, and arms that never
+# landed. Split out of the loop so a test can drive it.
+#   args: now_epoch
+#
+# An override ends when its clock runs out — NOT because mpv happens to
+# be down when this loop looks. A flapping headset takes mpv with it
+# every few seconds; the old rule ("armed >5 min && no mpv → disarm")
+# read that as a stuck flag and reverted the slot to its scheduled
+# queue, so a 30-second flap silently cancelled an explicit request.
+# Once an override has actually played, only expiry clears it.
+#
+# A public slot's expiry also ends the cast: mpv loops its playlist forever,
+# so without this a shared speaker (and the light that powers it) played on
+# until Bluetooth dropped. end_session stops mpv, disarms, and turns the light
+# off when the cast switched it on. Private slots only disarm, as before.
+self_check_overrides_once() {
+    local now_epoch="${1:-$(date +%s)}"
+    local slot path age
+    for slot in $(configured_slots); do
+        path=$(slot_dir "$slot")/.armed.json
+        [[ -f "$path" ]] || continue
+        age=$((now_epoch - $(stat -c %Y "$path" 2>/dev/null || echo "$now_epoch")))
+
+        if armed_expired "$slot"; then
+            logev "$slot" override.expired age_min="$((age/60))"
+            local dev_json
+            dev_json=$(jq -c --arg s "$slot" \
+                '[.devices[] | select((.slot|tostring) == $s)][0] // empty' "$CONFIG_FILE" 2>/dev/null)
+            if [[ -n "$dev_json" && "$(device_class "$dev_json")" == "public" ]]; then
+                local etag
+                etag=$(device_tag "$slot" "$(jq -r '.mac // empty' <<< "$dev_json")" \
+                    "$(jq -r '.name // "device"' <<< "$dev_json")")
+                logev "$etag" cast.expired age_min="$((age/60))"
+                end_session "$slot" "$etag"
+            else
                 disarm_slot "$slot"
-                continue
             fi
+            continue
+        fi
 
-            # Not expired. The only other reason to clear is an arm that never
-            # reached mpv at all — a failed wake, not a live override.
-            [[ "$(armed_field "$slot" "played")" == "true" ]] && continue
-            (( age <= 300 )) && continue  # younger than 5 min, give it time
+        # Not expired. The only other reason to clear is an arm that never
+        # reached mpv at all — a failed wake, not a live override.
+        [[ "$(armed_field "$slot" "played")" == "true" ]] && continue
+        (( age <= 300 )) && continue  # younger than 5 min, give it time
 
-            # Never played. If the headset is connected, playback is still
-            # plausibly coming — leave it alone and let the watchdog work.
-            local mac
-            mac=$(jq -r --argjson s "$slot" '.devices[] | select(.slot == $s) | .mac // empty' \
-                    "$CONFIG_FILE" 2>/dev/null)
-            if [[ -n "$mac" ]] && bt_connected "$mac"; then
-                continue
-            fi
+        # Never played. If the headset is connected, playback is still
+        # plausibly coming — leave it alone and let the watchdog work.
+        local mac
+        mac=$(jq -r --argjson s "$slot" '.devices[] | select(.slot == $s) | .mac // empty' \
+                "$CONFIG_FILE" 2>/dev/null)
+        if [[ -n "$mac" ]] && bt_connected "$mac"; then
+            continue
+        fi
 
-            dispatch_alert warning scheduled_fail \
-                "slot $slot armed for $((age/60)) min, never played, headset not connected — clearing failed wake"
-            disarm_slot "$slot"
-        done
+        dispatch_alert warning scheduled_fail \
+            "slot $slot armed for $((age/60)) min, never played, headset not connected — clearing failed wake"
+        disarm_slot "$slot"
     done
 }
 
@@ -1571,8 +1628,16 @@ stop_playback() {
 # the POST /play `stop` action. Unlike stop_playback (which only kills
 # mpv + cleans up files), this ALSO disarms the slot and fires the
 # optional HA turn_off, ending the logical "play session" entirely.
+#
+# `light` (4th arg, restore|keep, default restore): `keep` leaves a light the
+# cast switched on as it is. A hand-back (`cmd disconnect`) passes keep: the
+# bulb's light is the speaker's power, and a phone cannot take back a speaker
+# that has none.
 end_session() {
-    local slot="$1" name="$2" mode="${3:-graceful}"
+    local slot="$1" name="$2" mode="${3:-graceful}" light="${4:-restore}"
+    # Read before disarming: whether this session's play switched the light on.
+    local lit
+    lit=$(armed_field "$slot" lit_by_play)
     stop_playback "$slot" "$name" "$mode"
     disarm_slot "$slot"
 
@@ -1588,7 +1653,52 @@ end_session() {
             log "$name" "ha_turn_off_on_stop set, firing switch.turn_off $ha_eid"
             ha_call_service switch turn_off "$ha_eid" || true
         fi
+        # A cast that switched the light on puts it back off. A light that was
+        # already on when the cast came in is left alone. Skipped when
+        # ha_turn_off_on_stop has just turned it off.
+        if [[ "$lit" == "true" && -n "$ha_eid" && "$ha_off" != "true" ]]; then
+            if [[ "$light" == "keep" ]]; then
+                log "$name" "cast lit $ha_eid; handing back, leaving it on"
+                logev "$name" cast.light_kept entity="$ha_eid" reason=handback
+            else
+                log "$name" "cast lit $ha_eid; firing switch.turn_off"
+                ha_call_service switch turn_off "$ha_eid" || true
+                logev "$name" cast.light_restored entity="$ha_eid"
+            fi
+        fi
     fi
+}
+
+# Before a play on a public slot: make sure the speaker's light (its power) is
+# on, and say whether this play is what turned it on. Echoes true|false
+# (lit_by_play); human log lines go to stderr so the caller can capture it.
+#   light off            -> turn it on; true when the turn_on succeeded
+#   light unreadable     -> turn it on only when the speaker is not connected,
+#                           and never claim it (false): end of the cast leaves it
+#   light on             -> touch nothing
+# A play arriving while an earlier play's claim is still armed keeps the claim:
+# the light is on now because of that earlier play.
+#   args: slot ha_entity_id connected(true|false) [tag]
+cast_light_before_play() {
+    local slot="$1" ha_entity_id="$2" connected="$3" tag="${4:-$1}"
+    local light_before lit=false prior
+    prior=$(armed_field "$slot" lit_by_play)
+    light_before=$(ha_get_state "$ha_entity_id" 2>/dev/null) || light_before=""
+    if [[ "$light_before" == "off" ]]; then
+        log "cmd" "$tag: light $ha_entity_id is off; calling HA turn_on" >&2
+        if ha_call_service switch turn_on "$ha_entity_id" >&2; then
+            lit=true
+        else
+            log "cmd" "HA turn_on failed for $tag" >&2
+        fi
+    elif [[ -z "$light_before" && "$connected" != "true" ]]; then
+        log "cmd" "$tag: light $ha_entity_id unreadable and speaker disconnected; calling HA turn_on" >&2
+        ha_call_service switch turn_on "$ha_entity_id" >&2 || \
+            log "cmd" "HA turn_on failed for $tag" >&2
+    fi
+    [[ "$prior" == "true" ]] && lit=true
+    logev "$tag" cast.light before="${light_before:-unknown}" lit_by_play="$lit"
+    echo "$lit"
 }
 
 # Build playlist.m3u (central-cache paths) from a queue JSON, priming the first
@@ -1623,20 +1733,31 @@ rebuild_playlist_from_queue() {
         while IFS= read -r _oi; do ordered_indices+=("$_oi"); done < <(seq 0 $((count - 1)))
     fi
 
-    # Extract per-track metadata once into parallel arrays (avoids
-    # re-parsing the queue JSON repeatedly).
+    # Extract per-track metadata in ONE jq pass, then order it. This used to
+    # fork `echo | jq` three times per track plus tr and sed: a 350-track
+    # playlist spent ~4 minutes here before the first note (2026-12-01, the
+    # 10-SYNC bulb with Gentle Christmas). One jq call takes well under a second.
+    # Fields are joined by the ASCII unit separator, not a tab: IFS whitespace
+    # would collapse an empty field and shift the ones after it.
+    local -a all_ids=() all_urls=() all_titles=()
+    local _id _url _title
+    while IFS=$'\x1f' read -r _id _url _title; do
+        [[ -z "$_title" || "$_title" == "null" ]] && _title="$_id"
+        all_ids+=("$_id")
+        all_urls+=("${API_BASE}${_url}")
+        all_titles+=("$_title")
+    done < <(jq -r '.items[] | [
+            (.contentId | tostring | sub("plex:"; "")),
+            (.mediaUrl | tostring),
+            (.title | tostring | gsub("[\t\n\r\u001f]"; " ") | gsub("  +"; " "))
+        ] | join("\u001f")' <<< "$queue_json")
+
     local -a track_ids=() track_urls=() track_titles=()
     local orig_idx
     for orig_idx in "${ordered_indices[@]}"; do
-        local plex_id media_path title safe_title
-        plex_id=$(echo "$queue_json" | jq -r ".items[$orig_idx].contentId" | sed 's/plex://')
-        media_path=$(echo "$queue_json" | jq -r ".items[$orig_idx].mediaUrl")
-        title=$(echo "$queue_json" | jq -r ".items[$orig_idx].title")
-        safe_title=$(printf '%s' "$title" | tr '\t\n\r' '   ' | sed 's/  */ /g')
-        [[ -z "$safe_title" || "$safe_title" == "null" ]] && safe_title="$plex_id"
-        track_ids+=("$plex_id")
-        track_urls+=("${API_BASE}${media_path}")
-        track_titles+=("$safe_title")
+        track_ids+=("${all_ids[$orig_idx]}")
+        track_urls+=("${all_urls[$orig_idx]}")
+        track_titles+=("${all_titles[$orig_idx]}")
     done
 
     # THE LEAD-IN BUMPER goes to the head of the list, after the shuffle has
@@ -2212,6 +2333,13 @@ start_playback() {
     local vol_default vol_min vol_max
     read -r vol_default vol_min vol_max <<< "$(slot_volume "$slot")"
     : "${vol_default:=60}" "${vol_min:=0}" "${vol_max:=100}"
+    # A volume sent with the play (`/api/play` or a scheduled fire) is the
+    # start volume, inside the slot's bounds. Before 2026-12-01 it was applied
+    # only when mpv was already running, so a play that woke the speaker
+    # started at the slot default instead of the volume asked for.
+    local armed_vol
+    armed_vol=$(armed_start_volume "$slot" "$vol_min" "$vol_max")
+    [[ -n "$armed_vol" ]] && vol_default="$armed_vol"
 
     # Spawn mpv in a subshell that closes FD 9 — without this, mpv
     # inherits the lock fd and keeps the flock held until it dies,
@@ -3379,23 +3507,43 @@ handle_cmd() {
                     echo "play requires content_id" >&2
                     skipped=$((skipped+1)); continue
                 fi
-                log "cmd" "play target=$color slot=$slot queue=$content_id volume=$volume duration=$duration_min"
-                rm -f "$(slot_dir "$slot")/.released"
-                arm_slot "$slot" "$content_id" "$volume" "$duration_min" "api"
-                # If public + disconnected, wake via HA. Don't block on BT
-                # connect — the watchdog will spawn mpv when BT comes up.
+                # Per-target copies: a multi-target play must not carry one
+                # speaker's cast defaults onto the next device.
+                local play_volume="$volume" play_duration="$duration_min"
+                # Public slot: a cast with no --duration ends at the speaker's
+                # cast_max_min (else OVERRIDE_TTL_MIN), and one with no --volume
+                # starts at its cast_volume (else volume.default). Private slots
+                # take neither.
                 if [[ "$cls" == "public" ]]; then
-                    local conn_state
+                    local cast_max cast_vol
+                    if [[ -z "$play_duration" ]]; then
+                        cast_max=$(jq -r '.cast_max_min // empty' <<< "$device_json")
+                        if [[ "$cast_max" =~ ^[0-9]+$ ]] && (( cast_max > 0 )); then
+                            play_duration="$cast_max"
+                        fi
+                    fi
+                    if [[ -z "$play_volume" ]]; then
+                        cast_vol=$(jq -r '.cast_volume // empty' <<< "$device_json")
+                        [[ "$cast_vol" =~ ^[0-9]+$ ]] && play_volume="$cast_vol"
+                    fi
+                fi
+                log "cmd" "play target=$color slot=$slot queue=$content_id volume=$play_volume duration=$play_duration"
+                rm -f "$(slot_dir "$slot")/.released"
+                # Public slot: its light powers the speaker. Turn it on when it
+                # is off and remember that this play did it (lit_by_play), so
+                # end_session turns it back off. Don't block on BT connect —
+                # the watchdog will spawn mpv when BT comes up.
+                local lit=false
+                if [[ "$cls" == "public" && -n "$ha_entity_id" ]]; then
+                    local conn_state=""
                     if device_path=$(device_path_for_mac "$mac" 2>/dev/null); then
                         conn_state=$(busctl --system get-property org.bluez "$device_path" \
                             org.bluez.Device1 Connected 2>/dev/null | awk '{print $NF}')
                     fi
-                    if [[ "$conn_state" != "true" && -n "$ha_entity_id" ]]; then
-                        log "cmd" "$color disconnected; calling HA turn_on $ha_entity_id"
-                        ha_call_service switch turn_on "$ha_entity_id" || \
-                            log "cmd" "HA turn_on failed for $color"
-                    fi
+                    [[ "$conn_state" == "true" ]] || conn_state=false
+                    lit=$(cast_light_before_play "$slot" "$ha_entity_id" "$conn_state" "$tag")
                 fi
+                arm_slot "$slot" "$content_id" "$play_volume" "$play_duration" "api" "$lit"
                 # If currently playing, send loadlist override via mpv IPC.
                 # No saved-state-restore in v1 — the new content replaces
                 # the old in place. Watchdog handles fresh start otherwise.
@@ -3409,8 +3557,8 @@ handle_cmd() {
                         fetch_and_cache "$slot" "$tag" "$queue_url" "false" || true
                         echo "{\"command\":[\"loadlist\",\"$(slot_dir "$slot")/playlist.m3u\",\"replace\"]}" \
                             | socat - "$sock" >/dev/null 2>&1
-                        if [[ -n "$volume" ]]; then
-                            echo "{\"command\":[\"set_property\",\"volume\",$volume]}" \
+                        if [[ -n "$play_volume" ]]; then
+                            echo "{\"command\":[\"set_property\",\"volume\",$play_volume]}" \
                                 | socat - "$sock" >/dev/null 2>&1
                         fi
                         # Stream the remainder of the override queue in the
@@ -3440,7 +3588,8 @@ handle_cmd() {
                 # itself drops. That is right for the single-purpose headbands
                 # and wrong for a speaker we share, so releasing is explicit.
                 log "cmd" "disconnect target=$color slot=$slot"
-                end_session "$slot" "$tag"
+                # Keep the light: it powers the speaker the phone is taking back.
+                end_session "$slot" "$tag" graceful keep
                 # Drop the override too: a released device is not "still owed"
                 # an override, and leaving one armed would re-grab the speaker
                 # the moment it reconnects.
