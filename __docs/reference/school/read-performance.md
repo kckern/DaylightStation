@@ -1,0 +1,241 @@
+# School read performance — how the board stays fast
+
+How the Portal status board and the teacher console read a learner's day
+quickly, what each speed-up guarantees, and the rules for new code that writes
+School state. This page is the map; each mechanism's full rules live where the
+code is described:
+
+| Mechanism | Detail |
+|-----------|--------|
+| Parse caches, shared completion projection | [README → In-memory parse caches](README.md#in-memory-parse-caches-read-speed-not-stored-state) |
+| Day-read cache, write hook, prefetch, warm-up, backstop refresh | [README → The day-read index](README.md#the-day-read-index-status-board-and-teacher-console) |
+| Term grid live rows | [term-grid.md → The cache](term-grid.md#the-cache) |
+| Board paint, event paint, re-read, retry | [agenda-and-completion.md](agenda-and-completion.md) (status board) |
+
+## Why this exists
+
+On 2026-11-30 the board's three reads per learner — `GET /teacher/day`,
+`GET /lifecycle/learners/:id/agenda/preview` and `GET .../term` — took a median
+of 8.6–15.7 s and a p95 of 33–35 s on the Portal. Discs stayed grey after work
+was done, and a code typed at the keypad could wait behind them.
+
+**The root cause was parsing, not computing.** Every read projected the
+learner's plan several times, and every projection re-read and re-parsed, synchronously, the household's YAML history:
+every session file, about 430 curriculum files, several hundred token
+records, assignment and card-ladder files. That work blocked the event loop, so
+requests queued behind each other and a 1 s read became a 30 s wait.
+
+The fix is in layers. The bottom layer removes the waste at its source; the
+layers above avoid repeating correct work that has already been done.
+
+## The layers, bottom to top
+
+```
+Portal board ── paints snapshot, then per-card reads ── paints events first
+    │
+HTTP: /teacher/day, /agenda/preview, /term
+    │
+Day-read cache (SchoolDayReadIndex) ── kept answers until new evidence
+    │            └─ prefetch refills on invalidation; backstop refresh
+Term grid (TermVerdictService) ── today/yesterday held until new evidence
+    │
+GetLearnerDayCompletion ── one in-flight projection per learner and day
+    │
+Stores ── parse caches keyed by file signature (mtime, size, inode)
+    │
+YAML files on the data volume (the only truth)
+```
+
+### 1. Parse once per file change (fixes the root cause)
+
+Stores keep the **parsed** contents of each YAML file and parse again only when
+the file's signature (mtime, size, inode) changes. Any write, by this process
+or another, changes the signature, so a read is never staler than the disk.
+Callers get copies (or deep-frozen shared values where the caller only reads).
+The shared cache (`adapters/persistence/yamlParseCache.mjs`) is bounded at
+4,096 files, least recently used out; a failed read or parse is never kept.
+
+*Pattern: cache the expensive, pure transform of a file, keyed by the file's
+own change signature. Exact by construction; no invalidation to forget.*
+
+### 2. Share work already in flight
+
+`GetLearnerDayCompletion` shares a projection already running for the same
+learner and study day; the session store shares a household scan already
+running. Nothing is kept after the work settles. A per-learner generation stops
+a read that arrives **after** new evidence from joining work that started
+**before** it.
+
+*Pattern: request coalescing with a generation guard. Removes the burst cost
+(one board refresh asks the same question five times) without holding
+anything.*
+
+### 3. Keep display answers until the evidence changes
+
+`SchoolDayReadIndex` keeps each learner's finished display answers (the teacher
+day row, the agenda preview as data, the preview PNG), keyed by learner, study
+day and the few things that change the answer (named or live day, economy line,
+printed name). Despite the name it is a **response cache**, not an index: an
+invalidation drops answers and the next read recomputes them from scratch; it
+is never updated in place. It is bounded (512 entries, least recently used
+out).
+
+Freshness comes from **invalidation**, not from age:
+
+- every School fact on the bus (scans, session outcomes, card-ladder and
+  sentence-ladder days, piano lessons, story reads, book log, bypasses,
+  assignment changes) drops that learner's answers; a fact naming nobody (a
+  calendar or pass-mark edit) drops everyone's. Internal subscribers run before
+  the WebSocket broadcast, so a board that re-reads on an event never finds the
+  old answer;
+- the School router's write hook (`api/dayReadWriteObserver.mjs`) drops answers
+  after every successful write: only the learner the path names
+  (`/learners/:id`, `/users/:id`, `/gratitude|debrief/:id/day/...`), otherwise
+  everyone. **Per-answer and heartbeat writes drop nothing** — card-ladder
+  sitting items, flashcard heartbeat / review / preview, quiz answers, a
+  lesson's `/position`, learning probes, mount acks, story playback pings —
+  because they arrive every few seconds while a child works, and the write that
+  finishes the work (a sitting's close, a session's outcome) drops and
+  announces itself. Before 2026-12-01 each of those dropped every learner, which
+  emptied the cache for the whole household during study time;
+- a 30-minute age, the backstop for what nothing announces (a file edited by
+  hand or synced in, a course episode added in Plex).
+
+The cache serves **display reads only**. Day-complete and piano lesson gates,
+scans, the printed agenda and the term grid compute their own answers, so no
+credit, gate or payout can come from a kept answer.
+
+*Pattern: memoize the finished answer; drop on domain events and on writes;
+keep an age limit only as a safety net.*
+
+### 4. Recompute before the board asks
+
+- **Prefetch on invalidation** (`SchoolDayReadPrefetch`): when evidence drops
+  an answer someone was reading, its live-day replacement starts on the next
+  turn, before the WebSocket event reaches the Portal. The board's re-read joins
+  that computation or finds it kept.
+- **Backstop refreshed, not waited on**: answers that are watched and close to
+  their 30-minute age are recomputed at low priority while readers keep the old
+  answer, so no reader pays the cold cost for the backstop.
+- **Warm after a start** (`WarmSchoolDayReads`): a minute after boot every
+  learner's board answers are computed once, one at a time.
+
+*Pattern: move the unavoidable cold recompute off the reader's path — refill
+right after the event that caused it, or ahead of the age limit.*
+
+### 5. Term grid: replay rarely
+
+The term grid replays each day honestly (about a second per day for a learner
+with a piano course). Older days are a versioned file cache. Today's and
+yesterday's rows are recomputed **together** and then held until new evidence
+for the learner — the same bus facts and write hook as above — or 15 minutes.
+Before 2026-12-01 they were trusted for 60 s and replayed one after the other,
+so every 5-minute board poll paid two replays per learner (1.4–2.3 s a read).
+
+### 6. The board never waits to show something
+
+`AgendaStatusBoard` on the Portal:
+
+- paints the last board it showed from a localStorage snapshot at once, then
+  re-reads; the snapshot is a paint cache, never a source of truth;
+- reads each learner's card on its own (digest, plan and term side by side), so
+  one slow card never holds the others;
+- **paints a School event first**: where the event names the disc and its new
+  state (sheet graded, lesson finished, day gate satisfied), the card changes in
+  the same render. The re-read replaces the card when it lands; a disagreement
+  is logged (`status-board.reconcile-mismatch`). Display only;
+- re-reads only the learner an event names;
+- keeps what a card shows when a re-read fails, and retries at 15 s, 30 s, 60 s,
+  then 120 s;
+- polls every 5 minutes while visible, as the floor, not the mechanism.
+
+## Rules for new code
+
+1. **A write that changes what a learner's day reads must be seen.** Either
+   publish a School fact on the bus naming the learner (preferred), or write
+   through the School router with the learner in the path (`/learners/:id`).
+   A write outside the School router that publishes nothing is only caught by
+   the 30-minute backstop.
+2. **A high-frequency progress write** (a heartbeat, an answer within a
+   sitting) belongs in the write hook's skip list (`PROGRESS_PATH_RES`) **only
+   if** the write that finishes the work drops and announces. Otherwise every
+   learner's cache is emptied every few seconds.
+3. **Never keep a result that was overtaken.** A computation that was running
+   when its learner's evidence arrived may be returned to the readers that
+   joined it, but must not be stored. Follow the index's generation pattern.
+4. **Gates, credit and payouts never read the display cache.** They compute
+   their own answers.
+5. **New keys go in `dayReadKeys`**, shared by the readers and the prefetcher,
+   so a prefetch fills exactly what the board reads.
+6. **Hand out copies** (or deep-frozen values to callers that only read).
+7. **Measure before and after on the household's own files**, and check that
+   the answers are identical cold, kept and recomputed (see the README's
+   measurements).
+
+## Measured on the Portal
+
+Server time per request (`http.response` `data.durationMs`), Portal requests
+only:
+
+| Read | 2026-11-30, school hours (p50 / p95 / max) | 2026-12-01 morning (p50 / p95 / max) |
+|------|------------------------------------|----------------------------------|
+| `/school/lifecycle` (agenda preview, term) | 8.6 s / 33 s / 46 s | 28 ms / 253 ms / 1.0 s |
+| `/school/teacher` (day digest) | 15.7 s / 35 s / 44 s | 26 ms / 43 ms / 44 ms |
+| `/school/self-service` (keypad codes) | 2.6 s / 26 s / 26 s | 77 ms / 828 ms |
+| `/earnings/preview` | 5.5 s / 28.6 s | 825 ms |
+
+A board return after a lesson re-reads all four cards in 6–120 ms. An event
+painted on the board takes about 0.4 s on the Portal in a burst (four learners'
+gates at once); the server re-read behind it depends on whether the answer was
+kept.
+
+## Known limits
+
+- **A cold read still costs 0.5–0.9 s per learner** on a loaded host. Listings
+  still stat every session and token file, so the cost grows with history. A
+  true index (a per-learner session listing maintained on append) would remove
+  that; it is not built.
+- **The first reads after a deploy are cold**: the Portal reconnects within
+  seconds and the warm-up starts a minute after boot (measured 2–3.8 s for the
+  first board reads, 10.7 s for `/earnings/gems`).
+- **The 4 a.m. study-day rollover is cold**: the study day is in every key, so
+  the first board poll of a new day computes every learner. A 2.1 s event-loop
+  stall was logged at the rollover on 2026-12-01 and is not yet explained.
+- **Hand edits and synced files** (`school.yml`, curriculum) are seen by the
+  parse caches at once, but by the display caches only at their backstop (30
+  minutes; 15 for the term grid's live rows), unless a `record-changed` fact is
+  published.
+- **A write that names no learner and is not on the skip list** still drops
+  everyone. That is correct but costly when frequent; scope it by path.
+
+## Watching it
+
+Log store queries (see the repo's `CLAUDE.md` → Reading Logs):
+
+```bash
+# Portal request times by route
+query=_time:1h AND _msg:"http.response" AND data.deviceId:portal
+  | stats by ("data.route") count() as n, quantile(0.5, data.durationMs) as p50,
+    quantile(0.95, data.durationMs) as p95, max(data.durationMs) as maxMs
+
+# How fast an event reaches the screen, and whether the paint was right
+query=_time:24h AND _msg:~"status-board.(event-applied|reread-landed|reconcile-mismatch)"
+```
+
+Fast successful requests can be folded into `http.response.aggregated` instead
+of a line each; absence of an `http.response` line is not absence of a request.
+
+| Event | Meaning |
+|-------|---------|
+| `school.selfservice.status-board.event-applied` | An event was painted; `msFromEvent` from its arrival on the Portal |
+| `school.selfservice.status-board.reread-landed` | The re-read behind an event landed; `msFromEvent` |
+| `school.selfservice.status-board.reconcile-mismatch` | The server disagreed with the painted event |
+| `school.selfservice.status-board.reread-failed` / `reread-retry` | A card's read failed; when it is tried again |
+| `school.day-read.prefetched` / `prefetch-failed` | A prefetch round after an invalidation |
+| `school.day-read.backstop-refreshed` / `refreshed` | Answers refreshed ahead of the 30-minute age |
+| `school.day-read.warmed` / `warm-failed` | The warm-up after boot |
+| `system.event-loop.lag` | Whether the server itself stalled |
+
+Switches (environment, default on): `DAYLIGHT_SCHOOL_WARM_READS=off`,
+`DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off` (prefetch and backstop refresh),
+`DAYLIGHT_SCHOOL_DAY_READ_REFRESH=off` (backstop refresh only).

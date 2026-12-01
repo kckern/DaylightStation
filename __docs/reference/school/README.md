@@ -61,6 +61,7 @@
 | How are attempts graded and notes delivered? | [Assessment and feedback](./assessment-and-feedback.md) |
 | What do progress, course grade, and status mean? | [Progress and reporting](./progress-and-reporting.md) |
 | What can a grown-up actually do, and from which state? | [Teacher — every flow](./teacher.md) |
+| Why is the board fast, what caches what, and what must a new write do to stay visible? | [Read performance](./read-performance.md) |
 | How do I inspect or repair live state? | [Operations](./operations.md) |
 | Something is broken right now — day-to-day troubleshooting, logs, hardware | [Day-to-day operations runbook](../../runbooks/school/README.md) |
 | How do external programs plug in? | [Programs](./programs.md) |
@@ -318,6 +319,9 @@ one that started before the evidence landed.
 
 #### The day-read index (status board and teacher console)
 
+The patterns, measurements and known limits across all these layers are on
+[read-performance.md](read-performance.md).
+
 `SchoolDayReadIndex` keeps the per-learner day answers the Portal status board
 and the teacher console read, until new evidence for that learner arrives:
 
@@ -340,10 +344,17 @@ and the teacher console read, until new evidence for that learner arrives:
   re-reads on an event always finds that learner's answers already gone;
 - every successful non-GET request through the School router
   (`api/dayReadWriteObserver.mjs`), once the response finishes: the learner its
-  path names (`/learners/:learnerId/...`), or everyone. Teacher writes that
-  announce nothing (a note, an attestation, a reassignment) are covered this
-  way. Story playback heartbeats (`/reading/progress`, `/reading/playing`,
-  `/reading/session/ack`) are skipped; the read they lead to announces itself;
+  path names (`/learners/:id/...`, `/users/:id/...`, `/gratitude|debrief/:id/day/...`),
+  or everyone. The term grid's live rows are dropped by the same writes.
+  Teacher writes that announce nothing (a note, an attestation, a
+  reassignment) are covered this way. Story playback heartbeats
+  (`/reading/progress`, `/reading/playing`, `/reading/session/ack`) and
+  per-answer writes (card-ladder sitting items, flashcard heartbeat / review /
+  preview, quiz answers, a lesson's `/position`, learning probes, mount acks)
+  are skipped: they arrive every few seconds while a child works, and dropping
+  everyone on each one left the cache empty all through study time
+  (2026-12-01). The write that finishes the work (a sitting's close, a
+  session's outcome) still drops, and announces itself;
 - age: 30 minutes, the backstop for what nothing announces (a file edited on
   disk by another process, an episode added to a Plex course).
 

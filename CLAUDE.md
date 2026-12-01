@@ -278,6 +278,7 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | Share router (Android share sheet → Daylight: one intake, URL routed to a handler; a shared video link fetched (ytdlp-fetch service over the VPN, then the app's own yt-dlp, then streamed) and played on a screen with the provenance scene following the real fetch; failover table, `share/config.yml` targets, `holdRequest`/`abandon` intro, `share:` content source, `_extensions/ytdlp-fetch`) | `__docs/reference/core/share.md` |
 | Quick-input intake (phone uploads to the Journalist and Nutribot: voice, text, photo routes; device binding, daily allowance, once-only processing, adding an intake to a bot) | `__docs/reference/core/quick-input.md` |
 | School / Portal homeschool | `__docs/reference/school/README.md` |
+| School read performance (why the status board is fast: parse caches, shared in-flight projections, the day-read cache and its write hook, prefetch/warm-up, term grid live rows, board event paint; rules for new writes; limits; log events) | `__docs/reference/school/read-performance.md` |
 | Teacher flows (what a grown-up can do, from which state) | `__docs/reference/school/teacher.md` |
 | School print documents (worksheets/quizzes + OMR card grading) | `__docs/reference/school/print-documents.md` |
 | Reading log (physical books: child shelf, printed card, teacher admin, v2 store) | `__docs/reference/school/reading-log.md` |
