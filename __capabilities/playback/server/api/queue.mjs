@@ -13,6 +13,19 @@ function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
+/** The text fields of a text item's metadata (spec 4.1, B4); called only when textKind is set. */
+function textFields(md) {
+  return {
+    textKind: md.textKind,
+    ...(md.picture === true && { picture: true }),
+    ...(md.speaker && { speaker: md.speaker }),
+    ...(md.office && { office: md.office }),
+    ...(md.conference && { conference: md.conference }),
+    ...(md.session && { session: md.session }),
+    ...(md.reference && { reference: md.reference }),
+  };
+}
+
 export function toQueueItem(item) {
   const qi = {
     // Identity
@@ -100,13 +113,9 @@ export function toQueueItem(item) {
       ...(item.metadata.captureTimeZone && { captureTimeZone: item.metadata.captureTimeZone }),
       ...(item.metadata.location && { location: item.metadata.location }),
       // Text items (spec 4.1, B4): the phone reads textKind once; a talk has a picture.
-      ...(item.metadata.textKind && { textKind: item.metadata.textKind }),
-      ...(item.metadata.picture === true && { picture: true }),
-      ...(item.metadata.speaker && { speaker: item.metadata.speaker }),
-      ...(item.metadata.office && { office: item.metadata.office }),
-      ...(item.metadata.conference && { conference: item.metadata.conference }),
-      ...(item.metadata.session && { session: item.metadata.session }),
-      ...(item.metadata.reference && { reference: item.metadata.reference }),
+      // Only a text item carries these keys (as toListItem): a Plex item's own speaker
+      // or reference never reaches the phone as text fields.
+      ...(item.metadata.textKind && textFields(item.metadata)),
     };
   }
 

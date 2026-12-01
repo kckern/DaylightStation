@@ -18,4 +18,9 @@ describe('toQueueItem text metadata', () => {
     const md = toQueueItem({ id: 'plex:1', title: 'x', metadata: { picture: 'yes' } }).metadata;
     for (const k of ['textKind', 'picture', 'speaker', 'office', 'conference', 'session', 'reference']) expect(k in md).toBe(false);
   });
+  it('passes no text key for an item that is not a text item, whatever its metadata holds', () => {
+    const md = toQueueItem({ id: 'plex:9', title: 'A lecture', metadata: {
+      speaker: 'A Lecturer', office: 'Professor', conference: 'Fall 2025', session: 'Morning', reference: 'Ch. 1', picture: true } }).metadata;
+    for (const k of ['textKind', 'picture', 'speaker', 'office', 'conference', 'session', 'reference']) expect(k in md).toBe(false);
+  });
 });
