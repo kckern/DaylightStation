@@ -819,6 +819,34 @@ height) and More follows.
    leaves Space alone in a text field, the search box, and on any control
    Space activates itself (a button, a menu item) (`shell/useSpaceToggle.js`).
 
+**A send to a speaker** (a playback-hub speaker, `speaker-<colour>`, such as
+the upstairs bulb) goes to the hub's play command, not through a screen's
+wake and load ([technical §2.3](media-app-technical.md#get-apiv1deviceidload)).
+The backend answers as soon as the hub takes it, but a speaker that is off can
+take 12–60 s to page, switch its light on and start, so the same bar reads
+**Starting on <speaker>…** (no wake step named) until that speaker's own state
+reads playing, then its session as for a screen. Not playing within 60 s, it
+reads **Didn't connect**, with Retry and Play here; nothing retries on its own,
+and the speaker playing later clears it. A refusal reads **<speaker> didn't start · <why>**,
+in the hub's own sentence when it sends one, else plain words for its reason
+(**The speaker is busy with another request**, **The playback hub doesn't know
+this speaker**, **This can't play on a speaker** for anything but a Plex item,
+**The playback hub is not set up**); never a reason code. A hub that does not
+answer in time is not a refusal: the bar reads Starting on… and the speaker's
+own state decides. A speaker reports
+the track it plays, not the playlist sent, so it is never read as "now playing
+something else". The tray, when the bar is not showing it, says the same
+(`cast/speakerStart.js`, log `outcome.speaker-resolved`). The 60 s count starts
+when the start entered "sent", stored once.
+
+Known limits: a speaker already playing something when the play is sent
+confirms at once (any playing state counts, because the hub reports the track,
+not the playlist sent). The hub's own refusal sentence is not passed through
+yet: today's use case keeps only the reason code, so the plain words for it
+show until the hub side ships `message` in its skips. The words follow the
+phone widget's states in the cast-to-speaker spec
+(ops:docs/superpowers/specs/2026-12-01-cast-to-hub-speaker-design.md §3).
+
 Logs: `screen-handle.play-state` (`status` starting / playing / paused / failed
 / preempted / ended, with the outcome `phase`), `screen-handle.retry`,
 `screen-handle.play-here`, `picker.volume-step` / `picker.volume-failed`,
@@ -1372,10 +1400,39 @@ to carry on is correct, and leads with search and Browse.
   to resume (clips, idents, single songs); items barely started, which were
   browsed and not watched; items within the credits; test and shared clips;
   items gone stale for their kind; anything playing now.
+- *How it is decided today* (`domain/carryOnRules.mjs`, called from
+  `HouseholdMediaMemoryService.carryOn`). The kind of an item is the reading
+  (`kindOfPlay`) of its newest play-ledger row in the last 45 days, with
+  `play_reading.app_screens` for plays recorded before contexts existed; an
+  item the ledger never saw is kept, so nothing vanishes for lack of history.
+  A next episode takes the kind of the episode it follows, so the next ride
+  video after a workout is not offered either. Then, in order, an entry is
+  dropped as: `kind:<kind>` (any kind but media), `song` (type `track`),
+  `finished`, `too-short` (under 5 minutes long), `barely-started` (under a
+  minute or under 3% in), `credits` (past 95%), `stale` (last played more than
+  30 days ago for a film, 21 for an episode, 14 for anything else; a next
+  episode by when the one before it was finished). A Continue listening row
+  (a book, a talk) has already been judged by
+  Continue listening's own rules (`domain/continueListening.mjs`;
+  [technical reference](media-app-technical.md#get-householdcontinuelimit20)),
+  which leave out a book whose newest play was an app's or a test's, for the
+  phone's Continue and here alike. Ambient (the car, a phone), scheduled (a
+  routine-started bedtime story) and occasion (a talk from a household list)
+  plays keep it: carry on's own kind rule would drop every book. Forty candidates are read before the cut so
+  dropped ones do not starve the list.
 - *Order.* How recently, how much time was put in, how much is left, whether a
   series has momentum (several parts this week), whether it played on this
   screen or the one this device plays to, whether this is its usual time, and
-  who started it.
+  who started it. Today the score is 0.45 recency (halves in about five days)
+  + 0.2 time put in (full at 30 minutes; a next episode counts half) + 0.15
+  momentum (distinct media plays of the series in the last 7 days, full at 3)
+  + 0.1 fit (an hour or less left) + 0.1 this screen (the asking device or any
+  duplicate merged into it: `?deviceId=`, else the page's `X-Daylight-Device`
+  header; suggestions rank for the screen they answer). After sorting, only
+  the best entry of each series is kept. The usual time and who started it are
+  not yet used. An answer that dropped something logs
+  `media.carry-on.ranked {kept, dropped: counts by reason}` at info; one that
+  dropped nothing is sampled.
 - *Shows.* One card per series, course or album, never several parts of the
   same thing. Each card says why it is here: "27 min left · Living Room TV ·
   last night", "Next: episode 4".
@@ -1530,8 +1587,10 @@ The page described in
 [The start page and the household's memory](#the-start-page-and-the-households-memory)
 was built before this standard. Measured on 2026-12-01:
 
-- Carry on is ordered by last play only and includes app plays, test clips,
-  items under a minute and items already finished.
+- Carry on was ordered by last play only and included app plays, test clips,
+  items under a minute and items already finished. Since 2026-12-01 it keeps
+  only media plays someone would resume, one per series, ranked (see Carry on
+  above); usual time and who started it are not yet part of the order.
 - Recent is a flat list in which most entries are single songs and station
   idents.
 - New and "Usually at this time" are sections for questions the household

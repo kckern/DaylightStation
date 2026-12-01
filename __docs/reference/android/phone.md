@@ -173,7 +173,8 @@ None of these is in the repo. All go in the private tokens file.
 The phone needs no top-level entry and no control token in that file. Two more
 settings exist with defaults that normally fit, and are set under `defaults:` in
 `devices/phone.yml` only when they do not: `identity.device` (sent as
-`X-Daylight-Device`; default `fleet:phone`) and `backend.baseUrl` (the backend's
+`X-Daylight-Device`; default `fleet:phone`; on an Android emulator either becomes
+`fleet:phone-emulator`, see **Testing without touching the household**) and `backend.baseUrl` (the backend's
 origin; default: the origin of the start URL). Giving the phone its own progress
 spot on the backend also needs a `phone` entry in the household's `devices.yml`,
 which is a data change and not part of the build.
@@ -698,11 +699,56 @@ queue-add event's `kind` follows the same rule. What it changes:
   id (`VideoStage.onPlaying`, `onReady`, `onTransition`). Every sheet header built from an item (the
   more sheet, queue row, mini player, browse row, Continue row) takes its glyph from `CoverFace`
   (`isVideo(flag, kind)`), as does `CoverGlyph.of` for a video kind.
-- **Testing without touching the household (debug builds only).** An emulator reaches the real
-  backend, and playback progress posts `/api/v1/play/log` for any id after 10 s. In a debuggable
-  build only, `ProgressGuard` makes the phone post none: set `noProgress` true in the
-  `daylight.player` prefs, or create the file `files/noprogress` in the app's data dir
-  (`adb shell run-as <package> touch files/noprogress`). A release build ignores both.
+- **Testing without touching the household.** An emulator reaches the real backend, and
+  playback progress posts `/api/v1/play/log` for any id after 10 s. So an install on an Android
+  emulator (`InboxIdentity.emulator`, from `Build`) writes nothing of the household's by default
+  (`EmulatorProgress`, in the payload; `MediaServiceCapability.writesHousehold()`):
+  - progress reports: the place is kept on the emulator only, as when home is not reached, and
+    nothing is queued to go out later. At start the payload drops any progress it had queued (an
+    older build queued it under the phone's session ids);
+  - watched marks (Mark finished on a row or a book, and its undo, which puts a place back through
+    `play/log`): applied on the emulator only;
+  - Continue hides: applied on the emulator and left waiting, sent only if the emulator is later
+    opted in;
+  - Continue review decisions, Save as playlist and commands to a screen (the screen remote):
+    refused with `403 emulator_read_only`.
+
+  `GET /media/status` says which (`writesHousehold`), and once per process start the media service
+  logs the identity in use as `app.identity` (`context.app: phone`, `component: media-service`;
+  `data: {device, emulator, writesHousehold}`; `warn` on an emulator, `info` on a device), posted to
+  `/api/v1/client-log` as the telemetry relay posts and tried again for about ten minutes while
+  home is not reached, so a real device taken for an emulator shows in the log store
+  (`"app.identity" AND data.emulator:true`). A test that needs these opts in by creating
+  `files/emulatorprogress` in the app's data dir
+  (`adb shell run-as <package> touch files/emulatorprogress`; read on every write, no restart
+  needed). Opted in or not, every request the app makes from an emulator carries its own device,
+  never the phone's: core `Backend.deviceHeader()` answers `fleet:<device id>-emulator` (or
+  `<identity.device>-emulator` when that is set) on an install that `core.Emulator` finds to be an
+  emulator (from `Build`; the rules the media inbox used, now in core), for every capability. Its
+  progress reports carry session ids `phone-emulator-<8 hex>`. Home knows no
+  device of that id, so a report keeps no per-screen spot and no play-ledger row
+  (`play.log.spot_device_unknown`), its Plex session is the shared "DaylightStation Web" one under
+  its own surface id, and a screen command it sends is attributed to it; the household's place for
+  the item does move, which is what the test opted in to. No `devices.yml` entry is needed. A real
+  device is unchanged. What the other capabilities' routes do with `fleet:phone-emulator`, which no
+  household device file declares:
+  - quick input (Journalist, Nutribot): `403 device_not_allowed` before the body is read (the
+    device is bound to no user). The queue keeps the input and tries again with backoff, saying
+    the phone is not bound; nothing is written for anyone, so its sends need no opt-in;
+  - shares (`/api/v1/share/...`): the same, the device must be bound for shares;
+  - the telemetry relay (`/api/v1/client-log`): accepted; the emulator's lines carry
+    `context.device: fleet:phone-emulator`, so they are told apart from the phone's;
+  - one-tap actions: `/api/v1/emulator/library`, `/handheld` and presentation files are served
+    to anyone; a ROM (`/api/v1/emulator/rom/...`) needs an admitted caller (signed in or a
+    declared screen), so on an emulator a game download is refused `401 admission_required`
+    unless a `phone-emulator` (or `gametab-emulator`) entry is added to `devices.yml`. The
+    phone configures no `api:` action; one would reach its route as the emulator;
+  - bookmarks, notifications and car actions call no backend route of their own.
+  Why: from 2026-11-27 an emulator on a laptop sent `fleet:phone` and `phone-` session ids, so its
+  plays (the owner's book among them) read as a second engine playing beside the owner's phone.
+  `ProgressGuard` is the other switch, and stops more: in a debuggable build only it keeps the
+  player from handing the payload any position at all (`noProgress` true in the `daylight.player`
+  prefs, or the file `files/noprogress`); a release build ignores both.
 - **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
   in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
 - **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`
@@ -1523,7 +1569,7 @@ Read from the backend's code; the app has never called them.
 | `GET /api/v1/play/<source>/<localId>` | One item | `id` or `assetId`, `mediaUrl`, `mediaType`, `title`, `duration`, `thumbnail`, `parentTitle`, `grandparentTitle`, `metadata.artist`, `metadata.album`, `resume_position` (seconds, only for a resumable item in progress). A container answers with its first playable item; the id in the answer then differs and the container is queued |
 | `GET /api/v1/media/household/recent?limit=` | The `recent` tab | `items[]`: `contentId`, `title`, `thumbnail`, `parentTitle`, `grandparentTitle`; an entry with no title is left out |
 | `GET /api/v1/content/query/search?text=&take=` | Voice search from a car | `items[]`: `id` (a content id, `<source>:<localId>`), `title`, `itemType` (`container` on a listable item), `mediaType`, `mediaUrl` (on a playable item), `metadata.type`, `subtitle`, `thumbnail`; `metadata.artist` is read when present (unverified that a source sets it). A 400 (validation), 501 (no query service) or 500 is a failure |
-| `POST /api/v1/play/log` | Progress | Sends `type` (the content's source), `assetId` (the content id), `seconds`, `percent`, `title`, `listId` (null when none): the web player's fields. Sent with `X-Daylight-Device` |
+| `POST /api/v1/play/log` | Progress | Sends `type` (the content's source), `assetId` (the content id), `seconds`, `percent`, `title`, `listId` (null when none): the web player's fields, plus `sessionId` (`phone-<8 hex>`, one per payload run) and `rate`. Sent with `X-Daylight-Device`. An emulator sends none unless opted in; every media-service request from an emulator carries `fleet:<id>-emulator`, and its reports `phone-emulator-<8 hex>` (see **Testing without touching the household**) |
 
 Not confirmed from code, and handled so that being wrong plays nothing or reports
 nothing more than intended: that `resumePosition` on a queue item is seconds;
@@ -3811,7 +3857,7 @@ reports no network; a network coming up wakes the queue.
 ```
 POST <the destination's route>?user=<identity.user>
 Content-Type: audio/ogg | audio/mp4 | text/plain; charset=utf-8 | image/jpeg
-X-Daylight-Device: fleet:<key>     (identity.device; default fleet:phone)
+X-Daylight-Device: fleet:<key>     (identity.device; default fleet:phone; fleet:<key>-emulator on an emulator)
 X-Daylight-Input-Id: <id>
 X-Daylight-Recorded-At: <epoch ms the input was captured>
 <the file, as it is>
@@ -4232,8 +4278,13 @@ From screenshot review of build 150 and the design sweep
   car's title read the installed app's label. Code identifiers, `X-Daylight-*` headers, log
   tags and theme names keep the name.
 - **Listened time.** Each progress report carries the speed played (`rate`, when not 1) and
-  this payload run's `sessionId`, so home measures listened time between consecutive
-  reports of one session at the real speed (lookup spec §13; the backend side is in
+  this payload run's `sessionId` (`phone-<8 hex>`, `phone-emulator-<8 hex>` from an emulator), so
+  home measures listened time between consecutive reports of one session at the real speed. A new
+  id is a new payload run, not a second player: the phone starts its service on demand, so
+  Android ends the process between listens and the next play loads the payload again and
+  restores the queue. One process has one player and one payload serving it (`PayloadPort`
+  holds one handler; a stopped payload detaches its own), so two ids from one install never
+  report at once. Two at once means two installs (lookup spec §13; the backend side is in
   `__docs/reference/media/media-app-technical.md`).
 
 ## Continue offline, one-track queue adds, and a contained Media3 failure (shell 213)

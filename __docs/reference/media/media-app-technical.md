@@ -402,6 +402,44 @@ as `deviceFactory.screenPath.fuzzy` (info) or `deviceFactory.screenPath.default`
 screen's widgets and guardrails, so give such a device its own screen or an
 explicit `screen_path`.
 
+**A playback-hub speaker loads through the hub.** A `speaker-<colour>` device
+with `type: speaker` has no screen, socket or power to wake: WakeAndLoad hands
+its load to `HubSpeakerLoad` (`__backend/src/3_applications/devices/services/`),
+which sends it as the hub's play command (`SendHubCommand`, the use case behind
+`POST /api/v1/playback-hub/command` `{action:'play', target:<colour>, contentId,
+volume?}`). It is built even when no hub is configured, so a speaker never
+falls back to the screen path.
+
+- **What it plays.** The item action's `item.contentId` (Play Now, Shuffle),
+  else `play`, `queue`, `contentId` or `plex`. The hub resolves a queue under
+  its Plex queue base, so only a Plex rating key (`plex:<n>` or `<n>`) can play
+  (`hubPlayableContentId`, `shared/contracts/media/hubSpeaker.mjs`).
+- **Answered as sent** (`ok: true`, `delivery: "playback-hub"`): `hubAck:
+  "applied"` when the colour is in the command's `applied`; `hubAck:
+  "timeout"` when the use case reports it `unreachable` (an older hub can hold
+  `/api/play` past its request timeout for a speaker that is off and still
+  play; the use case does not say whether it was a timeout or a dead network,
+  so every `unreachable` is treated this way). Neither waits for sound: the
+  Media app's 60 s rule on the speaker's own state decides.
+- **Refused** (`ok: false`, `failedStep: "load"`, `refusal: <code>`, `error:
+  <plain words>`): `not-set-up` (no hub), `unsupported-source`, `no-queue` (an
+  add, Play Next or Play First), `no-handoff`, `nothing-to-play`,
+  `invalid-request`, `unknown_target` (a colour the hub config lacks), and
+  every hub skip reason other than `unreachable` (`unknown_target`,
+  `session_ended`, `not_allowed`, `not_playing`, `released`, `failed`, and
+  older hubs' `contention`, `not-found`, `invalid-target`). A skip's own
+  `message` is the `error`; else the plain words for its code
+  (`speakerRefusalText`). A reason code is never the `error`.
+
+Progress events are the screen ones: `power`, `verify`, `prepare`, `prewarm`
+(and `volume` when none was asked) are published as `skipped` with `reason:
+"not-applicable"`, then `load` running → done (with `hubAck`) or failed (with
+`refusal`). Nothing is retried, and no `playback` watchdog step follows.
+`POST /device/:id/prepare` skips a speaker. The item action's `playContext` is
+not carried: the hub command has no field for it. Logs:
+`wake-and-load.hub-speaker.start`, `.sent`, `.unacknowledged` (warn),
+`.refused` (warn).
+
 **Response (200):**
 ```json
 {
@@ -621,7 +659,11 @@ id'd sessions as an old run: they leave "now playing" at once and the
 carry-over no longer matches them, so replaying their item later is a new
 start. An old run that reports again (it was still playing alongside) carries
 on in its own session with no new row. Sessions without an id are never
-retired. The media-server session reporter (`ReportPlaybackSession`) keys by
+retired. (One phone install never has two ids live at once: one process,
+one player. The two seen on 2026-11-28 were the owner's phone and an Android
+emulator that also sent `fleet:phone`; from phone shell 298 an emulator posts
+no progress unless a test opts in, and then as `fleet:phone-emulator` with
+`phone-emulator-` session ids. See `__docs/reference/android/phone.md`.) The media-server session reporter (`ReportPlaybackSession`) keys by
 the same player session, so two playbacks on one phone each keep their own
 Plex client session instead of closing and reopening each other. "Now
 playing" lists every live session, the most recently started first on each
@@ -762,7 +804,10 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
 - **Leaves** when finished (every part finished, or the book id marked finished after
   its parts were last played), removed from Continue (the book or any of its parts,
   until played again after the removal), or unplayed for `continue.unplayedDays`
-  (default 90). Progress is read fresh on every call, so a finish or a hide shows at
+  (default 90), or when the current part's newest play-ledger row (45 days) reads as
+  an `app` or `not-household` play (`kindOfPlay`, `CONTINUE_DROPPED_KINDS`). Ambient,
+  scheduled (a routine's bedtime story) and occasion (a talk from a household list)
+  plays keep it. Progress is read fresh on every call, so a finish or a hide shows at
   once.
 - **Legacy entries** (progress from before listened time was measured) are not guessed:
   undecided they stay with `legacy: true` and are counted in `reviewCount`.
@@ -786,7 +831,7 @@ continue:
 A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
 `media.continue.review` (route), `media.continue.review_decided` (service).
 
-#### `GET /household/carry-on?limit=20`
+#### `GET /household/carry-on?limit=20&deviceId=`
 
 ```json
 { "items": [HouseholdEntry & { "reason": "unfinished" | "next-episode" }],
@@ -801,13 +846,30 @@ A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
   `afterPlayedAt`, and empty `spots`. At most one per show and 8 in all,
   scanning up to 40 recently finished items (24 lookups) so finished songs
   cannot hide an episode.
-- Both kinds are ranked together by recency (when the spot was left / the
-  previous episode finished), then cut to `limit`.
+- Up to 40 candidates of both kinds (newest first) are qualified and ranked by
+  `domain/carryOnRules.mjs` (`rankCarryOn`): only media plays someone would
+  resume (the newest ledger row's `kindOfPlay`, 45 days, with
+  `play_reading.app_screens`; no ledger row = kept), not songs, finished,
+  under 5 min, barely started, in the credits or stale; scored on recency, time
+  put in, momentum, fit and this screen; one entry per series; then cut to
+  `limit`. Each kept entry carries `score`. The asking screen is `deviceId`
+  (a screen id, else 400 `INVALID_SCREEN_ID`), else the `X-Daylight-Device`
+  header when it is a screen id (the web start page sends it; an `ephemeral:`
+  tab ranks for no screen); its spots and its merged duplicates'
+  (`ScreenRegistryService.aliasesOf`) rank higher. Rules and weights:
+  media-app.md, "Carry on (job 2)". The service splits into `carryOnBuild`
+  (catalog lookups, ledger reading; screen-independent) and
+  `rankCarryOnBuild(build, {deviceId})` (cheap). Log event:
+  `media.carry-on.ranked {candidates, kept, dropped: {reason: count}, ledgerRows}`,
+  info when something was dropped, otherwise sampled.
 - Songs (`type: "track"`) are never carry on.
 - Long audio (books, talks, audiobooks, podcasts) is not judged by open spots: carry on
   takes Continue listening's rows (`GET /household/continue`, above: listened, one row
   per book, legacy rows included) as `reason: "unfinished"` entries keyed by the book id,
-  with `playContentId`, and leaves out a row whose part is on a screen now.
+  with `playContentId` and `continueListening: true`, and leaves out a row whose part is on
+  a screen now. Such a row was already judged by Continue listening, the kind of its
+  newest play included; the ranking applies only that same set (`app`, `not-household`),
+  never carry on's own rules (audio plays read as ambient).
 - `nowOn`: items on a screen right now — online, with `state` in
   `playing | paused | buffering | loading | stalled` — are moved here instead
   of `items` ("Now on <screen> · Remote · Move here"). Two sources, fleet
@@ -1261,14 +1323,16 @@ favourites > carry on > time of day > new, matching through show/album ids (a
 dropped carry-on episode of a favourite show becomes that favourite's
 `continue`); anything **playing on any screen now** (and its show/album) and
 anything **removed from the household list** is left out. Nothing at all →
-`{ rows: [], empty: true }`: lead into Browse. The build (carry on, ledger
-scan, catalog lookups, recently added) is cached per household + screen for
+`{ rows: [], empty: true }`: lead into Browse. The build (carry on's
+candidates, ledger scan, catalog lookups, recently added) is cached for
 **5 min** — but only **10 s** when the build's carry on was `degraded`, and the response then says
 `degraded: true` — and is dropped on any household-list change (§2.4); favourites, now-playing and
 removals are applied on every request.
 A failing section is logged and left empty. The household-wide parts (carry
-on, New, the ledger scan) are cached once per household; only "Usually here
-at this time" is cached per screen, in a map capped at 200 screens.
+on's build, New, the ledger scan) are cached once per household; carry on is
+ranked on every request for the asking screen (`rankCarryOnBuild`, no catalog
+lookups); only "Usually here at this time" is cached per screen, in a map
+capped at 200 screens.
 
 Log events: `media.suggestions.built` (info: household build, counts, ms);
 `media.suggestions.section_failed`, `.ledger_read_failed`,
