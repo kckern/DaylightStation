@@ -302,7 +302,7 @@ export function expandLexiconDeck(raw, lexicon) {
   const entries = lexicon?.entries;
   const errors = [];
   if (raw.cards !== undefined) errors.push('a lexicon deck must not also author cards');
-  if (!wordPackageDir(raw.lexicon)) errors.push(`lexicon '${raw.lexicon}' must be a media:<dir>/lexicon.yml reference`);
+  if (!wordPackageDir(raw.lexicon)) errors.push(`lexicon '${raw.lexicon}' must be a media:<dir>/<document> reference`);
   if (raw.words.length === 0) errors.push('words must not be empty');
   const seen = new Set();
   raw.words.forEach((wordId, index) => {
