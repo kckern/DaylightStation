@@ -65,9 +65,9 @@ now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 # A live mpv: its socket plus an mpv.pid naming a live process (default: this shell).
 mksock() { mkdir -p "$(dirname "$1")"; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$1"
            echo "${2:-$$}" > "$(dirname "$1")/mpv.pid"; }
-job_wait() { # slot: until its detached job (and its children) finish, at most 15 s
+job_wait() { # slot: until its detached job (and its children) finish, at most 30 s
     local pid i; pid=$(cat "$(slot_dir "$1")/.play_job.pid" 2>/dev/null)
-    for i in $(seq 1 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    for i in $(seq 1 300); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     for i in $(seq 1 50); do grep -q "^reconcile $1" "$CALLS" 2>/dev/null && break
         [[ -S "$(slot_dir "$1")/mpv-socket" ]] || break; sleep 0.1; done
 }
@@ -80,12 +80,14 @@ field() { jq -c ".$2" "$(slot_dir "$1")/.armed.json" 2>/dev/null; }
 reasons() { jq -r '[.skipped[] | "\(.color):\(.reason)"] | join(",")' <<< "$1"; }
 
 # 1. a play answers through a pipe at once, though HA and the fetch are slow
-reset; HA_DELAY=4; FETCH_DELAY=4
+# The slow steps take 10 s each; the answer must come well before either
+# (5 s leaves room for a loaded test box without blurring "at once").
+reset; HA_DELAY=10; FETCH_DELAY=10
 mksock "$(slot_dir 5)/mpv-socket"
 t0=$(now_ms)
 out=$(handle_cmd play grey 582033 2>/dev/null | tail -1)
 t1=$(now_ms)
-assert_true "(( t1 - t0 < 3000 ))" "1: pipe reached EOF in $((t1 - t0)) ms (< 3000)"
+assert_true "(( t1 - t0 < 5000 ))" "1: pipe reached EOF in $((t1 - t0)) ms (< 5000, slow steps 10 s)"
 assert_eq '["grey"]' "$(jq -c .applied <<< "$out")" "1: applied lists the color"
 assert_eq "1 0" "$(jq -r '"\(.applied_count) \(.skipped_count)"' <<< "$out")" "1: counts"
 assert_eq "false" "$(field 5 lit_by_play)" "1: armed with lit_by_play false"
@@ -293,9 +295,9 @@ PROFILE='{"allowed":false,"phase":"idle"}'
 out=$(handle_cmd play green 1 2>/dev/null)
 assert_eq "green:not_allowed" "$(reasons "$out")" "4: profile refuses"
 PROFILE='{"allowed":true,"phase":"primary"}'
-START_DELAY=4; t0=$(now_ms)
+START_DELAY=10; t0=$(now_ms)
 out=$(handle_cmd play green 1 2>/dev/null | tail -1); t1=$(now_ms)
-assert_true "(( t1 - t0 < 3000 ))" "4: profile start_playback detach does not hold the pipe ($((t1 - t0)) ms)"
+assert_true "(( t1 - t0 < 5000 ))" "4: profile start_playback detach does not hold the pipe ($((t1 - t0)) ms, start 10 s)"
 job_wait 2; START_DELAY=0
 assert_eq '["green"]' "$(jq -c .applied <<< "$out")" "4: profile play applied"
 assert_eq "1" "$(count 'start_playback 2')" "4: profile start runs detached"
