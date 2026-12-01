@@ -16,6 +16,15 @@ export function textRev(blocks) {
 }
 
 /**
+ * The cache key of a whole answer (HTTP ETag): changes when the text OR its timing
+ * changes. Anchors are still validated against `textRev` alone (the answer's `rev`),
+ * so a new anchor changes the ETag without invalidating the rev the phone holds.
+ */
+export function textEtag(rev, timing) {
+  return createHash('sha1').update(`${rev}|${JSON.stringify(timing ?? null)}`).digest('hex').slice(0, 16);
+}
+
+/**
  * The route's `timing`. Home has no measured timings (no alignment job), so it answers
  * `estimated` (the phone estimates from lead-in/tail and the player's duration) or
  * `anchored` with one start per block (null where unknown).

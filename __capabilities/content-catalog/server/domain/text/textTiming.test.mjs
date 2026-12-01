@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { timedIndexes, textRev, timingAnswer, mergeAnchor } from './textTiming.mjs';
+import { timedIndexes, textRev, timingAnswer, mergeAnchor, textEtag } from './textTiming.mjs';
 
 const blocks = [{ t: 'heading', text: 'H' }, { t: 'verse', n: '1', chars: 10 }, { t: 'verse', n: '2', chars: 10 }, { t: 'verse', n: '3', chars: 10 }];
 
@@ -68,5 +68,16 @@ describe('textTiming', () => {
   it('starts are written only for timed blocks; a stored anchor naming a heading stays null', () => {
     expect(timingAnswer({ blocks, anchors: [{ block: 0, positionMs: 100 }, { block: 3, positionMs: 20000 }] }).starts)
       .toEqual([null, null, null, 20000]);
+  });
+});
+
+describe('textEtag', () => {
+  it('changes with the timing as well as the text', () => {
+    const est = timingAnswer({ blocks, anchors: [] });
+    const anc = timingAnswer({ blocks, anchors: [{ block: 1, positionMs: 4000 }] });
+    expect(textEtag('abc', est)).toMatch(/^[0-9a-f]{16}$/);
+    expect(textEtag('abc', est)).toBe(textEtag('abc', { ...est }));
+    expect(textEtag('abc', est)).not.toBe(textEtag('abc', anc));
+    expect(textEtag('abc', est)).not.toBe(textEtag('abd', est));
   });
 });

@@ -1,0 +1,175 @@
+/**
+ * TextService: one text answer for every text kind (spec 4.2) and the household's
+ * anchors ("The reading is here", spec 4.4).
+ *
+ * `item(source, localId)` resolves the canonical text item (plan P1) through the
+ * content catalog, turns its verses, paragraphs or stanzas into blocks, and answers
+ * the timing home knows: `estimated` (lead-in and tail from the collection manifest)
+ * or `anchored` (anchors saved for this text revision and recording).
+ *
+ * `rev` is the text-only hash anchors are validated against. `etag` (beside `text`,
+ * not in it) also changes when the timing changes; the router sends it as the ETag.
+ *
+ * Layer: APPLICATION. Depends on the content catalog gateway, ITextAnchorStore and a
+ * manifest timing reader, all injected.
+ */
+import { canonicalTextId, textKindOf } from '../../domain/text/textIds.mjs';
+import { scriptureBlocks, talkBlocks, stanzaBlocks, talkByline } from '../../domain/text/textBlocks.mjs';
+import { timingAnswer, mergeAnchor, textRev, timedIndexes, textEtag } from '../../domain/text/textTiming.mjs';
+
+const DEFAULT_RECORDING = 'default';
+const errorText = (err) => String(err?.message ?? err);
+
+/** A YAML date (js-yaml reads `2025-10-04` as a Date) or a string, as `YYYY-MM-DD`. */
+function dayOf(v) {
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? undefined : v.toISOString().slice(0, 10);
+  return v == null || v === '' ? undefined : String(v);
+}
+
+/** Drops undefined and null fields (the answer never carries `session: null`). */
+function compact(obj) {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+}
+
+export class TextService {
+  #catalog;
+  #anchors;
+  #manifestTiming;
+  #logger;
+
+  /**
+   * @param {object} deps
+   * @param {{resolve:Function, getItem:Function}} deps.contentCatalog the content catalog gateway
+   * @param {import('../ports/ITextAnchorStore.mjs').ITextAnchorStore} deps.anchorStore
+   * @param {(kind:string, recording:string)=>{leadInMs:number, tailMs:number}} deps.manifestTiming
+   * @param {object} [deps.logger] structured logger
+   */
+  constructor({ contentCatalog, anchorStore, manifestTiming, logger = {} } = {}) {
+    if (!contentCatalog) throw new TypeError('TextService requires contentCatalog');
+    if (!anchorStore) throw new TypeError('TextService requires anchorStore');
+    this.#catalog = contentCatalog;
+    this.#anchors = anchorStore;
+    this.#manifestTiming = typeof manifestTiming === 'function' ? manifestTiming : () => ({ leadInMs: 0, tailMs: 0 });
+    this.#logger = logger || {};
+  }
+
+  /**
+   * @returns {Promise<{kind:'ok', text:object, etag:string} | {kind:'none', id:string} | {kind:'not_found'} | {kind:'failed'}>}
+   */
+  async item(source, localId) {
+    const started = Date.now();
+    const got = await this.#build(source, localId);
+    if (got.kind === 'ok') {
+      this.#logger.sampled?.('text.item.served', {
+        source, kind: got.text.kind, blocks: got.text.blocks.length, timing: got.text.timing.source, ms: Date.now() - started,
+      }, { level: 'debug', maxPerMinute: 30, aggregate: true });
+    } else if (got.kind === 'none') {
+      this.#logger.info?.('text.item.none', { source, id: got.id });
+    }
+    return got;
+  }
+
+  /**
+   * Records one anchor `{block, positionMs, rev}` for the item's recording.
+   * @returns {Promise<{kind:'ok', timing:object, deltaMs:number, etag:string} | {kind:'refused', why:string}
+   *   | {kind:'none', id:string} | {kind:'not_found'} | {kind:'failed'}>}
+   */
+  async anchor(source, localId, { block, positionMs, rev } = {}) {
+    const got = await this.#build(source, localId);
+    if (got.kind !== 'ok') return got;
+    const { id, kind, blocks } = got.text;
+    const recording = got.recording;
+    const merged = mergeAnchor(this.#loadAnchors(id, recording), { block, positionMs, rev }, { blocks, rev: got.text.rev });
+    if (!merged.ok) {
+      this.#logger.warn?.('text.anchor.refused', { source, id, block, why: merged.why });
+      return { kind: 'refused', why: merged.why };
+    }
+    try {
+      this.#anchors.save(id, recording, merged.anchors);
+    } catch (err) {
+      this.#logger.warn?.('text.anchor.failed', { source, id, recording, error: errorText(err) });
+      return { kind: 'failed' };
+    }
+    const timing = timingAnswer({ blocks, anchors: merged.anchors, ...this.#manifestTiming(kind, recording) });
+    // Best effort, for the log only: how far the press moved the start home had for this block.
+    const deltaMs = Math.round(positionMs - (got.text.timing.starts?.[block] ?? positionMs));
+    this.#logger.info?.('text.anchor.saved', { source, id, block, recording, deltaMs });
+    return { kind: 'ok', timing, deltaMs, etag: textEtag(got.text.rev, timing) };
+  }
+
+  async #build(source, localId) {
+    const requested = canonicalTextId(`${source}:${localId}`);
+    const kind = textKindOf(requested);
+    if (!kind) return { kind: 'not_found' };
+    let item;
+    try {
+      const resolution = this.#catalog.resolve(requested);
+      item = resolution ? await this.#catalog.getItem(resolution) : null;
+    } catch (err) {
+      this.#logger.warn?.('text.item.failed', { source, id: requested, error: errorText(err) });
+      return { kind: 'failed' };
+    }
+    if (!item) return { kind: 'not_found' };
+    // A container request (`readalong:scripture/bom`) answers the chapter the catalog picked:
+    // the text, its anchors and its id are that chapter's.
+    const own = item.id ? canonicalTextId(item.id) : null;
+    const id = own && textKindOf(own) === kind ? own : requested;
+    const blocks = this.#blocks(kind, item);
+    if (!timedIndexes(blocks).length) return { kind: 'none', id };
+    const rev = textRev(blocks);
+    const recording = this.#recording(kind, item);
+    const anchors = this.#loadAnchors(id, recording).filter(a => a.rev === rev);
+    const timing = timingAnswer({ blocks, anchors, ...this.#manifestTiming(kind, recording) });
+    return {
+      kind: 'ok',
+      text: { id, kind, ...this.#heading(kind, item, recording), blocks, timing, rev },
+      etag: textEtag(rev, timing),
+      recording,
+    };
+  }
+
+  #blocks(kind, item) {
+    if (kind === 'scripture') return scriptureBlocks(item.content?.data ?? item.metadata?.verses);
+    if (kind === 'talk') return talkBlocks(item.metadata?.content ?? item.content?.data);
+    return stanzaBlocks(item.content?.data ?? item.metadata?.verses);
+  }
+
+  /** Scripture: the resolved audio recording (plan P6); every other kind: `default`. */
+  #recording(kind, item) {
+    if (kind !== 'scripture') return DEFAULT_RECORDING;
+    return item.metadata?.resolved?.audioRecording || DEFAULT_RECORDING;
+  }
+
+  #heading(kind, item, recording) {
+    const md = item.metadata || {};
+    const title = item.title ?? '';
+    if (kind === 'scripture') {
+      const r = md.resolved || {};
+      const m = /^(.*?)\s+(\d+)$/.exec(String(title).trim());
+      return {
+        title,
+        byline: md.parentTitle ?? '',
+        context: compact({ volume: r.volume, book: m ? m[1] : title, chapter: m ? Number(m[2]) : undefined, version: r.textVersion, recording }),
+      };
+    }
+    if (kind === 'talk') {
+      const { byline, office } = talkByline(md.speaker);
+      // Session only when the data names one (plan P2); never derived from the file number.
+      return { title, byline, context: compact({ conference: md.parentTitle, session: md.session, date: dayOf(md.date), office }) };
+    }
+    if (kind === 'poem') return { title, byline: md.author ?? '', context: {} };
+    const number = md.number ?? md.hymn_num;
+    return { title, byline: number != null ? `Hymn ${number}` : '', context: compact({ number }) };
+  }
+
+  #loadAnchors(id, recording) {
+    try {
+      return this.#anchors.load(id, recording) || [];
+    } catch (err) {
+      this.#logger.warn?.('text.anchor.load-failed', { id, recording, error: errorText(err) });
+      return [];
+    }
+  }
+}
+
+export default TextService;
