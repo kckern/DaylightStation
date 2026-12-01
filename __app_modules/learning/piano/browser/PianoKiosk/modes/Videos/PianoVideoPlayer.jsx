@@ -279,10 +279,11 @@ export default function PianoVideoPlayer({ lecture, source, course = null, onBac
   endLessonRef.current = endLesson;
   proceedRef.current = proceed;
 
-  // Own memo, keyed ONLY on content. The Player derives its media identity from
-  // this object; a fresh object for the same lecture remounts the video and
-  // opens a new Plex transcode session, so its identity must not ride along
-  // with anything render-frequency.
+  // Own memo, keyed on content plus `playContext` (so on the current user and
+  // course), never on anything render-frequency. A new object for the same
+  // lecture is safe: the Player's key and queue signature come from a content
+  // hash (ensureEntryGuid in Player.jsx), so it neither remounts the video nor
+  // re-fetches. The user and course do not change during a lecture anyway.
   // The shared Player's own play/log reports forward `playContext` as the
   // report's context; they usually open the ledger row, so it is the same
   // context usePianoWatchLog sends.
