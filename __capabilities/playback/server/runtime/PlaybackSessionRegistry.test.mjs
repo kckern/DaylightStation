@@ -105,3 +105,35 @@ describe('PlaybackSessionRegistry.reapStale', () => {
     expect(r.live()).toHaveLength(2);
   });
 });
+
+describe('PlaybackSessionRegistry with player sessions', () => {
+  it('keeps one session per player session on a surface; no session id is the surface itself', () => {
+    const r = new PlaybackSessionRegistry();
+    expect(r.record(ping({ surfaceId: 'phone', sessionId: 'p-a', contentId: 'plex:1' })).opened).toBe(true);
+    expect(r.record(ping({ surfaceId: 'phone', sessionId: 'p-b', contentId: 'plex:2' })).opened).toBe(true);
+    // Neither supersedes the other.
+    expect(r.record(ping({ surfaceId: 'phone', sessionId: 'p-a', contentId: 'plex:1', at: T0 + 10_000 })).opened).toBe(false);
+    expect(r.get('phone', 'p-a').contentId).toBe('plex:1');
+    expect(r.get('phone', 'p-b').contentId).toBe('plex:2');
+    expect(r.get('phone')).toBeNull();
+    expect(r.liveEntries().map((e) => e.sessionId).sort()).toEqual(['p-a', 'p-b']);
+  });
+  it('closes one player session, or every session on the surface when none is named', () => {
+    const r = new PlaybackSessionRegistry();
+    r.record(ping({ surfaceId: 'phone', sessionId: 'p-a', contentId: 'plex:1' }));
+    r.record(ping({ surfaceId: 'phone', sessionId: 'p-b', contentId: 'plex:2' }));
+    r.record(ping({ surfaceId: 'tv', contentId: 'plex:3' }));
+    expect(r.close({ surfaceId: 'phone', sessionId: 'p-a', at: T0 + 1 })?.contentId).toBe('plex:1');
+    expect(r.get('phone', 'p-b')).not.toBeNull();
+    r.record(ping({ surfaceId: 'phone', sessionId: 'p-c', contentId: 'plex:4' }));
+    r.close({ surfaceId: 'phone', at: T0 + 2 });
+    expect(r.live().map((s) => s.surfaceId)).toEqual(['tv']);
+  });
+  it('moves a live session to a new player session id (a player that came back under a new id)', () => {
+    const r = new PlaybackSessionRegistry();
+    r.record(ping({ surfaceId: 'phone', sessionId: 'p-old', contentId: 'plex:1' }));
+    expect(r.rekey({ surfaceId: 'phone', fromSessionId: 'p-old', toSessionId: 'p-new' })).toBe(true);
+    expect(r.get('phone', 'p-old')).toBeNull();
+    expect(r.record(ping({ surfaceId: 'phone', sessionId: 'p-new', contentId: 'plex:1', at: T0 + 5_000 })).opened).toBe(false);
+  });
+});

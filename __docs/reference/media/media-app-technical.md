@@ -570,6 +570,66 @@ Limits, all deliberate or accepted:
   `useContentDispatch.js`) carry no context: they send `play:` with no item
   action.
 
+**The item's source.** The row's `kind`, `parentId` and `grandparentId` come
+from the server's own lookup of the item, which is keyed by the report's
+`type` (an exact source name first, then a prefix alias). So `type` must name
+the item's real source. The shared AudioPlayer takes it from the item's own
+id (`player/lib/playLogItem.js`): the id's prefix (`plex:`, `libby:`,
+`files:` ...), a legacy `plex` field, or `files` for an id with none. It never
+reads `type` or `metadata.type`: a Plex play response has no top-level `type`,
+and a Libby audiobook part says `track` in its metadata. Until 2026-12-01 it
+read the missing `type` and reported every Plex song from a browser as
+`files`; the files source knows no `plex:` id, so those rows have
+`kind: null`, no parents, and the client-built title `Song (Artist -
+undefined)` (a track's album is `metadata.album`, not `parentTitle`).
+`playLogTitle` now builds the client title from the parts that exist. Readers
+must not guess a kind from those titles. With the right type, browser Plex
+audio progress is stored in the library's namespace (`plex/<library>`, was
+`files`), so long Plex audio (resumable at 20 minutes or more) resumes from
+browser progress, and completion follows the library's `watch_completion`.
+Nothing is synced to Plex by this (progress sync is Audiobookshelf only; Plex
+already had the session reports). Known limit: Audiobookshelf items
+(`abs:`) still report `files`, because the browser plays only a book's first
+audio file while Audiobookshelf sync marks a book finished at 90%, so
+reporting `abs` could mark a multi-file book finished after its first file.
+
+**One reporting Player per screen.** The recorder keeps one session per
+screen and opens a row whenever the reported item changes. Two Players on one
+page that both report (music behind a video, a backdrop behind music) flip the
+session on every heartbeat, and the ledger gets a row about every 5 seconds
+alternating the two items, though neither restarted. A Player that plays
+behind the main one is `auxiliary` (`player/lib/auxiliaryPlayerContext.js`):
+it posts no `play/log`, so it writes no ledger row, spot or progress, and it
+takes no screen queue commands. Auxiliary today: music behind a slideshow
+(`MusicBehindLayer`), the audio layer, Fitness workout music
+(`FitnessMusicPlayer`) and the Dance Party / ambience backdrop video (its songs
+still report). Fitness music and the dance backdrop were not auxiliary before
+2026-12-01, which is where most rows that restart the same item on the same
+screen within 60 s came from (garage Fitness browser, 2026-10 to 2026-11).
+
+A report may name its player with `sessionId` (the phone app sends one per
+app run, `phone-<8 hex>`; browsers and kiosks send none). With one, the
+recorder keeps a session per player on the device: two players each open one
+row, and an item change within a player still opens one. Without one, the
+device has one session, exactly as above. A stop (`naturalEnd`, or `status`
+`completed`/`stopped`/`ended`) with a `sessionId` ends only that player's
+session; without one it ends every session on the device. The phone's id
+changes on every app run, often mid-item, so a new id on an item already live
+on the device (within the 15-minute gap) carries that session over instead of
+starting the item again. A new id on a different item marks the device's other
+id'd sessions as an old run: they leave "now playing" at once and the
+carry-over no longer matches them, so replaying their item later is a new
+start. An old run that reports again (it was still playing alongside) carries
+on in its own session with no new row. Sessions without an id are never
+retired. The media-server session reporter (`ReportPlaybackSession`) keys by
+the same player session, so two playbacks on one phone each keep their own
+Plex client session instead of closing and reopening each other. "Now
+playing" lists every live session, the most recently started first on each
+device; the composite reader keeps all of the
+winning source's rows for a device. Carry on (`nowOn`) and the suggestions
+exclusion take every item playing; started-by and Played earlier take a
+screen's first entry.
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides

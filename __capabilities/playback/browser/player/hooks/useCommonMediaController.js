@@ -2,6 +2,7 @@ import { toContentSeconds } from '../lib/recovery/contentTimeline.js';
 import { sameRecoveryTarget } from '../lib/recovery/recoveryIdentity.js';
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { recordPlaybackProgress } from '../lib/recordPlaybackProgress.js';
+import { playLogTitle } from '../lib/playLogItem.js';
 import { getProgressPercent } from '../lib/helpers.js';
 import { shouldLogAtDurationStuck, buildAtDurationStuckPayload } from '../lib/atDurationStuck.js';
 import { decideStallVerdict, readVideoFrames } from '../lib/stallVerdict.js';
@@ -1164,7 +1165,7 @@ export function useCommonMediaController({
         lastLoggedTimeRef.current = now;
         const secs = progress.contentSeconds;
         if (secs > 10) {
-          const title = meta.title + (meta.grandparentTitle ? ` (${meta.grandparentTitle} - ${meta.parentTitle})` : '');
+          const title = playLogTitle(meta);
           recordPlaybackProgress({
             title, type, assetId, seconds: secs, percent: pct, listId: meta?.listId || null,
             // Speed scales the listened time home measures between reports (lookup spec §13).
@@ -1768,7 +1769,7 @@ export function useCommonMediaController({
       // shorter than itself — that item's position could then never be saved.
       // A near-complete watch counts at any length.
       if (pos < 10 && parseFloat(pct) < 90) return;
-      const title = capturedMeta.title + (capturedMeta.grandparentTitle ? ` (${capturedMeta.grandparentTitle} - ${capturedMeta.parentTitle})` : '');
+      const title = playLogTitle(capturedMeta);
       if (isAuxiliaryRef.current) return;
       mcLog().info('playback.unmount-progress-save', { assetId: capturedAssetId, pos, pct });
       recordPlaybackProgress({

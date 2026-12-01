@@ -262,7 +262,10 @@ export default function DancePartyWidget({ onClose, config, onMount }) {
           scoped to the video layer so the bar/controls never flash. */}
       <div className="dance-video" ref={videoContainerRef} style={strobeStyle || undefined}>
         {hasVideo && videoQueue ? (
-          <Player ref={videoRef} queue={videoQueue} playerType="video" onProgress={handleVideoProgress} onError={handleVideoError} />
+          // Auxiliary: the looping backdrop is decoration, the songs are what was
+          // played. A second reporting Player on this screen would make the play
+          // ledger open a row on every heartbeat, alternating song and backdrop.
+          <Player auxiliary ref={videoRef} queue={videoQueue} playerType="video" onProgress={handleVideoProgress} onError={handleVideoError} />
         ) : (
           <div className="dance-backdrop" aria-hidden="true" />
         )}
