@@ -92,8 +92,8 @@ describe('PlayLedgerRecorder live sessions (now playing for browsers and kiosks)
     await recorder.observe({ deviceId: 'browser:kid', contentId: 'plex:1', ...at(0) });
     await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:2', ...at(0) });
     expect(recorder.nowPlaying({ nowEpoch: at(0).atEpoch + 30_000 })).toEqual([
-      { deviceId: 'browser:kid', screenId: null, contentId: 'plex:1', state: 'playing', position: null },
-      { deviceId: 'fleet:tv', screenId: 'tv', contentId: 'plex:2', state: 'playing', position: null },
+      { deviceId: 'browser:kid', screenId: null, contentId: 'plex:1', state: 'playing', position: null, sessionId: null },
+      { deviceId: 'fleet:tv', screenId: 'tv', contentId: 'plex:2', state: 'playing', position: null, sessionId: null },
     ]);
     recorder.end({ deviceId: 'browser:kid', at: at(1).atEpoch });
     expect(recorder.nowPlaying({ nowEpoch: at(1).atEpoch }).map((s) => s.deviceId)).toEqual(['fleet:tv']);
@@ -105,5 +105,65 @@ describe('PlayLedgerRecorder live sessions (now playing for browsers and kiosks)
     for (let i = 0; i < 5; i += 1) await recorder.observe({ deviceId: `browser:b${i}`, contentId: 'plex:1', ...at(0) });
     await recorder.observe({ deviceId: 'browser:late', contentId: 'plex:1', ...at(30) });
     expect(recorder.liveCount).toBe(1);
+  });
+});
+
+describe('PlayLedgerRecorder with player sessions on one device', () => {
+  const sec = (s) => { const t = Date.UTC(2026, 10, 28, 5, 30, s); return { atEpoch: t, startedAt: new Date(t).toISOString(), localTime: `2026-11-27 21:30:${String(s).padStart(2, '0')}` }; };
+
+  it('two interleaved sessions each open one row, not one per report', async () => {
+    const { recorder, rows } = build();
+    for (let s = 0; s < 50; s += 10) {
+      await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-a', contentId: 'plex:book', ...sec(s) });
+      await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-b', contentId: 'plex:song', ...sec(s + 5) });
+    }
+    expect(rows.map((r) => r.contentId)).toEqual(['plex:book', 'plex:song']);
+    expect(recorder.nowPlaying({ nowEpoch: sec(50).atEpoch }).map((n) => n.contentId).sort()).toEqual(['plex:book', 'plex:song']);
+  });
+
+  it('an item change within one session still opens a row', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-a', contentId: 'plex:1', ...sec(0) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-a', contentId: 'plex:2', ...sec(10) });
+    expect(rows.map((r) => r.contentId)).toEqual(['plex:1', 'plex:2']);
+  });
+
+  it('a player that comes back under a new session id on the same item continues its row', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-old', contentId: 'plex:1', ...sec(0) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-new', contentId: 'plex:1', ...sec(10) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-new', contentId: 'plex:2', ...sec(20) });
+    expect(rows.map((r) => r.contentId)).toEqual(['plex:1', 'plex:2']);
+    expect(recorder.liveCount).toBe(1);
+  });
+
+  it('ending one session leaves the other live; ending with no session id ends them all', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-a', contentId: 'plex:book', ...sec(0) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-b', contentId: 'plex:song', ...sec(1) });
+    recorder.end({ deviceId: 'fleet:phone', sessionId: 'p-a', at: sec(2).atEpoch });
+    expect(recorder.nowPlaying({ nowEpoch: sec(3).atEpoch }).map((n) => n.contentId)).toEqual(['plex:song']);
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-b', contentId: 'plex:song', ...sec(4) });
+    expect(rows).toHaveLength(2);
+    recorder.end({ deviceId: 'fleet:phone', at: sec(5).atEpoch });
+    expect(recorder.liveCount).toBe(0);
+  });
+
+  it('reports with no session id behave as before: one session per device', async () => {
+    const { recorder, rows } = build();
+    for (let s = 0; s < 30; s += 10) {
+      await recorder.observe({ deviceId: 'browser:b', contentId: 'plex:video', ...sec(s) });
+      await recorder.observe({ deviceId: 'browser:b', contentId: 'plex:song', ...sec(s + 5) });
+    }
+    expect(rows).toHaveLength(6);
+    expect(recorder.liveCount).toBe(1);
+  });
+
+  it('lists the newest-started session on a device first', async () => {
+    const { recorder } = build();
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-a', contentId: 'plex:book', ...sec(0) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-b', contentId: 'plex:song', ...sec(5) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'p-a', contentId: 'plex:book', ...sec(10) });
+    expect(recorder.nowPlaying({ nowEpoch: sec(11).atEpoch }).map((n) => n.contentId)).toEqual(['plex:song', 'plex:book']);
   });
 });

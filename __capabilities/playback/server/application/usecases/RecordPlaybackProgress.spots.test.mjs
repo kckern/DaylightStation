@@ -91,7 +91,7 @@ describe('RecordPlaybackProgress feeds the play ledger', () => {
     });
     await use.execute(heartbeat({ spotDeviceId: 'fleet:livingroom-tv', origin: 'routine:morning' }));
     expect(playLedger.observe).toHaveBeenCalledWith({
-      deviceId: 'fleet:livingroom-tv', contentId: 'plex:1', atEpoch: 1_790_000_000_000,
+      deviceId: 'fleet:livingroom-tv', sessionId: null, contentId: 'plex:1', atEpoch: 1_790_000_000_000,
       startedAt: '2026-10-02T15:00:00.000Z', localTime: '2026-10-02 08:00:00',
       metadata: expect.objectContaining({ title: 'S1E2', type: 'episode', parentId: '10', grandparentId: '100' }),
       origin: 'routine:morning',
@@ -201,7 +201,7 @@ describe('terminal reports and the play ledger', () => {
       });
       await use.execute(heartbeat({ spotDeviceId: 'browser:kid', ...terminal }));
       expect(playLedger.observe).not.toHaveBeenCalled();
-      expect(playLedger.end).toHaveBeenCalledWith({ deviceId: 'browser:kid', at: 5 });
+      expect(playLedger.end).toHaveBeenCalledWith({ deviceId: 'browser:kid', sessionId: null, at: 5 });
     });
   }
 });

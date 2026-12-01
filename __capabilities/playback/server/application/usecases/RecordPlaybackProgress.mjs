@@ -337,12 +337,15 @@ export class RecordPlaybackProgress {
     }
 
     const terminal = naturalEnd === true || TERMINAL_STATUSES.has(status);
+    // The player on this screen that reported (the phone app's run id): the ledger
+    // keeps one session per player, so two playbacks on one device do not flip it.
+    const ledgerSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim().slice(0, 96) : null;
     // An ephemeral item leaves no ledger row (the ledger is what recent and suggestions
     // read), but it still closes the screen's earlier session, so "now playing" is not stale.
     if (this.playLedger && spotDevice && terminal) {
       // A stop/finish report ends the screen's session; it is never a start.
       try {
-        await this.playLedger.end?.({ deviceId: spotDevice, at: atEpoch });
+        await this.playLedger.end?.({ deviceId: spotDevice, sessionId: ledgerSessionId, at: atEpoch });
       } catch (error) {
         this.logger.warn?.('play.log.ledger_failed', { assetId, error: error.message });
       }
@@ -350,6 +353,7 @@ export class RecordPlaybackProgress {
       try {
         await this.playLedger.observe({
           deviceId: spotDevice,
+          sessionId: ledgerSessionId,
           contentId: compoundId,
           atEpoch,
           startedAt: observedMs !== null ? new Date(observedMs).toISOString() : this.nowIso(),

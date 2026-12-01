@@ -58,3 +58,37 @@ describe('RecordPlaybackProgress ledger row for a Plex track', () => {
     expect(rows[0]).toMatchObject({ kind: null, parentId: null, grandparentId: null });
   });
 });
+
+describe('RecordPlaybackProgress passes the player session to the ledger', () => {
+  function withLedger() {
+    const ledger = { observe: vi.fn(async () => {}), end: vi.fn(async () => {}) };
+    const useCase = new RecordPlaybackProgress({
+      contentCatalog: { resolveSource: (source) => ({ source }), progressNamespace: async () => 'plex/5_music',
+        getItem: async () => plexTrack, listNamespace: async () => null },
+      mediaProgressMemory: { findProgress: async () => null, saveProgress: async () => {} },
+      playLedger: ledger,
+      createMediaProgress: (props) => new MediaProgress(props),
+      nowTimestamp: () => '2026-12-01 10:00:00',
+      nowEpoch: () => Date.UTC(2026, 11, 1, 18),
+      nowIso: () => '2026-12-01T18:00:00.000Z',
+      logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+    });
+    return { useCase, ledger };
+  }
+  const phone = { type: 'plex', assetId: 'plex:9001', seconds: 30, percent: 15, spotDeviceId: 'fleet:phone' };
+
+  it('on a progress report and on a stop', async () => {
+    const { useCase, ledger } = withLedger();
+    await useCase.execute({ ...phone, sessionId: 'phone-test01' });
+    expect(ledger.observe).toHaveBeenCalledWith(expect.objectContaining({ deviceId: 'fleet:phone', sessionId: 'phone-test01' }));
+    await useCase.execute({ ...phone, sessionId: 'phone-test01', status: 'stopped' });
+    expect(ledger.end).toHaveBeenCalledWith(expect.objectContaining({ deviceId: 'fleet:phone', sessionId: 'phone-test01' }));
+  });
+
+  it('as null when the report carries none (or an unusable one)', async () => {
+    const { useCase, ledger } = withLedger();
+    await useCase.execute(phone);
+    await useCase.execute({ ...phone, sessionId: { not: 'a string' } });
+    expect(ledger.observe.mock.calls.map(([arg]) => arg.sessionId)).toEqual([null, null]);
+  });
+});

@@ -567,6 +567,21 @@ still report). Fitness music and the dance backdrop were not auxiliary before
 2026-12-01, which is where most rows that restart the same item on the same
 screen within 60 s came from (garage Fitness browser, 2026-10 to 2026-11).
 
+A report may name its player with `sessionId` (the phone app sends one per
+app run, `phone-<8 hex>`; browsers and kiosks send none). With one, the
+recorder keeps a session per player on the device: two players each open one
+row, and an item change within a player still opens one. Without one, the
+device has one session, exactly as above. A stop (`naturalEnd`, or `status`
+`completed`/`stopped`/`ended`) with a `sessionId` ends only that player's
+session; without one it ends every session on the device. The phone's id
+changes on every app run, often mid-item, so a new id on an item already live
+on the device (within the 15-minute gap) carries that session over instead of
+starting the item again. "Now playing" lists every live session, the most
+recently started first on each device; the composite reader keeps all of the
+winning source's rows for a device. Carry on (`nowOn`) and the suggestions
+exclusion take every item playing; started-by and Played earlier take a
+screen's first entry.
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides
