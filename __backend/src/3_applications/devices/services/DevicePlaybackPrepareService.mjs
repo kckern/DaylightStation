@@ -19,8 +19,13 @@
  * it, a call for another item is skipped (`status: 'busy'`) rather than
  * stacking requests on a Plex that serializes them.
  *
+ * A playback-hub speaker is skipped: its PLAY is the hub's own play command
+ * (HubSpeakerLoad), which never uses a decision made here.
+ *
  * @module applications/devices/services
  */
+import { hubSpeakerColor } from './HubSpeakerLoad.mjs';
+
 export class DevicePlaybackPrepareService {
   #prewarm; #configuration; #clock; #logger;
   /** @type {Map<string, {contentId: string, promise: Promise<object>}>} */
@@ -41,9 +46,10 @@ export class DevicePlaybackPrepareService {
    * @returns {Promise<{kind:'not_found'}|{kind:'prepared', status:string, contentId:string|null, ms:number}>}
    */
   async prepare(deviceId, contentId) {
-    if (!this.#configuration?.device?.(deviceId)) return { kind: 'not_found' };
+    const device = this.#configuration?.device?.(deviceId);
+    if (!device) return { kind: 'not_found' };
     // A camera is a live feed, not catalog content (as in WakeAndLoad).
-    if (!this.#prewarm || String(contentId).startsWith('camera:')) {
+    if (!this.#prewarm || String(contentId).startsWith('camera:') || hubSpeakerColor(deviceId, device)) {
       return { kind: 'prepared', status: 'skipped', contentId: null, ms: 0 };
     }
     const running = this.#inFlight.get(deviceId);

@@ -109,7 +109,9 @@ function update(state, attemptId, patch, { targetId } = {}) {
   // A late update must locate its exact {attemptId, targetId}.
   if (targetId != null && prev.targetId !== targetId) return state;
   const next = new Map(state.byId);
-  const record = withPhase({ ...prev, ...patch(prev), updatedAt: now() });
+  let record = withPhase({ ...prev, ...patch(prev), updatedAt: now() });
+  // When it entered `sent` (a speaker start's 60 s count starts here), once.
+  if (record.phase === 'sent' && prev.phase !== 'sent' && !record.sentAt) record = { ...record, sentAt: record.updatedAt };
   next.set(attemptId, record);
   if (record.phase === 'unconfirmed' && prev.phase !== 'unconfirmed') supersedeUnconfirmed(next, record);
   if (record.phase === 'confirmed' && prev.phase !== 'confirmed') supersedeConfirmations(next, record);
@@ -203,6 +205,8 @@ export function reduceDispatch(state, action) {
       const { dispatchId, error, failedStep } = action;
       return update(state, dispatchId, () => ({
         status: 'failed', error: error ?? 'unknown', failedStep: failedStep ?? null, reason: error ?? 'unknown',
+        // A playback-hub speaker's refusal code (castCopy.speakerRefusal words it).
+        ...(action.refusal ? { refusal: action.refusal } : {}),
       }));
     }
     case 'SCREEN_STATE': {
@@ -217,6 +221,13 @@ export function reduceDispatch(state, action) {
         next = update(next, record.attemptId, () => ({ outcome: 'confirmed', reason: 'screen-reported-playing' }));
       }
       return next;
+    }
+    case 'SPEAKER_RESOLVED': {
+      // A start on a playback-hub speaker resolves from the speaker's fleet
+      // snapshot, not from a watchdog step (speakerStart.js).
+      const { dispatchId, outcome, reason } = action;
+      if (outcome !== 'confirmed' && outcome !== 'timeout') return state;
+      return update(state, dispatchId, () => ({ outcome, reason: reason ?? null }));
     }
     case 'LOCAL': {
       const { attemptId, kind, phase, item, command, reason, replacement, undo, ordinal, count } = action;

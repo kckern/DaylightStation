@@ -402,6 +402,44 @@ as `deviceFactory.screenPath.fuzzy` (info) or `deviceFactory.screenPath.default`
 screen's widgets and guardrails, so give such a device its own screen or an
 explicit `screen_path`.
 
+**A playback-hub speaker loads through the hub.** A `speaker-<colour>` device
+with `type: speaker` has no screen, socket or power to wake: WakeAndLoad hands
+its load to `HubSpeakerLoad` (`__backend/src/3_applications/devices/services/`),
+which sends it as the hub's play command (`SendHubCommand`, the use case behind
+`POST /api/v1/playback-hub/command` `{action:'play', target:<colour>, contentId,
+volume?}`). It is built even when no hub is configured, so a speaker never
+falls back to the screen path.
+
+- **What it plays.** The item action's `item.contentId` (Play Now, Shuffle),
+  else `play`, `queue`, `contentId` or `plex`. The hub resolves a queue under
+  its Plex queue base, so only a Plex rating key (`plex:<n>` or `<n>`) can play
+  (`hubPlayableContentId`, `shared/contracts/media/hubSpeaker.mjs`).
+- **Answered as sent** (`ok: true`, `delivery: "playback-hub"`): `hubAck:
+  "applied"` when the colour is in the command's `applied`; `hubAck:
+  "timeout"` when the use case reports it `unreachable` (an older hub can hold
+  `/api/play` past its request timeout for a speaker that is off and still
+  play; the use case does not say whether it was a timeout or a dead network,
+  so every `unreachable` is treated this way). Neither waits for sound: the
+  Media app's 60 s rule on the speaker's own state decides.
+- **Refused** (`ok: false`, `failedStep: "load"`, `refusal: <code>`, `error:
+  <plain words>`): `not-set-up` (no hub), `unsupported-source`, `no-queue` (an
+  add, Play Next or Play First), `no-handoff`, `nothing-to-play`,
+  `invalid-request`, `unknown_target` (a colour the hub config lacks), and
+  every hub skip reason other than `unreachable` (`unknown_target`,
+  `session_ended`, `not_allowed`, `not_playing`, `released`, `failed`, and
+  older hubs' `contention`, `not-found`, `invalid-target`). A skip's own
+  `message` is the `error`; else the plain words for its code
+  (`speakerRefusalText`). A reason code is never the `error`.
+
+Progress events are the screen ones: `power`, `verify`, `prepare`, `prewarm`
+(and `volume` when none was asked) are published as `skipped` with `reason:
+"not-applicable"`, then `load` running → done (with `hubAck`) or failed (with
+`refusal`). Nothing is retried, and no `playback` watchdog step follows.
+`POST /device/:id/prepare` skips a speaker. The item action's `playContext` is
+not carried: the hub command has no field for it. Logs:
+`wake-and-load.hub-speaker.start`, `.sent`, `.unacknowledged` (warn),
+`.refused` (warn).
+
 **Response (200):**
 ```json
 {

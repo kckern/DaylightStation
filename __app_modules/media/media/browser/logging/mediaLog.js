@@ -85,6 +85,9 @@ export const mediaLog = {
   outcomeRecorded:        info('outcome.recorded'),
   outcomeResolved:        info('outcome.resolved'),
   outcomeCleared:         info('outcome.cleared'),
+  // A start on a playback-hub speaker resolved from its fleet snapshot:
+  // { attemptId, targetId, outcome: 'confirmed'|'timeout', waitedMs }.
+  speakerStartResolved:   info('outcome.speaker-resolved'),
   outcomeRetried:         info('outcome.retried'),
   outcomeSentElsewhere:   info('outcome.sent-elsewhere'),
   outcomeDismissed:       debug('outcome.dismissed'),
