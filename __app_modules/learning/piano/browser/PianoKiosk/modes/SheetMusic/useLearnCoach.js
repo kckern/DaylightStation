@@ -10,6 +10,16 @@ import { coachScopeKey, createLearnCoachClient } from './learnCoachClient.js';
 const request = (path, { method = 'GET', body } = {}) => DaylightAPI(path, body ?? {}, method);
 const freshId = () => `coach-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 const safeStorage = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
+/** The household day (`YYYY-MM-DD`) in `timezone` now, or '' when the timezone is unknown. */
+const householdDay = (timezone) => (timezone
+  ? new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) : '');
+/** Milliseconds until the next household midnight (a second past it), never under a second. */
+function untilMidnight(timezone) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: timezone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date()).map((part) => [part.type, part.value]));
+  const elapsed = ((Number(parts.hour) * 60 + Number(parts.minute)) * 60 + Number(parts.second)) * 1000 + (Date.now() % 1000);
+  return Math.max(1000, 86400000 - elapsed + 1000);
+}
 
 export default function useLearnCoach({ plan, legacy = {} }) {
   const { currentUser } = usePianoUser();
@@ -21,8 +31,20 @@ export default function useLearnCoach({ plan, legacy = {} }) {
   const [snapshot, setSnapshot] = useState(null);
   const logger = useMemo(() => getLogger().child({ component: 'piano-learn-coach' }), []);
   const timezoneRef = useRef(timezone);timezoneRef.current = timezone;
-  const dayKey = useCallback(() => timezoneRef.current
-    ? new Intl.DateTimeFormat('en-CA', { timeZone: timezoneRef.current, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) : '', []);
+  const dayKey = useCallback(() => householdDay(timezoneRef.current), []);
+  // The day the projection is made for. Gold the day after piece Silver and the day's warm-up (R4) turn on it, so it moves at
+  // household midnight and when the page comes back into view, without waiting for a take.
+  const [today, setToday] = useState(() => householdDay(timezone));
+  useEffect(() => {
+    const refresh = () => setToday(householdDay(timezone));
+    refresh();
+    let timer = null;
+    const arm = () => { if (timezone) timer = setTimeout(() => { refresh(); arm(); }, untilMidnight(timezone)); };
+    arm();
+    const visible = () => { if (globalThis.document?.visibilityState !== 'hidden') refresh(); };
+    globalThis.document?.addEventListener?.('visibilitychange', visible);
+    return () => { clearTimeout(timer); globalThis.document?.removeEventListener?.('visibilitychange', visible); };
+  }, [timezone]);
   const [client] = useState(() => createLearnCoachClient({ request, storage: safeStorage(), logger, dayKey,
     onChange: (changedScope, value) => { if (coachScopeKey(changedScope) === scopeRef.current) setSnapshot({ ...value, key: coachScopeKey(changedScope) }); } }));
   useEffect(() => { client.load(scope, plan); }, [client, key, plan, scope]);
@@ -34,7 +56,7 @@ export default function useLearnCoach({ plan, legacy = {} }) {
   useEffect(() => () => client.dispose(), [client]);
   const active = snapshot?.key === key ? snapshot : { state: null, legacy: {}, loaded: currentUser === 'guest', saveStatus: currentUser === 'guest' ? 'guest' : 'loading' };
   const mergedLegacy = useMemo(() => ({ ...legacy, ...active.legacy }), [legacy, active.legacy]);
-  const projection = useMemo(() => projectCoach({ plan, state: active.state, legacy: mergedLegacy, dayKey: dayKey() }), [plan, active.state, mergedLegacy, dayKey]);
+  const projection = useMemo(() => projectCoach({ plan, state: active.state, legacy: mergedLegacy, dayKey: today }), [plan, active.state, mergedLegacy, today]);
   const send = useCallback((event) => client.enqueue(scope, event, plan).catch((error) => {
     logger.warn('piano.learn.queue-failed', { learnerId: scope.profileId, error: error.message });
     return { saveStatus: 'error' };

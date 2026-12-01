@@ -638,9 +638,9 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   // CONSOLIDATION (2026-12-01, owner): the Gold lap's GOLD steps are not recommended on the household day the piece got
   // Silver. Timed play on notes learned that day loads two new demands at once; the next day the notes have settled.
   // Held means not RECOMMENDED: a child who picks a Gold step still plays it and it records. A held unit's clean check and a
-  // join's Silver step are not Gold work and stay recommended. The day is the achievement's household day when it has one.
-  const pieceSilverDay = pieceSilver ? String(current.achievements[finalUnit.tasks.find((task) => task.assist === 'none')?.key]?.dayKey
-    ?? finalUnit.certification.silver.at ?? '').slice(0, 10) : '';
+  // join's Silver step are not Gold work and stay recommended. The day is the achievement's household day; an achievement
+  // without one (legacy, or Silver carried from Gold) is not held: a UTC date could name the wrong household day.
+  const pieceSilverDay = pieceSilver ? String(current.achievements[finalUnit.tasks.find((task) => task.assist === 'none')?.key]?.dayKey ?? '') : '';
   const goldHeld = Boolean(dayKey && /^\d{4}-\d{2}-\d{2}$/.test(pieceSilverDay) && pieceSilverDay >= String(dayKey).slice(0, 10));
   const goldOpensOn = goldHeld ? new Date(Date.parse(`${pieceSilverDay}T00:00:00Z`) + 86400000).toISOString().slice(0, 10) : null;
   const lap =passages.some((segment) => !segment.certification.silver) ? 'bronze'
@@ -992,6 +992,8 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   const slot = isGoldWork(task) || goldLineage(task) ? 'goldResume' : 'resume';
   // Starting a take on a passage set aside today brings it back: the learner chose
   // it, so it is coached again (smaller steps, and "come back later" once more).
+  // Choosing the R4 warm-up writes nothing: it is no step to resume, and it must not overwrite the saved one.
+  if (event.type === 'selection' && task.reason === 'warm-up') return current;
   if (event.type === 'selection') {
     const { [task.passageId]: _returned, ...setAside } = current.setAside ?? {};
     return { ...current, revision: current.revision + 1, [slot]: task,

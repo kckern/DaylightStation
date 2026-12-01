@@ -2554,7 +2554,7 @@ Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `Le
 
 Timed play on notes learned the same day loads two new demands at once; the next day the notes have settled. So on
 the household day the piece got Silver (the final join's check, or the one passage of a one-passage piece; the day
-is that achievement's `dayKey`), the Gold lap's **Gold steps are not recommended**: `projection.gold[unit]` is null
+is that achievement's `dayKey`, and an achievement without one is not held), the Gold lap's **Gold steps are not recommended**: `projection.gold[unit]` is null
 for every unit and no Gold step becomes `projection.recommended` or `piece.nextPassageId`. What stays recommended
 that day is everything that is not Gold work: a held unit's clean Silver check (`reason: 'silver-bar'`) and a join's
 next Silver step. `projection.goldOpensOn` is the next day (`YYYY-MM-DD`) while the hold applies, else null. Only
@@ -2566,8 +2566,13 @@ an earlier day is unaffected. Rule: `projectCoach` (`goldHeld`) in `shared/music
 first passage, no token is drawn as next, and the caption reads **Gold opens tomorrow** (`railModel`,
 `GOLD_OPENS_TOMORROW` in `passageRail.js`). A unit the child picks is still the target, with its own caption. The
 home strip says the same words in its what-to-do line (`GetPianoDesk` sends `piece.goldOpensOn`; `nextSkill` in
-`desk/deskModel.js`). Opening a unit that day still starts its first unready step, a Gold step included: only the
-recommendation waits.
+`desk/deskModel.js`). Opening a certified unit that day starts its Silver practice (where "Practice Silver" starts,
+`silverReplayStart`), not a Gold step: the toggle (and the office menu's `silver` key) reads **Back to Gold**, and
+choosing it, or picking a Gold set, plays the Gold step the child chose (`LearnCoach.jsx` `goldHeldToday`).
+
+**The day moves on its own.** The kiosk's projection is made for the household day in `useLearnCoach.js` (`today`),
+refreshed at the next household midnight (a timer) and whenever the page comes back into view (`visibilitychange`),
+so `goldOpensOn` and the warm-up change at midnight without waiting for a take.
 
 **R4, the warm-up before the day's first Gold step.** On a unit that has its Silver (a passage's Bronze), the first
 Gold step of a household day is preceded by ONE free play-through of the whole unit, both hands, no beat: `reason`
@@ -2579,8 +2584,10 @@ Gold take (a child who picks a Gold step directly has warmed up), or the warm-up
 passed or missed, clears it and records `state.warmups[unitId] = dayKey` (additive state, read with `?.`); a take
 with no notes received does not. It proves nothing: no evidence, no counts, no achievement, its own key tag
 (`['warm-up']`) so it can never be counted as the free Silver steps it resembles, and it never steps back, sets aside
-or counts toward R3. The kiosk treats any warm-up take as passed (`LearnCoach.jsx` `finish`: no "try again" card),
-and the next take is the Gold step. Trouble-spot badges still show on it (it is free play). In the log store a
+or counts toward R3. The kiosk treats any warm-up take as passed (`LearnCoach.jsx` `finish`: no "try again" card;
+its pass card reads "Warmed up"), and the next take is the Gold step. The warm-up comes before a Gold resume too (a
+drill or step left from another day on a unit that is not the lap's stop). Choosing a warm-up writes no `selection`
+(it is no step to resume and never overwrites `state.resume`). Trouble-spot badges still show on it (it is free play). In the log store a
 warm-up is `piano.learn.coach.step` / `piano.learn.coach.take` with `reason` / `taskReason` `warm-up`. Tests:
 `shared/music/learnCoach.consolidation.test.mjs` (including the day-two journey: piece Silver on day one holds Gold;
 on day two the first stop is the warm-up, then the Gold step) and `LearnCoach.silver.test.jsx`.

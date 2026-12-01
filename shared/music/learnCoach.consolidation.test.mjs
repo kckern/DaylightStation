@@ -135,3 +135,56 @@ describe('Task 8 (R4): the first Gold step of a day on a unit is preceded by one
     expect(view(plan, state, NEXT_DAY).gold.b).toMatchObject({ passageId: 'b', reason: 'warm-up' });
   });
 });
+
+describe('Stage 2 review: the held day, the selection write, the day fallback', () => {
+  const three = [0, 1, 2].map((i) => ({ id: `p${i + 1}`, inMeasure: i * 4, outMeasure: i * 4 + 3, playableParts: ['rh', 'lh'] }));
+  const check = (plan, id) => plan.tasks.find((t) => t.passageId === id && t.assist === 'none');
+  const mastery = (plan, id) => plan.tasks.find((t) => t.passageId === id && t.mastery);
+
+  it('on the Silver day a held unit (Silver under an older bar) is still recommended its clean check, with no Gold and no warm-up', () => {
+    const oldPlan = planOf(two);
+    const newPlan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: two, tempoMap: [{ onsetQuarter: 0, bpm: 50 }] });
+    const take = { ...good, criteria: { ...good.criteria, cleanliness: 0.85 } };
+    const earned = ['a', 'b', 'join:a:b'].reduce((s, id) => play(s, oldPlan, check(oldPlan, id), take), undefined);
+    const { silverBar: _b, silverFails: _f, ...state } = earned;
+    const p = view(newPlan, state, DAY);
+    expect(p.piece.pieceSilver).toBe(true);
+    expect(p.goldOpensOn).toBe(NEXT_DAY);
+    expect(p.recommended).toMatchObject({ passageId: 'a', assist: 'none', reason: 'silver-bar' });
+    expect(p.gold.a).toBeNull();
+    expect(p.gold.b).toBeNull();
+  });
+
+  it('on the Silver day a join with no Silver yet (its halves Gold) is recommended its Silver step, with no Gold and no warm-up', () => {
+    const plan = planOf(three);
+    let state = ['p1', 'p2', 'p3', 'join:p1:p3'].reduce((s, id) => play(s, plan, check(plan, id), good), undefined);
+    for (const id of ['p1', 'p2']) state = play(play(state, plan, mastery(plan, id), good), plan, mastery(plan, id), good);
+    const p = view(plan, state, DAY);
+    expect(p.piece.pieceSilver).toBe(true);
+    expect(p.goldOpensOn).toBe(NEXT_DAY);
+    expect(p.recommended).toMatchObject({ passageId: 'join:p1:p2', track: 'silver' });
+    expect(p.recommended.reason).not.toBe('warm-up');
+    expect(p.gold['join:p1:p2']).toBeNull();
+  });
+
+  it('choosing a warm-up does not overwrite the saved resume', () => {
+    const plan = planOf();
+    let state = silverOf(undefined, plan, 'tail');
+    const resume = step(plan, 'tail', 'left');
+    state = event(state, plan, { type: 'selection', task: resume }, NEXT_DAY);
+    const warm = view(plan, state, NEXT_DAY).gold.tail;
+    expect(warm.reason).toBe('warm-up');
+    const after = event(state, plan, { type: 'selection', task: warm }, NEXT_DAY);
+    expect(after.resume.key).toBe(resume.key);
+  });
+
+  it('a piece Silver with no household day on its achievement is not held', () => {
+    const plan = planOf();
+    const state = silverOf(undefined, plan, 'tail');
+    const key = step(plan, 'tail', 'silver').key;
+    const { dayKey: _d, ...undated } = state.achievements[key];
+    const p = view(plan, { ...state, achievements: { ...state.achievements, [key]: undated } }, DAY);
+    expect(p.goldOpensOn).toBeNull();
+    expect(p.gold.tail).not.toBeNull();
+  });
+});

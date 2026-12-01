@@ -240,11 +240,16 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const goldNext = coach.projection.gold?.[segment.id] ?? null;
   const silverTask = projected?.skills.find((skill) => skill.assist === 'none') ?? null;
   // Silver played again: the unit is certified, so the coach would hand over Gold. The child's own choice holds the Silver lap.
-  const replayTask = certification.silver && replayKey ? projected?.skills.find((skill) => skill.key === replayKey) ?? null : null;
   const replayStart = certification.silver ? silverReplayStart(projected, access) : null;
+  // On the day the piece got Silver its Gold steps wait for tomorrow (`goldOpensOn`): a certified unit opens on its Silver
+  // practice (where "Practice Silver" starts) until the child chooses Gold ("Back to Gold", or a Gold set picked on the strip).
+  const goldHeldToday = Boolean(coach.projection.goldOpensOn) && Boolean(certification.silver) && lane !== 'gold';
+  const replayTask = certification.silver ? (replayKey ? projected?.skills.find((skill) => skill.key === replayKey) ?? null : goldHeldToday ? replayStart : null) : null;
   // The coach's pick, unless it is Gold work (the Gold lap's walk names the unit; its steps come from `goldNext`/`goldDrill`).
   const silverNext = (recommended && !isGoldWork(recommended) ? recommended : null) ?? projected?.skills.find((task) => task.track === 'silver' && !task.ready);
-  const next = replayTask ?? (lane === 'gold' ? goldDrill ?? goldNext : null) ?? silverNext ?? goldDrill ?? goldNext
+  // The day's warm-up (R4) comes before any Gold resume, a drill left from another day included.
+  const goldFirst = goldNext?.reason === 'warm-up' ? goldNext : goldDrill ?? goldNext;
+  const next = replayTask ?? (lane === 'gold' ? goldFirst : null) ?? silverNext ?? goldFirst
     ?? projected?.skills.find((task) => !task.ready)
     ?? (coach.projection.review?.passageId === segment.id ? coach.projection.review : null) ?? segment.tasks?.at(-1) ?? null;
   const task = run ?? selected ?? next;
@@ -411,7 +416,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     const step = (played.depth ?? 0) === 0 && played.reason !== 'warm-up' ? steps[index] : null;
     const upNext = task && task.key !== played.key ? task : null;
     if (!step) return { id, score: raw.score ?? null,
-      copy: { eyebrow: barsOf(segment), headline: Number.isFinite(raw.score) ? `${Math.round(raw.score * 100)}%` : 'Passed', line: upNext ? `Next: ${nextName(upNext, segment, measures)}` : 'Again' } };
+      copy: { eyebrow: barsOf(segment), headline: played.reason === 'warm-up' ? 'Warmed up' : Number.isFinite(raw.score) ? `${Math.round(raw.score * 100)}%` : 'Passed', line: upNext ? `Next: ${nextName(upNext, segment, measures)}` : 'Again' } };
     const repCount = step.requirement.required_passes;
     return { id, score: raw.score ?? null, setIndex: index + 1, setCount: steps.length, repIndex: Math.max(1, step.pass_count), repCount,
       setClear: step.passed, next: { key: step.passed && upNext ? setName(rootOf(upNext)) : step.display.key, hand: null } };

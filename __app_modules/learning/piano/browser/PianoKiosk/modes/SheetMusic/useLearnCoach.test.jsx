@@ -56,3 +56,41 @@ describe('Learn coaching lifecycle', () => {
     expect(h.calls).toHaveLength(0);
   });
 });
+
+describe('the projection\'s household day', () => {
+  const flush = async () => { for (let i = 0; i < 10; i += 1) await act(async () => { await Promise.resolve(); }); };
+  const check = plan.tasks.find((task) => task.assist === 'none');
+  it('moves to the next day at household midnight without a new event', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      // 11:00 in the household (Los Angeles) on 2026-10-26, the day the mock server stamps.
+      vi.setSystemTime(new Date('2026-10-26T18:00:00Z'));
+      const { result } = renderHook(() => useLearnCoach({ plan }));
+      await flush();
+      await act(async () => { await result.current.record(check, { ...good, assessmentId: 'c1' }); });
+      await act(async () => { await result.current.record(check, { ...good, assessmentId: 'c2' }); });
+      await flush();
+      expect(result.current.projection.piece.pieceSilver).toBe(true);
+      expect(result.current.projection.goldOpensOn).toBe('2026-10-27');
+      // Past household midnight (00:00 in Los Angeles is 07:00 UTC): the projection is tomorrow's.
+      await act(async () => { vi.advanceTimersByTime(13 * 3600 * 1000 + 1000); });
+      expect(result.current.projection.goldOpensOn).toBeNull();
+      expect(result.current.projection.gold.opening).toMatchObject({ reason: 'warm-up' });
+    } finally { vi.useRealTimers(); }
+  });
+  it('a page that comes back after midnight reads the new day at once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-10-26T18:00:00Z'));
+      const { result } = renderHook(() => useLearnCoach({ plan }));
+      await flush();
+      await act(async () => { await result.current.record(check, { ...good, assessmentId: 'v1' }); });
+      await act(async () => { await result.current.record(check, { ...good, assessmentId: 'v2' }); });
+      await flush();
+      expect(result.current.projection.goldOpensOn).toBe('2026-10-27');
+      vi.setSystemTime(new Date('2026-10-27T16:00:00Z'));
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(result.current.projection.goldOpensOn).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+});

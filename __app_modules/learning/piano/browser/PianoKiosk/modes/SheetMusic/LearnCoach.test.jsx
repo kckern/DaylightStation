@@ -333,7 +333,9 @@ describe('LearnCoach', () => {
   it('does not resume a saved step the mode now locks', () => {
    const silver = plan.tasks.find((task) => task.skill === 'silver'); const mastery = plan.tasks.find((task) => task.skill === 'mastery');
    const done = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1 }, diagnostics: { expected_notes: 8, matched_notes: 8 }, spans: {} };
-   let state = applyCoachEvent(null, { id: 'check', type: 'outcome', task: silver, result: done }, { plan, now: '2026-11-19T18:00:00Z', dayKey: '2026-11-19' });
+   // Piece Silver the day before (Gold opens the day after it), and the hands played together today (so no warm-up is due).
+   let state = applyCoachEvent(null, { id: 'check', type: 'outcome', task: silver, result: done }, { plan, now: '2026-11-18T18:00:00Z', dayKey: '2026-11-18' });
+   state = applyCoachEvent(state, { id: 'together', type: 'outcome', task: plan.tasks.find((task) => task.skill === 'together'), result: done }, { plan, now: '2026-11-19T17:00:00Z', dayKey: '2026-11-19' });
    state = applyCoachEvent(state, { id: 'pick', type: 'selection', task: mastery }, { plan, now: '2026-11-19T18:01:00Z', dayKey: '2026-11-19' });
    const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan, state, dayKey: '2026-11-19' }), state, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
    expect(coach.projection.goldResume.skill).toBe('mastery');
