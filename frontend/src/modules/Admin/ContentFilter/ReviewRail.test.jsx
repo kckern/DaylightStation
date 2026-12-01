@@ -241,7 +241,7 @@ describe('the rail on the review page', () => {
     expect(document.activeElement).toBe(tab('Review'));
     expect(log.info).toHaveBeenCalledWith('content_filter.review.stage_tab', expect.objectContaining({ stage: 'review', via: 'key' }));
     document.activeElement.blur();
-    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    fireEvent.keyDown(document.body, { key: 'PageDown' });
     expect(open()).toBe('review');
     expect(document.querySelector('.cf-review__row.is-selected').getAttribute('data-row-id')).toBe('cue:t');
     fireEvent.keyDown(document.body, { key: 'R', shiftKey: true });

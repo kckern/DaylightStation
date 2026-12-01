@@ -42,11 +42,10 @@ export class ContentFilterScenes {
 
   async #load(ratingKey, profileName) {
     const raw = await this.#repo.getEdl(ratingKey);
-    const ref = raw?.sourceRef;
-    const refined = ref ? await this.#repo.getRefinedEdl({ workId: ref.workId, tagSetId: ref.tagSetId }) : null;
+    const refined = raw ? await this.#repo.getRefinedEdl(raw) : null;
     if (!refined) return null;
     const [profile, override] = await Promise.all([this.#repo.getProfile(profileName), this.#repo.getOverride(ratingKey)]);
-    return { ref, refined, profile: mergeProfilePatch(profile, override?.profilePatch), override: override || {} };
+    return { raw, refined, profile: mergeProfilePatch(profile, override?.profilePatch), override: override || {} };
   }
 
   /** Validate a (partial) settings object; throws on anything outside the vocabulary. Returns only known keys. */
@@ -190,7 +189,7 @@ export class ContentFilterScenes {
       scenes.push({ ...s, card: { text: clean, at } });
       drafted++;
     }
-    await this.#repo.saveRefinedEdl(t.ref, { ...t.refined, scenes });
+    await this.#repo.saveRefinedEdl(t.raw, { ...t.refined, scenes });
     this.#logger.info?.('content-filter.card.drafted', { ratingKey, drafted, scenes: scenes.length });
     return { drafted, scenes: scenes.length };
   }
@@ -241,7 +240,7 @@ export class ContentFilterScenes {
       const clean = cleanCard(text);
       if (!clean) throw new Error('the model returned an unusable card');
       const card = { text: clean, at: this.#clock().toISOString().slice(0, 10) };
-      await this.#repo.saveRefinedEdl(t.ref, { ...t.refined, scenes: t.refined.scenes.map((x) => (x === scene ? { ...x, card } : x)) });
+      await this.#repo.saveRefinedEdl(t.raw, { ...t.refined, scenes: t.refined.scenes.map((x) => (x === scene ? { ...x, card } : x)) });
       this.#logger.info?.('content-filter.card.drafted', { ratingKey, scene: sceneId, drafted: 1 });
       return { card };
     });
@@ -291,9 +290,10 @@ export class ContentFilterScenes {
       const { ratingKey, cueId, effect, disabled, card, bleepLevel, by = 'admin' } = args;
       if (bleepLevel !== undefined && bleepLevel !== null && clampBleepLevel(bleepLevel) == null) throw new Error(`unknown bleepLevel: ${bleepLevel}`);
       const raw = await this.#repo.getEdl(ratingKey);
-      const ref = raw?.sourceRef;
-      const refined = ref ? await this.#repo.getRefinedEdl({ workId: ref.workId, tagSetId: ref.tagSetId }) : null;
-      if (!refined?.cues?.some((c) => c.id === cueId)) return null;
+      const refined = raw ? await this.#repo.getRefinedEdl(raw) : null;
+      // A film with no refined EDL yet (not refined, or a source with none) plays its rough cues,
+      // and the player applies cueOverrides to those by id, so rule them there.
+      if (!(refined || raw)?.cues?.some((c) => c.id === cueId)) return null;
       const override = (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` };
       const all = { ...(override.cueOverrides || {}) };
       const next = { ...(all[cueId] || {}) };
@@ -334,8 +334,7 @@ export class ContentFilterScenes {
 
   async #rule({ ratingKey, sceneId, effect, disabled, card, by = 'admin' }) {
     const raw = await this.#repo.getEdl(ratingKey);
-    const ref = raw?.sourceRef;
-    const refined = ref ? await this.#repo.getRefinedEdl({ workId: ref.workId, tagSetId: ref.tagSetId }) : null;
+    const refined = raw ? await this.#repo.getRefinedEdl(raw) : null;
     const scene = refined?.scenes?.find((s) => s.id === sceneId);
     if (!scene) return null;
     const override = (await this.#repo.getOverride(ratingKey)) || { contentId: `plex:${ratingKey}` };

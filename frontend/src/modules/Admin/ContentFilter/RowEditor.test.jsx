@@ -5,9 +5,11 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
 
 const calls = [];
 let fail = null;
+let hold = null; // a promise the next PUT waits on: a save still in flight
 vi.mock('../../../lib/api.mjs', () => ({
-  DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); if (fail) { const e = new Error(fail); fail = null; throw e; } return {}; },
+  DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); if (hold) await hold; if (fail) { const e = new Error(fail); fail = null; throw e; } return {}; },
 }));
+if (!window.PointerEvent) window.PointerEvent = class PointerEvent extends MouseEvent { constructor(type, init = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; } };
 const { RowEditor } = await import('./RowEditor.jsx');
 const { SignOffPanel } = await import('./SignOffPanel.jsx');
 
@@ -16,7 +18,7 @@ const shown = { id: 'cue:v1', peekId: 'v1', members: ['v1'], kind: 'picture', gr
 const show = (row, extra = {}) => { const onChanged = vi.fn(); render(<MantineProvider><RowEditor ratingKey="77" row={row} onChanged={onChanged} {...extra} /></MantineProvider>); return onChanged; };
 
 const skippedWord = { id: 'cue:l1', peekId: 'l1', members: ['l1'], kind: 'scenes', group: 'blasphemy', label: 'L*rd', modality: 'said', in: 2664, out: 2670, effect: 'skip-card', card: null, handFixed: false, unsure: ['exchange-by-length'], timing: 'rough', reviewed: null };
-beforeEach(() => { calls.length = 0; fail = null; });
+beforeEach(() => { calls.length = 0; fail = null; hold = null; });
 const btn = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 // The effects live in a menu on the effect button (Fable design 2026-11-22).
 const openEffects = async () => { fireEvent.click(screen.getByRole('button', { name: /^Effect:/ })); return screen.findByRole('menu'); };
@@ -95,11 +97,11 @@ describe('RowEditor (the part card)', () => {
     expect(item('Mute').getAttribute('aria-checked')).toBe('true');
     expect(item('Bleep').getAttribute('aria-checked')).toBe('false');
   });
-  it('the Blur item says when it plays as the whole picture or hidden', async () => {
+  it('the Blur item says it plays as the whole picture when untracked, however long: a chosen Blur is never hidden (2026-11-30)', async () => {
     const long = { ...shown, tracked: false, in: 3801.6, out: 3840.2 };
     const { unmount } = render(<MantineProvider><RowEditor ratingKey="77" row={long} maxHideSec={20} /></MantineProvider>);
     await openEffects();
-    expect(item('Blur · plays as hide picture \\(not tracked, 39 s\\)')).toBeTruthy();
+    expect(item('Blur · whole picture \\(not tracked\\)')).toBeTruthy();
     unmount(); cleanup();
     render(<MantineProvider><RowEditor ratingKey="77" row={{ ...long, out: 3810 }} maxHideSec={20} /></MantineProvider>);
     await openEffects();
@@ -112,7 +114,7 @@ describe('RowEditor (the part card)', () => {
   it('a shown part the household lets play still says what Blur would play on it', async () => {
     show({ ...shown, acts: false, effect: 'off', tracked: false, in: 3801.6, out: 3840.2 }, { maxHideSec: 20 });
     await openEffects();
-    expect(item('Blur · plays as hide picture \\(not tracked, 39 s\\)')).toBeTruthy();
+    expect(item('Blur · whole picture \\(not tracked\\)')).toBeTruthy();
   });
   it('a word skipped for being long on rough timing says why, and Refine is the primary action', async () => {
     const handlers = { refine: vi.fn() };
@@ -141,6 +143,51 @@ describe('RowEditor (the part card)', () => {
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
     expect(calls[0]).toEqual({ path: 'api/v1/content-filter/77/cues/w1', body: { nudge: { in: 70.1, out: 70.8 } }, method: 'PUT' });
     expect(onChanged).toHaveBeenCalled();
+  });
+  it('a hand fix hides exactly the span on screen: what you mark is what is hidden (owner, 2026-11-30)', async () => {
+    // Shown 70.0–70.75 is the mute's pads around the part's own 70.2–70.6; a hand fix is never padded.
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.5);
+    show({ ...word, in: 70, out: 70.75, core: [70.2, 70.6] });
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'End' }), { key: 'End' });
+    await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
+    expect(calls[0].body).toEqual({ nudge: { in: 70, out: 70.5 } });
+  });
+  it('Undo on a padded part puts back its own previous edges, not the padded span', async () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.1);
+    const hand = { ...word, in: 70, out: 70.75, core: [70.2, 70.6], handFixed: true };
+    const { rerender } = render(<MantineProvider><RowEditor ratingKey="77" row={hand} onChanged={() => {}} /></MantineProvider>);
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Start' }), { key: 'Home' });
+    await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
+    expect(calls[0].body).toEqual({ nudge: { in: 70.1, out: 70.75 } });
+    rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...hand, in: 70.1, core: [70.1, 70.75] }} onChanged={() => {}} /></MantineProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo the last timing change' }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1].body).toEqual({ nudge: { in: 70, out: 70.75 } });
+  });
+  it('a save in flight greys the strip but the handles stay live, and the latest position is what saves', async () => {
+    let release; hold = new Promise((r) => { release = r; });
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.1);
+    const { rerender } = render(<MantineProvider><RowEditor ratingKey="77" row={word} onChanged={() => {}} /></MantineProvider>);
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Start' }), { key: 'Home' });
+    await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
+    expect(screen.getByLabelText('Timing').className).toContain('is-saving');
+    // still in flight: the end moves anyway
+    previewStore.currentTime.mockReturnValue(70.9);
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'End' }), { key: 'End' });
+    expect(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuetext')).toBe('1:10.90');
+    hold = null; release();
+    await waitFor(() => expect(calls).toHaveLength(2), { timeout: 3000 });
+    expect(calls[1].body).toEqual({ nudge: { in: 70.1, out: 70.9 } });
+    // the reload of the first save lands: the newer span stays on screen
+    rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, in: 70.1, handFixed: true }} onChanged={() => {}} /></MantineProvider>);
+    expect(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuetext')).toBe('1:10.90');
+  });
+  it('a part can be marked as short as 0.05 s: no padding floor (2026-11-30: an out point kept being refused at 0.4 s)', () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.7);
+    show({ ...word, in: 70, out: 70.75, core: [70.2, 70.6] });
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Start' }), { key: 'Home' });
+    expect(screen.getByRole('slider', { name: 'Start' }).getAttribute('aria-valuenow')).toBe('70.7');
+    expect(screen.getByRole('slider', { name: 'Start' }).getAttribute('aria-valuemax')).toBe('70.7');
   });
   it('dragging a neighbour too saves both timings together, with no Save press', async () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(71.4);
@@ -427,3 +474,32 @@ describe('the part menu offers the cue bleep level on a single bleeped cue', asy
     expect(has({ ...word, effect: 'mute', bleepLevel: null })).toBe(false);
   });
 });
+
+describe('the editing loop (owner, 2026-11-30)', () => {
+  beforeEach(() => { calls.length = 0; fail = null; hold = null; vi.restoreAllMocks(); });
+  it('I / O plays the whole part from 1 s before its in point to 1 s past its out', async () => {
+    const play = vi.spyOn(previewStore, 'playSpan').mockImplementation(() => {});
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.9);
+    show(word); // 70.2–70.6
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'End' }), { key: 'End' });
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    const [from, to] = play.mock.calls.at(-1);
+    expect(from).toBeCloseTo(69.2, 3); expect(to).toBeCloseTo(71.9, 3);
+  });
+  it('dragging an edge loops around that edge; letting go plays the whole part', async () => {
+    const play = vi.spyOn(previewStore, 'playSpan').mockImplementation(() => {});
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 0, width: 400, height: 34, right: 500, bottom: 34, x: 100, y: 0, toJSON: () => ({}) });
+    show(word); // window 64–76 (12 s) over 400 px from x 100; the end edge 70.6 is at x 320
+    const trk = document.querySelector('.cf-strip__track');
+    fireEvent.pointerDown(screen.getByRole('slider', { name: 'End' }), { clientX: 320, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(trk, { clientX: 340, pointerId: 1 });
+    const end = Number(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuenow'));
+    expect(end).toBeGreaterThan(70.6);
+    expect(play.mock.calls.at(-1)[0]).toBeCloseTo(end - 1, 2); // 1 s before the moving end
+    expect(play.mock.calls.at(-1)[1]).toBeCloseTo(end + 0.5, 2); // 0.5 s past it
+    fireEvent.pointerUp(trk, { clientX: 340, pointerId: 1 });
+    await waitFor(() => expect(play.mock.calls.at(-1)[0]).toBeCloseTo(69.2, 2)); // the whole part, from 1 s before the in
+    expect(play.mock.calls.at(-1)[1]).toBeCloseTo(end + 1, 2);
+  });
+});
+

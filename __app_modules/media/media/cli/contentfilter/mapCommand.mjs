@@ -49,7 +49,7 @@ export function readEdlHeads(edlDir) {
  * Keys that carry household data, with what each holds: never moved or parked. Every per-key store:
  * overrides/<rk>.yml, jobs/<rk>.yml (run record), review/<rk>.yml + <rk>.refine.yml (review marks,
  * refine review), review-history/<rk>.yml, and media refine/<rk>/ (transcripts). Refined EDLs are
- * keyed by work, not by key, so they follow the work.
+ * keyed by the source's cue list (work and tag set, or skip file), not by key, so they follow it.
  */
 export function householdKeysIn(dataFilterDir, mediaFilterDir = null) {
   const keys = new Map();

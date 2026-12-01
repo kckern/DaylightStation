@@ -28,7 +28,8 @@ export function effectOptions(row) {
 export function blurCaption(row, maxHideSec = null) {
   if (!row || isSceneRow(row) || row.modality !== 'shown' || row.tracked !== false) return null;
   const spanSec = Math.max(0, (row.out ?? 0) - (row.in ?? 0));
-  const as = blurPlaysAs({ tracked: false, spanSec }, maxHideSec);
+  // Picking Blur here is the parent's ruling, which plays as chosen however long (2026-11-30).
+  const as = blurPlaysAs({ tracked: false, spanSec, ruled: true }, maxHideSec);
   if (as === 'blackout') return `plays as hide picture (not tracked, ${Math.round(spanSec)} s)`;
   return 'whole picture (not tracked)';
 }

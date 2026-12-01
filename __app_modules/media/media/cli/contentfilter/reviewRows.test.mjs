@@ -149,3 +149,16 @@ describe('reviewRows: one moment tagged twice is one row (review 2026-11-21)', (
     expect(rows[0].members.sort()).toEqual(['va1', 'va2']);
   });
 });
+
+describe('reviewRows core: the edges a hand fix sets, inside the pads the row shows', () => {
+  it('a saved nudge comes back exactly: a hand fix is never padded (owner, 2026-11-30)', async () => {
+    const { resolveEffectiveCues } = await import('../../browser/content-filter/contentFilter.js');
+    const edl = { timebase: { clock: 'vidangel' }, cues: [{ id: 'w1', in: 10, out: 10.5, precision: 'ms', category: 'language/profanity/damn', label: 'damn', effect: 'mute' }] };
+    const override = { sync: { scale: 1, offsetSec: 0 }, cueOverrides: { w1: { startMs: 10000, endMs: 10500 } } };
+    const resolved = resolveEffectiveCues({ edl, profile: {}, override });
+    const [row] = reviewRows({ cues: resolved, source: edl.cues, override });
+    expect(row.core).toEqual([10, 10.5]);
+    expect(row.in).toBeCloseTo(10, 3);
+    expect(row.out).toBeCloseTo(10.5, 3);
+  });
+});

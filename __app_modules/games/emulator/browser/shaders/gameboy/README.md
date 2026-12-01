@@ -42,6 +42,16 @@ slang v1.1 (Matt Akins, 2025) through RetroArch; this is the web port of its loo
   override (verified 2026-09-25). Parameters are set on every pass by name,
   so pass4 still receives it through its plain `uniform` declaration.
 
+- **pass4, handheld copy only — the dot grid at screen resolution** (2026-11-29;
+  `media/emulation/_handheld/retroarch/presentation/shaders_daylight/gameboy/`). The
+  Android tablet runs passes 0-3 at 3x the LCD (its GPU holds 60 fps there, not at 4x or
+  5x), and pass4 sampled that texture nearest-neighbour onto a 5x viewport, making dots 1
+  and 2 pixels wide by turns (moiré). Pass4 now finds each game pixel's cell at screen
+  resolution, makes its first column and row the gap, and reads the colour and alpha from
+  the 3x texture at the cell's dot texel (or its gap texel inside the gap, keeping the
+  blend between neighbouring dots). Even at any whole multiple; it adds the
+  `OrigInputSize` uniform. The web copy here is unchanged.
+
 ## Presets
 
 | File | For | Overrides |

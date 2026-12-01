@@ -21,3 +21,15 @@ describe('FilesystemContentFilterRepository.getMatchIndexWrittenAt', () => {
     expect(await repo.getMatchIndexWrittenAt()).toBe('2026-06-30T00:00:00.000Z');
   });
 });
+
+describe('FilesystemContentFilterRepository.listEdls', () => {
+  it('lists the rough EDL keys, not parked ones or other files', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-edls-'));
+    const repo = new FilesystemContentFilterRepository({ householdDir: dir, mediaDir: dir });
+    expect(await repo.listEdls()).toEqual([]);
+    const edl = path.join(dir, 'content-filter/edl');
+    fs.mkdirSync(path.join(edl, '_rekeyed'), { recursive: true });
+    for (const n of ['655107.edl.yml', '12.edl.yml', 'notes.yml', '._13.edl.yml', '_rekeyed/14.edl.yml']) fs.writeFileSync(path.join(edl, n), 'cues: []\n');
+    expect((await repo.listEdls()).sort()).toEqual(['12', '655107']);
+  });
+});

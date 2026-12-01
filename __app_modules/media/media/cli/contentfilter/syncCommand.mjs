@@ -21,7 +21,7 @@ const SNAP_SEC = 0.07;
 export const SYNC_USAGE = `Usage: contentfilter sync <ratingKey> [--part <id>] [--src <path|url>] [--transcript <file>] [--write]
 
 Fits this copy's sync from the anchors in the tag set's refined EDL
-(<mediaDir>/content-filter/refined/<workId>-<tagSetId>.edl.yml). Prints the fit;
+(<mediaDir>/content-filter/refined/<name>, refinedEdlNameOf: <workId>-<tagSetId>.edl.yml or videoskip-<skipFileId>.edl.yml). Prints the fit;
 --write stores it as the override's sync for this part.`;
 
 export async function runSync({ rk, flags, args, dataFilterDir, mediaFilterDir, loadPlexConfig, getJson }) {

@@ -65,11 +65,16 @@ describe('certify with hand nudges', () => {
     const c = certify(edl([word]), { at: 'x', cueOverrides: { va1: { startMs: 100100, endMs: 100700 } } });
     expect(c.level).toBe('machine');
   });
-  it('a nudged ms mute that no longer contains the word blocks and drops a parent sign-off', () => {
-    const c = certify(edl([word], signed), { at: 'x', cueOverrides: { va1: { startMs: 100300, endMs: 100700 } } });
+  it("a hand fix narrower than the measured word still covers it: the parent's timing wins (owner, 2026-11-30)", () => {
+    const c = certify(edl([word], signed), { at: 'x', cueOverrides: { va1: { startMs: 100300, endMs: 100500 } } });
+    expect(c.level).toBe('parent');
+    expect(c.blocking).toBeUndefined();
+    expect(c.counts.mute.precise).toBe(1);
+  });
+  it('a hand fix with no length does not cover the word', () => {
+    const c = certify(edl([word]), { at: 'x', cueOverrides: { va1: { startMs: 100500, endMs: 100500 } } });
     expect(c.level).toBe('none');
     expect(c.blocking).toEqual(['va1']);
-    expect(c.parent).toBeUndefined();
   });
   it('a nudged safe-window or approximate mute counts as pinned', () => {
     const c = certify(edl([{ ...word, precision: 'safe-window' }, { id: 'b', type: 'mute', in: 5, out: 6, precision: 'second-approx' }]),
@@ -83,10 +88,12 @@ describe('certify with hand nudges', () => {
 });
 
 describe('nudgeCovers', () => {
-  it('needs both edges, and on a precise cue must contain the word', () => {
+  it("needs both edges and a length; a parent's edges cover the word wherever they are (owner, 2026-11-30)", () => {
     const w = { in: 1, out: 2, precision: 'ms' };
     expect(nudgeCovers(w, { startMs: 900, endMs: 2100 })).toBe(true);
-    expect(nudgeCovers(w, { startMs: 1100, endMs: 2100 })).toBe(false);
+    expect(nudgeCovers(w, { startMs: 1100, endMs: 1900 })).toBe(true);
+    expect(nudgeCovers(w, { startMs: 1500, endMs: 1500 })).toBe(false);
+    expect(nudgeCovers(w, { startMs: 900 })).toBe(false);
     expect(nudgeCovers(w, { effect: 'off' })).toBe(false);
     expect(nudgeCovers({ in: 1, out: 2, precision: 'safe-window' }, { startMs: 0, endMs: 10 })).toBe(true);
   });

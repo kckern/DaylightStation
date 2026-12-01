@@ -591,6 +591,18 @@ does. A failed re-read keeps what the card already shows; only a card with nothi
 it falls back to the plan-less summary or no day squares. A per-learner
 generation counter drops a slow read that a newer one has overtaken.
 
+"Failed" includes a read that did not throw: the transport answers a timeout
+(35 s) or a network failure with `{ok:false, status:0}`. A failed plan read or
+a failed digest read leaves a card that is already on the board (settled, or
+painted from the snapshot) exactly as it is, logs `status-board.reread-failed`
+(`learnerId`, `read: plan|digest`, `status`, `kind`), and reads that learner
+again on a backoff of 15 s, 30 s, 60 s, then every 120 s until a read lands
+(`REREAD_RETRY_MS`, `status-board.reread-retry`), rather than waiting for the
+five-minute poll. Added 2026-11-30: a child finished his last language sitting,
+the server marked the day complete, the board's re-read timed out on a starved
+backend, and the card was redrawn from the plan-less fallback instead of
+turning green.
+
 ## Learner-day completion
 
 Completion folds section obligations and planner faults into four states:

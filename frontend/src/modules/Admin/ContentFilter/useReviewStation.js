@@ -182,7 +182,9 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     if (!dirtyTiming.current) return false;
     count('blocked');
     logger.info('content_filter.review.unsaved_timing_blocked', { rk, rowId: latest.current.selectedId, what, ...(dirtyDetail.current || {}) });
-    setMessage(UNSAVED_TIMING);
+    // A draft the server refused is not saving: say why, and the way out (2026-11-30).
+    const refused = dirtyDetail.current?.refused;
+    setMessage(refused ? `This timing was not saved: ${refused} Change it, or press Esc to drop it.` : UNSAVED_TIMING);
     return true;
   };
 
@@ -329,13 +331,11 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
       if (current() && errorShown.current) { errorShown.current = false; setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press A to approve.`); }
       reload();
       if (!current()) return;
-      // The player reads its filter once: refresh it, then play the part again with the new effect.
+      // The player reads its filter once: refresh it where the film is. The playhead stays put
+      // (owner, 2026-11-30: changing the handling reset it); Enter replays the part.
       const accepted = await previewStore.refresh().catch(() => false);
       if (!activeView.current || latest.current.selectedId !== row.id) return;
-      // The span as the film has it now, not as it was at click time (a timing save may have landed since).
-      const cur = latest.current.rows?.find((r) => r.id === row.id) ?? row;
-      if (accepted) previewStore.jumpToCue({ in: cur.in });
-      else { logger.warn('content_filter.review.effect_preview_stale', { rk, rowId: row.id }); setMessage(`${label} applied, but the preview could not refresh. Press Enter to play the part, then A to approve.`); }
+      if (!accepted) { logger.warn('content_filter.review.effect_preview_stale', { rk, rowId: row.id }); setMessage(`${label} applied, but the preview could not refresh. Press Enter to play the part, then A to approve.`); }
     }, (err) => {
       if (held != null) effectHolds.release(row.id, held);
       logger.warn('content_filter.review.action_failed', { rk, rowId: row.id, key: 'effect', to, error: err.message });
@@ -427,11 +427,17 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   };
   useEffect(() => () => clearTimeout(armed.current), []);
 
+  // Filtered / unfiltered switch where the film is (owner, 2026-11-30: "don't reset the playhead";
+  // the editor peeks through to see what needs hiding without changing a setting).
+  const peeking = () => previewStore.getSnapshot().peeking != null;
   const replay = () => {
     if (!row) return;
+    if (peeking()) {
+      previewStore.unpeek();
+      logger.info('content_filter.review.peek_off', { rk, rowId: row.id, at: previewStore.currentTime() });
+      return;
+    }
     arrived.current.replays += 1;
-    // Filtered means filtered: an unfiltered peek still armed ends here.
-    previewStore.unpeek();
     previewStore.jumpToCue({ in: row.in });
   };
   const togglePlay = () => {
@@ -440,8 +446,14 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   };
   const playWithout = () => {
     if (!row) return;
+    if (peeking()) {
+      previewStore.unpeek();
+      logger.info('content_filter.review.peek_off', { rk, rowId: row.id, at: previewStore.currentTime() });
+      return;
+    }
     arrived.current.replays += 1;
-    previewStore.peek(row.peekId);
+    previewStore.peek(row.peekId, { seek: false });
+    logger.info('content_filter.review.peek_on', { rk, rowId: row.id, at: previewStore.currentTime() });
   };
 
   const handFixedRefineArm = useRef(null);
@@ -565,9 +577,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
       return;
     }
     setPreviewRecovery(null);
-    if (latest.current.selectedId !== attempt.rowId) return;
-    const selectedRow = latest.current.rows?.find((row) => row.id === attempt.rowId);
-    if (selectedRow) previewStore.jumpToCue({ in: selectedRow.in });
+    // The new level plays where the film is: no seek (owner, 2026-11-30).
   }, [activeView]);
 
   const saveLevel = useCallback(async () => {

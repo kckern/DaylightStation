@@ -334,12 +334,24 @@ actual media release before being enabled, especially when the source is marked 
 
 ## Refined EDLs, safe windows and certification
 
-A refined EDL (`media/content-filter/refined/<workId>-<tagSetId>.edl.yml`, built by
-`buildRefinedEdl` in `server/domain/content-filter/refine/refinedEdl.mjs`) is a VidAngel
-tag set on VidAngel's clock, with each cue refine could measure at `ms`/`frame`
-precision. Every word the film transcript misses stays approximate — and VidAngel tags
-drift from the spoken word by several seconds, so an approximate mute can let the word
-play.
+A refined EDL (built by `buildRefinedEdl` in `server/domain/content-filter/refine/refinedEdl.mjs`)
+is one source's cue list on that source's clock, with each cue refine could measure at
+`ms`/`frame` precision. Any source with a stable id has one, and `refinedEdlNameOf(edl)` names
+its file under `media/content-filter/refined/`:
+
+| Rough EDL `source` | Refined file | `timebase.clock` |
+|---|---|---|
+| `vidangel` (or no `source`, with both ids) | `<workId>-<tagSetId>.edl.yml` | `vidangel` |
+| `videoskip` | `videoskip-<skipFileId>.edl.yml` | `videoskip` |
+| anything else, a missing id, or an id that is not digits | none: the film plays its rough cues | — |
+
+The repository reads and writes it by the film's rough EDL (`getRefinedEdl(edl)`,
+`saveRefinedEdl(edl, refined)`), and "is this EDL refined" is `isRefinedEdl(edl)` in
+`shared/contracts/content-filter/refinedTimebase.mjs` (a refined EDL carries `timebase.clock`; a
+rough one never does). The refine pipeline itself is the same for every source. Every word the
+film transcript misses stays approximate — and source tags drift from the spoken word by several
+seconds, so an approximate mute can let the word play. (Until 2026-11-30 only VidAngel films could
+be refined: a VideoSkip film's run failed at the save.)
 
 **Re-running refine is safe (R7).** `buildRefinedEdl` takes the file it replaces as
 `previous` and keeps its `scenes`, `sceneCalibration`, `certification.parent` and any other
@@ -630,7 +642,7 @@ unsaved timing; `close()`.
 
 **Timing drafts.** The player passes the drafts to `resolveEffectiveCues({ …, drafts })`, which
 resolves a drafted cue exactly as the saved nudge will play it (`draftAsNudge` in `contentFilter.js`):
-on a refined EDL the draft becomes `startMs`/`endMs` on the VidAngel clock (unmapped through the
+on a refined EDL the draft becomes `startMs`/`endMs` on the source's clock (unmapped through the
 copy's sync, the same as `ContentFilterReview`'s nudge), otherwise the cue's own `in`/`out`. Either
 way the cue is one span with no segments, padded, long-hide converted and stacked like any other cue.
 A draft outside the copy, or not a forward span, changes nothing. (Until 2026-11-23 the draft was
@@ -820,8 +832,10 @@ preview store and effect words, `browser/playback.mjs` for the Player). Two jobs
 ### Library and stages
 
 `GET /api/v1/content-filter/library?stage=&q=&view=` lists the films that have an EDL: every matched
-movie with VidAngel tags (`media/content-filter/plex-vidangel-map.yml`) plus every title with an
-override, kept only when a rough VidAngel EDL (`edl/<rk>.edl.yml`) or a refined one exists. Rough
+movie with VidAngel tags (`media/content-filter/plex-vidangel-map.yml`), every title with an
+override, and every EDL from another source (a converted VideoSkip or MCF file: no VidAngel work,
+so `map` never indexes it; listed by its key, its match decided by the live Plex film there like
+an override's; a VidAngel EDL the index left out as a duplicate stays out), kept only when a rough VidAngel EDL (`edl/<rk>.edl.yml`) or a refined one exists. Rough
 EDLs come from VidAngel and cannot be made here; the household only refines them, so a mapped
 film with no EDL yet is not listed (in no section, not counted, not found by search). It stays in
 the map, and its EDL comes from an export. Each listed film has a
@@ -1062,10 +1076,14 @@ with a nudge and an unknown effect is refused before anything is saved. The libr
 title index every 10 minutes.
 
 - **Nudge** — `PUT /:rk/cues/:id` or `/scenes/:id` with `nudge: { in, out }` (local seconds;
-  null drops it), stored as `startMs`/`endMs` on the VidAngel clock. Each edge may move at most
-  30 s, `in < out`, and both must map through the copy's sync. The resolver plays a nudged cue on
-  that span (`handFixed: true`). A nudged mute counts as covering its word for certification only
-  if it still contains a measured (`ms`/`frame`) word; on a safe-window word the nudge *is* the pin.
+  null drops it), stored as `startMs`/`endMs` on the source's clock. The fix may reach at most
+  30 s past the measured part on either side (refused with "A hand fix can reach at most 30 seconds
+  past the measured part."); inside the part any trim is allowed, so a 39 s part can be cut to its
+  first 3 s. `in < out`, and both must map through the copy's sync. The resolver plays a nudged cue on
+  that span (`handFixed: true`). A nudged mute counts as covering its word for certification whenever
+  it has both edges and a length: the parent's timing wins, on a measured (`ms`/`frame`) word as on a
+  safe-window one (owner, 2026-11-30, "mine wins": a trim narrower than the measured word is
+  deliberate; the stricter rule had taken a film off the screens over six hand-trimmed words).
 - **Mark reviewed** — `PUT /:rk/review/:rowId { span }` stores `review.<rowId>` in the override
   with the span reviewed; 409 "This part moved. Reload the list." when the span no longer matches.
   A mark stops counting when a later audit moves its row (it stays, named as "changed since you

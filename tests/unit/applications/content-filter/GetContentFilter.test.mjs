@@ -9,6 +9,7 @@ describe('GetContentFilter', () => {
   it('returns the complete cascade from the repository', async () => {
     const contentFilterRepository = {
       getEdl: vi.fn().mockResolvedValue({ cues: [{ id: 'c1' }] }),
+      getRefinedEdl: vi.fn().mockResolvedValue(null),
       getProfile: vi.fn().mockResolvedValue({ name: 'family' }),
       getOverride: vi.fn().mockResolvedValue({ source: 'manual' }),
     };
@@ -51,7 +52,7 @@ describe('GetContentFilter', () => {
     };
     const out = await new GetContentFilter({ contentFilterRepository }).execute({ ratingKey: '40417', profileName: 'family' });
     expect(out.edl).toBe(refined);
-    expect(contentFilterRepository.getRefinedEdl).toHaveBeenCalledWith({ workId: 12, tagSetId: 345 });
+    expect(contentFilterRepository.getRefinedEdl).toHaveBeenCalledWith(raw); // the repository names the file by the EDL's source
   });
 
   it('falls back to the raw EDL when the tag set has no refined EDL', async () => {

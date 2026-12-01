@@ -14,7 +14,8 @@ import { IWorkSessionRepository } from "../../application/ports/IWorkSessionRepo
 import { reduceSession, transitionViolation } from "../../domain/sessions/sessionEvents.mjs";
 import { DomainInvariantError } from '#domains/core/errors/index.mjs';
 import {
-  ensureDirAsync, fileExistsAsync, readDirectoryAsync, readTextFromPathAsync, writeTextFileAsync,
+  ensureDirAsync, fileExistsAsync, getFileStatsAsync, readDirectoryAsync, readTextFromPathAsync,
+  writeTextFileAsync,
 } from '#system/utils/FileIO.mjs';
 
 // Single flat segment, starting alphanumeric: "..", a leading "/", a hidden name
@@ -37,6 +38,16 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
   // thing worth optimising here. (House precedent: barcodeRelay.mjs.)
   #writeChain = Promise.resolve();
   #monthCache = new Map();
+  // file path -> { signature, events, row }. The status board, the term grid,
+  // the agenda and the teacher day each ask for a learner's sessions several
+  // times per request, and every ask used to read and parse EVERY session file
+  // in the household (one learner's list has no index — the learner is inside
+  // the file) and reduce each one: ~0.5 s of event-loop time per call, a dozen
+  // calls per board refresh (CPU profile, 2026-11-30). A file is re-parsed only
+  // when its signature (mtime, size, inode) changes — every append rewrites the
+  // file, and so does any other writer — so a read can never be staler than the
+  // disk. Cached events never leave this class: readers get a clone.
+  #parsed = new Map();
 
   constructor(config = {}) {
     super();
@@ -115,13 +126,37 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
     return month;
   }
 
-  async #readEventsAt(month, sessionId) {
-    const raw = await this.#readYaml(path.join(this.#root(), month, `${sessionId}.yml`));
-    if (!Array.isArray(raw?.events)) return [];
+  /**
+   * The parsed record behind one session file: its events in seq order and,
+   * once asked for, its listing row. Served from the cache while the file's
+   * signature is unchanged. The stat happens BEFORE the read, so the cached
+   * content is never older than the signature it is filed under; a write that
+   * lands between the two only costs one extra parse on the next read.
+   */
+  async #record(file) {
+    let signature = null;
+    try {
+      const stat = await getFileStatsAsync(file);
+      signature = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    } catch { /* missing or unreadable: #readYaml says which */ }
+    const cached = signature ? this.#parsed.get(file) : null;
+    if (cached && cached.signature === signature) return cached;
+    const raw = await this.#readYaml(file);
     // Entries are sorted but never filtered: a malformed entry is the reducer's
     // to report, and dropping it here would hide it from the one place a parent
     // could see that something went wrong.
-    return [...raw.events].sort((a, b) => seqOf(a) - seqOf(b));
+    const events = Array.isArray(raw?.events) ? [...raw.events].sort((a, b) => seqOf(a) - seqOf(b)) : [];
+    const record = { signature, events, row: undefined };
+    if (signature) this.#parsed.set(file, record);
+    else this.#parsed.delete(file);
+    return record;
+  }
+
+  async #readEventsAt(month, sessionId) {
+    const { events } = await this.#record(path.join(this.#root(), month, `${sessionId}.yml`));
+    // A clone: callers (appendEvent among them) may push to or edit what they
+    // are handed, and the cached parse must stay what is on disk.
+    return structuredClone(events);
   }
 
   /** @inheritdoc */
@@ -198,57 +233,75 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
     return events.reduce((m, e) => Math.max(m, seqOf(e)), 0) + 1;
   }
 
+  /** One session's listing row, reduced once per parse of its file. */
+  static #rowOf(events) {
+    const state = reduceSession(events);
+    const last = events[events.length - 1];
+    return { learnerId: state.learnerId, day: events[0]?.at?.slice(0, 10) ?? null, row: {
+      // `day` above is the UTC date the log was OPENED; `studyDay` is the
+      // household's own 4am-boundary day, minted timezone-aware when the
+      // session was created. West of UTC the two disagree for everything
+      // after late afternoon local, so a consumer bucketing by day needs
+      // the real one — `studyDay ?? day` — not the timestamp slice.
+      studyDay: state.studyDay ?? null,
+      learnerId: state.learnerId, unitId: state.unitId, state: state.state,
+      open: !state.terminal, result: state.outcome?.result ?? null,
+      // WHEN the result was recorded — the `outcome_recorded` event's own
+      // stamp, which a later `graded` adjustment never moves. A past-day
+      // replay filters evidence by this, not by `updatedAt`: a sheet passed
+      // on Tuesday and annotated on Thursday was still passed on Tuesday.
+      resultAt: state.outcome?.at ?? null,
+      gradedPercent: state.gradedPercent ?? null, updatedAt: last?.at ?? null,
+      // The session this one retries, from its own `created` event. The
+      // row is reduced from the log (there is no stored index to go stale;
+      // the in-memory parse is keyed by the file's signature), so every row
+      // carries it: null on an original, never absent. The remediation cap
+      // walks these links back to the first sheet without reading an event.
+      remediationOf: state.remediationOf ?? null,
+      // The grade's own facts, for a reader asking "was this sheet marked,
+      // and how" (the economy's perfect-sheet gem): a `graded` event's
+      // stamp and counts, and whether the evidence was later invalidated.
+      gradedAt: state.gradedAt ?? null,
+      gradedCorrectCount: state.gradedCorrectCount ?? null,
+      gradedTotalCount: state.gradedTotalCount ?? null,
+      evidenceInvalidated: state.evidenceInvalidated === true,
+      // `makeup_claimed`: the missed day this lesson counts for. The
+      // agenda reads it to keep the pass out of its own day's credit.
+      makeupFor: state.makeupFor ?? null,
+      makeupSubject: state.makeupSubject ?? null,
+      makeupDeadline: state.makeupDeadline ?? null,
+    } };
+  }
+
   /** Every session fact for a learner, newest creation month first. */
   async #rowsFor(learnerId) {
     if (typeof learnerId !== 'string' || learnerId.trim() === '') return [];
     const out = [];
+    const listed = new Set();
     for (const month of await this.#months()) {
       let entries;
       try { entries = await readDirectoryAsync(path.join(this.#root(), month), { withFileTypes: true }); } catch { continue; }
-      for (const entry of entries.filter((candidate) => candidate.isFile() && candidate.name.endsWith('.yml'))) {
-        const sessionId = entry.name.slice(0, -4);
-        if (!isSafeSessionId(sessionId)) continue;
-        // eslint-disable-next-line no-await-in-loop
-        const events = await this.#readEventsAt(month, sessionId);
-        const state = reduceSession(events);
-        if (state.learnerId !== learnerId) continue;
-        const last = events[events.length - 1];
-        out.push({ sessionId, day: events[0]?.at?.slice(0, 10) ?? null, row: {
-          // `day` above is the UTC date the log was OPENED; `studyDay` is the
-          // household's own 4am-boundary day, minted timezone-aware when the
-          // session was created. West of UTC the two disagree for everything
-          // after late afternoon local, so a consumer bucketing by day needs
-          // the real one — `studyDay ?? day` — not the timestamp slice.
-          studyDay: state.studyDay ?? null,
-          learnerId: state.learnerId, unitId: state.unitId, state: state.state,
-          open: !state.terminal, result: state.outcome?.result ?? null,
-          // WHEN the result was recorded — the `outcome_recorded` event's own
-          // stamp, which a later `graded` adjustment never moves. A past-day
-          // replay filters evidence by this, not by `updatedAt`: a sheet passed
-          // on Tuesday and annotated on Thursday was still passed on Tuesday.
-          resultAt: state.outcome?.at ?? null,
-          gradedPercent: state.gradedPercent ?? null, updatedAt: last?.at ?? null,
-          // The session this one retries, from its own `created` event. The
-          // row is reduced from the log on every read (there is no stored
-          // index to go stale), so every row carries it: null on an original,
-          // never absent. The remediation cap walks these links back to the
-          // first sheet without reading a single event.
-          remediationOf: state.remediationOf ?? null,
-          // The grade's own facts, for a reader asking "was this sheet marked,
-          // and how" (the economy's perfect-sheet gem): a `graded` event's
-          // stamp and counts, and whether the evidence was later invalidated.
-          gradedAt: state.gradedAt ?? null,
-          gradedCorrectCount: state.gradedCorrectCount ?? null,
-          gradedTotalCount: state.gradedTotalCount ?? null,
-          evidenceInvalidated: state.evidenceInvalidated === true,
-          // `makeup_claimed`: the missed day this lesson counts for. The
-          // agenda reads it to keep the pass out of its own day's credit.
-          makeupFor: state.makeupFor ?? null,
-          makeupSubject: state.makeupSubject ?? null,
-          makeupDeadline: state.makeupDeadline ?? null,
-        } });
-      }
+      const sessionIds = entries
+        .filter((candidate) => candidate.isFile() && candidate.name.endsWith('.yml'))
+        .map((entry) => entry.name.slice(0, -4))
+        .filter(isSafeSessionId);
+      // One month's files are stat'ed (and, when changed, parsed) together;
+      // the rows still come out in directory order.
+      // eslint-disable-next-line no-await-in-loop
+      const records = await Promise.all(sessionIds.map((sessionId) => {
+        const file = path.join(this.#root(), month, `${sessionId}.yml`);
+        listed.add(file);
+        return this.#record(file);
+      }));
+      records.forEach((record, index) => {
+        record.row ??= YamlWorkSessionDatastore.#rowOf(record.events);
+        if (record.row.learnerId !== learnerId) return;
+        out.push({ sessionId: sessionIds[index], day: record.row.day, row: { ...record.row.row } });
+      });
     }
+    // A file that is no longer listed (moved, deleted) leaves the cache, so it
+    // cannot outgrow what is on disk.
+    for (const file of this.#parsed.keys()) if (!listed.has(file)) this.#parsed.delete(file);
     return out; // months already newest-first
   }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import yaml from 'js-yaml';
@@ -66,17 +66,29 @@ describe('FilesystemContentFilterRepository', () => {
     );
   });
 
-  it('reads a refined EDL by VidAngel work and tag set', async () => {
+  it('reads a refined EDL by the film\'s own EDL: VidAngel work and tag set, as before', async () => {
     const { mediaDir, repository } = createRepository();
     mkdirSync(path.join(mediaDir, 'content-filter', 'refined'), { recursive: true });
     writeFileSync(path.join(mediaDir, 'content-filter', 'refined', '12-345.edl.yml'), yaml.dump({ timebase: { clock: 'vidangel' }, cues: [] }));
-    await expect(repository.getRefinedEdl({ workId: 12, tagSetId: 345 })).resolves.toEqual({ timebase: { clock: 'vidangel' }, cues: [] });
-    await expect(repository.getRefinedEdl({ workId: 12, tagSetId: 999 })).resolves.toBeNull();
+    await expect(repository.getRefinedEdl({ source: 'vidangel', sourceRef: { workId: 12, tagSetId: 345 } })).resolves.toEqual({ timebase: { clock: 'vidangel' }, cues: [] });
+    await expect(repository.getRefinedEdl({ sourceRef: { workId: 12, tagSetId: 345 } })).resolves.toEqual({ timebase: { clock: 'vidangel' }, cues: [] });
+    await expect(repository.getRefinedEdl({ source: 'vidangel', sourceRef: { workId: 12, tagSetId: 999 } })).resolves.toBeNull();
   });
 
-  it('refuses refined EDL ids that are not plain numbers', async () => {
+  it('reads and writes a VideoSkip film\'s refined EDL by its skip file', async () => {
+    const { mediaDir, repository } = createRepository();
+    const edl = { source: 'videoskip', sourceRef: { skipFileId: 362 } };
+    await repository.saveRefinedEdl(edl, { timebase: { clock: 'videoskip' }, cues: [] });
+    expect(existsSync(path.join(mediaDir, 'content-filter', 'refined', 'videoskip-362.edl.yml'))).toBe(true);
+    await expect(repository.getRefinedEdl(edl)).resolves.toEqual({ timebase: { clock: 'videoskip' }, cues: [] });
+  });
+
+  it('has no refined EDL for unsafe or missing ids or another source, and refuses to write one', async () => {
     const { repository } = createRepository();
-    await expect(repository.getRefinedEdl({ workId: '../x', tagSetId: 1 })).resolves.toBeNull();
+    await expect(repository.getRefinedEdl({ source: 'videoskip', sourceRef: { skipFileId: '../x' } })).resolves.toBeNull();
+    await expect(repository.getRefinedEdl({ source: 'vidangel', sourceRef: { workId: '../x', tagSetId: 1 } })).resolves.toBeNull();
     await expect(repository.getRefinedEdl({})).resolves.toBeNull();
+    await expect(repository.getRefinedEdl(null)).resolves.toBeNull();
+    await expect(repository.saveRefinedEdl({ source: 'mcf' }, {})).rejects.toThrow(/no refined EDL/);
   });
 });

@@ -18,9 +18,8 @@ describe('GetContentFilter certification with nudges', () => {
     const r = await new GetContentFilter({ contentFilterRepository: repo({ cueOverrides: { va1: { startMs: 100100, endMs: 100700 } } }) }).execute({ ratingKey: '1' });
     expect(r.certification).toEqual({ level: 'machine', requires: 'machine', ready: true });
   });
-  it('is not ready when a nudge uncovers a word', async () => {
+  it("is ready when a hand fix is narrower than the measured word: the parent's timing wins (owner, 2026-11-30)", async () => {
     const r = await new GetContentFilter({ contentFilterRepository: repo({ cueOverrides: { va1: { startMs: 100300, endMs: 100700 } } }) }).execute({ ratingKey: '1' });
-    expect(r.certification.ready).toBe(false);
-    expect(r.certification.level).toBe('none');
+    expect(r.certification).toEqual({ level: 'machine', requires: 'machine', ready: true });
   });
 });

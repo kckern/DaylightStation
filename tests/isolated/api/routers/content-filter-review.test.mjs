@@ -38,7 +38,7 @@ describe('content-filter review routes', () => {
     expect(res.status).not.toBe(400);
   });
   test('a refused nudge keeps its status', async () => {
-    const { app } = mk({ review: { nudgeCue: async () => { throw new ReviewError('A nudge can move each edge at most 30 seconds.', 400); } } });
+    const { app } = mk({ review: { nudgeCue: async () => { throw new ReviewError('A hand fix can reach at most 30 seconds past the measured part.', 400); } } });
     expect((await request(app).put('/cf/9/cues/va1').send({ nudge: { in: 1, out: 99 } })).status).toBe(400);
   });
   test('marks: a stale span is 409, a bad row id is 400, and marks do not re-audit', async () => {

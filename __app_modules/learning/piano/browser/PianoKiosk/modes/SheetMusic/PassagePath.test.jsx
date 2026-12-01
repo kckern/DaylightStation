@@ -36,7 +36,7 @@ describe('PassagePath', () => {
     widthOf(900);
     render(<PassagePath model={modelOf(four, 'p2')} />);
     const tokens = tokensOf();
-    expect(tokens.map((token) => [token.textContent, token.dataset.state])).toEqual([['A', 'gold'], ['B', 'silver'], ['Cbars 9–12', 'learning'], ['D', 'todo']]);
+    expect(tokens.map((token) => [token.textContent.replace(/\n/g, ''), token.dataset.state])).toEqual([['A', 'gold'], ['B', 'silver'], ['Cbars 9–12', 'learning'], ['D', 'todo']]);
     // No tomato on the path: a plain disc is a passage not started; Bronze is the bronze coin.
     expect(tokens.map((token) => token.querySelector('svg.piano-letter-coin').dataset.state)).toEqual(['gold', 'silver', 'learning', 'todo']);
     expect(screen.getByRole('navigation').querySelector('.tomato-icon')).toBeNull();
@@ -49,6 +49,35 @@ describe('PassagePath', () => {
     expect(screen.getByRole('group', { name: 'Levels for this piece: Bronze · 2 of 4' })).toHaveTextContent('Bronze · 2 of 4');
     expect([...document.querySelectorAll('.piano-level-ladder__rungs li')].map((item) => item.dataset.state)).toEqual(['current', 'later', 'later']);
     expect(screen.queryByRole('button', { name: /^Practice/ })).toBeNull();
+  });
+
+  // 2026-11-30: the target's mark opens practice, so it is the Learn mark, never a ▶ ("play the music").
+  it('marks the token a tap opens with the practice mark, not a ▶, on the path and on the board', () => {
+    widthOf(900);
+    const learnMark = (root) => root.querySelector('.piano-icon svg')?.outerHTML;
+    render(<PassagePath model={modelOf(four, 'p2')} />);
+    const mark = document.querySelector('.piano-passage-path__play');
+    expect(learnMark(mark)).toBeTruthy();
+    expect(mark.querySelector('path[d^="M5.5 3.6v8.8"]')).toBeNull(); // the old ▶
+    render(<PassageBoard title="Minuet" model={modelOf(four, 'p2')} onClose={vi.fn()} />);
+    const boardMark = document.querySelector('.piano-passage-board__play');
+    expect(learnMark(boardMark)).toBe(learnMark(mark));
+  });
+
+  it('offers Listen to the whole piece only when the host can play it, beside All', () => {
+    widthOf(900);
+    const onListen = vi.fn();
+    const { rerender } = render(<PassagePath model={modelOf(four, 'p2')} />);
+    expect(screen.queryByRole('button', { name: 'Listen to the whole piece' })).toBeNull();
+    rerender(<PassagePath model={modelOf(four, 'p2')} onListen={onListen} />);
+    const listen = screen.getByRole('button', { name: 'Listen to the whole piece' });
+    expect(listen).toHaveTextContent('Listen');
+    expect(screen.getByRole('navigation')).toHaveAttribute('data-listen', 'true');
+    fireEvent.click(listen);
+    expect(onListen).toHaveBeenCalledTimes(1);
+    // The drill's rail never carries it.
+    rerender(<PassagePath variant="rail" model={modelOf(four, 'p2')} onListen={onListen} />);
+    expect(screen.queryByRole('button', { name: 'Listen to the whole piece' })).toBeNull();
   });
 
   it('selects on a tap, opens on a tap of the selected or the next token, and All opens the board', () => {
@@ -86,7 +115,7 @@ describe('PassagePath', () => {
     expect(screen.getByText('Play A and B together')).toBeInTheDocument();
     const earned = { ...join, certification: { silver: { at: 'x' }, gold: null } };
     rerender(<PassagePath model={railModel({ segments: [a, b, earned, c], projection: projectionOf([a, b, earned, c], 'p2') })} onOpen={onOpen} />);
-    expect(tokensOf().map((token) => token.textContent.replace(/bars.*/, ''))).toEqual(['A–B', 'C']);
+    expect(tokensOf().map((token) => token.textContent.replace(/\n/g, '').replace(/bars.*/, ''))).toEqual(['A–B', 'C']);
     expect(screen.getByRole('button', { name: 'A–B, bars 1–8, Silver' }).querySelector('svg').dataset.state).toBe('joined');
   });
 
@@ -162,7 +191,7 @@ describe('PassageBoard', () => {
     expect(ladder).toHaveTextContent('Bronze · 2 of 4');
     expect(within(board).queryByText(/earn a gem/)).not.toBeInTheDocument();
     const partway = within(board).getByRole('button', { name: 'C, bars 9–12, Partway, 2 of 4 steps' });
-    expect(partway).toHaveTextContent('CBars 9–12');
+    expect(partway).toHaveTextContent(/^C\s*Bars 9–12$/);
     expect(partway.querySelector('svg.piano-letter-coin[data-state="learning"]')).not.toBeNull();
     expect(partway.querySelectorAll('i[data-done="true"]')).toHaveLength(2);
     expect(partway).toHaveAttribute('aria-current', 'step');

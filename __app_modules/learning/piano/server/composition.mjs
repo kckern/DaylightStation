@@ -177,7 +177,7 @@ export async function createPianoModule({configService, userService, rootLogger,
   // the budget's own day file. Read only.
   const pianoDayActivity = {
     forLearnerDay({ learnerId, studyDay, fromMs, toMs }) {
-      const attempts = pianoAttemptStore.listRecent(learnerId, { limit: 400 })
+      const attempts = pianoAttemptStore.listRecent(learnerId, { limit: 400, shared: true })
         .filter((attempt) => {
           const at = Date.parse(attempt?.created_at ?? attempt?.createdAt ?? '');
           return Number.isFinite(at) && at >= fromMs && at < toMs

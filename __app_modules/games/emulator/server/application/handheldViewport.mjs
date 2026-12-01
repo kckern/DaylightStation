@@ -1,18 +1,12 @@
 // Bezel hole (percent of the bezel, from media/emulation/<sys>/<sys>.yml
-// presentation.screen) -> RetroArch custom viewport for the screen it runs on.
-// One source for every handheld: the server computes it per device screen
-// (GET /api/v1/emulator/handheld/presentation/:runner), and the game tablet's
-// generator (_extensions/game-tablet/retroarch) re-exports it.
+// presentation.screen) -> RetroArch custom viewport, as the game tablet's older generator
+// (_extensions/game-tablet/retroarch) computes it. The server no longer uses this: it
+// measures each overlay's own opening and lays the bezel out as RetroArch 1.22 does
+// (handheldPicture.mjs). This model takes a bezel narrower than the screen's aspect as
+// stretched, which RetroArch does only without input_overlay_auto_scale.
 //
-// Two facts about RetroArch 1.22 on Android, both measured on the game tablet:
-// - A full-screen overlay that declares overlayN_aspect_ratio, with
-//   input_overlay_auto_scale on, keeps that aspect on a screen WIDER than it (measured on
-//   the S24, 2340x1080 with a 16:9 bezel: the bezel is 1920 wide and centred, black bars
-//   left and right). On a narrower screen (the tablet's 16:10) it is stretched to the
-//   whole screen, and so is an overlay that declares no aspect. The hole is the rect's
-//   percentages of the box the bezel is drawn in.
-// - custom_viewport_x / _y are offsets from where a viewport of that size would sit
-//   centered on screen, not positions from the top-left corner.
+// custom_viewport_x / _y are offsets from where a viewport of that size would sit
+// centered on screen, not positions from the top-left corner.
 
 export function holeBox(rect, screenW, screenH) {
   for (const k of ['x', 'y', 'width', 'height']) {

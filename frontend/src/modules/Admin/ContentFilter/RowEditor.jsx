@@ -10,7 +10,8 @@ import { LANGUAGE_GROUPS } from '../../../../../shared/contracts/content-filter/
 import { groupLabel, timecode } from './ReviewList.jsx';
 import { isSceneRow, plays } from './reviewScope.js';
 import { whyLine } from './whyLine.js';
-import { TimingStrip } from './TimingStrip.jsx';
+import { TimingStrip, MIN_GAP } from './TimingStrip.jsx';
+import { RunLock } from './RunLock.jsx';
 import { ChannelIcon, EffectIcon, effectFamily, timingState } from './partVisuals.jsx';
 import { EffectMenu } from './EffectMenu.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
@@ -28,6 +29,12 @@ import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-fil
  * Every button carries its key. The full keymap is behind ? in the header.
  */
 const logger = createAppLogger('admin').child('content-filter');
+/** The editing loop: lead before the in point, tail past the out point, and the edge loop's tail. */
+export const LOOP_LEAD_SEC = 1;
+export const LOOP_TAIL_SEC = 1;
+export const EDGE_TAIL_SEC = 0.5;
+const EDGE_LOOP_MS = 500;
+const PASS_SETTLE_MS = 250;
 const API = 'api/v1/content-filter';
 /** A trimmed span saves itself this long after the last move (owner, 2026-11-23: no Save step). */
 export const AUTOSAVE_MS = 500;
@@ -53,8 +60,10 @@ function KeyButton({ k, role, variant, icon = false, className = '', children, .
 const membersOf = (r) => r.members ?? (String(r.id).startsWith('cue:') ? [r.peekId] : []);
 const singleOf = (r) => isSceneRow(r) || membersOf(r).length === 1;
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+/** What the server said (`{ error }` body), not the transport's "HTTP 400: Bad Request - {…}". */
+export const plainError = (err) => (typeof err?.body?.error === 'string' && err.body.error.trim()) || err?.message || 'That did not work.';
 
-export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = null, wordRulings = {},
+export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = null, run = null, wordRulings = {},
   position = null, handlers = {}, refineState = null, canUndo = false, status = null, stage = 'review',
   neighbours = [], ports = null, unfiltered = false, onPartMenu = null, filmLevel = null, maxHideSec = null }) {
   const [notice, setNotice] = useState(null);
@@ -62,20 +71,68 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const [span, setSpan] = useState([row.in, row.out]);
   const [drafts, setDrafts] = useState({});
   const [gripped, setGripped] = useState(false);
+  // The editing loop (owner, 2026-11-30): while an edge is dragged the film loops around it; once a
+  // change settles (a drag let go, I / O, a nudge, a moved part dropped) it plays the whole part from
+  // LOOP_LEAD_SEC before the in point to LOOP_TAIL_SEC past the out point, then pauses.
+  const edited = useRef(false);
+  const lastEdgeLoop = useRef(0);
+  const passTimer = useRef(null);
+  const editSpan = (next) => { edited.current = true; setSpan(next); };
+  const edgeLoop = (edge, v) => {
+    const now = Date.now();
+    if (now - lastEdgeLoop.current < EDGE_LOOP_MS) return;
+    lastEdgeLoop.current = now;
+    previewStore.playSpan(v - LOOP_LEAD_SEC, v + EDGE_TAIL_SEC);
+    logger.debug('content_filter.review.edge_loop', { rk: ratingKey, rowId: row.id, edge: edge === 0 ? 'in' : 'out', at: v });
+  };
   // Undo steps per part: each autosave pushes what it replaced ({ row, prev, wasHandFixed }[]).
   const history = useRef({});
   const skipKey = useRef(null);
   // The drafts the last autosave wrote: saved, though the audit has not caught up with them yet.
   const [savedKey, setSavedKey] = useState(null);
+  // The drafts the server refused ({ key, error }): not saving any more, so the card and the station
+  // say so instead of "Saving timing…" (2026-11-30: a refused trim sat on "saving" until Esc).
+  const [refused, setRefused] = useState(null);
   const [, bump] = useReducer((n) => n + 1, 0);
   const [cardText, setCardText] = useState(row.card?.text || '');
   const [menuOpen, setMenuOpen] = useState(false);
   // The popover under the effect button: the skip's card, or this word's rulings.
   const [panel, setPanel] = useState(null);
-  useEffect(() => { setSpan([row.in, row.out]); setDrafts({}); setCardText(row.card?.text || ''); setNotice(null); }, [row.id, row.in, row.out, row.card?.text]);
+  // This part's timing saves not yet seen in a reloaded row, oldest first: { shown, sent }. The
+  // handles stay live while a save is out (owner, 2026-11-30: "the most recent one should win"), so a
+  // reload can carry an older save than the span on screen; only the latest save's reload replaces it.
+  const sentSaves = useRef([]);
+  // The span on screen now, so a reload can tell a draft moved after the last save.
+  const spanNow = useRef([row.in, row.out]);
+  const lastRowId = useRef(row.id);
+  useEffect(() => {
+    const sameRow = lastRowId.current === row.id;
+    lastRowId.current = row.id;
+    let keep = false;
+    const queue = sentSaves.current;
+    if (sameRow && queue.length) {
+      const at = Array.isArray(row.core) ? row.core : [row.in, row.out];
+      const near = (a, b) => Math.abs(a[0] - b[0]) <= 0.002 && Math.abs(a[1] - b[1]) <= 0.002;
+      const i = queue.findIndex((q) => near(q.sent, at));
+      const was = i >= 0 ? queue[i] : queue[queue.length - 1];
+      const driftMs = Math.round(Math.max(Math.abs(row.in - was.shown[0]), Math.abs(row.out - was.shown[1])) * 1000);
+      (i < 0 || driftMs > 20 ? logger.warn : logger.info).call(logger, 'content_filter.review.timing_landed',
+        { rk: ratingKey, rowId: row.id, dropped: was.shown, sent: was.sent, shown: [row.in, row.out], core: row.core ?? null, driftMs, newer: i >= 0 ? queue.length - 1 - i : null });
+      if (i >= 0) {
+        queue.splice(0, i + 1);
+        // An older save landed, or the parent moved the span since the last one: the screen stays theirs.
+        keep = queue.length > 0 || !same(spanNow.current, was.shown);
+      } else queue.length = 0;
+    } else if (!sameRow) sentSaves.current = [];
+    if (!keep) { setSpan([row.in, row.out]); setDrafts({}); }
+    setCardText(row.card?.text || ''); setNotice(null);
+  }, [row.id, row.in, row.out, row.card?.text]); // eslint-disable-line react-hooks/exhaustive-deps
   // A run locks what it rewrites (effects, timing, card); Approve and Redo stay open, except on a
   // part being refined (its verdict waits for the new timing).
   const disabled = Boolean(busyText) || Boolean(pending);
+  // The timing strip and I / O lock only for a run; a save in flight greys them but they stay live,
+  // and the autosave writes whatever moved once that save is in.
+  const stripDisabled = Boolean(busyText);
   // The effect stays changeable while a timing save is out: its write queues behind it (effectHolds.js).
   const fxDisabled = Boolean(busyText);
   const verdictLocked = Boolean(pending) || Boolean(refineState?.state);
@@ -99,7 +156,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   const levelWrites = useRef(0);
   useEffect(() => { if (!levelWrites.current) { setCueLevel(savedCueLevel); cueLevelSaved.current = savedCueLevel; } }, [row.id, savedCueLevel]);
 
-  const act = async (key, calls, done) => {
+  const act = async (key, calls, done, onRefused) => {
     setPending(key); setNotice(null);
     try {
       await queueWrite(ratingKey, async () => { for (const [path, body, method] of calls) await DaylightAPI(path, body, method); });
@@ -109,10 +166,19 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       return true;
     } catch (err) {
       logger.warn('review.action_failed', { ratingKey, row: row.id, key, error: err.message });
-      setNotice(err.message || 'That did not work.');
+      // The server's own sentence, not the transport's "HTTP 400: Bad Request - {…}".
+      const said = plainError(err);
+      setNotice(said);
+      onRefused?.(said);
       return false;
     } finally { setPending(null); }
   };
+  // A hand fix hides exactly the span on screen (owner, 2026-11-30: what you mark is what is
+  // hidden), so a save sends the shown span as it is and a part can be as short as MIN_GAP. The
+  // resolver never pads a hand-fixed cue, so the span lands where it was dropped.
+  const toCore = (_r, [a, b]) => [Math.round(a * 1000) / 1000, Math.round(b * 1000) / 1000];
+  const minGapOf = () => MIN_GAP;
+  const nudgeOf = (r, s) => { const [a, b] = toCore(r, s); return { in: a, out: b }; };
   const ruleFor = (r, body) => (isSceneRow(r)
     ? [[`${base}/scenes/${encodeURIComponent(r.peekId)}`, body, 'PUT']]
     : membersOf(r).map((id) => [`${base}/cues/${encodeURIComponent(id)}`, body, 'PUT']));
@@ -143,8 +209,9 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
   // The parts the strip shows beside this one: filtered, one cue each (a hand fix is per cue).
   const near = neighbours.filter((r) => r.id !== row.id && !plays(r) && Number.isFinite(r.in) && Number.isFinite(r.out))
-    .map((r) => ({ id: r.id, span: drafts[r.id] || [r.in, r.out], saved: [r.in, r.out], editable: singleOf(r) && !isSceneRow(r),
+    .map((r) => ({ id: r.id, span: drafts[r.id] || [r.in, r.out], saved: [r.in, r.out], editable: singleOf(r) && !isSceneRow(r), minGap: minGapOf(r),
       family: effectFamily(r), label: r.label, row: r }));
+  spanNow.current = span;
   const changedOwn = !same(span, [row.in, row.out]);
   const changedOthers = near.filter((n) => drafts[n.id] && !same(drafts[n.id], n.saved));
   const changedCount = (changedOwn ? 1 : 0) + changedOthers.length;
@@ -154,14 +221,16 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     const key = autoKey;
     const entries = [...(changedOwn ? [{ row, prev: [row.in, row.out], wasHandFixed: Boolean(row.handFixed) }] : []),
       ...changedOthers.map((n) => ({ row: n.row, prev: n.saved, wasHandFixed: Boolean(n.row.handFixed) }))];
-    const calls = [...(changedOwn ? rule({ nudge: { in: span[0], out: span[1] } }) : []),
-      ...changedOthers.flatMap((n) => ruleFor(n.row, { nudge: { in: drafts[n.id][0], out: drafts[n.id][1] } }))];
+    const calls = [...(changedOwn ? rule({ nudge: nudgeOf(row, span) }) : []),
+      ...changedOthers.flatMap((n) => ruleFor(n.row, { nudge: nudgeOf(n.row, drafts[n.id]) }))];
     skipKey.current = key; // a refused or slow-to-refresh save never re-fires on the same draft
-    const ok = await act('nudge', calls, null);
+    const ok = await act('nudge', calls, null, (error) => setRefused({ key, error }));
     if (ok) {
       (history.current[row.id] ||= []).push(entries);
       setSavedKey(key);
-      logger.info('content_filter.review.timing_autosaved', { rk: ratingKey, rowId: row.id, parts: entries.length });
+      if (changedOwn) sentSaves.current.push({ shown: span, sent: toCore(row, span) });
+      logger.info('content_filter.review.timing_autosaved', { rk: ratingKey, rowId: row.id, parts: entries.length,
+        ...(changedOwn ? { shown: span, sent: toCore(row, span), was: [row.in, row.out] } : {}) });
       // The player reads its filter once: refresh it, so the saved timing plays once the drafts clear.
       previewStore.refresh().catch(() => false);
     }
@@ -172,11 +241,22 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     const stack = history.current[row.id];
     if (!stack?.length || disabled || unsaved) return;
     const entries = stack[stack.length - 1];
-    const calls = entries.flatMap((e) => ruleFor(e.row, { nudge: e.wasHandFixed ? { in: e.prev[0], out: e.prev[1] } : null }));
+    const calls = entries.flatMap((e) => ruleFor(e.row, { nudge: e.wasHandFixed ? nudgeOf(e.row, e.prev) : null }));
     const ok = await act('nudge', calls, null);
     if (ok) { stack.pop(); bump(); previewStore.refresh().catch(() => false); }
   };
   useEffect(() => { if (!changedCount) skipKey.current = null; }, [changedCount]);
+  useEffect(() => {
+    if (!edited.current || gripped) return undefined;
+    edited.current = false;
+    clearTimeout(passTimer.current);
+    passTimer.current = setTimeout(() => {
+      previewStore.playSpan(span[0] - LOOP_LEAD_SEC, span[1] + LOOP_TAIL_SEC);
+      logger.debug('content_filter.review.whole_pass', { rk: ratingKey, rowId: row.id, span });
+    }, PASS_SETTLE_MS);
+    return undefined;
+  }, [span[0], span[1], gripped]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { clearTimeout(passTimer.current); }, []);
   useEffect(() => {
     if (!changedCount || disabled || gripped || skipKey.current === autoKey) return undefined;
     const timer = setTimeout(saveTiming, AUTOSAVE_MS);
@@ -184,21 +264,23 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   }, [autoKey, changedCount, disabled, gripped]); // eslint-disable-line react-hooks/exhaustive-deps
   // I / O: an edge of the part in hand at the playhead, as a draft (owner, 2026-11-22).
   const mark = (edge) => {
-    if (disabled || !single || playing) return;
+    if (stripDisabled || !single || playing) return;
     const t = previewStore.currentTime();
     if (t == null) { setNotice('Play the film first.'); return; }
     const v = Math.round(t * 1000) / 1000;
-    if (edge === 0 && v >= span[1] - 0.05) { setNotice("The playhead is after this part's end: set the out point first (O)."); return; }
-    if (edge === 1 && v <= span[0] + 0.05) { setNotice("The playhead is before this part's start: set the in point first (I)."); return; }
+    const gap = minGapOf(row);
+    const refuse = (why) => { setNotice(why); logger.info('content_filter.review.mark_refused', { rk: ratingKey, rowId: row.id, edge: edge === 0 ? 'in' : 'out', at: v, span }); };
+    if (edge === 0 && v > span[1] - gap) { refuse("The playhead is at or after this part's end: move to before the out point, or set the out point first (O)."); return; }
+    if (edge === 1 && v < span[0] + gap) { refuse("The playhead is at or before this part's start: move past the in point, or set the in point first (I)."); return; }
     setNotice(null);
-    setSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
+    editSpan(edge === 0 ? [v, span[1]] : [span[0], v]);
   };
   const resetDrafts = () => { setSpan([row.in, row.out]); setDrafts({}); setNotice(null); };
   // Drafts play before they are saved (owner, 2026-11-22: "drag, confirm, then save when I'm
   // satisfied"): every unsaved span in the strip goes to the preview store, which the player applies.
   const draftMap = {};
-  if (changedOwn && single && !isScene) draftMap[membersOf(row)[0]] = span;
-  for (const n of changedOthers) if (!isSceneRow(n.row)) draftMap[membersOf(n.row)[0]] = drafts[n.id];
+  if (changedOwn && single && !isScene) draftMap[membersOf(row)[0]] = toCore(row, span);
+  for (const n of changedOthers) if (!isSceneRow(n.row)) draftMap[membersOf(n.row)[0]] = toCore(n.row, drafts[n.id]);
   const draftKey = JSON.stringify(draftMap);
   useEffect(() => { previewStore.setDrafts(JSON.parse(draftKey)); }, [draftKey]);
   useEffect(() => () => previewStore.setDrafts(null), []);
@@ -209,9 +291,11 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   // the re-audit lands (seconds), and holding the cursor that long refused every move (review
   // 2026-11-23: 21 moves refused in a minute, then a page reload).
   const unsaved = Boolean(changedCount) && autoKey !== savedKey;
+  const refusedError = unsaved && refused?.key === autoKey ? refused.error : null;
   useEffect(() => {
-    dirtyPort?.(unsaved ? resetDrafts : null, unsaved ? { own: changedOwn, others: changedOthers.map((n) => n.id), draft: changedOwn ? span : null, saved: [row.in, row.out] } : undefined);
-  }, [unsaved, row.in, row.out, autoKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    dirtyPort?.(unsaved ? resetDrafts : null, unsaved ? { own: changedOwn, others: changedOthers.map((n) => n.id), draft: changedOwn ? span : null, saved: [row.in, row.out],
+      ...(refusedError ? { refused: refusedError } : {}) } : undefined);
+  }, [unsaved, row.in, row.out, autoKey, refusedError]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => dirtyPort?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   // E opens the effect menu and S saves the timing (ReviewPage wires the keys to these).
   useEffect(() => {
@@ -239,6 +323,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
     // A click must not leave a button focused: Enter would press it again (Enter plays the part).
     <div className="cf-card-part" aria-label="Part under review" data-family={family || 'plays'}
       onMouseDown={(e) => { if (e.target.closest?.('button, [role="slider"]')) e.preventDefault(); }}>
+      {busyText && run ? <RunLock ratingKey={ratingKey} job={run} onChanged={onChanged} /> : null}
       <div className="cf-card-part__identity">
         <Popover opened={Boolean(panel)} onChange={(o) => { if (!o) setPanel(null); }} position="bottom-start" withinPortal width={360} shadow="md" trapFocus>
           <Popover.Target>
@@ -300,8 +385,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         <span className="cf-card-part__where" aria-label={position ? `Part ${position.index + 1} of ${position.total}` : 'Not in this list'}>
           {position ? `${position.index + 1}/${position.total}` : '–'}
         </span>
-        <UnstyledButton className="cf-card-part__step" onClick={handlers.prev} disabled={!position || position.index <= 0} aria-label="Previous part" title="Previous part (←)"><IconChevronLeft size={18} /></UnstyledButton>
-        <UnstyledButton className="cf-card-part__step" onClick={handlers.next} disabled={Boolean(position) && position.index >= position.total - 1} aria-label="Next part" title="Next part (→)"><IconChevronRight size={18} /></UnstyledButton>
+        <UnstyledButton className="cf-card-part__step" onClick={handlers.prev} disabled={!position || position.index <= 0} aria-label="Previous part" title="Previous part (Page Up)"><IconChevronLeft size={18} /></UnstyledButton>
+        <UnstyledButton className="cf-card-part__step" onClick={handlers.next} disabled={Boolean(position) && position.index >= position.total - 1} aria-label="Next part" title="Next part (Page Down)"><IconChevronRight size={18} /></UnstyledButton>
       </div>
 
       <div className="cf-card-part__why">
@@ -316,7 +401,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
       <div className="cf-card-part__timing">
         {showStrip ? (
-          <TimingStrip span={span} saved={[row.in, row.out]} onChange={setSpan} onNotice={setNotice} disabled={disabled} onDragging={setGripped}
+          <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={setGripped}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
             row={row} onPartMenu={onPartMenu} applying={pending === 'nudge'} />
         ) : (
@@ -326,7 +411,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         )}
         <div className="cf-card-part__save">
           {unsaved || pending === 'nudge' ? (
-            <Text size="xs" c="dimmed" role="status" className="cf-card-part__autosave">{pending === 'nudge' ? 'Saving…' : 'Saving timing…'}</Text>
+            <Text size="xs" c="dimmed" role="status" className="cf-card-part__autosave">{pending === 'nudge' ? 'Saving…' : refusedError ? 'Timing not saved' : 'Saving timing…'}</Text>
           ) : (
             <>
               {history.current[row.id]?.length ? (
@@ -345,9 +430,9 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
       <div className="cf-card-part__actions">
         <div className="cf-card-part__play">
           <KeyButton k="Space" role="secondary" color="gray" className="is-icon" onClick={handlers.togglePlay} aria-label="Play or pause the film" title="Play or pause the film (Space)"><IconPlayerPlay size={16} aria-hidden="true" /></KeyButton>
-          <KeyButton k="↵" role="secondary" color="gray" onClick={handlers.replay} title="Play this part with its effect, from 4 s before">Filtered</KeyButton>
+          <KeyButton k="↵" role="secondary" color="gray" onClick={handlers.replay} title={unfiltered ? 'Put the filter back on, where the film is (Enter)' : 'Play this part with its effect, from 4 s before (Enter)'}>Filtered</KeyButton>
           <KeyButton k="W" role="secondary" color={unfiltered ? 'orange' : 'gray'} aria-pressed={unfiltered}
-            onClick={handlers.playWithout} title="Play this part with the effect off, to judge it"><IconEye size={16} aria-hidden="true" />Unfiltered</KeyButton>
+            onClick={handlers.playWithout} title={unfiltered ? 'Put the filter back on, where the film is (W)' : 'Lift the filter off this part where the film is, to see what it hides. No setting changes (W)'}><IconEye size={16} aria-hidden="true" />Unfiltered</KeyButton>
         </div>
         {playing ? null : stage === 'refine' ? null : (
           <div className="cf-card-part__verdicts">
@@ -365,7 +450,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         {notice ? <Text size="sm" role="status">{notice}</Text> : null}
         {!notice && refining ? <Text size="xs" c="dimmed">Verdict when the new timing lands.</Text> : null}
         {!notice && !refining && stage === 'refine' && !playing ? <Text size="xs" c="dimmed">Verdicts are given on the Review tab: a verdict resets when its part is refined.</Text> : null}
-        {busyText ? <Text size="xs" c="dimmed">{busyText}</Text> : null}
+        {busyText && !run ? <Text size="sm">{busyText}</Text> : null}
       </div>
     </div>
   );

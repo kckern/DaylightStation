@@ -61,7 +61,7 @@ final class PlacementStore {
         return requests;
     }
 
-    /** True once a shortcut or widget for this page or action has been confirmed on the home screen. */
+    /** True once a shortcut or widget for this page or action has been confirmed on the home screen (the stand-in when Android's pinned list cannot be read). */
     boolean isAdded(String contentId) {
         long now = System.currentTimeMillis();
         for (LauncherPlacement request : requests()) {
@@ -71,18 +71,9 @@ final class PlacementStore {
         return false;
     }
 
-    /** Forget that this page or action is on the home screen, e.g. after it was removed from the launcher. */
     /** Forgets one placement attempt: its banner goes. The item itself is untouched. */
     void dismiss(String requestId) {
         prefs.edit().remove(REQUEST + requestId).apply();
-    }
-
-    void clearAdded(String contentId) {
-        SharedPreferences.Editor edit = prefs.edit();
-        for (LauncherPlacement request : requests()) {
-            if (!request.playlist && request.contentId.equals(contentId)) edit.remove(REQUEST + request.requestId);
-        }
-        edit.apply();
     }
 
     /** The ids that are on the home screen, as one string, to tell whether the page needs redrawing. */
@@ -93,6 +84,19 @@ final class PlacementStore {
             if (!request.playlist && request.status(now) == LauncherPlacement.Status.ADDED) ids.add(request.contentId);
         }
         return String.join(",", ids);
+    }
+
+    /**
+     * The placements (not playlists) Android confirmed, by request: a new one is a new placement
+     * even of an item placed before and since taken off Home, which addedSignature cannot tell.
+     */
+    java.util.Set<String> addedRequestIds() {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        long now = System.currentTimeMillis();
+        for (LauncherPlacement request : requests()) {
+            if (!request.playlist && request.status(now) == LauncherPlacement.Status.ADDED) ids.add(request.requestId);
+        }
+        return ids;
     }
 
     private void migrateStaging() {

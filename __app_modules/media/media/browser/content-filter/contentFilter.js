@@ -13,6 +13,7 @@
  */
 
 // Timing a refine pass measured on this file: no approximate widening.
+import { isRefinedEdl } from '../../../../../shared/contracts/content-filter/refinedTimebase.mjs';
 import { mapSpan, mapTime, unmapTime, snapToFrames } from '../../../../../shared/contracts/content-filter/syncMap.mjs';
 import { cueModality, fitEffectToChannel, isWordLabel } from '../../../../../shared/contracts/content-filter/cueModality.mjs';
 import { languageGroupOf, languageWordOf, groupOfTerm } from '../../../../../shared/contracts/content-filter/languageGroups.mjs';
@@ -139,6 +140,9 @@ const WIDEN_DEFAULTS = {
  * for VidAngel second-approx points. Never returns a negative start.
  */
 function widenCue(eff, treatments) {
+  // A hand fix hides exactly what the parent marked: never padded (owner, 2026-11-30, as for hand
+  // parts: "what you mark is what is hidden"; the pads had put a 0.4 s floor under a mute's span).
+  if (eff.handFixed) { eff.coreIn = eff.in; eff.coreOut = eff.out; return eff; }
   const base = WIDEN_DEFAULTS[eff.effect];
   if (!base) return eff;
   const t = (treatments && treatments[eff.effect]) || {};
@@ -148,6 +152,9 @@ function widenCue(eff, treatments) {
     ? (t.srtLineWidthMs ?? base.srtLineWidthMs)
     : (t.approxWidthMs ?? base.approxWidthMs)) / 1000;
 
+  // The part's own edges before the pads: what a hand fix sets (Admin review edits the padded span
+  // it shows, and saves these shifted by the drag, so a save never pads an edge twice).
+  eff.coreIn = eff.in; eff.coreOut = eff.out;
   let start = eff.in - lead;
   let end = eff.out + trail;
   if (!PRECISE.has(eff.precision) && approxWidth > 0 && end - start < approxWidth) {
@@ -168,7 +175,7 @@ function draftSpan(drafts, id) {
 
 /**
  * The override a saved timing draft would leave (ContentFilterReview's nudge): on a refined EDL a
- * household nudge, `startMs`/`endMs` on the VidAngel clock (the draft unmapped through this copy's
+ * household nudge, `startMs`/`endMs` on the source's clock (the draft unmapped through this copy's
  * sync); otherwise the cue's own local `in`/`out`. Either way the cue becomes one span: the measured
  * segments go, so its pieces are never each given the whole draft (2026-11-23: two identical
  * blackout pieces, #0 and #1, on top of one another). A draft outside this copy changes nothing.
@@ -229,10 +236,10 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
   // sync remaps imported (foreign-timed) cues onto this file: t_local = t*scale + offset.
   // Manual addCues are authored in local time, so they are NOT synced.
   const sync = override?.sync;
-  // A refined EDL keeps every cue on VidAngel's clock; this copy's sync maps it
+  // A refined EDL keeps every cue on its source's clock; this copy's sync maps it
   // (one speed, one offset per segment when the cut differs). Its precise cues
   // are only precise on the part the sync was fitted for.
-  const refinedEdl = edl?.timebase?.clock === 'vidangel';
+  const refinedEdl = isRefinedEdl(edl);
   const syncFitsPart = !!sync && (sync.part == null || part == null || String(sync.part) === String(part));
   const syncSpan = (a, b) => (sync ? mapSpan(a, b, sync) : [{ in: a, out: b }]);
   let notInCut = 0;
@@ -274,11 +281,14 @@ export function resolveEffectiveCues({ edl, profile, override, part = null, stac
     // categories the profile marks `regional`, a human ruling, or a profile with no rules at all.
     const regionalOk = !!explicit || !hasProfileRules || rule.regional === true;
     const eff = { ...cue, effect: rule.effect };
+    // The parent chose this part's effect (a ruling, not the household settings): longHide.js never
+    // turns a ruled whole-frame blur into a hidden picture (owner, 2026-11-30).
+    if (ov.effect) eff.ruled = true;
     let measured = ov;
     const coarseEdges = (cue.refine?.edges ?? ov.refine?.edges) === 'coarse';
     const handNudge = synced && refinedEdl && Number.isFinite(ov.startMs) && Number.isFinite(ov.endMs);
     if (handNudge) {
-      // A household nudge (VidAngel clock, ms) replaces the pipeline's span: one span, no
+      // A household nudge (source clock, ms) replaces the pipeline's span: one span, no
       // segments, mapped through this copy's sync. It is also the pin for a safe-window word.
       const spans = syncSpan(ov.startMs / 1000, ov.endMs / 1000);
       if (!spans.length) { notInCut++; continue; }
@@ -732,7 +742,7 @@ function applyScenes(out, { edl, profile, override, sync, refinedEdl }) {
   }).flatMap((sc) => sc.cues || []));
   // Effects first, then bridge neighbours of a shared group with the same effect
   // across a short gap, so the child sees one black (or one card), not black-picture-black.
-  // A household nudge on a scene (VidAngel clock, ms) replaces its in/out.
+  // A household nudge on a scene (source clock, ms) replaces its in/out.
   const nudged = scenes.map((sc) => {
     const so = ov[sc.id];
     return Number.isFinite(so?.startMs) && Number.isFinite(so?.endMs)

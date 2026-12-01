@@ -704,7 +704,7 @@ the miss held on screen: *Not quite — let's look at it again* and Next.
 | Place | While words are left | Once ready |
 |---|---|---|
 | Start card | `Dictation: N words` beside Start (primary once the day is done; D) | *Dictation ready ✓* line + `Review dictation` (D) |
-| Day-done card | the big `Dictation: N words` above Done (Space) | *Dictation ready ✓* line + `Review dictation` (D), Done leads |
+| Day-done card | `Dictation: N words` among the secondary choices (D); the way on (*Next: …* / *Back to my day*, Space) leads | *Dictation ready ✓* line + `Review dictation` (D), the way on leads |
 | Practice menu | `Dictation: N words` (D) | `Review dictation` (D) |
 | Launch card (agenda) | the lesson line says `Dictation: N words left`; once the day is done the lesson TITLE is `Dictation: N words` (the button reads *Open Dictation: N words*) | `Dictation ready ✓` line |
 
@@ -949,11 +949,64 @@ and no turn — never a guessed translation a child would learn. The School
 success tone (`playScanCeremonyTone('success')`) plays once, and the event
 `school.card-ladder.summary.celebrated` records `{quizzed, cheerLang, toned}`.
 
-Below the card: one line of what was done ("You practised 7 words today"), the
-held-new-words note when it applies, ONE large primary **Done** (Space/Enter),
-and the secondary choices smaller underneath — **Practise more** (1) and, while
-new words remain, **Learn more words** (2). Reduced motion swaps the sides
-instantly.
+**The result card (owner, 2026-11-30).** The summary never closes by itself
+(it did from 2026-11-20, and the child landed on a blank page). After the
+cheer (`SETTLE_AFTER_MS`, 3.2 s; Space/Enter during the cheer only settles it
+early) the card settles into ONE opaque block that stays until the child
+leaves it:
+
+- **Today counts** with the success tick, and the day's active minutes beside
+  the day's time (`progress.activeMs` of `progress.capMs`: *9 min of 15*).
+  The header's time bar is full once the day counts (`progress.doneToday`):
+  a part-filled bar beside *Today counts* read as half finished. Before that
+  it tracks the minutes.
+- What was practised: *You practised 7 words* (`item.quizzed`; *cards* for a
+  see-and-type package such as the keyboard deck).
+- **Moved up today**: one row of key caps, each card that climbed the ladder
+  today with one trail tick (`wl-trail__tick`) per rung, or one tick and its
+  count past three (*✓ ×5*). The row holds at most 7 cells; past that the last
+  cell counts the rest (*+6*). No row when nothing climbed. The server sends
+  `item.movedUp` `[{wordId, term, from, to, steps}]`, biggest climb first:
+  `openDay` snapshots where every known word stood (`atOpen.ladder`), and
+  `ladderMoves` compares it with the status now (rungs: new 0, introduced /
+  notYet 1, familiar 2, claimed 3, mastered 4 + its review stage). A day
+  opened before the snapshot existed sends `movedUp: null` and the row is left
+  out rather than counting every known word as climbed from new.
+- ONE primary `TouchButton` (320×80, Space/Enter): **Next: <item>** when the
+  day still owes something, else **Back to my day** (with *All done for today*
+  above it when nothing is owed). Either way it closes the sitting (goal /
+  cap) and lands the child on their day, where that item waits. The next item
+  comes from `result/nextAgendaItem.js`: the status board's paint cache
+  (`status/boardCache.js`, today's study day only, no server call), the first
+  required disc not yet passed, skipping the deck's own disc (the launch
+  target's `unitId`, carried on the descriptor). No picture of today for this
+  child: no guess, just *Back to my day*.
+- Secondary, smaller, underneath: **Practise more** (1), **Learn more words**
+  (2) while new words remain, the week's dictation (`Dictation: N words` or
+  `Review dictation`, D). The *Dictation ready ✓* line and the held-new-words
+  note sit in the block when they apply.
+
+Logs: `school.card-ladder.result_card.shown` `{quizzed, movedUp, activeMs,
+next}` once the card settles, `school.card-ladder.result_card.left`
+`{action: next|back|practise|learn-more|dictation|review}`. Reduced motion
+swaps the cheer's sides instantly.
+
+The older **typing tutor** (`Typing/TypingTutor.jsx`) ends the same way: lines
+finished, average wpm and accuracy over the finished lines (`computeStats`,
+measured to each line's last key), the same primary (**Next: <item>** / **Back
+to my day**, Space/Enter, SchoolApp's goHome) and **Start over** as the
+secondary; it logs `school.result_card.shown` / `.left` with `program: typing`.
+
+**Leaving the sitting lands on the child's day.** A deck opens as the whole
+page (School section `flashcards`, which draws nothing of its own), so every
+exit from it (the result card's primary, Leave, the error screen's Back, and the quiz a deck's test
+hands over to) goes through SchoolApp's `exitActivity`, which takes a
+runner-only section home exactly as the corner Done does: the subject wall on
+an open screen, the keypad on the locked Portal. A runner opened from a section
+with its own view (the catalog, the library) still returns to that view. Each
+exit logs `school.nav.activity-exit` `{mode, section, to: home|section}`
+(2026-11-30: a finished deck left the child on a blank page holding only the
+corner Done).
 
 ## The practice menu (anytime — owner, 2026-11-06)
 
@@ -1059,8 +1112,8 @@ excluded — `item.learnMore` is how many the next round would introduce
   `extraRounds`; `capHit` is judged on `goalActiveMs` (the active time when
   the day was credited), so time spent learning more never reads as a cap hit.
 
-Keys: on the menu the digit after My words; on the summary **2** (2 is Done
-there only when nothing is left to learn). Done stays on Space/Enter.
+Keys: on the menu the digit after My words; on the result card **2** (only
+while new words remain). The result card's way on stays on Space/Enter.
 
 **A press that never reaches the server says so.** A write that comes back
 `status: 0` (the network failed) or 502/503/504 (the proxy answering while the
@@ -1399,7 +1452,9 @@ button that currently owns the key.
 | M | Menu | a practice item, not while typing |
 | next digit | My words | practice menu |
 | digit after My words | Learn more words (while new words remain) | practice menu |
-| 2 | Learn more words (while new words remain; else Done) | Done summary |
+| 2 | Learn more words (while new words remain) | day-done result card |
+| 1 / D | Practise more / the week's dictation | day-done result card |
+| Space / Enter | Settle the cheer early; then the way on (*Next: …* / *Back to my day*) | day-done result card |
 
 H (and A on Listen) survive only as **silent aliases** on non-typing items;
 typing items bind **no letters at all** — on the Korean layout H is ㅗ, and

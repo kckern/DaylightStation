@@ -29,3 +29,12 @@ describe('BankReadModel history wording', () => {
     expect(historySentence(t, 'kid1', CUR).what).toBe('Interest');
   });
 });
+
+describe('BankReadModel spending paused', () => {
+  it('reads the household switch, false when absent', async () => {
+    const { spendingPaused } = await import('./BankReadModel.mjs');
+    expect(spendingPaused({ spending_paused: true })).toBe(true);
+    expect(spendingPaused({})).toBe(false);
+    expect(spendingPaused(null)).toBe(false);
+  });
+});

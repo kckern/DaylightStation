@@ -22,17 +22,17 @@ function useTrackWidth(ref, mounted) {
   return width;
 }
 
-const Play = () => <svg viewBox="0 0 16 16" width="100%" height="100%" aria-hidden="true"><path d="M5.5 3.6v8.8a.6.6 0 0 0 .9.5l7-4.4a.6.6 0 0 0 0-1L6.4 3.1a.6.6 0 0 0-.9.5z" fill="currentColor" /></svg>;
 // What a token was the moment before it turned: a passage's flower or its Bronze, a join's socket.
 const before = (token, level) => (level === 'gold' ? (token.kind === 'passage' ? 'silver' : 'joined') : token.kind === 'passage' ? 'learning' : 'socket');
 
 /**
  * The Learn path under the score and under the drill: the piece's passages as lettered tokens read
  * left to right (A, B, C…), the next join as a socket between its halves, earned joins as one coin.
- * The coach's next unit is drawn larger. The play disc sits on the target; tapping the target or the
+ * The coach's next unit is drawn larger. The practice mark (the Learn target, never a ▶: a ▶ read as "play
+ * the music", 2026-11-30) sits on the target; tapping the target or the
  * next opens it (`onOpen(id)`), tapping any other token selects it (`onSelect(id)`). The caption at
- * the left names the task; the right end is the level ladder (Bronze → Silver → Gold → Diamond) and the All button that opens the
- * board. When a long piece cannot give every token a 44px target the path is a lettered strip, and a
+ * the left names the task; the right end is the level ladder (Bronze → Silver → Gold → Diamond), the All button that opens the
+ * board and, when the host passes `onListen`, **Listen**: the whole piece played from the top in one tap. When a long piece cannot give every token a 44px target the path is a lettered strip, and a
  * tap opens the board at that unit. `flips` names the units turning into a coin right now;
  * `flipDelayMs` holds the turn until the host's ceremony announces it, and `wave` staggers it along
  * a finished piece. A passage not yet started wears a tomato for a learner (`tomatoes`, else
@@ -42,7 +42,7 @@ const before = (token, level) => (level === 'gold' ? (token.kind === 'passage' ?
  * unit being drilled ringed. No caption, no bars under a coin, no play disc, no ladder and no All button:
  * the status line names the task and its bars, and the rail's right end is the ladder.
  */
-export default function PassagePath({ model, variant = 'path', flips = {}, flipDelayMs = 0, wave = false, boardOpen = false, tomatoes: tomatoesProp, onSelect, onOpen, onOpenBoard }) {
+export default function PassagePath({ model, variant = 'path', flips = {}, flipDelayMs = 0, wave = false, boardOpen = false, tomatoes: tomatoesProp, onSelect, onOpen, onOpenBoard, onListen = null }) {
   const track = useRef(null);
   const tomatoesFor = usePassageTomatoes();
   const tomatoes = tomatoesProp ?? tomatoesFor;
@@ -59,7 +59,9 @@ export default function PassagePath({ model, variant = 'path', flips = {}, flipD
     else if (token.isTarget || token.isNext) onOpen?.(token.id);
     else onSelect?.(token.id);
   };
+  const listenShown = !onRail && Boolean(onListen);
   return <nav className={`piano-passage-path${onRail ? ' piano-passage-path--rail' : ''}`} aria-label="Passages in this piece" data-lap={model.lap}
+    data-listen={listenShown || undefined}
     style={onRail ? { '--token': `${size}px`, '--token-next': `${size}px`, '--link': `${RAIL_LINK_PX}px` }
       : { '--token': `${size}px`, '--token-next': `${size + NEXT_BUMP_PX}px`, '--link': `${LINK_PX}px`, '--path-h': `${model.railRem}rem` }}>
     {!onRail && <p className="piano-passage-path__caption" aria-live="polite">{String(model.caption ?? '').split(' ').flatMap((word, index) => [index ? ' ' : null, word.includes('–') ? <span key={index}>{word}</span> : word])}</p>}
@@ -76,7 +78,7 @@ export default function PassagePath({ model, variant = 'path', flips = {}, flipD
               <span className="piano-passage-path__disc">
                 {flip ? <PassageTurn from={before(token, flip)} to={token.state} letter={token.letter} ring={token.ring} tomato={tomatoes} size="100%" />
                   : <PassageCoin state={token.state} letter={token.letter} ring={token.ring} tomato={tomatoes} size="100%" />}
-                {token.isTarget && !onRail && <i className="piano-passage-path__play" aria-hidden="true"><Play /></i>}
+                {token.isTarget && !onRail && <i className="piano-passage-path__play" aria-hidden="true"><Icon name="mode-learn" /></i>}
               </span>
               {!onRail && <span className="piano-passage-path__bars" aria-hidden="true">{token.isTarget || token.isNext ? lowerBars(token.bars) : ''}</span>}
             </>}
@@ -85,6 +87,9 @@ export default function PassagePath({ model, variant = 'path', flips = {}, flipD
       })}
     </ol>
     {!onRail && <LevelLadder ladder={model.ladder} className="piano-passage-path__ladder" />}
+    {listenShown && <button type="button" className="piano-passage-path__listen" aria-label="Listen to the whole piece" onClick={onListen}>
+      <Icon name="listen" /><span>Listen</span>
+    </button>}
     {!onRail && <button type="button" className="piano-passage-path__all" aria-expanded={boardOpen} aria-label={`All passages, ${model.count.label}`}
       onClick={() => onOpenBoard?.(null)}>
       <Icon name="grid" /><span>All</span>

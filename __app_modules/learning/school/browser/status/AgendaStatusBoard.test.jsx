@@ -2,7 +2,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { fileURLToPath } from 'node:url';
 import * as sass from 'sass';
-import AgendaStatusBoard, { withServerVerdict } from "./AgendaStatusBoard.jsx";
+import AgendaStatusBoard, { withServerVerdict, REREAD_RETRY_MS } from "./AgendaStatusBoard.jsx";
+const RETRY_FIRST_MS = REREAD_RETRY_MS?.[0] ?? 15_000;
 import { BOARD_CACHE_KEY } from "./boardCache.js";
 import { dayStatus, summarize, ringsByLearner, ringProgressByLearner, triangleRows, earningsByLearner, figureInWeek } from "./agendaStatusModel.js";
 
@@ -1511,6 +1512,54 @@ describe('AgendaStatusBoard — cached, in-place refresh', () => {
     schoolApi.agendaPreview.mockRejectedValue(new Error('offline'));
     await act(async () => wsHandlers.filter((h) => h.topic === 'school').at(-1).cb({ event: 'session-issued', learnerId: 'learner1' }));
     expect(screen.getAllByLabelText('0 of 1 done')).toHaveLength(2);
+  });
+
+  // 2026-11-30, from the Portal: a child finished his last language sitting,
+  // the server said the day was complete (`school.day-complete`), and the
+  // board's re-read timed out on a starved backend. The transport does not
+  // throw on a timeout: it answers `{ok:false, status:0}`. The board took that
+  // as "no plan" and redrew the card from nothing, so it never showed green.
+  it('a timed-out plan re-read (ok:false, not a throw) keeps the card as it was', async () => {
+    render(<AgendaStatusBoard kids={KIDS} />);
+    await waitFor(() => expect(screen.getAllByLabelText('0 of 1 done')).toHaveLength(2));
+    schoolApi.agendaPreview.mockResolvedValue({ ok: false, status: 0, data: null, error: { kind: 'timeout' } });
+    await act(async () => wsHandlers.filter((h) => h.topic === 'school').at(-1).cb({ event: 'session-issued', learnerId: 'learner1' }));
+    await waitFor(() => expect(schoolApi.agendaPreview.mock.calls.at(-1)[0]).toBe('learner1'));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.getAllByLabelText('0 of 1 done')).toHaveLength(2);
+  });
+
+  it('a timed-out digest re-read keeps a finished card finished', async () => {
+    schoolApi.teacherDay.mockResolvedValue(dayWith('passed'));
+    render(<AgendaStatusBoard kids={KIDS} />);
+    await waitFor(() => expect(rowFor('Learner One').dataset.complete).toBe('true'));
+    schoolApi.teacherDay.mockResolvedValue({ ok: false, status: 0, data: null, error: { kind: 'timeout' } });
+    const plans = schoolApi.agendaPreview.mock.calls.length;
+    await act(async () => wsHandlers.filter((h) => h.topic === 'school').at(-1).cb({ event: 'session-issued', learnerId: 'learner1' }));
+    await waitFor(() => expect(schoolApi.agendaPreview.mock.calls.length).toBeGreaterThan(plans));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(rowFor('Learner One').dataset.complete).toBe('true');
+  });
+
+  it('a failed re-read is tried again soon, not left for the five-minute poll', async () => {
+    render(<AgendaStatusBoard kids={KIDS} />);
+    await waitFor(() => expect(screen.getAllByLabelText('0 of 1 done')).toHaveLength(2));
+    vi.useFakeTimers();
+    try {
+      schoolApi.teacherDay.mockResolvedValue({ ok: false, status: 0, data: null, error: { kind: 'timeout' } });
+      await act(async () => { wsHandlers.filter((h) => h.topic === 'school').at(-1).cb({ event: 'session-issued', learnerId: 'learner1' }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      // The server has caught up: the learner's day is now complete.
+      schoolApi.teacherDay.mockResolvedValue(dayWith('passed'));
+      const days = schoolApi.teacherDay.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS + 10); });
+      expect(schoolApi.teacherDay.mock.calls.length).toBe(days + 1);
+      expect(schoolApi.teacherDay.mock.calls.at(-1)[1]).toEqual({ learnerId: 'learner1' });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(rowFor('Learner One').dataset.complete).toBe('true'));
+    expect(rowFor('Learner Two').dataset.complete).toBe('false');
   });
 });
 

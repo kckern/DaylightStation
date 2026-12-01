@@ -12,7 +12,8 @@ import { useHotkey } from '../../../lib/hooks/useHotkey.js';
  * retryPreview().
  *
  * Keymap (owner, 2026-11-21; ops design cf-journey): Space play/pause (always, even on a focused
- * button), Enter play the part with its effect, W without it, ← → step, A approve, X let it play,
+ * button), Enter play the part with its effect, W without it, ← → seek 1 s (Shift 5 s), Page Up /
+ * Page Down step parts (owner, 2026-11-30), A approve, X let it play,
  * D redo (then 1-4 / Enter), U undo, R refine this part, Shift+R refine every rough filtered part,
  * M P B H K O effect, [ ] bleep level, Shift+D rework flagged, ? keys. Bulk refine confirms first
  * when any target has hand-fixed timing.
@@ -22,7 +23,10 @@ import { useHotkey } from '../../../lib/hooks/useHotkey.js';
 const NON_TEXT_INPUT = new Set(['radio', 'checkbox', 'button', 'range', 'submit', 'reset', 'image', 'file', 'color']);
 const REASONS = { 1: 'edges', 2: 'category', 3: 'action', 4: 'timing' };
 const EFFECT_KEYS = new Set(['m', 'p', 'b', 'h', 'k', 'f']);
-const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight']);
+const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown']);
+/** ← → seek this many seconds; with Shift, SEEK_BIG_SEC. */
+export const SEEK_SEC = 1;
+export const SEEK_BIG_SEC = 5;
 /** Hook point for the per-film bleep level (Task 6): `[` lowers, `]` raises by this much. */
 export const BLEEP_LEVEL_STEP = 0.05;
 
@@ -109,8 +113,12 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
     if (key === '?') return take(h.help);
     if (!partKeysRef.current) return;
     if (key === 'Enter' && h.retryPreview) return take(h.retryPreview);
-    if (key === 'ArrowRight') return take(h.next);
-    if (key === 'ArrowLeft') return take(h.prev);
+    if (key === 'PageDown') return take(h.next);
+    if (key === 'PageUp') return take(h.prev);
+    if (key === 'ArrowRight' || key === 'ArrowLeft') {
+      const by = (e.shiftKey ? SEEK_BIG_SEC : SEEK_SEC) * (key === 'ArrowLeft' ? -1 : 1);
+      return take(() => h.seekBy?.(by));
+    }
     if (key === 'Enter') return take(h.replay);
     if (key === '[') return take(() => h.bleepLevel?.(-BLEEP_LEVEL_STEP));
     if (key === ']') return take(() => h.bleepLevel?.(BLEEP_LEVEL_STEP));

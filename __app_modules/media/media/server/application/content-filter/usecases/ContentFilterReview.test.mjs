@@ -30,10 +30,10 @@ const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSI
 };
 
 describe('ContentFilterReview row version', () => {
-  it('an audit stored before rows carried `tracked` (version 3) is out of date', async () => {
-    const r = await setup({ audit: { ok: true, digest: 'D', rowsVersion: 3, rows: rowsOf() } }).review.get({ ratingKey: '9' });
+  it('an audit stored before rows carried `core` (version 4) is out of date', async () => {
+    const r = await setup({ audit: { ok: true, digest: 'D', rowsVersion: 4, rows: rowsOf() } }).review.get({ ratingKey: '9' });
     expect(r.audit.fresh).toBe(false);
-    expect(REVIEW_ROWS_VERSION).toBe(4);
+    expect(REVIEW_ROWS_VERSION).toBe(5);
   });
 });
 
@@ -63,6 +63,24 @@ describe('ContentFilterReview nudges', () => {
     const s = { ...base() }; s.override = { sync: { scale: 1, offsetSec: 10, segments: [{ fromVa: 50, scale: 1, offsetSec: 10 }] } };
     await expect(setup({ state: s }).review.nudgeCue({ ratingKey: '9', cueId: 'va1', nudge })).rejects.toMatchObject({ status: 400 });
     void review;
+  });
+  // A long part trimmed to the moment that matters moves one edge inward by more than 30 s: the
+  // limit guards how far a fix reaches past the measured part, not how much of it is let go.
+  it.each([
+    ['its end', { in: 310, out: 314 }, { startMs: 300000, endMs: 304000 }],
+    ['its start', { in: 365, out: 370 }, { startMs: 355000, endMs: 360000 }],
+  ])('saves a long part trimmed from %s by more than 30 s', async (_n, nudge, want) => {
+    const { review, state } = setup();
+    await review.nudgeScene({ ratingKey: '9', sceneId: 'sc1', nudge });
+    expect(state.override.sceneOverrides.sc1).toEqual(want);
+  });
+  it.each([
+    ['starts more than 30 s before', { in: 279.9, out: 312 }],
+    ['ends more than 30 s after', { in: 360, out: 400.1 }],
+  ])('refuses a fix that %s the measured part', async (_n, nudge) => {
+    const { review } = setup();
+    await expect(review.nudgeScene({ ratingKey: '9', sceneId: 'sc1', nudge }))
+      .rejects.toMatchObject({ status: 400, message: 'A hand fix can reach at most 30 seconds past the measured part.' });
   });
   it('clears a nudge with null, and nudges a scene', async () => {
     const { review, state } = setup();
@@ -107,7 +125,8 @@ describe('ContentFilterReview marks and sign-off', () => {
     expect((await review.get({ ratingKey: '9' })).signOff.missing).toContain('1 parts changed since you reviewed them');
   });
   it('an uncovered nudge, a failed audit and a stale audit are named', async () => {
-    const s = base(); s.override.cueOverrides = { va1: { startMs: 100300, endMs: 100700 } };
+    // Only a fix with no length leaves a word uncovered since the parent's timing wins (2026-11-30).
+    const s = base(); s.override.cueOverrides = { va1: { startMs: 100500, endMs: 100500 } };
     const r = await setup({ state: s, audit: { ok: false, digest: 'OLD', rowsVersion: REVIEW_ROWS_VERSION, rows: [{ id: 'cue:va1', in: 110.2, out: 110.6, label: 'damn', members: ['va1'] }] }, digest: 'NEW' }).review.get({ ratingKey: '9' });
     expect(r.audit.fresh).toBe(false);
     expect(r.signOff.missing).toEqual(['Not machine-certified: 1 mutes do not cover their word (damn)', 'The final check found a problem', 'The check is out of date. It runs again when this page is open.', '1 part has no verdict']);

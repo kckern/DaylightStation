@@ -262,7 +262,17 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
     track.onChange(percent);
   };
   // From a finished take, Listen starts from a fresh run (the result's slot becomes the progress bar).
-  const listen = () => { logControl('listen'); if (runPhase === 'done') setTake((value) => value + 1); setListening('playing'); onListen?.(); };
+  // On a free step it is also offered DURING a take and while paused (2026-11-30): the first key a child
+  // touches starts a free take, which used to hide Listen behind Pause, Start over, Listen. From there it
+  // leaves the take uncredited (`take-abandoned` `reason: listen`), as Start over does, and plays.
+  const listen = (during = null) => {
+    logger.info('piano.learn.control', { ...controlContext, action: 'listen', ...(during ? { during } : {}) });
+    if (during) { abandonTake('listen'); setPaused(false); setTake((value) => value + 1); }
+    else if (runPhase === 'done') setTake((value) => value + 1);
+    setListening('playing'); onListen?.();
+  };
+  const listenMidTake = rung.mode === 'free' && Boolean(onListen);
+  const listenButton = (during = null) => <button type="button" className="piano-learn-lab__action" onClick={() => listen(during)}><Icon name="listen" /><span>Listen</span></button>;
   const stopListening = (reason) => { logger.info('piano.learn.listen.stop', { ...controlContext, reason }); setListening(null); };
   const changePractice = () => { abandonTake('change-practice'); logControl('change-practice'); onChangePractice?.({ parts: [...(rung.effectiveParts ?? [])], mode: rung.mode, tempoStage: stage.id, tempoPercent }); };
   const closeLab = () => { abandonTake('back'); onClose(); };
@@ -305,7 +315,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   // Left from the menu (Pieces, Previous, Next, Come back later) with the take still paused: say so.
   useEffect(() => () => { if (menuPausedRef.current) abandonRef.current?.(); }, []);
   const listenKey = keyOnly?.canListen && onListen && !takeUnderWay && runPhase !== 'paused'
-    ? (listening ? { label: 'Stop', onSelect: () => stopListening('stop') } : ['ready', 'done'].includes(runPhase) ? { label: 'Listen', onSelect: listen } : null)
+    ? (listening ? { label: 'Stop', onSelect: () => stopListening('stop') } : ['ready', 'done'].includes(runPhase) ? { label: 'Listen', onSelect: () => listen() } : null)
     : null;
   useKeyStrip('lab', { listen: listenKey }, { active: !takeUnderWay && runPhase !== 'paused' });
 
@@ -366,8 +376,9 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
           {runPhase === 'paused' && !listening && keyOnly && <strong>Paused</strong>}
         </div>
         <div className="piano-learn-lab__slot" ref={setPromptEl} />
-        {/* One button per thing that can be done NOW: before a take, Listen; during one, Pause; paused,
-            Resume and Start over; listening, Pause or Play and Stop. Keyboard only: none (the host's menu). */}
+        {/* One button per thing that can be done NOW: before a take, Listen; during one, Pause (and on a free
+            step Listen); paused, Resume and Start over (and on a free step Listen); listening, Pause or Play and
+            Stop. Listen wears the headphones, never the ▶ of Play and Resume. Keyboard only: none (the host's menu). */}
         {!keyOnly && <div className="piano-learn-lab__run-controls" role="group" aria-label="Practice controls" data-phase={phaseShown}>
           {listening ? <>
             <button type="button" className="piano-learn-lab__action" onClick={() => { logControl(listening === 'playing' ? 'listen-pause' : 'listen-play'); setListening(listening === 'playing' ? 'paused' : 'playing'); }}>
@@ -376,18 +387,21 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
           </> : runPhase === 'paused' ? <>
             <button type="button" className="piano-learn-lab__action" onClick={togglePaused}><Icon name="play" /><span>Resume</span></button>
             <button type="button" className="piano-learn-lab__action" onClick={() => restartTake('restart')}><Icon name="restart" /><span>Start over</span></button>
-          </> : takeUnderWay ? <button type="button" className="piano-learn-lab__action" onClick={togglePaused}><Icon name="pause" /><span>Pause</span></button>
-            : runPhase === 'ready' ? <>
-              {onListen && <button type="button" className="piano-learn-lab__action" onClick={listen}><Icon name="play" /><span>Listen</span></button>}
+            {listenMidTake && listenButton('paused')}
+          </> : takeUnderWay ? <>
+            <button type="button" className="piano-learn-lab__action" onClick={togglePaused}><Icon name="pause" /><span>Pause</span></button>
+            {listenMidTake && listenButton('take')}
+          </> : runPhase === 'ready' ? <>
+              {onListen && listenButton()}
               {onChangePractice && <button type="button" className="piano-learn-lab__action" onClick={changePractice}><span>Change practice</span></button>}
               {extraControls}
             </> : runPhase === 'done' && !resultActions ? <>
-              {onListen && <button type="button" className="piano-learn-lab__action" onClick={listen}><Icon name="play" /><span>Listen</span></button>}
+              {onListen && listenButton()}
               {onChangePractice && <button type="button" className="piano-learn-lab__action" onClick={changePractice}><span>Change practice</span></button>}
               {extraControls}
             </> : runPhase === 'done' ? <>
               {/* Beside the result's own actions: Listen as its mark alone, so the way on keeps the room. */}
-              {onListen && <button type="button" className="piano-learn-lab__action" aria-label="Listen" onClick={listen}><Icon name="play" /></button>}
+              {onListen && <button type="button" className="piano-learn-lab__action" aria-label="Listen" onClick={() => listen()}><Icon name="listen" /></button>}
             </> : null}
         </div>}
       </div>

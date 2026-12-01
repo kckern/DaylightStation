@@ -311,3 +311,18 @@ describe('TermVerdictService live household calendar', () => {
     expect((await service.computeDay('kid', '2026-09-07')).dayOff).toEqual({ tier: 'stay-home', label: 'Labor Day' });
   });
 });
+
+describe('invalidate reaches the shared completion read', () => {
+  it('forwards new evidence for a learner to getLearnerDayCompletion.invalidate', () => {
+    const forwarded = [];
+    const service = new TermVerdictService({
+      getLearnerDayCompletion: { execute: async () => ({}), invalidate: (id) => forwarded.push(id) },
+      cache: { read: async () => null, write: async () => {} },
+      academicPeriods: { listPeriods: () => [] },
+      logger: { warn() {}, debug() {} },
+    });
+    service.invalidate('learner1');
+    service.invalidate('');
+    expect(forwarded).toEqual(['learner1']);
+  });
+});

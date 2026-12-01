@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import yaml from 'js-yaml';
-import { buildRefinedEdl, anchorsFrom, refinedEdlName, stripRefined } from './refinedEdl.mjs';
+import { buildRefinedEdl, anchorsFrom, refinedEdlName, refinedEdlNameOf, stripRefined } from './refinedEdl.mjs';
 
 const edl = {
   contentId: 'plex:40417', title: 'Test Film', year: 1999, source: 'vidangel',
@@ -209,3 +209,37 @@ describe('buildRefinedEdl: the refine kind reaches the shared EDL (R1)', () => {
     expect(out.cues.find((x) => x.id === 'c').refine).toMatchObject({ kind: 'visual', edges: 'coarse' });
   });
 });
+
+describe('refinedEdlNameOf: one refined file per film, for any cue source', () => {
+  it('names a VidAngel refined file by work and tag set, unchanged', () => {
+    expect(refinedEdlNameOf({ source: 'vidangel', sourceRef: { workId: 677999, tagSetId: 50923 } })).toBe('677999-50923.edl.yml');
+    expect(refinedEdlNameOf({ sourceRef: { workId: 5, tagSetId: 6 } })).toBe('5-6.edl.yml'); // old EDLs without `source`
+  });
+  it('names a VideoSkip refined file by its skip file', () => {
+    expect(refinedEdlNameOf({ source: 'videoskip', sourceRef: { skipFileId: 362 } })).toBe('videoskip-362.edl.yml');
+  });
+  it('has no name for missing or unsafe ids, or another source', () => {
+    for (const e of [null, {}, { source: 'videoskip', sourceRef: {} }, { source: 'videoskip', sourceRef: { skipFileId: '../x' } },
+      { source: 'vidangel', sourceRef: { workId: 1 } }, { source: 'vidangel', sourceRef: { workId: '1/2', tagSetId: 3 } }, { source: 'mcf', sourceRef: { id: 3 } }]) {
+      expect(refinedEdlNameOf(e)).toBeNull();
+    }
+    expect(() => refinedEdlName({ source: 'mcf' })).toThrow(/needs a source id/);
+  });
+  it('stamps the source clock', () => {
+    const built = buildRefinedEdl({ edl: { source: 'videoskip', sourceRef: { skipFileId: 362 }, cues: [] }, cueOverrides: {}, sync: { scale: 1, offsetSec: 0 }, at: '2026-11-30' });
+    expect(built.timebase.clock).toBe('videoskip');
+    const va = buildRefinedEdl({ edl: { sourceRef: { workId: 1, tagSetId: 2 }, cues: [] }, cueOverrides: {}, sync: { scale: 1, offsetSec: 0 }, at: '2026-11-30' });
+    expect(va.timebase.clock).toBe('vidangel');
+  });
+});
+
+describe('refinedEdlNameOf edge cases (final review 2026-11-30)', () => {
+  it('an empty source with both VidAngel ids is VidAngel, as buildRefinedEdl treats it', () => {
+    expect(refinedEdlNameOf({ source: '', sourceRef: { workId: 1, tagSetId: 2 } })).toBe('1-2.edl.yml');
+  });
+  it('an id must be one number or digit string, not a list', () => {
+    expect(refinedEdlNameOf({ source: 'videoskip', sourceRef: { skipFileId: [12] } })).toBeNull();
+    expect(refinedEdlNameOf({ source: 'vidangel', sourceRef: { workId: [1], tagSetId: 2 } })).toBeNull();
+  });
+});
+

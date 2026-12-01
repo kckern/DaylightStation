@@ -28,6 +28,11 @@ export class IEmulatorAssetRepository {
     return null;
   }
 
+  /** Optional: a handheld image ({ runner, file, nested }) as RGBA { width, height, data }, or null. */
+  async readHandheldImage(_fileRef) {
+    return null;
+  }
+
   /** Optional: { bytes, sha256 } of a handheld install file, or null when absent. */
   async describeHandheldFile(_fileRef) {
     throw new Error('IEmulatorAssetRepository.describeHandheldFile not implemented');

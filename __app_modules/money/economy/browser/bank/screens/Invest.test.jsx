@@ -19,7 +19,7 @@ describe('Invest', () => {
     render(<Invest bank={bank} person="kid" confirm={() => {}} onBack={() => {}} />);
     const funds = screen.getByTestId('asset-group-Lots of companies at once');
     expect(within(funds).getByRole('heading', { name: 'Lots of companies at once' })).toBeTruthy();
-    expect(within(funds).getByTestId('asset-sp500')).toBeTruthy();
-    expect(within(screen.getByTestId('asset-group-Companies')).getByTestId('asset-apple')).toBeTruthy();
+    expect(within(funds).getByTestId('asset-tile-sp500')).toBeTruthy();
+    expect(within(screen.getByTestId('asset-group-Companies')).getByTestId('asset-tile-apple')).toBeTruthy();
   });
 });

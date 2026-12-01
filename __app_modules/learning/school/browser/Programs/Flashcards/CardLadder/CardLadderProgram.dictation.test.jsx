@@ -181,11 +181,13 @@ describe('CardLadderProgram — weekly dictation: the run', () => {
 });
 
 describe('CardLadderProgram — weekly dictation: the day-done card (after the flashcards)', () => {
-  it('puts "Dictation: 7 words" above Done and starts in the same sitting', async () => {
+  it('offers "Dictation: 7 words" on the result card and starts in the same sitting', async () => {
     const api = fakeApi({ openItem: summary });
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Start/ }));
-    const card = await screen.findByRole('region', { name: 'Done' });
+    await screen.findByTestId('summary-card');
+    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
+    const card = await screen.findByTestId('result-card');
     const button = within(card).getByRole('button', { name: /Dictation: 7 words/ });
     fireEvent.click(button);
     await screen.findByRole('button', { name: '가방' });
@@ -194,10 +196,12 @@ describe('CardLadderProgram — weekly dictation: the day-done card (after the f
     expect(logs.dictationStarted).toHaveBeenCalledWith(expect.objectContaining({ from: 'summary' }));
   });
 
-  it('when the week is ready, the day-done card says so and Done stays the main button', async () => {
+  it('when the week is ready, the day-done card says so and the way on stays the main button', async () => {
     render(<CardLadderProgram descriptor={descriptor} api={fakeApi({ openItem: summary, dictation: week({ remaining: 0, done: true, ready: true }) })} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Start/ }));
-    const card = await screen.findByRole('region', { name: 'Done' });
+    await screen.findByTestId('summary-card');
+    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
+    const card = await screen.findByTestId('result-card');
     expect(within(card).getByText(/Dictation ready ✓/)).toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: /Dictation: / })).toBeNull();
   });
@@ -253,7 +257,9 @@ describe('CardLadderProgram — weekly dictation: final review fixes', () => {
     const api = fakeApi({ openItem: summary, dictation: week({ remaining: 0, done: true, ready: true }), first: blind });
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Start/ }));
-    const card = await screen.findByRole('region', { name: 'Done' });
+    await screen.findByTestId('summary-card');
+    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
+    const card = await screen.findByTestId('result-card');
     fireEvent.click(within(card).getByRole('button', { name: /Review dictation/ }));
     await waitFor(() => expect(api.dictation).toHaveBeenCalledWith('s1', { userId: 'test-learner', review: true }));
   });

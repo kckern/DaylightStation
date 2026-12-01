@@ -56,6 +56,10 @@ export function openDay({ status, dayFile, day, deckId, pool, settings, learnerI
       tricky: Object.entries(nextStatus.words).filter(([, word]) => word.tricky && !isExcluded(word)).map(([id]) => id).sort(),
       newAllowance: newAllowance({ words: nextStatus.words, day, settings }),
       settings: clone(settings),
+      // Where every known word stood when the day opened, so the day-done
+      // result card can show how far each climbed today. A word absent here
+      // was new.
+      ladder: ladderSnapshot(nextStatus.words),
     };
     nextDay.rechecks.order = seededShuffle(due, hashString(`${learnerId}|${day}|rechecks`));
   }
@@ -427,7 +431,7 @@ export function currentItem(ctx) {
   if (drill) return drillItem(ctx, drill);
   const round = openRound(ctx);
   if (round) return itemForRound(ctx, round);
-  if (!ctx.dayFile.doneAt || !ctx.dayFile.summarySeen) return { id: 'summary', type: 'summary', quizzed: quizzedCount(ctx.dayFile), doneToday: true, learnMore: extraFor(ctx).length, newWordsHeld: newWordsHeld(ctx) };
+  if (!ctx.dayFile.doneAt || !ctx.dayFile.summarySeen) return { id: 'summary', type: 'summary', quizzed: quizzedCount(ctx.dayFile), doneToday: true, learnMore: extraFor(ctx).length, newWordsHeld: newWordsHeld(ctx), movedUp: ladderMoves(ctx.dayFile.atOpen?.ladder, ctx.status.words) };
   const run = openPractice(ctx);
   if (run) return practiceItem(ctx, run);
   return menuItem(ctx);
@@ -940,6 +944,39 @@ function validateResponse(item, response) {
 }
 
 const STATE_OF = (word) => ({ state: word?.state ?? 'new', stage: word?.stage ?? null });
+
+// The ladder's rungs in climbing order. A sorted pile is a rung, a mastered
+// word climbs one more per review stage. `notYet` sits with `introduced`: the
+// child has met it and not yet placed it.
+const RUNG_OF_STATE = Object.freeze({ new: 0, introduced: 1, notYet: 1, familiar: 2, claimed: 3, mastered: 4 });
+/** How high a word stands on the ladder (pure). */
+export function ladderRank(word) {
+  const { state, stage } = STATE_OF(word);
+  return (RUNG_OF_STATE[state] ?? 0) + (state === 'mastered' ? Math.max(0, Number(stage) || 0) : 0);
+}
+
+function ladderSnapshot(words = {}) {
+  const out = {};
+  for (const [id, word] of Object.entries(words ?? {})) if ((word?.state ?? 'new') !== 'new') out[id] = STATE_OF(word);
+  return out;
+}
+
+/**
+ * Every word standing higher now than when the day opened (`atOpen.ladder`),
+ * biggest climb first, then by word id: `[{wordId, from, to, steps}]`. Null
+ * when the day opened before the snapshot existed — the card then leaves the
+ * row out rather than counting every known word as climbed from new.
+ */
+export function ladderMoves(atOpenLadder, words = {}) {
+  if (!atOpenLadder || typeof atOpenLadder !== 'object') return null;
+  const out = [];
+  for (const [wordId, word] of Object.entries(words ?? {})) {
+    const from = atOpenLadder[wordId] ?? { state: 'new', stage: null };
+    const steps = ladderRank(word) - ladderRank(from);
+    if (steps > 0) out.push({ wordId, from, to: STATE_OF(word), steps });
+  }
+  return out.sort((a, b) => b.steps - a.steps || (a.wordId < b.wordId ? -1 : a.wordId > b.wordId ? 1 : 0));
+}
 
 /**
  * Every word whose `state` or `stage` differs between two `status.words` maps

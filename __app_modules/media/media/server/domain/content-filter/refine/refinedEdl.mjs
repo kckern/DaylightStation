@@ -1,8 +1,8 @@
 /**
- * The shareable refined EDL: every cue of a VidAngel tag set on VidAngel's
- * clock, refined ones at ms/frame precision, with anchors any copy can use to
- * fit its own sync. No Plex ids, frame numbers or part ids: those belong to one
- * household's copy and stay in its override.
+ * The shareable refined EDL: every cue of one source's cue list (a VidAngel tag set, a VideoSkip
+ * skip file) on that source's clock, refined ones at ms/frame precision, with anchors any copy can
+ * use to fit its own sync. No Plex ids, frame numbers or part ids: those belong to one household's
+ * copy and stay in its override. ops:docs/superpowers/specs/2026-11-30-content-filter-source-neutral-refined-edl.md
  */
 import { mapTime, unmapTime } from '../../../../../../../shared/contracts/content-filter/syncMap.mjs';
 import { certify } from './certification.mjs';
@@ -11,11 +11,33 @@ import { applySafeWindows } from './safeWindow.mjs';
 const ms = (t) => Math.round(t * 1000) / 1000;
 const COPY_KEYS = ['frameIn', 'frameOut'];
 
-/** File name for a tag set's refined EDL. */
+const ID = /^\d+$/;
+const idOf = (v) => ((typeof v === 'number' || typeof v === 'string') && ID.test(String(v)) ? String(v) : null);
+
+/**
+ * File name of a rough EDL's refined EDL, by its source: VidAngel `<workId>-<tagSetId>.edl.yml`
+ * (an EDL with no `source` and both ids is VidAngel's), VideoSkip `videoskip-<skipFileId>.edl.yml`.
+ * Null when the source has no refined EDL or an id is missing or not digits.
+ */
+export function refinedEdlNameOf(edl) {
+  const ref = edl?.sourceRef || {};
+  const source = edl?.source || (ref.workId != null ? 'vidangel' : null);
+  if (source === 'vidangel') {
+    const work = idOf(ref.workId); const tagSet = idOf(ref.tagSetId);
+    return work && tagSet ? `${work}-${tagSet}.edl.yml` : null;
+  }
+  if (source === 'videoskip') {
+    const skip = idOf(ref.skipFileId);
+    return skip ? `videoskip-${skip}.edl.yml` : null;
+  }
+  return null;
+}
+
+/** As refinedEdlNameOf, for callers that cannot go on without one (the CLI commands). */
 export function refinedEdlName(edl) {
-  const { workId, tagSetId } = edl?.sourceRef || {};
-  if (workId == null || tagSetId == null) throw new Error('refined EDL needs sourceRef.workId and sourceRef.tagSetId');
-  return `${workId}-${tagSetId}.edl.yml`;
+  const name = refinedEdlNameOf(edl);
+  if (!name) throw new Error('refined EDL needs a source id (vidangel workId+tagSetId, or videoskip skipFileId)');
+  return name;
 }
 
 /**
@@ -86,7 +108,7 @@ export function buildRefinedEdl({ edl, cueOverrides = {}, sync, anchors = [], re
     certification,
     timebase: {
       ...(previous?.timebase || {}),
-      clock: 'vidangel',
+      clock: edl.source || 'vidangel', // the source's clock: a VidAngel EDL may predate `source`
       runtimeSec: edl.runtimeUnalteredSec ?? null,
       refinedCount,
       anchors: allAnchors,

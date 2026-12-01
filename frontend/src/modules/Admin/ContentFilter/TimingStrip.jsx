@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { Playhead } from './Playhead.jsx';
+import { stripView } from './stripView.js';
 import { previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 
 /**
@@ -14,9 +16,8 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
  * pending colour, and returns to grey once the film's timing is refreshed.
  * A click on the strip seeks the film there. It only edits `span`; RowEditor saves it.
  */
-const MIN_GAP = 0.05;
+export const MIN_GAP = 0.05;
 const MIN_WINDOW = 12;
-const PLAYHEAD_MS = 100;
 const LABEL_STEPS = [5, 10, 15, 30, 60, 120, 300, 600];
 // Labels sit right of their tick; past this share of the track there is no room for one.
 const LABEL_UNTIL = 0.86;
@@ -46,9 +47,35 @@ export function windowFor([a, b]) {
   return [Math.floor(from), Math.ceil(to)];
 }
 
+// Wheel zoom (owner, 2026-11-30): one notch scales the window by ZOOM_STEP around the pointer.
+const ZOOM_STEP = 1.25;
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 600;
+/**
+ * The window after zooming by `factor` (> 1 out, < 1 in) around the time `at`: `at` stays under the
+ * pointer, the width stays within ZOOM_MIN..ZOOM_MAX seconds, and the window never starts before 0.
+ */
+export function zoomWindow([from, to], at, factor) {
+  const width = to - from;
+  const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, width * factor));
+  const share = width > 0 ? Math.min(1, Math.max(0, (at - from) / width)) : 0.5;
+  let a = at - share * next;
+  if (a < 0) a = 0;
+  return [round3(a), round3(a + next)];
+}
+/** The window moved by `by` seconds, never before 0. */
+export function panWindow([from, to], by) {
+  const a = Math.max(0, from + by);
+  return [round3(a), round3(a + (to - from))];
+}
+
 const SCRUB_MS = 100;
+const FOLLOW_MS = 250;
+const FOLLOW_STILL_TICKS = 2;
+const FOLLOW_SEEK_SEC = 2;
 const FOCUS = '__focus';
-const GRAB_PX = 12;
+// The reach of an edge for a press on the track; a press on a handle's own box always takes it.
+const GRAB_PX = 16;
 
 /**
  * `neighbours` (Fable design 2026-11-22, owner: two bleeps close together must both show and be
@@ -58,24 +85,79 @@ const GRAB_PX = 12;
  * `onPartMenu(row, { x, y })`: a right-click on a band opens that part's menu (PartMenu.jsx); the
  * part in hand's band passes `row`, a neighbour's its own `row`.
  */
-export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, neighbours = [], onNeighbourChange = () => {},
+export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, lockedText = null, saving = false, minGap = MIN_GAP, onEdgeMove = null, neighbours = [], onNeighbourChange = () => {},
   row = null, onPartMenu = null, applying = false, onDragging = () => {} }) {
   const [win, setWin] = useState(() => windowFor(saved));
-  const [now, setNow] = useState(null);
   const [dragging, setDragging] = useState(null);
   const track = useRef(null);
   const drag = useRef(null);
   const scrubAt = useRef(0);
   const suppressClick = useRef(false);
-  useEffect(() => { setWin(windowFor(saved)); }, [saved[0], saved[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A new saved span re-frames the strip only when it is off screen, so a save keeps the zoom.
+  useEffect(() => { setWin((w) => (saved[0] >= w[0] && saved[1] <= w[1] ? w : windowFor(saved))); }, [saved[0], saved[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The wheel zooms around the pointer; a sideways scroll (or Shift + wheel) pans. Non-passive, so the
+  // page does not scroll under the strip.
   useEffect(() => {
-    const read = () => setNow(previewStore.currentTime());
-    read();
-    const timer = setInterval(read, PLAYHEAD_MS);
+    const el = track.current;
+    if (!el) return undefined;
+    const onWheel = (e) => {
+      const box = el.getBoundingClientRect();
+      if (!box.width) return;
+      e.preventDefault();
+      follow.current.manual = true; // a manual pan or zoom beats following the playhead (2026-11-30)
+      setWin((w) => {
+        const width = w[1] - w[0];
+        // Shift + wheel pans. Chrome turns it into a sideways scroll (deltaX, deltaY 0), others keep
+        // deltaY: take whichever moved. A trackpad's own sideways swipe pans too.
+        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+          const by = e.shiftKey ? (e.deltaY || e.deltaX) : e.deltaX;
+          return by ? panWindow(w, (by / box.width) * width) : w;
+        }
+        if (!e.deltaY) return w;
+        const at = w[0] + (Math.min(Math.max(e.clientX - box.left, 0), box.width) / box.width) * width;
+        return zoomWindow(w, at, e.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+  // The timeline outlines this window (stripView.js).
+  useEffect(() => { stripView.set(win); }, [win[0], win[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => stripView.set(null), []);
+  // The strip goes where the film goes (owner, 2026-11-30: add or edit off the visible strip): a seek
+  // outside the window centres it on the playhead at the same zoom; playing past the end pages on.
+  const draggingNow = useRef(false);
+  draggingNow.current = Boolean(dragging);
+  // A manual pan or zoom takes precedence over following (owner, 2026-11-30: Shift+wheel while the
+  // film played fought the follow). It lasts until playback resumes after a pause (the playhead held
+  // still for FOLLOW_STILL_TICKS, then moves) or a seek jumps more than FOLLOW_SEEK_SEC.
+  const follow = useRef({ manual: false, lastT: null, still: 0 });
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const t = previewStore.currentTime();
+      const f = follow.current;
+      if (t != null) {
+        if (f.lastT != null) {
+          const step = Math.abs(t - f.lastT);
+          if (step > FOLLOW_SEEK_SEC) { f.manual = false; f.still = 0; }
+          else if (step < 0.01) f.still += 1;
+          else { if (f.still >= FOLLOW_STILL_TICKS) f.manual = false; f.still = 0; }
+        }
+        f.lastT = t;
+      }
+      if (t == null || draggingNow.current || f.manual) return;
+      setWin((w) => {
+        if (t >= w[0] && t <= w[1]) return w;
+        const width = w[1] - w[0];
+        const paging = t > w[1] && t - w[1] < width * 0.25;
+        return panWindow(w, (paging ? t - width * 0.1 : t - width / 2) - w[0]);
+      });
+    }, FOLLOW_MS);
     return () => clearInterval(timer);
   }, []);
 
-  const parts = [{ id: FOCUS, span, saved, editable: true, focus: true },
+  // minGap: the narrowest a part's span may be (a padded part cannot be narrower than its pads).
+  const parts = [{ id: FOCUS, span, saved, editable: true, focus: true, minGap },
     ...neighbours.filter((n) => n.span[1] >= win[0] && n.span[0] <= win[1])];
   const spanOf = (id) => parts.find((x) => x.id === id)?.span;
   const report = (id, next) => (id === FOCUS ? onChange(next) : onNeighbourChange(id, next));
@@ -94,7 +176,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const others = parts.filter((x) => x.id !== id);
     const floor = Math.max(0, ...others.filter((x) => x.span[1] <= cur[0] + 1e-6).map((x) => x.span[1]));
     const ceil = Math.min(Infinity, ...others.filter((x) => x.span[0] >= cur[1] - 1e-6).map((x) => x.span[0]));
-    let v = edge === 0 ? Math.min(Math.max(floor, t), cur[1] - MIN_GAP) : Math.min(Math.max(t, cur[0] + MIN_GAP), ceil);
+    const gap = parts.find((x) => x.id === id)?.minGap ?? MIN_GAP;
+    let v = edge === 0 ? Math.min(Math.max(floor, t), cur[1] - gap) : Math.min(Math.max(t, cur[0] + gap), ceil);
     v = round3(v);
     if (grow && v <= win[0]) setWin([Math.max(0, Math.floor(v - 3)), win[1]]);
     else if (grow && v >= win[1]) setWin([win[0], Math.ceil(v + 3)]);
@@ -110,17 +193,32 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     if (!box?.width) return;
     const x = e.clientX - box.left;
     let best = null;
-    for (const part of parts.filter((q) => q.editable)) {
+    // A press on a handle grabs that handle wherever in its box it lands (2026-11-30: the out
+    // handle's box reaches 16 px past its edge, the reach was 12 px, so a press there seeked).
+    const hit = e.target?.closest?.('[data-edge]');
+    if (hit && parts.some((q) => q.editable && q.id === hit.getAttribute('data-part'))) {
+      best = { id: hit.getAttribute('data-part'), edge: Number(hit.getAttribute('data-edge')), d: 0 };
+    }
+    for (const part of best ? [] : parts.filter((q) => q.editable)) {
       for (const edge of [0, 1]) {
         const d = Math.abs(((part.span[edge] - win[0]) / width) * box.width - x);
         if (d <= GRAB_PX && (!best || d < best.d)) best = { id: part.id, edge, d };
       }
     }
-    if (!best) return;
+    // Away from an edge, a press inside an editable band takes the whole part: dragging moves it,
+    // length kept (owner, 2026-11-30: "the duration is probably right, but the position needs
+    // adjustment"). A press that does not move stays a click (seek).
+    if (!best) {
+      const t0 = timeAt(e.clientX);
+      const inside = t0 == null ? null : parts.find((q) => q.editable && t0 >= q.span[0] && t0 <= q.span[1]);
+      if (!inside) return;
+      best = { id: inside.id, edge: 'both', d: 0 };
+    }
     e.preventDefault?.();
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const t = timeAt(e.clientX);
-    drag.current = { id: best.id, edge: best.edge, offset: t == null ? 0 : t - spanOf(best.id)[best.edge], moved: false };
+    const from = spanOf(best.id);
+    drag.current = { id: best.id, edge: best.edge, offset: t == null ? 0 : t - (best.edge === 'both' ? from[0] : from[best.edge]), x: e.clientX, moved: false };
     setDragging({ id: best.id, edge: best.edge });
     onDragging(true);
   };
@@ -129,7 +227,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const d = drag.current;
     if (!d) return;
     onUp(d.id, d.edge)(e);
-    suppressClick.current = true;
+    // A whole-part press that never moved is a click: it seeks, as a press on the strip always has.
+    suppressClick.current = d.edge !== 'both' || d.moved;
     // A pointer drag never keeps the keyboard: ← → go on stepping through the parts.
     const focused = document.activeElement;
     if (focused?.getAttribute?.('role') === 'slider' && track.current?.contains(focused)) focused.blur();
@@ -139,9 +238,19 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     if (!d || d.id !== id || d.edge !== edge || disabled) return;
     const t = timeAt(e.clientX);
     if (t == null) return;
+    if (edge === 'both') {
+      if (!d.moved && Math.abs(e.clientX - d.x) < 3) return;
+      d.moved = true;
+      const s = shift(id, round2(t - d.offset));
+      const at = Date.now();
+      if (s != null && at - scrubAt.current >= SCRUB_MS) { scrubAt.current = at; previewStore.seekTo(s); }
+      return;
+    }
     const v = Math.min(Math.max(round2(t - d.offset), win[0]), win[1]);
     move(id, edge, v, { grow: false });
-    // The paused film follows the handle, so the edge is judged by eye.
+    // The part in hand: the card loops the film around the edge being dragged (onEdgeMove,
+    // 2026-11-30). Otherwise the paused film follows the handle, so the edge is judged by eye.
+    if (onEdgeMove && id === FOCUS) { onEdgeMove(edge, v); return; }
     const at = Date.now();
     if (at - scrubAt.current >= SCRUB_MS) { scrubAt.current = at; previewStore.seekTo(v); }
   };
@@ -156,6 +265,18 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     const v = spanOf(id)?.[edge];
     if (v <= win[0] && win[0] > 0) setWin([Math.max(0, win[0] - 3), win[1]]);
     else if (v >= win[1]) setWin([win[0], win[1] + 3]);
+  };
+  /** Move part `id` to start at `start`, length kept, never before 0 or across a neighbour. Returns the start. */
+  const shift = (id, start) => {
+    const cur = spanOf(id);
+    if (!cur) return null;
+    const len = cur[1] - cur[0];
+    const others = parts.filter((x) => x.id !== id);
+    const floor = Math.max(0, ...others.filter((x) => x.span[1] <= cur[0] + 1e-6).map((x) => x.span[1]));
+    const ceil = Math.min(Infinity, ...others.filter((x) => x.span[0] >= cur[1] - 1e-6).map((x) => x.span[0]));
+    const s = round3(Math.min(Math.max(start, floor), ceil - len));
+    if (s !== cur[0]) report(id, [s, round3(s + len)]);
+    return s;
   };
   const onKey = (id, edge) => (e) => {
     if (disabled || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -191,17 +312,18 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
     onPartMenu(target, { x: e.clientX, y: e.clientY });
   };
 
-  const minor = width <= 60 ? 1 : width <= 300 ? 5 : 30;
-  const labelStep = LABEL_STEPS.find((st) => width / st <= 8) || 600;
+  // Zoomed in, the ticks go to tenths and the labels to whole seconds.
+  const minor = width <= 3 ? 0.1 : width <= 12 ? 0.5 : width <= 60 ? 1 : width <= 300 ? 5 : 30;
+  const labelStep = [1, ...LABEL_STEPS].find((st) => width / st <= 8) || 600;
   const ticks = [];
-  for (let t = Math.ceil(win[0] / minor) * minor; t <= win[1]; t += minor) ticks.push(t);
+  for (let i = Math.ceil(win[0] / minor); i * minor <= win[1]; i += 1) ticks.push(Math.round(i * minor * 10) / 10);
   const handle = (part, edge) => {
     const name = `${part.focus ? '' : `${part.label}: `}${edge === 0 ? 'Start' : 'End'}`;
     const value = part.span[edge];
     const live = dragging && dragging.id === part.id && dragging.edge === edge;
     return (
-      <span key={`${part.id}:${edge}`} role="slider" tabIndex={disabled ? -1 : 0} aria-label={name} aria-orientation="horizontal" aria-disabled={disabled || undefined}
-        aria-valuemin={edge === 0 ? win[0] : round3(part.span[0] + MIN_GAP)} aria-valuemax={edge === 0 ? round3(part.span[1] - MIN_GAP) : win[1]}
+      <span key={`${part.id}:${edge}`} data-part={part.id} data-edge={edge} role="slider" tabIndex={disabled ? -1 : 0} aria-label={name} aria-orientation="horizontal" aria-disabled={disabled || undefined}
+        aria-valuemin={edge === 0 ? win[0] : round3(part.span[0] + (part.minGap ?? MIN_GAP))} aria-valuemax={edge === 0 ? round3(part.span[1] - (part.minGap ?? MIN_GAP)) : win[1]}
         aria-valuenow={value} aria-valuetext={fineTimecode(value)}
         title={`${name} ${fineTimecode(value)}: drag, or Tab to it and use ← → (Shift 0.5 s); Home or End sets it at the playhead`}
         className={`cf-strip__handle is-${edge === 0 ? 'start' : 'end'}${part.focus ? '' : ' is-neighbour'}${live ? ' is-dragging' : ''}`} style={{ left: pct(value) }}
@@ -213,7 +335,8 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   const changed = span[0] !== saved[0] || span[1] !== saved[1];
   const band = (a, b) => ({ left: pct(Math.max(a, win[0])), right: `${100 - parseFloat(pct(Math.min(b, win[1])))}%` });
   return (
-    <div className={`cf-strip${disabled ? ' is-disabled' : ''}`} aria-label="Timing">
+    <div className={`cf-strip${disabled ? ' is-disabled' : saving ? ' is-saving' : ''}${disabled && lockedText ? ' is-run-locked' : ''}${dragging ? ' is-dragging' : ''}`} aria-label="Timing" aria-busy={saving || undefined}>
+      {disabled && lockedText ? <span className="cf-strip__locked" role="note">{lockedText}</span> : null}
       <div className="cf-strip__track" ref={track} onClick={seek} title="Click to move the film here"
         onPointerDown={grab} onPointerMove={trackMove} onPointerUp={trackUp} onPointerCancel={trackUp} onContextMenu={partMenu}>
         {ticks.map((t) => (
@@ -232,7 +355,7 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
         <span className="cf-strip__band" style={band(span[0], span[1])} title={row?.label}>
           {row?.label ? <span className="cf-strip__bandlabel">{row.label}</span> : null}
         </span>
-        {now != null && now >= win[0] && now <= win[1] ? <span className="cf-strip__playhead" data-testid="playhead" style={{ left: pct(now) }} /> : null}
+        <Playhead from={win[0]} span={win[1] - win[0]} className="cf-strip__playhead" testId="playhead" />
         {/* Handles in time order, so Tab walks the strip left to right. */}
         {parts.filter((x) => x.editable).flatMap((x) => [[x, 0], [x, 1]])
           .sort((a, b) => a[0].span[a[1]] - b[0].span[b[1]]).map(([x, edge]) => handle(x, edge))}

@@ -272,6 +272,41 @@ later reassignment moves the evidence and the statistics together. The term
 grid's per-day verdicts follow the same rule — a disposable, versioned cache
 over an honest replay of each day; see [term-grid.md](term-grid.md).
 
+#### In-memory parse caches (read speed, not stored state)
+
+Several stores keep the **parsed** contents of their YAML files in memory and
+parse a file again only when its signature (mtime, size, inode) changes. Every
+write, by this process or any other, changes the signature, so a read is never
+staler than the disk. Nothing derived is written, so the files on the volume are
+unchanged. Callers get copies, so editing a returned object cannot corrupt
+the cache.
+
+| Store | Why |
+|-------|-----|
+| `YamlWorkSessionDatastore` (`records/sessions/`) | A learner's listing has no index (the learner is inside each file), so every `listForLearner` / `listOpenForLearner` read and reduced **every** session in the household. Now a listing is one stat per file plus the cached reduced row. |
+| `YamlCurriculumDatastore` (`content/school/`) | `CurriculumAccess` rebuilds its snapshot every 15 s; each rebuild parsed all ~430 curriculum files twice (one pass synchronous). Edits are still seen on the next rebuild. |
+| `YamlReviewQueue` (`runtime/review/`) | `listPending` (teacher day) read every live queue file synchronously on each call. |
+| `YamlPianoAttemptStore` (piano, used by School's piano course) | Already cached, but cloned the whole history per call. `list`/`listRecent` take `shared: true` to get the cached records, deep-frozen, without cloning. `PianoLearningService.requirementStatus(es)` and the teacher day's piano activity use it; only the matching attempts are copied out. |
+
+Measured 2026-11-30 against a copy of the household's own files (warm reads):
+a learner's session listing went from 0.5 to 1.8 s down to about 20 ms, the
+curriculum unit list from about 0.9 s to 70 ms, and a piano history scan from
+about 260 ms (synchronous) to 42 ms. The status board refreshes each learner's
+term, teacher day and agenda preview, and every one of them runs several plan
+projections. Those were the reads that made `/teacher/day` and
+`/lifecycle/learners/:id/{term,agenda/preview}` take 3 to 35 s and stalled the
+event loop.
+
+**One "is today done" computation per learner and day at a time.**
+`GetLearnerDayCompletion.execute` shares a projection that is already running
+for the same learner and study day, so the board's teacher day, term grid and
+agenda reads, which arrive together, compute it once. Each caller gets its own
+copy. Nothing is kept after the computation settles, so an answer is never older than a
+computation that was already running when the read arrived. New completion
+evidence for the learner (the term grid's `invalidate`, driven by
+`onCompletionInputChanged` and calendar edits) stops a later read from joining
+one that started before the evidence landed.
+
 Quiz and flashcard tallies are **never merged**: one is server-graded evidence,
 the other a self-report.
 

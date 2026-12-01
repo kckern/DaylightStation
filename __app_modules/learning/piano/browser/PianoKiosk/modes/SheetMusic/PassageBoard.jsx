@@ -3,9 +3,9 @@ import PassageCoin from './PassageCoin.jsx';
 import { boardColumns } from './passageRail.js';
 import LevelLadder from './LevelLadder.jsx';
 import usePassageTomatoes from './usePassageTomatoes.js';
+import Icon from '../../../ui/icons/Icon.jsx';
 
 const Close = () => <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>;
-const Play = () => <svg viewBox="0 0 16 16" width="100%" height="100%" aria-hidden="true"><path d="M5.5 3.6v8.8a.6.6 0 0 0 .9.5l7-4.4a.6.6 0 0 0 0-1L6.4 3.1a.6.6 0 0 0-.9.5z" fill="currentColor" /></svg>;
 
 /**
  * The passage board: the piece's table of contents and trophy board, and the path's mirror. Every
@@ -49,7 +49,7 @@ export default function PassageBoard({ title, model, focusId = null, gemOffered 
           aria-current={card.id === current ? 'step' : undefined} aria-label={card.label} onClick={() => onSelect?.(card.id)}>
           <span className="piano-passage-board__coin">
             <PassageCoin state={card.state} letter={card.letter} ring={card.ring} tomato={tomatoes} size="100%" />
-            {card.id === model.outlinedId && <i className="piano-passage-board__play" aria-hidden="true"><Play /></i>}
+            {card.id === model.outlinedId && <i className="piano-passage-board__play" aria-hidden="true"><Icon name="mode-learn" /></i>}
           </span>
           <strong>{card.bars}</strong>
           {card.underway && <span className="piano-passage-board__steps" aria-hidden="true">

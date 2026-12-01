@@ -22,13 +22,10 @@ export class GetContentFilter {
   async execute({ ratingKey, profileName }) {
     const raw = await this.#repository.getEdl(ratingKey);
     if (!raw) return { edl: null, profile: null, override: null };
-    // A refined EDL for the same VidAngel tag set replaces the raw one: every cue
-    // on VidAngel's clock, refined ones at ms/frame precision. The override's
-    // sync maps it onto this household's copy.
-    const ref = raw.sourceRef;
-    const refined = ref?.workId != null && ref?.tagSetId != null
-      ? await this.#repository.getRefinedEdl({ workId: ref.workId, tagSetId: ref.tagSetId })
-      : null;
+    // A refined EDL for the same cue list replaces the raw one: every cue on its
+    // source's clock, refined ones at ms/frame precision. The override's sync
+    // maps it onto this household's copy.
+    const refined = await this.#repository.getRefinedEdl(raw);
     const edl = refined || raw;
 
     const [baseProfile, override] = await Promise.all([

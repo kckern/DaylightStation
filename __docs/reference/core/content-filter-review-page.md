@@ -21,7 +21,7 @@ rail that also serves as tabs"). Directly under the header, one 36 px row: three
 chevrons, **Refine › Review › Approve**, then a plain tab **Plays n**. The chevrons are both the
 film's progress and the page's navigation (`role="tablist"` / `tab`, `aria-selected`, roving focus;
 ← → Home End move between tabs while one has focus; a click does not keep focus, so ← → go on
-stepping through parts). It replaced the "Refine first" line under the header and the list's
+seeking the film). It replaced the "Refine first" line under the header and the list's
 Filtered / Plays control.
 
 | Stage | What it says (`railStages`) | Selecting it shows |
@@ -67,6 +67,42 @@ picture (scoped CSS under `.cf-review__player`).
 never moves focus (`.cf-review-page` mousedown), so Space always pauses and outlines nothing; a ring
 shows only for the keyboard (`:focus-visible`). Text fields and menus keep their own focus.
 
+**A run working on the film is shown where it locks (owner, 2026-11-30: a greyed strip with the
+reason in small grey text read as a broken page).** While a run holds the film, the part card leads
+with `RunLock.jsx`: a lock icon, what runs ("Making this film's filter"), how long it has run, the
+phase in plain words with its count and ETA (`runProgress.js`, the film status card's own words), a
+bar, that effects, timing and the card are locked until it finishes and why, and a confirmed **Stop
+the run…**. The timing strip is hatched and says "Locked while the run works", so a run's lock never
+looks like the brief grey of a save in flight. In the library, a film with a run queued or going
+shows it on its poster: a spinner, the phase with its count, a bar, and the elapsed time in its
+tooltip (`RunBadge`; the library's `job` carries `kind`, `startedAt` and each step's status and
+measured count while a run is open). Logged: `content_filter.review.run_lock_shown`,
+`run_lock_stop`, `run_lock_stop_failed`.
+
+**A Blur you choose is never hidden (owner, 2026-11-30: "full frame blur").** An untracked Blur
+plays as a whole-picture blur; the household's long-hide limit (`full-blur.maxSec`, 5 s) turns a
+longer whole-frame blur into a hidden picture only when the household settings chose the blur. A part
+whose effect is the parent's ruling (`cueOverrides.<id>.effect`) is marked `ruled` by the resolver and
+`convertLongHides` skips it; the effect menu's Blur caption says "whole picture (not tracked)".
+
+**Moving a whole part (owner, 2026-11-30).** Pressing inside a part's band on the timing strip, away
+from its edges (the 12 px edge grab still wins), takes the whole part: dragging moves both edges
+together, length kept, never before 0 or across a neighbour, and the paused film follows its start. A
+press that does not move is a click and seeks, as before. It saves like any timing change.
+
+**Peeking and the playhead (owner, 2026-11-30: "the editor needs to be able to peek through to see
+what needs to be censored without changing a setting to Don't filter", and changing the handling or
+filtered/unfiltered must not reset the playhead).** **W** / **Unfiltered** lifts the filter off the part
+in hand *where the film is* (`previewStore.peek(id, { seek: false })`); no setting changes and nothing
+is saved. **W** again, or **Enter** / **Filtered** while peeking, puts it back where the film is; Enter
+when not peeking still replays the part from 4 s before. A handling change or a bleep-level change
+refreshes the filter in place and never seeks. Logged: `content_filter.review.peek_on` / `peek_off`.
+
+**Seek and step keys (owner, 2026-11-30).** `←` `→` seek the film 1 s (Shift: 5 s) and keep the part
+in hand, so a moment can be found by ear and then marked with I / O; held, they keep seeking.
+`Page Down` / `Page Up` step to the next / previous part (they were `→` / `←` before). A focused
+timing handle or rail tab keeps `←` `→` for itself, as before.
+
 **Timeline** (`ReviewTimeline.jsx`): two lanes, **Film** (the whole film) and **Near** (90 s around
 the part in hand; its range is the label's tooltip, so the label never changes width). Everything
 on a lane goes somewhere when clicked (owner: "anything on a timeline, you click it, it should go
@@ -74,6 +110,17 @@ there"): a mark, or a click within 6 px of one, takes that part and seeks to it;
 track seeks the film to that time and keeps the part in hand. Each mark has a 12 px hit pad; both
 lanes draw the film's playhead, and the Film lane runs to the film's real end
 (`previewStore.duration`), not to its last part.
+
+**Seeking on the lanes (owner, 2026-11-30).** A press on empty track seeks there and holding the
+button scrubs (a seek every 80 ms, the last where it is let go); hovering shows the time under the
+pointer. On the **Film** lane only a direct hit on a mark takes a part (a whole film's marks are too
+dense for the 6 px reach, which made most clicks select instead of seek); **Near** keeps the 6 px
+reach. The zoomed views are outlined where they sit: Near on the Film lane, the timing strip's window
+(`stripView.js`, published by the strip) on both. When the film goes outside Near (a seek, or playing
+on), Near follows the playhead until another part is taken. The timing strip does the same: a seek
+outside its window centres it on the playhead at the same zoom, and playing past its end pages on,
+so a part can be added or edited anywhere. Shift + wheel pans the strip in every browser (Chrome
+sends it as a sideways scroll).
 
 **List** (`ReviewList.jsx`): one 32 px line per part (status, time, effect and channel icons,
 label, status word, timing icon; "Not reviewed" is the hollow circle alone, its word for screen
@@ -85,7 +132,7 @@ pick is refused, e.g. while unsaved timing holds the cursor).
 
 1. **Identity**: the **effect button** (icon, word, ▾, `E`) that opens the **effect menu**; the
    label (two lines at most, the span in its tooltip); the channel icon (group and channel in its
-   tooltip); the timing chip; `5/17`; ‹ › (← →).
+   tooltip); the timing chip; `5/17`; ‹ › (Page Up / Page Down).
 2. **Why** (`whyLine.js`, one line, full text in its tooltip) and **Refine (R)**: filled only when
    refining is the fix, a quiet "Refine again" once refine has tried the part, its run state in
    place of the button (Waiting / Refining… / Queued).
@@ -244,9 +291,53 @@ handle (`previewStore.seekTo`, every 100 ms). The window holds still during a dr
 3 s when a handle is let go at its edge. Keyboard: Tab to a handle (`role="slider"`, "Start" / "End",
 a neighbour's "heck: Start"): `←` `→` move it 0.1 s, with Shift 0.5 s, `Home` / `End` put it at the
 playhead, `Esc` lets go of it. The start stays at least 0.05 s before the end. A click on the strip
-seeks the film there. While a handle has keyboard focus the station's `←` `→` do not step parts; a
+seeks the film there. While a handle has keyboard focus the station's `←` `→` do not seek the film; a
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.
+
+**The editing loop (owner, 2026-11-30).** While an edge of the part in hand is dragged, the film loops
+from 1 s before that edge to 0.5 s past it (`previewStore.playSpan`, restarted at most every 0.5 s), so
+the cut is heard as it moves. When a change settles (a drag let go, I / O, a handle nudge, a moved part
+dropped), it plays the whole part once from 1 s before the in point to 1 s past the out point, then
+pauses (`LOOP_LEAD_SEC`, `LOOP_TAIL_SEC`, `EDGE_TAIL_SEC` in `RowEditor.jsx`). Logged at debug:
+`content_filter.review.edge_loop`, `whole_pass`. A manual pan or zoom of the strip (wheel, Shift +
+wheel) stops it following the playhead until playback resumes after a pause or a seek jumps over 2 s.
+
+**A hand fix hides exactly what you mark (owner, 2026-11-30).** Once a part is hand-fixed it is never
+padded: the resolver skips `widenCue` for `handFixed` cues, the strip saves the span exactly as shown,
+and a part can be as short as 0.05 s (`MIN_GAP`). The padded-core conversion described next applied
+before this and is superseded: its pads had put a 0.4 s floor under a mute, so an out point kept being
+refused. An I / O press the strip refuses says why and logs `content_filter.review.mark_refused`. A
+press anywhere on a handle's 20 px box grabs that handle (the out handle's box reaches 16 px past its
+edge; a 12 px reach had sent those presses to seek), and a press on the track takes an edge within 16 px.
+
+**The strip shows the padded span; a save writes the part's own edges.** A row's `in`/`out` are what
+the filter hides, the effect's pads included (a mute: 0.2 s before, 0.15 s after). The row also
+carries `core: [in, out]`, the part's own edges inside those pads (rows version 5). A save, the draft
+the player previews, and Undo all send `core` moved by however far each edge was dragged. So an edge
+left alone saves back exactly, and a dragged edge stays where it was dropped once the re-audit lands.
+(Before 2026-11-30 the padded span was saved as the edges and padded again: a trim about the size of a
+pad snapped back, and the untouched edge crept out by its pad on every save.)
+
+**A save in flight never stops the handles.** While a timing save is out the strip greys
+(`.cf-strip.is-saving`) but its handles and I / O stay live; only a filter run locks them. The
+autosave holds until that save is in, then writes the span as it is now, so the most recent position
+wins. Each reload of a save is matched to the saves sent, oldest first: the reload of an older save
+leaves a newer span on screen, and only the latest save's reload (or a mismatch, logged as a
+`timing_landed` warn) replaces it. A padded part cannot be dragged narrower than its pads plus 0.05 s
+(`minGap`): inside that the part itself would end before it starts.
+
+**The wheel zooms the strip** around the pointer (one notch ×1.25), from 1 s to 10 minutes wide, never
+before 0; a sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
+seconds and the labels to whole seconds. A save keeps the zoom while the saved span is on screen.
+
+**Motion.** The playhead on the strip and both timeline lanes is `Playhead.jsx`: it reads the film's
+time every animation frame and writes its own `left` (no React state, nothing written while paused),
+so it moves with the picture and jumps cleanly on a seek. It was polled into state every 100 ms (strip)
+and 250 ms (lanes), and stepped. Discrete jumps glide instead: the strip's handles, band and ticks
+(zoom, a key nudge, a save landing) and the lanes' marks ease out over 140–160 ms, inside
+`prefers-reduced-motion: no-preference`. Nothing transitions while a handle is in the pointer's grip
+(`.cf-strip.is-dragging`), and the playhead is never transitioned.
 
 **Unsaved timing holds the cursor.** While any span in the strip differs from its saved one and the
 autosave has not written it, stepping (keys,
@@ -255,6 +346,10 @@ stop with "Timing is saving: one moment, or press Esc to drop it" (`content_filt
 `what`); `Esc` drops the change (`…unsaved_timing_dropped`). Nothing is discarded without a word.
 A draft the autosave wrote no longer holds the cursor, though the strip shows it until the re-audit
 brings the saved span back (holding it that long refused 21 moves in a minute: review 2026-11-23).
+A draft the server **refuses** is not retried as it stands: the card reads "Timing not saved" with
+the server's own sentence (not the HTTP text), and a held move says "This timing was not saved:
+<reason> Change it, or press Esc to drop it." (`…unsaved_timing_blocked` carries `refused`). Changing
+the span again autosaves the new draft.
 
 **List** (`ReviewList.jsx`, `partVisuals.jsx`): the parts of the rail tab in hand (on Plays: "Nothing
 here needs a verdict"; on Refine: what refine does, and "Nothing is left to refine." when empty); "To
@@ -380,7 +475,8 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `effect_preview_stale` (warn) | `rk, rowId` |
 | `unsaved_timing_blocked` | `rk, rowId, what` (`step`, `pick`, `verdict`, `tab`, `undo`, `refine`) plus `own` (this part's span is a draft), `others` (row ids of other drafted parts), `draft` (`[in,out]` or null), `saved` (`[in,out]`) |
 | `unsaved_timing_dropped` | `rk, rowId` (Esc) |
-| `timing_autosaved` | `rk, rowId, parts` |
+| `timing_autosaved` | `rk, rowId, parts`; for this part also `shown` (the dropped span), `sent` (the edges saved), `was` (the span before) |
+| `timing_landed` (warn when `driftMs` > 20 or no save matches) | `rk, rowId, dropped, sent, shown, core, driftMs, newer` (saves sent after the one that landed; null when none matched): where the re-audit put the part after a save, against where it was dropped |
 | `part_menu`, `part_menu.action`, `part_menu.dropped` | `rk, rowId, from` / `action, value` / `action, cursor` |
 | `refine`, `refine_queued`, `refine_failed` (warn), `rework` | `rk, cues, what` (`rework`: `rows, cues, kind, reasons`; failed: `error`) |
 | `bleep_level`, `bleep_level_failed`, `cue_bleep_level`, `cue_bleep_level_failed` | `rk, level?, scope?, value, rowId?, error?` |

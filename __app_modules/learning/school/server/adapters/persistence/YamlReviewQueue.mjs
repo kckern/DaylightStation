@@ -22,7 +22,9 @@
 import path from 'path';
 import yaml from 'js-yaml';
 import { IReviewQueue } from "../../application/ports/IReviewQueue.mjs";
-import { deleteFile, getStats, readDirectory, readTextFromPath, writeFile } from '#system/utils/FileIO.mjs';
+import {
+  deleteFile, fileSignature, getStats, readDirectory, readTextFromPath, writeFile,
+} from '#system/utils/FileIO.mjs';
 
 const SESSION_ID_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 const YAML_FILE_RE = /\.(yml|yaml)$/;
@@ -35,6 +37,11 @@ export class YamlReviewQueue extends IReviewQueue {
   #configService;
   #logger;
   #writeChain = Promise.resolve();
+  // file path -> { signature, items }. `listPending` (the teacher day, every
+  // status-board refresh) and `listForLearner` re-read the queue's files
+  // synchronously on every call; a file is now parsed again only when its
+  // signature (mtime, size, inode) changes, and callers get clones.
+  #parsed = new Map();
 
   constructor(config = {}) {
     super();
@@ -52,6 +59,16 @@ export class YamlReviewQueue extends IReviewQueue {
   #settledFile(sessionId) { return path.join(this.#root(), `${sessionId}.settled.yml`); }
 
   async #readFile(file) {
+    const signature = fileSignature(file);
+    const cached = signature ? this.#parsed.get(file) : null;
+    if (cached && cached.signature === signature) return structuredClone(cached.items);
+    const items = this.#parseFile(file);
+    if (signature && items !== null) this.#parsed.set(file, { signature, items: structuredClone(items) });
+    else this.#parsed.delete(file);
+    return items;
+  }
+
+  #parseFile(file) {
     // `null` means "no queue file here", which callers treat as nothing pending.
     // A corrupt file answering the same way would hide work waiting on a
     // grown-up, so absent stays quiet and unreadable is reported.

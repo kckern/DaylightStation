@@ -48,6 +48,12 @@ function ensureFonts(fontDir) {
 const COL = timelapseFrameTheme.colors;
 const LAYOUT = timelapseFrameTheme.layout;
 
+function encodeJpeg(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBuffer((err, buf) => (err ? reject(err) : resolve(buf)), 'image/jpeg', { quality: 0.92 });
+  });
+}
+
 export function createTimelapseFrameRenderer(config = {}) {
   const [OUT_W, OUT_H] = config.resolution || [1920, 1080];
   const SS = Math.max(1, config.supersample ?? 2);
@@ -199,13 +205,15 @@ export function createTimelapseFrameRenderer(config = {}) {
     }
 
     // ---- Downscale once to the output resolution (crisp text / edges).
-    if (SS === 1) return canvas.toBuffer('image/jpeg', { quality: 0.92 });
+    // JPEG encoding runs on the libuv pool (the callback form of toBuffer), not
+    // on the main thread: the event loop is shared with every HTTP request.
+    if (SS === 1) return encodeJpeg(canvas);
     const out = createCanvas(OUT_W, OUT_H);
     const octx = out.getContext('2d');
     octx.imageSmoothingEnabled = true;
     octx.imageSmoothingQuality = 'high';
     octx.drawImage(canvas, 0, 0, OUT_W, OUT_H);
-    return out.toBuffer('image/jpeg', { quality: 0.92 });
+    return encodeJpeg(out);
   }
 
   return { renderFrame };

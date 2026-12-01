@@ -52,6 +52,10 @@ The row announces **Add to home screen** with its name in TalkBack. **Confirm
 in Android** means Daylight is waiting for the launcher. **Added** means the launcher
 reported success. Check Android Home for the icon. After 10 seconds without a
 callback, **Placement unconfirmed** lets you check your home screen and retry.
+Each confirmed request is announced once ("Added to your home screen", then Home),
+including an item placed before and since taken off Home: the page tells a new
+confirmation by its request (`PlacementStore.addedRequestIds`), not by which items
+were ever added, so placing Goof Troop a second time turns its tile ✓ at once.
 Launchers such as Apex can also offer Daylight in their shortcut chooser. Choose
 a supported service or capture action there when assigning a gesture.
 
@@ -1254,6 +1258,17 @@ No title or content id is logged.
   commands alone are not drawn: on the legacy session a car reads they are
   `ACTION_REWIND`/`ACTION_FAST_FORWARD`. The step is 10 s (`SEEK_STEP_MS`). The
   phone's media notification follows the same layout.
+- **Every controller hears when the commands change.** The session player decides its
+  commands from the item playing, but the wrapped player never says when that answer
+  changes, and its own commands event reaches the session unfiltered. So after each item,
+  timeline or state change the service announces the session player's commands to the
+  session's listeners (`announceCommands`, posted after the dispatch so it is the last
+  word; logcat `session commands: track skips off`). Without it, Now playing opened over
+  a course started from its page kept music's commands: it drew the music layout and its
+  Next went out as a skip the session refused, so Next did nothing.
+- **Next track is measured like Next.** The custom action skips on the wrapped player,
+  around the session player's skip, so it tells the tap meter itself
+  (`CarControls.onSkip`): `media.transition` says `how: next` for it, not `other`.
 
 ### Steering-wheel buttons
 
@@ -1360,7 +1375,9 @@ home is a new file (lifecycle spec §3.5). Contract:
   app header: the top bar holds the section's icon (24 dp, muted), its name and its actions
   (Play: Search). The mini player sits directly above the bar. A flick sideways moves to the
   neighbouring section in the bar's order. Services and Capture list what is already on the
-  home screen first, then what is Available. A placement banner shows only when it needs an
+  home screen first, then what is Available. "On the home screen" is Android's own list of
+  pinned shortcuts (enabled `pin-<id>`), as on the Games tab, so an icon removed on Home moves
+  back to Available by itself; the placement records stand in only when that list cannot be read. A placement banner shows only when it needs an
   answer (confirm, failed, extra widget).
 - **The Play section** (D4, D5, D9): Continue listening and On this phone are flat 72 dp
   rows (cover, title, by-line, a progress line under Continue's), no box around them;
@@ -3583,7 +3600,10 @@ says the picture is provisional (`ShareUpgrade`, pure; drawn by `NowPlayingActiv
 - **Mirroring a screen.** The mark is exactly what the screen shows: its session's
   `currentItem.share.upgrade = { progress: 0..1 | null }`, present while the screen shows its
   provisional frame (absent: no mark, an older screen too). Nothing is polled for it. It clears when
-  the screen drops `upgrade` (its swap, or a fetch given up), or the item changes.
+  the screen drops `upgrade` (its swap, or a fetch given up), or the item changes. The screen player
+  carries it in the item's extras and, because Media3 compares metadata without extras, also as the
+  metadata `station` (`ScreenPlayer.upgradeStamp`: `hd:<percent>`, none without an upgrade), so the drop
+  reaches Now playing; before that the mark stayed on after the screen's swap (seen 2026-11-30).
 - **On this phone.** The job is asked every 3 s (`share-status`, the same `/share/jobs/<job>`) while
   it could show. The picture is inset (`UpgradeInset`): scaled to 88% (6% of the width each side) on
   black, lifted so most of the freed height is under the picture, where the mark sits. When the job

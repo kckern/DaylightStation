@@ -38,8 +38,8 @@
 import path from 'path';
 import yaml from 'js-yaml';
 import {
-  fileExists, listYamlFiles, loadYamlSafe, readBinaryFromPathAsync, readDirectory,
-  readTextFromPathAsync,
+  fileExists, fileSignature, getFileStatsAsync, listYamlFiles, loadYamlSafe, readBinaryFromPathAsync,
+  readDirectory, readTextFromPath, readTextFromPathAsync, resolveYamlPath,
 } from '#system/utils/FileIO.mjs';
 import { ICurriculumCatalog } from "../../application/ports/ICurriculumCatalog.mjs";
 import { SUBJECT_IDS } from "../../domain/curriculum/unitValidation.mjs";
@@ -62,6 +62,15 @@ const COURSE_V2 = 'school.course/v2';
 
 export class YamlCurriculumDatastore extends ICurriculumCatalog {
   #configService;
+  // file path -> { signature, value }. The catalog above this re-lists every
+  // unit each time its 15 s snapshot expires, and the list parsed all ~430
+  // curriculum files (~10 MB) twice — once synchronously to discover v2
+  // lessons, once to read them — holding the event loop ~1-2 s per reload, on
+  // the request path of whichever School read found the snapshot stale (CPU
+  // profile, 2026-11-30). A file is re-parsed only when its signature (mtime,
+  // size, inode) changes, so an author's edit is still seen on the next
+  // reload. Cached values are read-only here; anything handed out is a clone.
+  #parsed = new Map();
 
   constructor(config = {}) {
     super();
@@ -95,9 +104,39 @@ export class YamlCurriculumDatastore extends ICurriculumCatalog {
     return path.join(this.#configService.getMediaDir(), 'school', subject, work);
   }
 
+  /** Cached `loadYamlSafe`: the SHARED parse (never hand it out), or null. */
+  #yamlShared(basePath) {
+    let file;
+    try { file = resolveYamlPath(basePath); } catch { return null; }
+    if (!file) return null;
+    const signature = fileSignature(file);
+    const cached = signature ? this.#parsed.get(file) : null;
+    if (cached && cached.signature === signature) return cached.value;
+    let value;
+    try { value = yaml.load(readTextFromPath(file)); } catch { return null; }
+    if (signature) this.#parsed.set(file, { signature, value });
+    return value ?? null;
+  }
+
+  /** The async twin for `#list`: throws on a read or parse failure, like the read it replaces. */
+  async #yamlSharedAsync(file) {
+    let signature = null;
+    try {
+      const stat = await getFileStatsAsync(file);
+      signature = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    } catch { /* the read below reports it */ }
+    const cached = signature ? this.#parsed.get(file) : null;
+    if (cached && cached.signature === signature) return cached.value;
+    const value = yaml.load(await readTextFromPathAsync(file));
+    if (signature) this.#parsed.set(file, { signature, value });
+    return value;
+  }
+
+  /** Shared (read-only) — callers outside this class get `structuredClone` of it. */
   #courseConfig(subject, work) {
     const root = this.#workDir(subject, work);
-    return loadYamlSafe(path.join(root, '_index')) ?? loadYamlSafe(path.join(root, 'index')) ?? loadYamlSafe(path.join(root, 'course'));
+    return this.#yamlShared(path.join(root, '_index')) ?? this.#yamlShared(path.join(root, 'index'))
+      ?? this.#yamlShared(path.join(root, 'course'));
   }
 
   /**
@@ -140,7 +179,7 @@ export class YamlCurriculumDatastore extends ICurriculumCatalog {
     const out = [];
     for (const file of listYamlFiles(root, { recursive: true, stripExtension: false })) {
       const absolute = path.join(root, file);
-      const raw = loadYamlSafe(absolute);
+      const raw = this.#yamlShared(absolute);
       const stem = file.replace(YAML_FILE_RE, '');
       const fileStem = path.basename(stem);
       const lessonIndex = ['index', '_index'].includes(fileStem);
@@ -246,7 +285,8 @@ export class YamlCurriculumDatastore extends ICurriculumCatalog {
       // eslint-disable-next-line no-await-in-loop
       const chunk = await Promise.all(slice.map(async ({ id, file, subject, dir, embeddedLesson = false, sourceTitle = null, delivery = null }) => {
         try {
-          const document = yaml.load(await readTextFromPathAsync(path.join(dir, file)));
+          // A clone of the cached parse: the catalog normalises what it is given.
+          const document = structuredClone(await this.#yamlSharedAsync(path.join(dir, file)));
           // An empty (or `null`) file is not an entity. Reporting it beats
           // handing the validators a null to reject with a vaguer message.
           if (document === null || document === undefined) return { id, error: 'file is empty' };
@@ -348,7 +388,7 @@ export class YamlCurriculumDatastore extends ICurriculumCatalog {
     const [subject, work, ...rest] = id.split('/');
     if (rest.length || !SUBJECT_IDS.includes(subject) || !work || !CURRICULUM_ID_RE.test(work)) return null;
     return this.#courseV2(subject, work)
-      ? this.#courseConfig(subject, work)
+      ? structuredClone(this.#courseConfig(subject, work))
       : loadYamlSafe(path.join(this.#workDir(subject, work), 'work')) ?? null;
   }
 

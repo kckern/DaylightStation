@@ -475,7 +475,7 @@ describe('ScorePlayer — guided Learn composition', () => {
 // clicks the target mode's row in the now-open dialog, same as the old tab click.
 const pickMode = (label) => {
   act(() => { h.crumbs[h.crumbs.length - 1]?.onClick?.(); });
-  act(() => { screen.getByText(label).click(); });
+  act(() => { within(screen.getByRole('group', { name: 'Score mode' })).getByText(label).click(); });
 };
 
 // Three systems of one bar each, two notes to a bar, in a 650px window: systems
@@ -1588,10 +1588,10 @@ describe('ScorePlayer — Polish mode (transport-driven)', () => {
     renderPlayer(); // opens in Listen
     await act(async () => {});
     loopSecondMeasure(); // armed in Learn — the only mode that holds a range
-    pickMode('Listen');
+    pickMode('Listen'); // choosing Listen plays at once, from the top (2026-11-30)
     expect(screen.queryByRole('button', { name: 'Toggle loop' })).toBeNull(); // released with its chrome
-    screen.getByRole('button', { name: 'Play' }).click(); // Listen always plays immediately (no count-in — wave-3 A)
     await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(3000)); // where wave-2 would have wrapped several times
     expect(emitted.filter(([ev]) => ev === 'score.transport.loop-wrap')).toEqual([]); // Listen does not loop
     // Now drill in Polish — which arrives with no range at all.
@@ -2722,6 +2722,58 @@ describe('ScorePlayer — Listen mode', () => {
     expect(h.sendPanic).toHaveBeenCalled(); // no droning chord
   });
 
+  // ONE TAP TO HEAR IT (2026-11-30): children left Learn for Listen 27 times in a week, then tapped the
+  // score (up to 13 times) before finding Play; median 17 s from opening a piece to hearing it.
+  describe('one tap to hear it', () => {
+    const plays = () => getRecentEvents(500).filter((e) => e.event === 'score.transport.play' && e.data?.mode === 'listen');
+    const requests = () => getRecentEvents(500).filter((e) => e.event === 'score.listen.play-request');
+
+    it('choosing Listen in the mode sheet plays at once, from the top', async () => {
+      h.layoutExtras = { tempoEntries: [{ onsetQuarter: 0, bpm: 60 }] };
+      renderPlayer();
+      enterLearn();
+      tapScore(220); // the cursor somewhere mid-piece
+      const before = plays().length;
+      pickMode('Listen');
+      await act(async () => {});
+      expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+      expect(plays().slice(before)).toEqual([expect.objectContaining({ data: expect.objectContaining({ step: 0 }) })]);
+      expect(requests().at(-1).data).toMatchObject({ scoreId: 'files:mary.musicxml', via: 'mode-sheet', step: 0 });
+    });
+
+    it('a tap on the music while Listen is stopped plays from there; a tap while playing only moves it', async () => {
+      h.layoutExtras = { tempoEntries: [{ onsetQuarter: 0, bpm: 60 }] };
+      renderPlayer(); // opens in Listen, stopped
+      await act(async () => {});
+      expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+      const before = plays().length;
+      tapScore(220);
+      await act(async () => {});
+      expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+      expect(plays().slice(before)).toEqual([expect.objectContaining({ data: expect.objectContaining({ step: 2 }) })]);
+      expect(requests().at(-1).data).toMatchObject({ via: 'score-tap', step: 2 });
+      tapScore(160);
+      await act(async () => {});
+      expect(plays().length).toBe(before + 1);
+    });
+
+    it('the Learn path offers Listen: one tap plays the whole piece from the top', async () => {
+      h.config = { keyboard: { startNote: 21, endNote: 108 }, sheetmusic: { learn: { certification: { testOutFirst: false } } } };
+      h.layoutExtras = { tempoEntries: [{ onsetQuarter: 0, bpm: 60 }],
+        measures: [{ number: 1, firstStep: 0, lastStep: 1 }, { number: 2, firstStep: 2, lastStep: 3 }],
+        measureBounds: [{ left: 80, right: 190, top: 10, bottom: 210 }, { left: 190, right: 310, top: 10, bottom: 210 }] };
+      renderPlayer();
+      await act(async () => {});
+      const before = plays().length;
+      fireEvent.click(within(screen.getByRole('navigation', { name: 'Passages in this piece' })).getByRole('button', { name: 'Listen to the whole piece' }));
+      await act(async () => {});
+      expect(h.crumbs[h.crumbs.length - 1]).toMatchObject({ label: 'Listen' });
+      expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+      expect(plays().slice(before)).toEqual([expect.objectContaining({ data: expect.objectContaining({ step: 0 }) })]);
+      expect(requests().at(-1).data).toMatchObject({ via: 'learn-path', step: 0 });
+    });
+  });
+
   it('does NOT send a DESELECTED staff — roles route audio (H5)', async () => {
     h.layoutExtras = {
       tempoEntries: [{ onsetQuarter: 0, bpm: 60 }],
@@ -2953,10 +3005,9 @@ describe('ScorePlayer — Listen mode', () => {
     pickMode('Listen');
     await act(async () => {});
     expect(screen.queryByRole('button', { name: 'Toggle loop' })).toBeNull(); // released with its chrome
-    expect(screen.getByText('m 2 / 2')).toBeTruthy(); // where the range left the cursor
-    screen.getByRole('button', { name: 'Play' }).click(); // Listen always plays immediately (no count-in — wave-3 A)
-    await act(async () => {});
-    act(() => vi.advanceTimersByTime(1100 + POLISH_TAIL_MS)); // past the final step @60bpm → the run completes
+    // Choosing Listen plays at once, from the top, not from where the range left the cursor (2026-11-30).
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(2100 + POLISH_TAIL_MS)); // past the final step @60bpm → the run completes
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument(); // finished, never wrapped
     expect(screen.getByText('m 1 / 2')).toBeTruthy(); // …and the cursor went home, not to an in-point
     // Completion still flushes the audio plane (sendsAudio): the delayed panic
@@ -3042,10 +3093,8 @@ describe('ScorePlayer — Listen mode', () => {
     enterLearnGate(160);
     pickMode('Listen');
     await act(async () => {});
-    expect(screen.getByText('m 2 / 2')).toBeTruthy(); // where the range left the cursor
-    screen.getByRole('button', { name: 'Play' }).click(); // Listen always plays immediately (no count-in — wave-3 A)
-    await act(async () => {});
-    act(() => vi.advanceTimersByTime(200)); // where wave-2 armed the zero-span dwell
+    // Choosing Listen plays at once, from the top (2026-11-30), through the tail measure to the end.
+    act(() => vi.advanceTimersByTime(2200)); // past where wave-2 armed the zero-span dwell, to the run's end
     expect(wraps()).toEqual([]);            // …nothing is armed: Listen holds no range
     // Non-vacuous anchor (log-based — see the comment above): the run really
     // started and really reached onDone, so the negatives below aren't

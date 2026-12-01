@@ -107,3 +107,22 @@ describe('listForLearner', () => {
     expect(rows.map((r) => r.sessionId)).toEqual(['ses_new']);
   });
 });
+
+// 2026-11-30 perf: the queue's files are parsed once per change, not per read.
+describe('parse cache', () => {
+  it('re-reads nothing unchanged, sees every write, and hands out copies', async () => {
+    const { default: yaml } = await import('js-yaml');
+    const { vi } = await import('vitest');
+    await store.enqueue([item({ sessionId: 'ses_c', itemId: 'q1' })]);
+    const first = await store.listPending();
+    const load = vi.spyOn(yaml, 'load');
+    first[0].reason = 'tampered';
+    const second = await store.listPending();
+    expect(load).not.toHaveBeenCalled();
+    expect(second).toHaveLength(1);
+    expect(second[0].reason).toBe('free_response');
+    load.mockRestore();
+    await store.enqueue([item({ sessionId: 'ses_c', itemId: 'q2' })]);
+    expect((await store.listPending()).map((i) => i.itemId).sort()).toEqual(['q1', 'q2']);
+  });
+});

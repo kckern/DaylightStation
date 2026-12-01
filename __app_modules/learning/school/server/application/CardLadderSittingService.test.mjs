@@ -73,6 +73,9 @@ describe('CardLadderSittingService', () => {
     ({ item, progress } = await service.respond({ userId: 'test-learner', sittingId: opened.sittingId, itemId: item.id, response: { done: true } }));
     expect(item.type).toBe('summary');
     expect(progress).toMatchObject({ phase: 'summary', matchToday: true });
+    // The result card's climb row: each card that moved up today, with its term.
+    expect(item.movedUp.map((m) => m.wordId).sort()).toEqual(['gawi', 'pul']);
+    expect(item.movedUp.find((m) => m.wordId === 'gawi')).toMatchObject({ term: lexicon.entries.get('gawi').term, from: { state: 'new' }, to: { state: 'mastered' } });
   });
 
   it('hasMatch is false once a quiz ends with nothing verified', async () => {

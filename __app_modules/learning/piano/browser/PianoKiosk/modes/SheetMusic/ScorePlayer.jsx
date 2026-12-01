@@ -104,6 +104,8 @@ const TRANSPORT_TICK_MS = 100;
 // (audit H4b): an arm gates the seek branch of onScoreClick, so a forgotten one
 // silently disables tap-to-seek.
 const SELECT_IDLE_MS = 15000;
+/** How long a one-tap Listen request may wait for Listen mode, the engraving and a stopped transport. */
+const LISTEN_PLAY_WAIT_MS = 3000;
 
 // How long Learn's cursor may sit on one both-hands step before the hands split is
 // offered on the score (audit H3).
@@ -1626,6 +1628,9 @@ export default function ScorePlayer({ score: scoreMeta }) {
     // seek positions come from the unscaled stepTimeline, so scale to match.
     transport.seek((stepTimeline[target]?.t ?? 0) / tempoMult);
     if (mode === 'polish' && transport.playing) resyncPolishClick();
+    // Listen, stopped: a tap on the music plays from there (2026-11-30). Children tapped the score expecting
+    // sound (up to 13 taps before finding Play), and a stray tap left Play starting mid-piece.
+    if (mode === 'listen' && !transport.playing) requestListenPlayRef.current?.('score-tap');
   }, [resyncPolishClick, mode, sendsAudio, pageBy, events, transport, stepTimeline, silenceScheduled, tempoMult, arming, commitEndpoint, layout.measures, range, logger, countIn, scale, tapIntent, voidCycle, roadmapLearn, selectionPhase, selectionAnchor, armedSelectionEdge, measureRects, practice, saveCustomRange]);
 
   // Single unmount teardown: immediate silence + one delayed panic (see the
@@ -2064,6 +2069,35 @@ export default function ScorePlayer({ score: scoreMeta }) {
   // Remote-play auto-start: once the score is engraved and the transport is
   // ready, press play exactly the way a finger would (same toggleRun, same
   // count-in rules). One-shot — a user pausing afterwards stays paused.
+  // ONE TAP TO HEAR IT (2026-11-30). Choosing Listen in the mode sheet, the Learn path's Listen, or a tap on
+  // the music while Listen is stopped plays at once, the way a finger on Play would (same toggleRun). The
+  // first two play from the top. A request waits for Listen mode, an engraved score and a stopped transport,
+  // and lapses after LISTEN_PLAY_WAIT_MS so a late commit never starts music nobody asked for any more.
+  const [listenPlay, setListenPlay] = useState(null);
+  const requestListenPlay = useCallback((via, { fromTop = false } = {}) => {
+    if (fromTop) setStep(0);
+    setListenPlay({ via, at: Date.now() });
+  }, []);
+  const requestListenPlayRef = useRef(requestListenPlay);
+  requestListenPlayRef.current = requestListenPlay;
+  useEffect(() => {
+    if (!listenPlay) return;
+    if (mode !== 'listen' || Date.now() - listenPlay.at > LISTEN_PLAY_WAIT_MS) { setListenPlay(null); return; }
+    if (!(events.length > 0 && layoutFresh) || running) return;
+    setListenPlay(null);
+    logger.info('score.listen.play-request', { scoreId: scoreMeta.id, via: listenPlay.via, step: stepRef.current });
+    toggleRun();
+  }, [listenPlay, mode, events.length, layoutFresh, running, toggleRun, logger, scoreMeta.id]);
+  const onModePick = useCallback((id) => {
+    const playNow = id === 'listen' && mode !== 'listen';
+    onMode(id);
+    if (playNow) requestListenPlay('mode-sheet', { fromTop: true });
+  }, [mode, onMode, requestListenPlay]);
+  const hearPiece = useCallback(() => {
+    onMode('listen');
+    requestListenPlay('learn-path', { fromTop: true });
+  }, [onMode, requestListenPlay]);
+
   const autoStartedRef = useRef(false);
   useEffect(() => {
     if (!autoplayMode || autoStartedRef.current) return;
@@ -2743,7 +2777,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
       {railVisible && (
         <PassagePath model={rail} boardOpen={Boolean(passageBoard)}
           onSelect={(passageId) => selectRailPassage(passageId, 'rail')} onOpen={practiceRailPassage}
-          onOpenBoard={togglePassageBoard} />
+          onOpenBoard={togglePassageBoard} onListen={keyOnly ? null : hearPiece} />
       )}
 
       {keyboardVisible && !roadmapLearn && (
@@ -2761,7 +2795,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
         open={modeSheetOpen}
         onClose={() => setModeSheetOpen(false)}
         mode={mode}
-        onPick={onMode}
+        onPick={onModePick}
       />
 
       {!roadmapLearn && <ScoreTransportBar

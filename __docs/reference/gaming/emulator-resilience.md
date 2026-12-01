@@ -413,17 +413,34 @@ device keeps them in. The runner's settings refer to it too (`rgui_config_direct
 **`GET /api/v1/emulator/handheld/presentation/:runner?w=&h=`** answers
 `{ files: [{ path, bytes, sha256, url }], viewports: { <Core>: { custom_viewport_x, _y,
 _width, _height } } }` for a screen of `w` x `h` pixels (computed for landscape: the
-longer side is the width). Each viewport places the picture in the bezel opening of the
-system's manifest (`presentation.screen`), by `application/handheldViewport.mjs`, the same
-maths the game tablet's generator uses (`_extensions/game-tablet/retroarch/viewport.mjs`
-re-exports it). The opening is taken as a share of the box the bezel is drawn in: when the
-core's override turns on `input_overlay_auto_scale` and its overlay declares
-`overlay0_aspect_ratio`, RetroArch keeps that aspect, centred, on a wider screen (a 16:9
-bezel on a 19.5:9 phone), so the box is that width; otherwise (a narrower screen, or no
-aspect declared) the bezel is stretched and the box is the whole screen. Every overlay in
-the presentation also sets `overlayN_block_x_separation` and `_y_separation`: auto-scale
-otherwise pushes each button toward the screen edges, away from the button painted on the
-bezel, which doubled the d-pad and Select/Start on the phone. 400 without a sane screen size, 404 for a runner without a presentation.
+longer side is the width), by `application/handheldPicture.mjs`, in three steps that
+match what the device draws:
+
+1. **The opening** is measured from the art of the overlay the core's override names
+   (`input_overlay`): overlay0's pieces composited where RetroArch puts them, and the
+   see-through run along the middle row and column (so rounded corners do not shrink it).
+   It is measured once per set of file digests and cached. The manifest's
+   `presentation.screen` is the web bezel's opening, other art; it stands in only when the
+   overlay cannot be measured (`emulator.handheld.overlay_opening_unmeasured`).
+2. **The bezel on the screen**, as RetroArch 1.22 lays out an overlay with
+   `input_overlay_auto_scale` (`input_driver.c`, `input_overlay_parse_layout` and
+   `input_overlay_scale`): it keeps `overlay0_aspect_ratio` (16:9 when not declared, 9:16
+   when the name says portrait), shrunk on the screen's longer axis about the centre. So a
+   16:9 bezel is letterboxed on the tablet's 16:10 (1920x1080 at y 60) and pillarboxed on a
+   19.5:9 phone. With `overlay0_auto_x_separation` / `_y_separation` the pieces either side
+   of the middle are moved to the screen edges instead, and the opening grows (the Genesis
+   bezel, 2.22:1, is drawn edge to edge on the tablet). Without auto-scale the overlay is
+   stretched to the screen.
+3. **The picture in the opening**, centred. The LCD handhelds (Game Boy, Color, Advance)
+   get the largest whole multiple of their pixels that fits, when it fills at least 80% of
+   the opening (the dot-matrix grid is even only at a whole multiple: 5x the Game Boy,
+   800x720, and 3x the Advance, 720x480, on both the tablet and the phone); otherwise their
+   own aspect. A TV console gets 4:3, let out by up to a tenth either way to fill the tube.
+
+Every overlay in the presentation sets `overlayN_block_x_separation` and `_y_separation`.
+Those flags govern RetroArch's manual layout settings; a separation that pushes buttons
+toward the screen edges, away from the button painted on the bezel, is what doubled the
+d-pad and Select/Start on the phone. 400 without a sane screen size, 404 for a runner without a presentation.
 **`GET .../presentation/:runner/file?path=`** serves one listed file (ranged). A path may
 hold spaces in a segment ("Genesis Plus GX"), never `..`, an empty segment or a leading
 dot, and stays inside the folder.

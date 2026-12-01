@@ -91,9 +91,11 @@ describe('Enter mirrors Space outside typing', () => {
     expect(onRespond).toHaveBeenCalledWith({ done: true });
   });
 
-  it('summary: Enter is Done', () => {
+  it('summary: Enter settles the cheer, then takes the primary', () => {
     const onExit = vi.fn();
     render(<SummaryItem item={{ quizzed: 2 }} onExit={onExit} onRespond={vi.fn()} />);
+    act(() => { enter(); }); // the first Enter settles the cheer into the result card
+    expect(onExit).not.toHaveBeenCalled();
     enter();
     expect(onExit).toHaveBeenCalledTimes(1);
   });

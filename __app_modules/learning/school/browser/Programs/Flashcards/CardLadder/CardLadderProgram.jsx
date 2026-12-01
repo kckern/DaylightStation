@@ -11,6 +11,7 @@ import FlashcardItem from "./items/FlashcardItem.jsx";
 import ChoiceItem from "./items/ChoiceItem.jsx";
 import TypedItem from "./items/TypedItem.jsx";
 import SummaryItem from "./items/SummaryItem.jsx";
+import { nextAgendaItem } from "../../../result/nextAgendaItem.js";
 import DictationReadyItem from "./items/DictationReadyItem.jsx";
 import SayItem from "./items/SayItem.jsx";
 import DrillItem from "./items/DrillItem.jsx";
@@ -106,7 +107,7 @@ function remainingLabel(progress) {
  */
 export default function CardLadderProgram({ descriptor, api: injected = null, resolveAssetUrl = (id) => id, onExit = () => {} }) {
   const schoolApi = useSchoolApi();
-  const { userId = null, deckId = null, test = false, scenario = null, title = null, entry = null } = descriptor ?? {};
+  const { userId = null, deckId = null, test = false, scenario = null, title = null, entry = null, unitId = null } = descriptor ?? {};
   const scopedApi = useCardLadderApi({ test });
   const api = injected ?? scopedApi;
   // One trace per mount (spec §8) — created once, bound to the cardLadderLog
@@ -716,6 +717,10 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
   // The error screen's only way out has a key too.
   useCardLadderKeys({ ' ': onExit, enter: onExit }, { enabled: Boolean(started && error) });
 
+  // The result card's next step: read once per summary from the board's
+  // picture of today, skipping this deck's own (still-pending) disc.
+  const onSummary = item?.type === 'summary';
+  const nextUp = useMemo(() => (onSummary && !test ? nextAgendaItem(userId, { excludeUnitIds: [unitId] }) : null), [onSummary, test, userId, unitId]);
   let body = <p className="wl-loading">Loading…</p>;
   if (!started) {
     body = <CardLadderStartCard intro={intro} fallbackTitle={title} onStart={start} onDictation={(review) => startDictation('start', { review })} onReview={() => reviewFlashcards('start')} onPosterFailed={posterFailed} />;
@@ -752,14 +757,17 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     } else {
       body = (
         <SummaryItem
-          key={key} item={item} langs={session.langs} onRespond={respond} onLearnMore={learnMore} busy={busy} onExit={done}
+          key={key} item={item} langs={session.langs} progress={progress} next={nextUp}
+          onRespond={respond} onLearnMore={learnMore} busy={busy} onExit={done}
           dictation={intro?.dictation ?? null} onDictation={startDictation}
-          hold={['quiz_ready', 'retry_ready', 'review'].includes(assessment?.stage)}
         />
       );
     }
   }
-  const pct = progress?.capMs ? Math.min(100, Math.round((progress.activeMs / progress.capMs) * 100)) : 0;
+  // Once the day counts the bar is full: a part-filled bar beside "Today
+  // counts" read as half finished (2026-11-30). The minutes stay on the card.
+  const pct = progress?.doneToday ? 100
+    : progress?.capMs ? Math.min(100, Math.round((progress.activeMs / progress.capMs) * 100)) : 0;
   const remaining = remainingLabel(progress);
   return (
     <CardLadderStage>

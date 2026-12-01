@@ -13,7 +13,8 @@ const setup = () => {
     listOverrides: vi.fn(async () => ['1', '9']),
     getEdl: vi.fn(async (rk) => (rk === '1' || rk === '9' ? { title: rk === '9' ? 'Zed' : 'Back to the Future', sourceRef: { workId: Number(rk), tagSetId: 1 } }
       : rk === '2' ? { title: 'Annie' } : null)),
-    getRefinedEdl: vi.fn(async ({ workId }) => (workId === 1 ? { year: 1985, scenes: [], certification: { level: 'machine' } } : { certification: { level: 'none' } })),
+    // As the repository: no refined EDL for an EDL with no source ids.
+    getRefinedEdl: vi.fn(async (edl) => (edl?.sourceRef?.workId == null ? null : edl.sourceRef.workId === 1 ? { year: 1985, scenes: [], certification: { level: 'machine' } } : { certification: { level: 'none' } })),
     getOverride: vi.fn(async (rk) => (rk === '1' ? { review: { 'cue:a': { span: [1, 2] } } } : null)),
   };
   const records = { 1: { runs: [{ status: 'failed', step: 'refine', steps: [{ name: 'refine', error: 'boom' }] }], audit: { ok: true, digest: 'D', rows: [{ id: 'cue:a', in: 1, out: 2 }, { id: 'cue:b', in: 3, out: 4 }] } } };
@@ -154,12 +155,24 @@ describe('ContentFilterLibrary', () => {
       expect(active.films.find((f) => f.ratingKey === '2')).toMatchObject({ match: 'unmatched', job: { status: 'running' } });
       expect(active.meta.deferred.unmatched).toBe(0);
     });
+    it('a film with a run in progress carries what its card shows: kind, start, steps and the measured count (2026-11-30)', async () => {
+      const { jobs, lib } = withPlex(plexWith(['1', '9']));
+      jobs.record.mockImplementation(async (rk) => (rk === '1' ? { runs: [{ status: 'running', step: 'refine', kind: 'make', steps: [
+        { name: 'preflight', status: 'done', startedAt: '2026-11-30T18:49:30Z', log: ['x'] },
+        { name: 'refine', status: 'running', startedAt: '2026-11-30T18:49:41Z', progress: { phase: 'measure', done: 5, total: 22, firstAt: '2026-11-30T19:40:00Z', recent: [{ cue: 'a' }] } },
+      ] }] } : null));
+      const film = (await lib.list({})).films.find((f) => f.ratingKey === '1');
+      expect(film.job).toEqual({ status: 'running', step: 'refine', error: null, kind: 'make', startedAt: '2026-11-30T18:49:30Z', steps: [
+        { name: 'preflight', status: 'done' },
+        { name: 'refine', status: 'running', progress: { phase: 'measure', done: 5, total: 22, firstAt: '2026-11-30T19:40:00Z' } },
+      ] });
+    });
     it("view 'active' leaves out untouched rough films and films not matched to Plex, counting them", async () => {
       const plex = plexWith(['1', '9']);
       const { repo, lib } = withPlex(plex);
       repo.getEdl.mockImplementation(async (rk) => (rk === '1' || rk === '9' ? { title: rk === '9' ? 'Zed' : 'Back to the Future', year: 2001, sourceRef: { workId: Number(rk), tagSetId: 1 } }
         : rk === '2' ? { title: 'Annie' } : null));
-      repo.getRefinedEdl.mockImplementation(async ({ workId }) => (workId === 1 ? { year: 1985, scenes: [], certification: { level: 'machine' } } : null));
+      repo.getRefinedEdl.mockImplementation(async (edl) => (edl?.sourceRef?.workId === 1 ? { year: 1985, scenes: [], certification: { level: 'machine' } } : null));
       const all = await lib.list({});
       const active = await lib.list({ view: 'active' });
       expect(all.films.map((f) => f.ratingKey).sort()).toEqual(['1', '2', '9']);
@@ -195,8 +208,9 @@ describe('ContentFilterLibrary', () => {
       getLibrarySections: vi.fn(async () => ({ MediaContainer: { Directory: [{ key: '1', type: 'movie' }] } })),
       getContainer: vi.fn(async () => ({ MediaContainer: { Metadata: items } })),
     });
-    const build = ({ map, unmatched = {}, edls, items, overrides = [], parked = {} }) => {
+    const build = ({ map, unmatched = {}, edls, items, overrides = [], parked = {}, edlKeys = null }) => {
       const repo = {
+        ...(edlKeys ? { listEdls: vi.fn(async () => edlKeys) } : {}),
         getParkedEdl: vi.fn(async (rk) => parked[rk] || null),
         getMatchIndex: vi.fn(async () => ({ map, unmatched })),
         listOverrides: vi.fn(async () => overrides),
@@ -267,6 +281,23 @@ describe('ContentFilterLibrary', () => {
         items: [{ ratingKey: '2', title: 'Casino Royale', year: 1954 }] });
       expect(await lib.matchOf('2')).toMatchObject({ match: 'unmatched', title: 'Casino Royale', year: 2006, unmatched: { text: 'Plex has the 1954 film' } });
       expect(await lib.matchOf('404')).toMatchObject({ match: 'unmatched', unmatched: { reason: 'not-in-plex' } });
+    });
+    it('an EDL from another source (no VidAngel work) is listed and searchable by its own title; a VidAngel EDL the index left out is not', async () => {
+      const videoskip = { title: 'Home Alone', year: 1990, runtimeUnalteredSec: 6174, source: 'videoskip', sourceRef: { skipFileId: 362 } };
+      const lib = build({ map: { 'plex:1': m('Back to the Future', 11) },
+        edls: { 1: e('Back to the Future', 1985, 11), 2: e('Back to the Future', 1985, 11), 7: videoskip, 8: { title: 'Wrong', year: 1990, runtimeUnalteredSec: 6000, sourceRef: {} } },
+        edlKeys: ['1', '2', '7', '8'],
+        items: [{ ratingKey: '1', title: 'Back to the Future', year: 1985 }, { ratingKey: '7', title: 'Home Alone', year: 1990, duration: 6180 * 1000 }, { ratingKey: '8', title: 'Wrong', year: 1954 }] });
+      const { films, meta } = await lib.list({});
+      const by = Object.fromEntries(films.map((f) => [f.ratingKey, f]));
+      expect(Object.keys(by).sort()).toEqual(['1', '7', '8']);
+      expect(by['7']).toMatchObject({ title: 'Home Alone', year: 1990, stage: 'rough', match: 'verified', linked: true });
+      expect(by['7'].thumb).toMatch(/metadata\/7\/thumb/);
+      // Its key still has to be the film: another year's film is not matched.
+      expect(by['8']).toMatchObject({ match: 'unmatched', unmatched: { reason: 'year-mismatch' } });
+      expect(meta).toMatchObject({ total: 3, verified: 2 });
+      expect((await lib.list({ q: 'home alone' })).films.map((f) => f.ratingKey)).toEqual(['7']);
+      expect((await lib.matchOf('7')).match).toBe('verified');
     });
     it('a search lists both sections; each film carries its match', async () => {
       const lib = build({ map: { 'plex:1': m('Robin Hood', 11), 'plex:2': m('Robin Hood', 12) },

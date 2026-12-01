@@ -106,9 +106,13 @@ export function buildMoments(cues, scenes) {
         category: c.category || null,
         scene: scene || null,
         cue: c,
+        coreIn: Number.isFinite(c.coreIn) ? c.coreIn : c.in,
+        coreOut: Number.isFinite(c.coreOut) ? c.coreOut : out,
       });
     } else {
       if (out > m.out) m.out = out;
+      const core = Number.isFinite(c.coreOut) ? c.coreOut : out;
+      if (core > m.coreOut) m.coreOut = core;
       if ((RANK[c.effect] || 0) > (RANK[m.effect] || 0)) m.effect = c.effect;
     }
   }

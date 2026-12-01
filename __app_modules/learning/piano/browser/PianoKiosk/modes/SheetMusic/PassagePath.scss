@@ -56,10 +56,10 @@
   &__token[aria-pressed='true'] &__disc { outline: 3px solid var(--piano-fg); outline-offset: 2px; }
   // The half a step down is practising wears the same ring as the unit being worked on.
   &__token[data-step-down] &__disc { outline: 3px solid var(--piano-fg); outline-offset: 2px; }
-  // The play disc: on the target, the token a tap opens.
+  // The practice mark: on the target, the token a tap opens. The Learn target, never a ▶ (a ▶ reads "play the music").
   &__play {
-    position: absolute; right: -5px; bottom: -3px; width: 26px; height: 26px; box-sizing: border-box; padding: 5px 4px 5px 6px;
-    display: grid; border-radius: 50%; border: 2px solid var(--piano-surface-1, #1c1c23);
+    position: absolute; right: -5px; bottom: -3px; width: 26px; height: 26px; box-sizing: border-box; padding: 0;
+    display: grid; place-items: center; font-size: 15px; border-radius: 50%; border: 2px solid var(--piano-surface-1, #1c1c23);
     background: var(--piano-accent); color: var(--piano-accent-ink);
   }
   &__bars {
@@ -90,7 +90,12 @@
 
   // The level ladder at the right end (LevelLadder.scss).
   &__ladder { flex: 0 0 auto; }
-  &__all {
+  &[data-listen] { grid-template-columns: 11rem minmax(0, 1fr) auto auto auto; }
+  // A narrow screen keeps Listen as its headphones alone, so the passages keep their room.
+  @media (max-width: 900px) {
+    &__listen { padding: 0 var(--sp-3, 12px); span { display: none; } }
+  }
+  &__all, &__listen {
     display: flex; align-items: center; gap: 0.45rem; min-height: 3.25rem; padding: 0 var(--sp-4, 16px);
     border: 2px solid var(--piano-border); border-radius: var(--r-md, 12px);
     background: var(--piano-surface-2, #2a2a33); color: var(--piano-fg); font-size: 1.15rem; font-weight: 800;
@@ -160,10 +165,10 @@
     &[data-kind='socket'] { border-style: dashed; border-color: var(--piano-silver); }
     &[aria-current='step'] { outline: 3px solid var(--piano-fg); outline-offset: 1px; }
   }
-  // The single next marker: the play disc on the unit a tap on the path opens.
+  // The single next marker: the practice mark on the unit a tap on the path opens.
   &__play {
-    position: absolute; right: -4px; bottom: -2px; width: 34px; height: 34px; box-sizing: border-box; padding: 7px 6px 7px 9px;
-    display: grid; border-radius: 50%; border: 2px solid var(--piano-bg); background: var(--piano-accent); color: var(--piano-accent-ink);
+    position: absolute; right: -4px; bottom: -2px; width: 34px; height: 34px; box-sizing: border-box; padding: 0;
+    display: grid; place-items: center; font-size: 19px; border-radius: 50%; border: 2px solid var(--piano-bg); background: var(--piano-accent); color: var(--piano-accent-ink);
   }
   &__steps {
     display: flex; gap: 4px; width: 100%; max-width: 8rem;

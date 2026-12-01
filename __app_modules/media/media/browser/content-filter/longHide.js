@@ -17,7 +17,8 @@ export function convertLongHides(out, treatments) {
   const max = maxHideSec(treatments);
   const none = { runs: 0, sec: 0 };
   if (max == null) return none;
-  const members = out.filter((c) => BLURS.has(c.effect) && isWholeFrame(c)).sort((a, b) => a.in - b.in || a.out - b.out);
+  // A blur the parent ruled on a part plays as chosen, however long (owner, 2026-11-30).
+  const members = out.filter((c) => BLURS.has(c.effect) && isWholeFrame(c) && !c.ruled).sort((a, b) => a.in - b.in || a.out - b.out);
   if (!members.length) return none;
   const runs = [];
   for (const c of members) {

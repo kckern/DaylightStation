@@ -19,7 +19,8 @@ import { resolveEffectiveCues, pictureOverlaps, TONE_MAX_SEC } from '../../brows
 import { cueModality } from '../../../../../shared/contracts/content-filter/cueModality.mjs';
 import { LANGUAGE_GROUPS, languageGroupOf, groupOfTerm } from '../../../../../shared/contracts/content-filter/languageGroups.mjs';
 import { mergeProfilePatch } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
-import { refinedEdlName } from '../../server/domain/content-filter/refine/refinedEdl.mjs';
+import { refinedEdlNameOf } from '../../server/domain/content-filter/refine/refinedEdl.mjs';
+import { isRefinedEdl } from '../../../../../shared/contracts/content-filter/refinedTimebase.mjs';
 import { reviewRows, REVIEW_ROWS_VERSION } from './reviewRows.mjs';
 import { certify } from '../../server/domain/content-filter/refine/certification.mjs';
 
@@ -136,7 +137,7 @@ export function computeAudit({ edl, profile, override, part = null, refineReview
 
   // Household nudges count (certification.mjs): a nudge that uncovers a word blocks.
   const nudged = Object.values(overrides).some((ov) => Number.isFinite(ov?.startMs) || Number.isFinite(ov?.endMs));
-  const cert = edl?.timebase?.clock === 'vidangel' && nudged
+  const cert = isRefinedEdl(edl) && nudged
     ? certify(edl, { at: edl.certification?.machine?.at ?? null, cueOverrides: overrides })
     : (edl?.certification || {});
   // hard: picture overlap - the player never composes stacked picture effects; one entry per group
@@ -198,8 +199,9 @@ export function loadCascade({ rk, flags = {}, mediaFilterDir, dataFilterDir }) {
   if (!existsSync(rawPath)) throw new Error(`No EDL for ${rk} (${rawPath})`);
   const raw = readYaml(rawPath);
   let edl = raw;
-  if (raw.sourceRef?.workId != null && raw.sourceRef?.tagSetId != null) {
-    const refinedPath = path.join(mediaFilterDir, 'refined', refinedEdlName(raw));
+  const refinedName = refinedEdlNameOf(raw); // any source with a refined EDL (VidAngel, VideoSkip)
+  if (refinedName) {
+    const refinedPath = path.join(mediaFilterDir, 'refined', refinedName);
     if (existsSync(refinedPath)) edl = readYaml(refinedPath);
   }
   const name = String(flags.profile || 'family').replace(/[^a-z0-9_-]/gi, '');

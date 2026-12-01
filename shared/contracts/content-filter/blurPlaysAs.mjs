@@ -19,7 +19,9 @@ export function maxHideSec(treatments) {
  * hide limit that becomes a hidden picture.
  * @returns {'blur'|'full-blur'|'blackout'}
  */
-export function blurPlaysAs({ tracked, spanSec }, maxHide) {
+export function blurPlaysAs({ tracked, spanSec, ruled = false }, maxHide) {
   if (tracked) return 'blur';
+  // A Blur the parent chose on the part plays as the whole picture however long (owner, 2026-11-30).
+  if (ruled) return 'full-blur';
   return maxHide != null && spanSec > maxHide ? 'blackout' : 'full-blur';
 }

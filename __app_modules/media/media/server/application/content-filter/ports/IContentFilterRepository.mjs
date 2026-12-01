@@ -17,15 +17,15 @@ export class IContentFilterRepository {
   }
 
   /**
-   * The shareable refined EDL for a VidAngel tag set (cues on VidAngel's clock), or null.
-   * @param {{ workId: number|string, tagSetId: number|string }} _ref
+   * The shareable refined EDL of a film (its cues on its source's clock), or null.
+   * @param {object} _edl the film's rough EDL (getEdl); null when its source has no refined EDL (refinedEdlNameOf)
    */
-  async getRefinedEdl(_ref) {
+  async getRefinedEdl(_edl) {
     throw new Error('IContentFilterRepository.getRefinedEdl not implemented');
   }
 
   /** Write a refined EDL back (scenes, card drafts). */
-  async saveRefinedEdl(_ref, _edl) {
+  async saveRefinedEdl(_edl, _refined) {
     throw new Error('IContentFilterRepository.saveRefinedEdl not implemented');
   }
 
@@ -63,6 +63,9 @@ export class IContentFilterRepository {
   async getOverride(_ratingKey) {
     throw new Error('IContentFilterRepository.getOverride not implemented');
   }
+
+  /** Rating keys of every rough EDL file (any source). Optional: a library without it lists indexed films only. */
+  async listEdls() { return []; }
 
   /** Rating keys of every title with an override. */
   async listOverrides() {

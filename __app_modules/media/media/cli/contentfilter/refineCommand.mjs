@@ -9,7 +9,7 @@
  *   <mediaDir>/content-filter/refine/<rk>/words-<part>.json   transcript cache
  *   <mediaDir>/content-filter/refine/<rk>/log.jsonl           one line per model call
  *   <mediaDir>/content-filter/refine/<rk>/art/                images the model saw
- *   <mediaDir>/content-filter/refined/<workId>-<tagSetId>.edl.yml shareable refined EDL (VidAngel clock)
+ *   <mediaDir>/content-filter/refined/<name> shareable refined EDL (the source clock; refinedEdlNameOf)
  *   <mediaDir>/content-filter/refine/<rk>/results-<part>.json raw results (.partial.json for a filtered run)
  *   <dataDir>/household/content-filter/overrides/<rk>.yml     merged (--write)
  *   <dataDir>/household/content-filter/review/<rk>.refine.yml unknowns, give-ups, kept-manual
@@ -70,6 +70,8 @@ export async function runRefine({ rk, flags, args, dataFilterDir, mediaFilterDir
   const edlPath = path.join(mediaFilterDir, 'edl', `${rk}.edl.yml`);
   if (!existsSync(edlPath)) throw new Error(`No EDL for ${rk} (${edlPath})`);
   const edl = yaml.load(readFileSync(edlPath, 'utf8'));
+  // Before any work: a cue source with no refined EDL would only fail at the save, hours in.
+  refinedEdlName(edl);
   const overridePath = path.join(dataFilterDir, 'overrides', `${rk}.yml`);
   const override = existsSync(overridePath) ? yaml.load(readFileSync(overridePath, 'utf8')) || {} : {};
 
@@ -193,7 +195,7 @@ export async function runRefine({ rk, flags, args, dataFilterDir, mediaFilterDir
   mkdirSync(path.dirname(overridePath), { recursive: true });
   writeFileSync(overridePath, yaml.dump(merged, { lineWidth: 140 }));
 
-  // Shareable refined EDL: every cue on VidAngel's clock, plus anchors for other copies.
+  // Shareable refined EDL: every cue on its source's clock, plus anchors for other copies.
   // The player still reads this household's refined times from the override until it
   // learns to read refined EDLs, so the override keeps them for now.
   const vaSync = { scale: sync.scale, offsetSec: sync.offset };

@@ -28,7 +28,8 @@ vi.mock('../../../lib/hooks/useApiResource.js', () => ({
 }));
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => {
   calls.push({ path, body, method });
-  if (failNext && failNext(path, method)) throw new Error('nope');
+  const fail = failNext && failNext(path, method);
+  if (fail) throw (fail instanceof Error ? fail : new Error('nope'));
   const cue = /\/cues\/([^/]+)$/.exec(path);
   if (!ignoreEffects && method === 'PUT' && cue && body?.effect && body.effect !== 'profile') {
     payload = { ...payload, rows: payload.rows.map((r) => (r.members?.includes(cue[1]) ? { ...r, effect: body.effect, acts: true } : r)) };
@@ -64,20 +65,30 @@ const verdictLogs = () => log.info.mock.calls.filter((c) => c[0] === 'content_fi
 beforeEach(() => { resetWriteQueues(); toneLevels = []; calls.length = 0; vi.clearAllMocks(); failNext = null; pendingWrite = null; ignoreEffects = false; deferRerender = false; previewStore.reset(); payload = three(); });
 
 describe('review station keys', () => {
-  it('arrow keys move the cursor, seek 4 s ahead of it, and log it', () => {
+  it('← → seek the film 1 s (Shift 5 s) and keep the part in hand (owner, 2026-11-30)', () => {
+    const seek = vi.spyOn(previewStore, 'seekTo').mockImplementation(() => {});
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(100);
+    show();
+    press('ArrowRight'); expect(seek).toHaveBeenLastCalledWith(101);
+    press('ArrowLeft'); expect(seek).toHaveBeenLastCalledWith(99);
+    press('ArrowRight', { shiftKey: true }); expect(seek).toHaveBeenLastCalledWith(105);
+    press('ArrowLeft', { shiftKey: true }); expect(seek).toHaveBeenLastCalledWith(95);
+    expect(selected()).toBe('cue:w1');
+  });
+  it('Page Down / Page Up move the cursor, seek 4 s ahead of it, and log it', () => {
     const jump = vi.spyOn(previewStore, 'jumpToCue');
     show();
     // Arriving, the first part still to review is already in hand.
     expect(selected()).toBe('cue:w1');
-    press('ArrowRight'); expect(selected()).toBe('cue:w2');
+    press('PageDown'); expect(selected()).toBe('cue:w2');
     expect(jump).toHaveBeenLastCalledWith({ in: 20 });
-    press('ArrowLeft'); expect(selected()).toBe('cue:w1');
+    press('PageUp'); expect(selected()).toBe('cue:w1');
     expect(log.debug).toHaveBeenCalledWith('content_filter.review.cursor', expect.objectContaining({ rk: '77', rowId: 'cue:w2', via: 'key' }));
   });
   it('keys work while the video element has focus (Review Focus 1)', () => {
     show();
     const video = document.createElement('video'); video.tabIndex = 0; document.body.appendChild(video); video.focus();
-    fireEvent.keyDown(video, { key: 'ArrowRight' });
+    fireEvent.keyDown(video, { key: 'PageDown' });
     expect(selected()).toBe('cue:w2');
     video.remove();
   });
@@ -133,7 +144,7 @@ describe('review station keys', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(reviewCalls()).toHaveLength(0); expect(selected()).toBe('cue:w1');
   });
-  it('Space plays and pauses the film, even with a button focused; Enter replays the part; W plays it without', () => {
+  it('Space plays and pauses the film, even with a button focused; Enter replays the part; W peeks in place and toggles back (2026-11-30)', () => {
     const toggle = vi.spyOn(previewStore, 'togglePlay');
     const jump = vi.spyOn(previewStore, 'jumpToCue');
     const peek = vi.spyOn(previewStore, 'peek');
@@ -146,13 +157,25 @@ describe('review station keys', () => {
     expect(toggle).toHaveBeenCalledTimes(2);
     expect(selected()).toBe('cue:w1');
     press('Enter'); expect(jump).toHaveBeenLastCalledWith({ in: 10 });
-    press('w'); expect(peek).toHaveBeenCalledWith('w1');
+    jump.mockClear();
+    // W lifts the filter off the part where the film is: no seek.
+    press('w'); expect(peek).toHaveBeenCalledWith('w1', { seek: false });
+    expect(jump).not.toHaveBeenCalled();
+    // W again, or Enter while peeking, puts the filter back where the film is.
+    const unpeek = vi.spyOn(previewStore, 'unpeek');
+    previewStore.publish({ peeking: 'w1' });
+    press('Enter'); expect(unpeek).toHaveBeenCalledTimes(1);
+    expect(jump).not.toHaveBeenCalled();
+    previewStore.publish({ peeking: 'w1' });
+    press('w'); expect(unpeek).toHaveBeenCalledTimes(2);
+    expect(peek).toHaveBeenCalledTimes(1);
   });
-  it('an effect key applies the effect, replays the part with it, and records no verdict: the part waits for A', async () => {
+  it('an effect key applies the effect where the film is (no seek, 2026-11-30), and records no verdict: the part waits for A', async () => {
     const refresh = vi.spyOn(previewStore, 'refresh').mockResolvedValue(true);
     const jump = vi.spyOn(previewStore, 'jumpToCue');
     show(); jump.mockClear(); press('m');
-    await waitFor(() => expect(jump).toHaveBeenCalledWith({ in: 10 }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(jump).not.toHaveBeenCalled();
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['PUT api/v1/content-filter/77/cues/w1']);
     expect(calls[0].body).toEqual({ effect: 'mute' });
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -244,7 +267,7 @@ describe('review station keys', () => {
     show();
     press('m');
     await waitFor(() => expect(calls).toHaveLength(1));
-    press('ArrowRight');
+    press('PageDown');
     press('k');
     await waitFor(() => expect(calls).toHaveLength(2));
     // The audit answers both parts with something other than what was asked.
@@ -260,12 +283,12 @@ describe('review station keys', () => {
     show();
     press('m');
     await waitFor(() => expect(calls).toHaveLength(1));
-    press('ArrowRight');
+    press('PageDown');
     expect(selected()).toBe('cue:w2');
     pendingWrite = null; finish({});
     await waitFor(() => expect(log.info).toHaveBeenCalledWith('content_filter.review.effect', expect.objectContaining({ rowId: 'cue:w1', to: 'mute' })));
     expect(calls[0].body).toEqual({ effect: 'mute' });
-    press('ArrowLeft');
+    press('PageUp');
     expect(selected()).toBe('cue:w1');
     expect(cardFx(/^Effect: Mute/)).toBeTruthy();
   });
@@ -289,9 +312,29 @@ describe('review station keys', () => {
     start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
     await waitFor(() => expect(log.info).toHaveBeenCalledWith('content_filter.review.timing_autosaved', expect.anything()), { timeout: 4000 });
     // The static audit still shows the old span, so the draft differs from it: saved, not unsaved.
-    press('ArrowRight');
+    press('PageDown');
     expect(selected()).toBe('cue:w2');
     expect(log.info).not.toHaveBeenCalledWith('content_filter.review.unsaved_timing_blocked', expect.anything());
+  });
+  it('a timing save the server refuses says so in plain words, and the cursor names the way out (2026-11-30)', async () => {
+    const refusal = Object.assign(new Error('HTTP 400: Bad Request - {"error":"Too far."}'), { status: 400, body: { error: 'Too far.' } });
+    failNext = (path, method) => (method === 'PUT' && path.includes('/cues/') ? refusal : false);
+    show();
+    const start = screen.getByRole('slider', { name: 'Start' });
+    start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
+    expect(await screen.findByText('Timing not saved', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText('Too far.')).toBeTruthy();
+    expect(screen.queryByText(/HTTP 400/)).toBeNull();
+    expect(screen.queryByText('Saving timing…')).toBeNull();
+    press('PageDown');
+    expect(selected()).toBe('cue:w1');
+    expect(screen.getByText('This timing was not saved: Too far. Change it, or press Esc to drop it.')).toBeTruthy();
+    expect(screen.queryByText('Timing is saving: one moment, or press Esc to drop it')).toBeNull();
+    expect(log.info).toHaveBeenCalledWith('content_filter.review.unsaved_timing_blocked', expect.objectContaining({ rowId: 'cue:w1', refused: 'Too far.' }));
+    press('Escape');
+    expect(await screen.findByText('Timing change dropped.')).toBeTruthy();
+    press('PageDown');
+    expect(selected()).toBe('cue:w2');
   });
   it('the effect button stays enabled while a timing autosave is out', async () => {
     let finish;
@@ -332,8 +375,9 @@ describe('review station keys', () => {
     payload = { ...three(), job: { kind: 'send-back', status: 'running', cues: ['w2'] } };
     show();
     press('m');
-    // Once on the film card (busyText) and once as the station's message.
-    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(2));
+    // The card shows the run notice (RunLock); the station says why the key did nothing.
+    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(1)); // the station's message
+    expect(document.querySelector('.cf-runlock')).toBeTruthy(); // the card leads with the run notice (2026-11-30)
     expect(calls).toHaveLength(0);
     expect(log.info).toHaveBeenCalledWith('content_filter.review.effect_refused', { rk: '77', rowId: 'cue:w2', to: 'mute', reason: 'run' });
   });
@@ -343,7 +387,8 @@ describe('review station keys', () => {
     // The run puts the cursor on the part being refined (w2); open its list icon.
     fireEvent.click(within(document.querySelector('[data-row-id="cue:w2"]')).getByRole('button', { name: /^Effect:/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /^Mute/ }));
-    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(1)); // the station's message
+    expect(document.querySelector('.cf-runlock')).toBeTruthy(); // the card leads with the run notice (2026-11-30)
     expect(calls).toHaveLength(0);
     expect(log.info).toHaveBeenCalledWith('content_filter.review.effect_refused', expect.objectContaining({ rowId: 'cue:w2', to: 'mute', reason: 'run' }));
   });
@@ -352,7 +397,8 @@ describe('review station keys', () => {
     show();
     fireEvent.contextMenu(screen.getByRole('button', { name: 'bravo' }), { clientX: 400, clientY: 300 });
     fireEvent.click(await screen.findByRole('menuitem', { name: /^Use household settings/ }));
-    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText(RUN_BUSY_TEXT)).toHaveLength(1)); // the station's message
+    expect(document.querySelector('.cf-runlock')).toBeTruthy(); // the card leads with the run notice (2026-11-30)
     expect(calls).toHaveLength(0);
     expect(log.info).toHaveBeenCalledWith('content_filter.review.effect_refused', { rk: '77', rowId: 'cue:w2', to: 'profile', reason: 'run' });
   });
@@ -383,7 +429,7 @@ describe('review station keys', () => {
     show();
     const start = screen.getByRole('slider', { name: 'Start' });
     start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
-    press('ArrowRight');
+    press('PageDown');
     expect(selected()).toBe('cue:w1');
     expect(screen.getByText('Timing is saving: one moment, or press Esc to drop it')).toBeTruthy();
     press('a');
@@ -394,7 +440,7 @@ describe('review station keys', () => {
     press('Escape');
     expect(await screen.findByText('Timing change dropped.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Save timing/ })).toBeNull();
-    press('ArrowRight');
+    press('PageDown');
     expect(selected()).toBe('cue:w2');
   });
   it('Esc with the effect menu open closes the menu and keeps a timing change still waiting to autosave (review 2026-11-22)', async () => {
@@ -426,7 +472,7 @@ describe('review station keys', () => {
     show(); press('b');
     await new Promise((r) => setTimeout(r, 20));
     expect(calls).toHaveLength(0);
-    press('ArrowRight'); press('ArrowRight'); press('m'); press('p');
+    press('PageDown'); press('PageDown'); press('m'); press('p');
     await new Promise((r) => setTimeout(r, 20));
     expect(calls).toHaveLength(0);
     press('k');
@@ -465,7 +511,7 @@ describe('review station keys', () => {
     expect(selected()).toBe('cue:w2');
   });
   it('at the end with open rows above, says how many are still open instead', async () => {
-    show(); press('ArrowRight'); press('ArrowRight'); press('a');
+    show(); press('PageDown'); press('PageDown'); press('a');
     await waitFor(() => expect(reviewCalls()).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/2 .*still open/));
     expect(selected()).toBe('subject:p1');
@@ -513,7 +559,7 @@ describe('review station keys', () => {
     show(); press('x');
     await waitFor(() => expect(selected()).toBe('cue:w2'));
     payload = base(payload.rows.filter((r) => r.id !== 'cue:w1'));
-    press('ArrowRight'); // re-render with the new payload
+    press('PageDown'); // re-render with the new payload
     calls.length = 0; press('u');
     await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/already gone/));
     expect(calls).toHaveLength(0);
@@ -527,7 +573,7 @@ describe('review station keys', () => {
     expect([...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent)).toEqual(expect.arrayContaining(['E', 'A', 'X', 'D', 'W']));
     let keys = await menuKeys();
     expect(keys).toEqual(expect.arrayContaining(['M', 'P'])); expect(keys).not.toContain('B');
-    press('ArrowRight');
+    press('PageDown');
     keys = await menuKeys();
     expect(keys).toEqual(expect.arrayContaining(['B', 'K'])); expect(keys).not.toContain('M');
   });
@@ -570,7 +616,7 @@ describe('review station keys', () => {
     await waitFor(() => expect(log.info.mock.calls.filter((c) => c[0] === 'content_filter.review.effect')).toHaveLength(2));
     const start = screen.getByRole('slider', { name: 'Start' });
     start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
-    press('ArrowRight');
+    press('PageDown');
     unmount();
     expect(endLogs()[0][1]).toEqual(expect.objectContaining({ verdicts: 1, effects: 2, blocked: 1, refused: 0, how: 'leave' }));
   });
@@ -588,7 +634,7 @@ describe('review station keys', () => {
     show();
     const start = screen.getByRole('slider', { name: 'Start' });
     start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
-    press('ArrowRight');
+    press('PageDown');
     const blocked = log.info.mock.calls.find((c) => c[0] === 'content_filter.review.unsaved_timing_blocked');
     expect(blocked[1]).toEqual(expect.objectContaining({ own: true, others: [], draft: [expect.any(Number), expect.any(Number)], saved: [expect.any(Number), expect.any(Number)] }));
   });
@@ -621,7 +667,7 @@ describe('review station keys', () => {
     show();
     const dlg = document.createElement('div'); dlg.setAttribute('role', 'dialog');
     const inner = document.createElement('div'); inner.tabIndex = 0; dlg.appendChild(inner); document.body.appendChild(dlg); inner.focus();
-    fireEvent.keyDown(inner, { key: 'ArrowRight' });
+    fireEvent.keyDown(inner, { key: 'PageDown' });
     expect(selected()).toBe('cue:w1'); dlg.remove();
     const btn = document.createElement('button'); document.body.appendChild(btn); btn.focus();
     const notPrevented = fireEvent.keyDown(btn, { key: 'Enter' });
@@ -631,7 +677,7 @@ describe('review station keys', () => {
 
 describe('bleep level keys', () => {
   const settingsPuts = () => calls.filter((c) => c.path.endsWith('/77/settings'));
-  it('] and [ step the per-film level by 0.05, one debounced write, replaying the cue', async () => {
+  it('] and [ step the per-film level by 0.05, one debounced write, refreshing where the film is', async () => {
     payload = { ...three(), bleepLevel: { film: null, profile: 0.3 } };
     previewStore.bind({ refresh: async () => true });
     const jump = vi.spyOn(previewStore, 'jumpToCue');
@@ -642,7 +688,8 @@ describe('bleep level keys', () => {
     await waitFor(() => expect(settingsPuts()).toHaveLength(1));
     expect(settingsPuts()[0]).toEqual({ path: 'api/v1/content-filter/77/settings', method: 'PUT', body: { settings: { bleepLevel: 0.35 } } });
     expect(screen.getByRole('status').textContent).toMatch(/Bleep level 35%/);
-    await waitFor(() => expect(jump).toHaveBeenCalledWith({ in: 10 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(jump).not.toHaveBeenCalled(); // the playhead stays put (2026-11-30)
   });
   it.each(['debounced', 'flushed on departure'])('saves the prior film level once (%s) without refreshing the new player', async mode => {
     let finish;
@@ -686,7 +733,7 @@ describe('bleep level keys', () => {
     show();
     press(']');
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    press('ArrowRight');
+    press('PageDown');
     expect(selected()).toBe('cue:w2');
     jump.mockClear();
     await act(async () => { held.resolve(true); });
@@ -864,7 +911,7 @@ describe('the part menu (owner, 2026-11-22: "right-click and I can change what i
     pendingWrite = null;
     fireEvent.click(screen.getByRole('menuitem', { name: /^Approve/ }));
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-    press('ArrowLeft');
+    press('PageUp');
     expect(selected()).toBe('cue:w1');
     await new Promise((r) => setTimeout(r, 30));
     expect(reviewCalls()).toHaveLength(1);

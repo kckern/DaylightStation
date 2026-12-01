@@ -3,7 +3,7 @@ import * as courseEngine from "./engine.mjs";
 import { describe, expect, it } from 'vitest';
 import { emptyWordV3 } from "./mastery.mjs";
 import { emptyDay, emptyStatusV3 } from "./statusV3.mjs";
-import { addActiveTime, currentItem, newWordsHeld, openDay, practiceMenu, respond, startPractice, wordTransitions } from "./engine.mjs";
+import { addActiveTime, currentItem, ladderMoves, ladderRank, newWordsHeld, openDay, practiceMenu, respond, startPractice, wordTransitions } from "./engine.mjs";
 
 const D = '2026-09-22';
 const SET = {
@@ -57,6 +57,32 @@ describe('engine — a fresh day', () => {
     expect(ctx.status.words.gawi.matched).toBe(true);
     expect(currentItem(ctx)).toMatchObject({ type: 'summary', doneToday: true });
     expect(ctx.dayFile.doneAt).toEqual(expect.any(String));
+  });
+
+  // The result card (2026-11-30) shows each card that climbed today and how far.
+  it('the summary lists every word that moved up the ladder since the day opened', () => {
+    const before = { ...emptyStatusV3(), words: { chaek: { ...emptyWordV3(), state: 'familiar' } } };
+    let ctx = start(before);
+    expect(ctx.dayFile.atOpen.ladder).toEqual({ chaek: { state: 'familiar', stage: null } });
+    let guard = 0;
+    while (currentItem(ctx).type !== 'summary' && guard++ < 80) {
+      const item = currentItem(ctx);
+      if (item.type === 'flashcard' && item.mode === 'intro') ({ ctx } = step(ctx, { seen: true }));
+      else if (item.type === 'copy') ({ ctx } = step(ctx, { typed: lexicon.entries.get(item.wordId).term }));
+      else if (item.type === 'flashcard') ({ ctx } = step(ctx, { sort: 'claimed' }));
+      else if (item.type === 'choice') ({ ctx } = step(ctx, right(item)));
+      else if (item.type === 'drill-offer') ({ ctx } = step(ctx, { drill: 'no' }));
+      else ({ ctx } = step(ctx, { done: true }));
+    }
+    const summary = currentItem(ctx);
+    expect(summary.type).toBe('summary');
+    const moved = Object.fromEntries(summary.movedUp.map((m) => [m.wordId, m]));
+    // gawi went new -> mastered: the whole climb; chaek only from familiar.
+    expect(moved.gawi).toMatchObject({ from: { state: 'new' }, to: { state: 'mastered', stage: 0 } });
+    expect(moved.gawi.steps).toBe(ladderRank({ state: 'mastered', stage: 0 }) - ladderRank({ state: 'new' }));
+    // chaek started familiar: it counts only the rungs it climbed past that, if any.
+    expect(moved.chaek?.steps ?? 0).toBe(Math.max(0, ladderRank(ctx.status.words.chaek) - ladderRank({ state: 'familiar' })));
+    expect(summary.movedUp.every((m) => m.steps > 0)).toBe(true);
   });
 
   it('a copy mismatch keeps the copy item current', () => {
@@ -1169,5 +1195,20 @@ describe('engine — dictation, UX audit fixes (Task 2b)', () => {
     expect(copy).toMatchObject({ wordId: 'pul', dictationStep: 'copy', channel: 'hear', listen: true, wordIndex: 2, wordCount: 3, wordsDone: 1 });
     expect(copy.at).toBeUndefined();
     expect(copy.of).toBeUndefined();
+  });
+});
+
+
+describe('ladderMoves', () => {
+  it('lists only words that climbed, biggest climb first', () => {
+    const atOpen = { a: { state: 'familiar', stage: null }, b: { state: 'mastered', stage: 1 } };
+    const words = {
+      a: { state: 'mastered', stage: 0 }, b: { state: 'notYet', stage: null },
+      c: { state: 'introduced', stage: null }, d: { state: 'new', stage: null },
+    };
+    expect(ladderMoves(atOpen, words).map((m) => [m.wordId, m.steps])).toEqual([['a', 2], ['c', 1]]);
+  });
+  it('is null for a day opened before the snapshot existed', () => {
+    expect(ladderMoves(undefined, { a: { state: 'mastered', stage: 0 } })).toBeNull();
   });
 });

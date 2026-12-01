@@ -541,6 +541,19 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   const [pulseNow, setPulseNow] = useState(() => Date.now());
   const [afterStallHint, setAfterStallHint] = useState(false);
   const previousNotesRef = useRef([]);
+  // AFTER A LISTEN, a key does not arm the take at once: a child playing along with the demonstration
+  // struck the next key 80-100 ms after it ended, which armed a count-in they were not ready for, and both
+  // missed the cue (2026-11-25, 11-29). The press must come `armSettleMs` after the end, with every key
+  // released since. `{ endedAt, released }` from the moment Listen ends until a key arms; null otherwise.
+  const listenSettleRef = useRef(null);
+  const listeningNow = Boolean(demonstration);
+  const wasListeningRef = useRef(listeningNow);
+  useEffect(() => {
+    if (wasListeningRef.current && !listeningNow) {
+      listenSettleRef.current = { endedAt: Date.now(), released: previousNotesRef.current.length === 0 };
+    }
+    wasListeningRef.current = listeningNow;
+  }, [listeningNow]);
   // When the current runtime was installed: a cued Learn take ignores arming presses for `armSettleMs`.
   const installedAtRef = useRef(0);
   // The run takes an arming key (`data-armed`) once its settle window is over: one flag per runtime.
@@ -1524,6 +1537,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     // Listening: the child's keys are not a take and start nothing.
     if (demonstratingRef.current) return;
     const time = Date.now();
+    const afterListen = listenSettleRef.current;
+    if (afterListen && !afterListen.released && held.length === 0) afterListen.released = true;
     traceStream('piano.exercise-midi-state', {
       heldBefore: previousHeld,
       heldAfter: held,
@@ -1593,6 +1608,15 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     if (onsets.length) setNoteOnTick((tick) => tick + 1);
     if (snapshot.status === 'prepared') {
       if (!onsets.length) return;
+      if (afterListen) {
+        const sinceListenMs = time - afterListen.endedAt;
+        if (sinceListenMs < Math.max(0, armSettleMs) || !afterListen.released) {
+          traceEvent('piano.exercise-input-ignored', { displayedCursor: -1, ignored: onsets, reason: 'listen-settle', held,
+            sinceListenMs, keysReleased: afterListen.released });
+          return;
+        }
+        listenSettleRef.current = null;
+      }
       if (snapshot.mode === 'cued') {
         if (!learnCued) { startCountIn(); return; }
         if (cueHoldRef.current) return;

@@ -35,3 +35,16 @@ export const profile = (maxSec = 5) => ({
 
 /** The unsaved draft the review held at 18:46:32: the part's out moved to the playhead (refused: > 30 s). */
 export const DRAFT = { va3283906: [3801.48, 3805.39] };
+
+/**
+ * The same part with the blur chosen by the household settings rather than a part ruling: since
+ * 2026-11-30 a parent's own Blur plays as the whole picture however long (owner), so the long-hide
+ * conversion is exercised on a blur the settings chose.
+ */
+const { effect: _ruled, ...unruled } = override.cueOverrides.va3283906;
+export const householdOverride = { ...override, cueOverrides: { va3283906: unruled } };
+export const householdProfile = (maxSec = 5) => ({
+  categories: { sex_any: { effect: 'full-blur' } },
+  treatments: { 'full-blur': { maxSec }, blackout: { text: 'Picture hidden.' } },
+});
+

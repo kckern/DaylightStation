@@ -1,7 +1,7 @@
 /**
  * contentfilter migrate-refined <ratingKey> - move a title's refined cue times
  * from its household override (one file's time) into the shareable refined EDL
- * (VidAngel clock), and leave the override with its sync (plus the copy's frame
+ * (the source's clock), and leave the override with its sync (plus the copy's frame
  * grid) and any person-set keys.
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
@@ -14,7 +14,7 @@ import { buildRefinedEdl, anchorsFrom, refinedEdlName, stripRefined } from '../.
 
 export const MIGRATE_USAGE = `Usage: contentfilter migrate-refined <ratingKey> [--src <path|url>] [--write]
 
-Builds refined/<workId>-<tagSetId>.edl.yml from the override's refined cues and
+Builds the refined EDL (refined/<workId>-<tagSetId>.edl.yml, videoskip-<skipFileId>.edl.yml) from the override's refined cues and
 strips them from the override (keeping its sync and person-set keys). Without
 --write it prints what it would do.`;
 
@@ -24,7 +24,7 @@ export async function runMigrate({ rk, flags, args, dataFilterDir, mediaFilterDi
   if (!existsSync(overridePath)) throw new Error(`No override for ${rk}`);
   const override = yaml.load(readFileSync(overridePath, 'utf8')) || {};
   const sync = override.sync;
-  if (!sync) throw new Error(`Override for ${rk} has no sync; nothing maps its times to the VidAngel clock`);
+  if (!sync) throw new Error(`Override for ${rk} has no sync; nothing maps its times to the source's clock`);
   const refinedCount = Object.values(override.cueOverrides || {}).filter((o) => o?.refine).length;
   if (!refinedCount) throw new Error(`Override for ${rk} has no refined cues`);
 

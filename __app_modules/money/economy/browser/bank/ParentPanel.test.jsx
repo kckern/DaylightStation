@@ -54,7 +54,7 @@ beforeEach(() => {
 async function openPanel(props = {}) {
   render(<BankApp config={{ people: [{ id: 'kid1', name: 'Kid One' }, { id: 'kid2', name: 'Kid Two' }], ...props.config }} deviceId={props.deviceId} />);
   fireEvent.click(screen.getByRole('button', { name: 'Grown-up' }));
-  expect(screen.getByText('Grown-up, touch the reader')).toBeInTheDocument();
+  expect(screen.getByText('Grown-up, put your finger on the scanner')).toBeInTheDocument();
   await waitFor(() => expect(ident.registerIdentify).toHaveBeenCalledWith('bank-parent'));
   await act(async () => { fingers['bank-parent']({ matched: true, userId: 'mom' }); });
   await waitFor(() => expect(api.openIntent).toHaveBeenCalledWith({ owner: 'mom', action: 'identify' }));
@@ -150,10 +150,10 @@ describe('Grown-up panel', () => {
   it('closes on Done and after the idle time', async () => {
     render(<BankApp config={{ parentIdleMs: 80 }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Grown-up' }));
-    expect(screen.getByText('Grown-up, touch the reader')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Touch the reader to open your bank')).toBeInTheDocument(), { timeout: 1000 });
+    expect(screen.getByText('Grown-up, put your finger on the scanner')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Your bank: put your finger on the scanner')).toBeInTheDocument(), { timeout: 1000 });
     fireEvent.click(screen.getByRole('button', { name: 'Grown-up' }));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(screen.getByText('Touch the reader to open your bank')).toBeInTheDocument();
+    expect(screen.getByText('Your bank: put your finger on the scanner')).toBeInTheDocument();
   });
 });

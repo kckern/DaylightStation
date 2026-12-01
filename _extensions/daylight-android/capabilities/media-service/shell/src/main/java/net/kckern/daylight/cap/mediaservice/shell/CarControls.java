@@ -82,11 +82,24 @@ final class CarControls {
      * Next track goes to the wrapped player: the session player turns a skip into a
      * 10s jump for long-form, and this button means the next item.
      */
+    /**
+     * Told of a Next track press before it skips (the service measures it from the tap, as it
+     * does a Next through the session player, which this press goes around). Main thread.
+     */
+    static volatile java.util.function.Consumer<String> onSkip;
+
     static boolean run(String action, Player player, Runnable stop) {
         Player target = player instanceof ForwardingPlayer ? ((ForwardingPlayer) player).getWrappedPlayer() : player;
         if (BACK_ACTION.equals(action)) { target.seekBack(); return true; }
         if (FORWARD_ACTION.equals(action)) { target.seekForward(); return true; }
-        if (NEXT_ACTION.equals(action)) { if (target.hasNextMediaItem()) target.seekToNextMediaItem(); return true; }
+        if (NEXT_ACTION.equals(action)) {
+            if (target.hasNextMediaItem()) {
+                java.util.function.Consumer<String> told = onSkip;
+                if (told != null) told.accept("next");
+                target.seekToNextMediaItem();
+            }
+            return true;
+        }
         if (STOP_ACTION.equals(action)) { stop.run(); return true; }
         return false;
     }

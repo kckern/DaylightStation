@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, fireEvent, screen } from '@testing-library/react';
 import { useReviewKeys } from './useReviewKeys.js';
 
-const handlers = () => ({ markIn: vi.fn(), markOut: vi.fn(), next: vi.fn(), prev: vi.fn(), replay: vi.fn(), togglePlay: vi.fn(), playWithout: vi.fn(), refine: vi.fn(), refineAll: vi.fn(), rework: vi.fn(), bleepLevel: vi.fn(), verdict: vi.fn(), undo: vi.fn(), effect: vi.fn(), help: vi.fn(), escape: vi.fn(() => false) });
+const handlers = () => ({ seekBy: vi.fn(), markIn: vi.fn(), markOut: vi.fn(), next: vi.fn(), prev: vi.fn(), replay: vi.fn(), togglePlay: vi.fn(), playWithout: vi.fn(), refine: vi.fn(), refineAll: vi.fn(), rework: vi.fn(), bleepLevel: vi.fn(), verdict: vi.fn(), undo: vi.fn(), effect: vi.fn(), help: vi.fn(), escape: vi.fn(() => false) });
 function Host({ h }) {
   const { redoOpen } = useReviewKeys(h);
   return (<div><input data-testid="text" /><input type="radio" data-testid="radio" /><video data-testid="video" tabIndex={0} />{redoOpen ? <span>redo-open</span> : null}</div>);
@@ -34,8 +34,10 @@ describe('useReviewKeys', () => {
   });
   it('maps the keymap to handlers (design cf-journey, 2026-11-21)', () => {
     const h = handlers(); render(<Host h={h} />);
-    press('ArrowRight'); expect(h.next).toHaveBeenCalledTimes(1);
-    press('ArrowLeft'); expect(h.prev).toHaveBeenCalledTimes(1);
+    press('PageDown'); expect(h.next).toHaveBeenCalledTimes(1);
+    press('PageUp'); expect(h.prev).toHaveBeenCalledTimes(1);
+    press('ArrowRight'); expect(h.seekBy).toHaveBeenLastCalledWith(1); // ← → seek (owner, 2026-11-30)
+    press('ArrowLeft', { shiftKey: true }); expect(h.seekBy).toHaveBeenLastCalledWith(-5);
     press('Tab'); press('Tab', { shiftKey: true });
     expect(h.next).toHaveBeenCalledTimes(1); expect(h.prev).toHaveBeenCalledTimes(1); // Tab is the browser's again
     press(' '); expect(h.togglePlay).toHaveBeenCalledTimes(1); expect(h.replay).not.toHaveBeenCalled();
@@ -87,7 +89,7 @@ describe('useReviewKeys', () => {
     const notPrevented = fireEvent.keyDown(video, { key: 'a' });
     expect(h.verdict).toHaveBeenCalledWith('approve', undefined);
     expect(notPrevented).toBe(false); // default prevented: the video does not also react
-    fireEvent.keyDown(video, { key: 'ArrowRight' }); expect(h.next).toHaveBeenCalled();
+    fireEvent.keyDown(video, { key: 'PageDown' }); expect(h.next).toHaveBeenCalled();
   });
   it('does not fire inside a text input, but does with a radio focused', () => {
     const h = handlers(); render(<Host h={h} />);
@@ -100,7 +102,8 @@ describe('useReviewKeys', () => {
     const h = handlers(); render(<Host h={h} />);
     press('a', { repeat: true }); press('a', { ctrlKey: true }); press('a', { metaKey: true });
     expect(h.verdict).not.toHaveBeenCalled();
-    press('ArrowRight', { repeat: true }); expect(h.next).toHaveBeenCalled();
+    press('PageDown', { repeat: true }); expect(h.next).toHaveBeenCalled();
+    press('ArrowRight', { repeat: true }); expect(h.seekBy).toHaveBeenCalled(); // held ← → keep seeking
   });
   it('has a named no-op hook for the bleep level keys', () => {
     const h = handlers(); render(<Host h={h} />);

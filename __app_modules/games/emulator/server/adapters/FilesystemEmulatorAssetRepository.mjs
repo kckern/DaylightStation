@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { Jimp } from 'jimp';
 import { createReadStream, getFileStats, readBinaryFromPath, readDirectory } from '#system/utils/FileIO.mjs';
 import { IEmulatorAssetRepository } from "../application/ports/IEmulatorAssetRepository.mjs";
 import {
@@ -103,6 +104,23 @@ export class FilesystemEmulatorAssetRepository extends IEmulatorAssetRepository 
     try { stat = getFileStats(filePath); } catch { return null; }
     if (!stat.isFile() || stat.size > 256 * 1024) return null;
     return readBinaryFromPath(filePath).toString('utf8');
+  }
+
+  /**
+   * A handheld image (a bezel overlay's PNG) decoded to RGBA: { width, height, data }; null when
+   * absent, over 16 MB, or not an image the decoder reads.
+   */
+  async readHandheldImage({ runner, file, nested = false }) {
+    const filePath = this.#handheldPath({ runner, file, nested });
+    let stat;
+    try { stat = getFileStats(filePath); } catch { return null; }
+    if (!stat.isFile() || stat.size > 16 * 1024 * 1024) return null;
+    try {
+      const { bitmap } = await Jimp.read(readBinaryFromPath(filePath));
+      return { width: bitmap.width, height: bitmap.height, data: bitmap.data };
+    } catch {
+      return null;
+    }
   }
 
   /** A runner's install file (`_handheld/<runner>/<file>`) as a range resource. */

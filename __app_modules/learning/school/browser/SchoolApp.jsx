@@ -229,6 +229,10 @@ function debugRequested() {
   return typeof window !== 'undefined' && window.DAYLIGHT_LOG_LEVEL === 'debug';
 }
 
+// Sections that are only ever a runner's page: they draw nothing without an
+// active activity, so leaving the runner must leave the section too.
+const RUNNER_ONLY_SECTIONS = new Set(['flashcards']);
+
 function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffTimeoutSeconds = null }) {
   const { status, roster, currentUser, isGuest, pickerOpen, openPicker, closePicker, claim: claimProfile, continueAsGuest: guestProfile } = useSchoolProfile();
   const identityScope = useRef({learnerId:currentUser?.id ?? null,guest:isGuest});
@@ -613,7 +617,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
     if (target?.kind === 'program' && target.program === 'flashcards' && isCardLadderPolicy(target.policy)) {
       const learnerId = launchedLearnerId ?? target.learnerId ?? null;
       if (!target.deckId || !learnerId) return false;
-      setActive({ mountRequestId: mountRequest.id, mode: 'card_ladder', descriptor: { deckId: target.deckId, userId: learnerId, test: target.test === true, scenario: target.test === true ? target.scenario ?? null : null, entry: target.entry ?? null } });
+      setActive({ mountRequestId: mountRequest.id, mode: 'card_ladder', descriptor: { deckId: target.deckId, userId: learnerId, test: target.test === true, scenario: target.test === true ? target.scenario ?? null : null, entry: target.entry ?? null, unitId: target.unitId ?? null } });
       openSection('flashcards', mountRequest);
       return true;
     }
@@ -956,6 +960,20 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
     syncUrl(null, []);
     schoolLog.nav('home', {});
   }, [syncUrl, closeBankDoor, cancelLocalMount]);
+
+  // Leaving a runner. A runner launched INTO a section that has a view of its
+  // own (the catalog, the library, a subject shelf) goes back to that view.
+  // A runner that is the whole page — a deck opened as `flashcards`, and the
+  // quiz a deck's test hands over to — has nothing under it: clearing only the
+  // activity left the child on a blank page with the corner Done alone
+  // (2026-11-30, a finished card-ladder deck). Those go home, exactly as that
+  // Done does.
+  const exitActivity = useCallback(() => {
+    const toHome = RUNNER_ONLY_SECTIONS.has(section);
+    schoolLog.nav('activity-exit', { mode: active?.mode ?? null, section: section ?? null, to: toHome ? 'home' : 'section' });
+    if (toHome) { goHome(); return; }
+    setActive(null);
+  }, [section, active?.mode, goHome]);
 
   // `/go/<learner>/rewards` (testing door): leave the door's section for the
   // board, then open that learner's rewards modal as a tap on their chest
@@ -1357,7 +1375,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   surfaceId: surfaceId
 }} />}
         {section === 'print' && <SchoolActivityHost activityId="print" renderProps={{}} />}
-        {section === 'typing' && <SchoolActivityHost activityId="typing" renderProps={{}} />}
+        {section === 'typing' && <SchoolActivityHost activityId="typing" renderProps={{ learnerId: currentUser?.id ?? null, onExit: goHome }} />}
         {section === 'geography' && !active && <SchoolActivityHost activityId="geography" renderProps={{
   onLaunch: onLaunch
 }} />}
@@ -1411,7 +1429,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   deckId: active.deckId ?? null,
   testPlan: active.testPlan ?? null,
   fresh: runFresh,
-  onExit: () => setActive(null),
+  onExit: exitActivity,
   onRestart: ({
     fresh = true
   } = {}) => {
@@ -1426,7 +1444,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
         {active?.mode === 'flashcard' && <SchoolActivityHost activityId="flashcard" renderProps={{
   bank: active.bank,
   learning: active.learning,
-  onExit: () => setActive(null)
+  onExit: exitActivity
 }} />}
         {active?.mode === 'flashcard_program' && (
           <LocalMountCommit requestId={active?.mountRequestId} confirm={confirmLocalMount}>
@@ -1479,7 +1497,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   },
   studyApi: flashcardStudyApi,
   resolveAssetUrl: schoolApi.flashcardAssetUrl ?? (assetId => assetId),
-  onExit: () => setActive(null)
+  onExit: exitActivity
 }} />
           </LocalMountCommit>
         )}
@@ -1488,7 +1506,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
             <SchoolActivityHost activityId="card-ladder" renderProps={{
   descriptor: active.descriptor,
   resolveAssetUrl: schoolApi.flashcardAssetUrl ?? (assetId => assetId),
-  onExit: () => setActive(null)
+  onExit: exitActivity
 }} />
           </LocalMountCommit>
         )}
@@ -1501,7 +1519,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   mode: "drill",
   learning: active.learning,
   fresh: runFresh,
-  onExit: () => setActive(null),
+  onExit: exitActivity,
   onRestart: ({
     fresh = true
   } = {}) => {
@@ -1514,31 +1532,31 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
           <SchoolActivityHost activityId="learning-probe" renderProps={{
   module: active.module,
   learning: active.learning,
-  onExit: () => setActive(null)
+  onExit: exitActivity
 }} />
         )}
         {active?.mode === 'learning_reader' && (
           <SchoolActivityHost activityId="learning-reader" renderProps={{
   module: active.module,
-  onExit: () => setActive(null)
+  onExit: exitActivity
 }} />
         )}
         {active?.mode === 'learning_unsupported' && (
           <section className="school-runner">
             <h2>{active.module.title ?? 'Interactive module'}</h2>
             <p>This module needs a capability that is not installed on this screen.</p>
-            <SchoolButton variant="plain" type="button" className="school-runner__done" {...pressDown(() => setActive(null))}>Return to lesson</SchoolButton>
+            <SchoolButton variant="plain" type="button" className="school-runner__done" {...pressDown(exitActivity)}>Return to lesson</SchoolButton>
           </section>
         )}
         {active?.mode === 'drill' && <SchoolActivityHost activityId="geography-drill" renderProps={{
   bank: active.bank,
-  onExit: () => setActive(null)
+  onExit: exitActivity
 }} />}
         {active?.mode === 'remediation' && currentUser && (
           <SchoolActivityHost activityId="remediation" renderProps={{
   sessionId: active.sessionId,
   learnerId: currentUser.id,
-  onExit: () => setActive(null)
+  onExit: exitActivity
 }} />
         )}
         {active?.mode === 'lesson_companion' && active.descriptor.presentation === 'readalong' && (
@@ -1549,7 +1567,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   progress: active.descriptor.state,
   participation: active.descriptor.participation,
   onProgress: onCompanionProgress,
-  onExit: () => setActive(null)
+  onExit: exitActivity
 }} />
           </LocalMountCommit>
         )}

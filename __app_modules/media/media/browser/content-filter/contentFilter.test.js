@@ -1273,8 +1273,16 @@ describe('an untracked segmented blur (live film shape) and its timing draft', (
   const ofCue = (cues) => cues.filter((c) => baseIdOf(c.id) === 'va3283906' || (c.cues || []).includes('va3283906'));
   const baseIdOf = (id) => String(id).split(/[#@]/)[0];
 
-  it('resolves each segment once: the long one to ONE blackout, nothing stacked', () => {
+  it("the parent's own Blur on it plays as the whole picture, not hidden, nothing stacked (owner, 2026-11-30)", () => {
     const cues = resolveWithLongHides({ edl: fx.edl, profile: fx.profile(20), override: fx.override, part: fx.PART });
+    expect(cues.filter((c) => c.effect === 'blackout')).toHaveLength(0);
+    expect(ofCue(cues).every((c) => c.effect === 'full-blur')).toBe(true);
+    expect(sameShape(cues)).toBeNull();
+    expect(pictureOverlaps(cues)).toEqual([]);
+  });
+
+  it('resolves each segment once: the long one to ONE blackout, nothing stacked', () => {
+    const cues = resolveWithLongHides({ edl: fx.edl, profile: fx.householdProfile(20), override: fx.householdOverride, part: fx.PART });
     const blackouts = cues.filter((c) => c.effect === 'blackout');
     expect(blackouts).toHaveLength(1);
     expect(blackouts[0].in).toBeLessThan(3811.5);
@@ -1284,13 +1292,14 @@ describe('an untracked segmented blur (live film shape) and its timing draft', (
   });
 
   it('an untracked blur longer than the hide limit, drafted over its whole span, resolves to ONE blackout piece', () => {
-    const cues = resolveWithLongHides({ edl: fx.edl, profile: fx.profile(20), override: fx.override, part: fx.PART,
+    const cues = resolveWithLongHides({ edl: fx.edl, profile: fx.householdProfile(20), override: fx.householdOverride, part: fx.PART,
       drafts: { va3283906: [3801.6, 3840.2] } });
     const mine = ofCue(cues);
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ effect: 'blackout', firstPiece: true });
-    expect(mine[0].in).toBeLessThanOrEqual(3801.6);
-    expect(mine[0].out).toBeGreaterThanOrEqual(3840.2);
+    // A draft is a hand fix: unpadded since 2026-11-30, so its edges are the draft's (sync round-trip within 1 ms).
+    expect(mine[0].in).toBeLessThanOrEqual(3801.601);
+    expect(mine[0].out).toBeGreaterThanOrEqual(3840.199);
     expect(sameShape(cues)).toBeNull();
   });
 
@@ -1327,3 +1336,15 @@ describe('an untracked segmented blur (live film shape) and its timing draft', (
     }
   });
 });
+
+describe('a refined EDL from any source (2026-11-30: VideoSkip films refine too)', () => {
+  it('a hand fix on a refined VideoSkip EDL plays as the nudge, not the old measured in/out', () => {
+    const edl = { timebase: { clock: 'videoskip' }, cues: [{ id: 'vs1', in: 10, out: 10.5, precision: 'ms', category: 'language/profanity/damn', label: 'damn', effect: 'mute' }] };
+    const override = { sync: { scale: 1, offsetSec: 0 }, cueOverrides: { vs1: { in: 20, out: 21, precision: 'ms', refine: { v: 1 }, startMs: 10100, endMs: 10400 } } };
+    const [c] = resolveWithLongHides({ edl, profile: {}, override });
+    expect(c.handFixed).toBe(true);
+    expect(c.coreIn).toBeCloseTo(10.1, 3);
+    expect(c.coreOut).toBeCloseTo(10.4, 3);
+  });
+});
+

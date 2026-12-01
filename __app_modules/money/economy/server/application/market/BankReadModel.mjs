@@ -41,6 +41,9 @@ export function whatFor(t, person, names = {}, offers = {}, ruleLabels = {}) {
   return what;
 }
 
+/** Whether the household has paused spending (every action but cash-in is refused). */
+export const spendingPaused = (switches) => !!switches?.spending_paused;
+
 export function historySentence(t, person, currencies, names = {}, offers = {}, ruleLabels = {}) {
   const prefix = `acct:${person}:wallet:`;
   const parts = [];
@@ -149,6 +152,9 @@ export class BankReadModel {
       name: names[person] || this.#people.profile(person)?.name || person,
       mode: cfg.mode,
       configValid: r.valid,
+      // The household switch that refuses every spend (policyEngine `_spending_paused`):
+      // the bank says it once on Home instead of letting a child fill in a form first.
+      paused: spendingPaused(this.#ledger.store.readState('switches')),
       currencies: Object.fromEntries(Object.entries(cfg.currencies).map(([k, v]) => [k, { name: v.display?.name || k, icon: v.display?.icon || null }])),
       balances, exact, tranches,
       products,

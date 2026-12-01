@@ -2,17 +2,26 @@
  * The Door: nobody's balances show until a child is chosen. A finger at the
  * reader opens that child's bank (an identify lock: any recognized finger).
  * The faces from `config.people`, when listed, open a bank by tap; coins still
- * only move with a finger on the confirm sheet.
+ * only move with a finger on the confirm sheet. The most-seen screen in the
+ * bank: the household fingerprint glyph, breathing, red and shaking when the
+ * reader does not know the finger. The drawing is not the
+ * scanner: a touch on it makes the arrow to the real one jump (and is logged,
+ * so the count says whether the picture misleads).
  */
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/lib/ui/Button.jsx';
 import getLogger from '@/lib/logging/Logger.js';
-import CoinIcon from '@/lib/icons/CoinIcon.jsx';
 import { useBankIdentity } from '../identityContext.js';
 import { marketApi } from '../../market/marketApi.js';
 import { Face } from '../components.jsx';
+import { FingerPic, ScannerArrow } from '../pictures.jsx';
+import { CurrencyIcon } from '../components.jsx';
 
-export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) {
+/**
+ * `scannerAt` is where the physical scanner sits relative to the screen
+ * (`config.scannerAt`: below, left or right); the Door points at it.
+ */
+export default function Door({ people = [], nameOf, onOpen, onGrownUp = null, scannerAt = 'below' }) {
   const logger = useMemo(() => getLogger().child({ component: 'economy-bank-door' }), []);
   const identity = useBankIdentity();
 
@@ -52,14 +61,26 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
   }, [logger, hasReader]);
 
   const state = identity?.unlockState;
+  // A touch on the drawing: "down here", the arrow jumps and grows for a moment.
+  const [poked, setPoked] = useState(0);
+  useEffect(() => { if (!poked) return undefined; const t = setTimeout(() => setPoked(0), 1400); return () => clearTimeout(t); }, [poked]);
+  const poke = () => { logger.info('bank.door.picture-touch', { scannerAt }); setPoked(Date.now()); };
   return (
-    <div className="bank-door">
-      <CoinIcon metal="gold" size="4.5em" />
+    <div className={`bank-door is-scanner-${scannerAt}`}>
+      <div className="bank-door__coins" aria-hidden="true">
+        {['silver', 'gold', 'gems'].map((c) => <CurrencyIcon key={c} currency={c} size="5em" />)}
+      </div>
+      {(hasReader || people.length === 0) && (
+        // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+        <div className="bank-door__pad" onPointerDown={hasReader ? poke : undefined} aria-hidden="true">
+          <FingerPic state={state === 'denied' || state === 'preparing' ? state : null} />
+        </div>
+      )}
       {/* No reader (a grown-up's browser): faces are the way in. */}
-      <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Touch the reader to open your bank' : 'Tap your face to open your bank'}</h1>
-      {state === 'denied' && <p className="bank-door__note" role="status">The reader does not know that finger. Try another one.</p>}
-      {state === 'preparing' && <p className="bank-door__note" role="status">Getting the reader ready…</p>}
-      {!identity && <p className="bank-door__note">{people.length ? 'Coins move only with a finger at the garage reader.' : 'The reader is not connected here.'}</p>}
+      <h1 className="bank-door__title">{hasReader || people.length === 0 ? 'Your bank: put your finger on the scanner' : 'Tap your face to open your bank'}</h1>
+      {state === 'denied' && <p className="bank-door__note is-denied" role="status">That finger is not known. Try the finger you set up.</p>}
+      {state === 'preparing' && <p className="bank-door__note" role="status">Getting ready…</p>}
+      {!identity && <p className="bank-door__note">{people.length ? 'Coins move only with a finger on the garage scanner.' : 'The finger scanner is not connected here.'}</p>}
       {people.length > 0 && (
         <div className="bank-door__faces" aria-label="Or tap your face">
           {people.map((id) => (
@@ -71,8 +92,9 @@ export default function Door({ people = [], nameOf, onOpen, onGrownUp = null }) 
           ))}
         </div>
       )}
+      {hasReader && <div key={poked || 'still'} className={`bank-door__arrow${poked ? ' is-poked' : ''}`}><ScannerArrow side={scannerAt} /></div>}
       {onGrownUp && (
-        <Button variant="plain" className="bank-door__grownup" onClick={() => { logger.info('bank.door.grown-up'); onGrownUp(); }}>Grown-up</Button>
+ <Button variant="secondary" className="bank-door__grownup" onClick={() => { logger.info('bank.door.grown-up'); onGrownUp(); }}>Grown-up</Button>
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 /**
  * The Admin library (spec "Build it"): every matched movie with VidAngel tags, plus every title
- * with a household override, that HAS an EDL (rough VidAngel export or refined; a mapped film with
+ * with a household override, plus every EDL from another source (no VidAngel work, so never in the
+ * match index), that HAS an EDL (rough VidAngel export or refined; a mapped film with
  * none yet is not listed), each with its stage, its reviewed count and the rail's counts
  * (`rail: { toRefine, toCheck, redo }`). Per-film facts are cached in memory and
  * invalidated when a run settles, an audit lands or the film is written. Plex is asked only which
@@ -32,6 +33,22 @@ export const INDEX_TTL_MS = 10 * 60 * 1000;
 export const STALE_MAX_MS = 60 * 60 * 1000;
 // A Plex failure is remembered briefly: a blip must not hide linkage for a whole TTL.
 const FAILED_LIVE_TTL_MS = 30 * 1000;
+
+/**
+ * What a library card needs to show a run in progress (owner, 2026-11-30: a film processing in the
+ * background shows a spinner and its progress): kind, when it started, and each step's status with
+ * the refine step's measured count. Only for a queued or running run; a settled one needs none.
+ */
+function runShape(run) {
+  if (run.status !== 'queued' && run.status !== 'running') return {};
+  const steps = (run.steps || []).map((st) => {
+    const p = st.progress;
+    return { name: st.name, status: st.status,
+      ...(p ? { progress: { phase: p.phase ?? null, done: p.done ?? 0, total: p.total ?? 0, firstAt: p.firstAt ?? null } } : {}) };
+  });
+  const startedAt = run.startedAt ?? (run.steps || []).find((st) => st.startedAt)?.startedAt ?? null;
+  return { kind: run.kind ?? null, ...(run.stage ? { stage: run.stage } : {}), startedAt, steps };
+}
 
 export class ContentFilterLibrary {
   #repo; #jobs; #digestOf; #now; #plex; #live = null; #liveAt = null; #liveGoodAt = null; #liveP = null; #gen = 0; #index = null; #workAt = new Map(); #indexAt = 0; #facts = new Map();
@@ -65,6 +82,16 @@ export class ContentFilterLibrary {
       if (/^\d+$/.test(rk) && !out.has(rk)) out.set(rk, { kind: 'unmatched', title: u?.title ?? null, reason: u?.reason ?? 'not-in-plex', plexYears: u?.plexYears || [] });
     }
     for (const rk of await this.#repo.listOverrides()) if (!out.has(String(rk))) out.set(String(rk), { kind: 'override', title: null });
+    // An EDL from another source (VideoSkip, MCF ...) has no VidAngel work, so `map` never indexes
+    // it: list it by its key and let the live Plex film decide its match. A VidAngel EDL the index
+    // left out (a duplicate of a work it holds at another key) stays out: `map` owns those.
+    if (typeof this.#repo.listEdls === 'function') {
+      for (const rk of await this.#repo.listEdls()) {
+        if (out.has(String(rk))) continue;
+        const edl = await this.#repo.getEdl(rk);
+        if (edl && edl.sourceRef?.workId == null) out.set(String(rk), { kind: 'edl', title: null });
+      }
+    }
     this.#index = out;
     this.#workAt = workAt;
     this.#indexAt = this.#now();
@@ -118,8 +145,7 @@ export class ContentFilterLibrary {
     const live = await this.#repo.getEdl(rk);
     // A film not matched to Plex whose EDL `map` set aside stays listed from the parked copy (facts only).
     const raw = live ?? (parkedOk && typeof this.#repo.getParkedEdl === 'function' ? await this.#repo.getParkedEdl(rk) : null);
-    const ref = live?.sourceRef;
-    const refined = ref?.workId != null && ref?.tagSetId != null ? await this.#repo.getRefinedEdl(ref) : null;
+    const refined = live ? await this.#repo.getRefinedEdl(live) : null;
     const record = await this.#jobs.record(rk);
     const audit = record?.audit || null;
     const run = (record?.runs || []).at(-1) || null;
@@ -137,7 +163,7 @@ export class ContentFilterLibrary {
         audit: audit ? { ok: audit.ok, fresh: refined ? audit.digest === (await this.#digestOf(rk)) : false } : null,
         certificationLevel: refined?.certification?.level ?? 'none', job: run,
       }),
-      job: run ? { status: run.status, step: run.step ?? null, error: failedStep?.error ?? null } : null,
+      job: run ? { status: run.status, step: run.step ?? null, error: failedStep?.error ?? null, ...runShape(run) } : null,
       reviewed: counts ? { n: counts.reviewed, m: counts.total } : null,
       rail,
       // The exported EDL's VidAngel facts, for the Plex match (not shown as such).

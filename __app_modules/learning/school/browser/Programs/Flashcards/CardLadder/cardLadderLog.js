@@ -77,6 +77,8 @@ export const cardLadderLog = {
   roundStarted: (data) => emit('round.started', data),
   roundEnded: (data) => emit('round.ended', data),                      // {quizzed, notYet}
   summaryCelebrated: (data) => emit('summary.celebrated', data),        // {quizzed, cheerLang, toned} — the day-done card and chime
+  resultCardShown: (data) => emit('result_card.shown', data),           // {quizzed, movedUp, activeMs, next} — the day-done card settled into its result
+  resultCardLeft: (data) => emit('result_card.left', data),             // {action: next|back|practise|learn-more|dictation|review}
   noticeShown: (data) => emit('notice.shown', data, 'warn'),
   visibility: (data) => emit('visibility', data),                       // {state}
   // Spoken takes (never graded): {itemId, itemMode, phase: started|stopped|uploaded|failed|refused|unavailable, ms (since the item was shown),

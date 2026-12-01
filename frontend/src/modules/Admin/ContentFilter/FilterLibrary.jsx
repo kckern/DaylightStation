@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Accordion, Badge, Button, Group, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { Accordion, Badge, Button, Group, Loader, Progress, Select, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { browserPreference } from '../../../lib/browserPreference.js';
 import { useVisibleRefresh } from '../../../lib/hooks/useVisibleRefresh.js';
 import { useApiResource } from '../../../lib/hooks/useApiResource.js';
 import { LoadingState, ErrorState, EmptyState, SectionCard, createAppLogger, useRetryRegion } from '../../../lib/ui/index.js';
 import { STAGE_LABELS } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { cardStep } from './railStages.js';
+import { elapsedText, runPhases } from './runProgress.js';
 import './ContentFilterAdmin.scss';
 
 /**
@@ -229,6 +230,27 @@ function Poster({ film }) {
 }
 
 /**
+ * A film processing in the background, on its poster (owner, 2026-11-30): a spinner, the phase in
+ * plain words with its count, and a bar (measured share when counted, moving otherwise). The
+ * tooltip says how long it has run.
+ */
+function RunBadge({ job, worker }) {
+  const queued = job.status === 'queued';
+  const phase = queued ? null : (job.steps ? runPhases(job).find((p) => p.state === 'running') : null);
+  const label = queued ? (worker && !worker.alive ? 'Waiting for a worker' : 'Queued')
+    : phase ? (phase.count ? `${phase.label} ${phase.count.done}/${phase.count.total}` : phase.label) : 'Working';
+  const elapsed = elapsedText(job.startedAt);
+  return (
+    <span className="cf-card__busy" role="status" aria-label={`Processing: ${label}`} title={elapsed ? `Running ${elapsed}` : label} data-state={queued ? 'queued' : 'running'}>
+      <Loader size="xs" aria-hidden="true" />
+      <span className="cf-card__busy-text">{label}</span>
+      {phase?.count ? <Progress className="cf-card__busy-bar" value={(100 * phase.count.done) / phase.count.total} size="xs" aria-hidden="true" />
+        : <Progress className="cf-card__busy-bar" value={100} size="xs" striped animated={!queued} aria-hidden="true" />}
+    </span>
+  );
+}
+
+/**
  * One film. Its status is the film page's rail in two short lines (railStages.js `cardStep`): the next
  * step ("15 to refine", "Ready", "Approved"), then the reviewed count, so the card and the page can
  * never disagree (a card said "Auto-checked" over a page with 15 parts to refine: review 2026-11-22).
@@ -243,7 +265,10 @@ function FilmCard({ film: f, worker }) {
   return (
     <div className={`cf-card${unlinked ? ' is-unlinked' : ''}`}>
       <Link className="cf-card__link" to={`/admin/content/filter/${f.ratingKey}`}>
-        <Poster film={f} />
+        <span className="cf-card__poster-wrap">
+          <Poster film={f} />
+          {running ? <RunBadge job={f.job} worker={worker} /> : null}
+        </span>
         <span className="cf-card__title">{f.title || `Film ${f.ratingKey}`}</span>
         <span className="cf-card__year">{f.year ?? ''}</span>
       </Link>

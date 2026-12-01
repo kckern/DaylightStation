@@ -141,7 +141,11 @@ export class TermVerdictService {
    * just before it, and the green day waited for the hourly reconcile.
    */
   invalidate(learnerId) {
-    if (typeof learnerId === 'string' && learnerId) this.#changedAt.set(learnerId, this.#clock().getTime());
+    if (typeof learnerId !== 'string' || !learnerId) return;
+    this.#changedAt.set(learnerId, this.#clock().getTime());
+    // The shared in-flight projection behind every completion read must not
+    // be joined by a read that arrives after the evidence did.
+    this.#completion.invalidate?.(learnerId);
   }
 
   /** The term the grid draws for `today` (or the named one). Null outside every period. */

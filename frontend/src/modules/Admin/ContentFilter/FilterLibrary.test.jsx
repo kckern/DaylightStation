@@ -239,3 +239,18 @@ describe('FilterLibrary', () => {
     worker = { alive: true };
   });
 });
+
+describe('a film processing in the background shows it on its poster (owner, 2026-11-30)', () => {
+  it('a spinner, the phase in words with its count, and a bar; a film at rest has none', async () => {
+    activeExtra = [{ ratingKey: '91', title: 'Home Alone', year: 1990, stage: 'running', reviewed: null, linked: true, thumb: null,
+      job: { status: 'running', step: 'refine', error: null, kind: 'make', startedAt: new Date(Date.now() - 42 * 60000).toISOString(),
+        steps: [{ name: 'preflight', status: 'done' }, { name: 'refine', status: 'running', progress: { phase: 'measure', done: 5, total: 22, firstAt: null } }] } }];
+    resetLibrarySession(); reads.length = 0;
+    show(false); // the active view (the page's default) carries the running film
+    const badge = await screen.findByRole('status', { name: /Processing: Measuring each part 5\/22/ });
+    expect(badge.getAttribute('title')).toBe('Running 42 min');
+    expect(screen.getByRole('status', { name: /Processing: Queued/ })).toBeTruthy(); // Zorro, queued
+    activeExtra = [];
+  });
+});
+

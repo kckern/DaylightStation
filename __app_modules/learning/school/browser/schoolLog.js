@@ -33,6 +33,8 @@ export const schoolLog = {
   standingError: (detail, data) => emit('standing', detail, data, 'error'),     // fetch-failed
   print:   (detail, data) => emit('print', detail, data),             // requested | printed | approval | approve | deny
   typing:  (detail, data) => emit('typing', detail, data, 'debug'),   // line-done
+  // A finished program's result card: shown | left {action}. The card ladder logs its own as school.card-ladder.result_card.*.
+  resultCard: (detail, data) => emit('result_card', detail, data),
   player:  (detail, data) => emit('player', detail, data),            // media-resolved | media-unresolved | chrome-visibility
   // Locked self-service panel (design §5). Detail names match the backend's:
   // code.rejected | code.resolved | action.run | print.confirmed |

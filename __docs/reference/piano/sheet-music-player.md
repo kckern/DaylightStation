@@ -275,6 +275,20 @@ scroll their page images.
 
 The kiosk performs the active hands at a settable tempo and key; the other
 hands, if any are deselected, sit silent and dimmed rather than disappearing.
+
+**One tap to hear it** (2026-11-30; in a week children left Learn for Listen 27 times, tapped the
+score up to 13 times before finding Play, and waited a median 17 s from opening a piece to sound):
+
+- **Choosing Listen in the mode sheet plays at once, from the top** (`onModePick`). A mode restored
+  on opening, or named by a `?mode=` link, still starts nothing.
+- **The Learn path's Listen** (headphones and the word, beside All; the headphones alone below
+  900px) switches to Listen and plays the whole piece from the top. Not drawn on the office screen.
+- **In Listen, stopped, a tap on the music plays from the note tapped.** A tap while it plays only
+  moves it, as before.
+- All three go through `toggleRun`, as a finger on Play does. A request waits for Listen mode, a
+  fresh engraving and a stopped transport, and lapses after `LISTEN_PLAY_WAIT_MS` (3 s). Each logs
+  `score.listen.play-request` `{ scoreId, via: 'mode-sheet' | 'learn-path' | 'score-tap', step }`
+  before its `score.transport.play`.
 A **session-local metronome** (off by default, never persisted) is available
 as a free-running click at the practice tempo — offered only when the score's
 tempo map has a single entry, since a free-running click has no one BPM to
@@ -460,9 +474,11 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   card's `Next:` and a step down without a name are worded the same way. Saving is mentioned only when it failed (**Progress not saved**, **Retry saving**). A lost
   piano is announced once, by the app's banner.
 - **Actions follow the take** (one button style: icon + short label, neutral surface, no green;
-  `ExerciseRun onPhase` tells `LearnLab` the run's phase). Before a take (and after one): **▶ Listen**.
-  During a take: **Pause** only. Paused: **Resume** and **Start over**; Start over never appears before
-  a take. Listening: **Pause** (↔ **Play**) and **Stop**. After a miss the result's actions (below)
+  `ExerciseRun onPhase` tells `LearnLab` the run's phase). Before a take (and after one): **Listen**.
+  During a take: **Pause**, and on a free step (notes, hands, together, Silver) **Listen** beside it.
+  Paused: **Resume** and **Start over**, and on a free step **Listen**; Start over never appears before
+  a take. Listening: **Pause** (↔ **Play**) and **Stop**. Listen always wears the headphones (`listen`),
+  never the ▶ of Play and Resume, including as its mark alone beside a result's actions. After a miss the result's actions (below)
   take the slot. **Skip rhythm** is never offered before a try.
 - **Speed** (`LearnTempoTrack.jsx`, 2026-11-24). One header button showing the chosen percent (with
   the flag at 100%) that opens an opaque **speed sheet**: one button of at least 96px per stop, the
@@ -545,8 +561,18 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   with a headphone mark takes the coach rail's middle zone (`ExerciseRun demonstration`,
   `Exercises/useRunDemonstration.js`, driven by the score transport with MIDI timestamps; panic on stop).
   The child's keys and pedals start nothing while it plays, and it records nothing. When it ends (or on
-  Stop) the drill is ready to play. Logs: `piano.learn.control` `listen`/`listen-pause`/`listen-play`,
-  `piano.learn.listen.stop` (`reason: stop|end`).
+  Stop) the drill is ready to play, but **a key arms the take only after the drill's settle window**
+  (`armSettleMs`, 500 ms, the same one a new run waits out) **and once every key has been released since
+  the end**: children playing along with the demonstration struck a key 80-100 ms after it ended and
+  armed a count-in they were not ready for (2026-11-25, 11-29). Such a key logs
+  `piano.exercise-input-ignored` `reason: 'listen-settle'` (`sinceListenMs`, `keysReleased`). Pedals are
+  unaffected.
+- **Listen during a free take** (2026-11-30). A free step's first note starts the take, so a child who
+  touched a key had lost Listen behind Pause, Start over, Listen. Listen beside Pause (or beside Resume
+  when paused) leaves the take uncredited, as Start over does (`piano.learn.take-abandoned`
+  `reason: 'listen'`), and plays from a fresh run. A timed take does not offer it: its count is the take.
+  Logs: `piano.learn.control` `listen`/`listen-pause`/`listen-play` (a listen from a take or a pause adds
+  `during: 'take' | 'paused'`), `piano.learn.listen.stop` (`reason: stop|end`).
 - **Every touch in a drill is logged** (`piano.learn.touch`, one capture-phase listener on the `LearnLab`
   root): `label` (the touched control's accessible name or text), `zone` (`result`, `prompt`, `status-line`,
   `rail`, `keyboard`, `score`, `settings`, `other`), `control`, `pointer`, `phase` (ready, countdown,
@@ -554,7 +580,7 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   context. A drill is meant to run from the piano; these lines are how to find each junction that still
   sends a child to the glass. Until 2026-11-29 the result card's buttons logged nothing of their own.
 - **Coins and board.** The coach rail's left zone is the piece's passages as coins
-  (the path's tokens, without its caption, bars, play disc, ladder or All), this unit
+  (the path's tokens, without its caption, bars, practice mark, ladder, Listen or All), this unit
   ringed; a coin opens its unit (`piano.learn.path.open`). On the tablet the ladder at
   the right end is a button that opens the board between the rails, and a card opens
   its unit.
@@ -929,11 +955,12 @@ ring, and a line of its own for the bars caption):
   (`railModel({ lap: 'silver' })`) so the coin turns where it was earned.
 - **The primary action is on the token.** The coach's next unit (recommended
   passage or join, else the next Gold unit) is drawn larger (68px) and lifted. The
-  **target** carries a small round play disc: the selected unit, else the next.
+  **target** carries a small round practice mark (the Learn icon, `mode-learn`; never a ▶, which
+  children read as "play the music", 2026-11-30): the selected unit, else the next.
   Tapping the target or the next token opens it (on the score
   `practiceRailPassage(id)`; on the drill screen `onPassageChange`). Tapping any
   other token selects it: the score turns to the page that holds its bars and boxes
-  them (`paging.showMeasures`), and the play disc moves to it. Selection is a ring
+  them (`paging.showMeasures`), and the practice mark moves to it. Selection is a ring
   in the neutral ink, never the "done" green; done is only the coin. Opening Learn
   clears the selection. On the drill screen every token opens its unit.
 - **The caption** at the left names the target's task in child words:
@@ -948,6 +975,9 @@ ring, and a line of its own for the bars caption):
   rung. The count comes from `projection.lap` / `lapProgress`.
 - **All** (grid icon and the word) opens and closes the board. There is no count
   and no chevron.
+- **Listen** (headphones and the word, before All; headphones alone below 900px,
+  `aria-label` "Listen to the whole piece") plays the whole piece from the top in Listen
+  mode (see Listen). `PassagePath onListen`; the score passes it except on the office screen.
 - **Long pieces.** Tokens shrink to a 44px floor (`pathLayout`). When the units
   cannot all fit at that width (at 1280px, beyond about fifteen) the path becomes a
   compact lettered strip of state colours, and a tap on it opens the board at that
@@ -965,7 +995,7 @@ moving the music underneath; no staff is left sliced behind it. It mirrors the
 path: one **lettered card** per passage (its coin or disc, its bars and, while it is
 under way, one mark per Bronze step), a **silver card** for every join played
 through (named for its span, in play order after its halves), and the socket card
-of the join on offer. The same single play disc marks the target. Its cards fill
+of the join on offer. The same single practice mark marks the target. Its cards fill
 it: they are shared evenly between the rows (`boardColumns`: twelve cards are six
 and six), the rows share the height, and each card's coin is half the card. Its
 header is the piece's title and the same level ladder as the path. Tapping a card selects that unit as a token tap does and
