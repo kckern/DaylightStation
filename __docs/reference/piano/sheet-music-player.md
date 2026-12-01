@@ -2410,19 +2410,20 @@ hand's staff has no notes anywhere in the piece, the resolver falls back to
 whichever hand(s) actually have content rather than landing the player on a
 silent, undeadlockable staff.
 
-### Without the beat (manual door)
+### Practice Silver (manual door)
 
 A unit that already has Silver hands over Gold only (the lap flips once the piece has Silver). A child who
-wants to play without the beat gets **Without the beat** on the drill (touch: beside Later; office: menu key C5, after Leave so
+wants Silver back gets **Practice Silver** on the drill (touch: beside Later; office: menu key C5, after Leave so
 no other choice moves). It starts the hands-together Silver step (never the Silver check, never a step the
 skipping policy locks) and holds the Silver lap for that unit until **Back to Gold**; picking another Silver
 step keeps it. It is practice: the unit is already certified, so a replay never re-celebrates. Logged as
 `piano.learn.coach.silver-again` (`on: true|false`; the event name is unchanged). Leaving the passage resets it to the coach's choice.
 
-This is the child's own door into the same no-beat lane that R1 enters automatically (see
+This is the child's own door into the Silver lane, a neighbour of the no-beat step R1 enters automatically (see
 [Regression (R1) and the loop guard (R3)](#regression-r1-and-the-loop-guard-r3)). The two are not the same
-step yet: the manual door plays the Silver-lap steps (hands separate, then together), while R1 plays free
-no-beat play of the failed Gold step's own bars and hands. Unifying them is a later decision.
+step: the manual door plays the Silver-lap steps (hands separate, then together), while R1 plays free
+no-beat play of the failed Gold step's own bars and hands. Only R1's step is called "Without the beat", and the
+manual door is hidden while the result card offers it. Unifying them is a later decision.
 
 ### Trouble-spot badges
 
@@ -2466,25 +2467,30 @@ this way, so the old floor (`find-notes`) is still reachable.
 first and wins when it names a half); R1 then applies to that half's own take. Otherwise `noBeat` comes before
 the smaller steps and `findTheNotes`.
 
-**Same-day escalation guard.** After a no-beat child of a parent passed today, a further miss of that parent
-does not step back to no-beat again; it falls through to the smaller steps. A new day starts clean.
+**Same-day escalation guard.** After a *passed* no-beat child of a parent today, a further miss of that parent
+does not step back to no-beat again; it falls through to the smaller steps. (A no-beat take that itself fails never
+steps back to another no-beat; it shrinks like any free take.) A new day starts clean.
 
 **R3, "come back later".** Each new step-back is counted per unit per day in the saved state
 (`state.regressions[unitId] = { dayKey, count }`; additive, so it persists across reloads). On the second
 step-back of a unit in one day, `canSetAside` is true even when the unit already has Silver, so the child gets
 "Come back later". A set-aside clears both the Silver `resume` and the `goldResume` slots of that unit and its
 counter, and records `setAside[unit]` for the day. The count is per unit, so it climbs across different Gold
-steps of one unit (the same-parent guard allows only one no-beat per step per day).
+steps of one unit (once a no-beat child of a step has passed today, that step does not step back again). Nothing is
+counted when the day is unknown. The durable record of a set-aside is the server event `piano.learn.set-aside`; the
+Gold lap also moves on past a unit set aside today.
 
-**What to watch in the log store.** `piano.learn.coach.step` and `piano.learn.coach.take` carry `skill:
-'no-beat'` for the step back; `piano.learn.coach.set-aside` marks a set-aside.
+**What to watch in the log store.** `piano.learn.coach.step` carries `skill: 'no-beat'` and `reason: 'no-beat'`
+for the step back; `piano.learn.coach.take` carries `skill: 'no-beat'` and `taskReason: 'no-beat'` (its own
+`reason` is the take's feedback word). `piano.learn.coach.set-aside` is the kiosk's click and `piano.learn.set-aside`
+(server) is the durable record.
 
 ```bash
 curl -s {env.log_store_url}/select/logsql/query \
-  -d 'query=context.app:piano AND "no-beat" AND _time:24h' -d 'limit=50'
+  -d 'query=context.app:piano AND "piano.learn.coach.step" AND data.reason:no-beat AND _time:24h' -d 'limit=50'
 ```
 
-The child's own door into the same lane is [Without the beat (manual door)](#without-the-beat-manual-door).
+The child's own door into the Silver lane is [Practice Silver (manual door)](#practice-silver-manual-door).
 Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `LearnCoach.journey.test.jsx`.
 
 ### Per-learner assist (`sheetmusic.learners`)

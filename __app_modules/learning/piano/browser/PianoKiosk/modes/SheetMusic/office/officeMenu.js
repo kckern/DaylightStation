@@ -18,8 +18,8 @@ export const MENU_KEYS = Object.freeze([
   { id: 'retry', label: 'Try again' },
   { id: 'later', label: 'Come back later' },
   { id: 'leave', label: 'Leave' },
-  // After Leave so no existing choice moves off its key: a unit with Silver replays Silver (or goes back to Gold).
-  { id: 'silver', label: 'Without the beat' },
+  // After Leave so no existing choice moves off its key: a unit with Silver practises Silver (or goes back to Gold).
+  { id: 'silver', label: 'Practice Silver' },
 ].map((key, index) => Object.freeze({ ...key, note: SELECTION_NOTES[index] })));
 
 /**

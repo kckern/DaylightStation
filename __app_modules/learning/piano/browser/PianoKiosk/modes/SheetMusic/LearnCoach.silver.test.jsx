@@ -113,11 +113,22 @@ describe('Silver in LearnCoach', () => {
     expect(ceremony().querySelector('.gate-ceremony__behind').textContent).toMatch(/^Next/);
   });
 
-  it('offers the manual door as "Without the beat" on a certified unit\'s Gold step, and "Back to Gold" while replaying', async () => {
+  it('offers the manual door as "Practice Silver" on a certified unit\'s Gold step, and "Back to Gold" while replaying', async () => {
     mount(undefined, { learn: { passages: { a: { complete: true } } } });
     expect(screen.queryByRole('button', { name: 'Silver again' })).toBeNull();
-    await act(async () => { fireEvent.click(button('Without the beat')); });
+    expect(screen.queryByRole('button', { name: 'Without the beat' })).toBeNull();
+    await act(async () => { fireEvent.click(button('Practice Silver')); });
     expect(button('Back to Gold')).toBeInTheDocument();
+  });
+
+  it('a failed Gold take card names the step back once: exactly one "without the beat" button, and no Practice Silver beside it', async () => {
+    mount(undefined, { learn: { passages: { a: { complete: true } } } });
+    expect(h.lab.coachingTask.mode).toBe('cued');
+    const lost = (id) => ({ ...clean(id), diagnostics: { expected_notes: 8, matched_notes: 3, wrong_notes: 0, missed_notes: 5 }, criteria: { completeness: 0.4, cleanliness: 1, placement: 0.3 } });
+    await finish(lost('l1'));
+    await finish(lost('l2'));
+    expect(screen.getAllByRole('button', { name: /without the beat/i })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Practice Silver' })).toBeNull();
   });
 
   it('opens a Silver passage on its next Gold step', () => {

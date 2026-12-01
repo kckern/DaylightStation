@@ -255,8 +255,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
 
   useEffect(() => {
     logger.info('piano.learn.coach.step', { scoreId: score.id, passageId: segment.id, skill: task?.skill ?? null,
-      mode: task?.mode ?? null, depth: task?.depth ?? 0 });
-  }, [logger, score.id, segment.id, task?.key, task?.skill, task?.mode, task?.depth]);
+      mode: task?.mode ?? null, depth: task?.depth ?? 0, reason: task?.reason ?? null });
+  }, [logger, score.id, segment.id, task?.key, task?.skill, task?.mode, task?.depth, task?.reason]);
 
   const begin = (wanted) => {
     setSelected(wanted ?? null); setRun(null); setResult(null); setMoment(null);
@@ -285,7 +285,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     // Bars named as printed: a score with a pickup numbers it 0 (the owner's "Bar 25" on a bars 21–24 passage).
     const message = coachFeedback(raw, played, { barLabel: (start, end) => measureRangeLabel(measuresRef.current, start, end) });
     const passed = message.reason === 'silver' || message.reason === 'passed';
-    logger.info('piano.learn.coach.take', { scoreId: score.id, passageId: segment.id, skill: played.skill, depth: played.depth ?? 0, reason: message.reason, passed,
+    logger.info('piano.learn.coach.take', { scoreId: score.id, passageId: segment.id, skill: played.skill, depth: played.depth ?? 0, reason: message.reason, taskReason: played.reason ?? null, passed,
       // The scores the take was judged on, so a timing failure can be read from the log alone.
       tempoPercent: played.tempoPercent ?? 100,
       // The wider full-credit share a below-score-tempo take is judged with
@@ -443,12 +443,13 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     coach.skipRhythm?.(task);
     setSelected(null); setRun(null); setResult(null); setMoment(null); setChoice(null); setLane('gold'); setRunNumber((number) => number + 1);
   };
-  // Without the beat (was "Silver again") / back to Gold, for a unit that has Silver. Offered while Gold is what the coach hands over,
-  // and while Silver is being replayed (the way back); a unit without Silver has no replay to offer.
+  // Practice Silver (was "Silver again") / back to Gold, for a unit that has Silver. Offered while Gold is what the coach hands over,
+  // and while Silver is being replayed (the way back); a unit without Silver has no replay to offer. Hidden while the result card
+  // offers the coach's own "Without the beat" step-back (R1): that name belongs to it alone.
   const silverToggle = !certification.silver ? null
     : replayTask ? { label: 'Back to Gold', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: false });
       setReplayKey(null); setLane('gold'); begin(null); setLane('gold'); } }
-    : replayStart && task && isGoldWork(task) ? { label: 'Without the beat', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: true, skill: replayStart.skill });
+    : replayStart && task && isGoldWork(task) && recovery?.reason !== 'no-beat' ? { label: 'Practice Silver', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: true, skill: replayStart.skill });
       begin(replayStart); } } : null;
   const silverButton = silverToggle ? <button type="button" className="piano-learn-lab__action" aria-label={silverToggle.label} onClick={silverToggle.go}><span>{silverToggle.label}</span></button> : null;
   const resultActions = result ? <>

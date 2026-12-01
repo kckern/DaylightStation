@@ -567,13 +567,16 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
     }
     return segment.skills.find((task) => task.track === 'gold' && !task.ready && !(task.rhythm && current.skippedRhythm?.[segment.id])) ?? null;
   });
-  const nextGold = pieceSilver ? goldLap.find((segment) => !segment.certification.gold && (!isJoin(segment) || goldMap[segment.id])) ?? null : null;
+  // The Gold lap in order, units set aside today last (like the Bronze and Silver laps), so a set-aside moves on.
+  const goldOpen = pieceSilver ? goldLap.filter((segment) => !segment.certification.gold && (!isJoin(segment) || goldMap[segment.id])) : [];
+  const nextGold = [...goldOpen.filter((segment) => !setAsideToday(segment.id)), ...goldOpen.filter((segment) => setAsideToday(segment.id))][0] ?? null;
   const baseBpm = Number.isFinite(plan.tempoMap?.[0]?.bpm) && plan.tempoMap[0].bpm > 0 ? plan.tempoMap[0].bpm : null;
   return { segments, recommended, review, state: current, lap, lapProgress, baseBpm,
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
     certifications: by((segment) => segment.certification),
-    afterSetAside: by((segment) => open.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id ?? null),
+    afterSetAside: by((segment) => open.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id
+      ?? (lap === 'gold' ? goldOpen.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id : null) ?? null),
     rhythmSkipped: by((segment) => Boolean(current.skippedRhythm?.[segment.id])),
     canSetAside: by((segment) => !setAsideToday(segment.id) && ((!segment.certification.silver && missedTwice(current, segment)) || regressedTwiceToday(segment))),
     piece: { total: passages.length,
@@ -909,7 +912,8 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   else if (equivalent.slice(-2).length === 2 && equivalent.slice(-2).every((item) => !item.passedCredits.includes(task.key))) {
     next[slot] = task.mode === 'cued' && entryShiftBeats(result) ? task : recovery(plan, task, result, { evidence: next.evidence, dayKey }) ?? task;
     // R3: each step-back to the no-beat step is counted per unit per day, in saved state (a reload must not reset it).
-    if (next[slot]?.reason === 'no-beat' && next[slot] !== task) {
+    // A recovery that only re-hands the no-beat step already offered (the same key) is not a new step-back.
+    if (dayKey && next[slot]?.reason === 'no-beat' && next[slot].key !== current[slot]?.key) {
       const prior = current.regressions?.[task.passageId];
       next.regressions = { ...current.regressions, [task.passageId]: { dayKey, count: prior?.dayKey === dayKey ? prior.count + 1 : 1 } };
     }

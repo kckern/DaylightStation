@@ -210,9 +210,67 @@ describe('R3: the second step-back on one unit in one day offers "come back late
   it('a certified unit can still be set aside once it has stepped back twice', () => {
     const plan = rich();
     let { state } = twoStepBacks(plan);
-    state = { ...state, achievements: { ...state.achievements, ...Object.fromEntries(plan.tasks.filter((t) => t.passageId === 'tail').map((t) => [t.key, { at: 'x', dayKey: DAY, provenance: 'demonstrated', evidenceIds: [] }])) } };
+    state = { ...state, achievements: { ...state.achievements, ...Object.fromEntries(plan.tasks.filter((t) => t.passageId === 'tail' && t.track === 'silver').map((t) => [t.key, { at: 'x', dayKey: DAY, provenance: 'demonstrated', evidenceIds: [] }])) } };
     const p = view(plan, state);
     expect(p.segments.find((x) => x.id === 'tail').certification.silver).toBeTruthy();
     expect(p.canSetAside.tail).toBe(true);
+  });
+});
+
+describe('set-aside on the Gold lap', () => {
+  const seg2 = [{ id: 'one', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }, { id: 'two', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] }];
+  const plan2 = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: seg2, tempoMap: [{ onsetQuarter: 0, bpm: 100 }] });
+  const silverAll = (plan) => plan.tasks.filter((t) => t.track === 'silver').reduce((state, t) => play(state, plan, t, good), undefined);
+  const stepsOf = (plan, id) => plan.tasks.filter((t) => t.passageId === id && t.track === 'gold' && t.mode === 'cued' && !t.rhythm);
+  const checkOf = (plan, id) => plan.tasks.find((t) => t.passageId === id && t.assist === 'none');
+
+  it('moves the Gold lap on to the next unit once a unit is set aside, and names it after the set-aside', () => {
+    const plan = plan2();
+    let state = silverAll(plan);
+    expect(view(plan, state).piece.nextGoldPassageId).toBe('one');
+    const [a, b] = stepsOf(plan, 'one');
+    state = twice(state, plan, a, lost);
+    state = twice(state, plan, view(plan, state).goldResume, good);
+    state = twice(state, plan, b, lost);
+    expect(view(plan, state).canSetAside.one).toBe(true);
+    state = event(state, plan, { type: 'set-aside', task: checkOf(plan, 'one') });
+    const after = view(plan, state);
+    expect(after.piece.nextGoldPassageId).toBe('two');
+    expect(after.afterSetAside.one).toBe('two');
+  });
+
+  it("a set-aside of one unit leaves another unit's Gold resume alone", () => {
+    const plan = plan2();
+    let state = silverAll(plan);
+    state = twice(state, plan, stepsOf(plan, 'two')[0], lost);
+    const resume = view(plan, state).goldResume;
+    expect(resume.passageId).toBe('two');
+    state = event(state, plan, { type: 'set-aside', task: checkOf(plan, 'one') });
+    expect(view(plan, state).goldResume).toMatchObject({ passageId: 'two', key: resume.key });
+  });
+});
+
+describe('R3 counter honesty', () => {
+  it('does not climb when the same no-beat step is handed again, or when the guard falls through', () => {
+    const plan = planOf();
+    const step = goldStep(plan);
+    let state = twice(undefined, plan, step, lost);
+    expect(state.regressions.tail.count).toBe(1);
+    // The child ignores the step back and misses the timed step a third time: the same no-beat step is handed again.
+    state = play(state, plan, step, lost);
+    expect(view(plan, state).goldResume.reason).toBe('no-beat');
+    expect(state.regressions.tail.count).toBe(1);
+    // Two passes of it return to the timed step; a further miss falls through the guard (a smaller step, not no-beat).
+    state = twice(state, plan, view(plan, state).goldResume, good);
+    state = play(state, plan, step, lost);
+    expect(view(plan, state).goldResume.reason).not.toBe('no-beat');
+    expect(state.regressions.tail.count).toBe(1);
+  });
+
+  it('writes no count when the day is unknown', () => {
+    const plan = planOf();
+    const once = applyCoachEvent(undefined, { id: 'u1', type: 'outcome', task: goldStep(plan), result: lost }, { plan, now: `${DAY}T12:00:00Z`, dayKey: null });
+    const state = applyCoachEvent(once, { id: 'u2', type: 'outcome', task: goldStep(plan), result: lost }, { plan, now: `${DAY}T12:00:00Z`, dayKey: null });
+    expect(state.regressions?.tail).toBeUndefined();
   });
 });
