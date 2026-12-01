@@ -466,6 +466,7 @@ try {
         logger: rootLogger.child({ module: 'school-report-card' })
       });
       getTeacherToday = new GetTeacherToday({
+        stages: dependencies.schoolLifecycle.readStages,
         learnerDirectory: schoolLearnerDirectory,
         datastore: schoolDatastore,
         sessions: dependencies.schoolLifecycle.stores.sessions,
@@ -504,6 +505,7 @@ try {
     && process.env.DAYLIGHT_SCHOOL_WARM_READS !== 'off') {
     const { WarmSchoolDayReads } = await import("../application/usecases/WarmSchoolDayReads.mjs");
     const liveDay = () => agendaResource?.liveStudyDay?.() ?? null;
+    const termVerdicts = dependencies.schoolLifecycle?.termVerdicts ?? null;
     const warm = new WarmSchoolDayReads({
       // Let requests run between reads: one event-loop turn each.
       yieldTurn: () => new Promise((resolve) => setImmediate(resolve)),
@@ -513,6 +515,11 @@ try {
         agendaResource?.previewData && { name: 'agenda-preview', read: (learnerId) => agendaResource.previewData({
           learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: liveDay(), economy: false,
         }) },
+        // The term grid: the learner's whole term. At 04:00 this replays the
+        // day that just closed and writes its row to the term's file cache,
+        // the run's lasting effect; the live rows it holds age out after
+        // 15 min unless a board keeps reading them.
+        termVerdicts?.read && { name: 'term', read: (learnerId) => termVerdicts.read(learnerId) },
         agendaResource?.previewPng && agendaResource.canRender() && { name: 'agenda-png', read: (learnerId) => agendaResource.previewPng({
           learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: null, economy: true,
         }) },
@@ -520,6 +527,44 @@ try {
       logger: schoolLifecycleLogger,
     });
     setTimeout(() => { warm.run().catch(() => {}); }, 60_000).unref?.();
+    // And again 30 s after each 04:00 study-day boundary: the study day is in
+    // every key, so the new day's first board poll would otherwise be cold.
+    // That is all it buys for the board: the Portal polls through the night,
+    // which keeps its answers watched and refreshed anyway, so the 04:00 run
+    // only gets ahead of the first poll after the rollover. Warmed answers
+    // age out (30 min day reads, 15 min term rows) unless a board keeps
+    // reading them. Its durable effect is the term backfill of the day that
+    // just closed.
+    const { scheduleAtStudyDayBoundary: scheduleWarm } = await import("./studyDayBoundaryScheduler.mjs");
+    scheduleWarm({
+      timezone: configService.getTimezone?.() || null,
+      offsetMs: 30_000,
+      run: () => warm.run(),
+      logger: schoolLifecycleLogger,
+    });
+  }
+
+  // Opt-in CPU profile of the 04:00 study-day rollover
+  // (DAYLIGHT_SCHOOL_ROLLOVER_PROFILE=on): recording starts 10 s before the
+  // boundary and is written 60 s after it to
+  // <media>/logs/school/profiles/rollover-<weekday>.cpuprofile.
+  if (process.env.DAYLIGHT_SCHOOL_ROLLOVER_PROFILE === 'on') {
+    const { scheduleAtStudyDayBoundary } = await import("./studyDayBoundaryScheduler.mjs");
+    const { createRolloverProfiler } = await import("./rolloverProfiler.mjs");
+    const fsp = await import("node:fs/promises");
+    const { Session } = await import("node:inspector/promises");
+    const profiler = createRolloverProfiler({
+      openSession: async () => { const session = new Session(); session.connect(); return session; },
+      writeFile: async (file, body) => {
+        await fsp.mkdir(path.dirname(file), { recursive: true });
+        await fsp.writeFile(file, body);
+      },
+      mediaDir: configService.getMediaDir(),
+      logger: schoolLifecycleLogger,
+    });
+    const timezone = configService.getTimezone?.() || null;
+    scheduleAtStudyDayBoundary({ timezone, offsetMs: -10_000, run: () => profiler.start(), logger: schoolLifecycleLogger });
+    scheduleAtStudyDayBoundary({ timezone, offsetMs: 60_000, run: (day) => profiler.stop(day), logger: schoolLifecycleLogger });
   }
 
   // Recompute a learner's board answers the moment new evidence drops them
@@ -834,10 +879,16 @@ try {
     const { createDayReadWriteObserver } = await import("../api/dayReadWriteObserver.mjs");
     // The term grid's live rows are out of date after the same writes.
     const termVerdicts = dependencies.schoolLifecycle?.termVerdicts ?? null;
+    // And so are a learner's remembered past-day program statuses.
+    const pastDayStatuses = dependencies.schoolLifecycle?.pastDayStatuses ?? null;
     dayReadWriteObserver = createDayReadWriteObserver({
       index: {
-        invalidate: (learnerId) => { dayReadIndex.invalidate(learnerId); termVerdicts?.invalidate?.(learnerId); },
-        invalidateAll: () => { dayReadIndex.invalidateAll(); termVerdicts?.invalidateAll?.(); },
+        // Past-day statuses FIRST: dropping the day-read can start a prefetch
+        // on the next turn, and its projection must not find the old replays.
+        invalidate: (learnerId) => {
+          pastDayStatuses?.invalidate?.(learnerId); dayReadIndex.invalidate(learnerId); termVerdicts?.invalidate?.(learnerId);
+        },
+        invalidateAll: () => { pastDayStatuses?.invalidateAll?.(); dayReadIndex.invalidateAll(); termVerdicts?.invalidateAll?.(); },
       },
     });
   }

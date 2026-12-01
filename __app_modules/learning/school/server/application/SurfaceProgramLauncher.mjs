@@ -152,7 +152,11 @@ export class SurfaceProgramLauncher {
       this.#logger.warn?.('school.surface-program.status-failed', {
         programId: this.#id, error: err?.message ?? String(err),
       });
-      return { doneToday: false, progressLabel: null, score: null, servedWork: [] };
+      // NOT `error: true`: that would turn a live day's unreadable log into
+      // `program_unavailable` (a fault, the day indeterminate, no offer), where
+      // the agenda has always kept offering the program. `readFailed` only
+      // tells `PastDayStatusMemo` this answer is a guess, never to be kept.
+      return { doneToday: false, progressLabel: null, score: null, servedWork: [], readFailed: true };
     }
 
     const doneToday = rows.some((row) => row

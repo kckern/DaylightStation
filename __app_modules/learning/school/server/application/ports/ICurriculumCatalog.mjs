@@ -83,6 +83,14 @@ export class ICurriculumCatalog {
   }
 
   /**
+   * OPTIONAL. A cheap fingerprint of everything the list methods read; equal
+   * values mean nothing changed on disk. `null` means "cannot tell" and callers
+   * must reload. A catalog without this method is always reloaded.
+   * @returns {Promise<string|null>}
+   */
+  // async catalogSignature() {}
+
+  /**
    * @param {string} id - `<subject>/<work>`
    * @returns {Promise<*|null>} raw parsed YAML, or null when absent/unreadable
    */

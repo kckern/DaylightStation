@@ -307,16 +307,28 @@ describe('createSchoolLifecycle — school.yml `programs:` + donow (Task 13)', (
       eventBus: {
         broadcast(topic, payload) { sent.push({ topic, payload }); },
         onClientMessage() {},
-        subscribe(topic, handler) { handlers.set(topic, handler); return () => handlers.delete(topic); },
+        // Several subscribers per topic, as on the real bus: the day-read
+        // index also listens to coins, and a one-per-topic fake let it
+        // replace the relay's handler.
+        subscribe(topic, handler) {
+          if (!handlers.has(topic)) handlers.set(topic, new Set());
+          handlers.get(topic).add(handler);
+          return () => handlers.get(topic)?.delete(handler);
+        },
       },
       logger: silent,
     });
-    handlers.get('economy.coins-changed')({ userId: 'kid1', reason: 'mint' });
+    const coinHandlers = () => [...(handlers.get('economy.coins-changed') ?? [])];
+    const before = coinHandlers().length;
+    coinHandlers().forEach((handler) => handler({ userId: 'kid1', reason: 'mint' }));
     expect(sent).toContainEqual({ topic: 'school', payload: { event: 'coins-changed', learnerId: 'kid1' } });
-    // Shutdown unsubscribes it, safely twice.
+    // Shutdown unsubscribes it (and only it), safely twice.
     lifecycle.coinsChangedRelay.stop();
     lifecycle.coinsChangedRelay.stop();
-    expect(handlers.has('economy.coins-changed')).toBe(false);
+    expect(coinHandlers()).toHaveLength(before - 1);
+    sent.length = 0;
+    coinHandlers().forEach((handler) => handler({ userId: 'kid1', reason: 'mint' }));
+    expect(sent).not.toContainEqual({ topic: 'school', payload: { event: 'coins-changed', learnerId: 'kid1' } });
   });
 
   it('with no subscribable bus there is no coins-changed relay', async () => {

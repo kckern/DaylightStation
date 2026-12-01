@@ -58,6 +58,27 @@ The shared cache (`adapters/persistence/yamlParseCache.mjs`) is bounded at
 *Pattern: cache the expensive, pure transform of a file, keyed by the file's
 own change signature. Exact by construction; no invalidation to forget.*
 
+The curriculum snapshot (`CurriculumAccess`, 15 s TTL) follows the same rule one
+level up. When the TTL expires, the catalog's `catalogSignature()` (an async,
+bounded-concurrency walk of every shelf, nested folders included, hashing each
+entry's path, mtime, size and inode) is compared with the one taken before the
+last load. If it and the set of bank, program and validator ids are unchanged,
+the snapshot is kept and its clock restarted, with no listing, cloning or
+validating of the ~430 files. An edit is still seen within one TTL; a signature
+that cannot be computed means a full reload. `stats()` reports `{ reused, loads }`.
+
+In production the catalog is `FitnessCourseCurriculumCatalog` over the YAML
+datastore, and its units for authored Fitness courses come from the Fitness
+playable source, which no file signature covers. Its own `catalogSignature()`
+is the base signature plus a fingerprint of what it projects (each authored
+course's projected work and units, or the fact that it is unavailable). To keep
+that honest it refreshes its projection while signing: a changed base means a
+full load; an unchanged base past the wrapper's 15 s TTL re-projects only the
+authored courses from the base items it holds (the Fitness source read and
+compile every TTL paid before, but no YAML re-list); a fresh one costs nothing.
+A new or retitled episode therefore still shows within one TTL. A base that
+cannot sign makes the wrapper's signature null too.
+
 ### 2. Share work already in flight
 
 `GetLearnerDayCompletion` shares a projection already running for the same
@@ -69,6 +90,33 @@ a read that arrives **after** new evidence from joining work that started
 *Pattern: request coalescing with a generation guard. Removes the burst cost
 (one board refresh asks the same question five times) without holding
 anything.*
+
+Replayed **past-day** program statuses are the one thing at this layer that is
+kept after it settles. A weekly program re-asks each earlier weekday on every
+projection, and a Saturday build re-asks Monday to Friday for every catch-up
+program; one cold board card runs several projections. `PastDayStatusMemo`
+(`application/PastDayStatusMemo.mjs`, one instance shared by the live and
+preview `PlanProjection`) answers a launcher `status({ day })` once per learner
+evidence generation when `day` is strictly before the live study day, keyed by
+learner, launcher, program instance and day. **The live day is never kept:** a
+day-less call, today and any later day always reach the launcher, because
+`GetLearnerDayCompletion` gates the piano games on today's statuses. What drops
+an entry: `invalidate(learnerId)` on every completion input and day-read input
+fact (subscribed before the completion bridge, so its recompute never reads a
+stale past day) and on every successful School write (the router's write hook),
+`invalidateAll()` on a fact that names no learner, a 30-minute age, and
+least-recently-used past 2,048 entries. Economy facts (`scope: 'economy'`,
+coins) drop nothing: coins never change a launcher status. A replay that started
+before an invalidation still answers its waiters but is not kept; a replay
+still pending after 15 s is not joined (the next caller starts a fresh one, so
+a hung launcher cannot hold the piano-games gate, and the abandoned replay is
+never kept over its replacement); a throw, an `{ error: true }`, or a
+`{ readFailed: true }` is never kept. `readFailed` marks an answer a launcher
+gave after swallowing its own read failure (`SurfaceProgramLauncher` when the
+DoNow log cannot be read): the agenda treats it as before (offered, not a
+fault), but it is a guess and must be asked again. Grown-up day bypasses are applied outside the
+memo, so a bypass is read fresh every time. `stats()` reports
+`{ hits, misses, joins, size }`.
 
 ### 3. Keep display answers until the evidence changes
 
@@ -117,8 +165,19 @@ keep an age limit only as a safety net.*
 - **Backstop refreshed, not waited on**: answers that are watched and close to
   their 30-minute age are recomputed at low priority while readers keep the old
   answer, so no reader pays the cold cost for the backstop.
-- **Warm after a start** (`WarmSchoolDayReads`): a minute after boot every
-  learner's board answers are computed once, one at a time.
+- **Warm after a start and at 04:00** (`WarmSchoolDayReads`): a minute after
+  boot, and again 30 s after each 04:00 study-day boundary, every learner's
+  board answers and term grid are computed once, one at a time. A run already
+  in progress is joined, not started twice. What the 04:00 run buys is
+  narrow. The study day is in every key, so it gets ahead of the board's
+  **first poll after the rollover**, and nothing more: the Portal polls
+  through the night, which keeps its answers watched and refreshed anyway.
+  Warmed answers are not kept until evidence changes them. They age out like
+  any other (30 minutes for day reads, 15 for the term grid's live rows)
+  unless a board keeps reading them. Its lasting effect is the term grid's
+  backfill of the day that just closed: that day is replayed and its row
+  written to the term's file cache. A run still going after 10 minutes is
+  logged (`school.rollover.run-timeout`) and the next 04:00 is armed anyway.
 
 *Pattern: move the unavoidable cold recompute off the reader's path — refill
 right after the event that caused it, or ahead of the age limit.*
@@ -198,9 +257,8 @@ kept.
 - **The first reads after a deploy are cold**: the Portal reconnects within
   seconds and the warm-up starts a minute after boot (measured 2–3.8 s for the
   first board reads, 10.7 s for `/earnings/gems`).
-- **The 4 a.m. study-day rollover is cold**: the study day is in every key, so
-  the first board poll of a new day computes every learner. A 2.1 s event-loop
-  stall was logged at the rollover on 2026-12-01 and is not yet explained.
+- **A 2.1 s event-loop stall** was logged at the 4 a.m. rollover on
+  2026-12-01 and is not yet explained.
 - **Hand edits and synced files** (`school.yml`, curriculum) are seen by the
   parse caches at once, but by the display caches only at their backstop (30
   minutes; 15 for the term grid's live rows), unless a `record-changed` fact is
@@ -222,6 +280,31 @@ query=_time:1h AND _msg:"http.response" AND data.deviceId:portal
 query=_time:24h AND _msg:~"status-board.(event-applied|reread-landed|reconcile-mismatch)"
 ```
 
+Cold-read stages: every uncached day read logs one `school.day-read.cold-stages`
+line with `read`, `learnerId`, `key`, `totalMs`, `failed` and `stages`, a map of
+`{ms, n}` per stage. A line logs at info whenever `totalMs >= 100`, at debug
+below. `read` is one of two values:
+
+- `day-read`: a board or teacher answer computed for the day-read cache. A term
+  replay inside it adds its stages to this line.
+- `term-day`: a term grid day replayed outside any day-read scope (the term
+  read itself, a backfill). It logs its own line.
+
+A scope that joins a projection another scope already has in flight waits for
+it without timing its stages, so its line shows the full `totalMs` with few
+or no stages. That is the join, not a fast compute: look at the other line for
+the same learner. Stage names:
+`projection.reads`, `projection.plan`, `projection.statuses`, `projection.sections`,
+`status.<launcherId>` (each launcher status call, including weekly and Saturday
+fold replays), `curriculum.load` (only when the curriculum cache was cold),
+`teacher-day.sessions`, `teacher-day.events`, `teacher-day.holds`,
+`teacher-day.activities`, `agenda.build` and `agenda.render`. Stages can nest
+(`agenda.build` contains the projection stages), so do not add them up.
+
+```bash
+query=_time:1h AND _msg:"school.day-read.cold-stages" | sort by (data.totalMs desc) | limit 20
+```
+
 Fast successful requests can be folded into `http.response.aggregated` instead
 of a line each; absence of an `http.response` line is not absence of a request.
 
@@ -234,7 +317,18 @@ of a line each; absence of an `http.response` line is not absence of a request.
 | `school.day-read.prefetched` / `prefetch-failed` | A prefetch round after an invalidation |
 | `school.day-read.backstop-refreshed` / `refreshed` | Answers refreshed ahead of the 30-minute age |
 | `school.day-read.warmed` / `warm-failed` | The warm-up after boot |
+| `school.rollover.run-failed` / `run-timeout` | A 04:00 run threw, or was still going after 10 minutes (the next boundary is armed anyway) |
 | `system.event-loop.lag` | Whether the server itself stalled |
+
+Rollover CPU profile (opt-in, `DAYLIGHT_SCHOOL_ROLLOVER_PROFILE=on`, needs a
+restart): recording starts 10 s before the 04:00 study-day boundary and is
+written 60 s after it to `<media>/logs/school/profiles/rollover-<weekday>.cpuprofile`
+(`school.rollover.profile-written` / `profile-failed`). Seven file names,
+overwritten each week; nothing deletes them. Open one in Chrome DevTools,
+Performance, Load profile. Leaving it on has a cost: the profile is serialised
+with one `JSON.stringify`, which blocks the event loop once a night (a stall
+the profile cannot see, as it has already stopped), and the file is rewritten
+on the synced media volume each time.
 
 Switches (environment, default on): `DAYLIGHT_SCHOOL_WARM_READS=off`,
 `DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off` (prefetch and backstop refresh),

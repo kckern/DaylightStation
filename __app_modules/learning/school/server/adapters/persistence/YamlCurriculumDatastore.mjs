@@ -36,6 +36,8 @@
  * child standing at the printer depends on.
  */
 import path from 'path';
+import { createHash } from 'node:crypto';
+import { promises as fsp } from 'node:fs';
 import yaml from 'js-yaml';
 import {
   fileExists, fileSignature, getFileStatsAsync, listYamlFiles, loadYamlSafe, readBinaryFromPathAsync,
@@ -84,6 +86,53 @@ export class YamlCurriculumDatastore extends ICurriculumCatalog {
 
   #schoolDir() {
     return path.join(this.#configService.getDataDir(), 'content', 'school');
+  }
+
+  /**
+   * Cheap fingerprint of everything the catalog reads: every file and folder
+   * under each shelf (nested too — v2 lessons recurse) as
+   * `relpath:mtimeMs:size:ino`, hashed. Lets the layer above skip a full
+   * re-list when nothing changed. Async with bounded concurrency so the walk
+   * never holds the event loop. A missing shelf is empty; any other failure
+   * returns null (= "cannot tell", the caller reloads).
+   * @returns {Promise<string|null>}
+   */
+  async catalogSignature() {
+    const root = this.#schoolDir();
+    const entries = [];
+    let active = 0;
+    const waiting = [];
+    const limited = async (fn) => {
+      if (active >= 32) await new Promise((resolve) => waiting.push(resolve));
+      active += 1;
+      try { return await fn(); } finally { active -= 1; waiting.shift()?.(); }
+    };
+    const walk = async (dir) => {
+      let dirents;
+      try { dirents = await limited(() => fsp.readdir(dir, { withFileTypes: true })); } catch (err) {
+        if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return;
+        throw err;
+      }
+      await Promise.all(dirents.map(async (d) => {
+        const full = path.join(dir, d.name);
+        // A symlink is an entry (stat follows it, so an edit through it shows),
+        // but a symlinked directory is never entered: loops stay impossible.
+        const isDir = d.isDirectory();
+        if (!isDir && !d.isFile() && !d.isSymbolicLink()) return;
+        let st;
+        try { st = await limited(() => fsp.stat(full)); } catch (err) {
+          if (err?.code === 'ENOENT') return; // vanished mid-walk; the next walk sees the change
+          throw err;
+        }
+        entries.push(`${path.relative(root, full)}:${st.mtimeMs}:${st.size}:${st.ino}`);
+        if (isDir) await walk(full);
+      }));
+    };
+    try {
+      await Promise.all(SUBJECT_IDS.map((subject) => walk(path.join(root, subject))));
+    } catch { return null; }
+    entries.sort();
+    return createHash('sha1').update(entries.join('\n')).digest('hex');
   }
 
   #kindDir(subject, work, kind) {

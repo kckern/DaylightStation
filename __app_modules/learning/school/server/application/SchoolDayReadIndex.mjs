@@ -60,6 +60,8 @@
  * @module applications/school/SchoolDayReadIndex
  */
 
+import { NO_READ_STAGES } from './readStages.mjs';
+
 export const DEFAULT_DAY_READ_MAX_AGE_MS = 30 * 60_000;
 const DEFAULT_MAX_ENTRIES = 512;
 const SEP = '\u0000';
@@ -85,7 +87,7 @@ export const dayReadKeys = Object.freeze({
 export class SchoolDayReadIndex {
   #entries = new Map(); // `${learnerId}${SEP}${key}` -> entry
   #byLearner = new Map(); // learnerId -> Set<entryKey>
-  #maxAgeMs; #maxEntries; #now; #logger;
+  #maxAgeMs; #maxEntries; #now; #logger; #stages;
   #stats = { hits: 0, joins: 0, misses: 0, invalidations: 0, refreshes: 0 };
   #listeners = new Set();
   /** entry keys a prefetch is about to fill (see `expectPrefetch`). */
@@ -95,8 +97,9 @@ export class SchoolDayReadIndex {
 
   constructor({
     maxAgeMs = DEFAULT_DAY_READ_MAX_AGE_MS, maxEntries = DEFAULT_MAX_ENTRIES,
-    now = () => Date.now(), logger = null,
+    now = () => Date.now(), logger = null, stages = NO_READ_STAGES,
   } = {}) {
+    this.#stages = stages;
     this.#maxAgeMs = Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : DEFAULT_DAY_READ_MAX_AGE_MS;
     this.#maxEntries = Number.isInteger(maxEntries) && maxEntries > 0 ? maxEntries : DEFAULT_MAX_ENTRIES;
     this.#now = now;
@@ -152,7 +155,7 @@ export class SchoolDayReadIndex {
     const byRefresh = this.#refreshing.delete(entryKey);
     const consumed = !(byPrefetch || byRefresh);
     entry = { settled: false, at: startedAt, promise: null, consumed };
-    entry.promise = Promise.resolve().then(compute);
+    entry.promise = Promise.resolve().then(() => this.#stages.run({ read: 'day-read', learnerId, key }, compute));
     this.#entries.set(entryKey, entry);
     if (!this.#byLearner.has(learnerId)) this.#byLearner.set(learnerId, new Set());
     this.#byLearner.get(learnerId).add(entryKey);
@@ -178,7 +181,7 @@ export class SchoolDayReadIndex {
     // Nobody has read the replacement yet: once nobody watches, it is not
     // refreshed again.
     const next = { settled: false, at: startedAt, promise: null, consumed: false };
-    next.promise = Promise.resolve().then(compute);
+    next.promise = Promise.resolve().then(() => this.#stages.run({ read: 'day-read', learnerId, key }, compute));
     entry.refresh = next;
     next.promise.then(() => {
       if (entry.refresh === next) entry.refresh = null;

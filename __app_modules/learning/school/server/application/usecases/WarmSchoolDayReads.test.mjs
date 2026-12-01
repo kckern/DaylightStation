@@ -31,4 +31,23 @@ describe('WarmSchoolDayReads', () => {
     });
     expect(await none.run()).toEqual({ learners: 0, reads: 0, failed: 0 });
   });
+
+  it('a second run while one is running joins it', async () => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const read = vi.fn(async () => { await gate; });
+    const warm = new WarmSchoolDayReads({
+      listLearners: async () => [{ id: 'kid1' }, { id: 'kid2' }],
+      reads: [{ name: 'term', read }], yieldTurn: async () => {}, logger: { info() {}, warn() {} },
+    });
+    const first = warm.run();
+    const second = warm.run();
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(b).toEqual(a);
+    // Once settled, a later run starts afresh.
+    await warm.run();
+    expect(read).toHaveBeenCalledTimes(4);
+  });
 });

@@ -33,6 +33,7 @@
  * each other's rows.
  */
 import { resolveLive } from "./LiveHouseholdCalendar.mjs";
+import { NO_READ_STAGES } from "./readStages.mjs";
 import {
   dayVerdict, weekVerdict, termDaysFor, resolveTermFor, weekIdFor, addDays, VERDICT_VERSION,
 } from "../domain/termVerdict.mjs";
@@ -45,7 +46,7 @@ import {
 const pendingRow = (studyDay, today) => ({ ...dayVerdict({ studyDay, today }), sections: [], weekly: [] });
 
 export class TermVerdictService {
-  #completion; #cache; #periods; #window; #timezone; #clock; #logger; #freshMs;
+  #completion; #cache; #periods; #window; #timezone; #clock; #logger; #freshMs; #stages;
   #queues = new Map();
   #householdSchedule = null;
   #makeupPolicy = () => DEFAULT_MAKEUP_POLICY;
@@ -74,7 +75,7 @@ export class TermVerdictService {
    */
   constructor({
     getLearnerDayCompletion, cache, academicPeriods, window = null,
-    timezone = null, clock = () => new Date(), freshMs = 60_000, logger = console,
+    timezone = null, clock = () => new Date(), freshMs = 60_000, logger = console, stages = NO_READ_STAGES,
     // The household calendar (`school.yml → calendar`): each row names the
     // day off covering it, read here from the calendar itself so a replayed
     // row and a live one agree by construction.
@@ -94,6 +95,7 @@ export class TermVerdictService {
     this.#clock = clock;
     this.#freshMs = freshMs;
     this.#logger = logger;
+    this.#stages = stages;
     this.#householdSchedule = resolveLive(householdSchedule);
     const livePolicy = resolveLive(makeupPolicy);
     this.#makeupPolicy = () => livePolicy() ?? DEFAULT_MAKEUP_POLICY;
@@ -172,7 +174,12 @@ export class TermVerdictService {
    * One day's row, computed now. Today is LIVE (no replay) so it equals what
    * the completion bridge and the games gate see; every other day replays.
    */
-  async computeDay(learnerId, studyDay, today = this.today()) {
+  computeDay(learnerId, studyDay, today = this.today()) {
+    return this.#stages.run({ read: 'term-day', learnerId, key: studyDay },
+      () => this.#computeDay(learnerId, studyDay, today));
+  }
+
+  async #computeDay(learnerId, studyDay, today) {
     const computedAt = this.#clock().toISOString();
     const result = await this.#completion.execute({
       learnerId, ...(studyDay === today ? {} : { studyDay }),

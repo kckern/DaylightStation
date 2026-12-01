@@ -1,4 +1,5 @@
 import { dayReadKeys } from "../SchoolDayReadIndex.mjs";
+import { NO_READ_STAGES } from "../readStages.mjs";
 
 /** Agenda construction and PNG rendering without exposing renderers or roster ports to HTTP. */
 export class SchoolLifecycleAgendaResource {
@@ -13,8 +14,9 @@ export class SchoolLifecycleAgendaResource {
    */
   constructor({
     buildAgenda = null, previewAgenda = null, pngRenderer = null, roster = null,
-    previewIndex = null, liveStudyDay = null,
+    previewIndex = null, liveStudyDay = null, stages = NO_READ_STAGES,
   } = {}) {
+    this.stages = stages;
     Object.assign(this, { buildAgenda, previewAgenda, pngRenderer, roster });
     this.previewIndex = typeof previewIndex?.read === 'function' ? previewIndex : null;
     this.liveStudyDay = typeof liveStudyDay === 'function' ? liveStudyDay : null;
@@ -71,8 +73,10 @@ export class SchoolLifecycleAgendaResource {
   }
   issue(command) { return this.buildAgenda.execute(command); }
   async render(document) {
-    const { canvas } = await this.pngRenderer.createCanvas(document, { tokens: {} });
-    return canvas.toBuffer('image/png');
+    return this.stages.stage('agenda.render', async () => {
+      const { canvas } = await this.pngRenderer.createCanvas(document, { tokens: {} });
+      return canvas.toBuffer('image/png');
+    });
   }
 }
 
