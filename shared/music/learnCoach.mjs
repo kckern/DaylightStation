@@ -633,7 +633,15 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   const strays = segments.filter((segment) => !walked.includes(segment)); // units outside the final join's tree
   const goldLap = [...walked, ...strays].filter((segment) => !segment.final && segment.skills.some((task) => task.track === 'gold'));
   const pieceSilver = Boolean(finalUnit?.certification.silver);
-  const lap = passages.some((segment) => !segment.certification.silver) ? 'bronze'
+  // CONSOLIDATION (2026-12-01, owner): the Gold lap's GOLD steps are not recommended on the household day the piece got
+  // Silver. Timed play on notes learned that day loads two new demands at once; the next day the notes have settled.
+  // Held means not RECOMMENDED: a child who picks a Gold step still plays it and it records. A held unit's clean check and a
+  // join's Silver step are not Gold work and stay recommended. The day is the achievement's household day when it has one.
+  const pieceSilverDay = pieceSilver ? String(current.achievements[finalUnit.tasks.find((task) => task.assist === 'none')?.key]?.dayKey
+    ?? finalUnit.certification.silver.at ?? '').slice(0, 10) : '';
+  const goldHeld = Boolean(dayKey && /^\d{4}-\d{2}-\d{2}$/.test(pieceSilverDay) && pieceSilverDay >= String(dayKey).slice(0, 10));
+  const goldOpensOn = goldHeld ? new Date(Date.parse(`${pieceSilverDay}T00:00:00Z`) + 86400000).toISOString().slice(0, 10) : null;
+  const lap =passages.some((segment) => !segment.certification.silver) ? 'bronze'
     : !pieceSilver && joinLap.length > 0 ? 'silver' : goldLap.some((segment) => !segment.certification.gold) ? 'gold' : 'diamond';
   const lapUnits = lap === 'bronze' ? passages : lap === 'silver' ? joinLap : lap === 'gold' ? goldLap : [];
   const lapProgress = lap === 'diamond' ? { done: 0, total: 1 }
@@ -656,7 +664,7 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   const by = (value) => Object.fromEntries(segments.map((segment) => [segment.id, value(segment)]));
   const byPassage = (value) => Object.fromEntries(passages.map((segment) => [segment.id, value(segment)]));
   const goldMap = by((segment) => {
-    if (segment.certification.gold || segment.silverGated) return null;
+    if (goldHeld || segment.certification.gold || segment.silverGated) return null;
     if (isJoin(segment)) {
       // Join Gold opens once the join is played through and both halves are Gold; it tests out at score tempo first.
       if (!segment.certification.silver || !segment.members.every((id) => segments.find((item) => item.id === id)?.certification.gold)) return null;
@@ -680,6 +688,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   return { segments, recommended, review, state: current, lap, lapProgress, baseBpm,
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
+    // The day the Gold lap's Gold steps are recommended again, when the piece got Silver today (else null).
+    goldOpensOn: lap === 'gold' ? goldOpensOn : null,
     // The Gold lap's units in walk order (the final join and units without Gold excluded).
     goldLapOrder: goldLap.map((segment) => segment.id),
     certifications: by((segment) => segment.certification),

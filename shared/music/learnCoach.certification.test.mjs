@@ -181,7 +181,9 @@ describe('what comes next', () => {
     state = play(state, plan, task(plan, 'silver', 'solo'));
     expect(view(plan, state).recommended.passageId).toBe('join:one:two');
     for (const id of ['join:one:two', 'join:one:solo']) state = play(state, plan, task(plan, 'silver', id));
-    const done = view(plan, state);
+    // The Gold lap's Gold steps open the day after piece Silver.
+    expect(view(plan, state)).toMatchObject({ recommended: null, goldOpensOn: '2026-11-19' });
+    const done = view(plan, state, { dayKey: '2026-11-19' });
     expect(done.recommended).toMatchObject({ passageId: 'one', track: 'gold' });
     expect(done.piece).toMatchObject({ total: 3, silver: 3, gold: 0, pieceSilver: true, nextPassageId: 'one' });
   });

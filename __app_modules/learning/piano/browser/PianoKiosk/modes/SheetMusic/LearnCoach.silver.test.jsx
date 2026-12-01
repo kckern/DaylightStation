@@ -318,7 +318,8 @@ describe('Silver in LearnCoach', () => {
     vi.useFakeTimers();
     const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]); const gold = plan.tasks.find((t) => t.skill === 'mastery' && t.passageId === 'a');
     const timed = (id) => ({ ...clean(id), criteria: { completeness: 1, cleanliness: 1, placement: 1 } });
-    let state = null; for (const id of ['a', 'b', 'join:a:b']) state = apply(state, plan, plan.tasks.find((t) => t.skill === 'silver' && t.passageId === id), clean(`s-${id}`));
+    // Piece Silver the day before: the Gold lap's Gold steps open the day after it.
+    let state = null; for (const id of ['a', 'b', 'join:a:b']) state = apply(state, plan, plan.tasks.find((t) => t.skill === 'silver' && t.passageId === id), clean(`s-${id}`), '2026-11-17');
     state = apply(state, plan, gold, timed('g1'));
     const onPassageChange = vi.fn(); let coach = fakeCoach(plan, state, '2026-11-18');
     coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); });

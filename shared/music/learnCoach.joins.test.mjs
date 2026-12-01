@@ -285,12 +285,15 @@ describe('laps (2026-11-23 night)', () => {
     let state = bronze(undefined, plan, ['p1', 'p2', 'p3', 'p4']);
     expect(proj(plan, state).piece.nextPassageId).toBeNull();
     state = silverAll(state, plan, ['join:p1:p2', 'join:p3:p4', 'join:p1:p4']);
+    // Gold opens the day after piece Silver.
+    expect(proj(plan, state)).toMatchObject({ recommended: null, goldOpensOn: '2026-11-24', piece: { nextPassageId: null } });
+    const later = (s) => projectCoach({ plan, state: s, dayKey: '2026-11-24' });
     for (const id of ['p1', 'p2', 'join:p1:p2', 'p3', 'p4', 'join:p3:p4']) {
-      expect(proj(plan, state).piece.nextPassageId).toBe(id);
-      expect(proj(plan, state).recommended.passageId).toBe(id);
+      expect(later(state).piece.nextPassageId).toBe(id);
+      expect(later(state).recommended.passageId).toBe(id);
       state = goldAll(state, plan, [id]);
     }
-    expect(proj(plan, state)).toMatchObject({ lap: 'diamond', recommended: null, piece: { nextPassageId: null, polishReady: true } });
+    expect(later(state)).toMatchObject({ lap: 'diamond', recommended: null, piece: { nextPassageId: null, polishReady: true } });
   });
 });
 

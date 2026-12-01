@@ -725,7 +725,8 @@ states are written. A one-passage piece has no joins; its Bronze is piece Silver
    goes to the back. A join with no Silver yet (the piece was played through first) is a stop on its next Silver
    step once both its halves have Gold. The target is ONE value, `projection.recommended` with `piece.nextPassageId` (null
    before piece Silver), and the passage rail, the home strip and the step after a celebration read only
-   those. The rhythm and metronome steps are Gold-lap steps.
+   those. The rhythm and metronome steps are Gold-lap steps. The Gold steps are not recommended on the
+   day the piece got Silver; see [Consolidation](#consolidation-gold-the-day-after-piece-silver).
 4. **Diamond**: Polish.
 
 `projectCoach` exposes `lap` (`bronze | silver | gold | diamond`) and `lapProgress`
@@ -2548,6 +2549,18 @@ curl -s {env.log_store_url}/select/logsql/query \
 
 The child's own door into the Silver lane is [Practice Silver (manual door)](#practice-silver-manual-door).
 Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `LearnCoach.journey.test.jsx`.
+
+### Consolidation: Gold the day after piece Silver
+
+Timed play on notes learned the same day loads two new demands at once; the next day the notes have settled. So on
+the household day the piece got Silver (the final join's check, or the one passage of a one-passage piece; the day
+is that achievement's `dayKey`), the Gold lap's **Gold steps are not recommended**: `projection.gold[unit]` is null
+for every unit and no Gold step becomes `projection.recommended` or `piece.nextPassageId`. What stays recommended
+that day is everything that is not Gold work: a held unit's clean Silver check (`reason: 'silver-bar'`) and a join's
+next Silver step. `projection.goldOpensOn` is the next day (`YYYY-MM-DD`) while the hold applies, else null. Only
+the recommendation waits: a child who picks a Gold step plays it and it records as usual. A piece that got Silver on
+an earlier day is unaffected. Rule: `projectCoach` (`goldHeld`) in `shared/music/learnCoach.mjs`; tests:
+`shared/music/learnCoach.consolidation.test.mjs`.
 
 ### Per-learner assist (`sheetmusic.learners`)
 

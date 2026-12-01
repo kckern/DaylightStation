@@ -111,14 +111,16 @@ describe('the path', () => {
     const plan = planOf(2);
     let state = bronze(plan, null, ['m0-3', 'm4-7']);
     state = earn(plan, state, 'join:m0-3:m4-7', 'silver', 'j');
-    const rail = model(plan, state);
+    // The day after piece Silver, when the Gold lap's Gold steps open.
+    const projection = projectCoach({ plan, state, dayKey: '2026-11-19' });
+    const rail = railModel({ segments: projection.segments, projection });
     expect(rail.lap).toBe('gold');
     expect(path(rail)).toBe('A:silver*> B:silver');
     expect(links(rail)).toEqual(['joined']);
     expect(rail).toMatchObject({ caption: 'A in time', target: { passageId: 'm0-3', kind: 'next' } });
     expect(rail.ladder).toMatchObject({ current: 'gold', text: 'Gold · 0 of 2' });
     // While a join's Silver lands the host holds the Silver drawing: the whole piece is one coin.
-    expect(path(model(plan, state, 'join:m0-3:m4-7', { lap: 'silver' }))).toBe('A–B:joined*>');
+    expect(path(railModel({ segments: projection.segments, projection, selectedId: 'join:m0-3:m4-7', lap: 'silver' }))).toBe('A–B:joined*>');
     for (const [passage, ids] of [['m0-3', ['c', 'd']], ['m4-7', ['e', 'f']]]) for (const id of ids) state = earn(plan, state, passage, 'mastery', id);
     const gold = model(plan, state, null, { polish: { gem: true, diamond: true } });
     expect(path(gold)).toBe('A:gold> B:gold');
@@ -143,7 +145,8 @@ describe('the path', () => {
   it('has no joins for a one-passage piece, whose Bronze is the piece played through', () => {
     const plan = planOf(1); const state = earn(plan, null, 'm0-3', 'silver', 'a');
     const rail = model(plan, state);
-    expect(path(rail)).toBe('A:silver*>');
+    // Piece Silver today: nothing is next until Gold opens tomorrow.
+    expect(path(rail)).toBe('A:silver>');
     expect(rail.cards).toHaveLength(1);
     // No Silver rung: the one passage's Bronze is the piece played through.
     expect(rail.ladder.levels.map((item) => `${item.level}:${item.state}`)).toEqual(['bronze:earned', 'gold:current', 'diamond:later']);

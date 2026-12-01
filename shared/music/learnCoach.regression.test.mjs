@@ -221,7 +221,8 @@ describe('R3: the second step-back on one unit in one day offers "come back late
 describe('set-aside on the Gold lap', () => {
   const seg2 = [{ id: 'one', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }, { id: 'two', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] }];
   const plan2 = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: seg2, tempoMap: [{ onsetQuarter: 0, bpm: 100 }], certification: OLD_SILVER_POLICY });
-  const silverAll = (plan) => plan.tasks.filter((t) => t.track === 'silver').reduce((state, t) => play(state, plan, t, good), undefined);
+  // Piece Silver the day before, so the Gold lap is open today (Gold opens the day after piece Silver).
+  const silverAll = (plan) => plan.tasks.filter((t) => t.track === 'silver').reduce((state, t) => play(state, plan, t, good, '2026-11-30'), undefined);
   const stepsOf = (plan, id) => plan.tasks.filter((t) => t.passageId === id && t.track === 'gold' && t.mode === 'cued' && !t.rhythm);
   const checkOf = (plan, id) => plan.tasks.find((t) => t.passageId === id && t.assist === 'none');
 
