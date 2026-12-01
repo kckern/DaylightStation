@@ -23,6 +23,9 @@ export function isNonTalkTitle(title) {
   return NON_TALK_TITLES.includes(t) || NON_TALK_TITLE_PREFIXES.some(p => t.startsWith(p));
 }
 
+/** `<conference>/<n>`: a conference folder (letters + YYYYMM) and a talk, no series. */
+const SHORT_TALK = /^([a-z]+)\d{6}\/[^/]+$/;
+
 function split(id) {
   const s = String(id ?? '');
   const i = s.indexOf(':');
@@ -33,12 +36,18 @@ function split(id) {
  * The canonical id of a text item (decision P1):
  *   scripture `readalong:scripture/...`, talk `talk:...`, poem `readalong:poetry/...`,
  *   hymn `singalong:hymn/<n>` (number without leading zeros).
- * Legacy forms (`readalong:talks/…`, `scripture:`, `poem:`, `hymn:`) map onto these.
+ * Legacy forms (`readalong:talks/…`, `talk:<conf>/<n>`, `scripture:`, `poem:`, `hymn:`) map onto these.
  * Anything else (Primary, sacred, Plex, …) is returned unchanged.
  */
 export function canonicalTextId(id) {
   const [src, local] = split(id);
-  if (src === 'readalong' && local.startsWith('talks/')) return `talk:${local.slice('talks/'.length)}`;
+  if (src === 'readalong' && local.startsWith('talks/')) return canonicalTextId(`talk:${local.slice('talks/'.length)}`);
+  if (src === 'talk') {
+    // A talk id from before talks moved under a series folder: "ldsgc202510/26" is
+    // "ldsgc/ldsgc202510/26" (the series is the conference's letter prefix).
+    const short = SHORT_TALK.exec(local);
+    if (short) return `talk:${short[1]}/${local}`;
+  }
   if (src === 'hymn' && /^\d+$/.test(local)) return `singalong:hymn/${Number(local)}`;
   if (src === 'singalong' && /^hymn\/\d+$/.test(local)) return `singalong:hymn/${Number(local.slice('hymn/'.length))}`;
   if (src === 'poem' && local) return `readalong:poetry/${local}`;

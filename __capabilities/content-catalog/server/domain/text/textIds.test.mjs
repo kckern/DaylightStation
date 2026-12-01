@@ -5,6 +5,13 @@ describe('textIds', () => {
   it.each([
     ['readalong:talks/ldsgc/ldsgc202510/12', 'talk:ldsgc/ldsgc202510/12'],
     ['talk:ldsgc/ldsgc202510/12', 'talk:ldsgc/ldsgc202510/12'],
+    ['talk:ldsgc202510/26', 'talk:ldsgc/ldsgc202510/26'],
+    ['readalong:talks/ldsgc202510/26', 'talk:ldsgc/ldsgc202510/26'],
+    ['talk:LDSGC202510/26', 'talk:LDSGC202510/26'],
+    ['talk:ldsgc/26', 'talk:ldsgc/26'],
+    ['talk:ldsgc202510', 'talk:ldsgc202510'],
+    ['talk:ldsgc', 'talk:ldsgc'],
+    ['talk:2025/26', 'talk:2025/26'],
     ['hymn:5', 'singalong:hymn/5'],
     ['hymn:0005', 'singalong:hymn/5'],
     ['singalong:hymn/5', 'singalong:hymn/5'],
