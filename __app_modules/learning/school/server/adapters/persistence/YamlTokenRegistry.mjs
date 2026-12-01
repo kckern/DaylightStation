@@ -49,7 +49,7 @@ import { ITokenRegistry } from "../../application/ports/ITokenRegistry.mjs";
 import { TOKEN_PREFIX, isAccessCodeLive, isAccessCodeExpired } from "../../domain/sessions/tokens.mjs";
 import { normalizeAccessCode } from "../../domain/sessions/accessCode.mjs";
 import {
-  deleteFileStrictAsync, readDirectoryAsync, readTextFromPathAsync, writeBinaryAtomic,
+  deleteFileStrictAsync, getFileStatsAsync, readDirectoryAsync, readTextFromPathAsync, writeBinaryAtomic,
 } from '#system/utils/FileIO.mjs';
 
 // The mint charset is [A-Z0-9]; the bound is wide enough for a future format and
@@ -121,6 +121,12 @@ export class YamlTokenRegistry extends ITokenRegistry {
   #rebuilding = null;
   /** Secondary index: panel code → `{ body, issuedAt }`. Never authoritative. */
   #bodyByCode = new Map();
+  // file name -> { signature, raw }: the walk's parse of each record, kept
+  // until the file's signature (mtime, size, inode) changes. Every agenda
+  // build and preview walks the whole directory (`liveAccessCodes`), several
+  // hundred files, and re-parsed every one (~11% of a status-board refresh,
+  // CPU profile 2026-11-30). Walk-only: `get()` still reads the file.
+  #walked = new Map();
 
   /**
    * @param {object} config
@@ -296,7 +302,7 @@ export class YamlTokenRegistry extends ITokenRegistry {
       if (name.endsWith('.yml')) {
         try {
           // eslint-disable-next-line no-await-in-loop
-          const raw = yaml.load(await readTextFromPathAsync(path.join(this.#root(), name)));
+          const raw = await this.#walkRead(name);
           record = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
           const expiresMs = Date.parse(raw?.expiresAt ?? '');
           // Unparseable, corrupt, or unexpiring records are all KEPT: deletion
@@ -326,8 +332,30 @@ export class YamlTokenRegistry extends ITokenRegistry {
         kept += 1;
       }
     }
+    // A file that is gone (pruned here, or by anyone) leaves the walk's cache.
+    const present = new Set(names);
+    for (const name of this.#walked.keys()) if (!present.has(name)) this.#walked.delete(name);
     if (removed > 0) this.#logger?.info?.('school.tokens.pruned', { removed, kept });
     return { removed, kept };
+  }
+
+  /**
+   * One record file's parse, for the walk only. Shared, so the walk never
+   * edits it; a parse that fails is not kept (it throws again next walk).
+   */
+  async #walkRead(name) {
+    const file = path.join(this.#root(), name);
+    let signature = null;
+    try {
+      const stat = await getFileStatsAsync(file);
+      signature = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    } catch { /* gone or unreadable: read it and let that answer */ }
+    const cached = signature ? this.#walked.get(name) : null;
+    if (cached && cached.signature === signature) return cached.raw;
+    const raw = yaml.load(await readTextFromPathAsync(file));
+    if (signature) this.#walked.set(name, { signature, raw });
+    else this.#walked.delete(name);
+    return raw;
   }
 
   /** Drop a code entry whose file no longer exists. */

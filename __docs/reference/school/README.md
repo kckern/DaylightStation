@@ -286,7 +286,10 @@ the cache.
 | `YamlWorkSessionDatastore` (`records/sessions/`) | A learner's listing has no index (the learner is inside each file), so every `listForLearner` / `listOpenForLearner` read and reduced **every** session in the household. Now a listing is one stat per file plus the cached reduced row. |
 | `YamlCurriculumDatastore` (`content/school/`) | `CurriculumAccess` rebuilds its snapshot every 15 s; each rebuild parsed all ~430 curriculum files twice (one pass synchronous). Edits are still seen on the next rebuild. |
 | `YamlReviewQueue` (`runtime/review/`) | `listPending` (teacher day) read every live queue file synchronously on each call. |
-| `YamlPianoAttemptStore` (piano, used by School's piano course) | Already cached, but cloned the whole history per call. `list`/`listRecent` take `shared: true` to get the cached records, deep-frozen, without cloning. `PianoLearningService.requirementStatus(es)` and the teacher day's piano activity use it; only the matching attempts are copied out. |
+| `YamlPianoAttemptStore` (piano, used by School's piano course) | Already cached, but cloned the whole history per call. `list`/`listRecent` take `shared: true` to get the cached records, deep-frozen, without cloning. `PianoLearningService.requirementStatus(es)` and the teacher day's piano activity use it; only the matching attempts are copied out. Pruning entries for deleted files walks only that user's cached files (it walked every user's on each listing). |
+| `YamlLexiconRepository` (card-ladder word lexicons, media mount) | Every card-ladder deck read expands its lexicon, several times per agenda projection, and each expansion re-parsed and re-validated the whole word list (about 11% of a board refresh). The validated lexicon is kept; callers get copies. |
+| `YamlLearningContentRepository` (decks, banks, documents, actions) | A lookup by id parses every file on its shelf to find the id. Each file's parse is kept; matches are still handed out as copies. |
+| `YamlTokenRegistry` (`runtime/tokens/`, walk only) | `liveAccessCodes` walks every token record on each agenda build and preview (several hundred files). The walk keeps each record's parse; `get()` still reads the file. |
 
 Measured 2026-11-30 against a copy of the household's own files (warm reads):
 a learner's session listing went from 0.5 to 1.8 s down to about 20 ms, the
