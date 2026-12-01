@@ -634,7 +634,7 @@ last message, the preview retry and the `?` keymap sheet.
   bleep handler passes it to the tone as `level`; when two bleeps merge into one tone it sounds at the
   louder of their levels; a named sound plays at the set's volume as before.
 
-**Review video quality.** The review player requests the film at 360p / 1000 kbps (`REVIEW_QUALITY` in `ReviewPlayer.jsx`; the standard `maxResolution` / `maxVideoBitrate` playback-quality caps, see `__docs/reference/player/playback-quality.md`), so seeks and jumps land fast. Raise it for a closer look at a picture effect.
+**Review video quality.** On the transcode path only, the review player requests the film at 360p / 1000 kbps (`REVIEW_QUALITY` in `ReviewPlayer.jsx`; the standard `maxResolution` / `maxVideoBitrate` playback-quality caps, see `__docs/reference/player/playback-quality.md`), so seeks and jumps land fast. The `direct` and `stream` modes (see Direct play) send no caps. Raise the transcode quality for a closer look at a picture effect.
 
 ### Review clips (2026-11-30)
 
@@ -676,6 +676,49 @@ clip's window the review player plays the clip, everywhere else the stream as be
 lists them. Step through parts: each lands at once, `content-filter.clip.entered` (frontend) per clip,
 the card's mutes and bleeps act on it, and the player container carries `data-clip`. A seek far from
 every part logs `content-filter.clip.left` and streams as before.
+
+### Direct play (2026-12-01)
+
+The review plays the film's own file when the browser can decode it, and falls back to the 360p
+transcode otherwise. The decision is made before the Player mounts (`useReviewPlayback`, with the
+pure rule in `chooseReviewPlayback`, `reviewPlayback.js`); until it is made the page shows only the
+loading state.
+
+**Modes.**
+
+| Mode | Player | When |
+|------|--------|------|
+| `direct` | the raw part file, no caps | a raw part and `canPlayType` answers `probably` |
+| `stream` | Plex remuxes without re-encoding, no caps | Plex cannot serve the file direct (`server-no-direct`) but the browser can decode its codecs |
+| `transcode` | the 360p / 1000 kbps capped stream | everything else |
+| `pending` | loading state only | before the decision |
+
+`direct` and `stream` never carry `maxResolution` or `maxVideoBitrate`; only `transcode` does.
+
+**Reasons** (`reason` on the decided log):
+- `server-no-direct`: Plex has no direct file, so the mode is `stream` when the browser can decode.
+- `codec-string-unknown` and `browser-cannot-play`: `transcode`.
+- `metadata-timeout` (Plex info took longer than the 3 s budget) and `metadata-unavailable` (the read failed): `transcode`.
+- `multi-part` (more than one version or part) and `probe-unavailable` (no `canPlayType` probe): `transcode`.
+- `browser-can-play`: the `direct` reason.
+- `high-bit-depth`: a video stream deeper than 8 bits is never `stream` (Plex would re-encode it at full size); `transcode`.
+- `fell-back`: `transcode` for the rest of the page load.
+
+The `mime` on the decided log is a probe string, `video/mp4; codecs=...`, even for an MKV film.
+
+**The watch** (`useDirectPlayWatch`) is active for `direct` and `stream`. A MediaError of code 3 (decode) or 4 (unsupported) fails at once. 8 s of wanting to play with fewer than 3 frames ready is a stall. Code 2 (network) is left to `__docs/reference/player/media-source-healing.md`. A paused stream and a stretch where a review clip plays never count.
+
+**The fallback.** A failure switches to `transcode` once per film per page load, and the capped Player starts at the position where it failed (`startSeconds`). A film that has fallen back is not tried direct again until the page reloads. A code-4 error on a direct file falls back at once, and the film stays on transcode until reload.
+
+**Log events** (component `content-filter-review-playback`):
+- `content-filter.review-playback.decided` (info): `ratingKey`, `mode`, `reason`, `container`, `videoCodec`, `audioCodec`, `mime`, `decideMs`.
+- `content-filter.review-playback.fallback` (warn): `ratingKey`, `from`, `cause`, `code`, `at`.
+- `content-filter.review-playback.error` and `.stalled` (warn, from the watch): `ratingKey`, `code` or `waitedMs`, `readyState`, `at`.
+- `content-filter.review-playback.metadata-failed` (warn): `ratingKey`, `error`.
+
+Check them with `_msg:~"content-filter.review-playback" AND _time:1d`.
+
+Review clips (above) still play inside part windows in every mode.
 
 ## Observability
 
