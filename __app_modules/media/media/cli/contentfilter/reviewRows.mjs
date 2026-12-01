@@ -18,6 +18,7 @@ import { cueModality, isWordLabel } from '../../../../../shared/contracts/conten
 import { languageGroupOf } from '../../../../../shared/contracts/content-filter/languageGroups.mjs';
 import { REVIEW_ROWS_VERSION } from '../../server/domain/content-filter/reviewRowsVersion.mjs';
 import { mapSpan } from '../../../../../shared/contracts/content-filter/syncMap.mjs';
+import { SUBTITLE_PASS_DEFAULTS } from '../../server/domain/content-filter/subtitleCues.mjs';
 import { hasSighting } from '../../../../../shared/contracts/content-filter/regionTrack.mjs';
 
 const OVERLAY = new Set(['blur', 'full-blur', 'pixelate']);
@@ -27,6 +28,7 @@ const baseId = (id) => String(id).split(/[#@]/)[0];
 /** The source cue ids a resolved piece stands for: a subject's members, a merged tone's tones, else its own. */
 const sourceIds = (c) => [...new Set([baseId(c.id), ...(c.cues || []), ...(c.mergedFrom || [])].map(baseId))]
   .filter((id) => !(c.subject != null && id === String(c.subject) && (c.cues || []).length));
+const dedupeEvidence = (list) => (list || []).filter((e, i, a) => a.findIndex((x) => x.at === e.at) === i).slice(0, 6);
 const AUDIO_FX = new Set(['mute', 'bleep', 'duck']);
 const PICTURE_FX = new Set(['blur', 'full-blur', 'pixelate', 'censor-bar', 'blackout']);
 /** Does a resolved piece hide this channel? A skip hides both. */
@@ -86,6 +88,13 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
     if (!isScene && m.effect === 'skip-card' && isWordLabel(m.cue.label)) unsure.push('exchange-by-length');
     if (modality === 'shown' && OVERLAY.has(m.effect) && !drawn) unsure.push('untracked-visual');
     if (members.some((id) => subjectUnsure.has(id))) unsure.push('subject-unsure');
+    // Subtitle-made cues (source 'subtitles'): why the machine is unsure, and the lines it read.
+    const subCues = isScene ? [] : [...all, ...members.map((id) => sourceById.get(id))].filter((c) => c?.source === 'subtitles');
+    if (subCues.some((c) => c.subtitles?.judged === 'innocent')) unsure.push('subtitles-innocent');
+    if (subCues.some((c) => c.subtitles?.judged === 'unjudged')) unsure.push('subtitles-unjudged');
+    if (subCues.some((c) => c.confidence != null && c.confidence < SUBTITLE_PASS_DEFAULTS.minConfidence)) unsure.push('subtitles-unsure');
+    const evidence = [];
+    for (const c of subCues) for (const e of c.evidence || []) if (!evidence.some((x) => x.at === e.at)) evidence.push(e);
     return {
       id: m.key,
       peekId: m.id,
@@ -108,6 +117,7 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
       hand: all.some((c) => c.hand === true),
       unsure: [...new Set(unsure)],
       members,
+      ...(subCues.length ? { evidence: evidence.slice(0, 6) } : {}),
     };
   });
   // Parts the household lets play: every source cue that resolved to nothing. On this file's clock
@@ -138,6 +148,7 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
       label: c.label, category: c.category, modality, tracked: hasSighting(c.regions) || trackOf(id), in: ms(local.in), out: ms(local.out),
       effect: 'off', acts: false, why: disabled.has(id) ? 'removed' : 'settings', timing: timingOf([c]), card: null,
       handFixed: false, hand: c.source === 'household', unsure: [], members: [id],
+      ...(c.source === 'subtitles' ? { evidence: dedupeEvidence(c.evidence) } : {}),
     });
   }
   // VidAngel sometimes tags one moment twice (same label, same span): one row, both cues as members,
@@ -147,7 +158,7 @@ export function reviewRows({ cues, source = [], refined = null, override = null,
   for (const r of rows) {
     const k = r.kind !== 'scenes' && r.id.startsWith('cue:') ? `${r.acts}|${r.label}|${r.in}|${r.out}|${r.effect}` : null;
     const twin = k ? byMoment.get(k) : null;
-    if (twin) { twin.members = [...new Set([...twin.members, ...r.members])]; twin.unsure = [...new Set([...twin.unsure, ...r.unsure])]; continue; }
+    if (twin) { if (r.evidence) twin.evidence = dedupeEvidence([...(twin.evidence || []), ...r.evidence]); twin.members = [...new Set([...twin.members, ...r.members])]; twin.unsure = [...new Set([...twin.unsure, ...r.unsure])]; continue; }
     if (k) byMoment.set(k, r);
     merged.push(r);
   }
