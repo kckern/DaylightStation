@@ -171,6 +171,13 @@ export class ContentAccessService {
   async #projectAudio(items) {
     const audioItems = [];
     for (const item of items) {
+      // A talk: spoken, with a picture (spec 7.1, B5). Kept whole (mp4 url, video,
+      // resumable) so the phone can listen and still show the picture; never an
+      // audio rendition, which would drop the resume spot.
+      if (item.metadata?.picture === true) {
+        if (item.mediaUrl) audioItems.push(item);
+        continue;
+      }
       if (item.mediaType === 'audio' && item.mediaUrl) {
         audioItems.push(item);
       } else if (['video', 'hls_video', 'dash_video'].includes(item.mediaType)) {

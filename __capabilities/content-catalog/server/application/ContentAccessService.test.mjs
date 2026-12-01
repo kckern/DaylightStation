@@ -51,6 +51,47 @@ describe('ContentAccessService', () => {
     expect((await service.queue(args)).items).toEqual([audio, video, image, silent]);
   });
 
+  describe('a spoken item with a picture (a talk) in the audio-only profile', () => {
+    const talk = { id: 'talk:ldsgc/ldsgc202410/12', mediaType: 'video',
+      mediaUrl: '/api/v1/proxy/local-content/stream/talk/ldsgc/ldsgc202410/12',
+      resumable: true, resumePosition: 120, metadata: { textKind: 'talk', picture: true } };
+    const build = (items, audioRendition) => new ContentAccessService({
+      contentIdResolver: { resolve: () => ({ source: 'talk', localId: 'ldsgc/ldsgc202410' }) },
+      contentCatalog: { getItem: vi.fn(), resolvePlayables: async () => items, ...(audioRendition && { audioRendition }) },
+      queueService: { resolveQueue: async items => items },
+    });
+
+    it('keeps the talk whole (mp4 url, video, resumable) and still drops a picture-less video with no rendition', async () => {
+      const film = { id: 'plex:9', mediaType: 'video', mediaUrl: '/v/9', metadata: {} };
+      const out = await build([talk, film]).queue({ compoundId: 'talk:ldsgc/ldsgc202410', profile: 'audio-only' });
+      expect(out.items).toEqual([talk]);
+    });
+
+    it('does not ask for an audio rendition of a talk, but still renders a Plex video as audio', async () => {
+      const film = { id: 'plex:9', mediaType: 'video', mediaUrl: '/v/9', resumable: true, resumePosition: 30, metadata: {} };
+      const audioRendition = vi.fn(async () => ({ mediaUrl: '/v/9?audio', format: 'mp3' }));
+      const out = await build([talk, film], audioRendition).queue({ compoundId: 'x', profile: 'audio-only' });
+      expect(audioRendition).toHaveBeenCalledTimes(1);
+      expect(audioRendition).toHaveBeenCalledWith(film);
+      expect(out.items).toEqual([talk, {
+        ...film, mediaType: 'audio', mediaUrl: '/v/9?audio', resumable: false, resumePosition: null,
+        metadata: { contentFormat: 'mp3' },
+      }]);
+    });
+
+    it('leaves the queue untouched outside the audio-only profile', async () => {
+      const film = { id: 'plex:9', mediaType: 'video', mediaUrl: '/v/9', metadata: {} };
+      const out = await build([talk, film]).queue({ compoundId: 'x' });
+      expect(out.items).toEqual([talk, film]);
+    });
+
+    it('drops a picture item with no media url', async () => {
+      const bare = { ...talk, mediaUrl: null };
+      const out = await build([bare]).queue({ compoundId: 'x', profile: 'audio-only' });
+      expect(out.items).toEqual([]);
+    });
+  });
+
   describe('station sequences', () => {
     const track = (id) => ({ id, source: 'plex' });
     const ids = (items) => items.map((it) => it.id);
