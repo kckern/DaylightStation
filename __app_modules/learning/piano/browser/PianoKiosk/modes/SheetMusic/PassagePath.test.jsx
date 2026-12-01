@@ -180,6 +180,35 @@ describe('PassagePath', () => {
   });
 });
 
+describe('a dull coin (freshness, Stage 3)', () => {
+  const two = [segment(0, 'gold'), segment(1, 'silver')];
+  const dullModel = () => railModel({ segments: two, projection: { ...projectionOf(two, null), freshness: { p0: { due: true }, p1: { due: false } } } });
+  it('marks a due unit\'s coin dull on the path, the rail and the board, with its state unchanged', () => {
+    for (const variant of ['path', 'rail']) {
+      const { container, unmount } = render(<PassagePath variant={variant} model={dullModel()} />);
+      const coins = [...container.querySelectorAll('svg.piano-letter-coin')];
+      expect(coins.map((coin) => [coin.getAttribute('data-state'), coin.classList.contains('is-dull')])).toEqual([['gold', true], ['silver', false]]);
+      unmount();
+    }
+    render(<PassageBoard title="Minuet in G" model={dullModel()} onClose={vi.fn()} />);
+    const board = screen.getByRole('dialog', { name: 'Passage board' });
+    expect(within(board).getByRole('button', { name: 'A, bars 1–4, Gold' }).querySelector('svg.piano-letter-coin.is-dull[data-state="gold"]')).not.toBeNull();
+    expect(within(board).getByRole('button', { name: 'B, bars 5–8, Bronze' }).querySelector('svg.is-dull')).toBeNull();
+  });
+  it('dulls the metal itself (about 35% less saturated) without opacity or a filter', async () => {
+    const { dulled } = await import('./PassageCoin.jsx');
+    expect(dulled('#808080')).toBe('#808080');
+    const [r, g, b] = dulled('#ff0000').slice(1).match(/../g).map((hex) => parseInt(hex, 16));
+    expect(r).toBeLessThan(255); expect(g).toBeGreaterThan(0); expect(g).toBe(b);
+    const { container } = render(<PassagePath model={dullModel()} />);
+    const dullFill = container.querySelector('svg.piano-letter-coin.is-dull circle').getAttribute('fill');
+    const shiny = render(<PassagePath model={railModel({ segments: two, projection: projectionOf(two, null) })} />).container;
+    const shinyFill = shiny.querySelector('svg.piano-letter-coin[data-state="gold"] circle').getAttribute('fill');
+    expect(dullFill).not.toBe(shinyFill);
+    expect(dullFill).toBe(dulled(shinyFill));
+  });
+});
+
 describe('PassageBoard', () => {
   const four = [segment(0, 'gold'), segment(1, 'silver'), segment(2, 'learning', 2), segment(3, 'todo')];
   it('lists every passage as a lettered card with its bars and progress, the goals, and one next marker', () => {

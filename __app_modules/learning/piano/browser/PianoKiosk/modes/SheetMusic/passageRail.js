@@ -78,7 +78,7 @@ export function railFits(tokenCount, width) { return !pathLayout(tokenCount, wid
  * the target (the selected unit, else the next); `caption` names its task in child words.
  * `lap` ('silver' | 'gold') forces a lap's drawing (a ceremony holds the Silver path while it lands).
  */
-export function railModel({ segments = [], projection, selectedId = null, polish = null, lap: forcedLap = null, stepDown = null }) {
+export function railModel({ segments = [], projection, selectedId = null, polish = null, lap: forcedLap = null, stepDown = null, freshness = projection?.freshness }) {
   const passages = segments.filter((segment) => segment.kind !== 'join');
   const joins = segments.filter((segment) => segment.kind === 'join');
   const tiles = passages.map((segment, index) => passageTile(segment, index));
@@ -132,14 +132,16 @@ export function railModel({ segments = [], projection, selectedId = null, polish
 
   // The seam after passage k belongs to exactly one join (the one whose left half ends there).
   const seamJoin = (k) => joins.find((join) => span(halves(join)[0] ?? join)[1] === k) ?? null;
+  // FRESHNESS (Stage 3, drawn only): a due unit's coin is dull. Its state, words and shape never change.
+  const dull = (unit) => Boolean(freshness?.[unit.id]?.due);
   const tokenOf = (unit) => {
     const [from, to] = span(unit);
-    if (!isJoin(unit)) return { ...tiles[from], from, to };
+    if (!isJoin(unit)) return { ...tiles[from], from, to, dull: dull(unit) };
     const state = cert(unit).gold ? 'gold' : cert(unit).silver ? 'joined' : 'socket';
     const name = state === 'socket' ? pairOf(unit) : nameOf(unit);
     const bars = barsOf(unit);
     const detail = state === 'socket' ? (lap === 'gold' ? 'not in time yet' : 'not played through yet') : STATE_WORDS[state];
-    return { id: unit.id, kind: state === 'socket' ? 'socket' : 'join', letter: name, bars, state, final: unit.final === true, from, to, ring: lap === 'gold' ? 'gold' : 'silver',
+    return { id: unit.id, kind: state === 'socket' ? 'socket' : 'join', letter: name, bars, state, final: unit.final === true, from, to, ring: lap === 'gold' ? 'gold' : 'silver', dull: state !== 'socket' && dull(unit),
       steps: { done: 0, total: 0 }, underway: false, detail, label: `${name}, ${lowerBars(bars)}, ${detail}` };
   };
   const tokens = [];

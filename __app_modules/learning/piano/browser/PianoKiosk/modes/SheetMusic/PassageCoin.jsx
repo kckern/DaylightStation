@@ -6,6 +6,23 @@ import './PassageCoin.scss';
 /** The household CoinIcon has gold and silver only; a passage's bronze is its `color` escape hatch. */
 export const BRONZE = '#cd7f32';
 
+/** A due unit's coin (freshness) keeps this share of its metal's saturation: dulled about 35%, never see-through. */
+export const DULL_SATURATION = 0.65;
+/**
+ * A colour with its saturation cut to `DULL_SATURATION`, mixed toward its own grey (the luminance weights CSS
+ * `saturate()` uses). Drawn into the coin's own fills, so state is never carried by opacity or a filter.
+ */
+export function dulled(color, keep = DULL_SATURATION) {
+  const hex = typeof color === 'string' ? color.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)?.[1] : null;
+  if (!hex) return color;
+  const full = hex.length === 3 ? [...hex].map((char) => char + char).join('') : hex;
+  const [r, g, b] = full.match(/../g).map((pair) => parseInt(pair, 16));
+  const grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const mix = (value) => Math.max(0, Math.min(255, Math.round(grey + (value - grey) * keep))).toString(16).padStart(2, '0');
+  return `#${mix(r)}${mix(g)}${mix(b)}`;
+}
+const dullPalette = (metal) => Object.fromEntries(Object.entries(metal).map(([role, color]) => [role, dulled(color)]));
+
 // The letter's size in the 36-unit coin, by how many characters it has ("A", "AB", "A–D", "All").
 const letterSize = (text) => (text.length <= 1 ? 19 : text.length === 2 ? 15 : text.length === 3 ? 12 : 9.5);
 
@@ -17,13 +34,16 @@ const letterSize = (text) => (text.length <= 1 ? 19 : text.length === 2 ? 15 : t
  * dark (`todo`, with a tomato at its shoulder when `tomato` is on: the kids'
  * path, see `sheetmusic.learn.tomatoes`), the same with a flower at its shoulder (`learning`), or a
  * silver-ringed socket (`socket`, a join not yet played through; `ring` names
- * the metal it is reaching for).
+ * the metal it is reaching for). `dull` (freshness: the unit is due to be played again) draws the same coin, same
+ * state and same letter, with its metal dulled and class `is-dull`; only a coin dulls.
  */
-export function LetterCoin({ state, letter, size = '1em', ring = 'silver', className = '', tomato = false }) {
-  const metal = state === 'gold' ? coinPalette('gold') : state === 'joined' ? coinPalette('silver') : state === 'silver' ? coinPalette('gold', BRONZE) : null;
+export function LetterCoin({ state, letter, size = '1em', ring = 'silver', className = '', tomato = false, dull = false }) {
+  const shiny = state === 'gold' ? coinPalette('gold') : state === 'joined' ? coinPalette('silver') : state === 'silver' ? coinPalette('gold', BRONZE) : null;
+  const isDull = Boolean(dull && shiny);
+  const metal = isDull ? dullPalette(shiny) : shiny;
   const text = String(letter ?? '');
   return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 36 36" aria-hidden="true" focusable="false"
-    className={`piano-letter-coin${className ? ` ${className}` : ''}`} data-state={state} data-ring={state === 'socket' ? ring : undefined}>
+    className={`piano-letter-coin${isDull ? ' is-dull' : ''}${className ? ` ${className}` : ''}`} data-state={state} data-ring={state === 'socket' ? ring : undefined}>
     {metal ? <>
       <circle cx="18" cy="19" r="17" fill={metal.rim} />
       <circle cx="18" cy="17" r="17" fill={metal.light} />
@@ -45,8 +65,8 @@ export function LetterCoin({ state, letter, size = '1em', ring = 'silver', class
  * passage not started, wearing a small tomato when `tomato` is on. The path, the board and the Silver and Gold
  * ceremonies all draw this one mark.
  */
-export default function PassageCoin({ state, size = '1em', label = null, className = '', letter = null, ring, tomato = false }) {
-  if (letter != null) return <LetterCoin state={state} letter={letter} size={size} ring={ring} className={className} tomato={tomato} />;
+export default function PassageCoin({ state, size = '1em', label = null, className = '', letter = null, ring, tomato = false, dull = false }) {
+  if (letter != null) return <LetterCoin state={state} letter={letter} size={size} ring={ring} className={className} tomato={tomato} dull={dull} />;
   // A passage's first certificate (stored as `silver`) is BRONZE; a join's (`joined`) is the silver coin.
   if (state === 'gold') return <CoinIcon metal="gold" size={size} label={label} className={className} />;
   if (state === 'joined') return <CoinIcon metal="silver" size={size} label={label} className={className} />;

@@ -272,6 +272,16 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the task's identity, not the projection's fresh objects
   }, [plan, segment.barLabel, segment.inMeasure, segment.outMeasure, task?.key, runNumber]);
 
+  // FRESHNESS (Stage 3, drawn only): once per passage open (this session is keyed on the passage), as soon as the unit has a
+  // certificate to be fresh about, so the rollout spread of due days can be read in the log store.
+  const freshness = coach.projection?.freshness?.[segment.id] ?? null;
+  const freshnessLogged = useRef(false);
+  useEffect(() => {
+    if (freshnessLogged.current || !freshness) return;
+    freshnessLogged.current = true;
+    logger.sampled('piano.learn.freshness', { scoreId: score.id, passageId: segment.id, level: freshness.level, dueDay: freshness.dueDay, due: freshness.due }, { maxPerMinute: 20 });
+  }, [logger, score.id, segment.id, freshness]);
+
   useEffect(() => {
     logger.info('piano.learn.coach.step', { scoreId: score.id, passageId: segment.id, skill: task?.skill ?? null,
       mode: task?.mode ?? null, depth: task?.depth ?? 0, reason: task?.reason ?? null });
@@ -391,7 +401,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const holdLap = celebrated === 'silver' && isJoin ? 'silver' : null;
   // A step down (a join missed twice in one half): the half being practised, from the task or a drill under it.
   const stepDown = (() => { for (let at = task; at; at = at.parent) if (at.stepDown) return at.stepDown; return null; })();
-  const rail = useMemo(() => railModel({ segments: coach.projection.segments, projection: coach.projection, selectedId: segment.id, polish, lap: holdLap, stepDown }),
+  const rail = useMemo(() => railModel({ segments: coach.projection.segments, projection: coach.projection, selectedId: segment.id, polish, lap: holdLap, stepDown, freshness: coach.projection.freshness }),
     [coach.projection, segment.id, polish, holdLap, stepDown]);
   const chosenPercent = choice && task && choice.key === task.key ? choice.percent : null;
   const drill = useMemo(() => passageDrill(projected, task, { access, showLocks: skipMode !== 'strict',

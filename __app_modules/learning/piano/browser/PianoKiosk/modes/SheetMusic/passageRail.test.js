@@ -230,3 +230,33 @@ describe('a step down', () => {
     expect(railModel({ segments: projection.segments, projection, selectedId: 'join:m0-3:m12-15' }).caption).toBe('Play it all');
   });
 });
+
+describe('freshness (Stage 3: drawn only)', () => {
+  // A rollout day in the past, so these certificates keep their natural first review day.
+  const freshPlan = (count) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'f', certification: OLD_SILVER_POLICY, freshness: { rolloutDay: '2026-01-01' },
+    segments: Array.from({ length: count }, (_, index) => segment(index)) });
+  const earnOn = (plan, state, passage, dayKey) => applyCoachEvent(state, { id: `${passage}-${dayKey}`, type: 'outcome', result: pass,
+    task: plan.tasks.find((task) => task.passageId === passage && task.skill === 'silver') }, { plan, now: `${dayKey}T20:00:00.000Z`, dayKey });
+
+  it('dulls a due unit\'s token and leaves a fresh one, never changing its state, words or shape', () => {
+    const plan = freshPlan(3);
+    const state = earnOn(plan, earnOn(plan, null, 'm0-3', '2026-11-10'), 'm4-7', '2026-11-18');
+    const projection = projectCoach({ plan, state, dayKey: '2026-11-18' });
+    expect(projection.freshness['m0-3']).toMatchObject({ due: true });
+    expect(projection.freshness['m4-7']).toMatchObject({ due: false });
+    const rail = railModel({ segments: projection.segments, projection });
+    expect(rail.tokens.map((token) => [token.letter, token.state, token.dull])).toEqual([['A', 'silver', true], ['B', 'silver', false], ['C', 'todo', false]]);
+    expect(rail.tokens[0].label).toBe('A, bars 1–4, Bronze');
+    // The board draws the same cards.
+    expect(rail.cards.find((card) => card.id === 'm0-3')).toMatchObject({ state: 'silver', dull: true });
+    // Without freshness nothing is dull.
+    expect(railModel({ segments: projection.segments, projection: { ...projection, freshness: undefined } }).tokens.some((token) => token.dull)).toBe(false);
+  });
+
+  it('takes freshness passed beside the projection', () => {
+    const plan = freshPlan(2);
+    const projection = projectCoach({ plan, state: earnOn(plan, null, 'm0-3', '2026-11-18'), dayKey: '2026-11-18' });
+    const rail = railModel({ segments: projection.segments, projection, freshness: { 'm0-3': { due: true } } });
+    expect(rail.tokens[0]).toMatchObject({ state: 'silver', dull: true });
+  });
+});

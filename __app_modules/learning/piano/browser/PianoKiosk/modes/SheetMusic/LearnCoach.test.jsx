@@ -71,6 +71,22 @@ describe('LearnCoach', () => {
   expect(drill.projection.steps[3]).toMatchObject({ passed: false, pass_count: 0 });
   expect(passageDrill({ ...segment, skills }, { key: 'custom', skill: 'custom' }).stepId).toBeNull();
  });
+ it('logs the unit\'s freshness once when the passage opens', () => {
+  const freshness = { a: { level: 0, lapses: 0, dueDay: '2026-12-02', due: true } };
+  const projection = { ...projectCoach({ plan }), freshness };
+  const coach = { profileId: 'learner4', loaded: true, projection, state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
+  h.log.sampled.mockClear();
+  const { rerender } = render(<LearnCoach {...props} coach={coach} />);
+  rerender(<LearnCoach {...props} coach={{ ...coach, projection: { ...projection } }} />);
+  const calls = h.log.sampled.mock.calls.filter(([event]) => event === 'piano.learn.freshness');
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1]).toEqual({ scoreId: 'score', passageId: 'a', level: 0, dueDay: '2026-12-02', due: true });
+ });
+ it('logs nothing for a unit with no certificate', () => {
+  h.log.sampled.mockClear();
+  render(<LearnCoach {...props} coach={{ profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() }} />);
+  expect(h.log.sampled.mock.calls.filter(([event]) => event === 'piano.learn.freshness')).toHaveLength(0);
+ });
  it('tells the coach a step was chosen only when the take begins', () => {
   const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
   render(<LearnCoach {...props} coach={coach} />);

@@ -2592,6 +2592,54 @@ warm-up is `piano.learn.coach.step` / `piano.learn.coach.take` with `reason` / `
 `shared/music/learnCoach.consolidation.test.mjs` (including the day-two journey: piece Silver on day one holds Gold;
 on day two the first stop is the warm-up, then the Gold step) and `LearnCoach.silver.test.jsx`.
 
+### Freshness: a due unit's coin is drawn dull
+
+A certified unit comes due to be played again on an expanding schedule. Freshness is drawn only: it recommends
+nothing, gates nothing and pays nothing (the review queue that will use it is a later stage). It never removes a
+coin and never changes a coin's state, shape or words (`STATE_WORDS` is untouched; nothing says "expired").
+
+**The schedule.** Intervals are **1, 3, 7, 16 and 35 days** (`FRESH_INTERVALS` in `shared/music/learnFreshness.mjs`).
+A unit's freshness is read from its newest coin: Gold if it has one, else Silver (a passage's Bronze). With no saved
+entry it is level 0, due the household day after that coin was earned (the achievement's `dayKey`). A passing proof
+on or after the due day moves it up one level and due again after that level's interval (the top level stays at 35
+days). A missed review take (a task flagged `review`, such as the retention run) puts it back to level 0, due
+tomorrow, and counts a lapse; the coin stays. Saved per unit in additive state:
+`state.retention[unitId] = { level, lapses, lastDay, dueDay }` (read with `?.`; no `COACH_VERSION` change). The
+projection carries `projection.freshness[unitId] = { level, lapses, dueDay, due }`, or null for a unit with no coin.
+
+**What refreshes a unit** (`freshnessUpdate` in `learnCoach.mjs`): only a unit already certified before the take, only
+when it is due, and at most one write per unit per household day (`lastDay`). It takes either a hints-off check
+(`assist: 'none'`) that counted under the unit's current Silver bar (`silverBarTake` counted it `clean` or `allowed`;
+a `close` take does not), or a passing score-tempo mastery take. Never: the note steps, drills (any task with a
+parent), step-downs to a join's half, the no-beat step, the R4 warm-up, or a take at a chosen tempo below score tempo.
+A pass before the due day changes nothing.
+
+**What the dull coin means.** The unit is due to be played again. On the score's path, the drill's coach rail (also
+the office keyboard-only screen's menu map, which draws the same rail) and the passage board, a due unit's token
+carries `dull: true` (`railModel`, from `projection.freshness`) and its lettered coin is drawn with class `is-dull`:
+the same coin and letter, its metal about 35% less saturated (`dulled` / `DULL_SATURATION` in `PassageCoin.jsx`,
+mixed into the coin's own fills, since state is never carried by opacity or a CSS filter) and no shine animation. The
+home strip's coins come from `passageProgress`, not the rail, and are not dulled.
+
+**Rollout seeding.** A coin earned before freshness existed would otherwise all come due on day one. Any certificate
+whose natural first due day falls before the rollout day (or that has no date, such as a legacy one) is spread over
+the seven days from the rollout day, by a stable hash of the unit id, so its due day never moves. The rollout day is
+config, normalised like the certification policy (`normalizeFreshness`) and carried on the coach plan, so the kiosk,
+the posted plan the server rebuilds and the home desk agree:
+
+```yaml
+sheetmusic:
+  learn:
+    freshness:
+      rolloutDay: 2026-12-08   # YYYY-MM-DD; anything invalid falls back to this default
+```
+
+**Logs.** `piano.learn.freshness` (sampled), once per passage open as soon as the unit has a coin:
+`{ scoreId, passageId, level, dueDay, due }`. Read the spread of seeded due days in the log store before review
+recommendations are turned on. Tests: `shared/music/learnFreshness.test.mjs`, `shared/music/learnCoach.freshness.test.mjs`,
+`passageRail.test.js`, `PassagePath.test.jsx`, `LearnCoach.test.jsx` and the real-Chromium journey in
+`LearnCoach.journey.test.jsx` (a coin earned yesterday is dull, one earned today is bright, both `data-state="silver"`).
+
 ### Per-learner assist (`sheetmusic.learners`)
 
 For a child who is just starting and does not yet know where a printed note lives on the

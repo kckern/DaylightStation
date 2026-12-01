@@ -25,7 +25,7 @@ const stubs = [
  // The ceremony curtain reads the game registry only for the game gate; its lazy games are not part of Learn.
  [/browser\/gameRegistry\.js$/, `export const getGameEntry=()=>null;`],
  [/lib\/logging\/Logger\.js$/, `const L={}; for(const level of ['info','warn','error','debug','sampled']) L[level]=(event,data)=>{ (window.__logs??=[]).push({level,event,data,at:Date.now()}); }; L.child=()=>L; export default ()=>L; export const getLogger=()=>L;`],
- [/PianoKiosk\/PianoConfig\.jsx$/, `const config={ timezone:'America/Los_Angeles', keyboard:{startNote:21,endNote:108}, sheetmusic:{ defaultMode:'learn', learn:{ skipping:{ default:'open' }, certification:{ testOutFirst:false, silver:{ passage:{ cleanliness:0.8, checkPasses:1, allowance:null }, pair:{ cleanliness:0.8, checkPasses:1, allowance:null }, wide:{ cleanliness:0.8, checkPasses:1, allowance:null } } } } } }; export const usePianoKioskConfig=()=>({config}); export const usePianoKioskConfigOptional=()=>({config});`],
+ [/PianoKiosk\/PianoConfig\.jsx$/, `const config={ timezone:'America/Los_Angeles', keyboard:{startNote:21,endNote:108}, sheetmusic:{ defaultMode:'learn', learn:{ skipping:{ default:'open' }, freshness:{ rolloutDay:'2026-01-01' }, certification:{ testOutFirst:false, silver:{ passage:{ cleanliness:0.8, checkPasses:1, allowance:null }, pair:{ cleanliness:0.8, checkPasses:1, allowance:null }, wide:{ cleanliness:0.8, checkPasses:1, allowance:null } } } } } }; export const usePianoKioskConfig=()=>({config}); export const usePianoKioskConfigOptional=()=>({config});`],
  [/PianoKiosk\/PianoUserContext\.jsx$/, `import {useSyncExternalStore} from 'react'; let user='learner4'; const subs=new Set(); const sub=f=>{subs.add(f);return()=>subs.delete(f)}; window.__profile=id=>{user=id;for(const f of subs)f()}; export const usePianoUser=()=>({currentUser:useSyncExternalStore(sub,()=>user,()=>user)});`],
  [/PianoKiosk\/PianoMidiContext\.jsx$/, `import {useSyncExternalStore} from 'react'; import {flushSync} from 'react-dom'; let notes=new Map();const subs=new Set(),events=new Set();const sub=f=>{subs.add(f);return()=>subs.delete(f)}; const midi={connected:true,subscribe:f=>{events.add(f);return()=>events.delete(f)},subscribeRaw:()=>()=>{},pressNote:()=>{},releaseNote:()=>{},sendNoteAt:(note)=>{(window.__audio??=[]).push(note)},sendNoteOffAt:()=>{},sendPanic:()=>{}}; window.__hold=midis=>{const now=Date.now();const before=notes;flushSync(()=>{notes=new Map(midis.map(m=>[m,before.get(m)??{timestamp:now,velocity:80}]));for(const f of subs)f();});for(const midi of midis) if(!before.has(midi))for(const f of events)f({type:'note_on',note:midi,velocity:80,timeStamp:performance.now()});};export const usePianoMidi=()=>midi;export const usePianoMidiNotes=()=>({activeNotes:useSyncExternalStore(sub,()=>notes,()=>notes),noteHistory:[],sustainPedal:false});`],
  [/PianoKiosk\/PianoBreadcrumbContext\.jsx$/, `export const usePianoBreadcrumb=()=>{};`],
@@ -227,6 +227,37 @@ describe('real Learn journey',()=>{
    expect(errors).toEqual([]);
   }finally{await page.close();}
  },90000);
+ it('draws a unit due to be played again as a dull coin, and a fresh one bright, with the same state',async()=>{
+  // Freshness (Stage 3, drawn only). The config's rollout day is in the past, so a certificate keeps its natural first
+  // review day: the day after it was earned. Earned on the server's "yesterday", the coin is due today and dull.
+  const earn=async(page)=>{await openStep(page,'On your own');await playFree(page,cleanTake);await curtain(page,'Piece Silver!').waitFor({timeout:15000});
+   // Back on the score: earned yesterday the path offers "A in time"; earned today Gold waits for tomorrow (consolidation).
+   await page.locator('.piano-learn-coach').waitFor({state:'detached',timeout:20000});await page.locator('.piano-passage-path__token[data-state="silver"]').waitFor({timeout:15000});};
+  const coin=(page,scope='.piano-passage-path')=>page.locator(`${scope} .piano-passage-path__token svg.piano-letter-coin`);
+  {const{page,errors}=await open();try{
+   await earn(page);
+   await expect.poll(()=>coin(page).evaluate((el)=>el.classList.contains('is-dull'))).toBe(true);
+   expect(await coin(page).getAttribute('data-state')).toBe('silver');
+   expect(await page.locator('.piano-passage-path__token').getAttribute('data-state')).toBe('silver');
+   // The same coin on the drill's rail, and its freshness logged once per passage open.
+   await click(page,'A in time, bars 1–2');await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Warm up'}).waitFor();
+   expect(await coin(page,'.piano-passage-path--rail').evaluate((el)=>el.classList.contains('is-dull'))).toBe(true);
+   expect(await coin(page,'.piano-passage-path--rail').getAttribute('data-state')).toBe('silver');
+   const logged=(await page.evaluate(()=>window.__logs)).filter(l=>l.event==='piano.learn.freshness');
+   // One per passage open: the open that earned the coin (once it had one), and this one.
+   expect(logged).toHaveLength(2);expect(logged.at(-1)).toMatchObject({level:'sampled',data:{level:0,due:true}});
+   await page.screenshot({path:path.join(ARTIFACTS,'freshness-dull.png')});
+   expect(errors).toEqual([]);
+  }finally{await page.close();}}
+  // Earned today: fresh until tomorrow, drawn bright.
+  {const{page,errors}=await open();try{
+   await page.evaluate(()=>window.__serverToday());await earn(page);await page.waitForTimeout(400);
+   expect(await page.locator('.piano-passage-path__caption').innerText()).toBe('Gold opens tomorrow');
+   expect(await coin(page).getAttribute('data-state')).toBe('silver');
+   expect(await coin(page).evaluate((el)=>el.classList.contains('is-dull'))).toBe(false);
+   expect(errors).toEqual([]);
+  }finally{await page.close();}}
+ },180000);
  it('offers a retry, then a drill and a way out, after missed Silver checks',async()=>{
   const{page,errors}=await open();try{
    await openStep(page,'On your own');const miss=[[60,48],[],...[[62,50],[64,52],[65,53],[60,48],[62,50],[64,52],[65,53]].flatMap((pair)=>[[70],[],[71],[],pair,[]])];
