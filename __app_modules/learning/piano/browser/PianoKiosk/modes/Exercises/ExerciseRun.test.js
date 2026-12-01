@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveExerciseRunAccess } from './authorization.js';
-import { huntKeyLabels, keyboardHintSets, runPassed, wrongEventState } from './ExerciseRun.jsx';
+import { answeredKeysOf, huntKeyLabels, keyboardHintSets, runPassed, wrongEventState } from './ExerciseRun.jsx';
 
 describe('ExerciseRun authorization', () => {
   it('allows guest practice but never downgrades a guest challenge into practice', () => {
@@ -169,5 +169,19 @@ describe('stuck help key labels', () => {
   it('labels only keys that are lit: none when nothing is lit (the Silver check)', () => {
     expect(huntKeyLabels({ help: 'reveal', notes, target: [] })).toBeNull();
     expect([...huntKeyLabels({ help: 'reveal', notes, target: [64] }).keys()]).toEqual([64]);
+  });
+});
+
+describe('answered keys (the green on a correct key)', () => {
+  const attempt = { expectation: { events: [{ id: 'a', notes: [{ id: 'n1', midi: 60 }, { id: 'n2', midi: 64 }] }] } };
+  it('names the pitches a hit or a completed onset credited', () => {
+    expect(answeredKeysOf(attempt, { type: 'onset_complete', eventId: 'a', noteIds: ['n1', 'n2'] })).toEqual([60, 64]);
+    expect(answeredKeysOf(attempt, { type: 'hit', eventId: 'a', noteIds: ['n2'] })).toEqual([64]);
+    expect(answeredKeysOf(attempt, { type: 'offbeat', eventId: 'a', noteIds: ['n1'] })).toEqual([60]);
+  });
+  it('names nothing for any other event', () => {
+    expect(answeredKeysOf(attempt, { type: 'wrong', eventId: 'a', midi: 61 })).toEqual([]);
+    expect(answeredKeysOf(attempt, { type: 'partial', eventId: 'a', held: [60] })).toEqual([]);
+    expect(answeredKeysOf(attempt, { type: 'hit', eventId: 'zz', noteIds: ['n1'] })).toEqual([]);
   });
 });

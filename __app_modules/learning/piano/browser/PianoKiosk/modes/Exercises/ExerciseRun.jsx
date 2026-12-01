@@ -350,6 +350,13 @@ export function huntKeyLabels({ help, notes = [], target = [], accidental }) {
   return labels.size ? labels : null;
 }
 
+/** The pitches a `hit`, `onset_complete` or `offbeat` event credited: drawn green while still held. */
+export function answeredKeysOf(attempt, event) {
+  if (!['hit', 'onset_complete', 'offbeat'].includes(event?.type) || !Array.isArray(event.noteIds)) return [];
+  const owed = (attempt?.expectation?.events ?? []).find((candidate) => candidate.id === event.eventId);
+  return (owed?.notes ?? []).filter((note) => event.noteIds.includes(note.id)).map((note) => note.midi);
+}
+
 /** The pitches of `event` the attempt has already credited in this onset. */
 function hitMidisOf(attempt, event) {
   if (!event || !attempt?.hits) return [];
@@ -540,6 +547,7 @@ export function runPassed(result, { challenge = false, passScore = null } = {}) 
 /** The pedals that count as any key: sustain, soft (una corda), sostenuto. */
 const PEDAL_CONTROLLERS = Object.freeze([64, 66, 67]);
 const NO_TARGETS = new Map();
+const NO_KEYS = Object.freeze([]);
 
 export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, holdCaption = null, onUnavailable }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-exercise-run' }), []);
@@ -584,6 +592,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   demonstratingRef.current = Boolean(demonstration);
   const [runtime, setRuntime] = useState(null);
   const [lastWrong, setLastWrong] = useState(null);
+  // Keys a correct press just answered: green while they stay down (drawing only).
+  const [answeredKeys, setAnsweredKeys] = useState(NO_KEYS);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const countdownHeldRef = useRef(new Set());
   // Set by a missed cue, cleared when a take comes in on the cue: the count keeps its ready bar.
@@ -819,6 +829,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
           setUnrunnable(event.reason);
         }
         setLastWrong((previous) => nextLastWrong(previous, event));
+        const answered = answeredKeysOf(state, event);
+        if (answered.length) setAnsweredKeys(answered);
         if (event.type === 'wrong') { const tally = tallyWrongs([event]); for (const [id, count] of Object.entries(tally)) wrongTallyRef.current[id] = (wrongTallyRef.current[id] ?? 0) + count; }
         // Fold this observation into the hunt BEFORE tracing it, so a rung and
         // the observation that earned it carry the same cursor.
@@ -873,6 +885,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       cursor: next.getSnapshot().cursor,
     });
     setLastWrong(null);
+    setAnsweredKeys(NO_KEYS);
     countdownHeldRef.current.clear();
     onsetLogRef.current = [];
     wrongTallyRef.current = {};
@@ -1981,7 +1994,13 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     fullHints: fullKeyboardHints,
   });
   const targetNotes = new Map(keyboardHint.target.map((midi) => [midi, { velocity: 1 }]));
-  const correctNotes = keyboardHint.correct.length ? new Set(keyboardHint.correct) : null;
+  // Green: held owed keys while the hint shows, and a key a correct press answered while it is
+  // still down. Never on a take with hints off (the Silver check).
+  const correctKeys = keyboardHintPolicy === 'never' || countingDown ? [] : [
+    ...keyboardHint.correct,
+    ...answeredKeys.filter((midi) => feedbackNotes.has(midi) && !keyboardHint.target.includes(midi)),
+  ];
+  const correctNotes = correctKeys.length ? new Set(correctKeys) : null;
   const wrongNotes = keyboardHint.wrong.length ? new Set(keyboardHint.wrong) : null;
   const heldWrongMidi = keyboardHint.wrong[0] ?? null;
 

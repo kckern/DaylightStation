@@ -2614,8 +2614,8 @@ children's tries out of their cards: see [Which piece](home-desk.md#which-piece)
 - **`keyboardHints`** sets how the drill keyboard (drawn for every learner) lights. **`always`** lights the next key
   before any mistake, on every step including the Silver check, and at full strength
   (`ExerciseRun fullKeyboardHints`, so the keyboard drops its readers' `target-dim` half shade);
-  **`after-wrong`** (the default) lights it after a wrong note, pulsing beside the wrong key in red,
-  nothing on the check; **`never`**
+  **`after-wrong`** (the default) lights it after a wrong note, at full strength and pulsing, and
+  keeps it lit until it is played ([Wrong-note hint](#wrong-note-hint)), nothing on the check; **`never`**
   keeps the keyboard off. The pitch-free rhythm step stays dark.
 - **`wrongNoteGhosts`** (the played-note ghost) draws a wrong key on the staff as a see-through red copy of the
   owed notehead at the pitch played (`Exercises/scoreWrongGhost.js`, painted by
@@ -2634,6 +2634,45 @@ children's tries out of their cards: see [Which piece](home-desk.md#which-piece)
 
 Applies in the coached drill (`LearnLab`) and Custom practice (`CustomLearnSession`).
 Verified in real Chromium by `LearnerAssist.journey.test.jsx`.
+
+### Wrong-note hint
+
+The rule (owner, 2026-12-01): **once a wrong key reveals the answer, it stays revealed until the
+answer is played.** Hands moving do not take it away: lifting the wrong key, holding part of a
+chord, putting a hand back, or a wrong chord still held down. Drawing only: scoring, criteria,
+verdicts and saved data are unchanged.
+
+- **When it clears** (`ExerciseRun nextLastWrong`): the owed onset completes (`onset_complete`, a
+  timed `offbeat` claim), a span or the take ends (`span_complete`, `attempt_complete`, `ignored`
+  `complete` / `terminated`), a cued take's clock passes the note (`miss`), or any event names a
+  different owed event (the cursor left it). A plain `hit` (part of a chord) keeps it. Another
+  wrong key replaces it. A new take starts with none.
+- **The keyboard** (`keyboardHintSets`, footer `PianoKeyboard`): after a wrong key the owed keys
+  still missing are lit at **full strength** and pulse (no `target-dim` half shade); before any
+  wrong key `always` keeps its half shade unless the learner has `keyboardHints: always`. Owed keys
+  that are held are drawn **green** (`correctNotes`, `.piano-key.correct`) and drop out of the lit
+  set, so a chord shows what is still missing. A key a correct press answered is also green while
+  it stays down. The wrong key is **red only while it is held**; a note carried over from the last
+  event is held and not owed, and is not drawn red. `KeysAsk` (tiers 0-1) gets the same held-only
+  red.
+- **The staff** keeps its owed-note red on `lastWrong` ("find this one") until the note is played,
+  and the played-note ghost (`wrongNoteGhosts`, on by default on free note steps, see above)
+  stays beside it until the next correct note.
+- **Stuck labels**: at the stuck ladder's `reveal` rung (`stuckLadder.js`, six wrong keys on one
+  note; the status line names the note at the same moment) each lit key carries its letter,
+  spelled as the status line spells it, and the finger number when the event's note carries one
+  (`finger`, as bank drills author it; compiled MusicXML passages carry none today, so Learn shows
+  the letter only). `huntKeyLabels` → `PianoKeyboard keyLabels` → `.piano-key__hint`. Nothing
+  unlit is labelled.
+- **The Silver check** (`assist: 'none'`, keyboard policy `never`) draws no lit key, no green, no
+  ghost and no label at any wrong count; the stuck ladder is not armed. Its feedback is the
+  trouble-spot badges afterwards. (A learner set to `keyboardHints: always` or
+  `wrongNoteGhosts: true` keeps those on the check, as documented above.)
+
+Tests: `ExerciseRun.test.js` (the rule, the field replay, the drawing sets, the labels),
+`ExerciseRun.score.test.jsx` (the run), and in real Chromium `WrongNoteHint.journey.test.jsx`
+(a "Join the hands" step: a wrong key while holding a right one, lift it, lift all, put the right
+hand back, complete the chord; and the Silver check).
 
 The household's First Notes set (`media/docs/sheet-music/first-notes/`) is written for this: ten
 single-note pieces in C position, right hand, finger numbers on every note, 60 bpm, from whole
