@@ -27,7 +27,10 @@ import { Router } from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
 import { InfrastructureError } from '#system/utils/errors/InfrastructureError.mjs';
 
-const TERMINAL_SKIP_REASONS = new Set(['unreachable', 'not-found']);
+// `failed` and `unknown_target` are the hub's own terminal skips: an older hub
+// answered 500 on a skip (formerly read as `unreachable`), so the all-failed
+// case stays a 502.
+const TERMINAL_SKIP_REASONS = new Set(['unreachable', 'not-found', 'failed', 'unknown_target']);
 
 /** Translate the public HTTP patch vocabulary into an application command. */
 function mapDeviceConfigPatch(body = {}) {
@@ -55,7 +58,12 @@ function mapDeviceConfigPatch(body = {}) {
 function serializeCommandResult(result) {
   return {
     applied: [...(result.applied ?? [])],
-    skipped: (result.skipped ?? []).map(({ color, reason }) => ({ color, reason })),
+    skipped: (result.skipped ?? []).map(({ color, reason, message, cause }) => ({
+      color,
+      reason,
+      ...(message ? { message } : {}),
+      ...(cause ? { cause } : {}),
+    })),
   };
 }
 
@@ -154,6 +162,8 @@ export function createPlaybackHubRouter({ operations, logger = console } = {}) {
       volume: body.volume ?? null,
       durationMin: body.durationMin ?? null,
       resumePrevious: body.resumePrevious ?? false,
+      shuffle: body.shuffle ?? null,
+      start: body.start ?? null,
     });
     const payload = serializeCommandResult(result);
     const status = commandHttpStatus(payload);

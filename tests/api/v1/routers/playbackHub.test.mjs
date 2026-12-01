@@ -185,6 +185,8 @@ describe('POST /api/v1/playback-hub/command', () => {
       volume: null,
       durationMin: null,
       resumePrevious: false,
+      shuffle: null,
+      start: null,
     });
   });
 
@@ -222,6 +224,40 @@ describe('POST /api/v1/playback-hub/command', () => {
       applied: [],
       skipped: [{ color: 'red', reason: 'unreachable' }],
     });
+  });
+
+  it('carries the hub skip message and unreachable cause; shuffle/start pass through', async () => {
+    const container = makeFakeContainer({
+      sendHubCommand: vi.fn().mockResolvedValue({
+        applied: [],
+        skipped: [
+          { color: 'red', reason: 'not_playing', message: "Red isn't playing anything to pause." },
+          { color: 'blue', reason: 'unreachable', cause: 'timeout' },
+        ],
+      }),
+    });
+    const res = await request(buildApp(container))
+      .post('/api/v1/playback-hub/command')
+      .send({ action: 'play', target: 'red,blue', contentId: 'plex:1', shuffle: true, start: 'plex:2' });
+    expect(res.status).toBe(200);
+    expect(res.body.skipped).toEqual([
+      { color: 'red', reason: 'not_playing', message: "Red isn't playing anything to pause." },
+      { color: 'blue', reason: 'unreachable', cause: 'timeout' },
+    ]);
+    expect(container.sendHubCommand.execute).toHaveBeenCalledWith(expect.objectContaining({ shuffle: true, start: 'plex:2' }));
+  });
+
+  it('502 — applied:[], skipped:[failed] (all terminal: the hub answered with an error)', async () => {
+    const container = makeFakeContainer({
+      sendHubCommand: vi.fn().mockResolvedValue({
+        applied: [],
+        skipped: [{ color: 'red', reason: 'failed', message: 'playback hub /api/play returned 500' }],
+      }),
+    });
+    const res = await request(buildApp(container))
+      .post('/api/v1/playback-hub/command')
+      .send({ action: 'pause', target: 'red' });
+    expect(res.status).toBe(502);
   });
 
   it('502 — applied:[], skipped:[not-found] (all terminal)', async () => {

@@ -13,18 +13,33 @@
  *         "target":      "red" | "red,yellow",        // comma-joined color list
  *         "content_id":  "670208" | "spotify:track123", // optional; bare plex-ID
  *         "volume":      45,                            // optional
- *         "duration_min": 30                            // optional
+ *         "duration_min": 30,                           // optional
+ *         "shuffle":     true,                          // optional (cast's own)
+ *         "start":       "plex:582033"                  // optional (cast's own)
  *       }
- *     Responses:
- *       200 → CommandResult-shaped JSON, OR legacy `{ok, applied:N, skipped:N}`
- *       409 → CommandResult.skipped[{reason:'contention'}] (DO NOT throw)
- *       4xx/5xx → throw InfrastructureError
- *       timeout/network → throw InfrastructureError
+ *     Responses (current hub, README "Play answers"):
+ *       200 / 404 / 409 → `{ok, action, applied:[colors],
+ *                          skipped:[{color, reason, message}], ...}`: read,
+ *                          never thrown. 200 = something applied, 404 = every
+ *                          target unknown, 409 = nothing applied.
+ *     Older hubs:
+ *       200 → legacy `{ok, applied:N, skipped:N}` (counts; skips become 'failed')
+ *       409 without the lists → skipped[{reason:'contention'}]
+ *       other 4xx/5xx → throw InfrastructureError (HUB_HTTP_ERROR)
+ *     timeout → throw HUB_TIMEOUT; no connection → throw HUB_NETWORK_ERROR
  *
- * `applied` strings in the response are accepted as-is. `skipped[].reason`
- * values not in CommandResult.REASONS are mapped to 'invalid-target' as the
- * safest known reason (the caller decides what to do — they're explicitly
- * told the request was rejected).
+ *   GET /api/features
+ *     200 → {features: ["shuffle","start","skip_reasons","fast_play"]}
+ *     404 on a hub that predates it → no features.
+ *
+ * `applied` strings in the response are accepted as-is. A `skipped[].reason`
+ * not in CommandResult.REASONS becomes 'failed', keeping the hub's message.
+ *
+ * Features: `features` is what the hub last said it supports. Read from
+ * /api/status when its body carries them (an object `{slots, features}`),
+ * otherwise from /api/features, fetched by getStatus() at most every
+ * FEATURES_TTL_MS. Empty until seen: the hub and the backend deploy
+ * separately, so nothing is assumed.
  */
 
 import { CommandResult } from "../../domain/playback-hub/value-objects/CommandResult.mjs";
@@ -60,11 +75,19 @@ export function mapHubStatus(json) {
 /** A Fix waits for audio (~45 s) after a reconnect attempt (~20 s, twice). */
 const FIX_TIMEOUT_MS = 120000;
 
+/** How long a /api/features answer (or its absence) stands before asking again. */
+export const FEATURES_TTL_MS = 5 * 60 * 1000;
+
+const skipEntry = (color, reason, message) => (message ? { color, reason, message } : { color, reason });
+
 export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
   /** @type {string} */ #baseUrl;
   /** @type {number} */ #timeoutMs;
   /** @type {object} */ #logger;
   /** @type {import('../../0_system/services/HttpClient.mjs').HttpClient} */ #httpClient;
+  /** @type {string[]} */ #features = [];
+  /** @type {number} epoch ms of the last features read (0 = never) */ #featuresAt = 0;
+  /** @type {() => number} */ #now;
 
   /**
    * @param {{
@@ -74,7 +97,7 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
    *   httpClient?: import('../../0_system/services/HttpClient.mjs').HttpClient
    * }} opts
    */
-  constructor({ baseUrl, requestTimeoutSec = 2, logger, httpClient } = {}) {
+  constructor({ baseUrl, requestTimeoutSec = 2, logger, httpClient, now } = {}) {
     super();
     if (typeof baseUrl !== 'string' || baseUrl.length === 0) {
       throw new InfrastructureError('HttpPlaybackHubAdapter requires baseUrl', {
@@ -90,6 +113,42 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
     this.#timeoutMs = Math.max(1, Math.round(requestTimeoutSec * 1000));
     this.#logger = logger || console;
     this.#httpClient = httpClient || new HttpClient({ logger: this.#logger });
+    this.#now = typeof now === 'function' ? now : () => Date.now();
+  }
+
+  /** What the hub last said it supports (copy). Empty until seen. */
+  get features() {
+    return [...this.#features];
+  }
+
+  /**
+   * Ask the hub what it supports (GET /api/features), at most once per
+   * FEATURES_TTL_MS unless forced. A hub without the route (404) or one that
+   * cannot be reached leaves an empty list until the next try. Never throws.
+   * @param {{force?: boolean}} [opts]
+   * @returns {Promise<string[]>}
+   */
+  async refreshFeatures({ force = false } = {}) {
+    if (!force && this.#featuresAt > 0 && this.#now() - this.#featuresAt < FEATURES_TTL_MS) {
+      return this.features;
+    }
+    this.#featuresAt = this.#now();
+    try {
+      const response = await this.#request('GET', '/api/features', null);
+      const list = response.status === 200 ? response.body?.features : null;
+      this.#setFeatures(Array.isArray(list) ? list : []);
+    } catch (err) {
+      this.#logger.warn?.('playback-hub.features.unreadable', { error: err?.message, code: err?.code });
+    }
+    return this.features;
+  }
+
+  #setFeatures(list) {
+    const next = list.filter(f => typeof f === 'string');
+    if (next.join(',') !== this.#features.join(',')) {
+      this.#logger.info?.('playback-hub.features.seen', { features: next });
+    }
+    this.#features = next;
   }
 
   /**
@@ -103,11 +162,21 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
         { code: 'HUB_HTTP_ERROR', status: response.status }
       );
     }
-    const json = response.body;
-    if (!Array.isArray(json)) {
+    const body = response.body;
+    // Today the hub answers a bare array. A body shaped {slots, features}
+    // carries its features inline; otherwise ask /api/features (cached).
+    const json = Array.isArray(body) ? body
+      : (body && typeof body === 'object' && Array.isArray(body.slots) ? body.slots : null);
+    if (!json) {
       throw new InfrastructureError('playback hub /api/status: expected JSON array', {
-        code: 'HUB_BAD_RESPONSE', body: typeof json
+        code: 'HUB_BAD_RESPONSE', body: typeof body
       });
+    }
+    if (!Array.isArray(body) && Array.isArray(body.features)) {
+      this.#setFeatures(body.features);
+      this.#featuresAt = this.#now();
+    } else {
+      await this.refreshFeatures();
     }
     return json.map(mapHubStatus);
   }
@@ -126,6 +195,13 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
     const targetColors = targets.map(d => d.color.value);
     const body = this.#buildPlayBody(playCommand, targetColors);
     const response = await this.#request('POST', '/api/play', body);
+
+    const listed = response.body && typeof response.body === 'object'
+      && Array.isArray(response.body.applied) && Array.isArray(response.body.skipped);
+    if ((response.status === 404 || response.status === 409) && listed) {
+      // A current hub: nothing applied, and the body says why per target.
+      return this.#parseCommandResult(response.body, targetColors);
+    }
 
     if (response.status === 409) {
       // Hub explicitly signalled "another command in flight" / busy state.
@@ -223,6 +299,8 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
     if (playCommand.durationMin !== null && playCommand.durationMin !== undefined) {
       body.duration_min = playCommand.durationMin;
     }
+    if (typeof playCommand.shuffle === 'boolean') body.shuffle = playCommand.shuffle;
+    if (typeof playCommand.start === 'string' && playCommand.start.length > 0) body.start = playCommand.start;
     return body;
   }
 
@@ -230,12 +308,12 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
    * Parse a /api/play response body into a CommandResult.
    *
    * Accepts both:
-   *   - Modern shape: `{ ok, applied: ['red'], skipped: [{color, reason}] }`
+   *   - Modern shape: `{ ok, applied: ['red'], skipped: [{color, reason, message}] }`
    *   - Legacy shape: `{ ok, action, applied: N, skipped: N }` (numeric counts)
    *
    * Legacy counts get mapped onto the requested target list — if applied > 0
    * we treat the request's targets as applied; if skipped > 0 we record them
-   * as `invalid-target` (the most conservative known reason).
+   * as `failed` (the old hub never said why).
    * @private
    */
   #parseCommandResult(body, targetColors) {
@@ -258,17 +336,18 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
     if (Array.isArray(body.skipped)) {
       skipped = body.skipped
         .filter(s => s && typeof s === 'object' && typeof s.color === 'string')
-        .map(s => ({
-          color: s.color,
-          reason: VALID_REASONS.has(s.reason) ? s.reason : 'invalid-target'
-        }));
+        .map(s => skipEntry(
+          s.color,
+          VALID_REASONS.has(s.reason) ? s.reason : 'failed',
+          typeof s.message === 'string' ? s.message : null
+        ));
     } else if (typeof body.skipped === 'number' && body.skipped > 0) {
       // Legacy: numeric count and no explicit colors. We don't know which
       // target failed — record every target NOT in applied as skipped.
       const appliedSet = new Set(applied);
       skipped = targetColors
         .filter(c => !appliedSet.has(c))
-        .map(color => ({ color, reason: 'invalid-target' }));
+        .map(color => ({ color, reason: 'failed' }));
     }
 
     return new CommandResult({ applied, skipped });
