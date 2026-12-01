@@ -151,6 +151,99 @@ function createBoundedRing(maxQueue, transportName, wrapMarker) {
   };
 }
 
+/** How far back a dead socket's writes are resent. The page can go ~45 s
+ *  without noticing a dead socket (WebSocketService's stale check), so the
+ *  window covers that with room to spare. */
+/**
+ * A per-event id, so a resent event can be told from a new one (the backend
+ * drops a repeat). Unique per page load: a random page prefix and a counter.
+ */
+const EID_PREFIX = Math.random().toString(36).slice(2, 10);
+let eidCounter = 0;
+export const newEventId = () => `${EID_PREFIX}-${(eidCounter += 1).toString(36)}`;
+
+export const REDELIVERY_WINDOW_MS = 60_000;
+const REDELIVERY_MAX_PAYLOADS = 200;
+
+/**
+ * Sends again what was written into a socket that then turned out to be dead.
+ *
+ * A socket can look open to the page while the far end is already gone: a
+ * backend restart behind the proxy leaves it writable for seconds until the
+ * close arrives. Every write in that stretch was lost, and nothing said so;
+ * on 2026-12-01 the one destination change that explained a play landing on
+ * the piano tablet went that way. So each write made into an open socket is
+ * remembered for a minute, and when the socket reports closed the remembered
+ * writes are handed back to the service, which queues them for the reconnect.
+ * Some of them had in fact arrived: each event carries an `eid`, and the
+ * backend drops a repeat (eventIdFilter.mjs). Resent events carry
+ * `redelivered: true`, behind one `logging.transport.redelivered` marker with
+ * the count, so a late arrival is visible as late.
+ *
+ * Writes the service only queued (socket already closed) are not remembered:
+ * the service holds those itself and sends them on reconnect.
+ *
+ * @param {{ transportName: string, wrapMarker: (event: object) => object }} options
+ */
+function createRedelivery({ transportName, wrapMarker }) {
+  let written = []; // { payload, at }, oldest first
+  let wasConnected = null;
+  let attachedTo = null;
+
+  const prune = (now) => {
+    written = written.filter((w) => now - w.at <= REDELIVERY_WINDOW_MS);
+    if (written.length > REDELIVERY_MAX_PAYLOADS) written.splice(0, written.length - REDELIVERY_MAX_PAYLOADS);
+  };
+  const markEvent = (evt) => ({ ...evt, redelivered: true });
+  const mark = (payload) => (Array.isArray(payload.events)
+    ? { ...payload, events: payload.events.map((w) => ({ ...w, event: markEvent(w.event) })) }
+    : { ...payload, event: markEvent(payload.event) });
+  const eventsOf = (payload) => (Array.isArray(payload.events) ? payload.events.map((w) => w.event) : [payload.event]);
+
+  const redeliver = (ws) => {
+    prune(Date.now());
+    if (!written.length) return;
+    const payloads = written.map((w) => w.payload);
+    written = [];
+    const events = payloads.flatMap(eventsOf).filter(Boolean);
+    const marker = {
+      ts: new Date().toISOString(),
+      level: 'warn',
+      event: 'logging.transport.redelivered',
+      data: { count: events.length, windowMs: REDELIVERY_WINDOW_MS, transport: transportName },
+      // The identity of the stream being resent, so the backend files the marker with it.
+      context: { ...(events[0]?.context || {}), logger: 'transport' },
+      tags: [],
+      source: 'frontend',
+    };
+    try {
+      ws.send(wrapMarker(marker));
+      for (const payload of payloads) ws.send(mark(payload));
+    } catch (err) {
+      devOutput('warn', '[DaylightLogger] redelivery failed', err);
+    }
+  };
+
+  return {
+    /** Watch the service's connection status, once per service. */
+    attach(ws) {
+      if (!ws || attachedTo === ws || typeof ws.onStatusChange !== 'function') return;
+      attachedTo = ws;
+      ws.onStatusChange(({ connected }) => {
+        if (wasConnected === true && connected === false) redeliver(ws);
+        wasConnected = connected;
+      });
+    },
+    /** Remember a payload the service wrote into an open socket just now. */
+    record(payload, wroteNow) {
+      if (wroteNow !== true) return;
+      const now = Date.now();
+      written.push({ payload, at: now });
+      prune(now);
+    },
+  };
+}
+
 function consoleTransport() {
   return {
     name: 'console',
@@ -170,6 +263,7 @@ function createWebSocketTransport(options = {}) {
 
   let wsServiceInstance = null;
   const ring = createBoundedRing(maxQueue, 'ws', (evt) => ({ topic, event: evt }));
+  const redelivery = createRedelivery({ transportName: 'ws', wrapMarker: (evt) => ({ topic, event: evt }) });
 
   // Dynamically import shared WebSocketService to avoid circular deps
   const getWsService = async () => {
@@ -177,6 +271,7 @@ function createWebSocketTransport(options = {}) {
     try {
       const { wsService } = await import('../../services/WebSocketService.js');
       wsServiceInstance = wsService;
+      redelivery.attach(wsService);
       // Ensure connection is established for logging transport
       if (typeof wsService.connect === 'function') {
         wsService.connect();
@@ -197,7 +292,7 @@ function createWebSocketTransport(options = {}) {
     while (ring.length) {
       for (const payload of ring.take(1)) {
         try {
-          ws.send(payload);
+          redelivery.record(payload, ws.send(payload));
         } catch (err) {
           devOutput('warn', '[DaylightLogger] WS send failed', err);
           return;
@@ -231,6 +326,7 @@ function createBufferingWebSocketTransport(options = {}) {
   let wsServiceInstance = null;
   let flushTimer = null;
   const ring = createBoundedRing(maxQueue, 'ws-buffered', (evt) => ({ event: evt }));
+  const redelivery = createRedelivery({ transportName: 'ws-buffered', wrapMarker: (evt) => ({ topic, events: [{ event: evt }] }) });
 
   // Dynamically import shared WebSocketService to avoid circular deps
   const getWsService = async () => {
@@ -238,6 +334,7 @@ function createBufferingWebSocketTransport(options = {}) {
     try {
       const { wsService } = await import('../../services/WebSocketService.js');
       wsServiceInstance = wsService;
+      redelivery.attach(wsService);
       // Ensure connection is established for logging transport
       if (typeof wsService.connect === 'function') {
         wsService.connect();
@@ -255,7 +352,8 @@ function createBufferingWebSocketTransport(options = {}) {
     if (!ws) return;
     
     try {
-      ws.send({ topic, events: batch });
+      const payload = { topic, events: batch };
+      redelivery.record(payload, ws.send(payload));
     } catch (err) {
       devOutput('warn', '[DaylightLogger] WS batch send failed', err);
     }
@@ -309,6 +407,7 @@ function createLogger({ name = 'frontend', context = {}, level = 'info', transpo
     const sampledOut = shouldSample(options.sampleRate || sampling);
     if (sampledOut) return;
     const evt = {
+      eid: newEventId(),
       ts: new Date().toISOString(),
       level: levelName,
       event: eventName,

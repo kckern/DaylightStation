@@ -9,6 +9,7 @@ import { formatLocalTimestamp } from '#system/logging/localTimestamp.mjs';
 import { getSessionFileTransport } from '#system/logging/transports/sessionFile.mjs';
 import { getSessionEventsFileTransport } from '#system/logging/transports/sessionEventsFile.mjs';
 import { createIngestRateLimiter } from './ingestRateLimiter.mjs';
+import { createEventIdFilter } from './eventIdFilter.mjs';
 
 /**
  * Predicate: is this a full-fidelity input-telemetry event?
@@ -43,6 +44,12 @@ export function isInputChannel(event) { return event?.context?.channel === 'inpu
  */
 const rateLimiter = createIngestRateLimiter();
 const flightSampleRateLimiter = createIngestRateLimiter({ capacity: 180, refillPerMinute: 120 });
+/** Process-wide: a page resends what it wrote into a socket that died (see eventIdFilter.mjs). */
+const eventIdFilter = createEventIdFilter();
+
+/** Test seam: how many repeats were dropped, and the filter itself. */
+export function __eventIdFilterStats() { return eventIdFilter.stats(); }
+export function __resetEventIdFilter() { eventIdFilter.reset(); }
 
 function limiterFor(event) {
   return event?.event === 'skyline_glider.flight.sample' ? flightSampleRateLimiter : rateLimiter;
@@ -69,6 +76,8 @@ export function ingestFrontendLogs(payload, clientMeta = {}, hooks = {}) {
 
   let processed = 0;
   for (const event of events) {
+    // A repeat of an event already received is dropped before anything sees it.
+    if (!eventIdFilter.admit(event)) continue;
     const normalized = normalizeEvent(event, clientMeta);
     if (normalized) {
       if (typeof onEvent === 'function') {
@@ -188,6 +197,8 @@ function normalizeEvent(event, clientMeta = {}) {
       userAgent: clientMeta.userAgent,
       // Test harness traffic (headless browsers), whatever bundle sent it.
       ...(HARNESS_UA.test(clientMeta.userAgent || '') ? { harness: true } : {}),
+      // Sent again after the socket it first went out on died: it may arrive late.
+      ...(event.redelivered === true ? { redelivered: true } : {}),
     },
     tags: event.tags || []
   };
