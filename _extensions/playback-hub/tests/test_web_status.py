@@ -145,6 +145,19 @@ with tempfile.TemporaryDirectory() as td:
         check(st2["file_playlist_count"] == 0, "empty slot -> file_playlist_count 0")
         check(st2["last_reconcile"] is None, "empty slot -> last_reconcile None")
         check(st2["integrity_failures"] == 0, "empty slot -> integrity_failures 0")
+
+        # Label + cast defaults: absent -> name / None / None.
+        check(st["label"] == "white", f"no label -> label is the name (got {st.get('label')})")
+        check(st["cast_volume"] is None, "no cast_volume -> None")
+        check(st["cast_max_min"] is None, "no cast_max_min -> None")
+        # Present -> passed through.
+        st3 = web.slot_status({"slot": 9, "mac": "11:22:33:44:55:66", "name": "10-SYNC",
+                               "class": "public", "label": "Upstairs bulb",
+                               "cast_volume": 30, "cast_max_min": 120})
+        check(st3["label"] == "Upstairs bulb", f"label from device (got {st3.get('label')})")
+        check(st3["cast_volume"] == 30, f"cast_volume from device (got {st3.get('cast_volume')})")
+        check(st3["cast_max_min"] == 120, f"cast_max_min from device (got {st3.get('cast_max_min')})")
+        check(st3["name"] == "10-SYNC", "name is unchanged when a label is set")
     finally:
         web.SLOTS_DIR = orig
 
