@@ -15,6 +15,7 @@ import {
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { PlayableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
+import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { generateReference } from 'scripture-guide';
 
 /**
@@ -24,6 +25,16 @@ import { generateReference } from 'scripture-guide';
  */
 function hasUnsafeSegment(itemPath) {
   return itemPath.split('/').some(seg => seg === '' || seg === '.' || seg === '..');
+}
+
+/**
+ * The text fields (spec 4.1, B4) of a built readalong item. A readalong talk shows a
+ * picture only when its YAML names a video; without one its stream is sound only.
+ */
+function readalongTextMetadata(id, metadata, title) {
+  const text = textMetadata(id, Array.isArray(metadata) ? {} : metadata, title);
+  if (text.picture && !metadata?.videoFile) delete text.picture;
+  return text;
 }
 
 /**
@@ -243,7 +254,8 @@ export class ReadalongAdapter {
         parentTitle: volumeTitle,
         librarySectionTitle: collectionTitle,
         ...(resolvedMeta && { resolved: resolvedMeta }),
-        ...(Array.isArray(metadata) ? {} : metadata)
+        ...(Array.isArray(metadata) ? {} : metadata),
+        ...readalongTextMetadata(canonicalId, metadata, title)
       }
     });
   }
@@ -1056,7 +1068,8 @@ export class ReadalongAdapter {
         parentTitle: volumeTitle,
         librarySectionTitle: collectionTitle,
         ...(resolvedMeta && { resolved: resolvedMeta }),
-        ...(Array.isArray(metadata) ? {} : metadata)
+        ...(Array.isArray(metadata) ? {} : metadata),
+        ...readalongTextMetadata(canonicalId, metadata, title)
       }
     };
   }

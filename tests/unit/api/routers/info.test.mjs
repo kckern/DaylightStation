@@ -97,6 +97,20 @@ describe('Info Router', () => {
         expect(mockAdapter.getItem).toHaveBeenCalledWith('12345');
       });
 
+      it('keeps a text item\'s textKind, picture and talk fields (spec 4.1, B4)', async () => {
+        mockRegistry.get.mockReturnValue(mockAdapter);
+        mockAdapter.getItem.mockResolvedValue({
+          id: 'talk:ldsgc/ldsgc202510/12', title: 'Blessed Are the Peacemakers', mediaUrl: '/x.mp4', mediaType: 'video',
+          metadata: { textKind: 'talk', picture: true, speaker: 'Elder Gary E. Stevenson', conference: 'October 2025' },
+        });
+
+        const response = await request(app).get('/info/talk/ldsgc/ldsgc202510/12').expect(200);
+
+        expect(response.body.metadata).toMatchObject({
+          textKind: 'talk', picture: true, speaker: 'Elder Gary E. Stevenson', conference: 'October 2025',
+        });
+      });
+
       it('should handle nested path segments for watchlist source', async () => {
         const mockItem = {
           id: 'watchlist:watchlist/FHE',

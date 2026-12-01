@@ -260,6 +260,19 @@ export function toListItem(item, { capabilities } = {}) {
   }
 
   const result = compactItem(base);
+  // compactItem drops metadata; a text item keeps its text fields there, where the
+  // phone reads them in every answer (spec 4.1, B4).
+  const md = item.metadata;
+  if (md?.textKind) {
+    result.metadata = {
+      textKind: md.textKind,
+      ...(md.picture === true && { picture: true }),
+      ...(md.speaker && { speaker: md.speaker }),
+      ...(md.conference && { conference: md.conference }),
+      ...(md.session && { session: md.session }),
+      ...(md.reference && { reference: md.reference }),
+    };
+  }
   if (item.disabled !== undefined) result.disabled = item.disabled;
   if (item.notice !== undefined) result.notice = item.notice;
   if (item.participantLaunches) {

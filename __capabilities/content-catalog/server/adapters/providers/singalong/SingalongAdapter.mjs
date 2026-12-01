@@ -12,6 +12,7 @@ import {
   loadYamlFromPathAsync
 } from '#system/utils/FileIO.mjs';
 import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
+import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 
 // Friendly display titles for the on-disk collection folder keys.
 const SINGALONG_COLLECTION_TITLES = {
@@ -138,7 +139,9 @@ export class SingalongAdapter {
         // frontend has a stable field regardless of the YAML key name
         // (hymn_num, song_number, etc.).  Placed after spread so it can't
         // be overwritten by collection-specific YAML fields.
-        number: /^\d+$/.test(itemId) ? parseInt(itemId) : (metadata.number ?? null)
+        number: /^\d+$/.test(itemId) ? parseInt(itemId) : (metadata.number ?? null),
+        // textKind for a hymn (spec 4.1, B4); Primary and sacred songs carry none.
+        ...textMetadata(`singalong:${localId}`, metadata, metadata.title)
       }
     });
   }

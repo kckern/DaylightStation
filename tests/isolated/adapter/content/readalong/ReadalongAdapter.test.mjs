@@ -12,6 +12,7 @@ vi.mock('#system/utils/FileIO.mjs', () => ({
   listYamlFiles: vi.fn(() => []),
   listEntries: vi.fn(() => []),
   getStats: vi.fn(() => null),
+  buildContainedPath: vi.fn((base, rel) => `${base}/${rel}`),
 }));
 
 // Mock domains/content index for ItemSelectionService
@@ -304,6 +305,66 @@ describe('ReadalongAdapter', () => {
       expect(item.metadata.speaker).toBe('Elder Smith');
       expect(item.metadata.customField).toBe('custom value');
       expect(item.duration).toBe(1234);
+    });
+  });
+
+  describe('text metadata (spec 4.1, B4)', () => {
+    it('marks a scripture chapter with textKind and its reference', async () => {
+      loadContainedYaml.mockImplementation((basePath, name) => (name === 'manifest'
+        ? { resolver: 'scripture', titleGenerator: 'scripture-reference' } : null));
+      loadYamlByPrefix.mockReturnValue([{ verse_id: 34541, text: 'And now...' }]);
+      findMediaFileByPrefix.mockReturnValue(null);
+      adapter.resolvers.scripture = {
+        resolve: () => ({ textPath: 'bom/sebom/34541', audioPath: 'bom/sebom/34541', volume: 'bom', textVersion: 'sebom', audioRecording: 'sebom', verseId: '34541' }),
+      };
+
+      const item = await adapter.getItem('scripture/bom/sebom/34541');
+
+      expect(item.title).toBe('Alma 32');
+      expect(item.metadata.textKind).toBe('scripture');
+      expect(item.metadata.reference).toBe('Alma 32');
+      expect('picture' in item.metadata).toBe(false);
+    });
+
+    it('marks a talk with textKind, its byline and conference; picture only with a video', async () => {
+      loadContainedYaml.mockImplementation((basePath, name) => (name === 'manifest' ? null
+        : { title: 'Blessed Are the Peacemakers', speaker: 'By Elder Gary E. Stevenson', content: [] }));
+      findMediaFileByPrefix.mockReturnValue(null);
+
+      const item = await adapter.getItem('talks/ldsgc/ldsgc202510/12');
+
+      expect(item.metadata).toMatchObject({ textKind: 'talk', speaker: 'Elder Gary E. Stevenson', conference: 'October 2025' });
+      expect('picture' in item.metadata).toBe(false);
+      expect('session' in item.metadata).toBe(false);
+    });
+
+    it('a talk with a video has a picture', async () => {
+      loadContainedYaml.mockImplementation((basePath, name) => (name === 'manifest' ? null
+        : { title: 'T', speaker: 'By Elder A', videoFile: 't.mp4', content: [] }));
+      findMediaFileByPrefix.mockReturnValue(null);
+
+      const item = await adapter.getItem('talks/ldsgc/ldsgc202510/12');
+
+      expect(item.metadata.picture).toBe(true);
+    });
+
+    it('marks a poem with textKind only', async () => {
+      loadContainedYaml.mockImplementation((basePath, name) => (name === 'manifest' ? null
+        : { title: 'A Poem', author: 'Someone', content: [] }));
+      findMediaFileByPrefix.mockReturnValue(null);
+
+      const item = await adapter.getItem('poetry/remedy/01');
+
+      expect(item.metadata.textKind).toBe('poem');
+      expect('reference' in item.metadata).toBe(false);
+    });
+
+    it('never marks a container listing', async () => {
+      listDirs.mockReturnValue(['ldsgc']);
+      listYamlFiles.mockReturnValue([]);
+      const list = await adapter.getList('talks');
+      expect(list.metadata?.textKind).toBeUndefined();
+      expect(list.items[0].metadata?.textKind).toBeUndefined();
     });
   });
 

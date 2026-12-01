@@ -99,6 +99,13 @@ export function toQueueItem(item) {
       ...(item.metadata.localDateTime && { localDateTime: item.metadata.localDateTime }),
       ...(item.metadata.captureTimeZone && { captureTimeZone: item.metadata.captureTimeZone }),
       ...(item.metadata.location && { location: item.metadata.location }),
+      // Text items (spec 4.1, B4): the phone reads textKind once; a talk has a picture.
+      ...(item.metadata.textKind && { textKind: item.metadata.textKind }),
+      ...(item.metadata.picture === true && { picture: true }),
+      ...(item.metadata.speaker && { speaker: item.metadata.speaker }),
+      ...(item.metadata.conference && { conference: item.metadata.conference }),
+      ...(item.metadata.session && { session: item.metadata.session }),
+      ...(item.metadata.reference && { reference: item.metadata.reference }),
     };
   }
 

@@ -4,6 +4,7 @@ import { generateReference } from 'scripture-guide';
 import { PlayableItem } from "../../../items.mjs";
 import { ListableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
+import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import { parseFile } from 'music-metadata';
@@ -895,9 +896,10 @@ export class LocalContentAdapter {
     const compoundId = `talk:${localId}`;
     const videoUrl = `/api/v1/proxy/local-content/stream/talk/${localId}`;
 
-    // Extract parent folder from localId (e.g., "ldsgc202510/13" → "ldsgc202510")
+    // The conference folder is the segment before the talk ("ldsgc202510/13" and
+    // "ldsgc/ldsgc202510/13" → "ldsgc202510"; the first segment of the second is the series).
     const pathParts = localId.split('/');
-    const folderId = pathParts.length > 1 ? pathParts[0] : null;
+    const folderId = pathParts.length > 1 ? pathParts[pathParts.length - 2] : null;
     const parentTitle = formatConferenceName(folderId);
 
     // Load talk manifest for style/cssType config
@@ -924,6 +926,9 @@ export class LocalContentAdapter {
       source: this.source,
       localId,
       title: metadata.title || localId,
+      // The speaker line as written ("By Elder … • Of the …"): /play and /info took it
+      // from metadata.speaker, which is now the byline alone (textMetadata).
+      subtitle: metadata.speaker || null,
       type: manifest.cssType || 'talk',
       mediaType: 'video',
       mediaUrl: videoUrl,
@@ -946,7 +951,9 @@ export class LocalContentAdapter {
         mediaFile: `video/readalong/talks/${localId}.mp4`,
         // Parent info for UI display
         parentTitle: parentTitle,
-        grandparentTitle: metadata.speaker
+        grandparentTitle: metadata.speaker,
+        // textKind, picture, byline speaker, conference, session (spec 4.1, B4)
+        ...textMetadata(compoundId, { speaker: metadata.speaker, parentTitle, session: metadata.session }, metadata.title)
       }
     });
   }
