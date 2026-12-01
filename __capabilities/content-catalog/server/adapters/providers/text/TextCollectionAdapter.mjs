@@ -2,9 +2,25 @@
 import { generateReference } from 'scripture-guide';
 import { isNonTalkTitle } from '../../../domain/text/textIds.mjs';
 import { conferenceLabel, CONFERENCE_SERIES_TITLES } from '../../../domain/text/conferenceNames.mjs';
+import { mapBounded } from '../../boundedMap.mjs';
 
 /** How long a built level is served before it is built again (stale answers while it rebuilds). */
 const LEVEL_TTL_MS = 10 * 60 * 1000;
+
+/** After a failed or empty build, how long before the level is built again. */
+const RETRY_MS = 60 * 1000;
+
+/** Children read at once when a level is built (chapters, talks, poems). */
+const CHILD_READS = 8;
+
+/**
+ * A level whose source answered nothing it should have (a scripture index with no
+ * chapters, a conference whose videos are all missing: a mount away). Never cached:
+ * a build that ends here is a failed build.
+ */
+class EmptyLevel extends Error {
+  constructor(id) { super(`empty level ${id}`); this.name = 'EmptyLevel'; }
+}
 
 /** Volumes in canon order, and their titles when the scripture manifest names none. */
 const VOLUMES = ['ot', 'nt', 'bom', 'dc', 'pgp'];
@@ -14,6 +30,9 @@ const VOLUME_TITLES = {
 };
 
 const ROOT_TITLES = { scripture: 'Scripture', hymn: 'Hymns', poem: 'Poems' };
+
+/** Progress files that held scripture before scriptures.yml (ReadalongAdapter._collectProgress). */
+const OLDER_SCRIPTURE_PROGRESS = ['readalong', 'narrated'];
 
 /** A path segment that can name a folder: no traversal, no separators. */
 const SAFE_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -121,7 +140,8 @@ export class TextCollectionAdapter {
   #logger;
   #now;
   #ttlMs;
-  /** @type {Map<string, {level?: object|null, builtAt?: number, building?: Promise}>} */
+  #retryMs;
+  /** @type {Map<string, {level?: object, builtAt?: number, building?: Promise, failedAt?: number, error?: Error}>} */
   #levels = new Map();
 
   /**
@@ -132,13 +152,14 @@ export class TextCollectionAdapter {
    * @param {() => number} [deps.now]
    * @param {number} [deps.ttlMs]
    */
-  constructor({ registry, mediaProgressMemory = null, logger = null, now = Date.now, ttlMs = LEVEL_TTL_MS } = {}) {
+  constructor({ registry, mediaProgressMemory = null, logger = null, now = Date.now, ttlMs = LEVEL_TTL_MS, retryMs = RETRY_MS } = {}) {
     if (!registry?.get) throw new TypeError('TextCollectionAdapter requires registry');
     this.#registry = registry;
     this.#progress = mediaProgressMemory;
     this.#logger = logger;
     this.#now = now;
     this.#ttlMs = ttlMs;
+    this.#retryMs = retryMs;
   }
 
   get source() { return 'text'; }
@@ -192,7 +213,7 @@ export class TextCollectionAdapter {
     const localId = this.#localId(id);
     const level = await this.#level(localId);
     if (!level?.children) return [];
-    const items = (await Promise.all(level.children.map(ref => this.#child(ref))))
+    const items = (await mapBounded(level.children, ref => this.#child(ref), { limit: CHILD_READS }))
       .filter(item => item && (typeof item.isPlayable !== 'function' || item.isPlayable()))
       .map(item => withListId(item, level.id));
     return Object.assign(items, { orderedWork: true });
@@ -204,7 +225,10 @@ export class TextCollectionAdapter {
    * chapter and video reads stay few at once. A book or a conference read cold takes
    * one to four seconds (each chapter or talk is read for its length); warmed, every
    * level answers from memory, and a stale level is answered while it rebuilds.
-   * Logged `text.browse.warmed {levels, ms}`.
+   * Then the hymns' lengths are read from their audio (singalong songDurations, a few
+   * at a time, kept) and the hymn level is built again with its minutes; the request
+   * path never reads a hymn's audio.
+   * Logged `text.browse.warmed {levels, hymnLengths, ms}`.
    * @returns {Promise<{entries: number}>}
    */
   async prepareSearch() {
@@ -219,7 +243,18 @@ export class TextCollectionAdapter {
       }
     };
     await Promise.all(['scripture', 'talk/ldsgc', 'hymn', 'poem'].map(warm));
-    this.#logger?.info?.('text.browse.warmed', { levels: built, ms: Math.round(this.#now() - started) });
+    let hymnLengths = 0;
+    const singalong = this.#singalong();
+    if (typeof singalong?.songDurations === 'function') {
+      try {
+        hymnLengths = (await singalong.songDurations('hymn'))?.size ?? 0;
+        this.#levels.delete('hymn');
+        await this.#level('hymn').catch(() => null);
+      } catch (error) {
+        this.#logger?.warn?.('text.browse.hymn-lengths-failed', { error: String(error?.message ?? error) });
+      }
+    }
+    this.#logger?.info?.('text.browse.warmed', { levels: built, hymnLengths, ms: Math.round(this.#now() - started) });
     return { entries: built };
   }
 
@@ -233,33 +268,39 @@ export class TextCollectionAdapter {
 
   #singalong() { return this.#registry.get('singalong') ?? null; }
 
-  /** A built level from the cache: fresh, or stale while the next one builds. */
+  /**
+   * A built level from the cache: fresh, or stale while the next one builds. A failed
+   * or empty build keeps the previous good level, is logged once, and is not tried
+   * again for retryMs (a level never built answers that failure meanwhile).
+   */
   async #level(localId) {
     const segments = localId.split('/');
     if (!localId || !segments.every(s => SAFE_SEGMENT.test(s))) return null;
     const now = this.#now();
-    const entry = this.#levels.get(localId);
-    if (entry?.level && now - entry.builtAt < this.#ttlMs) return entry.level;
-    if (!entry?.building) {
-      const building = this.#build(segments).then((level) => {
-        if (level) this.#levels.set(localId, { level, builtAt: this.#now() });
-        else this.#levels.delete(localId);
-        return level;
-      }, (error) => {
-        const kept = this.#levels.get(localId);
-        if (kept?.level) this.#levels.set(localId, { level: kept.level, builtAt: kept.builtAt });
-        else this.#levels.delete(localId);
-        this.#logger?.warn?.('text.browse.build-failed', { path: localId, error: String(error?.message ?? error) });
-        throw error;
-      });
-      this.#levels.set(localId, { ...entry, building });
-      if (entry?.level) {
-        building.catch(() => {});
-        return entry.level;
-      }
-      return building;
+    const entry = this.#levels.get(localId) ?? {};
+    if (entry.level && now - entry.builtAt < this.#ttlMs) return entry.level;
+    if (entry.building) return entry.level ?? entry.building;
+    if (entry.failedAt != null && now - entry.failedAt < this.#retryMs) {
+      if (entry.level) return entry.level;
+      throw entry.error;
     }
-    return entry.level ?? entry.building;
+    const building = this.#build(segments).then((level) => {
+      if (level) this.#levels.set(localId, { level, builtAt: this.#now() });
+      else this.#levels.delete(localId);
+      return level;
+    }, (error) => {
+      const kept = this.#levels.get(localId) ?? {};
+      this.#levels.set(localId, { level: kept.level, builtAt: kept.builtAt, failedAt: this.#now(), error });
+      if (error instanceof EmptyLevel) this.#logger?.warn?.('text.browse.empty-level', { id: `text:${localId}` });
+      else this.#logger?.warn?.('text.browse.build-failed', { path: localId, error: String(error?.message ?? error) });
+      throw error;
+    });
+    this.#levels.set(localId, { level: entry.level, builtAt: entry.builtAt, building });
+    if (entry.level) {
+      building.catch(() => {});
+      return entry.level;
+    }
+    return building;
   }
 
   async #build([root, ...rest]) {
@@ -277,6 +318,7 @@ export class TextCollectionAdapter {
     if (typeof readalong?.scriptureIndex !== 'function' || rest.length > 2) return null;
     const index = await readalong.scriptureIndex();
     const chapters = onePerVerseId(index?.chapters || []);
+    if (!chapters.length) throw new EmptyLevel(['text:scripture', ...rest].join('/'));
     const volumeTitles = index?.volumeTitles || {};
     const volumeTitle = (vol) => volumeTitles[vol] || VOLUME_TITLES[vol] || vol.toUpperCase();
     const books = (vol) => {
@@ -317,8 +359,10 @@ export class TextCollectionAdapter {
     if (!chs) return null;
     const id = `text:scripture/${vol}/${bookSlug}`;
     const book = bookTitle(chs[0].verseId, bookSlug);
-    // A book is at most 176 chapters (Psalms has 150): each chapter is read for its length.
-    const items = await Promise.all(chs.map(ch => readalong.getItem(ch.localId).catch(() => null)));
+    // A book is at most 176 chapters (Psalms has 150): each chapter is read for its
+    // length, a few at a time so the reads never hold the event loop.
+    const items = await mapBounded(chs, ch => readalong.getItem(ch.localId).catch(() => null), { limit: CHILD_READS });
+    if (items.every(item => !item)) throw new EmptyLevel(id);
     const rows = chs.map((ch, i) => {
       const item = items[i];
       const durationSec = Number(item?.duration) > 0 ? Math.round(item.duration) : null;
@@ -343,8 +387,8 @@ export class TextCollectionAdapter {
 
   // ----- talks ---------------------------------------------------------------
 
-  #talkEntries(readalong, folder) {
-    return (readalong.talkEntries(folder) || []).filter(entry => !isNonTalkTitle(entry.title));
+  async #talkEntries(readalong, folder) {
+    return ((await readalong.talkEntries(folder)) || []).filter(entry => !isNonTalkTitle(entry.title));
   }
 
   async #talks(rest) {
@@ -356,17 +400,24 @@ export class TextCollectionAdapter {
     if (!conf) {
       const conferences = readalong.talkConferences?.(series) || [];
       if (!conferences.length) return null;
-      const rows = conferences.map((name) => {
-        const n = this.#talkEntries(readalong, `${series}/${name}`).length;
-        return n ? container(`text:talk/${series}/${name}`, conferenceLabel(name) || name, plural(n, 'talk', 'talks'), 'series') : null;
-      }).filter(Boolean);
+      const rows = [];
+      for (const name of conferences) {
+        const n = (await this.#talkEntries(readalong, `${series}/${name}`)).length;
+        if (n) rows.push(container(`text:talk/${series}/${name}`, conferenceLabel(name) || name, plural(n, 'talk', 'talks'), 'series'));
+      }
+      // Conferences with no talk at all: their videos are not there (a mount away).
+      if (!rows.length) throw new EmptyLevel(seriesLevel.id);
       return { ...seriesLevel, kind: 'collection', parents: [], rows };
     }
 
-    const entries = this.#talkEntries(readalong, `${series}/${conf}`);
-    if (!entries.length) return null;
     const id = `text:talk/${series}/${conf}`;
-    const items = await Promise.all(entries.map(e => readalong.getItem(`talks/${e.localId}`).catch(() => null)));
+    const entries = await this.#talkEntries(readalong, `${series}/${conf}`);
+    if (!entries.length) {
+      // A conference that is there with no talk to play: its videos are away.
+      if ((readalong.talkConferences?.(series) || []).includes(conf)) throw new EmptyLevel(id);
+      return null;
+    }
+    const items = await mapBounded(entries, e => readalong.getItem(`talks/${e.localId}`).catch(() => null), { limit: CHILD_READS });
     const rows = [];
     const children = [];
     entries.forEach((entry, i) => {
@@ -388,7 +439,7 @@ export class TextCollectionAdapter {
       }));
       children.push({ adapter: 'readalong', localId: `talks/${entry.localId}` });
     });
-    if (!rows.length) return null;
+    if (!rows.length) throw new EmptyLevel(id);
     return { id, title: conferenceLabel(conf) || conf, kind: 'series', parents: [seriesLevel], rows, children };
   }
 
@@ -398,11 +449,16 @@ export class TextCollectionAdapter {
     const singalong = this.#singalong();
     if (typeof singalong?.songEntries !== 'function') return null;
     const songs = await singalong.songEntries('hymn');
-    // The length of a song is read from its audio file, one per hymn: not here. A row
-    // shows no minutes (the phone then shows none); playing it reads the length.
-    const rows = songs.map(song => this.#playableRow({
-      id: song.id, title: song.title, line2: '', kind: 'hymn', number: song.number,
-    }));
+    if (!songs.length) throw new EmptyLevel('text:hymn');
+    // A hymn's length is read from its audio by the boot warm-up (songDurations), never
+    // here; until then a row shows no minutes (the phone then shows none).
+    const rows = songs.map((song) => {
+      const durationSec = Number(singalong.songDuration?.('hymn', song.number)) > 0
+        ? Math.round(singalong.songDuration('hymn', song.number)) : null;
+      return this.#playableRow({
+        id: song.id, title: song.title, line2: durationSec ? minutes(durationSec) : '', kind: 'hymn', durationSec, number: song.number,
+      });
+    });
     return { id: 'text:hymn', title: ROOT_TITLES.hymn, kind: 'collection', parents: [], rows };
   }
 
@@ -416,13 +472,14 @@ export class TextCollectionAdapter {
       const rows = readalong.poemCollections()
         .filter(c => c.count > 0)
         .map(c => container(`text:poem/${c.collection}`, titleCase(c.collection), plural(c.count, 'poem', 'poems'), 'series'));
+      if (!rows.length) throw new EmptyLevel(root.id);
       return { ...root, kind: 'collection', parents: [], rows };
     }
     const [collection] = rest;
     const ids = readalong.poemIds(collection);
     if (!ids.length) return null;
     const id = `text:poem/${collection}`;
-    const items = await Promise.all(ids.map(pid => readalong.getItem(pid).catch(() => null)));
+    const items = await mapBounded(ids, pid => readalong.getItem(pid).catch(() => null), { limit: CHILD_READS });
     const rows = [];
     const children = [];
     items.forEach((item) => {
@@ -438,7 +495,7 @@ export class TextCollectionAdapter {
       }));
       children.push({ adapter: 'readalong', localId: item.id });
     });
-    if (!rows.length) return null;
+    if (!rows.length) throw new EmptyLevel(id);
     return { id, title: titleCase(collection), kind: 'series', parents: [root], rows, children };
   }
 
@@ -487,23 +544,24 @@ export class TextCollectionAdapter {
   /**
    * How much of each chapter of a book's volume was heard, in any text version or
    * recording (a chapter heard in the ESV on a screen is heard): `<vol>/<verseId>` →
-   * the most heard. One read of the scripture progress file per answer.
+   * the most heard. Read from the scripture progress file and the two older files
+   * ReadalongAdapter._collectProgress also reads (`readalong`, `narrated`).
    */
   async #scriptureHeard(level) {
     const first = level.rows.find(row => row.playable);
     if (!first || typeof this.#progress?.listProgress !== 'function') return null;
-    try {
-      const records = await this.#progress.listProgress(this.#namespace(first.id));
-      const heard = new Map();
+    const namespaces = [...new Set([this.#namespace(first.id), ...OLDER_SCRIPTURE_PROGRESS])];
+    const heard = new Map();
+    for (const namespace of namespaces) {
+      let records = [];
+      try { records = await this.#progress.listProgress(namespace); } catch { records = []; }
       for (const record of records || []) {
         const key = scriptureKey(record?.contentId);
         const fraction = key ? heardFraction(record) : 0;
         if (fraction > 0 && !(heard.get(key) >= fraction)) heard.set(key, fraction);
       }
-      return heard;
-    } catch {
-      return null;
     }
+    return heard;
   }
 }
 

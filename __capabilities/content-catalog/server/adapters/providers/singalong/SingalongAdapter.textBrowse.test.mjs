@@ -42,3 +42,24 @@ describe('SingalongAdapter.songEntries', () => {
     expect(await adapter.songEntries('sacred')).toEqual([]);
   });
 });
+
+describe('SingalongAdapter song lengths', () => {
+  it('reads each song with audio once, keeps it, and answers it without reading', async () => {
+    const media = path.join(root, 'media');
+    write(path.join(media, 'hymn/0005-high-on-the-mountain-top.mp3'));
+    write(path.join(media, 'hymn/0010-come-we-that-love.mp3'));
+    const probed = [];
+    const a = new SingalongAdapter({
+      dataPath: path.join(root, 'singalong'), mediaPath: media,
+      probeDuration: async (file) => { probed.push(path.basename(file)); return file.includes('0005') ? 236 : 0; },
+    });
+    expect(a.songDuration('hymn', 5)).toBeNull();
+    const read = await a.songDurations('hymn');
+    expect([...read.entries()].sort()).toEqual([['hymn/10', 0], ['hymn/5', 236]]);
+    expect(a.songDuration('hymn', 5)).toBe(236);
+    expect(a.songDuration('hymn', '0005')).toBe(236);
+    expect(a.songDuration('hymn', 2)).toBeNull(); // no audio: not read
+    await a.songDurations('hymn');
+    expect(probed.sort()).toEqual(['0005-high-on-the-mountain-top.mp3', '0010-come-we-that-love.mp3']);
+  });
+});

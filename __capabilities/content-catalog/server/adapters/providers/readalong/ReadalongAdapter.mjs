@@ -10,7 +10,10 @@ import {
   dirExists,
   listDirs,
   listEntries,
-  listYamlFiles
+  listYamlFiles,
+  readDirectoryAsync,
+  fileExistsAsync,
+  loadYamlFromPathAsync
 } from '#system/utils/FileIO.mjs';
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { PlayableItem } from "../../../items.mjs";
@@ -30,6 +33,9 @@ function hasUnsafeSegment(itemPath) {
 
 /** How long the scripture chapter index is reused before it is read again. */
 const SCRIPTURE_INDEX_TTL_MS = 10 * 60 * 1000;
+
+/** How long a collection's thumbnail url is reused before its cover is looked up again. */
+const THUMBNAIL_TTL_MS = 10 * 60 * 1000;
 
 /** A dated conference folder (`ldsgc202510`). */
 const CONFERENCE_FOLDER = /^[a-z]+\d{6}$/;
@@ -505,6 +511,19 @@ export class ReadalongAdapter {
    * @private
    */
   _collectionThumbnail(collection, subPath) {
+    // Looked up once per collection and volume for THUMBNAIL_TTL_MS: the cover walk is
+    // up to forty file checks on the media mount, and every chapter of a book asked it.
+    if (!this._thumbnailCache) this._thumbnailCache = new Map();
+    const key = `${collection}|${subPath || ''}`;
+    const hit = this._thumbnailCache.get(key);
+    if (hit && Date.now() - hit.at < THUMBNAIL_TTL_MS) return hit.url;
+    const url = this._lookupCollectionThumbnail(collection, subPath);
+    this._thumbnailCache.set(key, { url, at: Date.now() });
+    return url;
+  }
+
+  /** @private */
+  _lookupCollectionThumbnail(collection, subPath) {
     // Prefer cover.jpg from media directory
     const cover = this.resolveCoverImage(collection, subPath);
     if (cover) {
@@ -664,7 +683,7 @@ export class ReadalongAdapter {
     // session introduction) and talks whose video is missing are left out: they would
     // reach an audio-only queue as a picture with an mp4 that does not exist.
     if (collection === 'talks') {
-      for (const entry of this.talkEntries(subPath)) {
+      for (const entry of await this.talkEntries(subPath)) {
         const item = await this.getItem(`talks/${entry.localId}`);
         if (item) items.push(item);
       }
@@ -703,7 +722,7 @@ export class ReadalongAdapter {
   /**
    * The scripture chapter index of every volume in its default text version
    * (manifest `defaults[vol].text`), in verse-id order, and the volume titles.
-   * Built once and reused for SCRIPTURE_INDEX_TTL_MS.
+   * Built once and reused for SCRIPTURE_INDEX_TTL_MS; an index with no chapters is not kept.
    * @returns {Promise<{chapters: Array<{volume, textVersion, verseId, book, chapter, localId}>, volumeTitles: Object}>}
    */
   async scriptureIndex() {
@@ -715,7 +734,8 @@ export class ReadalongAdapter {
       ? resolver.buildChapterIndex(path.join(this.dataPath, 'scripture'), undefined, manifest.defaults || {})
       : [];
     const index = { chapters, volumeTitles: { ...(manifest.volumeTitles || {}) } };
-    this._scriptureIndex = { index, builtAt: Date.now() };
+    // An index with no chapters is a tree not there (a mount away), never kept.
+    this._scriptureIndex = chapters.length ? { index, builtAt: Date.now() } : null;
     return index;
   }
 
@@ -725,24 +745,32 @@ export class ReadalongAdapter {
    * conference's index is broken). Non-talks (isNonTalkTitle) and talks whose video is
    * missing are left out. `session` only when the talk's YAML names one (plan P2).
    * @param {string} folder - the conference under talks/, e.g. "ldsgc/ldsgc202510"
-   * @returns {Array<{localId: string, number: number|null, title: string, speaker?: string, session?: string}>}
+   * @returns {Promise<Array<{localId: string, number: number|null, title: string, speaker?: string, session?: string}>>}
    */
-  talkEntries(folder) {
+  async talkEntries(folder) {
     const clean = String(folder || '').replace(/^\/+|\/+$/g, '');
     if (!clean || hasUnsafeSegment(clean)) return [];
-    const talksPath = path.join(this.dataPath, 'talks');
-    // hasUnsafeSegment refused `.`, `..` and empty segments, so the join stays inside.
-    const folderPath = path.join(talksPath, clean);
-    if (!dirExists(folderPath)) return [];
+    // hasUnsafeSegment refused `.`, `..` and empty segments, so the joins stay inside.
+    const folderPath = path.join(this.dataPath, 'talks', clean);
     const videoBase = path.join(this._getMediaBasePath('talks'), 'talks');
-    const names = listYamlFiles(folderPath).map(f => f.replace(/\.ya?ml$/, ''))
-      .filter(name => !NON_ITEM_FILES.has(name))
-      .sort(byFileNumber);
+    let files;
+    try {
+      files = (await readDirectoryAsync(folderPath)).filter(f => /\.ya?ml$/.test(f) && !f.startsWith('.'));
+    } catch {
+      return [];
+    }
+    const named = files.map(file => ({ file, name: file.replace(/\.ya?ml$/, '') }))
+      .filter(({ name }) => !NON_ITEM_FILES.has(name))
+      .sort((a, b) => byFileNumber(a.name, b.name));
+    // One talk at a time, each read asynchronously (the video check can be a network
+    // mount; the YAML holds the whole talk), so the loop is never held for a conference.
     const entries = [];
-    for (const name of names) {
+    for (const { file, name } of named) {
       const localId = `${clean}/${name}`;
-      if (!fileExists(path.join(videoBase, `${localId}.mp4`))) continue;
-      const meta = loadContainedYaml(talksPath, localId);
+      let hasVideo = false;
+      try { hasVideo = await fileExistsAsync(path.join(videoBase, `${localId}.mp4`)); } catch { hasVideo = false; }
+      if (!hasVideo) continue;
+      const meta = await loadYamlFromPathAsync(path.join(folderPath, file));
       if (!meta || Array.isArray(meta)) continue;
       const title = meta.title ? String(meta.title) : name;
       if (isNonTalkTitle(title)) continue;

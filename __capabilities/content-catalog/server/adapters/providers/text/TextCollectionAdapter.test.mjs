@@ -247,8 +247,9 @@ describe('unknown ids and the cache', () => {
 describe('warming every level at boot', () => {
   it('builds every level, so the first browse of a book or a conference reads nothing', async () => {
     const out = await adapter.prepareSearch();
-    // 4 roots; 2 volumes, 1 conference (April's one talk has no item), 1 poem collection; 3 books
-    expect(out).toEqual({ entries: 11 });
+    // 4 roots; 2 volumes, 1 conference (April's one talk has no item), 1 poem collection;
+    // 2 books (Genesis has no chapter item: an empty level, not built)
+    expect(out).toEqual({ entries: 10 });
     const reads = f.asked.length;
     await adapter.getList('text:scripture/bom/alma');
     await adapter.getList('text:talk/ldsgc/ldsgc202510');
@@ -278,5 +279,122 @@ describe('a scripture chapter heard in another version', () => {
     f.progress.set('scriptures|readalong:scripture/ot/kjvf/33578', { percent: 100 }); // another volume's id range
     const list = await adapter.getList('text:scripture/bom/alma');
     expect(list.items.map(r => r.progress)).toEqual([undefined, 0.95, 0.4]);
+  });
+});
+
+describe('failed and empty builds', () => {
+  const quiet = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
+  const MIN = 60 * 1000;
+
+  it('a scripture index with no chapters is a failed build: logged once per retry window, not cached', async () => {
+    const log = quiet();
+    let reads = 0;
+    f.readalong.scriptureIndex = async () => { reads += 1; return { chapters: [], volumeTitles: {} }; };
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
+    await expect(a.getList('text:scripture')).rejects.toThrow(/empty level/);
+    await expect(a.getList('text:scripture')).rejects.toThrow(/empty level/);
+    expect(reads).toBe(1);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenCalledWith('text.browse.empty-level', { id: 'text:scripture' });
+    clock += MIN + 1;
+    await expect(a.getList('text:scripture')).rejects.toThrow(/empty level/);
+    expect(reads).toBe(2);
+    expect(log.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('an empty rebuild keeps the previous good level', async () => {
+    const log = quiet();
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
+    const good = await a.getList('text:talk/ldsgc/ldsgc202510');
+    f.readalong.talkEntries = async () => []; // the videos went away
+    clock += 11 * MIN;
+    expect((await a.getList('text:talk/ldsgc/ldsgc202510')).items).toEqual(good.items);
+    await new Promise(r => setTimeout(r, 0));
+    expect(log.warn).toHaveBeenCalledWith('text.browse.empty-level', { id: 'text:talk/ldsgc/ldsgc202510' });
+    expect((await a.getList('text:talk/ldsgc/ldsgc202510')).items).toEqual(good.items);
+  });
+
+  it('a rebuild that throws is logged, keeps the previous level, and is not retried for a minute', async () => {
+    const log = quiet();
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
+    const good = await a.getList('text:poem');
+    let calls = 0;
+    f.readalong.poemCollections = () => { calls += 1; throw new Error('mount gone'); };
+    clock += 11 * MIN;
+    expect((await a.getList('text:poem')).items).toEqual(good.items);
+    await new Promise(r => setTimeout(r, 0));
+    expect(log.warn).toHaveBeenCalledWith('text.browse.build-failed', { path: 'poem', error: 'mount gone' });
+    for (let i = 0; i < 5; i += 1) expect((await a.getList('text:poem')).items).toEqual(good.items);
+    expect(calls).toBe(1);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    clock += MIN + 1;
+    await a.getList('text:poem');
+    await new Promise(r => setTimeout(r, 0));
+    expect(calls).toBe(2);
+  });
+
+  it('a stale level is answered before its rebuild finishes', async () => {
+    const a = new TextCollectionAdapter({ registry: f.registry, now: () => clock });
+    const good = await a.getList('text:scripture/bom/alma');
+    let release;
+    const gate = new Promise(r => { release = r; });
+    const index = f.readalong.scriptureIndex;
+    let rebuilding = 0;
+    let rebuilt = false;
+    f.readalong.scriptureIndex = async () => {
+      rebuilding += 1;
+      await gate;
+      const out = await index();
+      // the rebuilt level drops Alma 33
+      return { ...out, chapters: out.chapters.filter(c => c.verseId !== 34584) };
+    };
+    clock += 11 * MIN;
+    const stale = await a.getList('text:scripture/bom/alma');
+    expect(stale.items.map(r => r.id)).toEqual(good.items.map(r => r.id));
+    expect(rebuilding).toBe(1); // the rebuild started and is held at the gate
+    expect(rebuilt).toBe(false);
+    release();
+    for (let i = 0; i < 20 && (await a.getList('text:scripture/bom/alma')).total === 3; i += 1) {
+      await new Promise(r => setTimeout(r, 1));
+    }
+    rebuilt = (await a.getList('text:scripture/bom/alma')).total === 2;
+    expect(rebuilt).toBe(true);
+  });
+});
+
+describe('the warm-up log and hymn lengths', () => {
+  it('logs text.browse.warmed with the levels built', async () => {
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
+    await a.prepareSearch();
+    expect(log.info).toHaveBeenCalledWith('text.browse.warmed', { levels: 10, hymnLengths: 0, ms: expect.any(Number) });
+  });
+
+  it('hymn minutes come from the warm-up, never from a request', async () => {
+    const lengths = new Map();
+    const singalong = f.registry.get('singalong');
+    singalong.songDurations = vi.fn(async () => { lengths.set('hymn/5', 236); lengths.set('hymn/2', 0); return lengths; });
+    singalong.songDuration = (c, n) => lengths.get(`${c}/${n}`) ?? null;
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
+    const before = await a.getList('text:hymn');
+    expect(before.items.map(r => r.line2)).toEqual(['', '']);
+    expect(singalong.songDurations).not.toHaveBeenCalled();
+    await a.prepareSearch();
+    const after = await a.getList('text:hymn');
+    expect(after.items.map(r => [r.id, r.line2, r.durationSec])).toEqual([
+      ['singalong:hymn/2', '', undefined],
+      ['singalong:hymn/5', '4 min', 236],
+    ]);
+    expect(log.info).toHaveBeenCalledWith('text.browse.warmed', expect.objectContaining({ hymnLengths: 2 }));
+  });
+});
+
+describe('scripture progress in the older progress files', () => {
+  it('a chapter heard in readalong.yml or narrated.yml shows', async () => {
+    f.progress.set('narrated|narrated:scripture/bom/sebom/34541', { percent: 60 });
+    f.progress.set('readalong|readalong:scripture/bom/sebom/34584', { percent: 100 });
+    const list = await adapter.getList('text:scripture/bom/alma');
+    expect(list.items.map(r => r.progress)).toEqual([undefined, 0.6, 1]);
   });
 });

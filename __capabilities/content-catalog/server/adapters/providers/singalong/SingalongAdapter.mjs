@@ -13,6 +13,17 @@ import {
 } from '#system/utils/FileIO.mjs';
 import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
+import { mapBounded } from "../../boundedMap.mjs";
+
+/** Reads a media file's length in seconds (0 when it cannot be read). */
+async function probeMediaSeconds(file) {
+  try {
+    const meta = await parseFile(file, { duration: true });
+    return Math.round(meta?.format?.duration) || 0;
+  } catch {
+    return 0;
+  }
+}
 
 // Friendly display titles for the on-disk collection folder keys.
 const SINGALONG_COLLECTION_TITLES = {
@@ -44,11 +55,14 @@ export class SingalongAdapter {
    * @param {string} config.mediaPath - Path to media files
    * @param {Object} [config.mediaProgressMemory] - Media progress memory instance
    */
-  constructor({ dataPath, mediaPath, mediaProgressMemory, storagePaths }) {
+  constructor({ dataPath, mediaPath, mediaProgressMemory, storagePaths, probeDuration }) {
     this.dataPath = dataPath;
     this.mediaPath = mediaPath;
     this.mediaProgressMemory = mediaProgressMemory || null;
     this.storagePaths = storagePaths || {};
+    this.probeDuration = typeof probeDuration === 'function' ? probeDuration : probeMediaSeconds;
+    /** `<collection>/<number>` → seconds, read by songDurations. */
+    this._songDurations = new Map();
   }
 
   get source() {
@@ -389,6 +403,43 @@ export class SingalongAdapter {
       .filter(entry => entry.collection === collection)
       .map(entry => ({ id: `singalong:${collection}/${Number(entry.number)}`, number: Number(entry.number), title: entry.title }))
       .sort((a, b) => a.number - b.number);
+  }
+
+  /**
+   * Reads the length of every song of a collection from its audio, four at a time and
+   * yielding between songs, and keeps it (the text: source's boot warm-up; never on a
+   * request). A song whose audio is not found is left unread, so a later call reads it.
+   * @param {string} collection - e.g. "hymn"
+   * @param {{limit?: number}} [options]
+   * @returns {Promise<Map<string, number>>} `<collection>/<number>` → seconds, for the songs read
+   */
+  async songDurations(collection, { limit = 4 } = {}) {
+    const manifest = this._loadManifest(collection);
+    const songs = await this.songEntries(collection);
+    const read = new Map();
+    await mapBounded(songs, async (song) => {
+      const key = `${collection}/${song.number}`;
+      if (this._songDurations.has(key)) {
+        read.set(key, this._songDurations.get(key));
+        return;
+      }
+      const file = this._findPreferredMedia(collection, manifest, song.number);
+      if (!file) return;
+      const seconds = await this.probeDuration(file);
+      this._songDurations.set(key, seconds);
+      read.set(key, seconds);
+    }, { limit });
+    return read;
+  }
+
+  /**
+   * A song's length as songDurations read it, or null. Reads nothing.
+   * @param {string} collection
+   * @param {number|string} number
+   * @returns {number|null}
+   */
+  songDuration(collection, number) {
+    return this._songDurations.get(`${collection}/${Number(number)}`) ?? null;
   }
 
   /**

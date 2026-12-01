@@ -4,7 +4,7 @@
  * talks (non-talks and talks without their video left out), the conferences of a
  * series and the poem collections. Real temp tree.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -81,19 +81,28 @@ describe('ReadalongAdapter.scriptureIndex', () => {
   it('is built once and reused', async () => {
     expect(await adapter.scriptureIndex()).toBe(await adapter.scriptureIndex());
   });
+
+  it('an index with no chapters is not kept: the chapters are read again next time', async () => {
+    const empty = path.join(root, 'late');
+    write(path.join(empty, 'scripture/manifest.yml'), 'resolver: scripture\ndefaults:\n  bom: { text: sebom }\n');
+    const late = new ReadalongAdapter({ dataPath: empty, mediaPath: path.join(root, 'media') });
+    expect((await late.scriptureIndex()).chapters).toEqual([]);
+    write(path.join(empty, 'scripture/bom/sebom/34541-alma-32.yml'), '- verse: "1"\n  text: x\n');
+    expect((await late.scriptureIndex()).chapters.map(c => c.verseId)).toEqual([34541]);
+  });
 });
 
 describe('ReadalongAdapter talks for browsing', () => {
-  it('a conference\'s talks in file-number order, without non-talks or talks with no video', () => {
-    expect(adapter.talkEntries('ldsgc/ldsgc202510')).toEqual([
+  it('a conference\'s talks in file-number order, without non-talks or talks with no video', async () => {
+    expect(await adapter.talkEntries('ldsgc/ldsgc202510')).toEqual([
       { localId: 'ldsgc/ldsgc202510/2', number: 2, title: 'Second', speaker: 'By Elder D' },
       { localId: 'ldsgc/ldsgc202510/12', number: 12, title: 'Blessed Are the Peacemakers', speaker: 'By Elder Gary E. Stevenson', session: 'Saturday Morning' },
     ]);
   });
 
-  it('an unknown or unsafe folder has no talks', () => {
-    expect(adapter.talkEntries('ldsgc/ldsgc209912')).toEqual([]);
-    expect(adapter.talkEntries('ldsgc/../..')).toEqual([]);
+  it('an unknown or unsafe folder has no talks', async () => {
+    expect(await adapter.talkEntries('ldsgc/ldsgc209912')).toEqual([]);
+    expect(await adapter.talkEntries('ldsgc/../..')).toEqual([]);
   });
 
   it('a series\' conferences, newest first, tooling folders left out', () => {
@@ -118,5 +127,17 @@ describe('ReadalongAdapter poem collections', () => {
   it('a collection\'s poem ids in file order', () => {
     expect(adapter.poemIds('remedy')).toEqual(['readalong:poetry/remedy/01', 'readalong:poetry/remedy/02']);
     expect(adapter.poemIds('..')).toEqual([]);
+  });
+});
+
+describe('ReadalongAdapter collection thumbnails', () => {
+  it('looks the cover up once per collection and volume, not once per chapter', async () => {
+    const a = new ReadalongAdapter({ dataPath: data, mediaPath: path.join(root, 'media', 'audio', 'readalong') });
+    const spy = vi.spyOn(a, 'resolveCoverImage');
+    await a.getItem('readalong:scripture/bom/sebom/34541');
+    await a.getItem('readalong:scripture/bom/sebom/34584');
+    await a.getItem('readalong:scripture/bom/sebom/31103');
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith('scripture', 'bom');
   });
 });
