@@ -20,6 +20,7 @@ import Icon from '../../../ui/icons/Icon.jsx';
 import usePauseMediaOnUnmount from './usePauseMediaOnUnmount.js';
 import useABLoop from './useABLoop.js';
 import usePianoWatchLog from './usePianoWatchLog.js';
+import { pianoPlayContext } from './watchLog.js';
 import { useLessonPractice } from './useLessonPractice.js';
 import useSyncedPlaybackRate from './useSyncedPlaybackRate.js';
 import { lectureContentId, resumeSecondsFor } from './lectureMeta.js';
@@ -282,9 +283,13 @@ export default function PianoVideoPlayer({ lecture, source, course = null, onBac
   // this object; a fresh object for the same lecture remounts the video and
   // opens a new Plex transcode session, so its identity must not ride along
   // with anything render-frequency.
+  // The shared Player's own play/log reports forward `playContext` as the
+  // report's context; they usually open the ledger row, so it is the same
+  // context usePianoWatchLog sends.
+  const playContext = useMemo(() => pianoPlayContext({ userId: currentUser, course }), [currentUser, course]);
   const playSpec = useMemo(
-    () => ({ contentId, shader: 'focused', seconds: resumeSeconds, resume: false }),
-    [contentId, resumeSeconds]
+    () => ({ contentId, shader: 'focused', seconds: resumeSeconds, resume: false, playContext }),
+    [contentId, resumeSeconds, playContext]
   );
 
   // Memoize the heavy Player element so high-frequency re-renders (timeupdate

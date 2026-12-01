@@ -20,7 +20,7 @@ import { useCourseTabPolicy } from './useCourseTabPolicy.js';
 import { pianoLearningApi } from '../Exercises/pianoLearningApi.js';
 import { resolveCourseGroups } from './courseGroups.js';
 import LessonDrill from './LessonDrill.jsx';
-import { buildWatchLogPayload } from './watchLog.js';
+import { buildWatchLogPayload, courseLaunchId } from './watchLog.js';
 import { DaylightAPI } from '../../../../../../../frontend/src/lib/api.mjs';
 import LessonReopenCard from './LessonReopenCard.jsx';
 import { coursesDisabledFor } from '../../courseAccessPolicy.js';
@@ -236,7 +236,7 @@ export function LecturePlayerRoute({ PlayerComponent = PianoVideoPlayer }) {
   const source = info?.title || '';
   // The course this lesson belongs to, carried on every play report as its
   // launch context (the Media app's start page leaves app plays out).
-  const course = useMemo(() => ({ id: courseId ? `plex:${idOf(courseId)}` : null, title: source || null }), [courseId, source]);
+  const course = useMemo(() => ({ id: courseLaunchId(courseId), title: source || null }), [courseId, source]);
   const lecture = useMemo(
     () => (lectures || []).find((l) => String(lectureContentId(l)) === String(lectureId)) || null,
     [lectures, lectureId],

@@ -9,6 +9,7 @@ import PlayerBoundary from '../Videos/PlayerBoundary.jsx';
 import useResolvedMediaEl from '../Videos/useResolvedMediaEl.js';
 import usePauseMediaOnUnmount from '../Videos/usePauseMediaOnUnmount.js';
 import usePianoWatchLog from '../Videos/usePianoWatchLog.js';
+import { pianoPlayContext } from '../Videos/watchLog.js';
 import { lectureContentId } from '../Videos/lectureMeta.js';
 import { videoTapAction, TAP_SKIP_SECONDS } from '../Videos/videoTapAction.js';
 import { createSkipGovernor, skipTarget } from '../Videos/skipGovernor.js';
@@ -80,7 +81,11 @@ export default function SingalongPlayer({ lecture, source, onBack, startFresh = 
     ...(source ? [{ label: source, onClick: onBack }] : []),
     ...(title ? [{ label: title }] : []),
   ], [source, title, onBack]));
-  usePianoWatchLog({ mediaEl, contentId, title, resumeSeconds, userId: currentUser, engagedRef });
+  // The song collection this was played from. The same context goes on the
+  // item handed to the shared Player, whose reports usually open the ledger row.
+  const collection = source || null;
+  usePianoWatchLog({ mediaEl, contentId, title, resumeSeconds, userId: currentUser, engagedRef, collection });
+  const playContext = useMemo(() => pianoPlayContext({ userId: currentUser, collection }), [currentUser, collection]);
   useReloadGuard(isPlaying);
 
   // Memoize the heavy Player element so timeupdate ticks don't recreate (remount) it.
@@ -96,13 +101,13 @@ export default function SingalongPlayer({ lecture, source, onBack, startFresh = 
         <Player
           ref={playerRef}
           play={startFresh
-            ? { contentId, shader: 'focused', seconds: 0, resume: false }
-            : { contentId, shader: 'focused' }}
+            ? { contentId, shader: 'focused', seconds: 0, resume: false, playContext }
+            : { contentId, shader: 'focused', playContext }}
           clear={onBack}
         />
       </Suspense>
     </PlayerBoundary>
-  ), [contentId, onBack, startFresh]);
+  ), [contentId, onBack, startFresh, playContext]);
 
   // Fullscreen (mirrors PianoVideoPlayer): entered from the chrome button; a bare
   // tap in fullscreen just toggles pause here (no play-along overlay to summon).

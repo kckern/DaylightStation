@@ -12,8 +12,8 @@ describe('fitnessPlayContext', () => {
     expect(ctx.launchedFrom).toEqual({ kind: 'playlist', id: '12345', name: 'Ride Mix' });
   });
 
-  it('falls back to kind "workout" and null fields when the launch context is partial', () => {
-    expect(fitnessPlayContext({ launchContext: { id: '9' } }).launchedFrom).toEqual({ kind: 'workout', id: '9', name: null });
+  it('leaves kind null and other fields null when the launch context is partial', () => {
+    expect(fitnessPlayContext({ launchContext: { id: '9' } }).launchedFrom).toEqual({ kind: null, id: '9', name: null });
   });
 
   it('omits launchedFrom when the launch context names nothing', () => {
@@ -36,6 +36,14 @@ describe('riderIdsOf', () => {
       { name: 'no id' },
     ];
     expect(riderIdsOf(roster)).toEqual(['rider-a', 'rider-b']);
+  });
+  it('leaves out riders who have left (isActive false)', () => {
+    const roster = [
+      { profileId: 'rider-a', isActive: true },
+      { profileId: 'rider-b', isActive: false },
+      { profileId: 'rider-c' },
+    ];
+    expect(riderIdsOf(roster)).toEqual(['rider-a', 'rider-c']);
   });
   it('is empty for a missing roster', () => {
     expect(riderIdsOf(undefined)).toEqual([]);

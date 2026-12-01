@@ -475,9 +475,6 @@ const FitnessPlayer = ({ playQueue, setPlayQueue, viewportRef, nogovern = false,
   playRosterRef.current = Array.isArray(contextParticipantRoster) && contextParticipantRoster.length > 0
     ? contextParticipantRoster
     : sessionRoster;
-  Array.isArray(contextParticipantRoster) && contextParticipantRoster.length > 0
-    ? contextParticipantRoster
-    : (Array.isArray(sessionRoster) ? sessionRoster : []);
 
   renderCountRef.current += 1;
 
@@ -1637,9 +1634,17 @@ const FitnessPlayer = ({ playQueue, setPlayQueue, viewportRef, nogovern = false,
       playbackRate: currentItem?.playbackRate || 1.0,
       type: 'video',
       continuous: false,
-      autoplay: canAutoplay
+      autoplay: canAutoplay,
+      // The shared Player's own play/log reports forward this as `context`;
+      // they usually open the ledger row, so it must match what
+      // postEpisodeStatus sends. Riders are read through the same ref, current
+      // as of the item being handed over.
+      playContext: fitnessPlayContext({
+        launchContext: currentItem?.launchContext ?? null,
+        riderIds: riderIdsOf(playRosterRef.current),
+      })
     };
-  }, [enhancedCurrentItem, videoVolume.volume, videoVolume.volumeRef, currentItem?.playbackRate, videoHeld]);
+  }, [enhancedCurrentItem, currentItem?.launchContext, videoVolume.volume, videoVolume.volumeRef, currentItem?.playbackRate, videoHeld]);
 
   const autoplayEnabled = Boolean(playObject?.autoplay);
 

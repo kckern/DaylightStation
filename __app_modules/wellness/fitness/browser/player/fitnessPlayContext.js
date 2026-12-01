@@ -19,7 +19,7 @@ export function fitnessPlayContext({ launchContext = null, riderIds = [] } = {})
   if (audience.length) context.audience = audience;
   if (launchContext && (launchContext.id != null || launchContext.title)) {
     context.launchedFrom = {
-      kind: launchContext.type ?? 'workout',
+      kind: launchContext.type ?? null,
       id: launchContext.id != null ? String(launchContext.id) : null,
       name: launchContext.title ?? null,
     };
@@ -27,11 +27,15 @@ export function fitnessPlayContext({ launchContext = null, riderIds = [] } = {})
   return context;
 }
 
-/** Profile ids of the household riders on a session roster (guests left out). */
+/**
+ * Ids of the household riders riding now: riders who have left
+ * (`isActive: false`) are out, as in rosterAudience (fitnessAudience.js), and
+ * so are guests, who are not household members.
+ */
 export function riderIdsOf(roster) {
   if (!Array.isArray(roster)) return [];
   return roster
-    .filter((entry) => entry && !entry.isGuest)
-    .map((entry) => entry.profileId || entry.id || null)
+    .filter((entry) => entry && entry.isActive !== false && !entry.isGuest)
+    .map((entry) => entry.id || entry.profileId || null)
     .filter((id) => typeof id === 'string' && id.length > 0);
 }

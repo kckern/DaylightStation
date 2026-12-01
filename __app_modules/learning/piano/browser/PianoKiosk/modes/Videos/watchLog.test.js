@@ -1,6 +1,6 @@
 // watchLog.test.js
 import { describe, it, expect } from 'vitest';
-import { buildWatchLogPayload } from './watchLog.js';
+import { buildWatchLogPayload, pianoPlayContext, courseLaunchId } from './watchLog.js';
 
 describe('buildWatchLogPayload', () => {
   it('computes percent and in_progress status mid-video', () => {
@@ -43,5 +43,43 @@ describe('buildWatchLogPayload practice', () => {
     const p = buildWatchLogPayload({ contentId: 'plex:1', title: 'L', seconds: 10, duration: 100, userId: 'test-learner', course: { id: 'plex:675689', title: 'Test Course' } });
     expect(p.context).toEqual({ surface: 'piano', initiation: 'app', audience: ['test-learner'], launchedFrom: { kind: 'course', id: 'plex:675689', name: 'Test Course' } });
     expect(buildWatchLogPayload({ contentId: 'plex:1', seconds: 1, duration: 10 }).context).toEqual({ surface: 'piano', initiation: 'app' });
+  });
+  it('leaves the guest out of the audience', () => {
+    expect(buildWatchLogPayload({ contentId: 'plex:1', seconds: 10, duration: 100, userId: 'guest' }).context)
+      .toEqual({ surface: 'piano', initiation: 'app' });
+  });
+});
+
+describe('pianoPlayContext', () => {
+  it('names the pupil and the course', () => {
+    expect(pianoPlayContext({ userId: 'test-learner', course: { id: 'plex:5', title: 'Test Course' } })).toEqual({
+      surface: 'piano', initiation: 'app', audience: ['test-learner'],
+      launchedFrom: { kind: 'course', id: 'plex:5', name: 'Test Course' },
+    });
+  });
+  it('has no audience for the guest', () => {
+    expect(pianoPlayContext({ userId: 'guest' })).toEqual({ surface: 'piano', initiation: 'app' });
+  });
+  it('names a collection by its title when there is no course', () => {
+    expect(pianoPlayContext({ collection: 'Test Songs' }).launchedFrom)
+      .toEqual({ kind: 'collection', id: null, name: 'Test Songs' });
+  });
+  it('is the same context the watch log sends', () => {
+    const args = { userId: 'test-learner', course: { id: 'plex:5', title: 'Test Course' } };
+    expect(buildWatchLogPayload({ contentId: 'plex:1', seconds: 10, duration: 100, ...args }).context).toEqual(pianoPlayContext(args));
+  });
+});
+
+describe('courseLaunchId', () => {
+  it('prefixes a bare course id with plex:', () => {
+    expect(courseLaunchId('675689')).toBe('plex:675689');
+  });
+  it('keeps a course id that already has a namespace', () => {
+    expect(courseLaunchId('plex:675689')).toBe('plex:675689');
+    expect(courseLaunchId('files:lessons/a')).toBe('files:lessons/a');
+  });
+  it('is null without a course id', () => {
+    expect(courseLaunchId(undefined)).toBeNull();
+    expect(courseLaunchId('')).toBeNull();
   });
 });
