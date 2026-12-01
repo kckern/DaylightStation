@@ -263,6 +263,61 @@ describe('ExerciseRun — score material, handed down as props', () => {
     expect(evidence.verdict.passed).toBe(true);
   });
 
+  describe('the trouble-spot hold records the pass first (Learn free takes)', () => {
+    const learn = (over = {}) => props({ surface: 'learn-lab', intent: 'practice', onHoldEnd: vi.fn(), ...over });
+    // E4 F4 G4 A4 with one wrong key while F4 is owed: a pass with a flagged note.
+    const flaggedTake = (view, current) => { for (const midi of [64, 60, 65, 67, 69]) press(view, current, midi); };
+
+    it('reports a flagged pass immediately with { held: true }, and tells the host when the hold ends (a key)', async () => {
+      const current = learn();
+      const view = render(<ExerciseRun {...current} />);
+      await screen.findByText('Play the first note to begin.');
+      flaggedTake(view, current);
+      await waitFor(() => expect(current.onPassed).toHaveBeenCalledTimes(1));
+      expect(current.onPassed.mock.calls[0][1]).toEqual({ held: true });
+      expect(current.onPassed.mock.calls[0][0]).toMatchObject({ status: 'completed' });
+      expect(current.onHoldEnd).not.toHaveBeenCalled();
+      press(view, current, 72);
+      expect(current.onHoldEnd).toHaveBeenCalledTimes(1);
+      expect(current.onPassed).toHaveBeenCalledTimes(1);
+      expect(h.log.info).toHaveBeenCalledWith('piano.learn.trouble-spots.hold', expect.objectContaining({ flagged: 1, endedBy: 'key' }));
+    });
+
+    it('a host that knows nothing of the hold (no onHoldEnd) keeps the old order: hold the badges, then report once, one argument', async () => {
+      const current = learn({ onHoldEnd: undefined });
+      const view = render(<ExerciseRun {...current} />);
+      await screen.findByText('Play the first note to begin.');
+      flaggedTake(view, current);
+      await waitFor(() => expect(h.log.info).toHaveBeenCalledWith('piano.exercise-resolve-held', expect.objectContaining({ trouble: true })));
+      expect(current.onPassed).not.toHaveBeenCalled();
+      press(view, current, 72);
+      expect(current.onPassed).toHaveBeenCalledTimes(1);
+      expect(current.onPassed.mock.calls[0]).toHaveLength(1);
+    });
+
+    it('keeps the pass when the take unmounts mid-hold: reported once, never again, no hold end', async () => {
+      const current = learn();
+      const view = render(<ExerciseRun {...current} />);
+      await screen.findByText('Play the first note to begin.');
+      flaggedTake(view, current);
+      await waitFor(() => expect(current.onPassed).toHaveBeenCalledTimes(1));
+      view.unmount();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(current.onPassed).toHaveBeenCalledTimes(1);
+      expect(current.onHoldEnd).not.toHaveBeenCalled();
+    });
+
+    it('a clean pass has no hold: it reports after the short flash with no meta, and never calls onHoldEnd', async () => {
+      const current = learn();
+      const view = render(<ExerciseRun {...current} />);
+      await screen.findByText('Play the first note to begin.');
+      for (const midi of [64, 65, 67, 69]) press(view, current, midi);
+      await waitFor(() => expect(current.onPassed).toHaveBeenCalledTimes(1));
+      expect(current.onPassed.mock.calls[0][1]).toBeUndefined();
+      expect(current.onHoldEnd).not.toHaveBeenCalled();
+    });
+  });
+
   it('walks the cursor across the engraved noteheads as the passage is played', async () => {
     const current = props();
     const view = render(<ExerciseRun {...current} />);

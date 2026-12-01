@@ -21,7 +21,7 @@ const stubs = [
  // The ceremony curtain reads the game registry only for the game gate; its lazy games are not part of Learn.
  [/browser\/gameRegistry\.js$/, `export const getGameEntry=()=>null;`],
  [/lib\/logging\/Logger\.js$/, `const L={}; for(const level of ['info','warn','error','debug','sampled']) L[level]=(event,data)=>{ (window.__logs??=[]).push({level,event,data,at:Date.now()}); }; L.child=()=>L; export default ()=>L; export const getLogger=()=>L;`],
- [/PianoKiosk\/PianoConfig\.jsx$/, `const config={ timezone:'America/Los_Angeles', keyboard:{startNote:21,endNote:108}, sheetmusic:{ defaultMode:'learn', learn:{ skipping:{ default:'open' }, certification:{ testOutFirst:false } } } }; export const usePianoKioskConfig=()=>({config}); export const usePianoKioskConfigOptional=()=>({config});`],
+ [/PianoKiosk\/PianoConfig\.jsx$/, `const config={ timezone:'America/Los_Angeles', keyboard:{startNote:21,endNote:108}, sheetmusic:{ defaultMode:'learn', learn:{ skipping:{ default:'open' }, certification:{ testOutFirst:false, silver:{ passage:{ cleanliness:0.8, checkPasses:1, allowance:null }, pair:{ cleanliness:0.8, checkPasses:1, allowance:null }, wide:{ cleanliness:0.8, checkPasses:1, allowance:null } } } } } }; export const usePianoKioskConfig=()=>({config}); export const usePianoKioskConfigOptional=()=>({config});`],
  [/PianoKiosk\/PianoUserContext\.jsx$/, `import {useSyncExternalStore} from 'react'; let user='learner4'; const subs=new Set(); const sub=f=>{subs.add(f);return()=>subs.delete(f)}; window.__profile=id=>{user=id;for(const f of subs)f()}; export const usePianoUser=()=>({currentUser:useSyncExternalStore(sub,()=>user,()=>user)});`],
  [/PianoKiosk\/PianoMidiContext\.jsx$/, `import {useSyncExternalStore} from 'react'; import {flushSync} from 'react-dom'; let notes=new Map();const subs=new Set(),events=new Set(),raws=new Set();window.__cc=(cc,v)=>{for(const f of raws)f({data:new Uint8Array([0xb0,cc,v])});};const sub=f=>{subs.add(f);return()=>subs.delete(f)}; const midi={connected:true,subscribe:f=>{events.add(f);return()=>events.delete(f)},subscribeRaw:f=>{raws.add(f);return()=>raws.delete(f)},pressNote:()=>{},releaseNote:()=>{},sendNoteAt:(note)=>{(window.__audio??=[]).push(note)},sendNoteOffAt:()=>{},sendPanic:()=>{}}; window.__hold=midis=>{const now=Date.now();const before=notes;flushSync(()=>{notes=new Map(midis.map(m=>[m,before.get(m)??{timestamp:now,velocity:80}]));for(const f of subs)f();});for(const midi of midis) if(!before.has(midi))for(const f of events)f({type:'note_on',note:midi,velocity:80,timeStamp:performance.now()});};export const usePianoMidi=()=>midi;export const usePianoMidiNotes=()=>({activeNotes:useSyncExternalStore(sub,()=>notes,()=>notes),noteHistory:[],sustainPedal:false});`],
  [/PianoKiosk\/PianoBreadcrumbContext\.jsx$/, `export const usePianoBreadcrumb=()=>{};`],
@@ -127,7 +127,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
    await timedStep(page,timed[1]);
    const ready=await bands(page);for(const box of Object.values(ready))expect(box).not.toBeNull();
    // Before a take: Listen, never Start over; the tempo track and one click-volume button, no four-button row.
-   expect(await headerButtons(page)).toEqual(['Listen']);
+   expect(await headerButtons(page)).toEqual(['Listen','Practice Silver']);
    expect(await page.getByRole('button',{name:'Start over'}).count()).toBe(0);
    expect(await page.getByRole('button',{name:/^Speed/}).count()).toBe(1);
    expect(await page.getByRole('button',{name:/^Click volume/}).count()).toBe(1);
@@ -148,7 +148,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
    await expect.poll(()=>headerButtons(page)).toEqual(['Resume','Start over']);
    expect(await bands(page)).toEqual(ready);
    await shot(page,'3-gold-step-paused');
-   await click(page,'Start over');await armed(page);await expect.poll(()=>headerButtons(page)).toEqual(['Listen']);
+   await click(page,'Start over');await armed(page);await expect.poll(()=>headerButtons(page)).toEqual(['Listen','Practice Silver']);
    // A take with notes missing: the result takes the steps' zone of the coach rail and nothing moves.
    await playAt(page,await page.locator('.piano-learn-speed strong').evaluate(el=>parseInt(el.textContent,10)),{only:[0,1,2,3,4,5]});
    const result=page.locator('.piano-exercise-run__result.is-docked');await result.waitFor({timeout:20000});
@@ -251,13 +251,13 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
    const held=await cursorX();await page.waitForTimeout(900);expect(await cursorX()).toBe(held);
    await shot(page,'10-listening-paused');
    await click(page,'Stop');await page.locator('.piano-exercise-run:not([data-listening])').waitFor();
-   expect(await headerButtons(page)).toEqual(['Listen']);
+   expect(await headerButtons(page)).toEqual(['Listen','Practice Silver']);
    expect(await page.locator('.piano-exercise-run[data-phase="ready"]').count()).toBe(1);
    expect(await bands(page)).toEqual(ready);expect(f.attempts.size).toBe(saved);
    expect((await logged(page,'piano.exercise-countdown-started')).length).toBe(0);
    // Played to the end, it hands back a drill ready to play.
    await click(page,'Listen');await page.locator('.piano-exercise-run:not([data-listening])').waitFor({timeout:15000});
-   expect(await headerButtons(page)).toEqual(['Listen']);
+   expect(await headerButtons(page)).toEqual(['Listen','Practice Silver']);
    expect(errors).toEqual([]);
   }finally{await page.close();}
  },180000);

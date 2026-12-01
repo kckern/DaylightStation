@@ -716,9 +716,16 @@ states are written. A one-passage piece has no joins; its Bronze is piece Silver
    is recommended or offered on the path while a passage is short of Bronze.
 2. **Silver lap**: the joins in merge-tree order, lowest level first (A+B, C+D, E+F, then
    A–D, …), the whole piece last. A join's level is one more than its highest member's.
-3. **Gold lap** (after piece Silver): passages, then the joins below the top, same order
-   (`piece.nextGoldPassageId`; null before piece Silver). The rhythm and metronome steps
-   are Gold-lap steps.
+3. **Gold lap** (after piece Silver): one interleaved order for every piece, the final join's tree
+   walked bottom-up in play order so each join comes straight after its second half (A, B, A+B, C, D,
+   C+D, then the joins of joins; the final join has no Gold and stays out, `goldLapOrder`). Each stop
+   is the unit's clean Silver check when it is *held* (Silver earned under an older bar, the new one
+   not met: "Play it with no wrong notes to open Gold"), else its next Gold step. The target is the first
+   unit not yet Gold; a join is never the target before both halves have Gold, and a unit set aside today
+   goes to the back. A join with no Silver yet (the piece was played through first) is a stop on its next Silver
+   step once both its halves have Gold. The target is ONE value, `projection.recommended` with `piece.nextPassageId` (null
+   before piece Silver), and the passage rail, the home strip and the step after a celebration read only
+   those. The rhythm and metronome steps are Gold-lap steps.
 4. **Diamond**: Polish.
 
 `projectCoach` exposes `lap` (`bronze | silver | gold | diamond`) and `lapProgress`
@@ -779,8 +786,44 @@ smaller steps for the rest of the day, only **Try again** on the whole check). I
 every remaining passage is set aside, the earliest returns. The check ends as a miss after
 `stallSeconds` with no newly matched note, including when the first note is never found.
 
+**Silver bars by unit size.** No one-and-done: the smallest units are error-free, bigger ones are more
+permissive, and an allowance keeps anyone from being walled in. The check's bar depends on its unit
+(completeness is 1 always; the bar is on cleanliness):
+
+| Unit | Bar | Checks needed | Allowance |
+|---|---|---|---|
+| `passage` (one passage; Bronze. A one-passage piece's passage too) | 1.0, zero wrong keys | 2 passing checks, not necessarily in a row, across takes and days | After 5 *failed* checks of that unit in one household day, a check at 0.95 or better counts as **one** of the two. At least one of the two must be fully clean. |
+| `pair` (a non-final join of exactly two passages) | 1.0 | 1 | After 5 failed checks in one day, a check at 0.95 or better counts. |
+| `wide` (every other join, and the final join always, even over two passages) | 0.9 | 1 | None. |
+
+The progress is additive saved state, never the capped evidence: `state.silverBar[unit] = { clean, allowed,
+lastDay }` and `state.silverFails[unit] = { dayKey, count }` (failed checks per household day, reset on a new
+day). While the allowance is open the check is judged at the lower threshold, so the verdict the kiosk shows
+agrees with the count; the take is still counted `clean` only if it reached the bar. An allowance take counts
+only while it moves the unit toward met (a passage must still end with a clean check, so its second allowance
+take cannot count): that take is "Close: now one with no wrong notes", neither a pass nor a failed check, and the
+verdict threshold goes back to the bar. The kiosk sends the check with the threshold it is judged at; the server
+counts against the plan's own bar, so the two differ only in recovery and streak bookkeeping, never in the count.
+Recovery drills of a failed check take the note steps' criteria and shed the unit's bar; every failed check
+still counts toward `silverFails` however many drills lie between. The result card says
+"That one counts" for one check of several and "Close enough: that one counts" for an allowance take. The
+drilling between checks is the free note steps; a failed free take shows its trouble-spot badges (see
+Trouble-spot badges). Logged as `piano.learn.silver-bar` `{ unit, kind, cleanliness, counted, clean, allowed,
+met, allowanceOpen }` when a check is judged. A unit's check keeps its key whatever its bar, so earned
+certificates are kept.
+
+**Certificates earned under an older bar** keep their coin, but Gold on that unit does not open until the
+unit's bar is met. The Gold lap routes through it: the coach recommends the unit's Silver check with
+`reason: 'silver-bar'` (see Gold lap above; `projection.recommended`), worded "Play it with no wrong notes to open Gold" for a
+passage or pair and "Play it once more to open Gold" for a wide join. Only units that have Gold are gated (the
+final join has none), and units with no check of their own (Gold or legacy certificates) are not gated. A gated
+unit's Gold steps are locked in every skipping mode, so a Gold step cannot be picked around the bar; it offers
+"Come back later" after two checks missed in a row today, so the child is never walled on a check. When the unit
+meets its bar again the card says "Gold is open" and there is no coin ceremony.
+
 Policy comes from `sheetmusic.learn.certification` and resolves through the same
-household, category, piece, user and user-piece layers as other Learn settings:
+household, category, piece, user and user-piece layers as other Learn settings (the per-unit blocks merge
+field by field). The values below are the code defaults:
 
 ```yaml
 sheetmusic:
@@ -788,9 +831,10 @@ sheetmusic:
     certification:
       silver:
         stepPasses: 1      # clean takes per step before the check
-        checkPasses: 1     # passing Silver checks required
-        cleanliness: 0.8   # share of played notes that must be correct
         stallSeconds: 30   # time without a new correct note
+        passage: { cleanliness: 1,   checkPasses: 2, allowance: { after: 5, cleanliness: 0.95 } }
+        pair:    { cleanliness: 1,   checkPasses: 1, allowance: { after: 5, cleanliness: 0.95 } }
+        wide:    { cleanliness: 0.9, checkPasses: 1 }
       flower:
         after: both-hands  # when a passage is partway: both-hands | together | first-step
     goldTempos: [50, 70, 85, 100]  # the Gold ladder's speeds: ascending, 1-100, the last 100
@@ -801,7 +845,9 @@ sheetmusic:
         goldTempos: [60, 80, 100]  # one piece's own speeds
 ```
 
-Invalid values use these defaults. Policy changes never remove earned credit.
+Invalid values use these defaults (cleanliness finite, above 0 and at most 1; passes and `after` whole
+numbers). The old flat `silver.cleanliness` and `silver.checkPasses` feed `wide` only, and only while `wide` is
+absent; `allowance: null` turns an allowance off. Policy changes never remove earned credit.
 
 Hands-together free grading reads newly pressed keys only. Releases and keys still
 down from earlier notes are never wrong. A position across both hands completes when
@@ -949,7 +995,7 @@ ring, and a line of its own for the bars caption):
 - **After Silver the path opens out for Gold.** Once the piece is played through
   (`piece.pieceSilver`) the passages stand on their own again, the seam of every
   join played through drawn as a thick silver link, and the target is the next Gold
-  unit (`nextGoldPassageId`). A Gold join folds its halves into a gold coin; the
+  unit (the coach's `recommended`). A Gold join folds its halves into a gold coin; the
   next Gold join is a gold-ringed socket. A one-passage piece never opens out. While
   a join's Silver lands on the drill screen the host holds the Silver drawing
   (`railModel({ lap: 'silver' })`) so the coin turns where it was earned.
@@ -2409,6 +2455,99 @@ The hand preference resolves user → household → `both`; if the preferred
 hand's staff has no notes anywhere in the piece, the resolver falls back to
 whichever hand(s) actually have content rather than landing the player on a
 silent, undeadlockable staff.
+
+### Practice Silver (manual door)
+
+A unit that already has Silver hands over Gold only (the lap flips once the piece has Silver). A child who
+wants Silver back gets **Practice Silver** on the drill (touch: beside Later; office: menu key C5, after Leave so
+no other choice moves). It starts the hands-together Silver step (never the Silver check, never a step the
+skipping policy locks) and holds the Silver lap for that unit until **Back to Gold**; picking another Silver
+step keeps it. It is practice: the unit is already certified, so a replay never re-celebrates. Logged as
+`piano.learn.coach.silver-again` (`on: true|false`; the event name is unchanged). Leaving the passage resets it to the coach's choice.
+
+This is the child's own door into the Silver lane, a neighbour of the no-beat step R1 enters automatically (see
+[Regression (R1) and the loop guard (R3)](#regression-r1-and-the-loop-guard-r3)). The two are not the same
+step: the manual door plays the Silver-lap steps (hands separate, then together), while R1 plays free
+no-beat play of the failed Gold step's own bars and hands. Only R1's step is called "Without the beat", and the
+manual door is hidden while the result card offers it. Unifying them is a later decision.
+
+### Trouble-spot badges
+
+At the end of a **Bronze or Silver run** (a coached free step on a score, including the Silver check; never a
+timed or metronome take) the staff shows where the take took wrong keys. Every wrong key pressed while a note is
+owed adds one to *that* note (the matcher's wrong event carries the owed note's id; a held key counts once per
+key-down). A note with none is green; a note with one or more is red, the owed-note red, with a small circled
+count above its notehead (`1` to `9`, then `9+`). Chords get one badge per onset, over the chord's top note, placed
+above the higher of the staff's top line and the note's own ledger or stem. It says **where and how many, never
+which pitches were played**. The live wrong-note ghost (per-learner `wrongNoteGhosts`) is separate and unchanged.
+It applies to every learner; it is not gated by `sheetmusic.learners`.
+
+- **Passed take with a flagged note.** The pass is **recorded first**: `ExerciseRun` reports it (`onPassed(result,
+  { held: true })`) the moment it resolves, so nothing that happens during the hold can lose it. The finished staff
+  then holds with the badges and the caption "Circled notes took extra tries" in the status line until any piano key
+  or `TROUBLE_HOLD_MS` (6 s), and only then tells the host (`onHoldEnd`) to start the next take. Any tap during the
+  hold (Listen, Later, a step) is safe: the result is already saved, and a new take that begins under the hold ends
+  it. The key that ends the hold is already down when the next take is installed, so it is never one of its notes.
+  A pass that arrives as the drill closes is still recorded once (by `assessmentId`). Only a host that handles the
+  hold (it passes `onHoldEnd`; the coached lab does) gets the pass first; an uncoached lab keeps the old order (hold,
+  then report). When the coach's answer differs from the run's (a "close" Silver take the run passed), the coach's
+  words replace the circled-notes line during the hold and the next take of the same step follows it. A held pass's
+  rep card appears when the hold ends. A clean pass keeps the
+  ordinary 700 ms resolve hold, reports after it, and shows no badges.
+- **Failed take.** The docked result card already keeps the staff up; the flagged notes carry the same red badges
+  (the notes the child never reached are not painted green).
+- Marks belong to that take only and are gone when the next one begins.
+- R1's no-beat step is free play, so it shows the badges too (by design). On a grand staff the badge sits over the
+  chord's top note, whichever staff it is on.
+- Code: `Exercises/scoreTroubleSpots.js` (tally and split), `ExerciseRun.jsx` (tally from the run's events, the
+  hold), `ScorePassage.jsx` (`troubleSpots` prop, `troubleBadge`).
+- Logs: `piano.learn.trouble-spots` `{ passageId, notes, flagged, worst }` once per judged free Learn take, and
+  `piano.learn.trouble-spots.hold` `{ flagged, endedBy: 'key' | 'timer' }` when a hold ends.
+- Journey: `SheetMusic/TroubleSpots.journey.test.jsx` (kiosk 1280x800 and office 1280x720).
+
+### Regression (R1) and the loop guard (R3)
+
+A timed take that misses on **notes**, not timing, is not helped by more timed takes. The rule lives in
+`shared/music/learnCoach.mjs` (`noBeat`, `recovery`).
+
+**R1, the step back.** After two misses of a cued Gold take whose completeness is under `NO_BEAT_COMPLETENESS`
+(0.6), the coach hands over free play of the same bars and hands, with no beat, judged on the notes alone
+(`reason: 'no-beat'`, `skill: 'no-beat'`, labelled "Without the beat"; the result card's button reads "Play it
+without the beat"). It lives in the `goldResume` slot because its parent is Gold work, it proves nothing (no
+Silver or Gold achievement, no counts, at any depth below it: its own key carries a `no-beat` tag), and two
+passes return to the timed step it came from. Timing-only misses (every note found, just late) keep the
+slower-beat path. A rhythm take, a no-beat take itself and a take already at the deepest drill never step back
+this way, so the old floor (`find-notes`) is still reachable.
+
+**Ordering.** A join whose misses sit in one half keeps its smaller-join step first (`smallerStep` is asked
+first and wins when it names a half); R1 then applies to that half's own take. Otherwise `noBeat` comes before
+the smaller steps and `findTheNotes`.
+
+**Same-day escalation guard.** After a *passed* no-beat child of a parent today, a further miss of that parent
+does not step back to no-beat again; it falls through to the smaller steps. (A no-beat take that itself fails never
+steps back to another no-beat; it shrinks like any free take.) A new day starts clean.
+
+**R3, "come back later".** Each new step-back is counted per unit per day in the saved state
+(`state.regressions[unitId] = { dayKey, count }`; additive, so it persists across reloads). On the second
+step-back of a unit in one day, `canSetAside` is true even when the unit already has Silver, so the child gets
+"Come back later". A set-aside clears both the Silver `resume` and the `goldResume` slots of that unit and its
+counter, and records `setAside[unit]` for the day. The count is per unit, so it climbs across different Gold
+steps of one unit (once a no-beat child of a step has passed today, that step does not step back again). Nothing is
+counted when the day is unknown. The durable record of a set-aside is the server event `piano.learn.set-aside`; the
+Gold lap also moves on past a unit set aside today.
+
+**What to watch in the log store.** `piano.learn.coach.step` carries `skill: 'no-beat'` and `reason: 'no-beat'`
+for the step back; `piano.learn.coach.take` carries `skill: 'no-beat'` and `taskReason: 'no-beat'` (its own
+`reason` is the take's feedback word). `piano.learn.coach.set-aside` is the kiosk's click and `piano.learn.set-aside`
+(server) is the durable record.
+
+```bash
+curl -s {env.log_store_url}/select/logsql/query \
+  -d 'query=context.app:piano AND "piano.learn.coach.step" AND data.reason:no-beat AND _time:24h' -d 'limit=50'
+```
+
+The child's own door into the Silver lane is [Practice Silver (manual door)](#practice-silver-manual-door).
+Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `LearnCoach.journey.test.jsx`.
 
 ### Per-learner assist (`sheetmusic.learners`)
 

@@ -1,9 +1,11 @@
+import { useEffect } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LearnCoach, { PASSAGE_CEREMONY_MS, PIECE_CEREMONY_MS } from './LearnCoach.jsx';
 import { applyCoachEvent, createCoachPlan, projectCoach } from '../../../../../../../shared/music/learnCoach.mjs';
+import { OLD_SILVER_POLICY } from '../../../../../../../shared/music/__fixtures__/oldSilverPolicy.mjs';
 
-const h = vi.hoisted(() => ({ lab: null, chime: null }));
+const h = vi.hoisted(() => ({ lab: null, chime: null, mounts: 0 }));
 h.chime = vi.fn(() => true);
 vi.mock('./passageChime.js', () => ({ playPassageChime: (...args) => h.chime(...args) }));
 vi.mock('../../../ui/icons/Icon.jsx', () => ({ default: ({ name }) => <i data-icon={name} /> }));
@@ -11,10 +13,10 @@ vi.mock('../../PianoUserContext.jsx', () => ({ usePianoUser: () => ({ currentUse
 vi.mock('../../PianoMidiContext.jsx', () => ({ usePianoMidi: () => ({ connected: true }) }));
 vi.mock('../../PianoConfig.jsx', () => ({ usePianoKioskConfigOptional: () => ({ config: { timezone: 'UTC' } }) }));
 vi.mock('../Exercises/ScorePassage.jsx', () => ({ default: () => <div>Passage music</div> }));
-vi.mock('./LearnLab.jsx', () => ({ default: (props) => { h.lab = props; return <div>Drill surface{props.ceremony}{props.extraControls}{props.resultLabel && <strong>{props.resultLabel}</strong>}{props.resultActions}<footer>{props.railStart}{props.railEnd}</footer></div>; } }));
+vi.mock('./LearnLab.jsx', () => ({ default: (props) => { h.lab = props; useEffect(() => { h.mounts += 1; }, []); return <div>Drill surface{props.ceremony}{props.extraControls}{props.resultLabel && <strong>{props.resultLabel}</strong>}{props.resultActions}<footer>{props.railStart}{props.railEnd}</footer></div>; } }));
 
 const seg = (id, a, b) => ({ id, label: `Passage ${id}`, barLabel: `Bars ${a + 1}–${b + 1}`, inMeasure: a, outMeasure: b, playableParts: ['rh', 'lh'] });
-const planOf = (segments) => createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: { testOutFirst: false } });
+const planOf = (segments) => createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: { testOutFirst: false, ...OLD_SILVER_POLICY } });
 const clean = (id) => ({ assessmentId: id, status: 'completed', diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 0, missed_notes: 0 }, criteria: { completeness: 1, cleanliness: 1 } });
 const messy = (id) => ({ ...clean(id), diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 8, missed_notes: 0 }, criteria: { completeness: 1, cleanliness: 0.5 } });
 const button = (name) => screen.getByRole('button', { name });
@@ -113,6 +115,24 @@ describe('Silver in LearnCoach', () => {
     expect(ceremony().querySelector('.gate-ceremony__behind').textContent).toMatch(/^Next/);
   });
 
+  it('offers the manual door as "Practice Silver" on a certified unit\'s Gold step, and "Back to Gold" while replaying', async () => {
+    mount(undefined, { learn: { passages: { a: { complete: true } } } });
+    expect(screen.queryByRole('button', { name: 'Silver again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Without the beat' })).toBeNull();
+    await act(async () => { fireEvent.click(button('Practice Silver')); });
+    expect(button('Back to Gold')).toBeInTheDocument();
+  });
+
+  it('a failed Gold take card names the step back once: exactly one "without the beat" button, and no Practice Silver beside it', async () => {
+    mount(undefined, { learn: { passages: { a: { complete: true } } } });
+    expect(h.lab.coachingTask.mode).toBe('cued');
+    const lost = (id) => ({ ...clean(id), diagnostics: { expected_notes: 8, matched_notes: 3, wrong_notes: 0, missed_notes: 5 }, criteria: { completeness: 0.4, cleanliness: 1, placement: 0.3 } });
+    await finish(lost('l1'));
+    await finish(lost('l2'));
+    expect(screen.getAllByRole('button', { name: /without the beat/i })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Practice Silver' })).toBeNull();
+  });
+
   it('opens a Silver passage on its next Gold step', () => {
     mount(undefined, { learn: { passages: { a: { rungs: { right: { passCount: 6 }, left: { passCount: 6 }, together: { passCount: 6 } } } } } });
     expect(h.lab.coachingTask.skill).toBe('silver');
@@ -140,7 +160,7 @@ describe('Silver in LearnCoach', () => {
   });
 
   it('does not announce Silver until the policy is met: the take is one rep of the set', async () => {
-    const plan = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments: [seg('a', 0, 3)], tempoMap: [], certification: { silver: { checkPasses: 2 } } });
+    const plan = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments: [seg('a', 0, 3)], tempoMap: [], certification: { silver: { passage: { cleanliness: 0.8, checkPasses: 2, allowance: null } } } });
     render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} onBack={vi.fn()} />);
     pickCheck();
     expect(h.lab.drill.projection.steps[3].requirement.required_passes).toBe(2);
@@ -157,6 +177,21 @@ describe('Silver in LearnCoach', () => {
     render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={fakeCoach(plan, state, '2026-11-18')} onBack={vi.fn()} onPassageChange={onPassageChange} />);
     fireEvent.click(button('Come back to this later'));
     expect(onPassageChange).toHaveBeenCalledWith('b');
+  });
+
+  it('offers "Come back to this later" on a certified unit after its second step-back today (R3)', () => {
+    const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]);
+    let state = null; for (const id of ['a', 'b']) state = apply(state, plan, plan.tasks.find((t) => t.skill === 'silver' && t.passageId === id), clean(`s-${id}`));
+    let coach;
+    const render1 = (regressions) => { coach = fakeCoach(plan, { ...state, regressions }, '2026-11-18');
+      return render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />); };
+    const once = render1({ a: { dayKey: '2026-11-18', count: 1 } });
+    expect(screen.queryByRole('button', { name: 'Come back to this later' })).toBeNull();
+    once.unmount();
+    render1({ a: { dayKey: '2026-11-18', count: 2 } });
+    fireEvent.click(button('Come back to this later'));
+    // The set-aside is the unit's own Silver check, valid for a certified unit.
+    expect(coach.setAside).toHaveBeenCalledWith(expect.objectContaining({ passageId: 'a', assist: 'none' }));
   });
 
   it('turns Silver into a gold coin on the last Gold step', async () => {
@@ -179,5 +214,121 @@ describe('Silver in LearnCoach', () => {
     expect(ceremony().querySelector('.gate-ceremony__behind').textContent).toBe('NextPlay bars 1–8 together');
     act(() => vi.advanceTimersByTime(PASSAGE_CEREMONY_MS));
     expect(onPassageChange).toHaveBeenCalledWith('join:a:b');
+  });
+
+  describe('a pass held for its trouble-spot badges (ExerciseRun reports it first, onHoldEnd starts the next take)', () => {
+    const setup = (canSetAside = false) => {
+      const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]); const right = plan.tasks.find((t) => t.skill === 'right' && t.passageId === 'a');
+      let state = null; const onPassageChange = vi.fn();
+      let coach = fakeCoach(plan, state, '2026-11-18');
+      const refresh = () => { coach = { ...coach, state, projection: { ...projectCoach({ plan, state, dayKey: '2026-11-18' }), ...(canSetAside ? { canSetAside: { a: true } } : {}) } }; };
+      coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); });
+      const ui = () => <LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={onPassageChange} />;
+      const view = render(ui());
+      act(() => h.lab.onPickStep({ id: right.key }));
+      return { plan, right, view, ui, refresh, get coach() { return coach; }, onPassageChange };
+    };
+    const reportHeld = (id) => act(async () => { h.lab.onStarted(); h.lab.onOutcome(clean(id), { held: true }); });
+
+    it('records the pass at once and starts the next take only when the hold ends', async () => {
+      const t = setup();
+      await reportHeld('h1');
+      t.refresh(); t.view.rerender(t.ui());
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+      expect(h.lab.coachingTask.key).toBe(t.right.key);
+      act(() => h.lab.onHoldEnd());
+      expect(h.lab.coachingTask.key).not.toBe(t.right.key);
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('a tap on Later during the hold keeps the pass and opens Later', async () => {
+      const t = setup(true);
+      await reportHeld('h2');
+      t.refresh(); t.view.rerender(t.ui());
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+      fireEvent.click(button('Come back to this later'));
+      expect(t.coach.setAside).toHaveBeenCalledTimes(1);
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('a held pass whose rep card was dismissed during the hold still advances when the hold ends (no stranded take)', async () => {
+      const t = setup();
+      await reportHeld('c1');
+      t.refresh(); t.view.rerender(t.ui());
+      // The rep card waits for the hold: nothing to dismiss early, and an early dismissal cannot drop the pending advance.
+      expect(h.lab.card).toBeNull();
+      act(() => h.lab.onCardDone());
+      act(() => h.lab.onHoldEnd());
+      expect(h.lab.coachingTask.key).not.toBe(t.right.key);
+      expect(h.lab.card).not.toBeNull();
+    });
+
+    it('a remount mid-hold without onHoldEnd (a new take starting) leaves the coach able to advance', async () => {
+      const t = setup();
+      await reportHeld('r1');
+      t.refresh(); t.view.rerender(t.ui());
+      act(() => h.lab.onStarted());
+      await act(async () => { h.lab.onOutcome(clean('r2')); });
+      t.refresh(); t.view.rerender(t.ui());
+      expect(h.lab.coachingTask.key).not.toBe(t.right.key);
+    });
+
+    it('a run-pass the coach does not count follows the next take of the same step after the hold, with its words shown during it', async () => {
+      const t = setup();
+      const before = h.mounts;
+      // The run passed it (verdict) but the coach counts the notes as not clean enough.
+      await act(async () => { h.lab.onStarted(); h.lab.onOutcome({ ...messy('d1'), verdict: { passed: true } }, { held: true }); });
+      t.refresh(); t.view.rerender(t.ui());
+      expect(h.mounts).toBe(before);
+      expect(h.lab.holdCaption).toBe('Work on these notes');
+      act(() => h.lab.onHoldEnd());
+      expect(h.mounts).toBe(before + 1);
+      expect(h.lab.coachingTask.key).toBe(t.right.key);
+      expect(h.lab.holdCaption).toBeNull();
+    });
+
+    it('a held "close" Silver take (the allowance cannot help) shows its words, then the next take of the same check', async () => {
+      const plan = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments: [seg('a', 0, 3)], tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: { testOutFirst: false } });
+      const check = plan.tasks.find((t) => t.assist === 'none');
+      const take = (id, cleanliness) => ({ ...clean(id), criteria: { completeness: 1, cleanliness } });
+      let state = null;
+      for (let i = 0; i < 5; i += 1) state = apply(state, plan, check, take(`f${i}`, 0.5));
+      state = apply(state, plan, check, take('a1', 0.96));
+      const coach = fakeCoach(plan, state, '2026-11-18');
+      render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />);
+      act(() => h.lab.onPickStep({ id: check.key }));
+      const before = h.mounts;
+      await act(async () => { h.lab.onStarted(); h.lab.onOutcome({ ...take('c1', 0.96), verdict: { passed: true } }, { held: true }); });
+      expect(h.lab.holdCaption).toBe('Close: now one with no wrong notes');
+      act(() => h.lab.onHoldEnd());
+      expect(h.mounts).toBe(before + 1);
+      expect(h.lab.coachingTask.key).toBe(check.key);
+    });
+
+    it('a pass that arrives after the drill closed is still recorded, once, and sets no screen state', async () => {
+      const t = setup();
+      const outcome = h.lab.onOutcome; const started = h.lab.onStarted;
+      t.view.unmount();
+      act(() => { started(); outcome(clean('h3'), { held: true }); outcome(clean('h3'), { held: true }); });
+      expect(t.coach.record).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('after a Gold in the Gold lap the child goes to the lap\'s one target, projection.recommended', async () => {
+    vi.useFakeTimers();
+    const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]); const gold = plan.tasks.find((t) => t.skill === 'mastery' && t.passageId === 'a');
+    const timed = (id) => ({ ...clean(id), criteria: { completeness: 1, cleanliness: 1, placement: 1 } });
+    let state = null; for (const id of ['a', 'b', 'join:a:b']) state = apply(state, plan, plan.tasks.find((t) => t.skill === 'silver' && t.passageId === id), clean(`s-${id}`));
+    state = apply(state, plan, gold, timed('g1'));
+    const onPassageChange = vi.fn(); let coach = fakeCoach(plan, state, '2026-11-18');
+    coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); });
+    const view = render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={onPassageChange} />);
+    act(() => h.lab.onPickStep({ id: gold.key }));
+    await finish(timed('g2'));
+    coach = { ...coach, state, projection: projectCoach({ plan, state, dayKey: '2026-11-18' }) };
+    expect(coach.projection.recommended.passageId).toBe('b');
+    view.rerender(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={onPassageChange} />);
+    act(() => vi.advanceTimersByTime(PASSAGE_CEREMONY_MS));
+    expect(onPassageChange).toHaveBeenCalledWith('b');
   });
 });

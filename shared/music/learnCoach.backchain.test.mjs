@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
 import { applyCoachEvent, createCoachPlan, projectCoach } from './learnCoach.mjs';
 
 // A four-bar passage played with both hands, the shape of the passage a learner
@@ -9,7 +10,7 @@ const segments = [
   { id: 'tail', inMeasure: 5, outMeasure: 8, playableParts: ['rh', 'lh'] },
   { id: 'next', inMeasure: 9, outMeasure: 12, playableParts: ['rh', 'lh'] },
 ];
-const planOf = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 50 }] });
+const planOf = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 50 }], certification: OLD_SILVER_POLICY });
 const span = (expected, missed = 0, wrong = 0) => ({ diagnostics: { expected_notes: expected, missed_notes: missed, wrong_notes: wrong } });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 0.95 },
   diagnostics: { expected_notes: 12, matched_notes: 12, wrong_notes: 0, missed_notes: 0 }, spans: {} };

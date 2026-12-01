@@ -33,7 +33,7 @@ export const piecePolishing = (piece) => piece?.total > 0 && piece.polishReady =
 
 export function pieceFocus(piece) {
   const byId = (id) => piece.passages.find((passage) => passage.id === id) ?? null;
-  return byId(piece.next?.passageId) ?? byId(piece.nextGoldPassageId) ?? piece.passages[0] ?? null;
+  return byId(piece.next?.passageId) ?? byId(piece.nextPassageId) ?? piece.passages[0] ?? null;
 }
 
 /**

@@ -10,8 +10,8 @@ describe('OfficeMenu', () => {
   it('draws every choice on its key, a choice that does nothing now as a plain empty key', () => {
     const { container } = render(<OfficeMenu open choices={drill} activeNotes={held()} onSelect={() => {}} />);
     const keys = [...container.querySelectorAll('.office-menu__key')];
-    expect(keys.map((key) => key.dataset.choice)).toEqual(['resume', 'pieces', 'previous', 'next', 'retry', 'later', 'leave']);
-    expect(keys.map((key) => Boolean(key.querySelector('.office-key-card')))).toEqual([true, true, false, true, false, false, true]);
+    expect(keys.map((key) => key.dataset.choice)).toEqual(['resume', 'pieces', 'previous', 'next', 'retry', 'later', 'leave', 'silver']);
+    expect(keys.map((key) => Boolean(key.querySelector('.office-key-card')))).toEqual([true, true, false, true, false, false, true, false]);
     expect(keys[2].childElementCount).toBe(0);
     expect(keys[0].textContent).toContain('C4');
     expect(keys[0].textContent).toContain('Resume');

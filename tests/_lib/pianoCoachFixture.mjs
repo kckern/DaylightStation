@@ -1,8 +1,9 @@
 import { createCoachPlan } from '../../shared/music/learnCoach.mjs';
+import { OLD_SILVER_POLICY } from '../../shared/music/__fixtures__/oldSilverPolicy.mjs';
 
 export function pianoCoachFixture() {
   const plan = createCoachPlan({ scoreId: 'files:test.musicxml', fingerprint: 'content-a',
-    segments: [{ id: 'opening', inMeasure: 0, outMeasure: 3, printedMeasures: [1, 4], playableParts: ['rh', 'lh'] }], tempoMap: [{ onsetQuarter: 0, bpm: 100 }] });
+    segments: [{ id: 'opening', inMeasure: 0, outMeasure: 3, printedMeasures: [1, 4], playableParts: ['rh', 'lh'] }], tempoMap: [{ onsetQuarter: 0, bpm: 100 }], certification: OLD_SILVER_POLICY });
   const records = new Map(); const receipts = new Map(); const pending = new Map(); const attempts = new Map();
   let failure = false;
   const key = (user, score) => `${user}/${score}`;

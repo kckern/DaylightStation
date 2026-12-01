@@ -45,6 +45,14 @@ describe('LearnLab', () => {
     expect(memory.size).toBe(0);
   });
 
+  it('hands the trouble-spot hold to the coach only: an uncoached drill keeps its old order, a coached one gets onHoldEnd', () => {
+    const onHoldEnd = vi.fn();
+    const { rerender } = render(<LearnLab {...base} onHoldEnd={onHoldEnd} />);
+    expect(exercise.props.onHoldEnd).toBeUndefined();
+    rerender(<LearnLab {...base} coachingTask={{ key: 'k', skill: 'right', mode: 'free', parts: ['rh'], range: { start: 0, end: 3 } }} onHoldEnd={onHoldEnd} />);
+    expect(exercise.props.onHoldEnd).toBe(onHoldEnd);
+  });
+
   it('draws the keyboard row for every learner by default (a miss shows on it), and none for `never`', () => {
     const { rerender } = render(<LearnLab {...base} />);
     expect(exercise.props.keyboard).toBe(true);

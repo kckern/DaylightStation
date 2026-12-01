@@ -22,7 +22,7 @@ const segment = (index, state, done = 0) => ({ id: `p${index}`, inMeasure: index
   skills: Array.from({ length: 4 }, (_, step) => ({ track: 'silver', ready: state === 'silver' || state === 'gold' || step < done, successes: 0 })) });
 const projectionOf = (segments, recommended) => ({ segments, recommended: recommended ? { passageId: recommended } : null,
   piece: { total: segments.length, silver: segments.filter((item) => item.certification.silver).length, gold: segments.filter((item) => item.certification.gold).length,
-    nextGoldPassageId: segments.find((item) => !item.certification.gold)?.id ?? null } });
+    nextPassageId: segments.find((item) => !item.certification.gold)?.id ?? null } });
 const modelOf = (segments, recommended, selectedId = null) => railModel({ segments, projection: projectionOf(segments, recommended), selectedId });
 const widthOf = (px) => vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(px);
 const tokensOf = () => within(screen.getByRole('navigation', { name: 'Passages in this piece' })).getAllByRole('listitem').filter((item) => item.closest('ol'))
