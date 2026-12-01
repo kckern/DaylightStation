@@ -189,6 +189,7 @@ public class EmulatorProgressTest {
     @Test public void anEmulatorNotOptedInDropsWhatAnOlderBuildQueued() throws Exception {
         MediaServiceCapability cap = capability(true);
         cap.pending().keep(new JSONObject().put("assetId", "plex:5").put("seconds", 50).put("sessionId", "phone-0000aaaa"));
+        cap.identitySink = e -> { };
         cap.start();
         Thread.sleep(300);
         assertEquals(Collections.emptyList(), writes());
@@ -220,6 +221,68 @@ public class EmulatorProgressTest {
         }
         assertTrue(sawLog);
         assertTrue(sawWatched);
+    }
+
+    // ── the identity line at start ──
+
+    private JSONObject startAndCatchIdentity(MediaServiceCapability cap) throws Exception {
+        final List<JSONObject> said = new ArrayList<>();
+        cap.identitySink = said::add;
+        System.clearProperty(MediaServiceCapability.IDENTITY_SAID);
+        cap.start();
+        assertEquals("one line", 1, said.size());
+        // Once per process: a second start (a payload reload) says nothing.
+        cap.stop();
+        cap.start();
+        assertEquals("once per process", 1, said.size());
+        System.clearProperty(MediaServiceCapability.IDENTITY_SAID);
+        return said.get(0);
+    }
+
+    @Test public void aDeviceSaysWhoItIsOnceAtStart() throws Exception {
+        MediaServiceCapability cap = capability(false);
+        JSONObject e = startAndCatchIdentity(cap);
+        assertEquals(MediaServiceCapability.IDENTITY_EVENT, e.getString("event"));
+        assertEquals("info", e.getString("level"));
+        assertEquals("phone", e.getJSONObject("context").getString("app"));
+        JSONObject d = e.getJSONObject("data");
+        assertEquals(cap.clientDevice.value(), d.getString("device"));
+        assertFalse(d.getString("device").endsWith("-emulator"));
+        assertFalse(d.getBoolean("emulator"));
+        assertTrue(d.getBoolean("writesHousehold"));
+    }
+
+    @Test public void anEmulatorSaysWhoItIsAsAWarning() throws Exception {
+        MediaServiceCapability cap = capability(true);
+        JSONObject e = startAndCatchIdentity(cap);
+        assertEquals("warn", e.getString("level"));
+        JSONObject d = e.getJSONObject("data");
+        assertTrue(d.getString("device").endsWith("-emulator"));
+        assertTrue(d.getBoolean("emulator"));
+        assertFalse(d.getBoolean("writesHousehold"));
+    }
+
+    @Test public void anOptedInEmulatorSaysItWrites() throws Exception {
+        optedIn = true;
+        JSONObject d = startAndCatchIdentity(capability(true)).getJSONObject("data");
+        assertTrue(d.getBoolean("emulator"));
+        assertTrue(d.getBoolean("writesHousehold"));
+    }
+
+    @Test public void theLineGoesToClientLogAsTheRelaySendsIt() throws Exception {
+        MediaServiceCapability cap = capability(true);
+        JSONObject e = net.kckern.daylight.core.backend.TelemetryRelay.event(MediaServiceCapability.IDENTITY_EVENT,
+                "warn", "media-service", cap.identity(), 0);
+        assertTrue(net.kckern.daylight.core.backend.TelemetryRelay.send(
+                net.kckern.daylight.core.backend.Backend.from(cores.get(0)),
+                new net.kckern.daylight.core.backend.BackendHttp(cap.clientDevice), new JSONArray().put(e)));
+        Seen posted = null;
+        synchronized (seen) { for (Seen s : seen) if (s.path.equals("/api/v1/client-log")) posted = s; }
+        assertNotNull(posted);
+        assertTrue(posted.device, posted.device.endsWith("-emulator"));
+        JSONObject body = new JSONObject(posted.body);
+        assertEquals("android", body.getString("source"));
+        assertEquals(MediaServiceCapability.IDENTITY_EVENT, body.getJSONArray("events").getJSONObject(0).getString("event"));
     }
 
     // ── a device ──

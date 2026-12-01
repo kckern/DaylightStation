@@ -713,7 +713,12 @@ queue-add event's `kind` follows the same rule. What it changes:
   - Continue review decisions, Save as playlist and commands to a screen (the screen remote):
     refused with `403 emulator_read_only`.
 
-  `GET /media/status` says which (`writesHousehold`). A test that needs these opts in by creating
+  `GET /media/status` says which (`writesHousehold`), and once per process start the media service
+  logs the identity in use as `app.identity` (`context.app: phone`, `component: media-service`;
+  `data: {device, emulator, writesHousehold}`; `warn` on an emulator, `info` on a device), posted to
+  `/api/v1/client-log` as the telemetry relay posts and tried again for about ten minutes while
+  home is not reached, so a real device taken for an emulator shows in the log store
+  (`"app.identity" AND data.emulator:true`). A test that needs these opts in by creating
   `files/emulatorprogress` in the app's data dir
   (`adb shell run-as <package> touch files/emulatorprogress`; read on every write, no restart
   needed). Opted in or not, every request the app makes from an emulator carries its own device,

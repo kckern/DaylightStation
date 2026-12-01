@@ -131,6 +131,8 @@ public final class MediaServiceCapability implements Capability {
     java.util.function.BooleanSupplier progressOptIn = this::progressOptInFileThere;
     /** The X-Daylight-Device every request of this capability carries (set in register). */
     BackendHttp.DeviceHeader clientDevice;
+    /** Where the start's identity line goes: home's client-log, through the telemetry relay's path. Set in tests. */
+    java.util.function.Consumer<JSONObject> identitySink;
     private volatile long lastReportAtMs;
     private volatile String lastError = "";
     private volatile int reportsSent;
@@ -153,6 +155,8 @@ public final class MediaServiceCapability implements Capability {
         clientDevice = backend::deviceHeader;
         // Media calls decide "is home there": a short connect timeout (captive Wi-Fi answers nothing).
         BackendHttp http = BackendHttp.fastConnect(clientDevice, CONNECT_MS);
+        // Sent only from the running app, as core's telemetry relay is attached only there (a JVM test sets its own).
+        if (identitySink == null && core.shell().context() != null) identitySink = event -> sendIdentity(http, event);
         // Media calls (resolve, browse, progress) give up quickly both ways; the inbox's long poll
         // and the screen remote keep the ordinary read timeout.
         if (api == null) api = new BackendMediaApi(backend, BackendHttp.fast(clientDevice, CONNECT_MS, READ_MS_MEDIA));
@@ -310,9 +314,60 @@ public final class MediaServiceCapability implements Capability {
         if (!writesHousehold()) {
             for (JSONObject body : pending().waiting()) pending().sent(body.optString("assetId"));
         }
+        announceIdentity();
         // Progress kept while offline goes out as soon as the payload runs with a backend.
         ExecutorService w0 = worker;
         if (w0 != null) w0.execute(this::flushPending);
+    }
+
+    /** The event the start says which identity this install speaks as with. */
+    static final String IDENTITY_EVENT = "app.identity";
+    /** Process-wide (a system property survives a payload reload): the identity is said once per process. */
+    static final String IDENTITY_SAID = "daylight.media.identitySaid";
+
+    /** {device, emulator, writesHousehold}: who this install is to home, and whether it writes there. */
+    JSONObject identity() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("device", clientDevice == null ? JSONObject.NULL : clientDevice.value())
+                    .put("emulator", emulator).put("writesHousehold", writesHousehold());
+        } catch (Exception never) { /* put of a string and two booleans */ }
+        return o;
+    }
+
+    /**
+     * Once per process start, one line in the log store naming the identity in use: a real
+     * device taken for an emulator would otherwise stop writing household data with nothing
+     * said. A warning on an emulator, info on a device. Also noted locally.
+     */
+    private void announceIdentity() {
+        synchronized (System.class) {
+            if (System.getProperty(IDENTITY_SAID) != null) return;
+            System.setProperty(IDENTITY_SAID, "1");
+        }
+        JSONObject id = identity();
+        core.shell().note("MEDIA", "identity " + id);
+        try {
+            JSONObject event = net.kckern.daylight.core.backend.TelemetryRelay.event(IDENTITY_EVENT,
+                    emulator ? "warn" : "info", "media-service", id, clock.getAsLong());
+            java.util.function.Consumer<JSONObject> sink = identitySink;
+            if (sink != null) sink.accept(event);
+        } catch (Exception notSaid) {
+            core.shell().note("MEDIA", "identity line not made: " + notSaid.getClass().getSimpleName());
+        }
+    }
+
+    /** Off the start's thread; tried again while home is not reached (about 10 minutes), then given up. */
+    private void sendIdentity(net.kckern.daylight.core.backend.Http http, JSONObject event) {
+        Thread t = new Thread(() -> {
+            JSONArray one = new JSONArray().put(event);
+            for (int attempt = 0; attempt < 20; attempt++) {
+                if (net.kckern.daylight.core.backend.TelemetryRelay.send(backend, http, one)) return;
+                try { Thread.sleep(30_000); } catch (InterruptedException stopped) { return; }
+            }
+        }, "daylight-identity");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** The installed service reads the pins from the surface cache: it may run with no payload loaded. */
