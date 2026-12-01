@@ -402,6 +402,25 @@ as `deviceFactory.screenPath.fuzzy` (info) or `deviceFactory.screenPath.default`
 screen's widgets and guardrails, so give such a device its own screen or an
 explicit `screen_path`.
 
+**A playback-hub speaker loads through the hub.** A `speaker-<colour>` device
+with `type: speaker` has no screen, socket or power to wake: WakeAndLoad hands
+its load to `HubSpeakerLoad` (`__backend/src/3_applications/devices/services/`),
+which sends it as the hub's play command (`SendHubCommand`, the use case behind
+`POST /api/v1/playback-hub/command` `{action:'play', target:<colour>, contentId,
+volume?}`). The content id is the item action's `item.contentId` (Play Now,
+Shuffle), else `play`, `queue` or `plex`; an add, Play Next or Play First is
+refused (a speaker has no queue), and so is a hand-off. `ok: true` (with
+`delivery: "playback-hub"`) means the colour is in the command's `applied`; it
+does not wait for sound. A colour in `skipped`, or a hub error, answers
+`ok: false, failedStep: "load"` with the hub's own words in `error`. Progress
+events are the screen ones: `power`, `verify`, `prepare`, `prewarm` (and
+`volume` when none was asked) are published as `skipped` with
+`reason: "not-applicable"`, then `load` running → done or failed. Nothing is
+retried, and no `playback` watchdog step follows. `POST /device/:id/prepare`
+skips a speaker. The item action's `playContext` is not carried: the hub
+command has no field for it. Logs: `wake-and-load.hub-speaker.start`,
+`.applied`, `.refused` (warn).
+
 **Response (200):**
 ```json
 {

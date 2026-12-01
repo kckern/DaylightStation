@@ -176,6 +176,7 @@ import { createNoOpDisplayPowerCheck } from "../../../__capabilities/home-contro
 
 
 import { WakeAndLoadService } from '#apps/devices/services/WakeAndLoadService.mjs';
+import { HubSpeakerLoad } from '#apps/devices/services/HubSpeakerLoad.mjs';
 import { TranscodePrewarmService } from '#apps/devices/services/TranscodePrewarmService.mjs';
 import { DispatchIdempotencyService } from '#apps/devices/services/DispatchIdempotencyService.mjs';
 import {
@@ -1081,6 +1082,7 @@ export async function createDeviceServices(config) {
  * @param {Object} [config.haGateway] - Home Assistant gateway
  * @param {Object} [config.devicesConfig] - Raw devices config (keyed by deviceId)
  * @param {Function} [config.broadcast] - WebSocket broadcast function
+ * @param {Object} [config.sendHubCommand] - Playback hub SendHubCommand; loads for `speaker-*` devices go through it
  * @param {Object} [config.logger] - Logger instance
  * @returns {{ wakeAndLoadService: WakeAndLoadService }}
  */
@@ -1088,6 +1090,7 @@ export function createWakeAndLoadService(config) {
   const {
     deviceService, haGateway, devicesConfig, broadcast, eventBus,
     prewarmService, sessionControlService, commandHandlerLivenessService, deviceLivenessService,
+    sendHubCommand = null,
     logger = console,
   } = config;
 
@@ -1126,6 +1129,10 @@ export function createWakeAndLoadService(config) {
     sendPush: config.sendPush ?? null,
     commandHandlerLivenessService,
     deviceLivenessService,
+    // A load for a playback-hub speaker is the hub's play command, not a screen load.
+    hubSpeakerLoad: sendHubCommand
+      ? new HubSpeakerLoad({ sendHubCommand, clock: { now: () => Date.now() }, logger })
+      : null,
     clock: { now: () => Date.now() },
     createDispatchId: crypto.randomUUID,
     scheduler: new NodeApplicationScheduler(),
