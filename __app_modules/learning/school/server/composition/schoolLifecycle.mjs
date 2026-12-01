@@ -179,6 +179,7 @@ import { IssueSubjectCode } from "../application/usecases/IssueSubjectCode.mjs";
 import { validateSchedule } from "../domain/schoolCalendar.mjs";
 import { LiveHouseholdCalendar } from "../application/LiveHouseholdCalendar.mjs";
 import { SchoolDayReadIndex } from "../application/SchoolDayReadIndex.mjs";
+import { createAsyncReadStageTimer } from "../adapters/observability/AsyncReadStageTimer.mjs";
 import { checkDayOffCalendar, readDayOffPolicy } from "../domain/dayOffPolicy.mjs";
 import { readMakeupPolicy } from "../domain/makeup.mjs";
 import { YamlTermVerdictCache } from "../adapters/persistence/YamlTermVerdictCache.mjs";
@@ -1709,11 +1710,13 @@ export async function createSchoolLifecycle({
   // One verdict per study day since the term began, replayed honestly through
   // `getLearnerDayCompletion.execute({studyDay})` and cached as derived,
   // disposable rows. Unwired without academic periods: a grid needs a term.
+  const readStages = createAsyncReadStageTimer({ logger });
   let termVerdicts = null;
   let getLearnerTerm = null;
   let rebuildLearnerTerm = null;
   if (academicPeriods) {
     termVerdicts = new TermVerdictService({
+      stages: readStages,
       getLearnerDayCompletion,
       cache: new YamlTermVerdictCache({ configService, logger }),
       academicPeriods,
@@ -1760,7 +1763,7 @@ export async function createSchoolLifecycle({
   // every School fact on the bus; the School router also drops answers on
   // every successful write (`lifecycle-runtime.mjs`). Display reads only:
   // gates, scans and the printed agenda compute their own answers.
-  const dayReadIndex = new SchoolDayReadIndex({ logger });
+  const dayReadIndex = new SchoolDayReadIndex({ logger, stages: readStages });
   if (realtimeSubscriptionsAvailable && typeof schoolRealtime?.onDayReadInputChanged === 'function') {
     schoolRealtime.onDayReadInputChanged(({ learnerId = null, scope = null } = {}) => (
       learnerId ? dayReadIndex.invalidate(learnerId, { scope }) : dayReadIndex.invalidateAll()
@@ -1853,6 +1856,8 @@ export async function createSchoolLifecycle({
 
   return {
     wired: true,
+    // The cold-read stage timer (Task 2's marks inside the projections use it).
+    readStages,
     // The live plan projection, for consumers composed outside this module:
     // the teacher day digest (`lifecycle-runtime.mjs`) reads teacher holds off
     // the same plan the agenda prints from.

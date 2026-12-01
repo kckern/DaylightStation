@@ -8,6 +8,16 @@ function deferred() {
 }
 
 describe('SchoolDayReadIndex', () => {
+  it('a miss computes inside stages.run with the learner and key; a hit does not', async () => {
+    const stages = { run: vi.fn((meta, fn) => fn()), stage: vi.fn((name, fn) => fn()) };
+    const index = new SchoolDayReadIndex({ stages });
+    const compute = vi.fn(async () => ({ ok: true }));
+    await index.read('kid1', 'k', compute);
+    await index.read('kid1', 'k', compute);
+    expect(stages.run).toHaveBeenCalledTimes(1);
+    expect(stages.run).toHaveBeenCalledWith({ read: 'day-read', learnerId: 'kid1', key: 'k' }, expect.any(Function));
+  });
+
   it('keeps an answer per learner and key, and hands every reader its own copy', async () => {
     const index = new SchoolDayReadIndex();
     const compute = vi.fn(async () => ({ sections: [{ state: 'served' }] }));

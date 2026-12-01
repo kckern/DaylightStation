@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { TermVerdictService } from "./TermVerdictService.mjs";
 import { VERDICT_VERSION } from "../domain/termVerdict.mjs";
 
@@ -54,6 +54,18 @@ describe('TermVerdictService day-off rows', () => {
     const read = await service.read('kid');
     expect(read.days.find((d) => d.studyDay === TODAY).dayOff).toBeNull();
     expect(read.days.find((d) => d.studyDay === '2026-09-08')).toHaveProperty('dayOff', null);
+  });
+});
+
+describe('TermVerdictService read stages', () => {
+  it('computeDay runs inside stages.run({read:term-day, learnerId, key: studyDay})', async () => {
+    const stages = { run: vi.fn((meta, fn) => fn()), stage: vi.fn((name, fn) => fn()) };
+    const service = new TermVerdictService({
+      getLearnerDayCompletion: completionDouble({}), cache: new MemoryCache(), academicPeriods: periods,
+      timezone: 'America/Los_Angeles', clock: () => new Date(NOW), logger: silent, stages,
+    });
+    await service.computeDay('kid1', '2026-09-08');
+    expect(stages.run).toHaveBeenCalledWith({ read: 'term-day', learnerId: 'kid1', key: '2026-09-08' }, expect.any(Function));
   });
 });
 
