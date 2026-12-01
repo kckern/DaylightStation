@@ -81,6 +81,16 @@ describe('acknowledged piano coaching', () => {
       expect(info.find(([name]) => name === 'piano.learn.set-aside')[1]).toMatchObject({ passageId: 'opening' });
     });
 
+    it('accepts and persists review-skip', async () => {
+      const f = pianoCoachFixture(); const { service, info } = withLog(f);
+      const review = { ...silverTask(f), review: true, reason: 'freshness' };
+      await service.record('learner4', SCORE, { plan: f.plan, event: { id: 'skip-review', type: 'review-skip', profileId: 'learner4', task: review } });
+      const stored = f.records.get(`learner4/${SCORE}`).learnCoach;
+      expect(stored.reviewSkipped).toEqual({ opening: '2026-10-26' });
+      expect(stored.achievements).toEqual({});
+      expect(info.find(([name]) => name === 'piano.learn.review.skip')[1]).toMatchObject({ passageId: 'opening' });
+    });
+
     it('round-trips the step-back count (regressions) and clears it on set-aside', async () => {
       const f = pianoCoachFixture(); const { service } = withLog(f);
       await service.record('learner4', SCORE, f.outcome('attempt-one'));

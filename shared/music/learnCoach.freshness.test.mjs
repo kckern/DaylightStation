@@ -249,3 +249,43 @@ describe('Stage 4: the review queue', () => {
     expect(projected.recommended).toMatchObject({ passageId: 'b', review: true, reason: 'freshness' });
   });
 });
+
+describe('Stage 4: skipping a review', () => {
+  const skip = (state, plan, task, dayKey = DAY) => applyCoachEvent(state, { id: `s${n += 1}`, type: 'review-skip', task }, { plan, now: `${dayKey}T12:00:00Z`, dayKey });
+  const twoDue = (plan) => silverOf(silverOf(undefined, plan, 'a', '2026-11-20'), plan, 'b', '2026-11-21');
+
+  it('sets the unit aside from the queue for the household day; nothing is earned or lapsed', () => {
+    const plan = planOf(two);
+    const state = twoDue(plan);
+    const [review] = view(plan, state).dueReviews;
+    expect(review.passageId).toBe('a');
+    const skipped = skip(state, plan, review);
+    expect(skipped.reviewSkipped).toEqual({ a: DAY });
+    expect(skipped.revision).toBe(state.revision + 1);
+    expect(skipped.achievements).toEqual(state.achievements);
+    expect(skipped.retention).toEqual(state.retention);
+    expect(view(plan, skipped).dueReviews.map((t) => t.passageId)).toEqual(['b']);
+    expect(view(plan, skipped, DUE).dueReviews.map((t) => t.passageId)).toEqual(['a', 'b']);
+  });
+
+  it('leaves the review and its recovery drill: neither is resumed', () => {
+    const plan = planOf(two);
+    let state = twoDue(plan);
+    const [review] = view(plan, state).dueReviews;
+    state = play(play(state, plan, review, lost), plan, review, lost);
+    const drill = view(plan, state).recommended;
+    expect(drill).toMatchObject({ passageId: 'a', depth: 1 });
+    expect(drill.parent).toMatchObject({ review: true, reason: 'freshness' });
+    const skipped = skip(state, plan, drill);
+    expect(skipped.resume).toBeNull();
+    expect(view(plan, skipped).recommended?.depth ?? 0).toBe(0);
+  });
+
+  it('keeps a resume that is not this unit\'s review', () => {
+    const plan = planOf(two);
+    let state = twoDue(plan);
+    state = applyCoachEvent(state, { id: 'sel', type: 'selection', task: step(plan, 'b', 'right') }, { plan, now: `${DAY}T12:00:00Z`, dayKey: DAY });
+    const skipped = skip(state, plan, view(plan, state).dueReviews[0]);
+    expect(skipped.resume.key).toBe(step(plan, 'b', 'right').key);
+  });
+});

@@ -544,6 +544,8 @@ function segmentProjection(plan, state, legacy, segment, dayKey = null) {
 
 /** The task or any ancestor is Gold work: a no-beat step of a Gold take (free, so not Gold work itself) lives in the Gold slot. */
 const goldLineage = (task) => { for (let cur = task; cur; cur = cur.parent) if (isGoldWork(cur)) return true; return false; };
+/** The step a task belongs to (itself, or the root a drill came from) is a review. */
+const reviewRoot = (task) => { let at = task; while (at?.parent) at = at.parent; return Boolean(at?.review); };
 /** The task or any ancestor is the no-beat step: practice at any depth, it proves nothing. */
 const noBeatLineage = (task) => { for (let cur = task; cur; cur = cur.parent) if (cur.reason === 'no-beat') return true; return false; };
 
@@ -661,9 +663,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   const open = lap === 'bronze' || lap === 'silver' ? lapUnits.filter((segment) => !segment.certification.silver && eligible(segment)) : [];
   const resume = liveResume(plan, segments, current.resume);
   // A drill continues the take that was missed, on whatever unit the child chose.
-  const rootReview = (task) => { let at = task; while (at?.parent) at = at.parent; return Boolean(at?.review); };
   const drill = resume && resume.depth > 0 && !isGoldWork(resume)
-    && (available.some((segment) => segment.id === resume.passageId) || rootReview(resume)) && !setAsideToday(resume.passageId) ? resume : null;
+    && (available.some((segment) => segment.id === resume.passageId) || reviewRoot(resume)) && !setAsideToday(resume.passageId) ? resume : null;
   // Test out first: a unit nobody has touched opens on its hints-off check; once a take, a count
   // or any ready step exists (or the check was missed), it walks the hands first.
   const touched = (segment) => segment.skills.some((task) => task.track === 'silver' && task.assist !== 'none' && task.ready)
@@ -1040,6 +1041,13 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   if (event.type === 'skip-rhythm') return { ...current, revision: current.revision + 1,
     skippedRhythm: { ...current.skippedRhythm, [task.passageId]: dayKey },
     goldResume: current.goldResume?.passageId === task.passageId && current.goldResume?.rhythm ? null : current.goldResume ?? null };
+  // A due review skipped for today (Stage 4): it leaves the review queue until tomorrow, and the review (or a recovery drill
+  // under it) on this unit is no longer resumed. Nothing is earned, lapsed or refreshed.
+  if (event.type === 'review-skip') {
+    const leaves = (saved) => Boolean(saved && saved.passageId === task.passageId && reviewRoot(saved));
+    return { ...current, revision: current.revision + 1, reviewSkipped: { ...current.reviewSkipped, [task.passageId]: dayKey ?? null },
+      resume: leaves(current.resume) ? null : current.resume ?? null, goldResume: leaves(current.goldResume) ? null : current.goldResume ?? null };
+  }
   if (event.type === 'set-aside') {
     const { [task.passageId]: _cleared, ...regressions } = current.regressions ?? {};
     return { ...current, revision: current.revision + 1,
