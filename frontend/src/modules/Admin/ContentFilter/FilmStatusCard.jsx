@@ -48,7 +48,7 @@ export function FilmStatusCard({ ratingKey, status, approval, parts = null, revi
       {filters.present && parts?.total ? <PartMeters parts={parts} review={review} /> : (
         <>
           <Text size="sm" fw={600}>{filters.present ? `Filters: Yes — ${filters.parts} parts` : 'Filters: None for this film yet'}</Text>
-          {filters.present ? (
+          {status.household ? <Text size="sm">Parts added by hand: {filters.parts}</Text> : filters.present ? (
             <Text size="sm">{refined.present ? `Refined: Yes — ${refined.measured} of ${refined.of} measured to the millisecond` : 'Refined: No'}</Text>
           ) : null}
         </>
@@ -83,6 +83,7 @@ export function FilmStatusCard({ ratingKey, status, approval, parts = null, revi
           {job?.status === 'interrupted' ? <Text size="xs" c="dimmed">The last run stopped before it finished. Nothing from it was kept.</Text> : null}
         </Group>
       ) : null}
+      {next === 'add-parts' ? <Text size="sm">No parts yet. Press / at a moment to add one.</Text> : null}
       {next === 'checking' ? <Group gap="xs"><Loader size="xs" /><Text size="sm">Checking the result…</Text></Group> : null}
       {next === 'check-failed' ? (
         <Group gap="xs">
