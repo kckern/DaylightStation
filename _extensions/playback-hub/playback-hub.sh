@@ -55,6 +55,7 @@ CAST_POWER_OFF_SEC=4             # seconds a public speaker's light stays off in
 CAST_BOOT_SEC=15                 # seconds a public speaker needs to boot after its light comes back on
 CAST_REPAIR_WAIT_SEC=30          # seconds to wait for a link after a re-pair
 CAST_RECONNECT_SEC_DEFAULT=60    # default `cast_reconnect_sec`: how long a public cast that dropped is held open for its speaker
+CAST_CHECK_INTERVAL=5            # seconds between the daemon's cast checks (starts a ladder / drop hold for an armed public slot with no link)
 
 # Central cache manager — sourced for both direct-exec and source (tests).
 # Defined here, before refresh_config_cache, and NOT inside the dispatch guard.
@@ -399,24 +400,51 @@ arm_slot() {
         --arg t "$(date +%s)" \
         --arg ttl "$ttl_sec" \
         --argjson lit "$lit_by_play" \
+        --arg cid "$(date +%s)-$$-$RANDOM" \
         '{queue:$queue, volume:($vol|tonumber? // null),
           duration_min:($dur|tonumber? // null), source:$src,
           armed_at: ($t|tonumber),
           expires_at: (($t|tonumber) + ($ttl|tonumber)),
-          played: false, lit_by_play: $lit}')
-    atomic_write_json "$armed_path" "$payload"
+          played: false, lit_by_play: $lit, cast_id: $cid}')
+    # cast_id names this arm: a ladder or drop hold for an earlier cast sees it
+    # change and stops (a new play supersedes it).
+    armed_locked "$slot" atomic_write_json "$armed_path" "$payload"
+}
+
+# Every read-modify-write of .armed.json, and every disarm, runs under one
+# per-slot lock (slots/<N>/.armed.lock), so a stop can never be undone by an
+# update that read the file before the stop removed it. flock(1) is util-linux
+# (present on the hub); where it is missing (macOS tests) the call runs unlocked.
+# Never nest: the lock is not re-entrant.
+#   args: slot cmd [args...]
+armed_locked() {
+    local slot="$1"; shift
+    local dir; dir=$(slot_dir "$slot"); mkdir -p "$dir"
+    ( { command -v flock >/dev/null 2>&1 && flock 7; } || true
+      "$@" ) 7>"$dir/.armed.lock"
+}
+
+# Under the armed lock: apply a jq filter to .armed.json, only if it still
+# exists. Returns 1 when the slot is not armed.
+_armed_update_unlocked() {
+    local path="$1" filter="$2"; shift 2
+    local payload
+    [[ -f "$path" ]] || return 1
+    payload=$(jq "$@" "$filter" "$path" 2>/dev/null) || return 1
+    [[ -n "$payload" && -f "$path" ]] || return 1
+    atomic_write_json "$path" "$payload"
 }
 
 # Mark an override as having actually reached mpv at least once. After this,
 # only expiry (or an explicit stop/new command) may clear it — never the mere
 # absence of a live mpv, which is the normal state during a BT flap.
 mark_armed_played() {
-    local slot="$1" path payload
+    local slot="$1" path
     path=$(slot_dir "$slot")/.armed.json
     [[ -f "$path" ]] || return 0
     [[ "$(jq -r '.played // false' "$path" 2>/dev/null)" == "true" ]] && return 0
-    payload=$(jq '.played = true' "$path" 2>/dev/null) || return 0
-    [[ -n "$payload" ]] && atomic_write_json "$path" "$payload"
+    armed_locked "$slot" _armed_update_unlocked "$path" '.played = true' || true
+    return 0
 }
 
 # True when an override exists and its expires_at has passed.
@@ -429,7 +457,15 @@ armed_expired() {
 }
 
 disarm_slot() {
-    rm -f "$(slot_dir "$1")/.armed.json"
+    armed_locked "$1" rm -f "$(slot_dir "$1")/.armed.json"
+}
+
+# Under the armed lock: print lit_by_play and remove .armed.json, in one step.
+_armed_take_unlocked() {
+    local path="$1"
+    [[ -f "$path" ]] || { echo ""; return 0; }
+    jq -r '.lit_by_play // empty' "$path" 2>/dev/null || true
+    rm -f "$path"
 }
 
 # Read a single field from the armed.json (or empty if not armed).
@@ -600,6 +636,9 @@ selfcheck_loop() {
 
         # 3) Expired overrides, and arms that never landed.
         self_check_overrides_once "$now_epoch"
+
+        # 4) A speaker a cast re-pair left without a bond: alert once.
+        cast_unbonded_check || true
     done
 }
 
@@ -1154,6 +1193,7 @@ kick_reconnect() {
     local mac="$1" dir="$2" path
     path=$(device_path_for_mac "$mac") || return 1
     (
+        exec 6>&- 7>&-   # never carry a caller's cast/armed lock into the 25 s Connect
         exec 8>"$dir/.reconnect.lock"
         flock -n 8 || exit 0   # a kick is already in flight for this slot
         timeout 25 busctl --system call org.bluez "$path" \
@@ -1634,44 +1674,48 @@ stop_playback() {
 # mpv + cleans up files), this ALSO disarms the slot and fires the
 # optional HA turn_off, ending the logical "play session" entirely.
 #
-# `light` (4th arg, restore|keep, default restore): `keep` leaves a light the
-# cast switched on as it is. A hand-back (`cmd disconnect`) passes keep: the
-# bulb's light is the speaker's power, and a phone cannot take back a speaker
-# that has none.
+# `light` (4th arg, restore|keep, default restore): `keep` touches no light at
+# all — neither the cast's own restore nor ha_turn_off_on_stop. A hand-back
+# (`cmd disconnect`) passes keep: the bulb's light is the speaker's power, and a
+# phone cannot take back a speaker that has none. A cast whose light the owner
+# switched off passes keep too: it is already off. `reason` (5th arg, default
+# handback) names why, for the cast.light_kept event.
 end_session() {
-    local slot="$1" name="$2" mode="${3:-graceful}" light="${4:-restore}"
-    # Read before disarming: whether this session's play switched the light on.
+    local slot="$1" name="$2" mode="${3:-graceful}" light="${4:-restore}" reason="${5:-handback}"
+    # Read whether this session's play switched the light on and disarm in one
+    # step under the armed lock, so a ladder cannot claim the light in between.
     local lit
-    lit=$(armed_field "$slot" lit_by_play)
+    lit=$(armed_locked "$slot" _armed_take_unlocked "$(slot_dir "$slot")/.armed.json")
     stop_playback "$slot" "$name" "$mode"
-    disarm_slot "$slot"
 
-    # Optional ha_turn_off_on_stop — used by public devices to power off
-    # the bedroom light when the alarm finishes its duration.
     local device_json ha_off ha_eid
     device_json=$(jq -c --arg s "$slot" \
         '.devices[] | select((.slot|tostring) == $s)' "$CONFIG_FILE" 2>/dev/null)
-    if [[ -n "$device_json" ]]; then
-        ha_off=$(jq -r '.ha_turn_off_on_stop // false' <<< "$device_json")
-        ha_eid=$(jq -r '.ha_entity_id // empty' <<< "$device_json")
-        if [[ "$ha_off" == "true" && -n "$ha_eid" ]]; then
-            log "$name" "ha_turn_off_on_stop set, firing switch.turn_off $ha_eid"
-            ha_call_service switch turn_off "$ha_eid" || true
+    [[ -n "$device_json" ]] || return 0
+    ha_off=$(jq -r '.ha_turn_off_on_stop // false' <<< "$device_json")
+    ha_eid=$(jq -r '.ha_entity_id // empty' <<< "$device_json")
+    if [[ "$light" == "keep" ]]; then
+        if [[ -n "$ha_eid" && ( "$lit" == "true" || "$ha_off" == "true" ) ]]; then
+            log "$name" "session ended ($reason); leaving $ha_eid as it is"
+            logev "$name" cast.light_kept entity="$ha_eid" reason="$reason"
         fi
-        # A cast that switched the light on puts it back off. A light that was
-        # already on when the cast came in is left alone. Skipped when
-        # ha_turn_off_on_stop has just turned it off.
-        if [[ "$lit" == "true" && -n "$ha_eid" && "$ha_off" != "true" ]]; then
-            if [[ "$light" == "keep" ]]; then
-                log "$name" "cast lit $ha_eid; handing back, leaving it on"
-                logev "$name" cast.light_kept entity="$ha_eid" reason=handback
-            else
-                log "$name" "cast lit $ha_eid; firing switch.turn_off"
-                ha_call_service switch turn_off "$ha_eid" || true
-                logev "$name" cast.light_restored entity="$ha_eid"
-            fi
-        fi
+        return 0
     fi
+    # Optional ha_turn_off_on_stop — used by public devices to power off
+    # the bedroom light when the alarm finishes its duration.
+    if [[ "$ha_off" == "true" && -n "$ha_eid" ]]; then
+        log "$name" "ha_turn_off_on_stop set, firing switch.turn_off $ha_eid"
+        ha_call_service switch turn_off "$ha_eid" || true
+    fi
+    # A cast that switched the light on puts it back off. A light that was
+    # already on when the cast came in is left alone. Skipped when
+    # ha_turn_off_on_stop has just turned it off.
+    if [[ "$lit" == "true" && -n "$ha_eid" && "$ha_off" != "true" ]]; then
+        log "$name" "cast lit $ha_eid; firing switch.turn_off"
+        ha_call_service switch turn_off "$ha_eid" || true
+        logev "$name" cast.light_restored entity="$ha_eid"
+    fi
+    return 0
 }
 
 # Before a play on a public slot: make sure the speaker's light (its power) is
@@ -1710,11 +1754,17 @@ cast_light_before_play() {
 # Cast reconnect ladder (public slots)
 # =====================================================================
 # A cast to a public speaker that will not connect, or that drops mid-cast, is
-# paged, then power-cycled through its light, then (on play only) re-paired —
-# each at most once per cast, and the light rule always holds: a light someone
-# had on is never switched off. The ladder runs in the background, one per slot
-# (cast_run_guarded), and stops the moment the slot is disarmed or a link shows.
-# README: "Cast reconnect ladder".
+# paged, then power-cycled through its light, then (on play only) re-paired,
+# each at most once per cast (counters in .armed.json survive a restart). The
+# daemon owns this work: cast_check_loop starts a ladder or a drop hold for any
+# armed public slot without a link and without a live one (cast_run_guarded),
+# so a restart picks it back up and nothing runs under the web service.
+# Each run stops as soon as its cast ends (stop, expiry, or a new play: the
+# cast_id changes) or a stable link shows.
+# Light rule: a power-cycle needs a light the cast switched on that still reads
+# on. A light that reads off was switched off by its owner: the cast ends and
+# the light is left off. A light someone else had on, or one that cannot be
+# read, is never cycled. README: "Cast reconnect ladder".
 
 # Injectable clock and sleep: tests redefine both so nothing really waits.
 cast_now() { date +%s; }
@@ -1725,17 +1775,12 @@ cast_device_json() { # slot -> device JSON (empty if none)
         "$CONFIG_FILE" 2>/dev/null
 }
 
-# Merge into a slot's .armed.json with one jq filter, written atomically. Does
-# nothing (returns 1) when the slot is not armed, so a stop is never undone.
+# Merge into a slot's .armed.json with one jq filter, under the armed lock and
+# only if the slot is still armed, so a stop is never undone.
 #   args: slot filter [jq args...]
 armed_update() {
-    local slot="$1" filter="$2"; shift 2
-    local path payload
-    path=$(slot_dir "$slot")/.armed.json
-    [[ -f "$path" ]] || return 1
-    payload=$(jq "$@" "$filter" "$path" 2>/dev/null) || return 1
-    [[ -n "$payload" && -f "$path" ]] || return 1
-    atomic_write_json "$path" "$payload"
+    local slot="$1"; shift
+    armed_locked "$slot" _armed_update_unlocked "$(slot_dir "$slot")/.armed.json" "$@"
 }
 
 armed_count() { # slot field -> integer (0 when absent)
@@ -1747,38 +1792,34 @@ armed_count_bump() { # slot field
     armed_update "$1" '.[$f] = ((.[$f] // 0) + 1)' --arg f "$2"
 }
 
-# One ladder/hold per slot. mkdir is atomic; a lock whose owner is gone is stale.
-cast_guard_acquire() {
-    local lock; lock="$(slot_dir "$1")/.cast_reconnect.lock"
-    mkdir -p "$(slot_dir "$1")"
-    if ! mkdir "$lock" 2>/dev/null; then
-        local pid; pid=$(cat "$lock/pid" 2>/dev/null)
-        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-            return 1
-        fi
-        rm -rf "$lock"
-        mkdir "$lock" 2>/dev/null || return 1
-    fi
-    echo "${BASHPID:-$$}" > "$lock/pid"
+# Which cast is armed now: its cast_id (older files: armed_at). Empty when none.
+cast_id_of() {
+    local v; v=$(armed_field "$1" cast_id)
+    [[ -n "$v" ]] || v=$(armed_field "$1" armed_at)
+    echo "$v"
 }
-cast_guard_release() { rm -rf "$(slot_dir "$1")/.cast_reconnect.lock"; }
+cast_mine() { # slot cast_id -> 0 while that cast is still the armed one
+    [[ -n "$2" && "$(cast_id_of "$1")" == "$2" ]]
+}
 
-# Run <fn> <slot> unless another ladder/hold owns the slot.
+# One ladder/hold per slot, held with flock(1) on slots/<N>/.cast_reconnect.lock:
+# the kernel drops the lock when the holder dies, so a killed ladder never
+# blocks the next one.
 cast_run_guarded() {
-    local fn="$1" slot="$2"
-    if ! cast_guard_acquire "$slot"; then
-        log "$slot" "cast reconnect already running for slot $slot; not starting $fn"
-        return 1
-    fi
-    "$fn" "$slot"
-    local rc=$?
-    cast_guard_release "$slot"
-    return $rc
+    local fn="$1" slot="$2" dir
+    dir=$(slot_dir "$slot"); mkdir -p "$dir"
+    ( if ! flock -n 6; then
+          log "$slot" "cast reconnect already running for slot $slot; not starting $fn"
+          exit 1
+      fi
+      "$fn" "$slot" ) 6>"$dir/.cast_reconnect.lock"
+}
+cast_running() { # slot -> 0 while a ladder/hold holds the slot's lock
+    local dir; dir=$(slot_dir "$1"); mkdir -p "$dir"
+    ! ( flock -n 6 ) 6>"$dir/.cast_reconnect.lock"
 }
 
-# Background a guarded ladder/hold. Its output goes to the slot's cast.log, not
-# the caller's stdout: `cmd play` runs under web.py's subprocess.run, which
-# would otherwise wait for this child to close the pipe.
+# Background a guarded ladder/hold from the daemon, output to the slot's cast.log.
 cast_spawn() {
     local fn="$1" slot="$2" dir
     dir=$(slot_dir "$slot"); mkdir -p "$dir"
@@ -1789,64 +1830,81 @@ cast_spawn() {
       cast_run_guarded "$fn" "$slot" ) >> "$dir/cast.log" 2>&1 < /dev/null &
 }
 
-# Wait for a link. 0 = connected, 1 = timed out, 2 = slot disarmed (stop).
-#   args: slot mac seconds
+# Wait for a link that holds (bt_link_stable, the connect handler's own gate).
+# 0 = link, 1 = timed out, 2 = this cast ended or was superseded.
+#   args: slot mac seconds cast_id
 cast_wait_link() {
-    local slot="$1" mac="$2" secs="$3" deadline
+    local slot="$1" mac="$2" secs="$3" id="$4" deadline
     deadline=$(( $(cast_now) + secs ))
     while :; do
-        is_armed_for_play "$slot" || return 2
-        bt_connected "$mac" && return 0
+        cast_mine "$slot" "$id" || return 2
+        bt_link_stable "$mac" && return 0
         (( $(cast_now) >= deadline )) && return 1
         cast_sleep 1
     done
 }
 
-# May the cast power-cycle this light? Only when the cast switched it on
-# (lit_by_play) or it reads off now. Never a light someone else had on, and
-# never one that cannot be read.
+# Read the light right before a power-cycle.
+#   0 = may cycle: the cast switched it on (lit_by_play) and it still reads on
+#   1 = skip: someone else's light, no light, or unreadable
+#   3 = it reads off: the owner switched it off (every check here is past the
+#       cast's own first light decision, the only one allowed to switch on a
+#       light that reads off)
 #   args: slot entity
-cast_power_cycle_allowed() {
-    local slot="$1" entity="$2"
+cast_light_check() {
+    local slot="$1" entity="$2" state
     [[ -n "$entity" ]] || return 1
-    [[ "$(armed_field "$slot" lit_by_play)" == "true" ]] && return 0
-    [[ "$(ha_get_state "$entity" 2>/dev/null)" == "off" ]]
+    state=$(ha_get_state "$entity" 2>/dev/null) || state=""
+    [[ "$state" == "off" ]] && return 3
+    [[ "$state" == "on" && "$(armed_field "$slot" lit_by_play)" == "true" ]] && return 0
+    return 1
 }
 
-# Switch the light off, wait, on, wait for boot. A light that read off is
-# claimed (lit_by_play) first, so the end of the cast puts it back off. Stops
-# with 2 if the slot is disarmed while the light is off: the stop has already
-# dealt with the light, so it is not switched back on.
-#   args: slot entity tag
+# The owner switched the light off: end the cast, leave the light alone.
+cast_end_light_off() { # slot tag step
+    logev "$2" cast.ended reason=light_off step="$3"
+    end_session "$1" "$2" graceful keep light_off
+}
+
+# Light off, wait, on, wait for boot. The light is the cast's (cast_light_check
+# said so: lit_by_play), so when the cast ends while the light is off it stays
+# off, and when it ends around the turn_on the light goes back off. With
+# must_finish=yes (a re-pair whose bond is already gone) a stop does not cut
+# the cycle short: the speaker needs power to pair.
+#   args: slot entity tag cast_id [must_finish] -> 0 done, 2 the cast ended
 cast_light_cycle() {
-    local slot="$1" entity="$2" tag="$3"
-    if [[ "$(armed_field "$slot" lit_by_play)" != "true" ]]; then
-        armed_update "$slot" '.lit_by_play = true' || return 2
-        logev "$tag" cast.light before=off lit_by_play=true reason=power_cycle
-    fi
+    local slot="$1" entity="$2" tag="$3" id="$4" must="${5:-no}"
     ha_call_service switch turn_off "$entity" || true
     cast_sleep "$CAST_POWER_OFF_SEC"
-    is_armed_for_play "$slot" || return 2
+    if [[ "$must" != yes ]] && ! cast_mine "$slot" "$id"; then return 2; fi
     ha_call_service switch turn_on "$entity" || true
+    if [[ "$must" != yes ]] && ! cast_mine "$slot" "$id"; then
+        ha_call_service switch turn_off "$entity" || true
+        logev "$tag" cast.light_restored entity="$entity" reason=stopped
+        return 2
+    fi
     cast_sleep "$CAST_BOOT_SEC"
-    is_armed_for_play "$slot" || return 2
+    if [[ "$must" != yes ]] && ! cast_mine "$slot" "$id"; then return 2; fi
     return 0
 }
 
 # Hold the link keeper off a slot (it would page a speaker mid-pairing), or
-# release it with secs=0 and an immediate next attempt.
+# release it with secs=0 and an immediate next attempt. Written atomically;
+# slot_link.py keeps a live hold on its own writes.
 #   args: slot secs
 cast_keeper_hold() {
-    local slot="$1" secs="$2" f payload now
+    local slot="$1" secs="$2" f cur payload now
     f="$(slot_dir "$slot")/.link.json"
     now=$(date +%s)
-    [[ -f "$f" ]] || echo '{}' > "$f"
+    cur=$(cat "$f" 2>/dev/null) || cur=""
+    jq -e 'type == "object"' <<< "$cur" >/dev/null 2>&1 || cur='{}'
     if (( secs > 0 )); then
-        payload=$(jq --argjson t "$((now + secs))" '.hold_until = $t' "$f" 2>/dev/null) || return 0
+        payload=$(jq --argjson t "$((now + secs))" '.hold_until = $t' <<< "$cur") || return 0
     else
-        payload=$(jq '.hold_until = 0 | .next_at = 0' "$f" 2>/dev/null) || return 0
+        payload=$(jq '.hold_until = 0 | .next_at = 0' <<< "$cur") || return 0
     fi
     [[ -n "$payload" ]] && atomic_write_json "$f" "$payload"
+    return 0
 }
 
 # Controller (bluetoothctl `select` takes its address) for an adapter name.
@@ -1889,136 +1947,232 @@ bt_repair_on_controller() {
         "/org/bluez/$ctrl/dev_$(mac_to_dbus_path "$mac")" org.bluez.Device1 Paired 2>/dev/null)" == "b true" ]]
 }
 
-# logev for one ladder step, with the time it took.
-#   args: tag step result started_epoch
-cast_step_log() {
-    logev "$1" cast.reconnect step="$2" result="$3" took_sec="$(( $(cast_now) - $4 ))"
+# A speaker left without a bond after a failed re-pair. slots/<N>/.cast_unbonded
+# is written before the bond is removed and cleared by a successful pair (or the
+# speaker connecting again); .cast_unbonded_alerted keeps the alert to one.
+cast_unpaired_alert() { # slot label tag
+    local dir; dir=$(slot_dir "$1")
+    dispatch_alert warning cast_unpaired \
+        "$2: unpaired after a failed re-pair; press Fix on the hub to pair it again"
+    : > "$dir/.cast_unbonded_alerted"
+    logev "$3" cast.unpaired
 }
 
-# A play armed a public slot whose speaker is not connected: page, power-cycle,
+# Daemon start and self-check: a speaker the hub unbonded and never re-paired
+# (a re-pair cut short by a restart) gets its alert once. Not while a ladder
+# still owns the slot: that re-pair may yet finish.
+cast_unbonded_check() {
+    local slot dir dev label tag
+    for slot in $(configured_slots); do
+        dir=$(slot_dir "$slot")
+        [[ -f "$dir/.cast_unbonded" && ! -f "$dir/.cast_unbonded_alerted" ]] || continue
+        cast_running "$slot" && continue
+        dev=$(cast_device_json "$slot")
+        label=$(jq -r '.label // .name // "speaker"' <<< "$dev" 2>/dev/null)
+        tag=$(device_tag "$slot" "$(jq -r '.mac // empty' <<< "$dev" 2>/dev/null)" \
+            "$(jq -r '.name // "device"' <<< "$dev" 2>/dev/null)")
+        cast_unpaired_alert "$slot" "${label:-speaker}" "$tag"
+    done
+    return 0
+}
+
+# logev for one ladder step, with the time it took.
+#   args: tag step result started_epoch [k=v...]
+cast_step_log() {
+    local tag="$1" step="$2" result="$3" t0="$4"; shift 4
+    logev "$tag" cast.reconnect step="$step" result="$result" took_sec="$(( $(cast_now) - t0 ))" "$@"
+}
+
+# The re-pair: remove the bond, power-cycle so the speaker boots into pairing
+# mode, pair on the same controller. Once the bond is gone the pair attempt
+# always runs, even if the cast is stopped meanwhile (the speaker would
+# otherwise be left unbonded for every later cast); the light then goes back
+# off, since it was the cast's.
+#   args: slot mac entity tag cast_id ctrl label -> 0 link, 1 none, 2 cast ended
+cast_repair() {
+    local slot="$1" mac="$2" entity="$3" tag="$4" id="$5" ctrl="$6" label="$7" dir
+    dir=$(slot_dir "$slot")
+    armed_count_bump "$slot" cast_repairs || return 2
+    cast_keeper_hold "$slot" 240
+    log "$tag" "cast reconnect: re-pairing $mac on $ctrl"
+    : > "$dir/.cast_unbonded"
+    rm -f "$dir/.cast_unbonded_alerted"
+    logev "$tag" cast.unbonded adapter="$ctrl"
+    bt_remove_bond_on_controller "$ctrl" "$mac" || true
+    cast_light_cycle "$slot" "$entity" "$tag" "$id" yes
+    if bt_repair_on_controller "$ctrl" "$mac"; then
+        rm -f "$dir/.cast_unbonded" "$dir/.cast_unbonded_alerted"
+        logev "$tag" cast.repaired result=ok adapter="$ctrl"
+    else
+        logev "$tag" cast.repaired result=fail adapter="$ctrl"
+        cast_unpaired_alert "$slot" "$label" "$tag"
+    fi
+    cast_keeper_hold "$slot" 0
+    if ! cast_mine "$slot" "$id"; then
+        ha_call_service switch turn_off "$entity" || true
+        logev "$tag" cast.light_restored entity="$entity" reason=stopped
+        return 2
+    fi
+    cast_wait_link "$slot" "$mac" "$CAST_REPAIR_WAIT_SEC" "$id"
+}
+
+# One power-cycle step shared by the ladder and the drop hold.
+#   args: slot mac entity tag cast_id -> 0 link, 1 none/skipped, 2 cast ended
+cast_power_cycle_step() {
+    local slot="$1" mac="$2" entity="$3" tag="$4" id="$5" t0 lc rc
+    t0=$(cast_now)
+    if (( $(armed_count "$slot" cast_power_cycles) >= 1 )); then
+        cast_step_log "$tag" power_cycle skipped "$t0" why=done_once; return 1
+    fi
+    cast_light_check "$slot" "$entity"; lc=$?
+    if (( lc == 3 )); then
+        cast_step_log "$tag" power_cycle skipped "$t0" why=light_off
+        cast_end_light_off "$slot" "$tag" power_cycle; return 2
+    fi
+    if (( lc != 0 )); then
+        cast_step_log "$tag" power_cycle skipped "$t0" why=not_our_light; return 1
+    fi
+    armed_count_bump "$slot" cast_power_cycles || return 2
+    cast_light_cycle "$slot" "$entity" "$tag" "$id"; rc=$?
+    (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=power_cycle; return 2; }
+    kick_reconnect "$mac" "$(slot_dir "$slot")" || true
+    cast_wait_link "$slot" "$mac" "$CAST_PAGE_WAIT_SEC" "$id"; rc=$?
+    (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=power_cycle; return 2; }
+    if (( rc == 0 )); then cast_step_log "$tag" power_cycle ok "$t0"; return 0; fi
+    cast_step_log "$tag" power_cycle fail "$t0"
+    return 1
+}
+
+# An armed public cast that has not played and has no link: page, power-cycle,
 # re-pair, then give up (alert + end_session, light restored).
 #   args: slot
 cast_connect_ladder() {
-    local slot="$1" dev mac entity tag label t0 rc
+    local slot="$1" dev mac entity tag label id t0 rc lc ctrl
     dev=$(cast_device_json "$slot"); [[ -n "$dev" ]] || return 0
     mac=$(jq -r '.mac // empty' <<< "$dev")
     entity=$(jq -r '.ha_entity_id // empty' <<< "$dev")
     label=$(jq -r '.label // .name // "speaker"' <<< "$dev")
     tag=$(device_tag "$slot" "$mac" "$(jq -r '.name // "device"' <<< "$dev")")
-    is_armed_for_play "$slot" || return 0
+    id=$(cast_id_of "$slot"); [[ -n "$id" ]] || return 0
 
     # 1. page: the link keeper pages an armed public slot; one Connect now too.
     t0=$(cast_now)
     kick_reconnect "$mac" "$(slot_dir "$slot")" || true
-    cast_wait_link "$slot" "$mac" "$CAST_PAGE_WAIT_SEC"; rc=$?
-    (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=page reason=disarmed; return 0; }
+    cast_wait_link "$slot" "$mac" "$CAST_PAGE_WAIT_SEC" "$id"; rc=$?
+    (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=page; return 0; }
     if (( rc == 0 )); then cast_step_log "$tag" page ok "$t0"; return 0; fi
     cast_step_log "$tag" page fail "$t0"
 
-    # 2. power-cycle, once per cast, only when the light rule allows it.
-    t0=$(cast_now)
-    if (( $(armed_count "$slot" cast_power_cycles) < 1 )) && cast_power_cycle_allowed "$slot" "$entity"; then
-        armed_count_bump "$slot" cast_power_cycles
-        cast_light_cycle "$slot" "$entity" "$tag"; rc=$?
-        (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=power_cycle reason=disarmed; return 0; }
-        kick_reconnect "$mac" "$(slot_dir "$slot")" || true
-        cast_wait_link "$slot" "$mac" "$CAST_PAGE_WAIT_SEC"; rc=$?
-        (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=power_cycle reason=disarmed; return 0; }
-        if (( rc == 0 )); then cast_step_log "$tag" power_cycle ok "$t0"; return 0; fi
-        cast_step_log "$tag" power_cycle fail "$t0"
-    else
-        cast_step_log "$tag" power_cycle skipped "$t0"
-    fi
+    # 2. power-cycle, once per cast.
+    cast_power_cycle_step "$slot" "$mac" "$entity" "$tag" "$id"; rc=$?
+    (( rc == 0 || rc == 2 )) && return 0
 
-    # 3. re-pair, once per cast: remove the bond, power-cycle (same rule — no
-    #    power-cycle, no re-pair), then pair on the bond's controller.
+    # 3. re-pair, once per cast, only on a light the cast may cycle.
     t0=$(cast_now)
-    local ctrl=""
-    if (( $(armed_count "$slot" cast_repairs) < 1 )) \
-        && cast_power_cycle_allowed "$slot" "$entity" \
-        && ctrl=$(hci_for_mac "$mac") && [[ -n "$ctrl" ]]; then
-        armed_count_bump "$slot" cast_repairs
-        cast_keeper_hold "$slot" 120
-        log "$tag" "cast reconnect: re-pairing $mac on $ctrl"
-        bt_remove_bond_on_controller "$ctrl" "$mac" || true
-        cast_light_cycle "$slot" "$entity" "$tag"; rc=$?
-        if (( rc == 2 )); then
-            cast_keeper_hold "$slot" 0
-            logev "$tag" cast.reconnect_stopped step=repair reason=disarmed
-            return 0
+    if (( $(armed_count "$slot" cast_repairs) >= 1 )); then
+        cast_step_log "$tag" repair skipped "$t0" why=done_once
+    else
+        cast_light_check "$slot" "$entity"; lc=$?
+        if (( lc == 3 )); then
+            cast_step_log "$tag" repair skipped "$t0" why=light_off
+            cast_end_light_off "$slot" "$tag" repair; return 0
+        elif (( lc != 0 )); then
+            cast_step_log "$tag" repair skipped "$t0" why=not_our_light
+        elif ! ctrl=$(hci_for_mac "$mac") || [[ -z "$ctrl" ]]; then
+            cast_step_log "$tag" repair skipped "$t0" why=no_bond
+        else
+            cast_repair "$slot" "$mac" "$entity" "$tag" "$id" "$ctrl" "$label"; rc=$?
+            (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=repair; return 0; }
+            if (( rc == 0 )); then cast_step_log "$tag" repair ok "$t0"; return 0; fi
+            cast_step_log "$tag" repair fail "$t0"
         fi
-        bt_repair_on_controller "$ctrl" "$mac" || log "$tag" "cast reconnect: pairing on $ctrl did not report Paired"
-        cast_keeper_hold "$slot" 0
-        cast_wait_link "$slot" "$mac" "$CAST_REPAIR_WAIT_SEC"; rc=$?
-        (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=repair reason=disarmed; return 0; }
-        if (( rc == 0 )); then cast_step_log "$tag" repair ok "$t0"; return 0; fi
-        cast_step_log "$tag" repair fail "$t0"
-    else
-        cast_step_log "$tag" repair skipped "$t0"
     fi
 
-    is_armed_for_play "$slot" || return 0
+    cast_mine "$slot" "$id" || return 0
     dispatch_alert warning cast_connect_fail \
         "$label: did not connect after page, power-cycle and re-pair"
     logev "$tag" cast.ended reason=no_connect
     end_session "$slot" "$tag"
 }
 
-# A public cast that had played lost its link: hold it open for the speaker.
-#   light reads off       -> someone switched it off at the wall: end, keep it off
+# An armed public cast that has played lost its link: hold it open.
+#   light reads off       -> the owner switched it off: end, leave it off
 #   else page for cast_reconnect_sec, then one power-cycle (light rule) and 20 s;
 #   still nothing         -> end_session (light restored). No re-pair on a drop.
-# When the link returns, the daemon's connect handler resumes the armed queue
-# at the position the watchdog saved.
+# When the link returns, the daemon's connect handler starts the armed queue
+# again, and start_playback resumes the saved track and position because the
+# cast has played (effective_resume_flags), whatever the resume flags say.
 #   args: slot
 cast_hold_after_drop() {
-    local slot="$1" dev mac entity tag hold t0 rc state=""
+    local slot="$1" dev mac entity tag hold id t0 rc state=""
     dev=$(cast_device_json "$slot"); [[ -n "$dev" ]] || return 0
     mac=$(jq -r '.mac // empty' <<< "$dev")
     entity=$(jq -r '.ha_entity_id // empty' <<< "$dev")
     tag=$(device_tag "$slot" "$mac" "$(jq -r '.name // "device"' <<< "$dev")")
     hold=$(jq -r '.cast_reconnect_sec // empty' <<< "$dev")
     [[ "$hold" =~ ^[0-9]+$ ]] || hold=$CAST_RECONNECT_SEC_DEFAULT
-    is_armed_for_play "$slot" || return 0
+    id=$(cast_id_of "$slot"); [[ -n "$id" ]] || return 0
 
-    [[ -n "$entity" ]] && state=$(ha_get_state "$entity" 2>/dev/null)
+    [[ -n "$entity" ]] && { state=$(ha_get_state "$entity" 2>/dev/null) || state=""; }
     if [[ "$state" == "off" ]]; then
-        logev "$tag" cast.ended reason=light_off
-        end_session "$slot" "$tag" graceful keep
+        cast_end_light_off "$slot" "$tag" hold
         return 0
     fi
 
     logev "$tag" cast.hold hold_sec="$hold" light="${state:-unknown}"
     t0=$(cast_now)
     kick_reconnect "$mac" "$(slot_dir "$slot")" || true
-    cast_wait_link "$slot" "$mac" "$hold"; rc=$?
-    (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=page reason=disarmed; return 0; }
+    cast_wait_link "$slot" "$mac" "$hold" "$id"; rc=$?
+    (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=page; return 0; }
     if (( rc == 0 )); then cast_step_log "$tag" page ok "$t0"; return 0; fi
     cast_step_log "$tag" page fail "$t0"
 
-    t0=$(cast_now)
-    if (( $(armed_count "$slot" cast_power_cycles) < 1 )) && cast_power_cycle_allowed "$slot" "$entity"; then
-        armed_count_bump "$slot" cast_power_cycles
-        cast_light_cycle "$slot" "$entity" "$tag"; rc=$?
-        (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=power_cycle reason=disarmed; return 0; }
-        kick_reconnect "$mac" "$(slot_dir "$slot")" || true
-        cast_wait_link "$slot" "$mac" "$CAST_PAGE_WAIT_SEC"; rc=$?
-        (( rc == 2 )) && { logev "$tag" cast.reconnect_stopped step=power_cycle reason=disarmed; return 0; }
-        if (( rc == 0 )); then cast_step_log "$tag" power_cycle ok "$t0"; return 0; fi
-        cast_step_log "$tag" power_cycle fail "$t0"
-    else
-        cast_step_log "$tag" power_cycle skipped "$t0"
-    fi
+    cast_power_cycle_step "$slot" "$mac" "$entity" "$tag" "$id"; rc=$?
+    (( rc == 0 || rc == 2 )) && return 0
 
-    is_armed_for_play "$slot" || return 0
+    cast_mine "$slot" "$id" || return 0
     logev "$tag" cast.ended reason=no_reconnect
     end_session "$slot" "$tag"
 }
 
+# One pass of the daemon's cast check (cast_check_loop, every
+# CAST_CHECK_INTERVAL): an armed public slot with no link and no live ladder
+# gets a drop hold when its cast has played, else a connect ladder. A speaker
+# that connects clears a leftover unbonded marker.
+cast_check_once() {
+    local slot dev mac dir
+    for slot in $(configured_slots); do
+        dev=$(cast_device_json "$slot")
+        [[ "$(device_class "$dev")" == "public" ]] || continue
+        mac=$(jq -r '.mac // empty' <<< "$dev")
+        [[ -n "$mac" ]] || continue
+        dir=$(slot_dir "$slot")
+        if bt_connected "$mac"; then
+            [[ -f "$dir/.cast_unbonded" ]] && rm -f "$dir/.cast_unbonded" "$dir/.cast_unbonded_alerted"
+            continue
+        fi
+        is_armed_for_play "$slot" || continue
+        cast_running "$slot" && continue
+        if [[ "$(armed_field "$slot" played)" == "true" ]]; then
+            cast_spawn cast_hold_after_drop "$slot"
+        else
+            cast_spawn cast_connect_ladder "$slot"
+        fi
+    done
+    return 0
+}
+
+cast_check_loop() {
+    while true; do
+        sleep "$CAST_CHECK_INTERVAL"
+        cast_check_once || true
+    done
+}
+
 # The BlueZ link of a slot dropped (the gdbus monitor's Connected:false edge).
 # mpv is killed at once either way (no cross-bleed). A public cast that has
-# played is held open for its speaker (cast_hold_after_drop); everything else
-# ends its session as before.
+# played stays armed and gets its drop hold now (cast_check_loop is the
+# backstop); everything else ends its session as before.
 #   args: slot tag device_json
 bt_disconnect_session() {
     local slot="$1" tag="$2" device_json="$3"
@@ -2540,6 +2694,20 @@ loadlist_replace_preserving_pos() { # slot name -> 0 on reconcile, 1 on skip/fai
     logev "$name" reconcile.loadlist slot="$slot" mpv_count="${before}-${after}" cur_track_survived="$([[ $idx -ge 0 ]] && echo true || echo false)" preserved_pos="${cur_pos:-}"
 }
 
+# Resume flags for a start. A reconnect inside a cast that has already played
+# (armed + played) picks up at the saved track and position whatever the
+# device's resume flags say: the flags are for a fresh start, and a speaker that
+# dropped for a minute should not restart the cast at track 1. A fresh cast
+# (played: false) follows the flags.
+#   args: slot resume_queue resume_track -> "<rq> <rt>"
+effective_resume_flags() {
+    local slot="$1" rq="$2" rt="$3"
+    if is_armed_for_play "$slot" && [[ "$(armed_field "$slot" played)" == "true" ]]; then
+        rq=true; rt=true
+    fi
+    echo "$rq $rt"
+}
+
 start_playback() {
     local slot="$1" name="$2" mac="$3" queue="$4" shuffle="$5" resume_queue="${6:-true}" resume_track="${7:-true}" bumper="${8:-}"
     local dir=$(slot_dir "$slot")
@@ -2578,6 +2746,13 @@ start_playback() {
         profile_start_phase=$(jq -r '.phase' <<< "$profile_state")
         profile_args=("--script=$_SCRIPT_DIR/wind_down.lua"
             "--script-opts=wind_down-base=$BASE_DIR,wind_down-slot=$slot,wind_down-session_id=$(jq -r '.session_id' <<< "$profile_state")")
+    else
+        local _rf
+        _rf=$(effective_resume_flags "$slot" "$resume_queue" "$resume_track")
+        if [[ "$_rf" != "$resume_queue $resume_track" ]]; then
+            logev "$name" resume.mid_cast flags="$resume_queue,$resume_track"
+        fi
+        read -r resume_queue resume_track <<< "$_rf"
     fi
 
     # Guardrail 2: kill any orphan mpv processes targeting this slot's
@@ -2777,6 +2952,7 @@ stop_all() {
     [[ -n "${WATCHDOG_PID:-}" ]]  && kill "$WATCHDOG_PID"  2>/dev/null || true
     [[ -n "${SCHEDULED_PID:-}" ]] && kill "$SCHEDULED_PID" 2>/dev/null || true
     [[ -n "${SELFCHECK_PID:-}" ]] && kill "$SELFCHECK_PID" 2>/dev/null || true
+    [[ -n "${CAST_CHECK_PID:-}" ]] && kill "$CAST_CHECK_PID" 2>/dev/null || true
     [[ -n "${CONNECTIVITY_PID:-}" ]] && kill "$CONNECTIVITY_PID" 2>/dev/null || true
     [[ -n "${CROSS_BLEED_PID:-}" ]] && kill "$CROSS_BLEED_PID" 2>/dev/null || true
 
@@ -3631,6 +3807,13 @@ monitor() {
     selfcheck_loop &
     SELFCHECK_PID=$!
 
+    # Cast reconnect: a ladder / drop hold for any armed public slot with no
+    # link (also picks up work a restart cut short), and a speaker left
+    # unbonded by an interrupted re-pair gets its alert now.
+    cast_unbonded_check || true
+    cast_check_loop &
+    CAST_CHECK_PID=$!
+
 
     while read -r line; do
         for dbus_id in "${!dbus_to_slot[@]}"; do
@@ -3876,12 +4059,10 @@ handle_cmd() {
                 if [[ "$cls" == "public" && -n "$ha_entity_id" ]]; then
                     lit=$(cast_light_before_play "$slot" "$ha_entity_id" "$conn_state" "$tag")
                 fi
+                # Arm only. A public speaker with no link gets its reconnect
+                # ladder from the daemon's cast check (cast_check_loop), not
+                # from here: this runs under the web service.
                 arm_slot "$slot" "$content_id" "$play_volume" "$play_duration" "api" "$lit"
-                # A public speaker with no link gets the reconnect ladder (page,
-                # power-cycle, re-pair) in the background, one per slot.
-                if [[ "$cls" == "public" && "$conn_state" != "true" ]]; then
-                    cast_spawn cast_connect_ladder "$slot"
-                fi
                 # If currently playing, send loadlist override via mpv IPC.
                 # No saved-state-restore in v1 — the new content replaces
                 # the old in place. Watchdog handles fresh start otherwise.

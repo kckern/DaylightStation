@@ -338,6 +338,25 @@ class KeeperLoop(unittest.TestCase):
         self.assertEqual(self.keeper(bz).tick()[1], "idle:released")
         self.assertEqual(bz.calls, [])
 
+    def test_a_hold_is_respected_and_survives_the_keepers_writes(self):
+        # The hub's cast re-pair holds the keeper off a slot while it removes and
+        # re-pairs the bond: no Connect, and no write may drop the hold.
+        link = self.base / "slots/1/.link.json"
+        hold = self.clock.t + 120
+        link.write_text(json.dumps({"misses": 3, "next_at": 0, "hold_until": hold}))
+        bz = FakeBlueZ([rec(RED, "hci1", paired=False)])
+        k = self.keeper(bz)
+        self.assertEqual(k.tick()[1], "held")
+        self.assertEqual(json.loads(link.read_text())["hold_until"], hold)
+        # A save from an attempt that started before the hold keeps it too.
+        k._save(1, {"misses": 4, "next_at": 0})
+        self.assertEqual(json.loads(link.read_text())["hold_until"], hold)
+        self.assertNotIn("connect", bz.kinds())
+        # Once it lapses the keeper takes the slot back.
+        self.clock.sleep(121)
+        bz.records = [rec(RED, "hci1")]
+        self.assertEqual(k.tick()[1], "attempt")
+
     def test_unreadable_bluez_does_nothing(self):
         bz = FakeBlueZ([rec(RED)])
         bz.fail_reads = True
