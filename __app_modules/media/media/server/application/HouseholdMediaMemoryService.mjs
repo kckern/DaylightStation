@@ -36,6 +36,7 @@ import {
   buildCarryOn,
   finishedEpisodeCandidates,
 } from "../domain/householdMediaList.mjs";
+import { readPlayReadingConfig } from "./playReadingConfig.mjs";
 import { openSpotsOf, isSpotFinished, compareTimestamps } from "../../../../../__capabilities/playback/server/spot-history.mjs";
 import {
   continueSettings,
@@ -114,6 +115,7 @@ export class HouseholdMediaMemoryService {
   #requestDeadlineMs;
   #continueConfig;
   #libraryKinds;
+  #playReadingConfig;
   /** @type {Map<string, {at:number, value:Array|null}>} a book's parts, by book id */
   #partsCache = new Map();
   /** @type {Map<string, {at:number, ttl:number, value:Object|null}>} */
@@ -157,6 +159,9 @@ export class HouseholdMediaMemoryService {
     continueConfig = () => null,
     // () => household media config `play_on_demand.library_kinds` (books / talks / music).
     libraryKinds = () => null,
+    // () => the household media config, read for `play_reading.app_screens`
+    // (screens that belong to an app, for plays recorded before contexts).
+    playReadingConfig = () => null,
   }) {
     if (typeof progressMemory?.listAllProgress !== 'function') throw new TypeError('HouseholdMediaMemoryService requires progressMemory.listAllProgress');
     if (!listsStore) throw new TypeError('HouseholdMediaMemoryService requires listsStore');
@@ -176,6 +181,7 @@ export class HouseholdMediaMemoryService {
     this.#requestDeadlineMs = carryOnDeadlineMs;
     this.#continueConfig = typeof continueConfig === 'function' ? continueConfig : () => null;
     this.#libraryKinds = typeof libraryKinds === 'function' ? libraryKinds : () => null;
+    this.#playReadingConfig = typeof playReadingConfig === 'function' ? playReadingConfig : () => null;
   }
 
   /** Whether watched/unwatched marks are wired (the router answers 501 if not). */
@@ -562,6 +568,18 @@ export class HouseholdMediaMemoryService {
       librarySectionID: meta.librarySectionID ?? null,
       librarySectionTitle: meta.librarySectionTitle ?? null,
     };
+  }
+
+  /**
+   * Screens that belong to an app (deviceId → 'fitness' | 'piano' | 'school'),
+   * read per call so a config reload applies. For kindOfPlay / groupSittings on
+   * ledger rows written before play contexts existed. Never throws; {} if unset.
+   * @returns {Object<string,string>}
+   */
+  appScreens() {
+    let config = null;
+    try { config = this.#playReadingConfig(); } catch { config = null; }
+    return readPlayReadingConfig(config).appScreens;
   }
 
   #kinds() {

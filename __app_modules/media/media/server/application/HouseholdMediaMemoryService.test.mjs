@@ -274,6 +274,17 @@ describe('review fixes', () => {
     expect(new HouseholdMediaMemoryService(deps).canMarkWatched).toBe(true);
     expect(new HouseholdMediaMemoryService({ ...deps, markContentWatched: null }).canMarkWatched).toBe(false);
   });
+
+  it('reads app screens from the media config per call; {} when unset or failing', () => {
+    const { deps } = build();
+    let config = { play_reading: { app_screens: { 'browser:test-a': 'fitness', 'browser:test-b': 'media' } } };
+    const service = new HouseholdMediaMemoryService({ ...deps, playReadingConfig: () => config });
+    expect(service.appScreens()).toEqual({ 'browser:test-a': 'fitness' });
+    config = { play_reading: { app_screens: { 'fleet:test-c': 'piano' } } };
+    expect(service.appScreens()).toEqual({ 'fleet:test-c': 'piano' });
+    expect(new HouseholdMediaMemoryService(deps).appScreens()).toEqual({});
+    expect(new HouseholdMediaMemoryService({ ...deps, playReadingConfig: () => { throw new Error('boom'); } }).appScreens()).toEqual({});
+  });
 });
 
 describe('shared views for other household lists', () => {

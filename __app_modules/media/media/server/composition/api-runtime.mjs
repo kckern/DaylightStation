@@ -35,6 +35,9 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       // that make an item a book or a talk, read per answer so a reload applies.
       continueConfig: () => configService.getHouseholdAppConfig?.(null, 'media')?.continue ?? null,
       libraryKinds: () => configService.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds ?? null,
+      // Screens that belong to an app (play_reading.app_screens), for reading
+      // plays recorded before play contexts existed.
+      playReadingConfig: () => configService.getHouseholdAppConfig?.(null, 'media') ?? null,
       logger: rootLogger.child({ module: 'household-media-memory' }),
     });
   }
