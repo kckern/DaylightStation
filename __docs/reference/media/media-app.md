@@ -816,11 +816,23 @@ take 12–60 s to page, switch its light on and start, so the same bar reads
 **Starting on <speaker>…** (no wake step named) until that speaker's own state
 reads playing, then its session as for a screen. Not playing within 60 s, it
 reads **Didn't connect**, with Retry and Play here; nothing retries on its own,
-and the speaker playing later clears it. A refusal (the hub busy, the speaker
-unknown) reads **<speaker> didn't start · <the hub's words>**. A speaker reports
+and the speaker playing later clears it. A refusal reads **<speaker> didn't start · <why>**,
+in the hub's own sentence when it sends one, else plain words for its reason
+(**The speaker is busy with another request**, **The playback hub doesn't know
+this speaker**, **This can't play on a speaker** for anything but a Plex item,
+**The playback hub is not set up**); never a reason code. A hub that does not
+answer in time is not a refusal: the bar reads Starting on… and the speaker's
+own state decides. A speaker reports
 the track it plays, not the playlist sent, so it is never read as "now playing
 something else". The tray, when the bar is not showing it, says the same
-(`cast/speakerStart.js`, log `outcome.speaker-resolved`). The words follow the
+(`cast/speakerStart.js`, log `outcome.speaker-resolved`). The 60 s count starts
+when the start entered "sent", stored once.
+
+Known limits: a speaker already playing something when the play is sent
+confirms at once (any playing state counts, because the hub reports the track,
+not the playlist sent). The hub's own refusal sentence is not passed through
+yet: today's use case keeps only the reason code, so the plain words for it
+show until the hub side ships `message` in its skips. The words follow the
 phone widget's states in the cast-to-speaker spec
 (ops:docs/superpowers/specs/2026-12-01-cast-to-hub-speaker-design.md §3).
 

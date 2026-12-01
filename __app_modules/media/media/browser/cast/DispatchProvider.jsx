@@ -269,6 +269,7 @@ export function DispatchProvider({ children }) {
               type: 'FAILED', dispatchId,
               error: res?.error ?? 'unknown',
               failedStep: res?.failedStep ?? null,
+              ...(typeof res?.refusal === 'string' ? { refusal: res.refusal } : {}),
             });
             mediaLog.dispatchFailed({ dispatchId, failedStep: res?.failedStep, error: res?.error });
           }
@@ -446,7 +447,7 @@ export function DispatchProvider({ children }) {
       const entry = fleetStore?.getEntry?.(record.targetId) ?? null;
       const outcome = speakerStartResolution(record, entry, nowMs);
       if (!outcome) continue;
-      const since = Date.parse(record.succeededAt ?? '');
+      const since = Date.parse(record.sentAt ?? '');
       mediaLog.speakerStartResolved({ attemptId: record.attemptId, targetId: record.targetId, outcome,
         waitedMs: Number.isFinite(since) ? nowMs - since : null });
       dispatch({ type: 'SPEAKER_RESOLVED', dispatchId: record.attemptId, outcome,

@@ -116,6 +116,22 @@ describe('a play sent to a hub speaker', () => {
     expect(stateLine()).toBe("Test bulb didn't start · grey is in use by a schedule");
   });
 
+  it('a refusal carrying only a code reads plain words, in the handle and the tray', async () => {
+    DaylightAPI.mockResolvedValue({ ok: false, failedStep: 'load', refusal: 'contention', error: 'contention' });
+    mount();
+    await send();
+    expect(stateLine()).toBe("Test bulb didn't start · The speaker is busy with another request");
+  });
+
+  it('a hub that did not answer in time is a send: Starting on…, then the speaker decides', async () => {
+    DaylightAPI.mockResolvedValue({ ok: true, deviceId: 'speaker-grey', delivery: 'playback-hub', hubAck: 'timeout' });
+    const store = mount();
+    await send();
+    expect(stateLine()).toBe('Starting on Test bulb…');
+    act(() => store.receive({ deviceId: 'speaker-grey', snapshot: { state: 'playing', currentItem: { contentId: 'plex:200002' } } }));
+    expect(screen.getByTestId('screen-handle')).toHaveAttribute('data-status', 'playing');
+  });
+
   it('the tray row says the same when the handle is not there', async () => {
     DaylightAPI.mockResolvedValue({ ok: true, deviceId: 'speaker-grey', delivery: 'playback-hub' });
     const store = createFleetStore();
@@ -131,6 +147,22 @@ describe('a play sent to a hub speaker', () => {
     expect(screen.getByText('Starting on Test bulb…')).toBeInTheDocument();
     await act(async () => { vi.advanceTimersByTime(61_000); });
     expect(screen.getByText("Didn't connect")).toBeInTheDocument();
+  });
+
+  it('the tray shows a refusal in plain words, never the code', async () => {
+    DaylightAPI.mockResolvedValue({ ok: false, failedStep: 'load', refusal: 'unknown_target', error: 'unknown_target' });
+    const store = createFleetStore();
+    render(
+      <FleetContext.Provider value={{ store, devices }}>
+        <PeekContext.Provider value={peek}>
+          <DispatchProvider><Capture /><DispatchProgressTray /></DispatchProvider>
+        </PeekContext.Provider>
+      </FleetContext.Provider>,
+      { wrapper: MantineProvider },
+    );
+    await send();
+    expect(screen.getAllByText("The playback hub doesn't know this speaker", { exact: false }).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/unknown_target/)).toBeNull();
   });
 
   it('a screen start is unchanged: "Sent" waits for its watchdog, with no 60 s speaker timeout', async () => {

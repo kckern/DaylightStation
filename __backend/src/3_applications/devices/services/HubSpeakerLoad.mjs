@@ -9,13 +9,23 @@
  * "Screen not connected" (2026-12-01, a Media-app play of a playlist to the
  * upstairs bulb). So WakeAndLoadService hands a speaker's load to this class,
  * which sends it as the hub's own play command (SendHubCommand, the use case
- * behind POST /api/v1/playback-hub/command): one play path to the hub.
+ * behind POST /api/v1/playback-hub/command): one play path to the hub. It is
+ * built even with no hub configured, so a speaker never falls back to the
+ * screen path; it then refuses at once ("The playback hub is not set up").
  *
- * Success is the colour in the command's `applied`. It does not wait for
- * sound: a speaker that is off can take 12–60 s to page, switch its light on
- * and cache. The Media app follows the speaker's fleet snapshot for that
- * (ops:docs/superpowers/specs/2026-12-01-cast-to-hub-speaker-design.md §3).
- * A colour in `skipped`, or a hub error, is a refusal with the hub's words.
+ * Outcomes (`hubAck` on the result):
+ *  - `applied`: the colour is in the command's `applied`. Sent; it does not wait
+ *    for sound (a speaker that is off takes 12–60 s to page, light and cache).
+ *  - `timeout`: the use case reports the colour `unreachable`. An older hub can
+ *    hold `/api/play` past the 30 s request timeout for a speaker that is off
+ *    and play anyway, and SendHubCommand does not say whether it was a timeout
+ *    or a dead network, so every `unreachable` is answered as sent: the Media
+ *    app's 60 s rule on the speaker's own state decides between playing and
+ *    "Didn't connect" (ops:docs/superpowers/specs/2026-12-01-cast-to-hub-speaker-design.md §3).
+ *  - any other skip, or an error the use case throws, is a refusal:
+ *    `ok:false, failedStep:'load', refusal:<code>, error:<plain words>`. The
+ *    skip's own `message` wins over the plain words for its code
+ *    (shared/contracts/media/hubSpeaker.mjs). A reason code is never the error.
  * Nothing here retries.
  *
  * The progress stream is the screen one (`wake-progress` steps on
@@ -30,20 +40,16 @@
  * @module applications/devices/services
  */
 import { decodeItemAction } from '#shared-contracts/media/item-action.mjs';
+import {
+  HUB_SPEAKER_ID_PREFIX, speakerRefusalCode, speakerRefusalText, hubPlayableContentId,
+} from '#shared-contracts/media/hubSpeaker.mjs';
 
-export const HUB_SPEAKER_ID_PREFIX = 'speaker-';
+export { HUB_SPEAKER_ID_PREFIX };
 const HUB_SPEAKER_TYPE = 'speaker';
 
 const PLAY_ITEM_KINDS = new Set(['playNow', 'shuffle']);
 const QUEUE_OPS = new Set(['add', 'play-next', 'playNext', 'playFirst']);
 const NOT_APPLICABLE = ['power', 'verify', 'volume', 'prepare', 'prewarm'];
-
-const SKIP_REASON_TEXT = {
-  contention: 'The playback hub is busy with another command for it',
-  unreachable: 'The playback hub did not answer',
-  'not-found': 'The playback hub has no such speaker',
-  'invalid-target': 'The playback hub does not know that speaker',
-};
 
 /** The hub lane colour of a speaker device, or null for anything else. */
 export function hubSpeakerColor(deviceId, device) {
@@ -60,39 +66,34 @@ function parseVolume(value) {
 }
 
 /**
- * What to play, from a load query: `{ contentId }` or `{ refusal }`.
+ * What to play, from a load query: `{ contentId, kind }` or `{ refusal: <code> }`.
  * The Media app sends `play=<id>` with an `itemAction` (playNow / shuffle /
  * playNext / playFirst / add); automations send `play`, `queue` or `plex`.
+ * Only a Plex rating key can play on the hub (hubPlayableContentId).
  */
 export function speakerPlayRequest(query = {}) {
+  let raw = null; let kind = 'play';
   if (query.itemAction != null && query.itemAction !== '') {
     let action;
     try { action = decodeItemAction(query.itemAction); } catch { action = null; }
-    if (!action) return { refusal: 'The play request could not be read' };
-    if (!PLAY_ITEM_KINDS.has(action.kind)) return { refusal: 'A speaker plays one thing at a time: it has no queue to add to' };
-    return { contentId: action.item.contentId, kind: action.kind };
+    if (!action) return { refusal: 'invalid-request' };
+    if (!PLAY_ITEM_KINDS.has(action.kind)) return { refusal: 'no-queue' };
+    raw = action.item.contentId; kind = action.kind;
+  } else if (QUEUE_OPS.has(query.op) || query['play-next'] != null) {
+    return { refusal: 'no-queue' };
+  } else {
+    raw = ['play', 'queue', 'contentId', 'plex'].map((key) => query[key]).find((v) => typeof v === 'string' && v) ?? null;
+    if (raw === null) return { refusal: 'nothing-to-play' };
   }
-  if (QUEUE_OPS.has(query.op) || query['play-next'] != null) {
-    return { refusal: 'A speaker plays one thing at a time: it has no queue to add to' };
-  }
-  for (const key of ['play', 'queue', 'contentId']) {
-    if (typeof query[key] === 'string' && query[key]) return { contentId: query[key], kind: 'play' };
-  }
-  if (typeof query.plex === 'string' && query.plex) {
-    return { contentId: query.plex.includes(':') ? query.plex : `plex:${query.plex}`, kind: 'play' };
-  }
-  return { refusal: 'Nothing a speaker can play was sent' };
+  const contentId = hubPlayableContentId(raw);
+  return contentId ? { contentId, kind } : { refusal: 'unsupported-source' };
 }
 
-/** The hub's own words for a thrown command error. */
-function hubErrorText(err) {
-  const body = err?.context?.body;
-  if (body && typeof body === 'object') {
-    if (typeof body.error === 'string' && body.error) return body.error;
-    if (typeof body.message === 'string' && body.message) return body.message;
-  }
-  if (typeof body === 'string' && body.trim()) return body.trim();
-  return err?.message || 'The playback hub refused the play';
+/** The refusal code for an error the use case threw. */
+function thrownRefusalCode(err) {
+  if (err?.name === 'EntityNotFoundError') return 'unknown_target';
+  if (err?.name === 'ValidationError') return 'invalid-request';
+  return 'unreachable';
 }
 
 export class HubSpeakerLoad {
@@ -101,12 +102,15 @@ export class HubSpeakerLoad {
   /**
    * @param {Object} deps
    * @param {{ execute(input: {action: string, target: string, contentId?: string, volume?: number|null}):
-   *   Promise<{applied: string[], skipped: Array<{color: string, reason: string}>}> }} deps.sendHubCommand
+   *   Promise<{applied: string[], skipped: Array<{color: string, reason: string, message?: string}>}> }|null} deps.sendHubCommand
+   *   null when the household has no playback hub: every speaker load is refused.
    * @param {{ now(): number }} deps.clock
    * @param {Object} [deps.logger]
    */
-  constructor({ sendHubCommand, clock, logger = console } = {}) {
-    if (typeof sendHubCommand?.execute !== 'function') throw new Error('HubSpeakerLoad requires sendHubCommand');
+  constructor({ sendHubCommand = null, clock, logger = console } = {}) {
+    if (sendHubCommand !== null && typeof sendHubCommand?.execute !== 'function') {
+      throw new Error('HubSpeakerLoad: sendHubCommand must have execute() or be null');
+    }
     if (typeof clock?.now !== 'function') throw new Error('HubSpeakerLoad requires clock');
     this.#sendHubCommand = sendHubCommand;
     this.#clock = clock;
@@ -134,21 +138,22 @@ export class HubSpeakerLoad {
     const color = hubSpeakerColor(deviceId, device);
     const result = { ok: false, deviceId, dispatchId, delivery: 'playback-hub', steps: {}, canProceed: false, allowOverride: false, coldWake: false, cameraAvailable: true };
     const finish = () => { result.totalElapsedMs = this.#clock.now() - startTime; return result; };
-    const refuse = (error, extra = {}) => {
-      emit('load', 'failed', { error, method: 'playback-hub' });
+    const refuse = (code, { message = null, detail = null } = {}) => {
+      const error = (typeof message === 'string' && message.trim()) ? message.trim() : (speakerRefusalText(code) ?? speakerRefusalText('not-applied'));
+      emit('load', 'failed', { error, refusal: code, method: 'playback-hub' });
       result.error = error;
+      result.refusal = code;
       result.failedStep = 'load';
-      result.steps.load = { ok: false, error, ...extra };
-      this.#logger.warn?.('wake-and-load.hub-speaker.refused', { deviceId, dispatchId, color, error, ...extra });
+      result.steps.load = { ok: false, error, refusal: code };
+      this.#logger.warn?.('wake-and-load.hub-speaker.refused', { deviceId, dispatchId, color, refusal: code, error, detail });
       return finish();
     };
 
-    const request = adoptSnapshot
-      ? { refusal: 'A speaker cannot take over a session: send it something to play' }
-      : speakerPlayRequest(query);
+    const request = adoptSnapshot ? { refusal: 'no-handoff' } : speakerPlayRequest(query);
     const volume = parseVolume(query?.volume);
     this.#logger.info?.('wake-and-load.hub-speaker.start', {
       deviceId, dispatchId, color, contentId: request.contentId ?? null, kind: request.kind ?? null, volume,
+      hubConfigured: this.#sendHubCommand !== null,
     });
 
     for (const step of NOT_APPLICABLE) {
@@ -163,6 +168,7 @@ export class HubSpeakerLoad {
     }
 
     emit('load', 'running', { method: 'playback-hub' });
+    if (!this.#sendHubCommand) return refuse('not-set-up');
     if (request.refusal) return refuse(request.refusal);
     if (isCancelled?.()) {
       result.error = 'Dispatch cancelled';
@@ -176,23 +182,28 @@ export class HubSpeakerLoad {
     try {
       commandResult = await this.#sendHubCommand.execute({ action: 'play', target: color, contentId: request.contentId, volume });
     } catch (err) {
-      return refuse(hubErrorText(err), { code: err?.code ?? null });
+      return refuse(thrownRefusalCode(err), { detail: err?.message ?? String(err) });
     }
     const applied = Array.isArray(commandResult?.applied) ? commandResult.applied : [];
+    let hubAck = 'applied';
     if (!applied.includes(color)) {
       const skip = (commandResult?.skipped ?? []).find((s) => s?.color === color) ?? null;
-      const reason = skip?.reason ?? 'not-applied';
-      const why = SKIP_REASON_TEXT[reason] ?? `The playback hub did not take it`;
-      return refuse(`${why} (hub: ${reason})`, { reason });
+      if (skip?.reason !== 'unreachable') {
+        return refuse(speakerRefusalCode(skip?.reason), { message: skip?.message ?? null, detail: skip?.reason ?? null });
+      }
+      // No answer in time (or no answer at all): the hub may still play it.
+      hubAck = 'timeout';
+      this.#logger.warn?.('wake-and-load.hub-speaker.unacknowledged', { deviceId, dispatchId, color, contentId: request.contentId });
     }
 
-    emit('load', 'done', { method: 'playback-hub' });
-    result.steps.load = { ok: true, method: 'playback-hub', contentId: request.contentId };
+    emit('load', 'done', { method: 'playback-hub', hubAck });
+    result.steps.load = { ok: true, method: 'playback-hub', contentId: request.contentId, hubAck };
     result.ok = true;
     result.canProceed = true;
+    result.hubAck = hubAck;
     finish();
-    this.#logger.info?.('wake-and-load.hub-speaker.applied', {
-      deviceId, dispatchId, color, contentId: request.contentId, totalElapsedMs: result.totalElapsedMs,
+    this.#logger.info?.('wake-and-load.hub-speaker.sent', {
+      deviceId, dispatchId, color, contentId: request.contentId, hubAck, totalElapsedMs: result.totalElapsedMs,
     });
     return result;
   }

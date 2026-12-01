@@ -1,42 +1,70 @@
 // A load for a playback-hub speaker (`speaker-<colour>`, `type: speaker`) is a
-// hub play command, not a screen wake-and-load: no power, no readiness check,
-// no prewarm, no WebSocket delivery. See HubSpeakerLoad.mjs.
+// hub play command, not a screen wake-and-load. These run the real
+// SendHubCommand over a fake hub gateway, so the hub's answers reach the load
+// the way they do in production (see HubSpeakerLoad.mjs).
 import { describe, it, expect, vi } from 'vitest';
 import { contentRequiresCamera } from '../../../5_composition/policies/contentRequiresCamera.mjs';
 import { WakeAndLoadService } from './WakeAndLoadService.mjs';
 import { HubSpeakerLoad } from './HubSpeakerLoad.mjs';
+import { InfrastructureError } from '../../../0_system/utils/errors/InfrastructureError.mjs';
+import { ValidationError } from '../../../2_domains/core/errors/ValidationError.mjs';
+import { SendHubCommand } from '../../../../../__app_modules/media/media/server/application/playback-hub/usecases/SendHubCommand.mjs';
+import { FakeHubConfigRepository } from '../../../../../__app_modules/media/media/server/application/playback-hub/test/FakeHubConfigRepository.mjs';
+import { HubConfig } from '../../../../../__app_modules/media/media/server/domain/playback-hub/entities/HubConfig.mjs';
+import { HubDevice } from '../../../../../__app_modules/media/media/server/domain/playback-hub/entities/HubDevice.mjs';
+import { SlotPosition } from '../../../../../__app_modules/media/media/server/domain/playback-hub/value-objects/SlotPosition.mjs';
+import { SlotColor } from '../../../../../__app_modules/media/media/server/domain/playback-hub/value-objects/SlotColor.mjs';
+import { SlotClass } from '../../../../../__app_modules/media/media/server/domain/playback-hub/value-objects/SlotClass.mjs';
+import { VolumeBounds } from '../../../../../__app_modules/media/media/server/domain/playback-hub/value-objects/VolumeBounds.mjs';
 import { idleScreenGateway } from '../../../../../tests/_lib/idleScreenGateway.mjs';
 import { testApplicationRuntime } from '../../../../../tests/_lib/applicationRuntime.mjs';
 
 const logger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
 
-function speakerDevice(id = 'speaker-grey') {
+function hubConfig() {
+  return new HubConfig({ devices: [
+    new HubDevice({ position: new SlotPosition(5), color: new SlotColor('grey'), mac: 'AA:BB:CC:00:00:05',
+      class: new SlotClass('public'), haEntityId: 'switch.test_light', volumeBounds: new VolumeBounds({}) }),
+  ] });
+}
+
+/** A hub gateway answering with plain {applied, skipped} (any reason code, with or without message), or throwing. */
+function fakeGateway(answer) {
+  const calls = [];
   return {
-    id,
-    type: 'speaker',
-    hasCapability: vi.fn(() => false),
-    powerOn: vi.fn(),
-    setVolume: vi.fn(),
-    prepareForContent: vi.fn(),
-    loadContent: vi.fn(),
+    calls,
+    async sendCommand(playCommand, targets) {
+      calls.push({ playCommand, colors: targets.map((d) => d.color.value) });
+      return typeof answer === 'function' ? answer(playCommand, targets) : answer;
+    },
   };
+}
+
+function speakerDevice(id = 'speaker-grey') {
+  return { id, type: 'speaker', hasCapability: vi.fn(() => false), powerOn: vi.fn(), setVolume: vi.fn(),
+    prepareForContent: vi.fn(), loadContent: vi.fn() };
 }
 
 function screenDevice(id = 'test-screen') {
   return {
-    id,
-    type: 'linux-pc',
-    screenPath: `/screen/${id}`,
+    id, type: 'linux-pc', screenPath: `/screen/${id}`,
     hasCapability: vi.fn((cap) => cap === 'contentControl'),
-    powerOn: vi.fn(),
-    setVolume: vi.fn().mockResolvedValue({ ok: true }),
+    powerOn: vi.fn(), setVolume: vi.fn().mockResolvedValue({ ok: true }),
     prepareForContent: vi.fn().mockResolvedValue({ ok: true, coldRestart: false, cameraAvailable: true }),
     loadContent: vi.fn().mockResolvedValue({ ok: true }),
   };
 }
 
-function makeService({ device, execute, prewarmService = null }) {
-  const sendHubCommand = { execute: vi.fn(execute ?? (async ({ target }) => ({ applied: [target], skipped: [] }))) };
+/**
+ * @param {Object} p
+ * @param {Object} [p.gateway] fake hub gateway, run through the real SendHubCommand
+ * @param {Object|null} [p.sendHubCommand] a stand-in use case (null = no hub configured)
+ */
+function makeService({ device = speakerDevice(), gateway = fakeGateway({ applied: ['grey'], skipped: [] }), sendHubCommand, prewarmService = null } = {}) {
+  const repo = new FakeHubConfigRepository();
+  repo.setConfig(hubConfig());
+  const useCase = sendHubCommand !== undefined ? sendHubCommand
+    : new SendHubCommand({ headsetHubGateway: gateway, hubConfigRepository: repo, logger: logger() });
   const publishProgress = vi.fn();
   const readinessPolicy = { isReady: vi.fn() };
   const svc = new WakeAndLoadService({
@@ -46,32 +74,34 @@ function makeService({ device, execute, prewarmService = null }) {
     readinessPolicy,
     screenGateway: idleScreenGateway({ publishProgress }),
     prewarmService,
-    hubSpeakerLoad: new HubSpeakerLoad({ sendHubCommand, clock: { now: () => Date.now() }, logger: logger() }),
+    hubSpeakerLoad: new HubSpeakerLoad({ sendHubCommand: useCase, clock: { now: () => Date.now() }, logger: logger() }),
     logger: logger(),
   });
-  return { svc, sendHubCommand, publishProgress, readinessPolicy };
+  return { svc, gateway, publishProgress, readinessPolicy, device };
 }
 
 const steps = (publishProgress) => publishProgress.mock.calls.map(([e]) => `${e.step}:${e.status}`);
+const play = (svc, query = { play: 'plex:100001' }, options) => svc.execute('speaker-grey', query, options);
 
 describe('WakeAndLoadService: a load for a hub speaker', () => {
-  it('plays through the hub command with the colour and the content id, and runs no screen step', async () => {
-    const device = speakerDevice();
+  it('applied: plays through the hub with the colour and content id, and runs no screen step', async () => {
     const prewarmService = { prewarm: vi.fn() };
-    const { svc, sendHubCommand, publishProgress, readinessPolicy } = makeService({ device, prewarmService });
+    const { svc, gateway, publishProgress, readinessPolicy, device } = makeService({ prewarmService });
     const itemAction = { kind: 'playNow', operationId: 'op-1', tappedAt: 1, item: { contentId: 'plex:100001', title: 'Test playlist' } };
 
-    const result = await svc.execute('speaker-grey', { play: 'plex:100001', itemAction: JSON.stringify(itemAction) }, { dispatchId: 'd-1' });
+    const result = await play(svc, { play: 'plex:100001', itemAction: JSON.stringify(itemAction) }, { dispatchId: 'd-1' });
 
-    expect(sendHubCommand.execute).toHaveBeenCalledTimes(1);
-    expect(sendHubCommand.execute).toHaveBeenCalledWith({ action: 'play', target: 'grey', contentId: 'plex:100001', volume: null });
+    expect(gateway.calls).toHaveLength(1);
+    expect(gateway.calls[0].colors).toEqual(['grey']);
+    expect(gateway.calls[0].playCommand.action).toBe('play');
+    expect(gateway.calls[0].playCommand.queue.toString()).toBe('plex:100001');
     expect(device.powerOn).not.toHaveBeenCalled();
     expect(device.prepareForContent).not.toHaveBeenCalled();
     expect(device.loadContent).not.toHaveBeenCalled();
     expect(readinessPolicy.isReady).not.toHaveBeenCalled();
     expect(prewarmService.prewarm).not.toHaveBeenCalled();
     expect(result).toMatchObject({ ok: true, deviceId: 'speaker-grey', dispatchId: 'd-1', delivery: 'playback-hub' });
-    // The Media app's progress line gets every step, the inapplicable ones marked skipped.
+    expect(result.hubAck).toBe('applied');
     expect(steps(publishProgress)).toEqual([
       'power:skipped', 'verify:skipped', 'volume:skipped', 'prepare:skipped', 'prewarm:skipped',
       'load:running', 'load:done',
@@ -79,87 +109,148 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(publishProgress.mock.calls.every(([e]) => e.dispatchId === 'd-1' && e.deviceId === 'speaker-grey')).toBe(true);
   });
 
-  it('takes the content id from a plain play query, and the volume when one is asked', async () => {
-    const { svc, sendHubCommand, publishProgress } = makeService({ device: speakerDevice() });
-    const result = await svc.execute('speaker-grey', { play: 'plex:100002', volume: '35' });
-    expect(sendHubCommand.execute).toHaveBeenCalledWith({ action: 'play', target: 'grey', contentId: 'plex:100002', volume: 35 });
+  it('takes a bare Plex key, and the volume when one is asked', async () => {
+    const { svc, gateway, publishProgress } = makeService();
+    const result = await play(svc, { plex: '100002', volume: '35' });
+    expect(gateway.calls[0].playCommand.queue.toString()).toBe('plex:100002');
+    expect(gateway.calls[0].playCommand.volume).toBe(35);
     expect(result.ok).toBe(true);
     expect(steps(publishProgress)).toContain('volume:done');
   });
 
-  it('a colour the hub skipped is a refusal with the hub reason, and nothing is retried', async () => {
-    const { svc, sendHubCommand, publishProgress } = makeService({
-      device: speakerDevice(),
-      execute: async () => ({ applied: [], skipped: [{ color: 'grey', reason: 'contention' }] }),
-    });
-    const result = await svc.execute('speaker-grey', { play: 'plex:100001' });
-    expect(result.ok).toBe(false);
-    expect(result.failedStep).toBe('load');
-    expect(result.error).toMatch(/contention/);
+  it('contention (older hubs, a 409): a refusal in plain words, never a code', async () => {
+    const { svc, publishProgress } = makeService({ gateway: fakeGateway({ applied: [], skipped: [{ color: 'grey', reason: 'contention' }] }) });
+    const result = await play(svc);
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'contention', error: 'The speaker is busy with another request' });
     expect(steps(publishProgress).at(-1)).toBe('load:failed');
     expect(publishProgress.mock.calls.at(-1)[0].error).toBe(result.error);
-    expect(sendHubCommand.execute).toHaveBeenCalledTimes(1);
   });
 
-  it('a hub error is a refusal carrying the hub error text', async () => {
-    const hubError = Object.assign(new Error('playback hub /api/play returned 409'), {
-      name: 'InfrastructureError', context: { status: 409, body: { ok: false, error: 'grey is in use by a schedule' } },
+  it('unreachable from a hub timeout: answered as sent, so the speaker\'s own state decides', async () => {
+    const { svc, publishProgress } = makeService({ gateway: fakeGateway(() => {
+      throw new InfrastructureError('playback hub /api/play timed out', { code: 'HUB_TIMEOUT' });
+    }) });
+    const result = await play(svc);
+    expect(result).toMatchObject({ ok: true, delivery: 'playback-hub', hubAck: 'timeout' });
+    expect(result.failedStep).toBeUndefined();
+    expect(steps(publishProgress).at(-1)).toBe('load:done');
+    expect(publishProgress.mock.calls.at(-1)[0].hubAck).toBe('timeout');
+  });
+
+  it('unreachable from a network error: SendHubCommand does not say which, so it is answered as sent too', async () => {
+    const { svc } = makeService({ gateway: fakeGateway(() => {
+      throw new InfrastructureError('connect ECONNREFUSED', { code: 'HUB_NETWORK' });
+    }) });
+    expect(await play(svc)).toMatchObject({ ok: true, hubAck: 'timeout' });
+  });
+
+  it('not found: a colour the hub config does not have is refused in plain words', async () => {
+    const { svc, gateway } = makeService({ device: speakerDevice('speaker-violet') });
+    const result = await svc.execute('speaker-violet', { play: 'plex:100001' });
+    expect(gateway.calls).toHaveLength(0);
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'unknown_target', error: "The playback hub doesn't know this speaker" });
+  });
+
+  it('validation: a command the use case rejects is refused in plain words', async () => {
+    const sendHubCommand = { execute: vi.fn(async () => { throw new ValidationError('volume must be a number 0-100', { code: 'INVALID_PLAY_COMMAND' }); }) };
+    const { svc } = makeService({ sendHubCommand });
+    const result = await play(svc);
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'invalid-request', error: "The play request couldn't be read" });
+  });
+
+  describe('the agreed hub skip codes', () => {
+    // Today's CommandResult only admits the older reasons and drops `message`;
+    // the hub side widens both. Until it ships, a stand-in use case answers
+    // with the agreed shape: { applied, skipped: [{ color, reason, message? }] }.
+    const answering = (skipped) => ({ execute: vi.fn(async () => ({ applied: [], skipped })) });
+    const plain = {
+      unknown_target: "The playback hub doesn't know this speaker",
+      session_ended: "The speaker's session ended before it could play",
+      not_allowed: "The speaker isn't allowed to play this now",
+      not_playing: "The speaker isn't playing",
+      released: 'The playback hub has let go of this speaker',
+      failed: "The speaker couldn't start",
+    };
+    for (const [reason, words] of Object.entries(plain)) {
+      it(`${reason} without a message reads its plain words`, async () => {
+        const { svc } = makeService({ sendHubCommand: answering([{ color: 'grey', reason }]) });
+        expect(await play(svc)).toMatchObject({ ok: false, failedStep: 'load', refusal: reason, error: words });
+      });
+    }
+
+    it('a skip\'s own message wins', async () => {
+      const { svc } = makeService({ sendHubCommand: answering([
+        { color: 'grey', reason: 'not_allowed', message: 'The upstairs speaker is off limits after nine.' },
+      ]) });
+      expect(await play(svc)).toMatchObject({ ok: false, refusal: 'not_allowed', error: 'The upstairs speaker is off limits after nine.' });
     });
-    const { svc } = makeService({ device: speakerDevice(), execute: async () => { throw hubError; } });
-    const result = await svc.execute('speaker-grey', { play: 'plex:100001' });
-    expect(result).toMatchObject({ ok: false, failedStep: 'load', error: 'grey is in use by a schedule' });
+
+    it('a skip for another colour does not refuse ours', async () => {
+      const { svc } = makeService({ gateway: fakeGateway({ applied: ['grey'], skipped: [{ color: 'red', reason: 'contention' }] }) });
+      expect(await play(svc)).toMatchObject({ ok: true, hubAck: 'applied' });
+    });
   });
 
-  it('a hub error without a body falls back to its message', async () => {
-    const { svc } = makeService({ device: speakerDevice(), execute: async () => { throw new Error('playback hub timed out'); } });
-    const result = await svc.execute('speaker-grey', { play: 'plex:100001' });
-    expect(result).toMatchObject({ ok: false, failedStep: 'load', error: 'playback hub timed out' });
+  it('no hub configured: refused at once, never sent down the screen path', async () => {
+    const { svc, device, publishProgress } = makeService({ sendHubCommand: null });
+    const result = await play(svc);
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'not-set-up', error: 'The playback hub is not set up' });
+    expect(device.loadContent).not.toHaveBeenCalled();
+    expect(device.prepareForContent).not.toHaveBeenCalled();
+    expect(steps(publishProgress)).not.toContain('power:running');
+  });
+
+  it('a source the hub cannot play is refused before the hub is asked', async () => {
+    const { svc, gateway } = makeService();
+    for (const contentId of ['files:sounds/chime.mp3', 'youtube:abc123', 'hymn:113', 'plex:abc']) {
+      const result = await play(svc, { play: contentId });
+      expect(result).toMatchObject({ ok: false, refusal: 'unsupported-source', error: "This can't play on a speaker" });
+    }
+    expect(gateway.calls).toHaveLength(0);
   });
 
   it('an add or play-next is refused: a speaker has no queue to add to', async () => {
-    const { svc, sendHubCommand } = makeService({ device: speakerDevice() });
+    const { svc, gateway } = makeService();
     const itemAction = { kind: 'add', operationId: 'op-2', tappedAt: 1, item: { contentId: 'plex:100003' } };
-    const result = await svc.execute('speaker-grey', { queue: 'plex:100003', op: 'add', itemAction });
-    expect(sendHubCommand.execute).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ ok: false, failedStep: 'load' });
-    expect(result.error).toMatch(/speaker/i);
+    const result = await play(svc, { queue: 'plex:100003', op: 'add', itemAction });
+    expect(gateway.calls).toHaveLength(0);
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-queue' });
   });
 
   it('a load with nothing to play is refused without calling the hub', async () => {
-    const { svc, sendHubCommand } = makeService({ device: speakerDevice() });
-    const result = await svc.execute('speaker-grey', { open: 'menu' });
-    expect(sendHubCommand.execute).not.toHaveBeenCalled();
-    expect(result.ok).toBe(false);
+    const { svc, gateway } = makeService();
+    expect(await play(svc, { open: 'menu' })).toMatchObject({ ok: false, refusal: 'nothing-to-play' });
+    expect(gateway.calls).toHaveLength(0);
   });
 
   it('a hand-off (adopt snapshot) to a speaker is refused without calling the hub', async () => {
-    const { svc, sendHubCommand } = makeService({ device: speakerDevice() });
-    const result = await svc.execute('speaker-grey', {}, { dispatchId: 'd-3', adoptSnapshot: { currentItem: { contentId: 'plex:1' } } });
-    expect(sendHubCommand.execute).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ ok: false, failedStep: 'load' });
+    const { svc, gateway } = makeService();
+    const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: { currentItem: { contentId: 'plex:1' } } });
+    expect(gateway.calls).toHaveLength(0);
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-handoff' });
   });
 
   it('an undone tap is not sent to the hub', async () => {
-    const { svc, sendHubCommand } = makeService({ device: speakerDevice() });
-    const result = await svc.execute('speaker-grey', { play: 'plex:100001' }, { isCancelled: () => true });
-    expect(sendHubCommand.execute).not.toHaveBeenCalled();
+    const { svc, gateway } = makeService();
+    const result = await play(svc, { play: 'plex:100001' }, { isCancelled: () => true });
+    expect(gateway.calls).toHaveLength(0);
     expect(result).toMatchObject({ ok: false, cancelled: true });
   });
 
   it('a screen device still runs the screen steps and never calls the hub', async () => {
     const device = screenDevice();
-    const { svc, sendHubCommand, publishProgress } = makeService({ device });
+    const { svc, gateway, publishProgress } = makeService({ device });
     await svc.execute('test-screen', { play: 'plex:100001' });
-    expect(sendHubCommand.execute).not.toHaveBeenCalled();
+    expect(gateway.calls).toHaveLength(0);
     expect(device.prepareForContent).toHaveBeenCalled();
     expect(steps(publishProgress)[0]).toBe('power:running');
   });
 
   it('a speaker-named device that is not a speaker is treated as a screen', async () => {
-    const device = { ...screenDevice('speaker-oddball') };
-    const { svc, sendHubCommand } = makeService({ device });
+    const device = screenDevice('speaker-oddball');
+    const { svc, gateway } = makeService({ device });
     await svc.execute('speaker-oddball', { play: 'plex:100001' });
-    expect(sendHubCommand.execute).not.toHaveBeenCalled();
+    expect(gateway.calls).toHaveLength(0);
     expect(device.prepareForContent).toHaveBeenCalled();
   });
 });

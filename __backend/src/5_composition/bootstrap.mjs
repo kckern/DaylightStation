@@ -1129,10 +1129,9 @@ export function createWakeAndLoadService(config) {
     sendPush: config.sendPush ?? null,
     commandHandlerLivenessService,
     deviceLivenessService,
-    // A load for a playback-hub speaker is the hub's play command, not a screen load.
-    hubSpeakerLoad: sendHubCommand
-      ? new HubSpeakerLoad({ sendHubCommand, clock: { now: () => Date.now() }, logger })
-      : null,
+    // A load for a playback-hub speaker is the hub's play command, never a
+    // screen load: built without a hub too, when it refuses every speaker load.
+    hubSpeakerLoad: new HubSpeakerLoad({ sendHubCommand, clock: { now: () => Date.now() }, logger }),
     clock: { now: () => Date.now() },
     createDispatchId: crypto.randomUUID,
     scheduler: new NodeApplicationScheduler(),

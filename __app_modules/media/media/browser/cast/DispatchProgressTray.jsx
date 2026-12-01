@@ -21,7 +21,7 @@ import { useDevice } from "../fleet/useDevice.js";
 import { useFleetContext } from "../fleet/useFleetContext.js";
 import { deviceName } from "../fleet/deviceDisplay.js";
 import { useNav } from "../shell/NavProvider.jsx";
-import { friendlyStepLabel, friendlyStepPhrase, deviceKind, notSentReason, heldForFileRepair } from "./castCopy.js";
+import { friendlyStepLabel, friendlyStepPhrase, deviceKind, notSentReason, heldForFileRepair, speakerRefusal } from "./castCopy.js";
 import { pickHandlePlay } from "../shell/screenHandleModel.js";
 import { rowPhase } from "./dispatchRowPhase.js";
 import mediaLog from "../logging/mediaLog.js";
@@ -197,11 +197,8 @@ function localCopy(d, phase, name) {
   };
 }
 
-/** The playback hub's own words for a refused play to a speaker, or null. */
-function hubRefusal(d) {
-  if (!isHubSpeaker(d.targetId ?? d.deviceId)) return null;
-  return typeof d.error === 'string' && d.error && d.error !== 'unknown' ? d.error : null;
-}
+/** Why a play to a playback-hub speaker was refused, in plain words, or null. */
+const hubRefusal = (d) => speakerRefusal(d);
 
 function farCopy(d, phase, name, kind) {
   const rawTitle = d.item?.title ?? d.title ?? null;

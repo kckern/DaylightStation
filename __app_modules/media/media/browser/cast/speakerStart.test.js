@@ -4,7 +4,7 @@ import { isHubSpeaker, speakerStartResolution, speakerStartDueAt, SPEAKER_CONNEC
 const T0 = Date.parse('2026-12-01T12:00:00.000Z');
 const sent = (over = {}) => ({
   attemptId: 'a1', targetId: 'speaker-grey', distance: 'far', kind: 'play', status: 'success', phase: 'sent',
-  succeededAt: new Date(T0).toISOString(), item: { contentId: 'plex:100001' }, ...over,
+  sentAt: new Date(T0).toISOString(), item: { contentId: 'plex:100001' }, ...over,
 });
 const playing = { snapshot: { state: 'playing', currentItem: { contentId: 'plex:200002' } } };
 
@@ -52,6 +52,12 @@ describe('speakerStartResolution', () => {
 });
 
 describe('speakerStartDueAt', () => {
+  it('counts from when the record entered sent, never from updatedAt (it moves on every update)', () => {
+    const noSentAt = sent({ sentAt: undefined, updatedAt: new Date(T0 + 50_000).toISOString(), createdAt: new Date(T0).toISOString() });
+    expect(speakerStartDueAt(noSentAt)).toBeNull();
+    expect(speakerStartDueAt(sent({ updatedAt: new Date(T0 + 50_000).toISOString() }))).toBe(T0 + SPEAKER_CONNECT_TIMEOUT_MS);
+  });
+
   it('is 60 s after the hub took the play, for a speaker start still waiting', () => {
     expect(speakerStartDueAt(sent())).toBe(T0 + SPEAKER_CONNECT_TIMEOUT_MS);
     expect(speakerStartDueAt(sent({ phase: 'confirmed', outcome: 'confirmed' }))).toBeNull();

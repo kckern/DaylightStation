@@ -14,8 +14,9 @@
 //
 // Spec: ops:docs/superpowers/specs/2026-12-01-cast-to-hub-speaker-design.md §3.
 import { outcomePhase } from './dispatchReducer.js';
+import { HUB_SPEAKER_ID_PREFIX } from '../../../../../shared/contracts/media/hubSpeaker.mjs';
 
-export const HUB_SPEAKER_ID_PREFIX = 'speaker-';
+export { HUB_SPEAKER_ID_PREFIX };
 export const SPEAKER_CONNECT_TIMEOUT_MS = 60_000;
 export const SPEAKER_DID_NOT_CONNECT = 'speaker-did-not-connect';
 export const SPEAKER_REPORTED_PLAYING = 'speaker-reported-playing';
@@ -43,7 +44,9 @@ function readsPlaying(entry) {
 /** When a waiting speaker start reads "Didn't connect" (ms epoch), or null. */
 export function speakerStartDueAt(record) {
   if (!isSpeakerStart(record) || (record.phase ?? outcomePhase(record)) !== 'sent') return null;
-  const since = Date.parse(record.succeededAt ?? record.updatedAt ?? record.createdAt ?? '');
+  // When the record entered `sent`, stored once by the reducer. Never
+  // updatedAt: it moves on every step and would push the deadline back.
+  const since = Date.parse(record.sentAt ?? '');
   return Number.isFinite(since) ? since + SPEAKER_CONNECT_TIMEOUT_MS : null;
 }
 
