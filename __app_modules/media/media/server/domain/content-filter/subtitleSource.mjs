@@ -38,11 +38,15 @@ export function pickSubtitleStreams(part, { audioLanguage } = {}) {
   return { streams, reason: null };
 }
 
-/** Subtitle bytes or text -> [{ start, end, text }] sorted by start, empty text dropped. */
-export function subtitleLines(bytes, codecHint) {
+/**
+ * Subtitle bytes or text -> [{ start, end, text }] sorted by start, empty text dropped.
+ * Lowercased like `parseSrt`; `keepCase: true` keeps the subtitle's own case (what Jev and a
+ * parent read as evidence).
+ */
+export function subtitleLines(bytes, codecHint, { keepCase = false } = {}) {
   const text = typeof bytes === 'string' ? bytes : decodeSubtitleBytes(bytes);
   const { vtt } = toWebVtt(text, codecHint);
-  return parseSrt(vtt).filter((l) => l.text).sort((a, b) => a.start - b.start);
+  return parseSrt(vtt, { keepCase }).filter((l) => l.text).sort((a, b) => a.start - b.start);
 }
 
 /** Does the stream's clock fit this copy of the film? An unknown runtime fits. */

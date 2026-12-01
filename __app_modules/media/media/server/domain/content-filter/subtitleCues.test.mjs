@@ -191,4 +191,8 @@ describe('subtitleEdl', () => {
     expect(edl.cues.map((c) => c.id)).toEqual([early.id, late.id]);
     expect(isSubtitlesFilm(edl)).toBe(true);
   });
+  it('an unread span keeps the reason the pass gave for it', () => {
+    const edl = subtitleEdl({ ...base, cues: [wordCue(hit, line, null, opts)], unread: [{ in: 20, out: 30, reason: 'timeout' }, { in: 50, out: 60 }] });
+    expect(edl.subtitles.unread).toEqual([{ in: 20, out: 30, reason: 'timeout' }, { in: 50, out: 60 }]);
+  });
 });

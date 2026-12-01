@@ -36,6 +36,11 @@ describe('subtitleSource', () => {
     expect(lines.map((l) => l.start)).toEqual([1, 3.5, 5]);
     expect(lines[0].text).toBe('- first speaker - the tower is near');
   });
+  it('keeps the subtitle case only when asked', () => {
+    const srt = '1\n00:00:01,000 --> 00:00:02,000\nThe Tower is NEAR\n';
+    expect(subtitleLines(srt, 'srt')[0].text).toBe('the tower is near');
+    expect(subtitleLines(srt, 'srt', { keepCase: true })[0].text).toBe('The Tower is NEAR');
+  });
   it('reads ASS dialogue lines', () => {
     const ass = '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,{\\i1}the bridge{\\i0}\\Nis out\n';
     expect(subtitleLines(ass, 'ass')).toEqual([{ start: 2, end: 3.5, text: 'the bridge is out' }]);

@@ -172,7 +172,8 @@ function mergeTwo(a, b) {
  * `source: subtitles` cue list in time order.
  * @param {object} p
  * @param {{ total: number, read: number, failed: number }} p.stretches
- * @param {Array<{ in: number, out: number }>} p.unread - spans of stretches Jev did not answer
+ * @param {Array<{ in: number, out: number, reason?: string }>} p.unread - spans of stretches Jev did not answer,
+ *   with why (`timeout`, `failed`, `malformed`) when the pass knows it
  */
 export function subtitleEdl({ ratingKey, title = null, year = null, runtimeSec = null, stream = {}, lines = [], cues = [],
   stretches = { total: 0, read: 0, failed: 0 }, unread = [], linesPerBatch = SUBTITLE_PASS_DEFAULTS.linesPerBatch, model = null, at = null }) {
@@ -182,7 +183,7 @@ export function subtitleEdl({ ratingKey, title = null, year = null, runtimeSec =
     forced: !!stream?.forced, hearingImpaired: !!stream?.hearingImpaired,
     lines: lines?.length || 0,
     stretches: { total: stretches?.total ?? 0, read: stretches?.read ?? 0, failed: stretches?.failed ?? 0 },
-    unread: (unread || []).map((u) => ({ in: u.in, out: u.out })),
+    unread: (unread || []).map((u) => ({ in: u.in, out: u.out, ...(u.reason ? { reason: u.reason } : {}) })),
     linesPerBatch, model, at,
   };
   const head = { contentId: `plex:${rk}`, title, year };
