@@ -283,6 +283,18 @@ describe('ExerciseRun — score material, handed down as props', () => {
       expect(h.log.info).toHaveBeenCalledWith('piano.learn.trouble-spots.hold', expect.objectContaining({ flagged: 1, endedBy: 'key' }));
     });
 
+    it('a host that knows nothing of the hold (no onHoldEnd) keeps the old order: hold the badges, then report once, one argument', async () => {
+      const current = learn({ onHoldEnd: undefined });
+      const view = render(<ExerciseRun {...current} />);
+      await screen.findByText('Play the first note to begin.');
+      flaggedTake(view, current);
+      await waitFor(() => expect(h.log.info).toHaveBeenCalledWith('piano.exercise-resolve-held', expect.objectContaining({ trouble: true })));
+      expect(current.onPassed).not.toHaveBeenCalled();
+      press(view, current, 72);
+      expect(current.onPassed).toHaveBeenCalledTimes(1);
+      expect(current.onPassed.mock.calls[0]).toHaveLength(1);
+    });
+
     it('keeps the pass when the take unmounts mid-hold: reported once, never again, no hold end', async () => {
       const current = learn();
       const view = render(<ExerciseRun {...current} />);

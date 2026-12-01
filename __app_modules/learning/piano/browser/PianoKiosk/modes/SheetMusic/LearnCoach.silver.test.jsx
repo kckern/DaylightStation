@@ -1,10 +1,11 @@
+import { useEffect } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LearnCoach, { PASSAGE_CEREMONY_MS, PIECE_CEREMONY_MS } from './LearnCoach.jsx';
 import { applyCoachEvent, createCoachPlan, projectCoach } from '../../../../../../../shared/music/learnCoach.mjs';
 import { OLD_SILVER_POLICY } from '../../../../../../../shared/music/__fixtures__/oldSilverPolicy.mjs';
 
-const h = vi.hoisted(() => ({ lab: null, chime: null }));
+const h = vi.hoisted(() => ({ lab: null, chime: null, mounts: 0 }));
 h.chime = vi.fn(() => true);
 vi.mock('./passageChime.js', () => ({ playPassageChime: (...args) => h.chime(...args) }));
 vi.mock('../../../ui/icons/Icon.jsx', () => ({ default: ({ name }) => <i data-icon={name} /> }));
@@ -12,7 +13,7 @@ vi.mock('../../PianoUserContext.jsx', () => ({ usePianoUser: () => ({ currentUse
 vi.mock('../../PianoMidiContext.jsx', () => ({ usePianoMidi: () => ({ connected: true }) }));
 vi.mock('../../PianoConfig.jsx', () => ({ usePianoKioskConfigOptional: () => ({ config: { timezone: 'UTC' } }) }));
 vi.mock('../Exercises/ScorePassage.jsx', () => ({ default: () => <div>Passage music</div> }));
-vi.mock('./LearnLab.jsx', () => ({ default: (props) => { h.lab = props; return <div>Drill surface{props.ceremony}{props.extraControls}{props.resultLabel && <strong>{props.resultLabel}</strong>}{props.resultActions}<footer>{props.railStart}{props.railEnd}</footer></div>; } }));
+vi.mock('./LearnLab.jsx', () => ({ default: (props) => { h.lab = props; useEffect(() => { h.mounts += 1; }, []); return <div>Drill surface{props.ceremony}{props.extraControls}{props.resultLabel && <strong>{props.resultLabel}</strong>}{props.resultActions}<footer>{props.railStart}{props.railEnd}</footer></div>; } }));
 
 const seg = (id, a, b) => ({ id, label: `Passage ${id}`, barLabel: `Bars ${a + 1}–${b + 1}`, inMeasure: a, outMeasure: b, playableParts: ['rh', 'lh'] });
 const planOf = (segments) => createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: { testOutFirst: false, ...OLD_SILVER_POLICY } });
@@ -248,6 +249,60 @@ describe('Silver in LearnCoach', () => {
       fireEvent.click(button('Come back to this later'));
       expect(t.coach.setAside).toHaveBeenCalledTimes(1);
       expect(t.coach.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('a held pass whose rep card was dismissed during the hold still advances when the hold ends (no stranded take)', async () => {
+      const t = setup();
+      await reportHeld('c1');
+      t.refresh(); t.view.rerender(t.ui());
+      // The rep card waits for the hold: nothing to dismiss early, and an early dismissal cannot drop the pending advance.
+      expect(h.lab.card).toBeNull();
+      act(() => h.lab.onCardDone());
+      act(() => h.lab.onHoldEnd());
+      expect(h.lab.coachingTask.key).not.toBe(t.right.key);
+      expect(h.lab.card).not.toBeNull();
+    });
+
+    it('a remount mid-hold without onHoldEnd (a new take starting) leaves the coach able to advance', async () => {
+      const t = setup();
+      await reportHeld('r1');
+      t.refresh(); t.view.rerender(t.ui());
+      act(() => h.lab.onStarted());
+      await act(async () => { h.lab.onOutcome(clean('r2')); });
+      t.refresh(); t.view.rerender(t.ui());
+      expect(h.lab.coachingTask.key).not.toBe(t.right.key);
+    });
+
+    it('a run-pass the coach does not count follows the next take of the same step after the hold, with its words shown during it', async () => {
+      const t = setup();
+      const before = h.mounts;
+      // The run passed it (verdict) but the coach counts the notes as not clean enough.
+      await act(async () => { h.lab.onStarted(); h.lab.onOutcome({ ...messy('d1'), verdict: { passed: true } }, { held: true }); });
+      t.refresh(); t.view.rerender(t.ui());
+      expect(h.mounts).toBe(before);
+      expect(h.lab.holdCaption).toBe('Work on these notes');
+      act(() => h.lab.onHoldEnd());
+      expect(h.mounts).toBe(before + 1);
+      expect(h.lab.coachingTask.key).toBe(t.right.key);
+      expect(h.lab.holdCaption).toBeNull();
+    });
+
+    it('a held "close" Silver take (the allowance cannot help) shows its words, then the next take of the same check', async () => {
+      const plan = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments: [seg('a', 0, 3)], tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: { testOutFirst: false } });
+      const check = plan.tasks.find((t) => t.assist === 'none');
+      const take = (id, cleanliness) => ({ ...clean(id), criteria: { completeness: 1, cleanliness } });
+      let state = null;
+      for (let i = 0; i < 5; i += 1) state = apply(state, plan, check, take(`f${i}`, 0.5));
+      state = apply(state, plan, check, take('a1', 0.96));
+      const coach = fakeCoach(plan, state, '2026-11-18');
+      render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />);
+      act(() => h.lab.onPickStep({ id: check.key }));
+      const before = h.mounts;
+      await act(async () => { h.lab.onStarted(); h.lab.onOutcome({ ...take('c1', 0.96), verdict: { passed: true } }, { held: true }); });
+      expect(h.lab.holdCaption).toBe('Close: now one with no wrong notes');
+      act(() => h.lab.onHoldEnd());
+      expect(h.mounts).toBe(before + 1);
+      expect(h.lab.coachingTask.key).toBe(check.key);
     });
 
     it('a pass that arrives after the drill closed is still recorded, once, and sets no screen state', async () => {

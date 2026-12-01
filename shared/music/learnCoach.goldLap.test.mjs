@@ -90,3 +90,23 @@ describe('the Gold lap is one interleaved order for every piece', () => {
     expect(view(plan, state).piece.nextPassageId).toBe('join:p1:p2');
   });
 });
+
+describe('a Gold lap never has no target', () => {
+  it('a join without Silver (the piece was played through first) is a stop on its next Silver step once both halves have Gold', () => {
+    const four = planOf(4, OLD_SILVER_POLICY);
+    let state = ['p1', 'p2', 'p3', 'p4', 'join:p1:p4'].reduce((acc, id) => play(acc, four, check(four, id), result(1)), undefined);
+    for (const id of ['p1', 'p2', 'p3', 'p4']) state = gold(state, four, id);
+    const p = view(four, state);
+    expect(p.lap).toBe('gold');
+    expect(p.recommended).toMatchObject({ passageId: 'join:p1:p2', track: 'silver' });
+    expect(p.piece.nextPassageId).toBe('join:p1:p2');
+    // Once it has Silver and Gold the lap moves on to the next pair.
+    state = gold(play(state, four, check(four, 'join:p1:p2'), result(1)), four, 'join:p1:p2');
+    expect(view(four, state).recommended).toMatchObject({ passageId: 'join:p3:p4', track: 'silver' });
+  });
+
+  it('piece.nextPassageId is the recommended unit, always', () => {
+    const state = held();
+    expect(view(plan, state).piece.nextPassageId).toBe(view(plan, state).recommended.passageId);
+  });
+});

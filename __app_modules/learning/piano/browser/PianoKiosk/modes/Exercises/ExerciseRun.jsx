@@ -399,6 +399,7 @@ export function runPassed(result, { challenge = false, passScore = null } = {}) 
  *   reports at once with `{ held: true }` and then holds its finished staff (badges) before the host starts the next take:
  *   `onHoldEnd` says the hold is over (any piano key, or TROUBLE_HOLD_MS). Every other pass reports after the resolve hold.
  * @param {(() => void)} [props.onHoldEnd] The trouble-spot hold ended; the host may start the next take.
+ * @param {string|null} [props.holdCaption] The host's words for the status slot during the hold (default: the circled-notes line).
  * @param {((result:object)=>void)} [props.onFailed] A JUDGED attempt that did
  *   not pass — one the child actually played. Two results reach it: a
  *   `completed` attempt below its bar, and a `timeout` one, which is a free
@@ -472,7 +473,7 @@ export function runPassed(result, { challenge = false, passScore = null } = {}) 
 const PEDAL_CONTROLLERS = Object.freeze([64, 66, 67]);
 const NO_TARGETS = new Map();
 
-export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, onUnavailable }) {
+export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, holdCaption = null, onUnavailable }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-exercise-run' }), []);
   const { currentUser } = usePianoUser();
   const { activeNotes: pressedNotes } = usePianoMidiNotes();
@@ -1180,7 +1181,9 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       ? troubleSpots(wrongTallyRef.current, askEventsOf(instance, snapshot).map((event) => event.id)).flagged.length : 0;
     // RECORD FIRST: a pass with trouble spots is reported the moment it resolves, so nothing that happens to the take
     // during the hold (a tap, a remount, leaving) can lose it. The hold only delays the NEXT take (`onHoldEnd`).
-    if (flagged > 0) { firePass({ held: true }); holdTrouble(flagged, () => onHoldEndRef.current?.()); }
+    // Only a host that handles the hold (it passed `onHoldEnd`) gets the pass first; any other keeps its old order.
+    if (flagged > 0 && onHoldEndRef.current) { firePass({ held: true }); holdTrouble(flagged, () => onHoldEndRef.current()); }
+    else if (flagged > 0) holdTrouble(flagged, () => firePass());
     else holdResolve('passed', () => firePass(), true);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once, when the take passes
   }, [judgedResult, resultPassed, onPassed, logger, holdResolve, holdTrouble]);
@@ -2333,7 +2336,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
         <div className="piano-exercise-run__rail-steps">{listenRail ?? runProgress ?? standingInstruction}</div>
         <div className="piano-exercise-run__rail-tally">{tally}</div>
       </>, railSlot)}
-      {promptSlot && createPortal(<>{counts}{railOnward}{troubleHold && <p className="piano-exercise-run__next" data-ready="true" role="status">Circled notes took extra tries</p>}</>, promptSlot)}
+      {promptSlot && createPortal(<>{counts}{railOnward}{troubleHold && <p className="piano-exercise-run__next" data-ready="true" role="status">{holdCaption ?? 'Circled notes took extra tries'}</p>}</>, promptSlot)}
       {!railSlot && <div className="piano-exercise-run__rail">
       {/* A DRILL SAYS WHERE YOU ARE, NOT WHAT TO DO. Inside a multi-set program
           the pills carry the position and the placard carries the subject, and

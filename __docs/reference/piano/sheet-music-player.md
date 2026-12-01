@@ -722,7 +722,8 @@ states are written. A one-passage piece has no joins; its Bronze is piece Silver
    is the unit's clean Silver check when it is *held* (Silver earned under an older bar, the new one
    not met: "Play it with no wrong notes to open Gold"), else its next Gold step. The target is the first
    unit not yet Gold; a join is never the target before both halves have Gold, and a unit set aside today
-   goes to the back. The target is ONE value, `projection.recommended` with `piece.nextPassageId` (null
+   goes to the back. A join with no Silver yet (the piece was played through first) is a stop on its next Silver
+   step once both its halves have Gold. The target is ONE value, `projection.recommended` with `piece.nextPassageId` (null
    before piece Silver), and the passage rail, the home strip and the step after a celebration read only
    those. The rhythm and metronome steps are Gold-lap steps.
 4. **Diamond**: Polish.
@@ -2487,7 +2488,11 @@ It applies to every learner; it is not gated by `sheetmusic.learners`.
   or `TROUBLE_HOLD_MS` (6 s), and only then tells the host (`onHoldEnd`) to start the next take. Any tap during the
   hold (Listen, Later, a step) is safe: the result is already saved, and a new take that begins under the hold ends
   it. The key that ends the hold is already down when the next take is installed, so it is never one of its notes.
-  A pass that arrives as the drill closes is still recorded once (by `assessmentId`). A clean pass keeps the
+  A pass that arrives as the drill closes is still recorded once (by `assessmentId`). Only a host that handles the
+  hold (it passes `onHoldEnd`; the coached lab does) gets the pass first; an uncoached lab keeps the old order (hold,
+  then report). When the coach's answer differs from the run's (a "close" Silver take the run passed), the coach's
+  words replace the circled-notes line during the hold and the next take of the same step follows it. A held pass's
+  rep card appears when the hold ends. A clean pass keeps the
   ordinary 700 ms resolve hold, reports after it, and shows no badges.
 - **Failed take.** The docked result card already keeps the staff up; the flagged notes carry the same red badges
   (the notes the child never reached are not painted green).
