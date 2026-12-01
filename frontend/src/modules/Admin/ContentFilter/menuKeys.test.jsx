@@ -63,14 +63,14 @@ describe('PartMenu keys', () => {
     return { onAction, onClose };
   };
 
-  it('Enter plays the part, W plays it unfiltered, and both are stopped', () => {
+  it('Enter plays the part, W plays the original, and both are stopped', () => {
     const { onAction, onClose } = mount();
     const e = key('Enter');
     expect(onAction).toHaveBeenCalledWith('play', undefined);
     expect(onClose).toHaveBeenCalled();
     expect(e.defaultPrevented).toBe(true);
     key('w');
-    expect(onAction).toHaveBeenCalledWith('unfiltered', undefined);
+    expect(onAction).toHaveBeenCalledWith('original', undefined);
   });
 
   it('leaves Enter alone when a menu item has focus, and ignores modified or unknown keys', () => {

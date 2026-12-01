@@ -50,7 +50,7 @@ export const RUN_BUSY_TEXT = 'A refine is running: effects, timing and the card 
 
 /** What the status line says once a verdict is saved (the part then moves on). */
 const VERDICT_SAID = { approve: 'Kept filtered.', remove: 'Lets play.' };
-const ORIGINAL_PLAYING_TEXT = 'Original is playing. Switch back to the filtered film to keep it filtered.';
+const ORIGINAL_PLAYING_TEXT = 'You are hearing the original. Press W for Filtered, then F.';
 
 export function useReviewStation({ ratingKey, data, effectHolds = null, reload, refreshReview, selected, select, activeView, runBusy = false, openRowId = null }) {
   const rk = String(ratingKey);
@@ -277,7 +277,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   // part would be judged unheard. One guard here, so no control can bypass it.
   const originalPlaying = () => {
     if (previewStore.getSnapshot().peeking == null) return false;
-    refuse('content_filter.review.verdict_refused', { rk, rowId: row?.id, reason: 'original-playing' });
+    refuse('content_filter.review.verdict_refused', { rk, rowId: row?.id, reason: 'original' });
     setMessage(ORIGINAL_PLAYING_TEXT);
     return true;
   };

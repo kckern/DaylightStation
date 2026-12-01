@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Anchor, Button, Stack, Text } from '@mantine/core';
-import { IconPlus } from '@tabler/icons-react';
+import { Anchor, Stack, Text } from '@mantine/core';
 import { useVisibleRefresh } from '../../../lib/hooks/useVisibleRefresh.js';
 import { useApiResource } from '../../../lib/hooks/useApiResource.js';
 import { previewStore, useFilterPreview } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
@@ -15,6 +14,7 @@ import { useEffectHolds } from './effectHolds.js';
 import { isOpen, plays } from './reviewScope.js';
 import { ReviewHeader } from './ReviewHeader.jsx';
 import { ReviewPlayer } from './ReviewPlayer.jsx';
+import { ReviewTransport } from './ReviewTransport.jsx';
 import { RowEditor, LOOP_LEAD_SEC, LOOP_TAIL_SEC } from './RowEditor.jsx';
 import { PartMenu } from './PartMenu.jsx';
 import { ApprovePanel, PANEL_ID, ReviewRail, tabId } from './ReviewRail.jsx';
@@ -77,8 +77,8 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const [draftNote, setDraftNote] = useState(null);
   const [selected, setSelected] = useState(null);
   const [notice, setNotice] = useState(null);
-  // Unfiltered is what the player reports (its peek set), never a guessed timer (review 2026-11-22).
-  const unfiltered = useFilterPreview().peeking != null;
+  // Original is what the player reports (its peek set), never a guessed timer (review 2026-11-22).
+  const original = useFilterPreview().peeking != null;
   // The part card's E (effect menu) and S (save timing), held while the card is mounted.
   const cardPorts = useRef({});
   const activeView = useRef(true);
@@ -120,8 +120,8 @@ function FilmReview({ ratingKey, rowId, owner }) {
   // On Approve the part card is not on screen, so the keys that act on a part are off; Space still
   // plays and pauses the film, and ? still lists the keys.
   const row0 = data?.rows?.find((r) => r.id === selected?.id) || null;
-  // Unfiltered (W): the part plays from 4 s before with its effect off; the button and the player
-  // say so while the player has it unfiltered (Fable design 2026-11-22: "a way to watch it unfiltered").
+  // Original (W): the filter is lifted where the film is; the pill and the player
+  // say so while the player has it off (Fable design 2026-11-22: "a way to watch it unfiltered").
   const playUnfiltered = () => {
     if (!row0) return;
     station.handlers.playWithout();
@@ -197,7 +197,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const openMenuId = useRef(null);
   const runPartAction = ({ row: r, action, value }) => {
     if (action === 'play') keyHandlers.replay?.();
-    else if (action === 'unfiltered') keyHandlers.playWithout();
+    else if (action === 'original') keyHandlers.playWithout();
     else if (action === 'jump') previewStore.jumpToCue({ in: r.in }, { play: false });
     else if (action === 'effect') station.handlers.effect?.(value, r);
     else if (action === 'settings') station.handlers.settings?.(r);
@@ -285,12 +285,10 @@ function FilmReview({ ratingKey, rowId, owner }) {
       {notice ? <Text size="sm" role="status">{notice}</Text> : null}
       <div className="cf-review" id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(stage)}>
         <div className="cf-review__side">
-          <ReviewPlayer ratingKey={ratingKey} unfiltered={unfiltered} />
-          <div className="cf-review__add">
-            <Button size="compact-sm" variant="subtle" color="gray" leftSection={<IconPlus size={14} aria-hidden="true" />} disabled={Boolean(draft) || notMatched}
-              onClick={addPart} title="Add a part at the playhead (/)">Part <kbd className="cf-keybar__key">/</kbd></Button>
-            {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed">{EMPTY['add-parts']}</Text> : null}
-          </div>
+          <ReviewPlayer ratingKey={ratingKey} original={original} />
+          <ReviewTransport original={original} onToggle={keyHandlers.playWithout} onPlayPause={keyHandlers.togglePlay} onPlayPart={keyHandlers.replay}
+            onAddPart={addPart} addDisabled={Boolean(draft) || notMatched} modeDisabled={!row} />
+          {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed">{EMPTY['add-parts']}</Text> : null}
           {data.rows.length ? <ReviewTimeline rows={station.scoped} selectedId={row?.id ?? null} onSelect={pickPart}
             onPartMenu={(r, at) => openPartMenu(r, at, 'timeline')} /> : null}
           {stage === 'approve' ? (
@@ -306,7 +304,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
               maxHideSec={data.maxHideSec ?? null} wordRulings={data.wordRulings || {}} handlers={cardHandlers} canUndo={station.canUndo} stage={stage}
               position={index >= 0 ? { index, total: station.scoped.length } : null}
               refineState={refining[row.id] ? { state: refining[row.id] } : null}
-              status={keyBar} neighbours={data.rows} ports={cardPorts} unfiltered={unfiltered}
+              status={keyBar} neighbours={data.rows} ports={cardPorts} original={original}
               onPartMenu={(r, at) => openPartMenu(r, at, 'strip')} onPickPart={(r) => pickPart(r, { seek: false })} filmLevel={station.bleep?.effective ?? null} />
           ) : keyBar}
         </div>

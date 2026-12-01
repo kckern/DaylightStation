@@ -108,8 +108,8 @@
 .cf-review__side { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--ds-space-sm); min-width: 0; min-height: 0; overflow: hidden; }
 // The film keeps a height that leaves room for the card below it at 900 px.
 .cf-review__player { aspect-ratio: 16 / 9; height: 100%; max-width: 100%; min-height: 0; justify-self: center; background: var(--ds-background); border-radius: var(--admin-radius-md); overflow: hidden; position: relative; }
-.cf-review__unfiltered { position: absolute; top: 10px; left: 10px; z-index: 5; padding: 3px 10px; border-radius: var(--admin-radius-sm); background: var(--ds-warning); color: #111; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; pointer-events: none; }
-.cf-review__player[data-unfiltered] { box-shadow: inset 0 0 0 2px var(--ds-warning); }
+.cf-review__original { position: absolute; top: 10px; left: 10px; z-index: 5; padding: 3px 10px; border-radius: var(--admin-radius-sm); background: var(--ds-warning); color: #111; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; pointer-events: none; }
+.cf-review__player[data-original] { box-shadow: inset 0 0 0 2px var(--ds-warning); }
 // The review player only: a paused film is the frame under review, so nothing dims it. The Player's
 // pause overlay becomes a small "paused" badge in the corner (other players keep their scrim).
 .cf-review__player .loading-overlay.paused { inset: auto auto 10px 10px; top: auto; left: 10px; width: auto; height: auto; padding: 0; background: none; }
@@ -250,7 +250,6 @@
 .cf-card-part__btn .cf-keybar__key { opacity: 0.55; background: transparent; border-color: currentColor; }
 .cf-card-part__btn.is-secondary.is-gray { border-color: var(--ds-border); }
 .cf-card-part__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-width: 0; }
-.cf-card-part__play { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
 .cf-card-part__btn { height: 40px; padding: 0 9px; font-size: 13px; }
 .cf-card-part__btn .cf-keybar__key { min-width: 16px; font-size: 10px; }
 .cf-card-part__btn.is-icon { padding: 0 8px; }
@@ -267,7 +266,6 @@
 // A narrow card (1280 wide windows) keeps every button whole: the play buttons drop their key
 // labels (their tooltips still name the key) before anything is clipped.
 @container (max-width: 600px) {
-  .cf-card-part__play .cf-keybar__key { display: none; }
   .cf-card-part__btn { padding: 0 8px; }
   // The decision bar takes its own line, keys hidden (titles keep them), and tightens to fit whole.
   .cf-decide { flex: 1 1 100%; gap: 2px; }
@@ -286,7 +284,17 @@
 .cf-part-draft__fields { display: grid; grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 8px; align-items: end; min-width: 0; }
 .cf-part-draft__fields .mantine-SegmentedControl-root { align-self: end; }
 /* + Part under the film (not a slab): a small button with its key. */
-.cf-review__add { display: flex; align-items: center; gap: var(--ds-space-sm); min-height: 26px; }
+.cf-transport { display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; }
+.cf-transport__spacer { flex: 1 1 auto; }
+.cf-transport .cf-card-part__btn { flex: none; white-space: nowrap; }
+// Filtered | Original: green is the safe state, amber the one to watch (the filled amber keeps dark text).
+.cf-mode { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); background: var(--ds-surface); flex: none; }
+.cf-mode .cf-keybar__key { margin: 0 4px 0 2px; opacity: 0.55; }
+.cf-mode__opt { height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--admin-radius-sm); background: transparent; color: var(--ds-text-mid); font: inherit; font-size: 13px; cursor: pointer; }
+.cf-mode__opt:disabled { cursor: default; opacity: 0.5; }
+.cf-mode__opt[aria-checked="true"][data-opt="filtered"] { color: var(--ds-success); border-color: var(--ds-success); background: var(--ds-surface); font-weight: 700; }
+.cf-mode__opt[aria-checked="true"][data-opt="original"] { color: #111; background: var(--ds-warning); border-color: var(--ds-warning); font-weight: 700; }
+.cf-mode[data-mode="original"] { border-color: var(--ds-warning); }
 .cf-card-part__status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--ds-border); padding-top: 6px; }
 .cf-card-part__status .cf-keybar { flex-direction: row; align-items: center; min-width: 0; }
 .cf-card-part__status .cf-keybar__message { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

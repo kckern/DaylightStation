@@ -83,15 +83,13 @@ describe('RowEditor (the part card)', () => {
     fireEvent.click(btn('Previous'));
     expect(handlers.next).toHaveBeenCalled(); expect(handlers.prev).toHaveBeenCalled();
   });
-  it('every button carries its key; verdicts, effects and the three ways to play go through the station', async () => {
+  it('every button carries its key; verdicts and effects go through the station', async () => {
     const handlers = { verdict: vi.fn(), effect: vi.fn(), refine: vi.fn(), togglePlay: vi.fn(), replay: vi.fn(), playWithout: vi.fn() };
     show(word, { handlers });
     fireEvent.click(btn('Keep it filtered')); fireEvent.click(btn('Let it play'));
     expect(handlers.verdict.mock.calls.map((c) => c[0])).toEqual(['approve', 'remove']);
-    fireEvent.click(btn('Play or pause')); fireEvent.click(btn('Filtered')); fireEvent.click(btn('Unfiltered'));
-    expect(handlers.togglePlay).toHaveBeenCalled(); expect(handlers.replay).toHaveBeenCalled(); expect(handlers.playWithout).toHaveBeenCalled();
-    const kbds = [...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent);
-    expect(kbds).toEqual(expect.arrayContaining(['E', 'F', 'L', 'W', 'Space']));
+        const kbds = [...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent);
+    expect(kbds).toEqual(expect.arrayContaining(['E', 'F', 'L']));
     await openEffects();
     const menuKeys = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent);
     expect(menuKeys).toEqual(expect.arrayContaining(['M', 'P', 'K']));
@@ -300,7 +298,7 @@ describe('the decision bar on the part card (2026-12-01)', () => {
     expect(btn('Keep it filtered').className).toContain('is-primary');
     expect(document.querySelectorAll('.cf-card-part .is-primary')).toHaveLength(1);
   });
-  it('no button is only an icon: each has text outside its key, but the play button', () => {
+  it('no button is only an icon: each has text outside its key', () => {
     show({ ...word, handFixed: true }, { canUndo: true, position: { index: 1, total: 3 } });
     fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
     for (const b of document.querySelectorAll('.cf-card-part button')) {
@@ -308,8 +306,6 @@ describe('the decision bar on the part card (2026-12-01)', () => {
       const clone = b.cloneNode(true);
       clone.querySelectorAll('kbd').forEach((k) => k.remove());
       const text = (clone.textContent || '').trim();
-      // The play button is an icon beside its "Space" key and has an aria-label.
-      if (!text && b.closest('.cf-card-part__play')) continue;
       // The fix row's 50 ms steps carry their word in the label, beside the edge's chip.
       if (!text && b.closest('.cf-fix__edge') && /50 ms/.test(b.getAttribute('aria-label') || '')) continue;
       expect(text, `icon-only: ${b.getAttribute('aria-label') || b.outerHTML.slice(0, 100)}`).not.toBe('');

@@ -29,7 +29,7 @@ import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow } from './handPart.js'
  *   3. the timing strip with every part in its window; a drag, a nudge or I / O saves itself
  *      (AUTOSAVE_MS after the last move)
  *   4. the fix row (FixRow.jsx): In / Out steps, the effects, Undo timing change, Back to measured timing
- *   5. play (Space), filtered (Enter), unfiltered (W), then the decision bar (DecisionBar.jsx): Undo, More |
+ *   5. the decision bar (DecisionBar.jsx): Undo, More |
  *      Let it play, Fix it, Keep it filtered | Previous, 17 of 22, Next
  *   6. one status line for messages, the redo reasons and run notes
  * Every button carries its key. The full keymap is behind ? in the header.
@@ -63,7 +63,7 @@ export const plainError = (err) => (typeof err?.body?.error === 'string' && err.
 
 export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = null, run = null, wordRulings = {},
   position = null, handlers = {}, refineState = null, canUndo = false, status = null, stage = 'review',
-  neighbours = [], ports = null, unfiltered = false, onPartMenu = null, onPickPart = null, filmLevel = null, maxHideSec = null }) {
+  neighbours = [], ports = null, original = false, onPartMenu = null, onPickPart = null, filmLevel = null, maxHideSec = null }) {
   const [notice, setNotice] = useState(null);
   const [pending, setPending] = useState(null);
   const [span, setSpan] = useState([row.in, row.out]);
@@ -458,13 +458,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         disabled={stripDisabled} note={unsaved || pending === 'nudge' ? (pending === 'nudge' ? 'Saving…' : refusedError ? 'Timing not saved' : 'Saving timing…') : null} />
 
       <div className="cf-card-part__actions">
-        <div className="cf-card-part__play">
-          <KeyButton k="Space" role="secondary" color="gray" className="is-icon" onClick={handlers.togglePlay} aria-label="Play or pause the film" title="Play or pause the film (Space)"><IconPlayerPlay size={16} aria-hidden="true" /></KeyButton>
-          <KeyButton k="↵" role="secondary" color="gray" onClick={handlers.replay} title={unfiltered ? 'Put the filter back on, where the film is (Enter)' : 'Play this part with its effect, from 4 s before (Enter)'}>Filtered</KeyButton>
-          <KeyButton k="W" role="secondary" color="gray" className={unfiltered ? 'is-on' : ''} aria-pressed={unfiltered}
-            onClick={handlers.playWithout} title={unfiltered ? 'Put the filter back on, where the film is (W)' : 'Lift the filter off this part where the film is, to see what it hides. No setting changes (W)'}><IconEye size={16} aria-hidden="true" />Unfiltered</KeyButton>
-        </div>
-        <DecisionBar row={row} stage={stage} verdict={verdict} locked={verdictLocked} busy={Boolean(busyText)} original={unfiltered} canUndo={canUndo}
+        <DecisionBar row={row} stage={stage} verdict={verdict} locked={verdictLocked} busy={Boolean(busyText)} original={original} canUndo={canUndo}
           position={position} fixOpen={fixOpen} refine={refineOffer}
           handlers={{ ...handlers, fix: handlers.fix ?? fixKey,
             redo: handlers.redo ?? (() => handlers.verdict?.('redo')) }} />

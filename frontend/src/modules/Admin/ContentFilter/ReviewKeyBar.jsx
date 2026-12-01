@@ -4,7 +4,7 @@ import { Sheet } from '../../../lib/ui/Sheet.jsx';
 
 const REDO_REASONS = [['1', 'edges'], ['2', 'category'], ['3', 'action'], ['4', 'timing']];
 const KEYMAP = [
-  ['Space', 'Play / pause the film'], ['Enter', 'Play this part with its effect (from 4 s before)'], ['W', 'Play this part unfiltered (the effect off)'], ['E', 'Fix it (opens the effect menu)'], ['F', 'Keep it filtered (approve; not while Original plays)'], ['L', 'Let it play (take the filter off)'],
+  ['Space', 'Play / pause the film'], ['Enter', 'Play this part with its effect (from 4 s before)'], ['W', 'Play the original (the filter off where the film is)'], ['E', 'Fix it (opens the effect menu)'], ['F', 'Keep it filtered (approve; not while Original plays)'], ['L', 'Let it play (take the filter off)'],
   ['← / →', 'Seek the film 1 s (Shift 5 s)'], [', / .', 'Nudge the active handle 50 ms earlier / later (Shift 250 ms)'], ['Page Down / Page Up', 'Next / previous part'],
   ['D', 'Redo, then 1 edges, 2 category, 3 action, 4 timing, Enter no reason'], ['U', 'Undo the last verdict'],
   ['R', 'Refine this part (measure its timing)'], ['Shift+R', 'Refine every filtered part still on rough timing; confirms if any has hand-fixed timing'],

@@ -95,7 +95,7 @@ press that does not move is a click and seeks, as before. It saves like any timi
 
 **Peeking and the playhead (owner, 2026-11-30: "the editor needs to be able to peek through to see
 what needs to be censored without changing a setting to Don't filter", and changing the handling or
-filtered/unfiltered must not reset the playhead).** **W** / **Unfiltered** lifts the filter off the part
+filtered/unfiltered must not reset the playhead).** **W** / **Original** lifts the filter off the part
 in hand *where the film is* (`previewStore.peek(id, { seek: false })`); no setting changes and nothing
 is saved. **W** again, or **Enter** / **Filtered** while peeking, puts it back where the film is; Enter
 when not peeking still replays the part from 4 s before. A handling change or a bleep-level change
@@ -170,7 +170,8 @@ pick is refused, e.g. while unsaved timing holds the cursor).
    had no hand fix) and **Back to measured timing** (drops the hand fix), each only when it applies.
    Every control has a word and nothing is filled. On a narrow card the key hints, then the effect
    icons, give way; a row with still more scrolls sideways instead of clipping.
-5. **Actions**: ▶ (Space), **Filtered (Enter)**, **Unfiltered (W)**, then the **decision bar**
+5. **Actions**: the film's own controls are not on the card: they sit under the picture (see **Filtered | Original**
+   below). The card's row is the **decision bar**
    (`DecisionBar.jsx`, `.cf-decide`, `role="toolbar"` "Decide"), left to right: **Undo** `U` (a
    labelled tool, only when there is a verdict to undo), **More** ▾ (menu: **Redo…** `D`, which opens
    the reason prompt, and **Refine** / **Refine again** `R` while refining applies), then the three
@@ -183,7 +184,7 @@ pick is refused, e.g. while unsaved timing holds the cursor).
    usual auto-advance.
 
 **Button roles** (one decision per card). Exactly one button is **primary** (filled, the accent
-colour): **Keep it filtered**, only while the part has no verdict, is not being heard unfiltered, and
+colour): **Keep it filtered**, only while the part has no verdict, is not being heard as the original, and
 the card is not on the Refine tab. Everything else is **secondary** (outlined gray: the other verbs,
 the play buttons) or **tool** (quiet: Undo, More, Previous, Next). No orange, no green, and no ring
 or check on any verb: a part that has a verdict is told so by the list and the status line, not by a
@@ -251,7 +252,7 @@ band on the timing strip, the part in hand's or a neighbour's; the strip finds t
 and empty track keeps the browser's menu), or the context-menu key / Shift+F10 on a focused list
 row, opens one menu for that part. It takes the part in hand first (`pickPart`; when the pick is
 refused, e.g. by unsaved timing, the menu stays shut). It names the part and its time, then
-**Play filtered (↵)**, **Play unfiltered (W)**, **Jump to it**; the effects that fit with their keys
+**Play filtered (↵)**, **Play original (W)**, **Jump to it**; the effects that fit with their keys
 (current checked; off reads "No effect") and **Use household settings** (`station.handlers.settings`,
 the same `{ effect: 'profile', disabled: false }` PUT as the card's menu); **Keep it filtered (F)**, **Let it
 play (L)**, **Redo (D)** (the reason prompt, as the Redo button) unless the part plays; **Refine
@@ -262,11 +263,19 @@ in hand: a cursor that moved meanwhile (a verdict's save stepping on) drops it
 (`content_filter.review.part_menu.dropped`), so it never fires on a later visit. Logs `content_filter.review.part_menu` (`rowId`, `from`:
 list | timeline | strip | key) and `content_filter.review.part_menu.action` (`action`, `value`).
 
-**Unfiltered (W)** plays the part from 4 s before with its effect off (`previewStore.peek`). The
-player reports the peek (its peek set publishes `peeking` to the preview store when it starts and
-when the playhead passes the part), and while it is on the player carries an amber **Unfiltered**
-badge and outline and the button is pressed (`content_filter.review.unfiltered`). Filtered (Enter),
-stepping and picking a part end a peek at once (`previewStore.unpeek`).
+**Filtered | Original** (`ModePill.jsx` in `ReviewTransport.jsx`, directly under the picture): one pill
+of two radios (`role="radiogroup"`, "What is playing"; `kbd` W). **Filtered** on is green text and border;
+**Original** on is a filled amber (`--ds-warning`, dark text) and the pill gets an amber edge. Clicking the
+mode that is off is W (`previewStore.peek`, with its effect off where the film is); clicking the one that is
+on does nothing. The pill is the player's own report (its peek set publishes `peeking` to the preview store
+when it starts and when the playhead passes the part), never a guess, so it returns to Filtered by itself
+when the peek ends. While it is on the player carries an amber **Original: filter off** badge and outline
+(`data-original`; the badge is not a live region) (`content_filter.review.unfiltered`). Stepping and picking a
+part end a peek at once (`previewStore.unpeek`). The transport row also holds **Play / pause** `Space`,
+**Play part** `↵` (replays the part from 4 s before) and **+ Part** `/`. **Keep it filtered** (F, the
+button, the part menu, widen) is refused while Original plays: the page says `You are hearing the
+original. Press W for Filtered, then F.` and logs `verdict_refused` (`reason: 'original'`). The part menu
+says **Play original**.
 
 **Refine** (`useReviewStation.js`): R sends a send-back of the part's member cues (on a hand-fixed
 part, the first R warns that refining drops the hand fix and the second sends); Shift+R (on any tab),
@@ -587,7 +596,7 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `cursor` (debug) | `rk, rowId, via` |
 | `verdict` | `rk, rowId, kind, category, effect, verdict, reason?, change?, dwellMs, replays` |
 | `verdict.recorded` (server) | `ratingKey, rowId, kind, category, verdict, reason, by` (undo: `verdict: 'undo', undid`) |
-| `verdict_refused` | `rk, rowId, reason` (`effect-saving`) |
+| `verdict_refused` | `rk, rowId, reason` (`effect-saving`, `original`) |
 | `undo` | `rk, rowId, undid` |
 | `effect` | `rk, rowId, kind, from, to, waited, saveMs` (the write succeeded; "household settings" omits `waited`/`saveMs`) |
 | `effect_settled` | `rk, rowId, to, settleMs` (the audit shows the asked effect) |

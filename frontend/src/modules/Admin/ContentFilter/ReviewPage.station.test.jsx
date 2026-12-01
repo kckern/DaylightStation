@@ -596,7 +596,7 @@ describe('review station keys', () => {
     // The effect keys live in the effect menu (the effect button); the card's own buttons carry the rest.
     const menuKeys = async () => { fireEvent.click(document.querySelector('.cf-card-part__fx')); await screen.findByRole('menu'); const k = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent); press('Escape'); await waitFor(() => expect(screen.queryByRole('menu')).toBeNull()); return k; };
     expect(selected()).toBe('cue:w2');
-    expect([...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent)).toEqual(expect.arrayContaining(['E', 'F', 'L', 'W']));
+    expect([...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent)).toEqual(expect.arrayContaining(['E', 'F', 'L']));
     let keys = await menuKeys();
     expect(keys).toEqual(expect.arrayContaining(['M', 'P'])); expect(keys).not.toContain('B');
     press('PageDown');
@@ -606,9 +606,21 @@ describe('review station keys', () => {
   it('Keep it filtered is refused while Original plays', async () => {
     show(); await act(async () => { previewStore.publish({ peeking: 'w1' }); });
     press('f');
-    expect(await screen.findByText(/Original is playing/)).toBeTruthy();
+    expect(await screen.findByText(/You are hearing the original\. Press W for Filtered, then F\./)).toBeTruthy();
     expect(reviewCalls()).toHaveLength(0);
+    expect(log.info).toHaveBeenCalledWith('content_filter.review.verdict_refused', expect.objectContaining({ rk: '77', rowId: 'cue:w1', reason: 'original' }));
     await act(async () => { previewStore.publish({ peeking: null }); });
+  });
+  it('the pill follows the player: Original while it peeks, Filtered again when the peek ends, with no Unfiltered anywhere', async () => {
+    show();
+    await screen.findByRole('radiogroup', { name: 'What is playing' });
+    expect(screen.getByRole('radio', { name: 'Filtered' }).getAttribute('aria-checked')).toBe('true');
+    await act(async () => { previewStore.publish({ peeking: 'w1' }); });
+    expect(screen.getByRole('radio', { name: 'Original' }).getAttribute('aria-checked')).toBe('true');
+    expect(document.body.textContent).not.toMatch(/Unfiltered/);
+    await act(async () => { previewStore.publish({ peeking: null }); });
+    expect(screen.getByRole('radio', { name: 'Filtered' }).getAttribute('aria-checked')).toBe('true');
+    expect(document.body.textContent).not.toMatch(/Unfiltered/);
   });
   it('widen is refused while Original plays', async () => {
     const { renderHook } = await import('@testing-library/react');
@@ -618,7 +630,7 @@ describe('review station keys', () => {
     await act(async () => { previewStore.publish({ peeking: 'w1' }); });
     calls.length = 0;
     await act(async () => { result.current.handlers.widen(); });
-    expect(result.current.message).toMatch(/Original is playing/);
+    expect(result.current.message).toMatch(/You are hearing the original/);
     expect(reviewCalls()).toHaveLength(0);
     expect(calls).toHaveLength(0);
     await act(async () => { previewStore.publish({ peeking: null }); });
@@ -921,7 +933,7 @@ describe('the part menu (owner, 2026-11-22: "right-click and I can change what i
     rightClick('bravo');
     await screen.findByRole('menu');
     expect(selected()).toBe('cue:w2');
-    for (const name of ['Play filtered', 'Play unfiltered', 'Mute', 'Keep it filtered', 'Let it play', 'Redo', 'Refine', 'Set in point here', 'Set out point here']) {
+    for (const name of ['Play filtered', 'Play original', 'Mute', 'Keep it filtered', 'Let it play', 'Redo', 'Refine', 'Set in point here', 'Set out point here']) {
       expect(menuItem(name), name).toBeTruthy();
     }
     expect(log.info).toHaveBeenCalledWith('content_filter.review.part_menu', expect.objectContaining({ rowId: 'cue:w2', from: 'list' }));

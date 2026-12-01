@@ -25,7 +25,7 @@ export const REVIEW_QUALITY = Object.freeze({ maxResolution: 360, maxVideoBitrat
  * live transcode; outside every window the stream plays. A paused stream under a clip is not the
  * viewer's pause, so the Player's pause overlay stays away while a clip plays.
  */
-export function ReviewPlayer({ ratingKey, unfiltered = false }) {
+export function ReviewPlayer({ ratingKey, original = false }) {
   // Before the Player's first render: its filter hook reads the force while it decides.
   useState(() => { previewStore.forceFilter(ratingKey); return null; });
   useEffect(() => {
@@ -36,8 +36,8 @@ export function ReviewPlayer({ ratingKey, unfiltered = false }) {
   useReviewClips(ratingKey);
   const { clipActive } = useFilterPreview();
   return (
-    <div className="cf-review__player" data-unfiltered={unfiltered || undefined} data-clip={clipActive || undefined}>
-      {unfiltered ? <span className="cf-review__unfiltered" role="status">Unfiltered</span> : null}
+    <div className="cf-review__player" data-original={original || undefined} data-clip={clipActive || undefined}>
+      {original ? <span className="cf-review__original">Original: filter off</span> : null}
       <Suspense fallback={<LoadingState label="player" rows={1} />}>
         {/* The auxiliary preview leaves viewing progress and queue commands alone.
             Review owns shortcuts and native controls keep their activation keys. */}
