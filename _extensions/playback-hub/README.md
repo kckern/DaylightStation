@@ -370,14 +370,56 @@ If the API is unreachable, the daemon falls back to the existing cached `playlis
 | `POST` | `/api/playback/<slot>/volume` | `{volume}`: set the volume, held inside the slot's `volume.min`/`volume.max` (0–100 when unset); answers the volume actually set |
 | `POST` | `/api/playback/<slot>/stop` | No body. Ends the session through the daemon (`playback-hub.sh cmd stop <color>`), same as `/api/play` with `action: stop` |
 | `GET` | `/api/queue/<slot>` | `{ok, slot, current, items: [{index, plex_id, title}]}` from mpv's playlist; `current` is the playing entry's index or null, `plex_id` null for non-Plex files. 409 when nothing is playing |
-| `POST` | `/api/play` | Remote dispatch from DaylightStation — `{action,target,content_id,volume,duration_min,resume_previous}` (target = color, "all", "all-private", "all-public") |
+| `POST` | `/api/play` | Remote dispatch from DaylightStation — `{action,target,content_id,volume,duration_min,resume_previous,shuffle,start}` (target = color, comma list, "all", "all-private", "all-public"). Answers at once with what applied and why each speaker skipped: see **Play answers** below |
+| `GET` | `/api/features` | `{features: ["shuffle","start","skip_reasons","fast_play"]}`: what this hub's `/api/play` understands, for a caller deployed separately |
 | `GET` | `/api/verify/<color>` | Peak-meter audio-flow check (sink monitor sample) |
 | `GET` | `/api/bt/scan` / `/api/bt/paired` | BT discovery / known-device list — see below |
 | `POST` | `/api/bt/pair` / `/api/bt/unpair` | `{mac}` |
 | `POST` | `/api/service/restart` | Restart the playback-hub daemon |
 | `POST` | `/api/fix/<color\|slot>` | Fix: reconnect → restart player → replay, or bounded pairing; `{ok, code, result}` |
 
-**`/api/play` timing and volume.** A `play` returns once the slot is armed (about 2 s); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
+**`/api/play` timing and volume.** A `play` returns once the slot is armed (well under a second); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
+
+### Play answers
+
+`playback-hub.sh cmd` prints one JSON line and exits 0 whenever it ran:
+
+```json
+{"ok": true, "action": "pause", "applied": ["grey"],
+ "skipped": [{"color": "red", "reason": "not_playing",
+              "message": "Red band isn't playing anything to pause."}],
+ "applied_count": 1, "skipped_count": 1}
+```
+
+`message` is a plain sentence naming the speaker by its `label` (else `name`).
+
+| `reason` | When |
+|----------|------|
+| `unknown_target` | No device has that color (or a group has no devices) |
+| `session_ended` | A wind-down slot whose session has ended |
+| `not_allowed` | A wind-down slot whose policy refuses a play now |
+| `not_playing` | `pause` / `next` / `prev` / `volume` with no mpv running |
+| `failed` | mpv would not take the command, BlueZ refused a `disconnect`, or the wind-down policy errored |
+| `bad_request` | `play` with no `content_id`, `volume` with no number |
+| `unknown_action` | An action the hub does not have |
+
+There is no `released` reason: no command is refused because a speaker was handed back (a `play` takes it back).
+
+`web.py` answers **200** when anything applied, **404** when every target was `unknown_target`, **409** otherwise, all with that body; **504** when the command ran past 70 s, **500** only when it crashed or printed no JSON. `applied` means the command was accepted (a `play` armed the slot), not that sound is coming out: `/api/verify/<color>` is the audio check.
+
+**A play answers at once.** It arms the slot in one locked write and returns. A light claim (`lit_by_play`, with its pending marker) held by the live cast it replaces carries over inside that same write (`_arm_write_unlocked`), so a claim landing a moment before the arm is never lost. The rest runs in one detached job per slot (`play_job`, started by `cmd_detach`): stdin, stdout and stderr on the slot's `cast.log` and every inherited descriptor closed, so the web request's pipe closes when `cmd` exits. A newer play kills the slot's older job first (`cast.play_job result=replaced`), and each step re-checks the `cast_id`.
+
+- **Light, claim first** (`cast_light_claim_first`). A session end's light-off in flight (`.light_off_pending`, below) reads as off: the job claims the light, waits for the off to land (up to `CAST_LIGHT_OFF_WAIT_SEC`, 40 s) and turns it back on. A light that reads off is claimed under the armed lock (`lit_by_play: true`, `light_pending`, `light_pending_at`) before `turn_on` is called; no claim (the cast was stopped or replaced meanwhile) means no `turn_on`. A failed `turn_on` puts the claim back as it was (`cast.light_failed`). A stop during the `turn_on` ends with the light off. A job killed mid-way errs toward "off at the end", right for a light that read off.
+- **Pending light vs the ladder.** While `light_pending_at` is under `CAST_LIGHT_PENDING_MAX_SEC` (90 s) old, the cast check starts no ladder or hold for the slot (the wait runs past `wake_until`) and `cast_light_check` does not read "off" as the owner switching it off. An older marker is cleared and logged as `cast.light_pending_expired`.
+- **Reload only the player live at the tap.** `cmd play` passes the mpv pid it saw. The job re-fetches and `loadlist`s only while that same mpv runs (`mpv.pid` unchanged), under the slot's `.play_job.lock`, re-checking the cast inside it. No mpv at the tap: the daemon's connect/watchdog path starts the cast and the job never reloads.
+
+Events: `cast.armed` (cast_id, queue, shuffle, start), `cast.play_job` (result `loaded`, `superseded`, `replaced`, `ended` or `skipped`, step), `cast.light`, `cast.light_failed`, `cast.light_pending_expired`. Test: `tests/test_play_answers.sh`.
+
+**A stop answers at once too.** `cmd stop` disarms and stops mpv, then runs the light-off (`ha_turn_off_on_stop`, or the cast's claim) detached. Every session end's light-off begins under the armed lock: if a new play has armed the slot, the off is skipped and that play inherits the claim (`cast.light_handed_over`); otherwise `.light_off_pending` is written (stale after `CAST_LIGHT_OFF_PENDING_MAX_SEC`, 60 s), the off is sent and the marker cleared. The turn_off retries on its own (`ha_turn_off_guarded`) and reads the light before each retry: off means the earlier call landed (`cast.light_off_landed`); on while the slot is armed again means the light is not the ended session's to switch off (`cast.light_off_abandoned`). `disconnect` still waits up to 25 s for BlueZ's Disconnect. Tests: `tests/test_cast_light_restore.sh`.
+
+**`shuffle` and `start` belong to the cast.** The backend owns shuffling. `shuffle` (bool) and `start` (a content id such as `plex:582033`) are stored in `.armed.json`; the queue URL built for the armed slot (`armed_queue_url`) gets `shuffle=true` when it is true and `start=<URL-encoded id>` (`plex%3A582033`) when set. `url_add_param` joins with `?` or `&` and replaces a key already in the URL, never duplicating it. When the armed `shuffle` or `start` field is present, the hub never shuffles that playlist itself (`effective_shuffle`); with neither, the device config's `shuffle` applies as before. Shuffled, the backend puts the `start` item first; in order, it keeps the order and names it by `startIndex`, and for a URL carrying `start=` the hub primes and plays that item first (`playlist.start_rotated`), records the natural order in `.playlist_order`, and when the download finishes puts `playlist.m3u` back in that order around the playing track (`playlist_restore_order`, `playlist.order_restored`; the reconcile keeps the track and its position), so it runs on to the real end. A warm reconnect reuses the cached playlist; a cold one refetches the same URL and resumes by track id.
+
+**Features.** `GET /api/features` lists `shuffle`, `start`, `skip_reasons` and `fast_play`. `/api/status` stays a bare per-slot list (existing readers index it), so the features are on their own route; a hub without the route answers 404, which means none of them.
 
 **`/api/bt/paired` covers every controller.** It lists each device BlueZ knows as paired, bonded, trusted or connected on ANY adapter (BlueZ ObjectManager via `busctl`, one call), with per-device `paired`/`bonded`/`trusted`/`connected`/`adapter`/`probe`/`source`. While a scan has discovered devices, `busctl --json` GetManagedObjects exits 1 with no output (systemd 255), so it then reads each `/org/bluez/hciN/dev_*` path with `busctl get-property` (`source: "dbus-tree"`). If D-Bus is unavailable it falls back to `bluetoothctl` (default controller only), probing `info` concurrently under an overall budget; a probe that times out keeps its device with `probe: "timeout"` and `null` flags — never read a missing answer as "unpaired". `/api/bt/scan`'s `paired` flag comes from the same inventory. Tests: `tests/test_bt_inventory.py`.
 
@@ -418,7 +460,8 @@ and keeps using it for that run.
   `bt.connect`, `track.start`, `playback.heartbeat`, …), `alert.<event>` for an alert
   (`data.severity`, `data.message`), `web.seek|jump|volume|stop|play|fix` for `web.py`
   (`data.status`, `ok`, `ms`, `error`, and for `/api/play` `action`, `target`,
-  `content_id`, `applied`, `skipped`).
+  `content_id`, `shuffle`, `start`, `applied`, `skipped`, `applied_colors` and
+  `skip_reasons` as `color:reason,...`).
 - `data` values are strings; a value over 500 characters is cut and ends in `...`.
 - `level`: an alert's severity (`critical` → `error`, `warning` → `warn`); a `logev`
   event whose name holds `fail`, `error` or `unpaired`, or with `result=fail` (a failed
@@ -963,7 +1006,7 @@ no code change.
 - **Check the Plex item `Type` before playing.** `Mario Kart Double Dash!!` matches
   both a 33-track **album** and a video **episode** in Game Cycling; the episode
   loads as a single 54-minute item on an audio rig.
-- **`/api/play` returning `applied: 1` only means the command dispatched.** Confirm
+- **`/api/play` listing a color in `applied` only means the command dispatched.** Confirm
   real audio with `/api/verify/<color>` (`audio_flowing`), not with the HTTP status.
 
 ---

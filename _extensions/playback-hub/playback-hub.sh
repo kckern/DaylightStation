@@ -56,6 +56,9 @@ CAST_BOOT_SEC=15                 # seconds a public speaker needs to boot after 
 CAST_REPAIR_WAIT_SEC=30          # seconds to wait for a link after a re-pair
 CAST_RECONNECT_SEC_DEFAULT=60    # default `cast_reconnect_sec`: how long a public cast that dropped is held open for its speaker
 CAST_PLAY_WAKE_SEC=20            # a play's wake window: seconds a speaker gets to connect by itself before the cast check starts its ladder (scheduled wakes get BT_WAKE_TIMEOUT)
+CAST_LIGHT_PENDING_MAX_SEC=90    # a play job's light claim waiting on Home Assistant (light_pending) stands this long at most; older counts as cleared (cast.light_pending_expired)
+CAST_LIGHT_OFF_PENDING_MAX_SEC=60 # a session end's light-off in flight (.light_off_pending) counts this long at most (turn_off with retries is ~36 s)
+CAST_LIGHT_OFF_WAIT_SEC=40       # how long a play job waits for that light-off to land before turning the light back on
 CAST_CHECK_INTERVAL=5            # seconds between the daemon's cast checks (starts a ladder / drop hold for an armed public slot with no link)
 
 # Central cache manager — sourced for both direct-exec and source (tests).
@@ -322,7 +325,7 @@ dispatch_alert() {
 #
 # Usage: ha_call_service <domain> <service> <entity_id>
 ha_call_service() {
-    local domain="$1" service="$2" entity_id="$3"
+    local domain="$1" service="$2" entity_id="$3" attempts="${4:-3}"
     local base_url ha_path timeout
     base_url=$(jq -r '.daylight_station.base_url // empty' "$CONFIG_FILE" 2>/dev/null)
     ha_path=$(jq -r '.daylight_station.ha_call_path // "/api/v1/home-automation/ha/call"' "$CONFIG_FILE" 2>/dev/null)
@@ -331,18 +334,19 @@ ha_call_service() {
 
     local payload="{\"domain\":\"$domain\",\"service\":\"$service\",\"data\":{\"entity_id\":\"$entity_id\"}}"
     local attempt sleeps=(2 4 8)
-    for attempt in 0 1 2; do
+    [[ "$attempts" =~ ^[1-3]$ ]] || attempts=3
+    for ((attempt=0; attempt<attempts; attempt++)); do
         if curl -sf --connect-timeout 5 --max-time "$timeout" \
             -X POST -H "Content-Type: application/json" \
             -d "$payload" "${base_url}${ha_path}" >/dev/null 2>&1; then
             return 0
         fi
-        if (( attempt < 2 )); then
+        if (( attempt < attempts - 1 )); then
             log "ha_call" "$domain.$service $entity_id failed (attempt $((attempt+1))), retrying in ${sleeps[$attempt]}s"
             sleep "${sleeps[$attempt]}"
         fi
     done
-    log "ha_call" "$domain.$service $entity_id FAILED after 3 attempts"
+    log "ha_call" "$domain.$service $entity_id FAILED after $attempts attempt(s)"
     return 1
 }
 
@@ -486,11 +490,17 @@ configured_slots() {
 # `wake_sec` (7th arg, default CAST_PLAY_WAKE_SEC) is how long the speaker gets
 # to connect by itself (`wake_until`) before the daemon's cast check starts a
 # reconnect ladder: a scheduled wake passes BT_WAKE_TIMEOUT.
+# `shuffle` (8th, true|false|empty) and `start` (9th, a content id or empty)
+# are a cast's own: when set they ride on the queue URL (armed_queue_url) and a
+# present `shuffle` turns the hub's own shuffle off (effective_shuffle). Empty
+# leaves the field out of .armed.json.
 arm_slot() {
     local slot="$1" queue="$2" volume="$3" duration_min="$4" source="$5"
     local lit_by_play="${6:-false}" wake_sec="${7:-$CAST_PLAY_WAKE_SEC}"
+    local shuffle="${8:-}" start="${9:-}"
     [[ "$wake_sec" =~ ^[0-9]+$ ]] || wake_sec=$CAST_PLAY_WAKE_SEC
     [[ "$lit_by_play" == "true" ]] || lit_by_play=false
+    case "$shuffle" in true|false) ;; *) shuffle="" ;; esac
     local dir armed_path payload ttl_sec
     dir=$(slot_dir "$slot")
     mkdir -p "$dir"
@@ -514,14 +524,38 @@ arm_slot() {
         --argjson lit "$lit_by_play" \
         --arg cid "$(date +%s)-$$-$RANDOM" \
         --argjson wake "$(( $(cast_now) + wake_sec ))" \
+        --arg shuffle "$shuffle" \
+        --arg start "$start" \
         '{queue:$queue, volume:($vol|tonumber? // null),
           duration_min:($dur|tonumber? // null), source:$src,
           armed_at: ($t|tonumber),
           expires_at: (($t|tonumber) + ($ttl|tonumber)),
-          played: false, lit_by_play: $lit, cast_id: $cid, wake_until: $wake}')
+          played: false, lit_by_play: $lit, cast_id: $cid, wake_until: $wake}
+         + (if $shuffle == "" then {} else {shuffle: ($shuffle == "true")} end)
+         + (if $start == "" then {} else {start: $start} end)')
     # cast_id names this arm: a ladder or drop hold for an earlier cast sees it
     # change and stops (a new play supersedes it).
-    armed_locked "$slot" atomic_write_json "$armed_path" "$payload"
+    armed_locked "$slot" _arm_write_unlocked "$armed_path" "$payload" "$(date +%s)"
+}
+
+# Under the armed lock: write a new arm. A light claim held by the cast it
+# replaces (one still live: not past expires_at) carries over, with its
+# pending marker: the light is on, or coming on, because of that cast. Read
+# from the file being replaced, inside the same lock, so a claim written a
+# moment before the arm is never lost.
+_arm_write_unlocked() { # path payload now
+    local path="$1" payload="$2" now="$3" carried
+    if [[ -f "$path" ]]; then
+        carried=$(jq -c --argjson n "$now" '
+            if ((.expires_at == null) or (.expires_at >= $n)) and (.lit_by_play == true)
+            then {lit_by_play: true}
+                 + (if .light_pending_at then {light_pending: true, light_pending_at: .light_pending_at} else {} end)
+            else {} end' "$path" 2>/dev/null) || carried=""
+        if [[ -n "$carried" && "$carried" != "{}" ]]; then
+            payload=$(jq -c --argjson c "$carried" '. + $c' <<< "$payload") || return 1
+        fi
+    fi
+    atomic_write_json "$path" "$payload"
 }
 
 # Every read-modify-write of .armed.json, and every disarm, runs under one
@@ -957,6 +991,50 @@ resolve_queue_url() {
         local base
         base=$(queue_base)
         echo "${base}${value}"
+    fi
+}
+
+# Set one query parameter on a URL, joining with ? or & as it needs. An
+# existing value for the key is replaced, never duplicated.
+url_add_param() { # url key value(already encoded)
+    local u="$1" k="$2" v="$3" base q out="" p
+    if [[ "$u" == *\?* ]]; then base="${u%%\?*}"; q="${u#*\?}"; else base="$u"; q=""; fi
+    local IFS='&'
+    for p in $q; do
+        [[ -z "$p" || "$p" == "$k" || "$p" == "$k="* ]] && continue
+        out+="${out:+&}$p"
+    done
+    echo "$base?${out:+$out&}$k=$v"
+}
+
+# The queue URL for an armed slot: its armed queue resolved, plus the cast's
+# own `shuffle=true` and `start=<id>` when the play carried them. The backend
+# does the shuffle (one shuffle in the system) and puts `start` first. Empty
+# when the slot is not armed or has no queue.
+armed_queue_url() { # slot
+    local path q sh st url
+    path="$(slot_dir "$1")/.armed.json"
+    [[ -f "$path" ]] || return 0
+    IFS=$'\x1f' read -r q sh st < <(jq -r '[(.queue // "" | tostring),
+            (if has("shuffle") then (.shuffle | tostring) else "" end),
+            (.start // "" | tostring)] | join("\u001f")' "$path" 2>/dev/null)
+    [[ -n "$q" ]] || return 0
+    url=$(resolve_queue_url "$q")
+    [[ "$sh" == "true" ]] && url=$(url_add_param "$url" shuffle true)
+    [[ -n "$st" ]] && url=$(url_add_param "$url" start "$(jq -rn --arg v "$st" '$v | @uri')")
+    echo "$url"
+}
+
+# The shuffle to build a slot's playlist with. A play that carried `shuffle`
+# (true or false) had the backend order the queue, so the hub never reshuffles
+# it; one that named a `start` wants that item first, so neither. Otherwise the
+# caller's value (the device config's) stands.
+effective_shuffle() { # slot default
+    local path; path="$(slot_dir "$1")/.armed.json"
+    if [[ -f "$path" ]] && jq -e 'has("shuffle") or has("start")' "$path" >/dev/null 2>&1; then
+        echo false
+    else
+        echo "$2"
     fi
 }
 
@@ -1815,6 +1893,25 @@ end_session() {
     lit=$(armed_locked "$slot" _armed_take_unlocked "$(slot_dir "$slot")/.armed.json")
     stop_playback "$slot" "$name" "$mode"
 
+    # restore-detached (a `cmd stop`): the Home Assistant calls run in the
+    # background so the answer does not wait on them (up to ~36 s with retries).
+    if [[ "$light" == "restore-detached" ]]; then
+        local _d; _d=$(slot_dir "$slot"); mkdir -p "$_d"
+        ( close_inherited_fds; set +e
+          end_session_light "$slot" "$name" "$lit" restore "$reason" detached ) \
+            >> "$_d/cast.log" 2>&1 < /dev/null &
+        return 0
+    fi
+    end_session_light "$slot" "$name" "$lit" "$light" "$reason"
+}
+
+# The light half of end_session. `lit` is the claim taken from .armed.json.
+# Detached (after a `cmd stop` answered), a play that armed the slot again in
+# the meantime inherits a light this session switched on, rather than losing
+# its speaker's power: the claim moves to it and the light is left on.
+#   args: slot name lit light(restore|keep) reason [detached]
+end_session_light() {
+    local slot="$1" name="$2" lit="$3" light="$4" reason="$5" detached="${6:-}"
     local device_json ha_off ha_eid
     device_json=$(jq -c --arg s "$slot" \
         '.devices[] | select((.slot|tostring) == $s)' "$CONFIG_FILE" 2>/dev/null)
@@ -1828,53 +1925,162 @@ end_session() {
         fi
         return 0
     fi
-    # Optional ha_turn_off_on_stop — used by public devices to power off
-    # the bedroom light when the alarm finishes its duration.
-    if [[ "$ha_off" == "true" && -n "$ha_eid" ]]; then
+    # Optional ha_turn_off_on_stop (public devices power off the bedroom light
+    # when the alarm finishes), or a cast that switched the light on putting it
+    # back off. A light that was already on when the cast came in is left alone.
+    [[ -n "$ha_eid" && ( "$ha_off" == "true" || "$lit" == "true" ) ]] || return 0
+    # Under the armed lock: a play that armed the slot again since the disarm
+    # inherits the light (skip the off, hand it the claim); otherwise mark the
+    # off as in flight (.light_off_pending), so a play arriving during it
+    # reads the light as off and turns it back on once the off has landed.
+    local dir; dir=$(slot_dir "$slot")
+    if ! armed_locked "$slot" _light_off_begin_unlocked "$dir/.armed.json" "$dir/.light_off_pending" "$(cast_now)"; then
+        logev "$name" cast.light_handed_over entity="$ha_eid" reason="$reason"
+        return 0
+    fi
+    if [[ "$ha_off" == "true" ]]; then
         log "$name" "ha_turn_off_on_stop set, firing switch.turn_off $ha_eid"
-        ha_call_service switch turn_off "$ha_eid" || true
-    fi
-    # A cast that switched the light on puts it back off. A light that was
-    # already on when the cast came in is left alone. Skipped when
-    # ha_turn_off_on_stop has just turned it off.
-    if [[ "$lit" == "true" && -n "$ha_eid" && "$ha_off" != "true" ]]; then
+    else
         log "$name" "cast lit $ha_eid; firing switch.turn_off"
-        ha_call_service switch turn_off "$ha_eid" || true
-        logev "$name" cast.light_restored entity="$ha_eid"
     fi
+    ha_turn_off_guarded "$slot" "$ha_eid" "$name" || true
+    rm -f "$dir/.light_off_pending"
+    [[ "$ha_off" == "true" ]] || logev "$name" cast.light_restored entity="$ha_eid"
     return 0
 }
 
-# Before a play on a public slot: make sure the speaker's light (its power) is
-# on, and say whether this play is what turned it on. Echoes true|false
-# (lit_by_play); human log lines go to stderr so the caller can capture it.
-#   light off            -> turn it on; true when the turn_on succeeded
-#   light unreadable     -> turn it on only when the speaker is not connected,
-#                           and never claim it (false): end of the cast leaves it
-#   light on             -> touch nothing
-# A play arriving while an earlier play's claim is still armed keeps the claim:
-# the light is on now because of that earlier play.
-#   args: slot ha_entity_id connected(true|false) [tag]
-cast_light_before_play() {
-    local slot="$1" ha_entity_id="$2" connected="$3" tag="${4:-$1}"
-    local light_before lit=false prior
-    prior=$(armed_field "$slot" lit_by_play)
-    light_before=$(ha_get_state "$ha_entity_id" 2>/dev/null) || light_before=""
-    if [[ "$light_before" == "off" ]]; then
-        log "cmd" "$tag: light $ha_entity_id is off; calling HA turn_on" >&2
-        if ha_call_service switch turn_on "$ha_entity_id" >&2; then
-            lit=true
-        else
-            log "cmd" "HA turn_on failed for $tag" >&2
-        fi
-    elif [[ -z "$light_before" && "$connected" != "true" ]]; then
-        log "cmd" "$tag: light $ha_entity_id unreadable and speaker disconnected; calling HA turn_on" >&2
-        ha_call_service switch turn_on "$ha_entity_id" >&2 || \
-            log "cmd" "HA turn_on failed for $tag" >&2
+# Under the armed lock: begin a session end's light-off. 1 (and the claim
+# handed over) when a newer play has armed the slot; else the in-flight marker.
+_light_off_begin_unlocked() { # armed_path marker now
+    local path="$1" marker="$2" now="$3"
+    if [[ -f "$path" ]]; then
+        _armed_update_unlocked "$path" '.lit_by_play = true' || true
+        return 1
     fi
-    [[ "$prior" == "true" ]] && lit=true
-    logev "$tag" cast.light before="${light_before:-unknown}" lit_by_play="$lit"
-    echo "$lit"
+    echo "$now" > "$marker"
+}
+
+# 0 while a session end's light-off is in flight for the slot; a stale marker
+# (a killed job) is removed.
+light_off_pending_fresh() { # slot
+    local m at; m="$(slot_dir "$1")/.light_off_pending"
+    at=$(cat "$m" 2>/dev/null)
+    [[ "$at" =~ ^[0-9]+$ ]] || return 1
+    (( $(cast_now) - at <= CAST_LIGHT_OFF_PENDING_MAX_SEC )) && return 0
+    rm -f "$m"
+    return 1
+}
+
+# turn_off with its own retries. Before each retry the light is read again:
+# off -> the earlier call landed, done; on while a newer play has armed the
+# slot -> the light is that play's now (or the owner's), never switched off.
+ha_turn_off_guarded() { # slot entity tag
+    local slot="$1" entity="$2" tag="$3" attempt st sleeps=(2 4)
+    for attempt in 0 1 2; do
+        if (( attempt > 0 )); then
+            st=$(ha_get_state "$entity" 2>/dev/null) || st=""
+            if [[ "$st" == "off" ]]; then
+                logev "$tag" cast.light_off_landed entity="$entity" attempt="$attempt"; return 0
+            fi
+            if [[ "$st" == "on" ]] && is_armed_for_play "$slot"; then
+                logev "$tag" cast.light_off_abandoned entity="$entity" why=armed_again; return 0
+            fi
+        fi
+        ha_call_service switch turn_off "$entity" 1 && return 0
+        (( attempt < 2 )) && sleep "${sleeps[$attempt]}"
+    done
+    logev "$tag" cast.light_off_failed entity="$entity"
+    return 1
+}
+
+# Light-pending: a play job has claimed the light (lit_by_play) and is waiting
+# on Home Assistant's turn_on. Fresh for CAST_LIGHT_PENDING_MAX_SEC at most.
+# 0 while fresh; an expired claim marker is cleared and logged.
+light_pending_fresh() { # slot
+    local at; at=$(armed_field "$1" light_pending_at)
+    [[ "$at" =~ ^[0-9]+$ ]] || return 1
+    if (( $(cast_now) - at <= CAST_LIGHT_PENDING_MAX_SEC )); then return 0; fi
+    armed_update "$1" 'del(.light_pending, .light_pending_at, .light_claim_prior)' || true
+    logev "$1" cast.light_pending_expired age_sec="$(( $(cast_now) - at ))"
+    return 1
+}
+
+# Under the armed lock: claim the light for cast_id before turning it on.
+# Fails (1) when the slot is no longer armed by that cast.
+_light_claim_unlocked() { # path cast_id now
+    local path="$1" cid="$2" now="$3" payload
+    [[ -f "$path" ]] || return 1
+    [[ "$(jq -r '.cast_id // empty' "$path" 2>/dev/null)" == "$cid" ]] || return 1
+    payload=$(jq --argjson n "$now" '.light_claim_prior = (.lit_by_play // false)
+        | .lit_by_play = true | .light_pending = true | .light_pending_at = $n' "$path") || return 1
+    atomic_write_json "$path" "$payload"
+}
+
+# Under the armed lock: the turn_on is done. ok -> keep the claim; failed ->
+# back to the claim the cast had before. Only for the same cast.
+_light_settle_unlocked() { # path cast_id ok(true|false)
+    local path="$1" cid="$2" ok="$3" filter payload
+    [[ -f "$path" ]] || return 0
+    [[ "$(jq -r '.cast_id // empty' "$path" 2>/dev/null)" == "$cid" ]] || return 0
+    filter='del(.light_pending, .light_pending_at, .light_claim_prior)'
+    [[ "$ok" == true ]] || filter='.lit_by_play = (.light_claim_prior // false) | '"$filter"
+    payload=$(jq "$filter" "$path") || return 0
+    atomic_write_json "$path" "$payload"
+}
+
+# The play job's light step, claim first: a light that reads off is claimed
+# (lit_by_play + light_pending) under the armed lock BEFORE the turn_on, so a
+# stop, a newer play or a killed job never leaves a light this cast switched
+# on without a claim; a killed job errs toward "off at the end", right for a
+# light that read off. No claim (the cast was stopped or superseded) -> no
+# turn_on at all. Unreadable light + disconnected speaker -> turn it on, never
+# claimed (as before). Returns 2 when the cast has ended.
+#   args: slot entity connected(true|false) tag cast_id
+cast_light_claim_first() {
+    local slot="$1" entity="$2" connected="$3" tag="$4" cid="$5"
+    local path light_before ok
+    path="$(slot_dir "$slot")/.armed.json"
+    local off_in_flight=false
+    if light_off_pending_fresh "$slot"; then
+        # A session end is switching it off right now: it is off, whatever it reads.
+        off_in_flight=true; light_before=off
+    else
+        light_before=$(ha_get_state "$entity" 2>/dev/null) || light_before=""
+    fi
+    if [[ "$light_before" == "off" ]]; then
+        if ! armed_locked "$slot" _light_claim_unlocked "$path" "$cid" "$(cast_now)"; then
+            logev "$tag" cast.light before=off result=not_claimed fate="$(cast_fate "$slot" "$cid")"
+            return 2
+        fi
+        if [[ "$off_in_flight" == true ]]; then
+            local _w
+            for ((_w=0; _w < CAST_LIGHT_OFF_WAIT_SEC * 2; _w++)); do
+                light_off_pending_fresh "$slot" || break
+                sleep 0.5
+            done
+            logev "$tag" cast.light_waited_for_off waited_half_sec="$_w"
+        fi
+        log "cmd" "$tag: light $entity is off; claimed, calling HA turn_on"
+        if ha_call_service switch turn_on "$entity"; then ok=true; else ok=false; fi
+        armed_locked "$slot" _light_settle_unlocked "$path" "$cid" "$ok"
+        if [[ "$ok" != true ]]; then
+            logev "$tag" cast.light_failed before=off step=turn_on
+        fi
+        logev "$tag" cast.light before=off lit_by_play="$(armed_field "$slot" lit_by_play)"
+        if [[ "$ok" == true && "$(cast_fate "$slot" "$cid")" == gone ]]; then
+            # Stopped while the light came on: end_session turned it off (or
+            # will find no claim), so put it back off if it reads on now.
+            cast_light_after_end "$slot" "$entity" "$tag" "$cid"
+            return 2
+        fi
+        return 0
+    fi
+    if [[ -z "$light_before" && "$connected" != "true" ]]; then
+        log "cmd" "$tag: light $entity unreadable and speaker disconnected; calling HA turn_on"
+        ha_call_service switch turn_on "$entity" || log "cmd" "HA turn_on failed for $tag"
+    fi
+    logev "$tag" cast.light before="${light_before:-unknown}" lit_by_play="$(armed_field "$slot" lit_by_play)"
+    return 0
 }
 
 # =====================================================================
@@ -2003,6 +2209,9 @@ cast_wait_link() {
 cast_light_check() {
     local slot="$1" entity="$2" state
     [[ -n "$entity" ]] || return 1
+    # A play job is turning the light on right now: "off" means not yet, not
+    # the owner switching it off. Not ours to cycle either until it settles.
+    light_pending_fresh "$slot" && return 1
     state=$(ha_get_state "$entity" 2>/dev/null) || state=""
     [[ "$state" == "off" ]] && return 3
     [[ "$state" == "on" && "$(armed_field "$slot" lit_by_play)" == "true" ]] && return 0
@@ -2365,6 +2574,9 @@ cast_check_once() {
         fi
         is_armed_for_play "$slot" || continue
         cast_running "$slot" && continue
+        # The play's job is still waiting on Home Assistant for the light (its
+        # power): the speaker cannot connect yet, so the wait runs past wake_until.
+        light_pending_fresh "$slot" && continue
         # Inside the arm's wake window the speaker connects by itself (a
         # scheduled wake gives a cold bulb BT_WAKE_TIMEOUT to boot).
         local wake; wake=$(armed_field "$slot" wake_until)
@@ -2673,6 +2885,27 @@ fetch_and_cache() {
     fi
     log "$name" "Fetched queue from API"
 
+    # A cast's `start=` in order: the backend keeps the order and names the
+    # start item by `startIndex` (shuffled, it already put it first). The
+    # prime and the download begin there (so it plays first, at once), and the
+    # natural order is recorded in .playlist_order: once the download is done
+    # the playlist is put back in that order around the playing track
+    # (playlist_restore_order), so it runs on to the real end. Only for a URL
+    # that asked: a configured book queue's own startIndex is left to the
+    # resume state.
+    rm -f "$dir/.playlist_order"
+    if [[ "$queue_url" =~ [?\&]start= ]]; then
+        local _si
+        _si=$(jq -r '.startIndex // 0' <<< "$queue_json" 2>/dev/null)
+        if [[ "$_si" =~ ^[0-9]+$ ]] && (( _si > 0 )); then
+            jq -r '.items[].contentId | tostring | sub("plex:"; "")' <<< "$queue_json" > "$dir/.playlist_order"
+            queue_json=$(jq -c --argjson i "$_si" \
+                'if $i < (.items | length) then .items = (.items[$i:] + .items[:$i]) | .startIndex = 0 else . end' \
+                <<< "$queue_json")
+            logev "$name" playlist.start_rotated index="$_si"
+        fi
+    fi
+
     rebuild_playlist_from_queue "$slot" "$name" "$queue_json" "$shuffle" "$bumper_url" || return 1
     # Record the queue that built this playlist so a warm reconnect (same queue,
     # within WARM_REUSE_WINDOW) can reuse playlist.m3u instead of re-fetching +
@@ -2689,9 +2922,32 @@ fetch_and_cache() {
 # a single position-preserving loadlist replace once .bg_done is touched (see
 # start_playback), which closes the warm-cache subset-loop race. On finish:
 # rm .bg_remaining/downloader.pid, touch .bg_done, emit bg.complete.
+# Put playlist.m3u back in the queue's natural order (.playlist_order, one id
+# per line, written for a cast that named a `start`). Entries not in the order
+# (a bumper) stay first. The reconcile that follows (.bg_done) keeps the
+# playing track and its position.
+playlist_restore_order() { # slot
+    local dir; dir="$(slot_dir "$1")"
+    [[ -s "$dir/.playlist_order" && -f "$dir/playlist.m3u" ]] || return 0
+    awk -v OFS='\t' '
+        NR == FNR { rank[$0] = FNR; next }
+        /^#EXTM3U/ { next }
+        /^#EXTINF/ { inf = $0; next }
+        /^[[:space:]]*$/ { next }
+        /^#/ { next }
+        { id = $0; sub(/.*\//, "", id); sub(/\.[^.]*$/, "", id)
+          r = (id in rank) ? rank[id] : 0; n++
+          print r, n, inf, $0; inf = "" }' "$dir/.playlist_order" "$dir/playlist.m3u" \
+      | sort -t $'\t' -k1,1n -k2,2n \
+      | awk -F '\t' 'BEGIN { print "#EXTM3U" } { if ($3 != "") print $3; print $4 }' \
+      > "$dir/playlist.m3u.ordered" && mv "$dir/playlist.m3u.ordered" "$dir/playlist.m3u"
+    rm -f "$dir/.playlist_order"
+    logev "$1" playlist.order_restored
+}
+
 spawn_bg_downloader() {
     local slot="$1" name="$2" dir; dir="$(slot_dir "$slot")"
-    [[ -s "$dir/.bg_remaining" ]] || { touch "$dir/.bg_done"; return 0; }
+    [[ -s "$dir/.bg_remaining" ]] || { playlist_restore_order "$slot"; touch "$dir/.bg_done"; return 0; }
     ( exec 9>&-; set +e
       local plex_id url title cpath
       while IFS=$'\t' read -r plex_id url title; do
@@ -2709,7 +2965,12 @@ spawn_bg_downloader() {
               logev "$name" bg.skip plex_id="$plex_id" reason=cache_fail
           fi
       done < "$dir/.bg_remaining"
-      rm -f "$dir/.bg_remaining" "$dir/downloader.pid"
+      rm -f "$dir/.bg_remaining"
+      # Restore the order while downloader.pid still names this process, so a
+      # newer cast's fetch_and_cache can still kill it first; otherwise its mv
+      # could overwrite the playlist the newer cast has just written.
+      playlist_restore_order "$slot"
+      rm -f "$dir/downloader.pid"
       touch "$dir/.bg_done"
       logev "$name" bg.complete file_count="$(grep -c '^/' "$dir/playlist.m3u" 2>/dev/null || echo 0)"
     ) &
@@ -3060,6 +3321,8 @@ start_playback() {
             logev "$name" resume.mid_cast flags="$resume_queue,$resume_track"
         fi
         read -r resume_queue resume_track <<< "$_rf"
+        # An armed play that carried its own shuffle was ordered by the backend.
+        is_armed_for_play "$slot" && shuffle=$(effective_shuffle "$slot" "$shuffle")
         # Mid-cast reconnect on a public slot: resume by the song, not the index.
         [[ "$(device_class "$(cast_device_json "$slot")")" == "public" ]] \
             && is_armed_for_play "$slot" && [[ "$(armed_field "$slot" played)" == "true" ]] \
@@ -3314,9 +3577,9 @@ refresh_loop() {
             if is_armed_for_play "$slot"; then
                 local armed_queue
                 armed_queue=$(armed_field "$slot" "queue")
-                [[ -n "$armed_queue" ]] && queue=$(resolve_queue_url "$armed_queue")
+                [[ -n "$armed_queue" ]] && queue=$(armed_queue_url "$slot")
             fi
-            shuffle=$(selected_shuffle "$device_json")
+            shuffle=$(effective_shuffle "$slot" "$(selected_shuffle "$device_json")")
             bumper=$(selected_bumper "$device_json")
             local dir=$(slot_dir "$slot")
 
@@ -3406,7 +3669,8 @@ membership_tick() {
         if is_armed_for_play "$slot"; then
             local armed_queue
             armed_queue=$(armed_field "$slot" "queue")
-            [[ -n "$armed_queue" ]] && queue=$(resolve_queue_url "$armed_queue")
+            [[ -n "$armed_queue" ]] && queue=$(armed_queue_url "$slot")
+            shuffle=$(effective_shuffle "$slot" "$shuffle")
         fi
 
         # Skip cleanly when there is no per-device queue (e.g. class=public
@@ -3873,7 +4137,7 @@ mpv_watchdog() {
                 # playlist" and the slot never played. Config-driven queues were fine,
                 # which is why this only ever bit slots armed through the API.
                 # resolve_queue_url passes a full http(s) URL through untouched.
-                [[ -n "$armed_queue" ]] && eff_queue="$(resolve_queue_url "$armed_queue")"
+                [[ -n "$armed_queue" ]] && eff_queue="$(armed_queue_url "$slot")"
             fi
             [[ -z "$eff_queue" ]] && continue
 
@@ -4070,7 +4334,7 @@ monitor() {
                     # playlist" and the slot never played. Config-driven queues were fine,
                     # which is why this only ever bit slots armed through the API.
                     # resolve_queue_url passes a full http(s) URL through untouched.
-                    [[ -n "$armed_queue" ]] && eff_queue="$(resolve_queue_url "$armed_queue")"
+                    [[ -n "$armed_queue" ]] && eff_queue="$(armed_queue_url "$slot")"
                 fi
                 if [[ -n "$eff_queue" ]]; then
                     log "$tag" "Already connected, starting playback (queue=$eff_queue armed=$(is_armed_for_play "$slot" && echo yes || echo no))"
@@ -4209,7 +4473,7 @@ monitor() {
                                 # playlist" and the slot never played. Config-driven queues were fine,
                                 # which is why this only ever bit slots armed through the API.
                                 # resolve_queue_url passes a full http(s) URL through untouched.
-                                [[ -n "$armed_queue" ]] && eff_queue="$(resolve_queue_url "$armed_queue")"
+                                [[ -n "$armed_queue" ]] && eff_queue="$(armed_queue_url "$slot")"
                             fi
                             if [[ -n "$eff_queue" ]]; then
                                 start_playback "$slot" "$name" "$(jq -r '.mac' <<< "$device_json")" "$eff_queue" "$shuffle" "$resume_queue" "$resume_track" "$bumper" || true
@@ -4257,8 +4521,19 @@ monitor() {
 # `cmd` subcommand — invoked by web.py / NFC handlers / scripts.
 # Performs remote-controlled play/stop/pause/next/prev/volume actions
 # against any target device by color. Shares all state (.armed.json,
-# mpv-socket) with the running daemon. Exits 0 on success, non-zero
-# on failure (caller can show 5xx).
+# mpv-socket) with the running daemon.
+#
+# Answers with ONE JSON line on stdout (the last line):
+#   {"ok":true,"action":"play","applied":["grey"],
+#    "skipped":[{"color":"red","reason":"not_playing","message":"..."}],
+#    "applied_count":1,"skipped_count":1}
+# and exits 0 whenever it ran: the JSON says what happened. web.py maps it to
+# 200 / 404 / 409 (README "Play answers"). Exit 2 only for a usage error.
+#
+# A play answers at once: it arms the slot and returns. The slow half (the
+# light through Home Assistant, the re-fetch + loadlist into a live mpv) runs
+# in a detached job per slot (play_job_spawn) whose output goes to the slot's
+# cast.log, so the caller's pipe closes when handle_cmd returns.
 # =====================================================================
 
 # Expand a target spec into a list of device-json blobs. Supports:
@@ -4280,20 +4555,186 @@ expand_targets() {
     esac
 }
 
-# Send a single mpv IPC command to a slot's mpv-socket. Returns 0 on
-# socket reachable + mpv response received, non-zero otherwise.
-# mpv_ipc lives with the Unit D1 helpers above (socket-based, verified). The
-# control-path call sites below pass the resolved socket path via slot_dir.
+# The colors in a comma-list target that name no device (groups never do).
+unknown_targets() {
+    local spec="$1" c
+    case "$spec" in all|all-private|all-public) return 0 ;; esac
+    for c in ${spec//,/ }; do
+        jq -e --arg c "$c" 'any(.devices[]; .color == $c)' "$CONFIG_FILE" >/dev/null 2>&1 || echo "$c"
+    done
+}
+
+# The name a person knows a speaker by: its label, else its name, else color.
+speaker_label() { # device_json
+    jq -r '.label // .name // .color // "The speaker"' <<< "$1" 2>/dev/null
+}
+
+# The plain sentence for a skip. args: reason label action [target]
+skip_message() {
+    local reason="$1" label="$2" action="$3"
+    case "$reason" in
+        unknown_target) echo "No speaker is called $4." ;;
+        session_ended)  echo "$label's wind-down session has ended." ;;
+        not_allowed)    echo "$label isn't allowed to play right now." ;;
+        not_playing)
+            case "$action" in
+                pause)  echo "$label isn't playing anything to pause." ;;
+                next)   echo "$label isn't playing anything to skip." ;;
+                prev)   echo "$label isn't playing anything to go back in." ;;
+                volume) echo "$label isn't playing anything, so its volume can't be set." ;;
+                *)      echo "$label isn't playing anything." ;;
+            esac ;;
+        bad_request)
+            case "$action" in
+                play)   echo "A play needs something to play." ;;
+                volume) echo "A volume change needs a value." ;;
+                *)      echo "The $action command was missing a value." ;;
+            esac ;;
+        unknown_action) echo "The hub has no command called $action." ;;
+        failed)
+            case "$action" in
+                disconnect) echo "$label didn't let go of its Bluetooth link." ;;
+                play)       echo "$label couldn't start playing." ;;
+                *)          echo "$label didn't take the $action command." ;;
+            esac ;;
+        *) echo "$label skipped the $action command." ;;
+    esac
+}
+
+# One mpv IPC command for a control action: not_playing when there is no
+# player, failed when it would not take the command. Prints the reason.
+cmd_ipc() { # slot json -> 0 applied, 1 skipped (reason on stdout)
+    local sock; sock="$(slot_dir "$1")/mpv-socket"
+    [[ -S "$sock" ]] || { echo not_playing; return 1; }
+    mpv_ipc "$sock" "$2" >/dev/null 2>&1 || { echo failed; return 1; }
+}
+
+# The slow half of a `cmd play`, run detached by cmd_detach (one per slot: a
+# newer play kills the older job first). Each step first checks that this cast
+# is still the armed one (cast_id): a newer play, a stop or an expiry ends the
+# job. The daemon's cast check (cast_check_loop) pages a speaker with no link,
+# and its connect/watchdog path starts a cast on a slot that had no mpv at the
+# tap; this job never does either.
+#   args: slot cast_id device_json mpv_pid_at_tap (empty: no mpv then)
+play_job() {
+    local slot="$1" cid="$2" device_json="$3" tap_pid="${4:-}"
+    local mac name cls ha_entity_id tag dir sock
+    mac=$(jq -r '.mac' <<< "$device_json")
+    name=$(jq -r '.name // "device"' <<< "$device_json")
+    cls=$(jq -r '.class // "private"' <<< "$device_json")
+    ha_entity_id=$(jq -r '.ha_entity_id // empty' <<< "$device_json")
+    tag=$(device_tag "$slot" "$mac" "$name")
+    dir=$(slot_dir "$slot")
+
+    # Public slot: its light powers the speaker (cast_light_claim_first).
+    if [[ "$cls" == "public" && -n "$ha_entity_id" ]]; then
+        if ! cast_mine "$slot" "$cid"; then
+            logev "$tag" cast.play_job result=superseded step=light; return 0
+        fi
+        local conn_state=false device_path
+        if device_path=$(device_path_for_mac "$mac" 2>/dev/null); then
+            conn_state=$(busctl --system get-property org.bluez "$device_path" \
+                org.bluez.Device1 Connected 2>/dev/null | awk '{print $NF}')
+        fi
+        [[ "$conn_state" == "true" ]] || conn_state=false
+        if ! cast_light_claim_first "$slot" "$ha_entity_id" "$conn_state" "$tag" "$cid"; then
+            logev "$tag" cast.play_job result=ended step=light; return 0
+        fi
+    fi
+
+    # Reload only the player that was live at the tap. No mpv then: the
+    # daemon starts this cast itself. A different mpv now (the watchdog started
+    # one during a slow light step) already plays the armed queue.
+    [[ -n "$tap_pid" ]] || return 0
+    sock="$dir/mpv-socket"
+    if ! kill -0 "$tap_pid" 2>/dev/null || [[ "$(cat "$dir/mpv.pid" 2>/dev/null)" != "$tap_pid" ]] \
+        || [[ ! -S "$sock" ]]; then
+        logev "$tag" cast.play_job result=skipped step=reload why=player_changed
+        return 0
+    fi
+    # One writer of playlist.m3u / .bg_remaining at a time; an older job that
+    # gets the lock after a newer play finds the cast superseded and stops.
+    ( { command -v flock >/dev/null 2>&1 && flock -w 120 5; } || true
+      if ! cast_mine "$slot" "$cid"; then
+          logev "$tag" cast.play_job result=superseded step=fetch; exit 0
+      fi
+      local queue_url play_volume
+      queue_url=$(armed_queue_url "$slot")
+      play_volume=$(armed_field "$slot" volume)
+      [[ -n "$queue_url" ]] || exit 0
+      log "cmd" "$tag: mpv alive, building override playlist and loadlist'ing"
+      fetch_and_cache "$slot" "$tag" "$queue_url" "$(effective_shuffle "$slot" false)" || true
+      if ! cast_mine "$slot" "$cid"; then
+          logev "$tag" cast.play_job result=superseded step=loadlist; exit 0
+      fi
+      echo "{\"command\":[\"loadlist\",\"$dir/playlist.m3u\",\"replace\"]}" \
+          | socat - "$sock" >/dev/null 2>&1
+      if [[ "$play_volume" =~ ^[0-9]+$ ]]; then
+          echo "{\"command\":[\"set_property\",\"volume\",$play_volume]}" \
+              | socat - "$sock" >/dev/null 2>&1
+      fi
+      # Stream the remainder in the background, then reconcile the full list
+      # into mpv. Both inherit this job's cast.log, never the playlist lock.
+      rm -f "$dir/.bg_done"
+      spawn_bg_downloader "$slot" "$tag" 5>&-
+      ( exec 9>&- 5>&-
+        for _ in $(seq 1 120); do [[ -f "$dir/.bg_done" ]] && break; sleep 1; done
+        rm -f "$dir/.bg_done"
+        loadlist_replace_preserving_pos "$slot" "$tag" ) &
+      logev "$tag" cast.play_job result=loaded
+    ) 5>"$dir/.play_job.lock"
+}
+
+# Close every inherited descriptor above stderr. A detached job must not hold a
+# lock fd, nor a pipe bash saved while running a redirected command (`fn >&2`
+# keeps the original stdout open on fd 10+ for the duration, and a forked
+# subshell inherits it): either would keep web.py's pipe open.
+close_inherited_fds() {
+    local fd
+    for fd in $(seq 3 63); do eval "exec $fd>&-" 2>/dev/null; done
+}
+
+# Kill a process and every descendant (children first).
+kill_tree() { # pid
+    local c
+    for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+    kill "$1" 2>/dev/null || true
+}
+
+# Detach a function for a slot: stdin from /dev/null, stdout+stderr to the
+# slot's cast.log, every inherited lock fd closed. The caller's pipe (web.py's
+# subprocess) never sees it, so the answer is not held open. One job per slot:
+# a prior one still running is killed first (its light claim, if any, stands
+# and is settled by the newer cast or expires; see light_pending_fresh).
+#   args: slot fn [args...]
+cmd_detach() {
+    local slot="$1"; shift
+    local dir old; dir=$(slot_dir "$slot"); mkdir -p "$dir"
+    old=$(cat "$dir/.play_job.pid" 2>/dev/null)
+    if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; then
+        kill_tree "$old"
+        logev "$slot" cast.play_job result=replaced pid="$old"
+    fi
+    [[ -f "$dir/cast.log" && $(file_size_bytes "$dir/cast.log") -gt $((1024*1024)) ]] && \
+        mv "$dir/cast.log" "$dir/cast.log.1"
+    ( close_inherited_fds; set +e
+      "$@" ) >> "$dir/cast.log" 2>&1 < /dev/null &
+    echo $! > "$dir/.play_job.pid"
+}
 
 handle_cmd() {
     local action="$1" target="$2"
     shift 2 || true
-    local content_id="" volume="" duration_min="" resume_previous=""
+    local content_id="" volume="" duration_min="" resume_previous="" shuffle="" start=""
     while (( $# )); do
         case "$1" in
             --volume) volume="$2"; shift 2 ;;
             --duration) duration_min="$2"; shift 2 ;;
             --resume) resume_previous="$2"; shift 2 ;;
+            --shuffle)
+                case "$2" in yes|true) shuffle=true ;; no|false) shuffle=false ;; *) shuffle="" ;; esac
+                shift 2 ;;
+            --start) start="$2"; shift 2 ;;
             *)
                 # First positional after target = content_id (for play)
                 if [[ -z "$content_id" ]]; then
@@ -4306,19 +4747,29 @@ handle_cmd() {
     done
 
     if [[ -z "$action" || -z "$target" ]]; then
-        echo "usage: $0 cmd <action> <target> [content_id] [--volume N] [--duration N] [--resume yes|no]" >&2
+        echo "usage: $0 cmd <action> <target> [content_id] [--volume N] [--duration N] [--resume yes|no] [--shuffle yes|no] [--start <content id>]" >&2
         return 2
     fi
 
-    local targets
+    # Results: one applied color per line, one skip as a JSON object per line.
+    local applied_list="" skipped_list=""
+    _cmd_applied() { applied_list+="$1"$'\n'; }
+    _cmd_skip() { # color reason label
+        local m; m=$(skip_message "$2" "$3" "$action" "$1")
+        skipped_list+="$(jq -nc --arg c "$1" --arg r "$2" --arg m "$m" \
+            '{color:$c, reason:$r, message:$m}')"$'\n'
+    }
+
+    local targets unknown c
     targets=$(expand_targets "$target")
-    if [[ -z "$targets" ]]; then
-        echo "no devices matched target spec: $target" >&2
-        return 1
+    unknown=$(unknown_targets "$target")
+    for c in $unknown; do _cmd_skip "$c" unknown_target "$c"; done
+    if [[ -z "$targets" && -z "$unknown" ]]; then
+        # A group with no devices in it.
+        _cmd_skip "$target" unknown_target "$target"
     fi
 
-    local applied=0 skipped=0
-    local device_json color slot mac name cls ha_entity_id tag
+    local device_json color slot mac name cls tag label reason
     while IFS= read -r device_json; do
         [[ -z "$device_json" ]] && continue
         color=$(jq -r '.color' <<< "$device_json")
@@ -4326,26 +4777,33 @@ handle_cmd() {
         mac=$(jq -r '.mac' <<< "$device_json")
         name=$(jq -r '.name // "device"' <<< "$device_json")
         cls=$(jq -r '.class // "private"' <<< "$device_json")
-        ha_entity_id=$(jq -r '.ha_entity_id // empty' <<< "$device_json")
+        label=$(speaker_label "$device_json")
         tag=$(device_tag "$slot" "$mac" "$name")
 
         case "$action" in
             play)
                 if has_profile "$slot"; then
                     local ps
-                    ps=$(profile_policy "$slot" ensure) || { skipped=$((skipped+1)); continue; }
-                    if [[ "$(jq -r '.allowed' <<< "$ps")" != true ]]; then skipped=$((skipped+1)); continue; fi
+                    ps=$(profile_policy "$slot" ensure) || { _cmd_skip "$color" failed "$label"; continue; }
+                    if [[ "$(jq -r '.allowed' <<< "$ps")" != true ]]; then
+                        if [[ "$(jq -r '.phase // empty' <<< "$ps")" == ended ]]; then
+                            _cmd_skip "$color" session_ended "$label"
+                        else
+                            _cmd_skip "$color" not_allowed "$label"
+                        fi
+                        continue
+                    fi
                     # Start/resume the profile; a remote play does not replace its queues or clock.
                     if [[ -S "$(slot_dir "$slot")/mpv-socket" ]]; then
                         mpv_ipc "$(slot_dir "$slot")/mpv-socket" '{"command":["set_property","pause",false]}' >/dev/null || true
                     else
-                        start_playback "$slot" "$tag" "$mac" "$(selected_queue "$device_json")" false false false || true
+                        cmd_detach "$slot" start_playback "$slot" "$tag" "$mac" "$(selected_queue "$device_json")" false false false
                     fi
-                    applied=$((applied+1)); continue
+                    _cmd_applied "$color"; continue
                 fi
                 if [[ -z "$content_id" ]]; then
                     echo "play requires content_id" >&2
-                    skipped=$((skipped+1)); continue
+                    _cmd_skip "$color" bad_request "$label"; continue
                 fi
                 # Per-target copies: a multi-target play must not carry one
                 # speaker's cast defaults onto the next device.
@@ -4367,62 +4825,35 @@ handle_cmd() {
                         [[ "$cast_vol" =~ ^[0-9]+$ ]] && play_volume="$cast_vol"
                     fi
                 fi
-                log "cmd" "play target=$color slot=$slot queue=$content_id volume=$play_volume duration=$play_duration"
-                rm -f "$(slot_dir "$slot")/.released"
-                # Public slot: its light powers the speaker. Turn it on when it
-                # is off and remember that this play did it (lit_by_play), so
-                # end_session turns it back off. Don't block on BT connect —
-                # the watchdog will spawn mpv when BT comes up.
-                local lit=false conn_state=false
-                if [[ "$cls" == "public" ]]; then
-                    if device_path=$(device_path_for_mac "$mac" 2>/dev/null); then
-                        conn_state=$(busctl --system get-property org.bluez "$device_path" \
-                            org.bluez.Device1 Connected 2>/dev/null | awk '{print $NF}')
-                    fi
-                    [[ "$conn_state" == "true" ]] || conn_state=false
+                log "cmd" "play target=$color slot=$slot queue=$content_id volume=$play_volume duration=$play_duration shuffle=${shuffle:-device} start=$start" >&2
+                # Arm only, in one locked write. A claim on the light from a
+                # play still armed carries over inside that write (arm_slot);
+                # the job below decides about the light for this play.
+                arm_slot "$slot" "$content_id" "$play_volume" "$play_duration" "api" false \
+                    "" "$shuffle" "$start"
+                local cid; cid=$(cast_id_of "$slot")
+                logev "$tag" cast.armed cast_id="$cid" queue="$content_id" shuffle="${shuffle:-device}" start="$start"
+                # The light decision and a live mpv's reload run detached.
+                # The job reloads only the mpv seen here (its pid); with none,
+                # the daemon's connect/watchdog path starts this cast. A public
+                # speaker with no link gets its reconnect ladder from the
+                # daemon's cast check (cast_check_loop), not from here.
+                local tap_pid="" _p
+                if [[ -S "$(slot_dir "$slot")/mpv-socket" ]]; then
+                    _p=$(cat "$(slot_dir "$slot")/mpv.pid" 2>/dev/null)
+                    [[ "$_p" =~ ^[0-9]+$ ]] && kill -0 "$_p" 2>/dev/null && tap_pid="$_p"
                 fi
-                if [[ "$cls" == "public" && -n "$ha_entity_id" ]]; then
-                    lit=$(cast_light_before_play "$slot" "$ha_entity_id" "$conn_state" "$tag")
+                if [[ "$cls" == "public" || -n "$tap_pid" ]]; then
+                    cmd_detach "$slot" play_job "$slot" "$cid" "$device_json" "$tap_pid"
                 fi
-                # Arm only. A public speaker with no link gets its reconnect
-                # ladder from the daemon's cast check (cast_check_loop), not
-                # from here: this runs under the web service.
-                arm_slot "$slot" "$content_id" "$play_volume" "$play_duration" "api" "$lit"
-                # If currently playing, send loadlist override via mpv IPC.
-                # No saved-state-restore in v1 — the new content replaces
-                # the old in place. Watchdog handles fresh start otherwise.
-                local sock
-                sock="$(slot_dir "$slot")/mpv-socket"
-                if [[ -S "$sock" ]]; then
-                    log "cmd" "$color: mpv alive, building override playlist and loadlist'ing"
-                    local queue_url
-                    queue_url=$(resolve_queue_url "$content_id")
-                    if [[ -n "$queue_url" ]]; then
-                        fetch_and_cache "$slot" "$tag" "$queue_url" "false" || true
-                        echo "{\"command\":[\"loadlist\",\"$(slot_dir "$slot")/playlist.m3u\",\"replace\"]}" \
-                            | socat - "$sock" >/dev/null 2>&1
-                        if [[ -n "$play_volume" ]]; then
-                            echo "{\"command\":[\"set_property\",\"volume\",$play_volume]}" \
-                                | socat - "$sock" >/dev/null 2>&1
-                        fi
-                        # Stream the remainder of the override queue in the
-                        # background, then reconcile the full list into mpv.
-                        local odir; odir="$(slot_dir "$slot")"
-                        rm -f "$odir/.bg_done"
-                        spawn_bg_downloader "$slot" "$tag"
-                        ( exec 9>&-
-                          for _ in $(seq 1 120); do [[ -f "$odir/.bg_done" ]] && break; sleep 1; done
-                          rm -f "$odir/.bg_done"
-                          loadlist_replace_preserving_pos "$slot" "$tag" ) &
-                    fi
-                fi
-                applied=$((applied+1))
+                _cmd_applied "$color"
                 ;;
             stop)
                 if has_profile "$slot"; then profile_policy "$slot" stop >/dev/null || true; fi
-                log "cmd" "stop target=$color slot=$slot"
-                end_session "$slot" "$tag"
-                applied=$((applied+1))
+                log "cmd" "stop target=$color slot=$slot" >&2
+                # The light-off runs detached: the answer does not wait on HA.
+                end_session "$slot" "$tag" graceful restore-detached >&2
+                _cmd_applied "$color"
                 ;;
             disconnect)
                 if has_profile "$slot"; then profile_policy "$slot" stop >/dev/null || true; fi
@@ -4431,9 +4862,9 @@ handle_cmd() {
                 # a phone (or any other source) is locked out until the device
                 # itself drops. That is right for the single-purpose headbands
                 # and wrong for a speaker we share, so releasing is explicit.
-                log "cmd" "disconnect target=$color slot=$slot"
+                log "cmd" "disconnect target=$color slot=$slot" >&2
                 # Keep the light: it powers the speaker the phone is taking back.
-                end_session "$slot" "$tag" graceful keep
+                end_session "$slot" "$tag" graceful keep >&2
                 # Drop the override too: a released device is not "still owed"
                 # an override, and leaving one armed would re-grab the speaker
                 # the moment it reconnects.
@@ -4441,44 +4872,39 @@ handle_cmd() {
                 # ...and tell the link keeper to leave it alone until Fix, a
                 # play, or the speaker connecting to the hub by itself.
                 : > "$(slot_dir "$slot")/.released"
+                local device_path
                 if device_path=$(device_path_for_mac "$mac" 2>/dev/null); then
                     if timeout 25 busctl --system call org.bluez "$device_path" \
                         org.bluez.Device1 Disconnect >/dev/null 2>&1; then
                         logev "$tag" bt.released mac="$mac"
-                        applied=$((applied+1))
+                        _cmd_applied "$color"
                     else
-                        log "cmd" "$color: Disconnect call failed"
+                        log "cmd" "$color: Disconnect call failed" >&2
                         logev "$tag" bt.release_failed mac="$mac"
-                        skipped=$((skipped+1))
+                        _cmd_skip "$color" failed "$label"
                     fi
                 else
                     # Nothing bonded to release: already handed back.
-                    log "cmd" "$color: no BlueZ device object — already released"
-                    applied=$((applied+1))
+                    log "cmd" "$color: no BlueZ device object — already released" >&2
+                    _cmd_applied "$color"
                 fi
                 ;;
-            pause)
-                mpv_ipc "$(slot_dir "$slot")/mpv-socket" '{"command":["cycle","pause"]}' >/dev/null && \
-                    applied=$((applied+1)) || skipped=$((skipped+1))
-                ;;
-            next)
-                if has_profile "$slot"; then
-                    mpv_ipc "$(slot_dir "$slot")/mpv-socket" '{"command":["script-message","hub-next"]}' >/dev/null && \
-                        applied=$((applied+1)) || skipped=$((skipped+1))
-                    continue
+            pause|next|prev)
+                local ipc='{"command":["cycle","pause"]}'
+                [[ "$action" == next ]] && ipc='{"command":["playlist-next"]}'
+                [[ "$action" == next ]] && has_profile "$slot" && ipc='{"command":["script-message","hub-next"]}'
+                [[ "$action" == prev ]] && ipc='{"command":["playlist-prev"]}'
+                if reason=$(cmd_ipc "$slot" "$ipc"); then
+                    _cmd_applied "$color"
+                else
+                    _cmd_skip "$color" "$reason" "$label"
                 fi
-                mpv_ipc "$(slot_dir "$slot")/mpv-socket" '{"command":["playlist-next"]}' >/dev/null && \
-                    applied=$((applied+1)) || skipped=$((skipped+1))
-                ;;
-            prev)
-                mpv_ipc "$(slot_dir "$slot")/mpv-socket" '{"command":["playlist-prev"]}' >/dev/null && \
-                    applied=$((applied+1)) || skipped=$((skipped+1))
                 ;;
             volume)
                 local v="${content_id:-${volume:-}}"
-                if [[ -z "$v" ]]; then
+                if [[ ! "$v" =~ ^[0-9]+$ ]]; then
                     echo "volume requires a value" >&2
-                    skipped=$((skipped+1)); continue
+                    _cmd_skip "$color" bad_request "$label"; continue
                 fi
                 # Clamp to device's max
                 local vmax
@@ -4487,18 +4913,25 @@ handle_cmd() {
                     "$CONFIG_FILE")
                 (( v > vmax )) && v=$vmax
                 (( v < 0 )) && v=0
-                mpv_ipc "$(slot_dir "$slot")/mpv-socket" "{\"command\":[\"set_property\",\"volume\",$v]}" >/dev/null && \
-                    applied=$((applied+1)) || skipped=$((skipped+1))
+                if reason=$(cmd_ipc "$slot" "{\"command\":[\"set_property\",\"volume\",$v]}"); then
+                    _cmd_applied "$color"
+                else
+                    _cmd_skip "$color" "$reason" "$label"
+                fi
                 ;;
             *)
                 echo "unknown action: $action" >&2
-                skipped=$((skipped+1))
+                _cmd_skip "$color" unknown_action "$label"
                 ;;
         esac
     done <<< "$targets"
 
-    echo "{\"ok\":true,\"action\":\"$action\",\"applied\":$applied,\"skipped\":$skipped}"
-    (( applied > 0 )) && return 0 || return 1
+    jq -nc --arg a "$action" --arg ap "$applied_list" --arg sk "$skipped_list" '
+        ($ap | split("\n") | map(select(length > 0))) as $applied
+        | ($sk | split("\n") | map(select(length > 0) | fromjson)) as $skipped
+        | {ok: true, action: $a, applied: $applied, skipped: $skipped,
+           applied_count: ($applied | length), skipped_count: ($skipped | length)}'
+    return 0
 }
 
 # Only run the command dispatch (and its config-cache side effects) when this

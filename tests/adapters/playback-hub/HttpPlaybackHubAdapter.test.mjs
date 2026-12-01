@@ -255,7 +255,7 @@ describe('HttpPlaybackHubAdapter', () => {
       expect(result.skipped).toEqual([]);
     });
 
-    it('legacy numeric skipped > 0 → maps targets to skipped[invalid-target]', async () => {
+    it('legacy numeric skipped > 0 → maps targets to skipped[failed]', async () => {
       const listening = await listenWith((req, res) => {
         let body = '';
         req.on('data', c => { body += c; });
@@ -269,7 +269,7 @@ describe('HttpPlaybackHubAdapter', () => {
       const cmd = new PlayCommand({ action: 'pause' });
       const result = await adapter.sendCommand(cmd, [makeDevice('red')]);
       expect(result.applied).toEqual([]);
-      expect(result.skipped).toEqual([{ color: 'red', reason: 'invalid-target' }]);
+      expect(result.skipped).toEqual([{ color: 'red', reason: 'failed' }]);
     });
 
     it('409 maps to skipped[reason:contention] without throwing', async () => {
@@ -330,7 +330,8 @@ describe('HttpPlaybackHubAdapter', () => {
       server = listening.server;
       adapter = new HttpPlaybackHubAdapter({ httpClient: server?.httpClient,
         baseUrl: `http://127.0.0.1:${listening.port}`,
-        requestTimeoutSec: 0.1
+        requestTimeoutSec: 0.1,
+        commandTimeoutSec: 0.1
       });
       const cmd = new PlayCommand({ action: 'pause' });
       const err = await adapter.sendCommand(cmd, [makeDevice('red')]).then(() => null, e => e);
@@ -338,7 +339,7 @@ describe('HttpPlaybackHubAdapter', () => {
       expect(String(err.message).toLowerCase()).toContain('timeout');
     });
 
-    it('maps unknown reason strings to invalid-target', async () => {
+    it('maps unknown reason strings to failed', async () => {
       const listening = await listenWith((req, res) => {
         let body = '';
         req.on('data', c => { body += c; });
@@ -355,13 +356,177 @@ describe('HttpPlaybackHubAdapter', () => {
       adapter = new HttpPlaybackHubAdapter({ httpClient: server?.httpClient, baseUrl: `http://127.0.0.1:${listening.port}` });
       const cmd = new PlayCommand({ action: 'pause' });
       const result = await adapter.sendCommand(cmd, [makeDevice('red')]);
-      expect(result.skipped).toEqual([{ color: 'red', reason: 'invalid-target' }]);
+      expect(result.skipped).toEqual([{ color: 'red', reason: 'failed' }]);
     });
   });
 
   // -----------------------------------------------------------------------
   // verifyAudio
   // -----------------------------------------------------------------------
+
+  describe('play answers from a current hub (skip reasons, shuffle/start)', () => {
+    const hub = (status, payload, seen = {}) => listenWith((req, res) => {
+      let body = '';
+      req.on('data', c => { body += c; });
+      req.on('end', () => {
+        seen.body = body ? JSON.parse(body) : null;
+        res.statusCode = status;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(payload));
+      });
+    });
+    const answer = (applied, skipped) => ({
+      ok: true, action: 'pause', applied, skipped,
+      applied_count: applied.length, skipped_count: skipped.length
+    });
+    const notPlaying = { color: 'red', reason: 'not_playing', message: "Red isn't playing anything to pause." };
+
+    it('200 carries applied colors and skipped {color, reason, message}', async () => {
+      const listening = await hub(200, answer(['blue'], [notPlaying]));
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      const result = await adapter.sendCommand(new PlayCommand({ action: 'pause' }), [makeDevice('red'), makeDevice('blue', { position: 2 })]);
+      expect(result.applied).toEqual(['blue']);
+      expect(result.skipped).toEqual([notPlaying]);
+    });
+
+    it('409 with the lists is read, not mapped to contention', async () => {
+      const listening = await hub(409, answer([], [notPlaying]));
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      const result = await adapter.sendCommand(new PlayCommand({ action: 'pause' }), [makeDevice('red')]);
+      expect(result.applied).toEqual([]);
+      expect(result.skipped).toEqual([notPlaying]);
+    });
+
+    it('404 with the lists → unknown_target skips, not a throw', async () => {
+      const unknown = { color: 'red', reason: 'unknown_target', message: 'No speaker is called red.' };
+      const listening = await hub(404, answer([], [unknown]));
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      const result = await adapter.sendCommand(new PlayCommand({ action: 'pause' }), [makeDevice('red')]);
+      expect(result.skipped).toEqual([unknown]);
+    });
+
+    it('404 without the lists still throws HUB_HTTP_ERROR', async () => {
+      const listening = await hub(404, { error: 'nope' });
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      await expect(adapter.sendCommand(new PlayCommand({ action: 'pause' }), [makeDevice('red')]))
+        .rejects.toMatchObject({ code: 'HUB_HTTP_ERROR' });
+    });
+
+    it('old hub: 500 on a skip with a counts body throws HUB_HTTP_ERROR (no crash)', async () => {
+      const listening = await hub(500, { ok: true, action: 'pause', applied: 0, skipped: 1, error: 'command failed' });
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      await expect(adapter.sendCommand(new PlayCommand({ action: 'pause' }), [makeDevice('red')]))
+        .rejects.toMatchObject({ name: 'InfrastructureError', code: 'HUB_HTTP_ERROR' });
+    });
+
+    it('sends shuffle and start when present', async () => {
+      const seen = {};
+      const listening = await hub(200, answer(['red'], []), seen);
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      await adapter.sendCommand(new PlayCommand({
+        action: 'play', queue: QueueRef.parse('plex:582033'), shuffle: false, start: 'plex:582034'
+      }), [makeDevice('red')]);
+      expect(seen.body).toEqual({ action: 'play', target: 'red', content_id: '582033', shuffle: false, start: 'plex:582034' });
+    });
+
+    it('omits shuffle and start when absent', async () => {
+      const seen = {};
+      const listening = await hub(200, answer(['red'], []), seen);
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      await adapter.sendCommand(new PlayCommand({ action: 'play', queue: QueueRef.parse('plex:1') }), [makeDevice('red')]);
+      expect(seen.body).not.toHaveProperty('shuffle');
+      expect(seen.body).not.toHaveProperty('start');
+    });
+  });
+
+  describe('timeouts', () => {
+    const slowHub = (ms) => listenWith((req, res) => {
+      req.on('data', () => {});
+      req.on('end', () => setTimeout(() => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(req.url === '/api/play'
+          ? { ok: true, action: 'stop', applied: ['red'], skipped: [], applied_count: 1, skipped_count: 0 }
+          : []));
+      }, ms));
+    });
+
+    it('commands get commandTimeoutSec, longer than a status read', async () => {
+      const listening = await slowHub(300);
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({
+        httpClient: server.httpClient, baseUrl: 'http://hub', requestTimeoutSec: 0.1, commandTimeoutSec: 2
+      });
+      const result = await adapter.sendCommand(new PlayCommand({ action: 'stop' }), [makeDevice('red')]);
+      expect(result.applied).toEqual(['red']);
+      await expect(adapter.getStatus()).rejects.toMatchObject({ code: 'HUB_TIMEOUT' });
+    });
+
+    it('rejects a non-positive commandTimeoutSec', () => {
+      expect(() => new HttpPlaybackHubAdapter({ baseUrl: 'http://hub', commandTimeoutSec: 0 })).toThrow(InfrastructureError);
+    });
+  });
+
+  describe('features', () => {
+    const STATUS = [{ slot: 1, color: 'red', bt_connected: true, paused: false }];
+    const routed = (routes, hits) => listenWith((req, res) => {
+      hits.push(req.url);
+      const [status, payload] = routes[req.url] ?? [404, { error: 'not found' }];
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(payload));
+    });
+
+    it('empty until seen', () => {
+      adapter = new HttpPlaybackHubAdapter({ baseUrl: 'http://hub', httpClient: { requestRaw: async () => { throw new Error('unused'); } } });
+      expect(adapter.features).toEqual([]);
+    });
+
+    it('bare-array status → fetches /api/features once, cached for 5 minutes', async () => {
+      const hits = [];
+      let now = 1_000_000;
+      const listening = await routed({
+        '/api/status': [200, STATUS],
+        '/api/features': [200, { features: ['shuffle', 'start', 'skip_reasons', 'fast_play'] }]
+      }, hits);
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub', now: () => now });
+      await adapter.getStatus();
+      expect(adapter.features).toEqual(['shuffle', 'start', 'skip_reasons', 'fast_play']);
+      await adapter.getStatus();
+      expect(hits.filter(h => h === '/api/features')).toHaveLength(1);
+      now += 5 * 60 * 1000;
+      await adapter.getStatus();
+      expect(hits.filter(h => h === '/api/features')).toHaveLength(2);
+    });
+
+    it('a hub without /api/features (404) → no features, status still read', async () => {
+      const hits = [];
+      const listening = await routed({ '/api/status': [200, STATUS] }, hits);
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      const slots = await adapter.getStatus();
+      expect(slots).toHaveLength(1);
+      expect(adapter.features).toEqual([]);
+    });
+
+    it('status body carrying features inline is read without /api/features', async () => {
+      const hits = [];
+      const listening = await routed({ '/api/status': [200, { slots: STATUS, features: ['shuffle'] }] }, hits);
+      server = listening.server;
+      adapter = new HttpPlaybackHubAdapter({ httpClient: server.httpClient, baseUrl: 'http://hub' });
+      const slots = await adapter.getStatus();
+      expect(slots).toHaveLength(1);
+      expect(adapter.features).toEqual(['shuffle']);
+      expect(hits).toEqual(['/api/status']);
+    });
+  });
 
   describe('verifyAudio', () => {
     it('GETs /api/verify/<color> and returns the parsed body', async () => {

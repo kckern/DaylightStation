@@ -27,7 +27,10 @@ import { Router } from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
 import { InfrastructureError } from '#system/utils/errors/InfrastructureError.mjs';
 
-const TERMINAL_SKIP_REASONS = new Set(['unreachable', 'not-found']);
+// `failed` and `unknown_target` are the hub's own terminal skips: an older hub
+// answered 500 on a skip (formerly read as `unreachable`), so the all-failed
+// case stays a 502.
+const TERMINAL_SKIP_REASONS = new Set(['unreachable', 'not-found', 'failed', 'unknown_target']);
 
 /** Translate the public HTTP patch vocabulary into an application command. */
 function mapDeviceConfigPatch(body = {}) {
@@ -55,20 +58,30 @@ function mapDeviceConfigPatch(body = {}) {
 function serializeCommandResult(result) {
   return {
     applied: [...(result.applied ?? [])],
-    skipped: (result.skipped ?? []).map(({ color, reason }) => ({ color, reason })),
+    skipped: (result.skipped ?? []).map(({ color, reason, message, cause }) => ({
+      color,
+      reason,
+      ...(message ? { message } : {}),
+      ...(cause ? { cause } : {}),
+    })),
   };
 }
+
+// The hub declined for a reason a person can act on (nothing playing, the
+// wind-down session is over, its policy says no): not success, not an outage.
+const DECLINED_SKIP_REASONS = new Set(['not_playing', 'session_ended', 'not_allowed']);
 
 /**
  * Decide partial-failure HTTP status for POST /command.
  * @param {{applied: string[], skipped: Array<{color: string, reason: string}>}} result
- * @returns {200 | 502}
+ * @returns {200 | 409 | 502}
  */
 function commandHttpStatus(result) {
   const applied = result.applied ?? [];
   const skipped = result.skipped ?? [];
   if (applied.length > 0) return 200;
   if (skipped.length === 0) return 200;
+  if (skipped.every((s) => DECLINED_SKIP_REASONS.has(s.reason))) return 409;
   // All-skipped: 502 only when every skip is terminal (unreachable / not-found).
   const allTerminal = skipped.every((s) => TERMINAL_SKIP_REASONS.has(s.reason));
   return allTerminal ? 502 : 200;
@@ -154,6 +167,8 @@ export function createPlaybackHubRouter({ operations, logger = console } = {}) {
       volume: body.volume ?? null,
       durationMin: body.durationMin ?? null,
       resumePrevious: body.resumePrevious ?? false,
+      shuffle: body.shuffle ?? null,
+      start: body.start ?? null,
     });
     const payload = serializeCommandResult(result);
     const status = commandHttpStatus(payload);

@@ -171,17 +171,114 @@ describe('SendHubCommand', () => {
     })).rejects.toThrow(EntityNotFoundError);
   });
 
-  it('gateway InfrastructureError → recorded as skipped[{reason:unreachable}]', async () => {
+  it('gateway timeout → skipped[{reason:unreachable, cause:timeout}], loop continues', async () => {
     repo.setConfig(makeConfig([
       makeDevice({ color: 'red' }),
       makeDevice({ position: 2, color: 'blue', mac: 'AA:BB:CC:00:30:08' })
     ]));
-    // First call (red) throws unreachable, second (blue) succeeds.
-    gateway.setCommandError(new InfrastructureError('hub unreachable'));
+    // First call (red) times out, second (blue) succeeds.
+    gateway.setCommandError(new InfrastructureError('hub timeout', { code: 'HUB_TIMEOUT' }));
     gateway.enqueueCommandResult(new CommandResult({ applied: ['blue'], skipped: [] }));
     const result = await useCase.execute({ action: 'stop', target: 'red,blue' });
     expect(result.applied).toEqual(['blue']);
-    expect(result.skipped).toEqual([{ color: 'red', reason: 'unreachable' }]);
+    expect(result.skipped).toEqual([{ color: 'red', reason: 'unreachable', cause: 'timeout' }]);
+  });
+
+  it('gateway network error → unreachable with cause:network, warned', async () => {
+    const warns = [];
+    const logger = { info() {}, warn: (evt, data) => warns.push([evt, data]) };
+    useCase = new SendHubCommand({ headsetHubGateway: gateway, hubConfigRepository: repo, logger });
+    repo.setConfig(makeConfig([makeDevice({ color: 'red' })]));
+    gateway.setCommandError(new InfrastructureError('refused', { code: 'HUB_NETWORK_ERROR' }));
+    const result = await useCase.execute({ action: 'stop', target: 'red' });
+    expect(result.skipped).toEqual([{ color: 'red', reason: 'unreachable', cause: 'network' }]);
+    expect(warns[0][0]).toBe('playback-hub.command.gateway_unreachable');
+    expect(warns[0][1]).toMatchObject({ color: 'red', cause: 'network' });
+  });
+
+  it('old hub 500 (HUB_HTTP_ERROR) → failed with a message, not unreachable', async () => {
+    repo.setConfig(makeConfig([makeDevice({ color: 'red' })]));
+    gateway.setCommandError(new InfrastructureError('playback hub /api/play returned 500',
+      { code: 'HUB_HTTP_ERROR', status: 500 }));
+    const result = await useCase.execute({ action: 'pause', target: 'red' });
+    expect(result.applied).toEqual([]);
+    expect(result.skipped).toEqual([{ color: 'red', reason: 'failed',
+      message: "red: the hub couldn't run that command (it may need an update)." }]);
+  });
+
+  it('old hub 500 message names the speaker by its label; the detail goes to the log', async () => {
+    const warns = [];
+    const logger = { info() {}, warn: (evt, data) => warns.push([evt, data]) };
+    useCase = new SendHubCommand({ headsetHubGateway: gateway, hubConfigRepository: repo, logger });
+    repo.setConfig(makeConfig([new HubDevice({
+      position: new SlotPosition(1), color: new SlotColor('grey'), mac: 'AA:BB:CC:00:30:07',
+      class: new SlotClass('private'), volumeBounds: new VolumeBounds({}), extras: { label: 'Bedroom Bulb Speaker' }
+    })]));
+    gateway.setCommandError(new InfrastructureError('playback hub /api/play returned 500', { code: 'HUB_HTTP_ERROR', status: 500 }));
+    const result = await useCase.execute({ action: 'pause', target: 'grey' });
+    expect(result.skipped[0].message).toBe("Bedroom Bulb Speaker: the hub couldn't run that command (it may need an update).");
+    expect(warns.find(([e]) => e === 'playback-hub.command.hub_error')[1])
+      .toMatchObject({ error: 'playback hub /api/play returned 500', status: 500 });
+  });
+
+  it("hub skip reasons and messages pass through; result shape only gains fields", async () => {
+    repo.setConfig(makeConfig([makeDevice({ color: 'red' })]));
+    gateway.setNextCommandResult(new CommandResult({
+      applied: [],
+      skipped: [{ color: 'red', reason: 'not_playing', message: "Red isn't playing anything to pause." }]
+    }));
+    const result = await useCase.execute({ action: 'pause', target: 'red' });
+    expect(result.applied).toEqual([]);
+    expect(result.skipped).toEqual([{ color: 'red', reason: 'not_playing', message: "Red isn't playing anything to pause." }]);
+  });
+
+  it('passes shuffle and start onto the PlayCommand (and through volume clamping)', async () => {
+    repo.setConfig(makeConfig([makeDevice({ color: 'red', volumeBounds: new VolumeBounds({ default: 40, max: 50 }) })]));
+    gateway.setNextCommandResult(new CommandResult({ applied: ['red'], skipped: [] }));
+    await useCase.execute({ action: 'play', target: 'red', contentId: 'plex:582033', volume: 90, shuffle: true, start: 'plex:582034' });
+    expect(gateway.lastCall.playCommand.volume).toBe(50);
+    expect(gateway.lastCall.playCommand.shuffle).toBe(true);
+    expect(gateway.lastCall.playCommand.start).toBe('plex:582034');
+  });
+
+  it('absent shuffle/start stay null', async () => {
+    repo.setConfig(makeConfig([makeDevice({ color: 'red' })]));
+    gateway.setNextCommandResult(new CommandResult({ applied: ['red'], skipped: [] }));
+    await useCase.execute({ action: 'play', target: 'red', contentId: 'plex:1' });
+    expect(gateway.lastCall.playCommand.shuffle).toBeNull();
+    expect(gateway.lastCall.playCommand.start).toBeNull();
+  });
+
+  it('logs playback-hub.command.result with action, targets, applied, skipped reasons, ms', async () => {
+    const infos = [];
+    const logger = { info: (evt, data) => infos.push([evt, data]), warn() {} };
+    useCase = new SendHubCommand({ headsetHubGateway: gateway, hubConfigRepository: repo, logger });
+    repo.setConfig(makeConfig([makeDevice({ color: 'red' })]));
+    gateway.setCommandError(new InfrastructureError('t', { code: 'HUB_TIMEOUT' }));
+    await useCase.execute({ action: 'stop', target: 'red' });
+    const [evt, data] = infos.find(([e]) => e === 'playback-hub.command.result');
+    expect(evt).toBe('playback-hub.command.result');
+    expect(data).toMatchObject({ action: 'stop', targets: ['red'], applied: [], skipped: ['red:unreachable:timeout'] });
+    expect(typeof data.ms).toBe('number');
+  });
+
+  describe('supports', () => {
+    it('false until the gateway has seen features', () => {
+      expect(useCase.supports).toEqual({ shuffle: false, start: false });
+    });
+    it('true after the hub lists them', () => {
+      gateway.setFeatures(['shuffle', 'start', 'skip_reasons', 'fast_play']);
+      expect(useCase.supports).toEqual({ shuffle: true, start: true });
+    });
+    it('per feature', () => {
+      gateway.setFeatures(['start']);
+      expect(useCase.supports).toEqual({ shuffle: false, start: true });
+    });
+    it('a gateway with no features property → false', () => {
+      const bare = { sendCommand: async () => new CommandResult({}) };
+      const uc = new SendHubCommand({ headsetHubGateway: bare, hubConfigRepository: repo });
+      expect(uc.supports).toEqual({ shuffle: false, start: false });
+    });
   });
 
   it('action "play" without contentId → ValidationError (from PlayCommand)', async () => {

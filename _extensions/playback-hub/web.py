@@ -1543,6 +1543,26 @@ def spool_event(evt, level="info", data=None, slot=None, color=None, label=None)
         pass
 
 
+# What this hub's API can do, for a caller that deploys separately (the
+# backend reads it before sending a field an older hub would ignore). Served by
+# GET /api/features; /api/status stays the bare per-slot list it always was.
+HUB_FEATURES = ("shuffle", "start", "skip_reasons", "fast_play")
+
+
+def play_status(payload):
+    """HTTP status for a `cmd` answer: 200 when anything applied, 404 when
+    every target was unknown, 409 otherwise (the body says why)."""
+    applied = payload.get("applied")
+    skipped = payload.get("skipped")
+    if not isinstance(applied, list) or not isinstance(skipped, list):
+        return None
+    if applied:
+        return 200
+    if skipped and all(isinstance(s, dict) and s.get("reason") == "unknown_target" for s in skipped):
+        return 404
+    return 409
+
+
 def _level_for_status(status):
     if status >= 500:
         return "error"
@@ -1589,6 +1609,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._html(HTML_PAGE)
         if path == "/api/status":
             return self._get_status()
+        if path == "/api/features":
+            return self._json({"features": list(HUB_FEATURES)})
         if path == "/api/devices":
             return self._get_devices()
         if path == "/api/bt/scan":
@@ -2031,8 +2053,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
           "content_id": "670208",        # required for play
           "volume": 50,                  # optional for play; required for volume action
           "duration_min": 30,            # optional for play
-          "resume_previous": true        # optional for play (v1: not yet implemented)
+          "resume_previous": true,       # optional for play (v1: not yet implemented)
+          "shuffle": true,               # optional for play: the backend shuffled
+                                         # (true adds shuffle=true to the queue URL);
+                                         # present either way, the hub never reshuffles
+          "start": "plex:582033"         # optional for play: put this item first
         }
+
+        Answers {ok, action, applied: [colors], skipped: [{color, reason,
+        message}], applied_count, skipped_count}: 200 when anything applied,
+        404 when every target is unknown, 409 otherwise, 504 on timeout, 500
+        only when the command crashed or answered with no JSON.
 
         Shells out to `playback-hub.sh cmd <action> <target> ...` which
         contains all the orchestration (arm slot, HA wake, mpv IPC, etc).
@@ -2051,7 +2082,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "body must be an object"}, 400)
         action = body.get("action", "")
         target = body.get("target", "")
-        info.update({k: body.get(k) for k in ("action", "target", "content_id", "volume", "duration_min")
+        info.update({k: body.get(k) for k in ("action", "target", "content_id", "volume", "duration_min",
+                                              "shuffle", "start")
                      if body.get(k) is not None})
         if not action or not target:
             return self._json({"ok": False, "error": "action and target required"}, 400)
@@ -2077,10 +2109,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if resume is not None:
             cmd += ["--resume", "yes" if resume else "no"]
 
-        return self._run_hub_cmd(cmd, timeout=70)
+        shuffle = body.get("shuffle")
+        if shuffle is not None:
+            if not isinstance(shuffle, bool):
+                return self._json({"ok": False, "error": "shuffle must be true or false"}, 400)
+            cmd += ["--shuffle", "yes" if shuffle else "no"]
 
-    def _run_hub_cmd(self, cmd, timeout=70):
-        """Run `playback-hub.sh cmd ...` and answer with its JSON result."""
+        start = body.get("start")
+        if start is not None:
+            if not isinstance(start, str) or not start.strip():
+                return self._json({"ok": False, "error": "start must be a content id"}, 400)
+            cmd += ["--start", start.strip()]
+
+        return self._run_hub_cmd(cmd, timeout=70, info=info)
+
+    def _run_hub_cmd(self, cmd, timeout=70, info=None):
+        """Run `playback-hub.sh cmd ...` and answer with its JSON result.
+
+        A current hub answers with lists (play_status maps them to 200 / 404 /
+        409). A run that printed no JSON, or exited non-zero without the list
+        shape, is a crash: 500."""
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -2097,6 +2145,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             payload = {"ok": result.returncode == 0, "stdout": stdout}
 
+        status = play_status(payload) if isinstance(payload, dict) else None
+        if info is not None and status is not None:
+            info["applied_colors"] = ",".join(str(c) for c in payload["applied"])
+            info["skip_reasons"] = ",".join(
+                f"{s.get('color')}:{s.get('reason')}" for s in payload["skipped"] if isinstance(s, dict))
+        if status is not None:
+            return self._json(payload, status)
         if result.returncode != 0:
             payload.setdefault("ok", False)
             payload.setdefault("error", result.stderr.strip() or "command failed")
