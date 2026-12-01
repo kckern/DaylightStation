@@ -12,6 +12,7 @@
 // cells are shown for the synchronous read and hidden again (no paint between),
 // so no frame ever shows the old count at the new width.
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Button, Title } from '@mantine/core';
 import mediaLog from "../logging/mediaLog.js";
 
@@ -97,7 +98,9 @@ export function TileLine({ id, title, tiles, onSeeAll = null, action = null, lev
       const width = lineRef.current?.clientWidth ?? null;
       if (width === widthRef.current) return;
       widthRef.current = width;
-      measure();
+      // Flushed here: a state update from an observer callback is otherwise
+      // scheduled, and one frame would show the old count at the new width.
+      flushSync(measure);
     });
     observer.observe(line);
     return () => observer.disconnect();

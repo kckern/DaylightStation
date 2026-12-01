@@ -1,4 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
+import os from 'os';
+import path from 'path';
+
+// Never a real data tree: a path under the OS temp dir that is never created.
+const NO_DATA = path.join(os.tmpdir(), 'media-house-invalidation-test-no-data');
 import { createMediaHouseModule, plexLibraryIdsFromScopes, householdPersonName } from "./mediaHouse.mjs";
 
 // A household-list change (removal, restore, watched mark) must clear the
@@ -13,8 +18,8 @@ describe('mediaHouse composition: suggestions follow household-list changes', ()
     const quiet = { info() {}, warn() {}, error() {}, debug() {}, child() { return quiet; } };
     const configService = {
       getAppConfig: () => ({}),
-      getHouseholdPath: () => '/nonexistent',
-      getDataDir: () => '/nonexistent',
+      getHouseholdPath: () => NO_DATA,
+      getDataDir: () => NO_DATA,
     };
     const module = createMediaHouseModule({ configService, householdMediaMemory, nowLocal: () => '2026-10-03 07:30:00', logger: quiet });
     return { module, fire: (change) => listeners.forEach((fn) => fn(change)), householdMediaMemory };
@@ -37,7 +42,7 @@ describe('mediaHouse composition: picks', () => {
     const listeners = [];
     const quiet = { info() {}, warn() {}, error() {}, debug() {}, child() { return quiet; } };
     const module = createMediaHouseModule({
-      configService: { getAppConfig: () => ({}), getHouseholdPath: () => '/nonexistent', getDataDir: () => '/nonexistent' },
+      configService: { getAppConfig: () => ({}), getHouseholdPath: () => NO_DATA, getDataDir: () => NO_DATA },
       householdMediaMemory: { onListChanged: (fn) => { listeners.push(fn); return () => {}; } },
       nowLocal: () => '2026-12-01 07:30:00',
       logger: quiet,
