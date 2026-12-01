@@ -167,3 +167,42 @@ describe('PlayLedgerRecorder with player sessions on one device', () => {
     expect(recorder.nowPlaying({ nowEpoch: sec(11).atEpoch }).map((n) => n.contentId)).toEqual(['plex:song', 'plex:book']);
   });
 });
+
+describe('PlayLedgerRecorder when the app restarts under a new session id', () => {
+  const sec = (s) => { const t = Date.UTC(2026, 10, 28, 6, 0, s); return { atEpoch: t, startedAt: new Date(t).toISOString(), localTime: `2026-11-27 22:00:${String(s).padStart(2, '0')}` }; };
+
+  it('a new run on a different item closes the old run, so replaying the old item is a new row', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-1', contentId: 'plex:x', ...sec(0) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-2', contentId: 'plex:y', ...sec(10) });
+    expect(recorder.nowPlaying({ nowEpoch: sec(11).atEpoch }).map((n) => n.contentId)).toEqual(['plex:y']);
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-3', contentId: 'plex:x', ...sec(20) });
+    expect(rows.map((r) => r.contentId)).toEqual(['plex:x', 'plex:y', 'plex:x']);
+  });
+
+  it('a new run on the item already playing still takes it over (no new row)', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-1', contentId: 'plex:x', ...sec(0) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-2', contentId: 'plex:x', ...sec(10) });
+    expect(rows).toHaveLength(1);
+  });
+
+  it('leaves sessions without an id alone', async () => {
+    const { recorder } = build();
+    await recorder.observe({ deviceId: 'fleet:phone', contentId: 'plex:web', ...sec(0) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-1', contentId: 'plex:x', ...sec(5) });
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-2', contentId: 'plex:y', ...sec(10) });
+    expect(recorder.nowPlaying({ nowEpoch: sec(11).atEpoch }).map((n) => n.contentId).sort()).toEqual(['plex:web', 'plex:y']);
+  });
+
+  it('an old run still playing alongside continues its own row', async () => {
+    const { recorder, rows } = build();
+    await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-1', contentId: 'plex:song', ...sec(0) });
+    for (let s = 5; s < 45; s += 10) {
+      await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-2', contentId: 'plex:book', ...sec(s) });
+      await recorder.observe({ deviceId: 'fleet:phone', sessionId: 'run-1', contentId: 'plex:song', ...sec(s + 5) });
+    }
+    expect(rows.map((r) => r.contentId)).toEqual(['plex:song', 'plex:book']);
+    expect(recorder.nowPlaying({ nowEpoch: sec(45).atEpoch }).map((n) => n.contentId).sort()).toEqual(['plex:book', 'plex:song']);
+  });
+});

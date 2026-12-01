@@ -586,7 +586,14 @@ device has one session, exactly as above. A stop (`naturalEnd`, or `status`
 session; without one it ends every session on the device. The phone's id
 changes on every app run, often mid-item, so a new id on an item already live
 on the device (within the 15-minute gap) carries that session over instead of
-starting the item again. "Now playing" lists every live session, the most
+starting the item again. A new id on a different item marks the device's other
+id'd sessions as an old run: they leave "now playing" at once and the
+carry-over no longer matches them, so replaying their item later is a new
+start. An old run that reports again (it was still playing alongside) carries
+on in its own session with no new row. Sessions without an id are never
+retired. The media-server session reporter (`ReportPlaybackSession`) keys by
+the same player session, so two playbacks on one phone each keep their own
+Plex client session instead of closing and reopening each other. "Now playing" lists every live session, the most
 recently started first on each device; the composite reader keeps all of the
 winning source's rows for a device. Carry on (`nowOn`) and the suggestions
 exclusion take every item playing; started-by and Played earlier take a

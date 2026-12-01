@@ -56,17 +56,22 @@ export class ReportPlaybackSession {
    * @param {number} [report.positionMs]
    * @param {number} [report.durationMs]
    * @param {boolean} [report.completed] - the item finished naturally
+   * @param {string|null} [report.sessionId] - the player on the surface that
+   *   reported (the phone sends one per app run). Each player keeps its own
+   *   session, so two playbacks on one phone do not close and reopen each other
+   *   on every report. Absent: one session per surface, as before.
    * @param {number} report.at - epoch ms
    * @returns {Promise<{reported: boolean, opened?: boolean, completed?: boolean}>}
    */
-  async execute({ surfaceId, contentId, positionMs = 0, durationMs = 0, completed = false, at }) {
+  async execute({ surfaceId, contentId, positionMs = 0, durationMs = 0, completed = false, sessionId = null, at }) {
     if (!surfaceId || !contentId) return { reported: false };
 
     const identity = this.#identityFor(surfaceId);
     if (!identity) return { reported: false };
 
+    const playerSession = typeof sessionId === 'string' && sessionId ? sessionId : null;
     const { session, opened, superseded } = this.#registry.record({
-      surfaceId, contentId, positionMs, durationMs, at,
+      surfaceId, sessionId: playerSession, contentId, positionMs, durationMs, at,
     });
 
     // Close the thing this replaced BEFORE announcing the new one, so the
@@ -77,7 +82,7 @@ export class ReportPlaybackSession {
     else await this.#gateway.heartbeat(identity, session);
 
     if (completed) {
-      const closed = this.#registry.close({ surfaceId, at });
+      const closed = this.#registry.close({ surfaceId, sessionId: playerSession, at });
       if (closed) await this.#gateway.closeSession(identity, closed);
       // Stopping and finishing are different facts; only a natural end is watched.
       await this.#gateway.markWatched(identity, contentId);

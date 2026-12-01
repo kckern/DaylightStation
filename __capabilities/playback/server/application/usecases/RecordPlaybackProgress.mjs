@@ -311,6 +311,11 @@ export class RecordPlaybackProgress {
       });
     }
 
+    // The player on this screen that reported (the phone app's run id): the ledger
+    // and the media-server session keep one session per player, so two playbacks
+    // on one device do not flip either.
+    const ledgerSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim().slice(0, 96) : null;
+
     // Present this playback to the media server as a real client session.
     //
     // ONE-WAY and strictly advisory: nothing it returns is read back, and a
@@ -320,6 +325,7 @@ export class RecordPlaybackProgress {
       try {
         await this.reportPlaybackSession.execute({
           surfaceId: deviceId,
+          sessionId: ledgerSessionId,
           contentId: compoundId,
           positionMs: Math.round(normalizedSeconds * 1000),
           durationMs: Math.round(estimatedDuration * 1000),
@@ -337,9 +343,6 @@ export class RecordPlaybackProgress {
     }
 
     const terminal = naturalEnd === true || TERMINAL_STATUSES.has(status);
-    // The player on this screen that reported (the phone app's run id): the ledger
-    // keeps one session per player, so two playbacks on one device do not flip it.
-    const ledgerSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim().slice(0, 96) : null;
     // An ephemeral item leaves no ledger row (the ledger is what recent and suggestions
     // read), but it still closes the screen's earlier session, so "now playing" is not stale.
     if (this.playLedger && spotDevice && terminal) {

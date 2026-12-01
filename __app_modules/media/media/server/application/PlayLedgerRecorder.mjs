@@ -22,6 +22,7 @@ const DEFAULT_RESUME_GAP_MS = 15 * 60 * 1000;
 // (play/log heartbeats arrive every few seconds, at worst ~20 s apart).
 const NOW_PLAYING_WINDOW_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const retiredKey = (deviceId, sessionId) => `${deviceId}\u0000${sessionId}`;
 
 export class PlayLedgerRecorder {
   #store;
@@ -29,6 +30,9 @@ export class PlayLedgerRecorder {
   #resumeGapMs;
   #originHints;
   #logger;
+  // Player sessions an app restart left behind ("<deviceId>\u0000<sessionId>"):
+  // hidden from now playing and from the take-over rule until they report again.
+  #retired = new Set();
 
   /**
    * @param {Object} deps
@@ -72,14 +76,7 @@ export class PlayLedgerRecorder {
       this.#registry.close({ surfaceId: deviceId, sessionId, at: atEpoch });
       return { opened: false, written: false };
     }
-    // A player back under a new id (an app restart) on an item still live on this
-    // device: carry that session over, so the restart is not a new start.
-    if (sessionId && !this.#registry.get(deviceId, sessionId)) {
-      const carried = this.#registry.onSurface(deviceId).find((e) => e.session.contentId === contentId);
-      if (carried && !carried.session.isStale({ now: atEpoch, ttlMs: this.#resumeGapMs })) {
-        this.#registry.rekey({ surfaceId: deviceId, fromSessionId: carried.sessionId, toSessionId: sessionId });
-      }
-    }
+    if (sessionId) this.#onPlayerSession(deviceId, sessionId, contentId, atEpoch);
     // The same item coming back on this player after the resume gap is a resume,
     // whatever the client called it. Checked before the reap below, which would
     // forget the quiet session. After a backend restart the registry is empty, so
@@ -91,6 +88,7 @@ export class PlayLedgerRecorder {
     // Keep the registry bounded: sessions quiet past the resume gap are gone
     // (and the next report for them is a new start anyway).
     this.#registry.reapStale({ now: atEpoch, ttlMs: this.#resumeGapMs });
+    this.#pruneRetired();
     const { opened } = this.#registry.record({ surfaceId: deviceId, sessionId, contentId, at: atEpoch });
     if (!opened) return { opened: false, written: false };
     if (resumed && context && typeof context === 'object' && !Array.isArray(context)) {
@@ -108,6 +106,29 @@ export class PlayLedgerRecorder {
   }
 
   /**
+   * A report from a player session the registry does not hold yet is a new app
+   * run (the phone's id changes on every run). On an item still live on this
+   * device under another session, it takes that session over, so the restart is
+   * not a new start. On any other item, the device's other id'd sessions are old
+   * runs: they are retired (left out of now playing and of the take-over), so a
+   * later replay of their item is a new start. A retired session that reports
+   * again was still playing alongside: it continues its own session.
+   */
+  #onPlayerSession(deviceId, sessionId, contentId, atEpoch) {
+    const key = retiredKey(deviceId, sessionId);
+    if (this.#retired.delete(key) || this.#registry.get(deviceId, sessionId)) return;
+    const others = this.#registry.onSurface(deviceId)
+      .filter((e) => !(e.sessionId && this.#retired.has(retiredKey(deviceId, e.sessionId))));
+    const carried = others.find((e) => e.session.contentId === contentId
+      && !e.session.isStale({ now: atEpoch, ttlMs: this.#resumeGapMs }));
+    if (carried) {
+      this.#registry.rekey({ surfaceId: deviceId, fromSessionId: carried.sessionId, toSessionId: sessionId });
+      return;
+    }
+    for (const e of others) if (e.sessionId) this.#retired.add(retiredKey(deviceId, e.sessionId));
+  }
+
+  /**
    * A player stopped or finished: end its session (never a start). With a
    * `sessionId` only that player's session ends; without one, every session on
    * the device does.
@@ -115,7 +136,9 @@ export class PlayLedgerRecorder {
    */
   end({ deviceId, sessionId = null, at }) {
     if (!deviceId) return;
-    this.#registry.close({ surfaceId: deviceId, sessionId: typeof sessionId === 'string' && sessionId ? sessionId : null, at });
+    const id = typeof sessionId === 'string' && sessionId ? sessionId : null;
+    this.#registry.close({ surfaceId: deviceId, sessionId: id, at });
+    this.#forgetRetired(deviceId, id);
   }
 
   /**
@@ -128,7 +151,8 @@ export class PlayLedgerRecorder {
    */
   nowPlaying({ nowEpoch, withinMs = NOW_PLAYING_WINDOW_MS }) {
     const live = this.#registry.liveEntries()
-      .filter(({ session }) => !session.isStale({ now: nowEpoch, ttlMs: withinMs }));
+      .filter(({ session }) => !session.isStale({ now: nowEpoch, ttlMs: withinMs }))
+      .filter(({ session, sessionId }) => !(sessionId && this.#retired.has(retiredKey(session.surfaceId, sessionId))));
     const devices = [...new Set(live.map(({ session }) => session.surfaceId))];
     return devices.flatMap((deviceId) => live.filter(({ session }) => session.surfaceId === deviceId).reverse())
       .map(({ session, sessionId }) => ({
@@ -139,6 +163,19 @@ export class PlayLedgerRecorder {
         position: null,
         sessionId,
       }));
+  }
+
+  #forgetRetired(deviceId, sessionId) {
+    if (sessionId) { this.#retired.delete(retiredKey(deviceId, sessionId)); return; }
+    for (const key of this.#retired) if (key.startsWith(`${deviceId}\u0000`)) this.#retired.delete(key);
+  }
+
+  /** Retired marks live only as long as their session does. */
+  #pruneRetired() {
+    if (!this.#retired.size) return;
+    const held = new Set(this.#registry.liveEntries()
+      .filter((e) => e.sessionId).map((e) => retiredKey(e.session.surfaceId, e.sessionId)));
+    for (const key of this.#retired) if (!held.has(key)) this.#retired.delete(key);
   }
 
   /** Open sessions held (for tests and diagnostics). */
