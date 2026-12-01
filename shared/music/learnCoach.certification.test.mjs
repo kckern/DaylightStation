@@ -184,7 +184,9 @@ describe('what comes next', () => {
     // The Gold lap's Gold steps open the day after piece Silver.
     expect(view(plan, state)).toMatchObject({ recommended: null, goldOpensOn: '2026-11-19' });
     const done = view(plan, state, { dayKey: '2026-11-19' });
-    expect(done.recommended).toMatchObject({ passageId: 'one', track: 'gold' });
+    // Its first stop opens on the warm-up (R4), then the Gold step.
+    expect(done.recommended).toMatchObject({ passageId: 'one', reason: 'warm-up' });
+    expect(view(plan, play(state, plan, done.recommended, good, '2026-11-19'), { dayKey: '2026-11-19' }).recommended).toMatchObject({ passageId: 'one', track: 'gold', mode: 'cued' });
     expect(done.piece).toMatchObject({ total: 3, silver: 3, gold: 0, pieceSilver: true, nextPassageId: 'one' });
   });
   it('canSetAside is true after two straight misses of any Silver-track task or drill', () => {

@@ -53,6 +53,14 @@ describe('LearnCoach', () => {
   expect(drill.projection.steps[0].requirement.required_passes).toBe(2);
   expect(drill.stepId).toBe(rhythm.key);
  });
+ it('draws the R4 warm-up as the first set of the Gold lap, current, one take', () => {
+  const segment = projectCoach({ plan }).segments[0];
+  const warm = { ...segment.skills.find((skill) => skill.skill === 'together'), key: 'warm', skill: 'warm-up', label: 'Warm up', reason: 'warm-up', track: 'gold', required: null };
+  const drill = passageDrill(segment, warm);
+  expect(drill.projection.steps.map((step) => step.display.key)).toEqual(['Warm up', 'Rhythm', 'Right 50%', 'Left 50%', '50%', '70%', '85%', '100%']);
+  expect(drill.projection.steps[0]).toMatchObject({ id: 'warm', state: 'current', requirement: { required_passes: 1 }, pass_count: 0, passed: false });
+  expect(drill.stepId).toBe('warm');
+ });
  it('counts banked takes as reps, and a drill belongs to the step it came from', () => {
   const segment = projectCoach({ plan }).segments[0];
   const skills = segment.skills.map((skill, index) => index === 0 ? { ...skill, ready: true } : index === 3 ? { ...skill, successes: 5 } : skill);

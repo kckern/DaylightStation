@@ -314,6 +314,24 @@ describe('Silver in LearnCoach', () => {
     });
   });
 
+  it('opens the day\'s first Gold on a warm-up: any take is a pass (no try-again card), then the Gold step follows', async () => {
+    const plan = planOf([seg('a', 0, 3)]);
+    // Piece Silver the day before; today nothing was played on it yet.
+    let state = apply(null, plan, plan.tasks.find((t) => t.assist === 'none'), clean('s-a'), '2026-11-17');
+    let coach = fakeCoach(plan, state, '2026-11-18');
+    coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); });
+    const view = render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />);
+    expect(h.lab.coachingTask).toMatchObject({ reason: 'warm-up', mode: 'free', label: 'Warm up' });
+    // A messy take: still a warm-up done, never a "try again".
+    await finish({ ...messy('w1'), criteria: { completeness: 0.5, cleanliness: 0.5 } });
+    expect(coach.record).toHaveBeenCalledTimes(1);
+    expect(h.lab.resultLabel).toBeNull();
+    expect(state.warmups).toEqual({ a: '2026-11-18' });
+    coach = { ...coach, state, projection: projectCoach({ plan, state, dayKey: '2026-11-18' }) };
+    view.rerender(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />);
+    expect(h.lab.coachingTask).toMatchObject({ skill: 'rhythm', mode: 'cued' });
+  });
+
   it('after a Gold in the Gold lap the child goes to the lap\'s one target, projection.recommended', async () => {
     vi.useFakeTimers();
     const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]); const gold = plan.tasks.find((t) => t.skill === 'mastery' && t.passageId === 'a');

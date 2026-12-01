@@ -122,10 +122,12 @@ export function coachTaskKey(task) {
   const stepDownTag = task.stepDown ? [['step-down', task.stepDown]] : [];
   // The no-beat step-down has its own key: it is practice and must never be counted as the free Silver steps it resembles.
   const noBeatTag = task.reason === 'no-beat' ? [['no-beat']] : [];
+  // The R4 warm-up has its own key too: a free play-through before Gold, it proves nothing.
+  const warmUpTag = task.reason === 'warm-up' ? [['warm-up']] : [];
   if (task.assist === 'none') return JSON.stringify(['silver-check', task.scoreId, task.fingerprint, task.range.start, task.range.end, partsOf(task.parts)]);
   return JSON.stringify([task.scoreId, task.fingerprint, task.range.start, task.range.end,
     partsOf(task.parts), task.mode, task.mode === 'free' ? null : task.tempoPercent, canonical(task.criteria),
-    ...(task.authoredStage != null ? [[task.authoredSeries, task.authoredStage]] : []), ...rhythmTag, ...stepDownTag, ...noBeatTag]);
+    ...(task.authoredStage != null ? [[task.authoredSeries, task.authoredStage]] : []), ...rhythmTag, ...stepDownTag, ...noBeatTag, ...warmUpTag]);
 }
 
 export function makeCoachTask(plan, spec) {
@@ -663,7 +665,16 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   const inOrder = [...open.filter((segment) => !setAsideToday(segment.id)), ...open.filter((segment) => setAsideToday(segment.id))];
   const by = (value) => Object.fromEntries(segments.map((segment) => [segment.id, value(segment)]));
   const byPassage = (value) => Object.fromEntries(passages.map((segment) => [segment.id, value(segment)]));
-  const goldMap = by((segment) => {
+  // R4, THE WARM-UP (2026-12-01, owner): the first Gold step of a household day on a certified unit is preceded by ONE free
+  // play-through of the unit, unless the unit was already played today (a passing free take, a Gold take, or the
+  // warm-up itself, `state.warmups[unit] = dayKey`). Any take clears it; it proves nothing (its own key tag).
+  // Only a unit with its Silver (a passage's Bronze): one still being learned is played free on its own lap anyway.
+  const playedToday = (segment) => !dayKey || !segment.certification.silver || current.warmups?.[segment.id] === dayKey
+    || current.evidence.some((item) => item.dayKey === dayKey && item.task?.passageId === segment.id
+      && (goldLineage(item.task) || (item.task.mode === 'free' && item.passedCredits.includes(item.task.key))));
+  const warmUp = (segment) => makeCoachTask(plan, { passageId: segment.id, skill: 'warm-up', label: 'Warm up', parts: segment.playableParts,
+    range: { start: segment.inMeasure, end: segment.outMeasure }, mode: 'free', criteria: { ...plan.criteria }, track: 'gold', reason: 'warm-up', depth: 0 });
+  const goldStep = (segment) => {
     if (goldHeld || segment.certification.gold || segment.silverGated) return null;
     if (isJoin(segment)) {
       // Join Gold opens once the join is played through and both halves are Gold; it tests out at score tempo first.
@@ -672,7 +683,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
       return (!timedBefore && segment.skills.find((task) => task.mastery && !task.ready)) || segment.skills.find((task) => task.track === 'gold' && !task.ready) || null;
     }
     return segment.skills.find((task) => task.track === 'gold' && !task.ready && !(task.rhythm && current.skippedRhythm?.[segment.id])) ?? null;
-  });
+  };
+  const goldMap = by((segment) => { const step = goldStep(segment); return step && !playedToday(segment) ? warmUp(segment) : step; });
   // The Gold lap in order, units set aside today last (like the Bronze and Silver laps), so a set-aside moves on.
   // Each stop: a held unit's clean check (Silver earned under an older bar, the new one not met), else its next Gold step.
   // A join waits for both halves' Gold; units set aside today go to the back. ONE target for the rail, the home strip and
@@ -999,6 +1011,9 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
       regressions };
   }
   if (event.type !== 'outcome' || !assessable(event.result, task)) return current;
+  // R4: a warm-up take, passed or missed, clears the unit's warm-up for the day and proves nothing (no evidence, no counts).
+  if (task.reason === 'warm-up') return { ...current, revision: current.revision + 1, warmups: { ...current.warmups, [task.passageId]: dayKey ?? null },
+    resume: current.resume?.key === task.key ? null : current.resume ?? null };
   const result = event.result;
   if (chosenTempo(task)) return applyChosenTempo(current, task, result, { plan, now, dayKey, id: event.id, slot });
   // A step down to a join's half, or the no-beat step, is practice: it proves none of the steps it resembles (no credit, no counts).

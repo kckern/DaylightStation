@@ -73,14 +73,15 @@ describe('the Gold lap is one interleaved order for every piece', () => {
     expect(view(plan, state).segments.some((s) => s.silverGated)).toBe(false);
     // Piece Silver today: the Gold steps open tomorrow.
     expect(target(plan, state)).toBeNull();
+    // The next day each stop opens on its warm-up (R4: nothing was played on it that day).
     const D2 = '2026-12-02';
-    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p1', track: 'gold' });
+    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p1', reason: 'warm-up' });
     state = gold(state, plan, 'p1');
-    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p2', track: 'gold' });
+    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p2', reason: 'warm-up' });
     state = gold(state, plan, 'p2');
-    expect(target(plan, state, D2)).toMatchObject({ passageId: 'join:p1:p2', track: 'gold' });
+    expect(target(plan, state, D2)).toMatchObject({ passageId: 'join:p1:p2', reason: 'warm-up' });
     state = gold(state, plan, 'join:p1:p2');
-    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p3', track: 'gold' });
+    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p3', reason: 'warm-up' });
   });
 
   it('recommended and piece.nextPassageId name the same unit all through the Gold lap', () => {

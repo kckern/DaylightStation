@@ -61,3 +61,77 @@ describe('Task 6: Gold opens the day after piece Silver', () => {
     expect(after.evidence.at(-1).passedCredits).toContain(rhythm.key);
   });
 });
+
+describe('Task 8 (R4): the first Gold step of a day on a unit is preceded by one free warm-up', () => {
+  const lost = { ...good, criteria: { completeness: 0.4, cleanliness: 0.7, placement: 0.3 }, diagnostics: { expected_notes: 12, matched_notes: 5, wrong_notes: 2, missed_notes: 7 } };
+  const silent = { ...good, diagnostics: { expected_notes: 12, matched_notes: 0, wrong_notes: 0, missed_notes: 12 } };
+
+  it('offers one free play-through of the unit before its first Gold step of the day; any take clears it and proves nothing', () => {
+    const plan = planOf();
+    const state = silverOf(undefined, plan, 'tail');
+    const p = view(plan, state, NEXT_DAY);
+    const warm = p.gold.tail;
+    expect(warm).toMatchObject({ reason: 'warm-up', skill: 'warm-up', label: 'Warm up', mode: 'free', passageId: 'tail', depth: 0, range: { start: 5, end: 8 }, parts: ['rh', 'lh'] });
+    expect(p.recommended.key).toBe(warm.key);
+    expect(p.piece.nextPassageId).toBe('tail');
+    // Its own key: never the free Silver steps it resembles.
+    expect(JSON.parse(warm.key).at(-1)).toEqual(['warm-up']);
+    expect(plan.tasks.some((t) => t.key === warm.key)).toBe(false);
+    // Even a poor take clears it.
+    const after = play(state, plan, warm, lost, NEXT_DAY);
+    expect(after.warmups).toEqual({ tail: NEXT_DAY });
+    expect(view(plan, after, NEXT_DAY).gold.tail).toMatchObject({ passageId: 'tail', track: 'gold', mode: 'cued', skill: 'rhythm' });
+    expect(after.achievements).toEqual(state.achievements);
+    expect(after.counts).toEqual(state.counts);
+    expect(after.evidence).toEqual(state.evidence);
+    // The day after, it is asked again.
+    expect(view(plan, after, '2026-12-03').gold.tail).toMatchObject({ reason: 'warm-up' });
+  });
+
+  it('a take with no notes received does not clear it', () => {
+    const plan = planOf();
+    const state = silverOf(undefined, plan, 'tail');
+    const warm = view(plan, state, NEXT_DAY).gold.tail;
+    const after = play(state, plan, warm, silent, NEXT_DAY);
+    expect(view(plan, after, NEXT_DAY).gold.tail).toMatchObject({ reason: 'warm-up' });
+  });
+
+  it('no warm-up when the unit was played free and passed today', () => {
+    const plan = planOf();
+    const state = play(silverOf(undefined, plan, 'tail'), plan, step(plan, 'tail', 'together'), good, NEXT_DAY);
+    expect(view(plan, state, NEXT_DAY).gold.tail).toMatchObject({ passageId: 'tail', track: 'gold', skill: 'rhythm' });
+  });
+
+  it('no warm-up once a Gold take was played on the unit today', () => {
+    const plan = planOf();
+    const state = play(silverOf(undefined, plan, 'tail'), plan, step(plan, 'tail', 'rhythm'), lost, NEXT_DAY);
+    expect(view(plan, state, NEXT_DAY).gold.tail?.reason).not.toBe('warm-up');
+  });
+
+  it('a warm-up take never steps back, sets aside or counts as a Silver miss', () => {
+    const plan = planOf();
+    const state = silverOf(undefined, plan, 'tail');
+    const warm = view(plan, state, NEXT_DAY).gold.tail;
+    const after = play(play(state, plan, warm, lost, NEXT_DAY), plan, warm, lost, NEXT_DAY);
+    const p = view(plan, after, NEXT_DAY);
+    expect(p.canSetAside.tail).toBe(false);
+    expect(after.regressions).toBeUndefined();
+    expect(p.goldResume).toBeNull();
+  });
+
+  it('Stage 2 exit: piece Silver on day one holds Gold; on day two the first Gold stop is the warm-up, then the Gold step', () => {
+    const plan = planOf(two);
+    let state = silverOf(silverOf(undefined, plan, 'a'), plan, 'b');
+    state = silverOf(state, plan, 'join:a:b');
+    const dayOne = view(plan, state, DAY);
+    expect(dayOne.piece.pieceSilver).toBe(true);
+    expect(dayOne).toMatchObject({ lap: 'gold', recommended: null, goldOpensOn: NEXT_DAY, gold: { a: null, b: null } });
+    const dayTwo = view(plan, state, NEXT_DAY);
+    expect(dayTwo.goldOpensOn).toBeNull();
+    expect(dayTwo.recommended).toMatchObject({ passageId: 'a', reason: 'warm-up', mode: 'free' });
+    state = play(state, plan, dayTwo.recommended, good, NEXT_DAY);
+    expect(view(plan, state, NEXT_DAY).recommended).toMatchObject({ passageId: 'a', track: 'gold', mode: 'cued' });
+    // B has not been warmed up today.
+    expect(view(plan, state, NEXT_DAY).gold.b).toMatchObject({ passageId: 'b', reason: 'warm-up' });
+  });
+});

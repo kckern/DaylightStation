@@ -42,6 +42,19 @@ describe('acknowledged piano coaching', () => {
         passages: [{ id: 'opening', start: 0, end: 3, silver: '2026-10-26T18:00:00.000Z', gold: null }], updatedAt: '2026-10-26T18:00:00.000Z' });
     });
 
+    it('records a warm-up take (R4) as the day\'s warm-up, with no evidence, counts or achievement', async () => {
+      const f = pianoCoachFixture(); const { service } = withLog(f);
+      await service.record('learner4', SCORE, f.outcome('silver-take', { task: silverTask(f) }));
+      const before = structuredClone(f.records.get(`learner4/${SCORE}`).learnCoach);
+      const warm = makeCoachTask(f.plan, { passageId: 'opening', skill: 'warm-up', label: 'Warm up', parts: ['rh', 'lh'], range: { start: 0, end: 3 }, mode: 'free', track: 'gold', reason: 'warm-up' });
+      await service.record('learner4', SCORE, f.outcome('warm-take', { task: warm, result: { criteria: { completeness: 0.5, cleanliness: 0.5, placement: 0.5 } } }));
+      const after = f.records.get(`learner4/${SCORE}`).learnCoach;
+      expect(after.warmups).toEqual({ opening: '2026-10-26' });
+      expect(after.evidence).toEqual(before.evidence);
+      expect(after.counts).toEqual(before.counts);
+      expect(after.achievements).toEqual(before.achievements);
+    });
+
     it('keeps the summary through pending-write recovery', async () => {
       const f = pianoCoachFixture(); const { service } = withLog(f);
       f.failNextSave();

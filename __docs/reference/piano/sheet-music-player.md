@@ -726,7 +726,7 @@ states are written. A one-passage piece has no joins; its Bronze is piece Silver
    step once both its halves have Gold. The target is ONE value, `projection.recommended` with `piece.nextPassageId` (null
    before piece Silver), and the passage rail, the home strip and the step after a celebration read only
    those. The rhythm and metronome steps are Gold-lap steps. The Gold steps are not recommended on the
-   day the piece got Silver; see [Consolidation](#consolidation-gold-the-day-after-piece-silver).
+   day the piece got Silver; see [Consolidation](#consolidation-gold-the-day-after-piece-silver-and-the-warm-up-r4).
 4. **Diamond**: Polish.
 
 `projectCoach` exposes `lap` (`bronze | silver | gold | diamond`) and `lapProgress`
@@ -2550,7 +2550,7 @@ curl -s {env.log_store_url}/select/logsql/query \
 The child's own door into the Silver lane is [Practice Silver (manual door)](#practice-silver-manual-door).
 Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `LearnCoach.journey.test.jsx`.
 
-### Consolidation: Gold the day after piece Silver
+### Consolidation: Gold the day after piece Silver, and the warm-up (R4)
 
 Timed play on notes learned the same day loads two new demands at once; the next day the notes have settled. So on
 the household day the piece got Silver (the final join's check, or the one passage of a one-passage piece; the day
@@ -2568,6 +2568,22 @@ first passage, no token is drawn as next, and the caption reads **Gold opens tom
 home strip says the same words in its what-to-do line (`GetPianoDesk` sends `piece.goldOpensOn`; `nextSkill` in
 `desk/deskModel.js`). Opening a unit that day still starts its first unready step, a Gold step included: only the
 recommendation waits.
+
+**R4, the warm-up before the day's first Gold step.** On a unit that has its Silver (a passage's Bronze), the first
+Gold step of a household day is preceded by ONE free play-through of the whole unit, both hands, no beat: `reason`
+and `skill` `'warm-up'`, labelled "Warm up", depth 0, drawn as its own one-take set leading the Gold lap's strip
+(`passageDrill`). It is produced where the Gold
+step is (`projection.gold[unit]`, so also the Gold lap's stop and `recommended`); a held unit's clean check and a
+join's Silver step never get one. It is skipped when the unit was already played that day: a passing free take, any
+Gold take (a child who picks a Gold step directly has warmed up), or the warm-up itself. ANY judged take of it,
+passed or missed, clears it and records `state.warmups[unitId] = dayKey` (additive state, read with `?.`); a take
+with no notes received does not. It proves nothing: no evidence, no counts, no achievement, its own key tag
+(`['warm-up']`) so it can never be counted as the free Silver steps it resembles, and it never steps back, sets aside
+or counts toward R3. The kiosk treats any warm-up take as passed (`LearnCoach.jsx` `finish`: no "try again" card),
+and the next take is the Gold step. Trouble-spot badges still show on it (it is free play). In the log store a
+warm-up is `piano.learn.coach.step` / `piano.learn.coach.take` with `reason` / `taskReason` `warm-up`. Tests:
+`shared/music/learnCoach.consolidation.test.mjs` (including the day-two journey: piece Silver on day one holds Gold;
+on day two the first stop is the warm-up, then the Gold step) and `LearnCoach.silver.test.jsx`.
 
 ### Per-learner assist (`sheetmusic.learners`)
 
