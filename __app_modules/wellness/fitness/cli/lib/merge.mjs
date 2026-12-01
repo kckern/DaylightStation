@@ -19,7 +19,7 @@
  * @module cli/lib/fitness/merge
  */
 
-import fs from 'fs/promises';
+import { readTextFromPathAsync, writeFileAtomic, deleteFileStrictAsync } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import yaml from 'js-yaml';
 
@@ -160,7 +160,7 @@ export async function mergeSessions(date, sessionIds, { baseDir, dryRun = false 
     const file = path.join(dir, `${id}.yml`);
     let raw;
     try {
-      raw = await fs.readFile(file, 'utf8');
+      raw = await readTextFromPathAsync(file);
     } catch (e) {
       throw new CliError(`Cannot read ${file}: ${e.message}`);
     }
@@ -308,8 +308,8 @@ export async function mergeSessions(date, sessionIds, { baseDir, dryRun = false 
   const sourcesToDelete = sessions.filter(s => s.id !== targetId);
 
   if (!dryRun) {
-    await fs.writeFile(outFile, yaml.dump(out, { lineWidth: -1, noRefs: true }), 'utf8');
-    for (const s of sourcesToDelete) await fs.unlink(s.file);
+    writeFileAtomic(outFile, yaml.dump(out, { lineWidth: -1, noRefs: true }), { preserveMode: true });
+    for (const s of sourcesToDelete) await deleteFileStrictAsync(s.file);
   }
 
   return { outFile, out, sessions, deleted: sourcesToDelete.map(s => s.file) };

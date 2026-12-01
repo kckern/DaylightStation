@@ -46,7 +46,7 @@ import { MemorableStrategy } from "../application/suggestions/MemorableStrategy.
 import { NextUpStrategy } from "../application/suggestions/NextUpStrategy.mjs";
 import { ResumeStrategy } from "../application/suggestions/ResumeStrategy.mjs";
 import { BrowseExerciseLibrary } from "../application/usecases/BrowseExerciseLibrary.mjs";
-import { GenerateSessionTimelapse } from "../application/usecases/GenerateSessionTimelapse.mjs";
+import { GenerateSessionTimelapse, frameRestMs } from "../application/usecases/GenerateSessionTimelapse.mjs";
 import { LogStrengthRun } from "../application/usecases/LogStrengthRun.mjs";
 import { PrepareWorkoutRun } from "../application/usecases/PrepareWorkoutRun.mjs";
 import { QuerySessions } from "../application/usecases/QuerySessions.mjs";
@@ -216,6 +216,8 @@ export function createFitnessApiRouter(config) {
     equipmentImages: equipmentImageMap(fitnessConfig),
   });
   const generateSessionTimelapse = new GenerateSessionTimelapse({
+    // Rests the event loop between frames (see MAX_FRAME_REST_MS in the use case).
+    frameRest: (renderMs) => new Promise((resolve) => setTimeout(resolve, frameRestMs(renderMs))),
     sessionDatastore: fitnessServices.sessionStore,
     snapshotStore: new YamlRecapSnapshotStore({ sessionDatastore: fitnessServices.sessionStore, logger }),
     frameMapper: new TimelapseFrameMapper(),

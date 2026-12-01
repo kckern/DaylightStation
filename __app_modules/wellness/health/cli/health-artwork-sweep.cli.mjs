@@ -19,7 +19,7 @@
 //   node cli/health-artwork-sweep.cli.mjs --user ID [--since-days N] [--manifest PATH] [--json] [--apply]
 //   (DAYLIGHT_BASE_PATH must point at the data root; --since-days defaults to all history)
 
-import fs from 'node:fs';
+import { readTextFromPath, fileExists } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
@@ -34,7 +34,7 @@ const refuse = () => { throw new Error('dry-run CLI does not repair rows'); };
 
 /** Icons straight from the manifest file: offered slugs + aliases, reviewed names. */
 function manifestIcons(manifestPath) {
-  const manifest = (manifestPath && fs.existsSync(manifestPath) ? yaml.load(fs.readFileSync(manifestPath, 'utf8')) : null) || {};
+  const manifest = (manifestPath && fileExists(manifestPath) ? yaml.load(readTextFromPath(manifestPath)) : null) || {};
   const { offered, aliases } = manifestVocabulary(manifest);
   const served = new Set([...offered, ...Object.keys(aliases)]);
   const foodNames = Object.fromEntries(Object.entries(manifest.foodNames || {}).filter(([, slug]) => slug === null || offered.includes(slug)));
@@ -49,7 +49,7 @@ export async function sweepHistory({ dataRoot, userId, sinceDays = null, manifes
   } };
   const items = new YamlNutriListDatastore({ dataService, logger: silent });
   const photosDir = path.join(userDir, 'lifelog/nutrition/photos');
-  const photos = { resolvePath: (_id, ref) => (/^ph_[A-Za-z0-9_-]+$/.test(ref) && fs.existsSync(path.join(photosDir, `${ref}.jpg`)) ? ref : null) };
+  const photos = { resolvePath: (_id, ref) => (/^ph_[A-Za-z0-9_-]+$/.test(ref) && fileExists(path.join(photosDir, `${ref}.jpg`)) ? ref : null) };
   const remediation = new ArtworkRemediation({
     queue: new YamlArtworkQueueStore({ dataService }), items, repairs: { apply: refuse },
     catalog: new YamlFoodCatalogDatastore({ dataService, logger: silent }), icons: manifestIcons(manifestPath),

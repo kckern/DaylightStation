@@ -36,7 +36,7 @@ describe('buildAgentMemory', () => {
     const logger = { warn: vi.fn() };
     const memory = buildAgentMemory(
       { lastMessages: 5 },
-      deps({ dataPath: null, logger, agentId: 'stub-agent' }),
+      deps({ memoryFactory: { createMemory: () => { throw new Error('boom'); } }, logger, agentId: 'stub-agent' }),
     );
     expect(memory).toBe(null);
     expect(logger.warn).toHaveBeenCalled();

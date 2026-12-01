@@ -17,7 +17,7 @@
  * @module cli/lib/fitness/push
  */
 
-import fs from 'fs';
+import { fileExists, readTextFromPath, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import yaml from 'js-yaml';
 import { parseArgs, bool, str } from "./argv.mjs";
@@ -56,13 +56,13 @@ export async function run(argv, ctx) {
     throw new CliError(`Usage: ${spec.usage}`);
   }
   const sessionPath = path.resolve(sessionArg);
-  if (!fs.existsSync(sessionPath)) {
+  if (!fileExists(sessionPath)) {
     throw new CliError(`Session file not found: ${sessionPath}`);
   }
 
   // ── Step 1: Load session + decode HR series ──
 
-  const session = yaml.load(fs.readFileSync(sessionPath, 'utf8'));
+  const session = yaml.load(readTextFromPath(sessionPath));
   if (!session?.timeline?.series) {
     throw new CliError('Session has no timeline.series');
   }
@@ -141,7 +141,7 @@ ${trackpoints.join('\n')}
 
   if (dryRun) {
     const previewPath = `${sessionPath}.tcx.preview`;
-    fs.writeFileSync(previewPath, tcx);
+    writeFileAtomic(previewPath, tcx, { preserveMode: true });
     console.log(`\nDry run — TCX written to ${previewPath}. No upload performed.`);
     return {
       dryRun: true,
@@ -176,7 +176,7 @@ ${trackpoints.join('\n')}
     session.participants[primaryUserId].strava = {};
   }
   Object.assign(session.participants[primaryUserId].strava, block);
-  fs.writeFileSync(sessionPath, yaml.dump(session, { lineWidth: 10000 }));
+  writeFileAtomic(sessionPath, yaml.dump(session, { lineWidth: 10000 }), { preserveMode: true });
   console.log(`\nWrote strava block to ${sessionPath}: activityId=${activity.id}`);
 
   return {

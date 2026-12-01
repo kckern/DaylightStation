@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import fs from 'node:fs';
+import { readTextFromPath, readBinaryFromPath, readDirectory, resolveRealPathStrict, makeDirStrict, copyFileExclusive, writeFileExclusive } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -10,7 +10,7 @@ import { NUTRIENT_KEYS } from "../portable/contracts/health/foodQuantity.mjs";
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 function filesIn(root, relative = '') {
-  return fs.readdirSync(path.join(root, relative), { withFileTypes: true }).flatMap(entry => {
+  return readDirectory(path.join(root, relative), { withFileTypes: true }).flatMap(entry => {
     // macOS AppleDouble sidecars are binary metadata, not nutrition YAML.
     if (entry.name.startsWith('._')) return [];
     if (entry.isSymbolicLink()) throw new Error('Repair refuses symbolic links');
@@ -21,10 +21,10 @@ function filesIn(root, relative = '') {
 const values = data => Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data) : [];
 
 export function inspectNutritionDirectory(directory) {
-  const root = fs.realpathSync(directory);
+  const root = resolveRealPathStrict(directory);
   const rows = [], captureItems = [], files = [];
   for (const relative of filesIn(root)) {
-    const bytes = fs.readFileSync(path.join(root, relative));
+    const bytes = readBinaryFromPath(path.join(root, relative));
     let data;
     try { data = yaml.load(bytes.toString('utf8')); }
     catch { throw new Error(`Unreadable YAML: ${relative}. Repair stopped without changes.`); }
@@ -46,14 +46,14 @@ export async function applyNutritionRepair(manifest, backupDirectory, { offline 
   if (JSON.stringify(current) !== JSON.stringify(manifest)) throw new Error('Data or repair plan changed after review; generate a fresh manifest');
   const backup = path.resolve(backupDirectory);
   if (backup === current.root || backup.startsWith(current.root + path.sep)) throw new Error('Backup must be outside the nutrition directory');
-  fs.mkdirSync(backup, { recursive: false, mode: 0o700 }); // never overwrite an earlier backup
+  makeDirStrict(backup, { recursive: false, mode: 0o700 }); // never overwrite an earlier backup
   for (const file of current.files) {
     const destination = path.join(backup, file.relative);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(path.join(current.root, file.relative), destination, fs.constants.COPYFILE_EXCL);
-    if (hash(fs.readFileSync(destination)) !== file.sha256) throw new Error('Backup verification failed');
+    makeDirStrict(path.dirname(destination), { recursive: true });
+    copyFileExclusive(path.join(current.root, file.relative), destination);
+    if (hash(readBinaryFromPath(destination)) !== file.sha256) throw new Error('Backup verification failed');
   }
-  fs.writeFileSync(path.join(backup, 'repair-manifest.json'), JSON.stringify(manifest, null, 2), { flag: 'wx' });
+  writeFileExclusive(path.join(backup, 'repair-manifest.json'), JSON.stringify(manifest, null, 2));
   const events = [];
   const store = new YamlNutriListDatastore({
     dataService: { user: { resolveDir: relative => path.join(current.root, relative.replace(/^lifelog\/nutrition\//, '')) } },
@@ -81,12 +81,12 @@ export async function main(args) {
   }
   if (options.apply) {
     if (!options.backup) throw new Error('--backup is required');
-    const result = await applyNutritionRepair(JSON.parse(fs.readFileSync(options.apply, 'utf8')), options.backup, options);
+    const result = await applyNutritionRepair(JSON.parse(readTextFromPath(options.apply)), options.backup, options);
     process.stdout.write(JSON.stringify({ changed: result.changed, unresolved: result.unresolved.length, backup: result.backup }) + '\n');
   } else {
     if (!options['nutrition-dir'] || !options.report) throw new Error('--nutrition-dir and --report are required');
     const report = inspectNutritionDirectory(options['nutrition-dir']);
-    fs.writeFileSync(options.report, JSON.stringify(report, null, 2), { flag: 'wx', mode: 0o600 });
+    writeFileExclusive(options.report, JSON.stringify(report, null, 2), { mode: 0o600 });
     process.stdout.write(JSON.stringify({ rows: report.rowCount, proposedChanges: report.updates.length, unresolved: report.unresolved.length }) + '\n');
   }
 }

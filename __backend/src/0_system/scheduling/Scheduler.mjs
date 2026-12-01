@@ -7,7 +7,7 @@
  * Uses SchedulerOrchestrator (application layer) for all I/O operations.
  */
 
-import { existsSync } from 'fs';
+import { fileExists } from '../utils/FileIO.mjs';
 
 export class Scheduler {
   constructor({
@@ -27,7 +27,7 @@ export class Scheduler {
    * Check if scheduler should be enabled
    */
   static shouldEnable() {
-    const isDocker = existsSync('/.dockerenv');
+    const isDocker = fileExists('/.dockerenv');
     return isDocker || process.env.ENABLE_CRON === 'true';
   }
 
@@ -45,7 +45,7 @@ export class Scheduler {
     if (!this.enabled) {
       this.logger.info?.('scheduler.disabled', {
         reason: 'Not running in Docker (dev mode). Set ENABLE_CRON=true to override.',
-        isDocker: existsSync('/.dockerenv')
+        isDocker: fileExists('/.dockerenv')
       });
       return;
     }

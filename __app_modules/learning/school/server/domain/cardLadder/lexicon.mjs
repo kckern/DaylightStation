@@ -58,11 +58,19 @@ export function parseMediaRef(ref) {
   return { ok: true, path: relative };
 }
 
+/**
+ * The name a package gives its lexicon document inside the package directory.
+ * It is part of the package's published reference format (`media:<dir>/lexicon.yml`),
+ * not a storage lookup: nothing here reads the file or picks a serialization.
+ */
+export const LEXICON_DOCUMENT = 'lexicon.yml';
+
 /** The package directory a `media:<dir>/lexicon.yml` reference names, or null. */
 export function wordPackageDir(lexiconRef) {
   const parsed = parseMediaRef(lexiconRef);
-  if (!parsed.ok || !parsed.path.endsWith('/lexicon.yml')) return null;
-  return parsed.path.slice(0, -'/lexicon.yml'.length);
+  const suffix = `/${LEXICON_DOCUMENT}`;
+  if (!parsed.ok || !parsed.path.endsWith(suffix)) return null;
+  return parsed.path.slice(0, -suffix.length);
 }
 
 /**

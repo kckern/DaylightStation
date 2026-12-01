@@ -30,9 +30,11 @@ const MIN_CLEAN_COVERAGE = 0.8;
  * background work; taking twice as long costs nothing anyone is waiting on.
  */
 export const MAX_FRAME_REST_MS = 2_000;
-const defaultFrameRest = (renderMs) => new Promise((resolve) => {
-  setTimeout(resolve, Math.max(0, Math.min(renderMs, MAX_FRAME_REST_MS)));
-});
+/** How long to rest after a frame that took `renderMs`: as long as it took, capped. */
+export const frameRestMs = (renderMs) => Math.max(0, Math.min(renderMs, MAX_FRAME_REST_MS));
+// The use case holds no timer. Composition injects `frameRest(renderMs)` (a real
+// delay); without one the render does not rest, which is what tests want.
+const defaultFrameRest = async () => {};
 
 /**
  * Use case: render a session's silent time-lapse recap.

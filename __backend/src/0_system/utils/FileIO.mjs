@@ -33,38 +33,42 @@ function logPermissionError(filePath, err) {
  */
 
 /**
- * Resolve a path to an existing YAML file, trying .yml first then .yaml
- * @param {string} basePath - Path without extension (e.g., '/data/content/scripture/bom/sebom/31103')
- * @returns {string|null} Full path to existing file, or null if neither exists
+ * Does a path exist? ENOENT / ENOTDIR mean "absent"; any other failure
+ * (EACCES, EIO, ELOOP...) is rethrown. `fs.existsSync` collapses all of them to
+ * `false`, which turns an unreadable file into a missing one.
  */
-export function resolveYamlPath(basePath) {
-  // If basePath already has extension, check if it exists
-  if (basePath.endsWith('.yml') || basePath.endsWith('.yaml')) {
-    return fs.existsSync(basePath) ? basePath : null;
+function probeExists(file) {
+  try {
+    fs.statSync(file);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+    throw error;
   }
-
-  const ymlPath = `${basePath}.yml`;
-  if (fs.existsSync(ymlPath)) return ymlPath;
-
-  const yamlPath = `${basePath}.yaml`;
-  if (fs.existsSync(yamlPath)) return yamlPath;
-
-  return null;
 }
 
 /**
- * Resolve an existing YAML file without hiding filesystem failures.
- * Returns null only when every supported extension is absent.
+ * Resolve a path to an existing YAML file, trying .yml first then .yaml.
+ * Returns null only when every supported extension is absent; an unreadable
+ * path (permissions, I/O error) throws rather than reading as absent.
+ * @param {string} basePath - Path without extension (e.g., '/data/content/scripture/bom/sebom/31103')
+ * @returns {string|null} Full path to existing file, or null if neither exists
+ * @throws {Error} When existence cannot be determined (anything but ENOENT/ENOTDIR)
  */
-export function resolveYamlPathStrict(basePath) {
-  const candidates = basePath.endsWith('.yml') || basePath.endsWith('.yaml')
-    ? [basePath]
-    : [`${basePath}.yml`, `${basePath}.yaml`];
-  for (const file of candidates) {
-    try { getFileStats(file); return file; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
+export function resolveYamlPath(basePath) {
+  if (basePath.endsWith('.yml') || basePath.endsWith('.yaml')) {
+    return probeExists(basePath) ? basePath : null;
   }
+  const ymlPath = `${basePath}.yml`;
+  if (probeExists(ymlPath)) return ymlPath;
+  const yamlPath = `${basePath}.yaml`;
+  if (probeExists(yamlPath)) return yamlPath;
   return null;
+}
+
+/** Same contract as `resolveYamlPath`; kept for callers that named the strictness. */
+export function resolveYamlPathStrict(basePath) {
+  return resolveYamlPath(basePath);
 }
 
 /**
@@ -73,7 +77,11 @@ export function resolveYamlPathStrict(basePath) {
  * @returns {boolean}
  */
 export function yamlExists(basePath) {
-  return resolveYamlPath(basePath) !== null;
+  try {
+    return resolveYamlPath(basePath) !== null;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -137,15 +145,19 @@ export function loadYamlCachedEntry(basePath) {
 }
 
 /**
- * Load a YAML file with error handling (returns null on parse error)
+ * Load a YAML file, treating a missing file or malformed YAML as `null`.
+ * An unreadable file (EACCES, EIO) still throws: "I could not read it" is not
+ * "there is nothing there". Use `loadYaml` when malformed YAML must also throw.
  * @param {string} basePath - Path without extension
- * @returns {any|null} Parsed YAML content, or null if file doesn't exist or fails to parse
+ * @returns {any|null} Parsed YAML content, or null if the file is absent or not valid YAML
+ * @throws {Error} If the file exists but cannot be read
  */
 export function loadYamlSafe(basePath) {
   try {
     return loadYaml(basePath);
-  } catch {
-    return null;
+  } catch (error) {
+    if (error?.name === 'YAMLException') return null;
+    throw error;
   }
 }
 
@@ -218,19 +230,7 @@ export function saveYaml(basePath, content, options = {}) {
   const filePath = basePath.endsWith('.yml') || basePath.endsWith('.yaml')
     ? basePath
     : `${basePath}.yml`;
-
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-
-  try {
-    const yamlContent = yaml.dump(content, { lineWidth: -1, ...options });
-    fs.writeFileSync(filePath, yamlContent, 'utf8');
-  } catch (err) {
-    logPermissionError(filePath, err);
-    throw err;
-  }
+  saveYamlToPathAtomic(filePath, content, { preserveMode: true, ...options });
 }
 
 /**
@@ -510,14 +510,7 @@ export async function fileExistsAsync(filePath) {
  * @param {string} content - File content
  */
 export function writeFile(filePath, content) {
-  const dir = path.dirname(filePath);
-  ensureDir(dir);
-  try {
-    fs.writeFileSync(filePath, content, 'utf8');
-  } catch (err) {
-    logPermissionError(filePath, err);
-    throw err;
-  }
+  writeFileAtomic(filePath, content, { preserveMode: true });
 }
 
 /** Asynchronously write text, creating the parent directory first. */
@@ -600,12 +593,23 @@ export function truncateFile(filePath, length) {
  * @param {string} filePath - Full file path
  * @param {string} content - File content
  */
-export function writeFileAtomic(filePath, content) {
+export function writeFileAtomic(filePath, content, { preserveMode = false } = {}) {
   const dir = path.dirname(filePath);
   ensureDir(dir);
   const stagingPath = atomicStagingPath(filePath);
   try {
+    let existingMode;
+    if (preserveMode) {
+      try {
+        existingMode = fs.statSync(filePath).mode & 0o777;
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+    }
     fs.writeFileSync(stagingPath, content, 'utf8');
+    if (existingMode !== undefined && (fs.statSync(stagingPath).mode & 0o777) !== existingMode) {
+      fs.chmodSync(stagingPath, existingMode);
+    }
     fs.renameSync(stagingPath, filePath);
   } catch (err) {
     try { if (fs.existsSync(stagingPath)) fs.unlinkSync(stagingPath); } catch { /* preserve original error */ }
@@ -779,21 +783,14 @@ export function readYamlFromPath(filePath) {
 }
 
 /**
- * Save YAML to a full path (when extension is already known)
+ * Save YAML to a full path (when extension is already known). Atomic: readers
+ * never observe a partial document.
  * @param {string} filePath - Full file path with extension
  * @param {any} content - Content to serialize
  * @param {Object} options - js-yaml dump options
  */
 export function saveYamlToPath(filePath, content, options = {}) {
-  const dir = path.dirname(filePath);
-  ensureDir(dir);
-  try {
-    const yamlContent = yaml.dump(content, { lineWidth: -1, ...options });
-    fs.writeFileSync(filePath, yamlContent, 'utf8');
-  } catch (err) {
-    logPermissionError(filePath, err);
-    throw err;
-  }
+  saveYamlToPathAtomic(filePath, content, { preserveMode: true, ...options });
 }
 
 /**
@@ -1247,4 +1244,32 @@ export function createImageIO(mediaImgDir) {
      */
     saveImage: (url, folder, uid) => saveImage(url, mediaImgDir, folder, uid),
   };
+}
+
+// ============================================================
+// Strict primitives for repair/backup CLIs (native errors preserved)
+// ============================================================
+
+/**
+ * Create a directory, preserving native errors. Without `recursive`, an
+ * existing directory throws EEXIST, which "never overwrite an earlier backup"
+ * callers rely on (unlike `ensureDir`, which is a no-op when present).
+ */
+export function makeDirStrict(dirPath, { recursive = false, mode } = {}) {
+  return fs.mkdirSync(dirPath, { recursive, ...(mode === undefined ? {} : { mode }) });
+}
+
+/** Copy one file, failing with EEXIST when the destination already exists. */
+export function copyFileExclusive(sourcePath, destinationPath) {
+  fs.copyFileSync(sourcePath, destinationPath, fs.constants.COPYFILE_EXCL);
+}
+
+/** Create a uniquely named temporary directory (sync); `prefix` is a full path prefix. */
+export function makeTempDirSync(prefix) {
+  return fs.mkdtempSync(prefix);
+}
+
+/** Resolve a path through symlinks, throwing when it cannot be resolved. */
+export function resolveRealPathStrict(filePath) {
+  return fs.realpathSync(filePath);
 }

@@ -20,7 +20,7 @@
  *     --dry-run
  */
 
-import fs from 'fs';
+import { fileExists, readDirectory, readTextFromPath, ensureDir, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import yaml from 'js-yaml';
 
@@ -74,7 +74,7 @@ function rleEncode(arr) {
 
 // ── Step 1: Load media memory ──
 
-const mediaContent = fs.readFileSync(MEDIA_PATH, 'utf8');
+const mediaContent = readTextFromPath(MEDIA_PATH);
 const mediaData = yaml.load(mediaContent) || {};
 
 // Index: "YYYY-MM-DD" → [{ id, lastPlayedMs }]
@@ -95,7 +95,7 @@ console.log(`Loaded ${Object.keys(mediaData).length} media entries across ${medi
 
 const existingDates = new Set();
 try {
-  for (const d of fs.readdirSync(SESSIONS_DIR)) {
+  for (const d of readDirectory(SESSIONS_DIR)) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(d)) existingDates.add(d);
   }
 } catch {}
@@ -105,14 +105,14 @@ try {
 const FITNESS_TYPES = new Set(['Workout', 'WeightTraining', 'Yoga', 'Crossfit']);
 const WINDOW_AFTER_END_MS = 2 * 60 * 60 * 1000;
 
-const stravaFiles = fs.readdirSync(STRAVA_DIR)
+const stravaFiles = readDirectory(STRAVA_DIR)
   .filter(f => f.endsWith('.yml'))
   .sort();
 
 const reconstructed = [];
 
 for (const file of stravaFiles) {
-  const strava = yaml.load(fs.readFileSync(path.join(STRAVA_DIR, file), 'utf8'));
+  const strava = yaml.load(readTextFromPath(path.join(STRAVA_DIR, file)));
   if (!strava?.data) continue;
 
   const activityType = strava.type || strava.data.type;
@@ -305,8 +305,8 @@ ${mediaYaml}
   });
 
   if (!DRY_RUN) {
-    fs.mkdirSync(dateDir, { recursive: true });
-    fs.writeFileSync(filePath, sessionYaml);
+    ensureDir(dateDir);
+    writeFileAtomic(filePath, sessionYaml, { preserveMode: true });
   }
 }
 

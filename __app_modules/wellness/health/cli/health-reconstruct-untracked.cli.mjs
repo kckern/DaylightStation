@@ -24,7 +24,7 @@
  * current), garmin*.yml and strava_arch.yml (a multi-document concatenation of
  * lifelog/archives/strava/*.yml). The runbook shows the export commands.
  */
-import fs from 'node:fs';
+import { readTextFromPath, fileExists, readDirectory, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 // A day status (done/fasting) OR a skipped meal makes the day trusted as logged: never filled.
@@ -34,8 +34,8 @@ const args = {};
 process.argv.slice(2).forEach((a, i, all) => { if (a.startsWith('--')) args[a.slice(2)] = all[i + 1]; });
 for (const need of ['export', 'from', 'to', 'dexa-date', 'dexa-rmr', 'age', 'out']) if (!args[need]) { console.error(`missing --${need}`); process.exit(2); }
 const S = path.resolve(args.export);
-const L = f => fs.existsSync(`${S}/${f}`) ? (yaml.load(fs.readFileSync(`${S}/${f}`, 'utf8')) || {}) : {};
-const byPrefix = prefix => Object.assign({}, ...fs.readdirSync(S).filter(f => f.startsWith(prefix) && f.endsWith('.yml')).sort().map(L));
+const L = f => fileExists(`${S}/${f}`) ? (yaml.load(readTextFromPath(`${S}/${f}`)) || {}) : {};
+const byPrefix = prefix => Object.assign({}, ...readDirectory(S).filter(f => f.startsWith(prefix) && f.endsWith('.yml')).sort().map(L));
 const withings = L('withings.yml'), nutriday = L('nutriday.yml'), health = L('health.yml');
 // Days the user closed with /done or /fast (or the day view) are final: never filled.
 const closures = L('day_closed.yml');
@@ -43,7 +43,7 @@ const [corruptFrom, corruptTo] = (args['corrupt-fitness'] || ':').split(':');
 // A known sync window that duplicated activities and summed step totals is dropped, not trusted.
 const fitness = Object.fromEntries(Object.entries(byPrefix('fitness')).filter(([d]) => !(corruptFrom && d >= corruptFrom && d <= corruptTo)));
 const garmin = byPrefix('garmin');
-const stravaArch = fs.existsSync(`${S}/strava_arch.yml`) ? yaml.loadAll(fs.readFileSync(`${S}/strava_arch.yml`, 'utf8')).filter(Boolean) : [];
+const stravaArch = fileExists(`${S}/strava_arch.yml`) ? yaml.loadAll(readTextFromPath(`${S}/strava_arch.yml`)).filter(Boolean) : [];
 const START = args.from, END = args.to, MIN = Number(args.min || 1200), AGE = Number(args.age);
 const DEXA = { date: args['dexa-date'], rmr: Number(args['dexa-rmr']) };
 // 1.1 = RMR + thermic effect of food, with ALL movement counted explicitly
@@ -127,5 +127,5 @@ const entries = rows.filter(r => r.fill > 0).map(r => ({ date: r.date, calories:
   method: 'weight-derived-v1', factor: FACTOR, estimate: r.estimate, logged: r.logged, status: r.status, rmr: r.rmr, neat: r.neat,
   steps: r.steps, stepsImputed: r.stepsImputed, exercise: r.exercise, balance: r.balance, weightTrend: r.weightTrend,
   dexa: DEXA.date } }));
-fs.writeFileSync(args.out, JSON.stringify({ generatedFor: { from: START, to: END, min: MIN, dexa: DEXA }, entries }, null, 1));
+writeFileAtomic(args.out, JSON.stringify({ generatedFor: { from: START, to: END, min: MIN, dexa: DEXA }, entries }, null, 1));
 console.error(`plan: ${entries.length} entries -> ${args.out}`);

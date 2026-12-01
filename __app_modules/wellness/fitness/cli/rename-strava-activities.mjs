@@ -18,7 +18,7 @@
  *   node cli/rename-strava-activities.mjs --apply --limit 10  # rename first 10
  */
 
-import fs from 'fs';
+import { fileExists, readDirectory, readTextFromPath, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import yaml from 'js-yaml';
@@ -32,7 +32,7 @@ const ROOT = path.resolve(__dirname, "../../../..");
 dotenv.config({ path: path.join(ROOT, '.env') });
 
 // --- Config (environment-aware) ---
-const isDocker = fs.existsSync('/.dockerenv');
+const isDocker = fileExists('/.dockerenv');
 const BASE_PATH = isDocker ? '/usr/src/app' : process.env.DAYLIGHT_BASE_PATH;
 if (!BASE_PATH) {
   console.error('DAYLIGHT_BASE_PATH not set in .env — cannot locate data directory.');
@@ -49,7 +49,7 @@ const PLEX_HOST = process.env.PLEX_HOST || null;
 
 let PLEX_TOKEN = null;
 try {
-  PLEX_TOKEN = yaml.load(fs.readFileSync(path.join(DATA_DIR, 'household', 'auth', 'plex.yml'), 'utf8')).token;
+  PLEX_TOKEN = yaml.load(readTextFromPath(path.join(DATA_DIR, 'household', 'auth', 'plex.yml'))).token;
 } catch { /* Plex auth unavailable — Plex lookups will be skipped */ }
 if (!PLEX_HOST) PLEX_TOKEN = null; // no server address: skip Plex lookups
 
@@ -69,7 +69,7 @@ const offset = offsetIdx !== -1 ? parseInt(args[offsetIdx + 1], 10) : 0;
 const HEADER = ['strava_id', 'first_plex_id', 'first_title', 'first_description', 'longest_plex_id', 'longest_title', 'longest_description', 'best_title', 'best_description'];
 
 function readTsv() {
-  const raw = fs.readFileSync(TSV_PATH, 'utf8').trim().split('\n');
+  const raw = readTextFromPath(TSV_PATH).trim().split('\n');
   return raw.slice(1).map(line => {
     const cols = line.split('\t');
     return {
@@ -91,7 +91,7 @@ function writeTsv(rows) {
   for (const r of rows) {
     lines.push([r.stravaId, r.firstPlexId, r.firstTitle, r.firstDesc, r.longestPlexId, r.longestTitle, r.longestDesc, r.bestTitle, r.bestDesc].join('\t'));
   }
-  fs.writeFileSync(TSV_PATH, lines.join('\n') + '\n');
+  writeFileAtomic(TSV_PATH, lines.join('\n') + '\n', { preserveMode: true });
 }
 
 // --- Plex API ---
@@ -149,8 +149,8 @@ async function plexSearch(query) {
 // --- Strava API ---
 
 async function refreshStravaToken() {
-  const systemAuth = yaml.load(fs.readFileSync(SYSTEM_AUTH_PATH, 'utf8'));
-  const userAuth = yaml.load(fs.readFileSync(USER_AUTH_PATH, 'utf8'));
+  const systemAuth = yaml.load(readTextFromPath(SYSTEM_AUTH_PATH));
+  const userAuth = yaml.load(readTextFromPath(USER_AUTH_PATH));
 
   const res = await fetch('https://www.strava.com/oauth/token', {
     method: 'POST',
@@ -172,12 +172,12 @@ async function refreshStravaToken() {
     expires_at: data.expires_at,
     updated_at: new Date().toISOString(),
   };
-  fs.writeFileSync(USER_AUTH_PATH, yaml.dump(updatedAuth));
+  writeFileAtomic(USER_AUTH_PATH, yaml.dump(updatedAuth), { preserveMode: true });
   return data.access_token;
 }
 
 async function getStravaToken() {
-  const userAuth = yaml.load(fs.readFileSync(USER_AUTH_PATH, 'utf8'));
+  const userAuth = yaml.load(readTextFromPath(USER_AUTH_PATH));
   const now = Math.floor(Date.now() / 1000);
   if (userAuth.access_token && userAuth.expires_at > now + 60) return userAuth.access_token;
   console.log('Refreshing Strava access token...');
@@ -211,7 +211,7 @@ function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
  */
 function buildActivitySessionMap() {
   const map = new Map();
-  if (!fs.existsSync(FITNESS_HISTORY_DIR)) {
+  if (!fileExists(FITNESS_HISTORY_DIR)) {
     console.log('Fitness history not found \u2014 session enrichment disabled');
     return map;
   }
@@ -219,17 +219,17 @@ function buildActivitySessionMap() {
   let fileCount = 0;
   let dateDirs;
   try {
-    dateDirs = fs.readdirSync(FITNESS_HISTORY_DIR).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
+    dateDirs = readDirectory(FITNESS_HISTORY_DIR).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
   } catch { return map; }
 
   for (const dateDir of dateDirs) {
     const dirPath = path.join(FITNESS_HISTORY_DIR, dateDir);
     let sessionFiles;
-    try { sessionFiles = fs.readdirSync(dirPath).filter(f => f.endsWith('.yml')); } catch { continue; }
+    try { sessionFiles = readDirectory(dirPath).filter(f => f.endsWith('.yml')); } catch { continue; }
 
     for (const file of sessionFiles) {
       try {
-        const data = yaml.load(fs.readFileSync(path.join(dirPath, file), 'utf8'));
+        const data = yaml.load(readTextFromPath(path.join(dirPath, file)));
         if (!data?.participants) continue;
         fileCount++;
 

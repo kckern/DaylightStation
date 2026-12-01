@@ -28,7 +28,7 @@ export function createAgentRuntimeServices(config) {
   // Build Mastra Memory for cross-session persistence. Uses LibSQL (SQLite) backed
   // by data/agents/memory.db. Factory creates parent dir if missing.
   const dataPath = configService?.getDataDir?.() ?? 'data';
-  const memoryFactory = new MastraAgentMemoryFactory();
+  const memoryFactory = new MastraAgentMemoryFactory({ dataPath });
   const memoryProcessorFactory = new MastraMemoryProcessorFactory();
   let mastraMemory = null;
   try {

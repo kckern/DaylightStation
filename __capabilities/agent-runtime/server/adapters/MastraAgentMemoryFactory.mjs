@@ -21,8 +21,23 @@ export function buildMastraMemory({ dbPath, lastMessages = 20, workingMemory = n
 
 /** Adapter-side construction of the Mastra memory runtime. */
 export class MastraAgentMemoryFactory {
+  #dataPath;
+
+  /**
+   * @param {object} [options]
+   * @param {string} [options.dataPath] Data root (or ':memory:') that owns the memory database.
+   *   Composition supplies it once, so applications never address storage.
+   */
+  constructor({ dataPath = null } = {}) {
+    this.#dataPath = dataPath;
+  }
+
   createMemory(options) {
-    const { dataPath, dbPath: explicitDbPath, ...memoryOptions } = options ?? {};
+    const { dataPath: callDataPath, dbPath: explicitDbPath, ...memoryOptions } = options ?? {};
+    const dataPath = callDataPath ?? this.#dataPath;
+    if (!explicitDbPath && dataPath == null) {
+      throw new Error('MastraAgentMemoryFactory: dataPath (constructor) or dbPath is required');
+    }
     const dbPath = explicitDbPath
       ?? (dataPath === ':memory:' ? ':memory:' : `${dataPath}/agents/memory.db`);
     return buildMastraMemory({ dbPath, ...memoryOptions });

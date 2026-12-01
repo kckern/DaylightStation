@@ -13,7 +13,7 @@
  * @module cli/lib/fitness/split
  */
 
-import fs from 'node:fs';
+import { fileExists, readTextFromPath, ensureDir, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import moment from 'moment-timezone';
@@ -72,8 +72,8 @@ function readSnapshotSidecar(ctx, sessionFile) {
   const date = path.basename(path.dirname(sessionFile));
   const sidecar = path.join(mediaDir, 'fitness', 'sessions', date, canonicalId, 'snapshots.yml');
   try {
-    if (!fs.existsSync(sidecar)) return null;
-    return yaml.load(fs.readFileSync(sidecar, 'utf8'));
+    if (!fileExists(sidecar)) return null;
+    return yaml.load(readTextFromPath(sidecar));
   } catch { return null; }
 }
 
@@ -90,7 +90,7 @@ export async function run(argv, ctx) {
     throw new CliError('Required: --file=<path> and one of --split-ts / --split-content / --split-time');
   }
 
-  const raw = fs.readFileSync(FILE, 'utf8');
+  const raw = readTextFromPath(FILE);
   const doc = yaml.load(raw);
   const tz = doc.timezone || 'America/Los_Angeles';
   const intervalMs = doc.treasureBox?.ringTimeUnitMs || doc.treasureBox?.coinTimeUnitMs || 5000;
@@ -318,17 +318,17 @@ export async function run(argv, ctx) {
   // `_backups` sibling does not match the date regex, so it is ignored.
   const sessionsRoot = path.dirname(path.dirname(FILE)); // fitness/log
   const backupDir = path.join(sessionsRoot, '_backups', 'split');
-  fs.mkdirSync(backupDir, { recursive: true });
+  ensureDir(backupDir);
   const backup = path.join(backupDir, `${part1Id}.${doc.session.date}.PRE-SPLIT.bak.yml`);
-  fs.writeFileSync(backup, raw, 'utf8');
+  writeFileAtomic(backup, raw, { preserveMode: true });
   console.log(`backup written: ${backup}`);
 
   const file1 = FILE; // overwrite original (part 1 keeps the id)
   const file2 = path.join(sessionsRoot, newDate, `${part2Id}.yml`);
-  fs.mkdirSync(path.dirname(file2), { recursive: true });
+  ensureDir(path.dirname(file2));
   const dump = (d) => yaml.dump(d, { lineWidth: -1, noRefs: true });
-  fs.writeFileSync(file1, dump(doc1), 'utf8');
-  fs.writeFileSync(file2, dump(doc2), 'utf8');
+  writeFileAtomic(file1, dump(doc1), { preserveMode: true });
+  writeFileAtomic(file2, dump(doc2), { preserveMode: true });
   console.log(`WROTE part1: ${file1}`);
   console.log(`WROTE part2: ${file2}`);
 

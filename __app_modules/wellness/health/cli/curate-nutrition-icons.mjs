@@ -49,7 +49,7 @@
 //   node cli/curate-nutrition-icons.mjs --out /tmp/draft.yml
 //   node cli/curate-nutrition-icons.mjs --media-root /path/to/media
 
-import { readdirSync, statSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readDirectory, getFileStats, fileExists, readTextFromPath, ensureDir, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
@@ -78,10 +78,10 @@ export function slugify(basename) {
 export function collectIconFiles(rootDir) {
   const found = [];
   const walk = (dir, relative) => {
-    for (const name of readdirSync(dir).sort()) {
+    for (const name of readDirectory(dir).sort()) {
       const full = path.join(dir, name);
       const rel = relative ? `${relative}/${name}` : name;
-      if (statSync(full).isDirectory()) {
+      if (getFileStats(full).isDirectory()) {
         if (isCaseConflictDir(name)) continue;
         walk(full, rel);
         continue;
@@ -180,8 +180,8 @@ function resolveMediaRoot(explicit) {
   if (explicit) return explicit;
   const base = process.env.DAYLIGHT_BASE_PATH || (() => {
     const envFile = path.join(REPO_ROOT, '.env');
-    if (!existsSync(envFile)) return null;
-    const m = readFileSync(envFile, 'utf8').match(/^DAYLIGHT_BASE_PATH=(.+)$/m);
+    if (!fileExists(envFile)) return null;
+    const m = readTextFromPath(envFile).match(/^DAYLIGHT_BASE_PATH=(.+)$/m);
     return m ? m[1].trim().replace(/^["']|["']$/g, '') : null;
   })();
   if (!base) throw new Error('No media root: pass --media-root, or set DAYLIGHT_BASE_PATH (env or repo .env)');
@@ -200,11 +200,11 @@ function main(argv) {
   const flatPrefix = 'img/icons/food';
   const hiResDir = path.join(mediaRoot, hiResPrefix);
   const flatDir = path.join(mediaRoot, flatPrefix);
-  if (!existsSync(hiResDir)) throw new Error(`Hi-res icon tree not found: ${hiResDir}`);
+  if (!fileExists(hiResDir)) throw new Error(`Hi-res icon tree not found: ${hiResDir}`);
 
   const hiResFiles = collectIconFiles(hiResDir);
-  const flatFiles = existsSync(flatDir)
-    ? readdirSync(flatDir).sort().filter((f) => IMAGE_EXTENSIONS.has(path.extname(f).toLowerCase()))
+  const flatFiles = fileExists(flatDir)
+    ? readDirectory(flatDir).sort().filter((f) => IMAGE_EXTENSIONS.has(path.extname(f).toLowerCase()))
     : [];
 
   const { icons, aliases, report } = buildManifest({ hiResFiles, flatFiles, hiResPrefix, flatPrefix });
@@ -226,8 +226,8 @@ function main(argv) {
     '',
   ].join('\n');
   const body = yaml.dump({ icons, aliases }, { lineWidth: 200, sortKeys: false });
-  mkdirSync(path.dirname(outPath), { recursive: true });
-  writeFileSync(outPath, header + body);
+  ensureDir(path.dirname(outPath));
+  writeFileAtomic(outPath, header + body);
 
   process.stdout.write([
     `hi-res files scanned : ${report.hiResScanned}`,

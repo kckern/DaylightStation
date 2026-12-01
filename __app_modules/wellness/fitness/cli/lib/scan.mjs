@@ -23,7 +23,7 @@
  * @module cli/lib/fitness/scan
  */
 
-import { readdirSync, existsSync } from 'fs';
+import { readDirectory as readdirSync, fileExists as existsSync } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import { parseArgs, bool } from "./argv.mjs";
 

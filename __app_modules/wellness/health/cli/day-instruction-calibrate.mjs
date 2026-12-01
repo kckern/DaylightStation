@@ -2,7 +2,7 @@
 // Runs realistic phrases through the real decision gateway and scores how
 // DayInstructionReader reads them. Makes paid Jev calls; writes no food data.
 // Usage: DAYLIGHT_BASE_PATH=<content-base> node cli/day-instruction-calibrate.mjs [--only id,id]
-import fs from 'node:fs';
+import { readTextFromPath } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
@@ -21,7 +21,7 @@ const LATEST = ['Iced tea', 'Rice'];
 export function readJevApiKey(base) {
   let apiKey;
   try {
-    apiKey = yaml.load(fs.readFileSync(path.join(base, 'data/system/auth/jev.yml'), 'utf8'))?.api_key;
+    apiKey = yaml.load(readTextFromPath(path.join(base, 'data/system/auth/jev.yml')))?.api_key;
   } catch {
     apiKey = null;
   }
@@ -51,7 +51,7 @@ export async function main() {
   const aiUsageLedger = createAiUsageLedger({ dir: path.join(base, 'data/system/history/ai-usage'), source: 'day-instruction-calibration', logger });
   const gateway = new JevAdapter({ apiKey }, { httpClient: axios, logger, aiUsageLedger }).scoped({ app: 'health', feature: 'day-instruction-calibration' });
   const reader = new DayInstructionReader({ decisionGateway: gateway });
-  const cases = selectCases(JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/day-instruction-calibration.json', import.meta.url)), 'utf8')), process.argv.slice(2));
+  const cases = selectCases(JSON.parse(readTextFromPath(fileURLToPath(new URL('./fixtures/day-instruction-calibration.json', import.meta.url)))), process.argv.slice(2));
 
   let wrong = 0;
   for (const item of cases) {

@@ -27,7 +27,7 @@
  * @module cli/lib/fitness/dropParticipant
  */
 
-import fs from 'fs/promises';
+import { readTextFromPathAsync, ensureDirAsync, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import yaml from 'js-yaml';
 
@@ -47,7 +47,7 @@ export async function dropParticipant({ file, participant, alsoDevices = [], wri
   if (!file) throw new CliError('--file is required');
   if (!participant) throw new CliError('--participant is required');
 
-  const raw = await fs.readFile(file, 'utf8');
+  const raw = await readTextFromPathAsync(file);
   const session = yaml.load(raw);
 
   const participants = session?.participants || {};
@@ -159,15 +159,15 @@ export async function dropParticipant({ file, participant, alsoDevices = [], wri
   const dateDir = path.dirname(file);
   const sessionsRoot = path.dirname(dateDir);
   const backupDir = path.join(sessionsRoot, '_backups', 'participant');
-  await fs.mkdir(backupDir, { recursive: true });
+  await ensureDirAsync(backupDir);
   const base = path.basename(file, '.yml');
   report.backupPath = path.join(
     backupDir,
     `${base}.${path.basename(dateDir)}.PRE-DROP-${participant}.bak.yml`
   );
-  await fs.writeFile(report.backupPath, raw, 'utf8');
+  writeFileAtomic(report.backupPath, raw, { preserveMode: true });
 
-  await fs.writeFile(file, yaml.dump(session, { lineWidth: -1 }), 'utf8');
+  writeFileAtomic(file, yaml.dump(session, { lineWidth: -1 }), { preserveMode: true });
   report.wrote = true;
 
   return report;

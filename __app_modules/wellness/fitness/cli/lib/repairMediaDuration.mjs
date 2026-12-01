@@ -32,7 +32,7 @@
  */
 
 import path from 'path';
-import { existsSync, readdirSync } from 'fs';
+import { fileExists as existsSync, readDirectory as readdirSync } from '#system/utils/FileIO.mjs';
 import { parseArgs, bool, str } from "./argv.mjs";
 import { CliError } from "./context.mjs";
 

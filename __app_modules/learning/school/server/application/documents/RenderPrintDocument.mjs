@@ -70,32 +70,12 @@ const DUPLEX_ARCHETYPES = new Set(['worksheet']);
 const MANIFEST_ARCHETYPES = new Set(['worksheet']);
 
 /**
- * `banks` dependency for bank-select sugar (spec §6.2, Task 5): synchronous
- * `{getBank(id)}`, same shape `IssueDocument`/`PrintService`'s `bankReader`
- * already use elsewhere in this codebase — mirrored here rather than reused
- * because those two live in a different part of the School application (the
- * pre-Phase-B quiz/worksheet delivery path) with their own injection story.
- * Reads from `<dataDir>/content/school/learning-catalog/question-banks` — the SAME
- * layout `schoolCatalog.mjs`'s composition wiring resolves (against the
- * process's own `DAYLIGHT_BASE_PATH`) and the same data-root convention
- * `school.mjs docs`'s `resolveSchoolDocsContentPaths` resolves against
- * `--data-dir`/`$DAYLIGHT_BASE_PATH`.
- *
- * EXPORTED (review finding F5) so a caller that has ALREADY resolved its own
- * `dataDir` — `school.mjs docs`'s `--data-dir` flag, in particular — can
- * root this reader there instead of silently falling back to
- * `defaultBankReader`'s own `$DAYLIGHT_BASE_PATH`/`/usr/src/app/data` guess,
- * which never sees a CLI-supplied override. `defaultBankReader` (this
- * constructor's own no-args default) is now a thin wrapper over this.
- *
- * Memoized (F5, "the ledger's no-cache minor"): the original implementation
- * re-walked and re-parsed EVERY yml file in the directory on every single
- * `getBank` call, including once per bank-select block in a document with
- * several. A `RenderPrintDocument` (and the reader it builds/is given) is
- * cheap to construct per render — see the constructor's own "cheap, so never
- * cached across calls" note on `renderer` — so caching for the reader's own
- * lifetime (one render, or one CLI invocation) is safe: nothing in this
- * process is expected to publish a NEW bank file mid-render.
+ * `banks` dependency for bank-select sugar: a synchronous `{getBank(id)}`, the
+ * same shape `IssueDocument`/`PrintService`'s `bankReader` use. The renderer
+ * never addresses storage: composition (or `school.mjs docs`, which resolves
+ * its own `--data-dir`) injects a reader built over the question-bank store.
+ * With none injected, every bank lookup misses and bank-select blocks fail
+ * validation rather than reading from a guessed location.
  */
 function defaultBankReader() {
   return { getBank() { return null; } };

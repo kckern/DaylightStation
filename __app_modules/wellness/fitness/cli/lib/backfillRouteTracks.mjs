@@ -10,7 +10,7 @@
  *   node cli/fitness.cli.mjs backfill-route-tracks [--days 365] [--write] [--delay 10000]
  */
 import path from 'path';
-import { readdirSync } from 'fs';
+import { readDirectory as readdirSync } from '#system/utils/FileIO.mjs';
 import moment from 'moment-timezone';
 import { parseArgs, bool, num } from "./argv.mjs";
 import { stravaApi } from "./stravaAuth.mjs";
