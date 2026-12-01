@@ -162,6 +162,18 @@ export function passageDrill(passage, task, { access = EMPTY, showLocks = false,
     stepId: steps.some((step) => step.id === current) ? current : null };
 }
 
+/**
+ * Where a replayed Silver starts on a unit that already has it: the hands-together step (the music as a
+ * whole), else the first Silver step, never the Silver check itself (that is the certifying take) and never
+ * a step the skipping policy locks.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- pure helper exported for focused contract tests
+export function silverReplayStart(projected, access = EMPTY) {
+  const steps = (projected?.skills ?? []).filter((skill) => !isGoldWork(skill) && (skill.depth ?? 0) === 0
+    && skill.assist !== 'none' && access[skill.key] !== 'locked');
+  return steps.find((skill) => skill.skill === 'together') ?? steps[0] ?? null;
+}
+
 // The key makes profile/passage transitions dispose the old lab and its resolve hold.
 export default function LearnCoach(props) {
   if (!props.coach) return <OwnedCoach {...props} />;
@@ -186,6 +198,9 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const measuresRef = useRef(measures); measuresRef.current = measures;
   const [selected, setSelected] = useState(null);
   const [lane, setLane] = useState(null); // 'gold' once the child is working on Gold here
+  // The key of the Silver step a child is practising again on a unit that already has Silver (2026-12-01:
+  // once a piece had Silver the coach offered only Gold, and a child who wanted Silver could not play it).
+  const [replayKey, setReplayKey] = useState(null);
   const [run, setRun] = useState(null); // the task of a take that has begun
   const [result, setResult] = useState(null); // the last finished take, until the next one begins
   const [moment, setMoment] = useState(null); // the pass being celebrated
@@ -209,8 +224,11 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const goldDrill = allowed(coach.projection.goldResume?.passageId === segment.id ? coach.projection.goldResume : null);
   const goldNext = coach.projection.gold?.[segment.id] ?? null;
   const silverTask = projected?.skills.find((skill) => skill.assist === 'none') ?? null;
+  // Silver played again: the unit is certified, so the coach would hand over Gold. The child's own choice holds the Silver lap.
+  const replayTask = certification.silver && replayKey ? projected?.skills.find((skill) => skill.key === replayKey) ?? null : null;
+  const replayStart = certification.silver ? silverReplayStart(projected, access) : null;
   const silverNext = recommended ?? projected?.skills.find((task) => task.track === 'silver' && !task.ready);
-  const next = (lane === 'gold' ? goldDrill ?? goldNext : null) ?? silverNext ?? goldDrill ?? goldNext
+  const next = replayTask ?? (lane === 'gold' ? goldDrill ?? goldNext : null) ?? silverNext ?? goldDrill ?? goldNext
     ?? projected?.skills.find((task) => !task.ready)
     ?? (coach.projection.review?.passageId === segment.id ? coach.projection.review : null) ?? segment.tasks?.at(-1) ?? null;
   const task = run ?? selected ?? next;
@@ -240,7 +258,11 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
 
   const begin = (wanted) => {
     setSelected(wanted ?? null); setRun(null); setResult(null); setMoment(null);
-    if (wanted) setLane(isGoldWork(wanted) ? 'gold' : null);
+    if (wanted) {
+      setLane(isGoldWork(wanted) ? 'gold' : null);
+      if (isGoldWork(wanted)) setReplayKey(null);
+      else if (certification.silver && projected?.skills.some((skill) => skill.key === wanted.key)) setReplayKey(wanted.key);
+    }
     setRunNumber((number) => number + 1);
   };
   const started = () => {
@@ -419,10 +441,19 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     coach.skipRhythm?.(task);
     setSelected(null); setRun(null); setResult(null); setMoment(null); setChoice(null); setLane('gold'); setRunNumber((number) => number + 1);
   };
+  // Silver again / back to Gold, for a unit that has Silver. Offered while Gold is what the coach hands over,
+  // and while Silver is being replayed (the way back); a unit without Silver has no replay to offer.
+  const silverToggle = !certification.silver ? null
+    : replayTask ? { label: 'Back to Gold', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: false });
+      setReplayKey(null); setLane('gold'); begin(null); setLane('gold'); } }
+    : replayStart && task && isGoldWork(task) ? { label: 'Silver again', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: true, skill: replayStart.skill });
+      begin(replayStart); } } : null;
+  const silverButton = silverToggle ? <button type="button" className="piano-learn-lab__action" aria-label={silverToggle.label} onClick={silverToggle.go}><span>{silverToggle.label}</span></button> : null;
   const resultActions = result ? <>
     {recovery && <button type="button" className="is-primary" onClick={() => begin(recovery)}>{recoveryAction}</button>}
     <button type="button" className={recovery ? '' : 'is-primary'} onClick={() => begin(result.task)}>Try again</button>
     {rhythmStep && result.missed >= 1 && <button type="button" aria-label="Skip rhythm" onClick={skipRhythm}>Skip</button>}
+    {silverButton}
     {laterButton}
   </> : null;
   // Any key on the piano takes the primary button, so the help the card
@@ -440,8 +471,9 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       logger.info('piano.learn.coach.skip', { userId: coach.profileId, scoreId: score.id, passageId: segment.id, from: from.skill, to: wanted.skill, mode: skipMode });
     }
     setSelected(wanted); setRun(null); setResult(null); setMoment(null); setLane(isGoldWork(wanted) ? 'gold' : null);
+    setReplayKey(certification.silver && !isGoldWork(wanted) ? wanted.key : null);
     setRunNumber((number) => number + 1);
-  }, [projected, access, skipMode, coach.profileId, logger, score.id, segment.id]);
+  }, [projected, access, skipMode, coach.profileId, logger, score.id, segment.id, certification.silver]);
 
   // Save state is shown only when it needs a hand.
   const retrySave = async () => {
@@ -515,6 +547,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     previous: previousUnit && !busy ? { label: named('Previous', previousUnit), onSelect: () => goToPassage(previousUnit, 'office-strip') } : null,
     next: nextUnit && !busy ? { label: named('Next', nextUnit), onSelect: () => goToPassage(nextUnit, 'office-strip') } : null,
     retry: result && !busy ? { onSelect: () => begin(result.task) } : null,
+    silver: busy || !silverToggle ? null : { label: silverToggle.label, onSelect: silverToggle.go },
     later: busy ? null : rhythmStep ? (result?.missed >= 1 ? { label: 'Skip rhythm', onSelect: skipRhythm } : null) : canSetAside ? { label: 'Come back later', onSelect: comeBackLater } : null,
   });
 
@@ -526,7 +559,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     {loaded && material ? <LearnLab key={`${runNumber}:${task.key}`} score={score} revision={plan.fingerprint} segment={material.segment} rung={material.rung}
       coachingTask={task} assist={assist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
-      extraControls={keyOnly || result ? null : laterButton} tempoChoice={keyOnly ? null : tempoChoice}
+      extraControls={keyOnly || result ? null : <>{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
       onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} player={player} {...railProps}
       onListen={() => onListen?.(task)}
       tempo={{ ...tempo, tempoMap: plan.tempoMap, adjustable: false }} feedback={feedback}

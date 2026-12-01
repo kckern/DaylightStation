@@ -2410,6 +2410,15 @@ hand's staff has no notes anywhere in the piece, the resolver falls back to
 whichever hand(s) actually have content rather than landing the player on a
 silent, undeadlockable staff.
 
+### Silver again
+
+A unit that already has Silver hands over Gold only (the lap flips once the piece has Silver). A child who
+wants Silver back gets **Silver again** on the drill (touch: beside Later; office: menu key C5, after Leave so
+no other choice moves). It starts the hands-together Silver step (never the Silver check, never a step the
+skipping policy locks) and holds the Silver lap for that unit until **Back to Gold**; picking another Silver
+step keeps it. It is practice: the unit is already certified, so a replay never re-celebrates. Logged as
+`piano.learn.coach.silver-again` (`on: true|false`). Leaving the passage resets it to the coach's choice.
+
 ### Per-learner assist (`sheetmusic.learners`)
 
 For a child who is just starting and does not yet know where a printed note lives on the

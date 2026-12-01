@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import KeyboardOnlyContext from './office/KeyboardOnlyContext.js';
 import { PianoFullscreenProvider, usePianoFullscreen } from '../../PianoFullscreenContext.jsx';
-import LearnCoach, { coachTempoTrack, passageDrill, passFills, recoveryWording } from './LearnCoach.jsx';
+import LearnCoach, { coachTempoTrack, passageDrill, passFills, recoveryWording, silverReplayStart } from './LearnCoach.jsx';
 import { applyCoachEvent, coachTaskKey, createCoachPlan, projectCoach } from '../../../../../../../shared/music/learnCoach.mjs';
 const h = vi.hoisted(() => ({ profile: 'guest', lab: null, labs: 0,
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), sampled: vi.fn() } }));
@@ -418,4 +418,16 @@ describe('the chosen tempo on a coached step', () => {
   expect(coach.skipRhythm).toHaveBeenCalledWith(expect.objectContaining({ skill: 'rhythm' }));
   expect(h.log.info).toHaveBeenCalledWith('piano.learn.rhythm.skip', expect.objectContaining({ passageId: 'a', misses: 1 }));
  });
+});
+
+describe('silverReplayStart (Silver played again on a unit that has it)', () => {
+  const step = (skill, extra = {}) => ({ key: `k-${skill}`, skill, track: 'silver', mode: 'free', depth: 0, ...extra });
+  const skills = [step('right'), step('together'), step('silver', { assist: 'none' }), { key: 'k-timed', skill: 'timed-50', track: 'gold', mode: 'cued', depth: 0 }];
+  it('starts on hands together, never the Silver check or a Gold step', () => {
+    expect(silverReplayStart({ skills })?.skill).toBe('together');
+  });
+  it('falls back to the first open Silver step, skipping locked ones', () => {
+    expect(silverReplayStart({ skills: [step('right'), step('left'), step('silver', { assist: 'none' })] }, { 'k-right': 'locked' })?.skill).toBe('left');
+    expect(silverReplayStart({ skills: [step('silver', { assist: 'none' })] })).toBeNull();
+  });
 });
