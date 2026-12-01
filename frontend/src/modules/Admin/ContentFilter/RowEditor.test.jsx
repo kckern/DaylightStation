@@ -29,6 +29,18 @@ const item = (name) => screen.getByRole('menuitem', { name: new RegExp(`^${name}
 
 describe('RowEditor (the part card)', () => {
   beforeEach(() => { calls.length = 0; fail = null; vi.restoreAllMocks(); });
+  it('lays its parts out on the page grid: a head panel beside the picture, then caption, strip, fix, decide, status', () => {
+    const { container } = render(<MantineProvider><RowEditor ratingKey="77" row={word} onChanged={vi.fn()} status={<span>bar</span>} /></MantineProvider>);
+    const card = container.querySelector('.cf-card-part');
+    expect(card.getAttribute('aria-label')).toBe('Part under review');
+    expect(card.classList.contains('cf-card-part--spread')).toBe(true);
+    const head = card.querySelector(':scope > .cf-card-part__head');
+    expect(head.querySelector('.cf-card-part__identity')).toBeTruthy();
+    expect(head.querySelector('.cf-card-part__why')).toBeTruthy();
+    // Direct children, in grid order: the head, the empty caption, the strip, the fix row, the decision bar, the status line.
+    expect([...card.children].map((n) => n.className.split(' ')[0])).toEqual(['cf-card-part__head', 'cf-strip-caption', 'cf-card-part__timing', 'cf-fix', 'cf-card-part__actions', 'cf-card-part__status']);
+    expect(card.querySelector('.cf-strip-caption').textContent).toBe('');
+  });
   it('the part state is said once: one state chip, no timing chip, no "Refined" pill', () => {
     const { container } = render(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, timing: 'refined', unsure: [] }} onChanged={vi.fn()} /></MantineProvider>);
     const states = container.querySelectorAll('.cf-state');
@@ -88,7 +100,7 @@ describe('RowEditor (the part card)', () => {
     show(word, { handlers });
     fireEvent.click(btn('Keep it filtered')); fireEvent.click(btn('Let it play'));
     expect(handlers.verdict.mock.calls.map((c) => c[0])).toEqual(['approve', 'remove']);
-        const kbds = [...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent);
+    const kbds = [...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent);
     expect(kbds).toEqual(expect.arrayContaining(['E', 'F', 'L']));
     await openEffects();
     const menuKeys = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent);

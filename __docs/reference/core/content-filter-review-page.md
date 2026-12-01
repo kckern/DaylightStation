@@ -58,9 +58,27 @@ amber on an open or redo part, never a green "Safe window". The rail still count
 
 **Layout** (Fable design 2026-11-22, owner: "no vertical scroll at all"). The page is exactly the
 window: `.cf-review-page` is `100dvh` less the Admin breadcrumb bar and 24 px of padding, and
-nothing scrolls but the list's rows. At 1440x900: header 40, rail 36, then a 736 px work area of the
-film (`minmax(0, 1fr)`, 16:9, about 668x388), the two timeline lanes (Film and Near, 24 px each),
-and the 280 px part card; the list is `clamp(380px, 30vw, 520px)` wide. Arriving without a
+nothing scrolls but the list's rows; the list is `clamp(380px, 30vw, 520px)` wide. The review
+column (`.cf-review__side`, 2026-12-01: the picture at 38 %, the room to the detail track) is one
+grid and a size container:
+
+| Row | Height | Areas |
+|-----|--------|-------|
+| 1 | `minmax(160px, 38%)` | `video` (the picture) and `head` (the part's head panel) |
+| 2 | 36 px | `transport` (Filtered \| Original, Play / pause, Play part, + Part) |
+| 3 | auto | `lanes` (the Film and Near timeline lanes) |
+| 4 | 20 px | `caption` (`.cf-strip-caption`, empty for now) |
+| 5 | `minmax(96px, 1fr)` | `strip` (the timing strip takes what is left) |
+| 6 | 40 px | `fix` (the fix row) |
+| 7 | 48 px | `decide` (the decision bar) |
+| 8 | 28 px | `status` (the key bar, the one live region, and notices) |
+
+Columns are `auto minmax(0, 1fr)`: the picture is 16:9 at `38cqh` tall, but never wider than the
+column less the head's minimum (`--cf-head-min`, 180 px), so on a narrow column the head panel stays
+readable and the picture is sized by width instead. Measured with the render harness: 1920x1080
+picture 619x348 (0.38 of the column), strip 288 px; 1440x900 picture 480x270 (0.37), strip 177 px;
+1280x800 picture 368x207 (0.32, width-bound), strip 118 px. A new part and the Approve panel are
+boxed panels over rows 4 to 8, both columns. Arriving without a
 permalink selects the first part still to do on the opening tab (no URL change) and puts the film
 4 s before it, **paused** (`previewStore.jumpToCue(cue, { play: false })`). A paused film is the
 frame under review, so the Player's pause overlay is a small corner badge and nothing dims the
@@ -148,12 +166,17 @@ readers), the part in hand marked but never expanded (the card carries its detai
 icon is a control**: it takes that row in hand and opens the effect menu (it stays shut when the
 pick is refused, e.g. while unsaved timing holds the cursor).
 
-**Part card** (`RowEditor.jsx`), one 328 px panel of six lines, none of which grows (the decision bar and the play buttons share line 5):
+**Part card** (`RowEditor.jsx`, `aria-label="Part under review"`) has no box of its own
+(`.cf-card-part--spread`, `display: contents`): its pieces sit on the review column's grid. The
+**head panel** (`.cf-card-part__head`, beside the picture; the effect family's colour on its left
+edge) holds a run's notice, the identity and the why line; below the lanes come the caption, the
+strip, the fix row, the decision bar and the status line, each a fixed row except the strip, so
+nothing ever moves:
 
 1. **Identity**: the **effect button** (icon, word, ▾; a click target, no key hint) that opens the **effect menu**; the
    label (two lines at most, the span in its tooltip); the channel icon (group and channel in its
    tooltip); the part state chip. The position and Previous / Next live in the decision bar.
-2. **Why** (`whyLine.js`, one line, full text in its tooltip). Refine is no longer here: it sits in
+2. **Why** (`whyLine.js`, up to three lines in the head panel, full text in its tooltip). Refine is no longer here: it sits in
    the decision bar (More, or alone on the Refine tab).
 3. **Timing**: the strip. There is no Save step: a drag, a ← → nudge or I / O saves itself 0.5 s after
    the last move (never while the pointer is still down), shown as "Saving…" and an amber pulsing
@@ -168,8 +191,10 @@ pick is refused, e.g. while unsaved timing holds the cursor).
    word, key; the current one pressed; no "off", that is **Let it play**), then **Undo timing change**
    (the last autosaves of this part, back to what each replaced, or to the measured timing if the part
    had no hand fix) and **Back to measured timing** (drops the hand fix), each only when it applies.
-   Every control has a word and nothing is filled. On a narrow card the key hints, then the effect
-   icons, give way; a row with still more scrolls sideways instead of clipping.
+   Every control has a word and nothing is filled. The row is the column's full width; at 1000 px
+   or less (`NARROW_PX`, measured: the full row needs about 990 px) the effects collapse into one
+   **Effect** ▾ menu and the ways back read **Undo** and **Measured**. Under 600 px the key hints
+   go and the edges tighten (`@container`, on the review column).
 5. **Actions**: the film's own controls are not on the card: they sit under the picture (see **Filtered | Original**
    below). The card's row is the **decision bar**
    (`DecisionBar.jsx`, `.cf-decide`, `role="toolbar"` "Decide"), left to right: **Undo** `U` (a
@@ -189,8 +214,8 @@ the card is not on the Refine tab. Everything else is **secondary** (outlined gr
 the play buttons) or **tool** (quiet: Undo, More, Previous, Next). No orange, no green, and no ring
 or check on any verb: a part that has a verdict is told so by the list and the status line, not by a
 lit button. Only gray buttons get a gray border.
-6. **Status** (40 px): the station's last message, the redo reasons (one line), notices and run
-   notes. On a card narrower than 600 px (a 1280 window) the play buttons drop their key labels
+6. **Status** (28 px): the station's last message, the redo reasons (one line), notices and run
+   notes. On a column narrower than 600 px (a 1280 window) the decision bar drops its key labels
    (their tooltips keep them) before anything is clipped.
 
 The **effect menu** (`EffectMenu.jsx`; a menu, not a cycle, so no effect is saved on the way): the
@@ -224,7 +249,7 @@ when the re-audit lands, seconds later. Until then a **hold** shows the chosen e
 card and the list (`effectHeld: true`). A fresh audit that agrees lets go of it
 (`content_filter.review.effect_settled`, `settleMs`). One that plays the part differently (Blur on a
 part with nothing to blur plays as hidden) lets go and says so by name: `Blur plays as hidden on
-"<part>".`, or `Skip plays unfiltered on "<part>".` (`…effect_resolved_differently`, `asked`,
+"<part>".`, or `Skip plays without the filter on "<part>".` (`…effect_resolved_differently`, `asked`,
 `plays`). A fresh audit that disagrees is believed only when it answers a reload the page issued
 after the save (the page counts its reloads): the audit digest is content-based, so a save that
 changes nothing leaves the audit fresh and no stale answer ever comes. A hold the audit never
@@ -270,7 +295,9 @@ mode that is off is W (`previewStore.peek`, with its effect off where the film i
 on does nothing. The pill is the player's own report (its peek set publishes `peeking` to the preview store
 when it starts and when the playhead passes the part), never a guess, so it returns to Filtered by itself
 when the peek ends. While it is on the player carries an amber **Original: filter off** badge and outline
-(`data-original`; the badge is not a live region) (`content_filter.review.unfiltered`). Stepping and picking a
+(`data-original`; the badge is not a live region) (`content_filter.review.unfiltered`). Filtered stays
+clickable whenever Original is on, even when the part in hand has left the list (`peek_off`,
+`via: 'no-part'`). Stepping and picking a
 part end a peek at once (`previewStore.unpeek`). The transport row also holds **Play / pause** `Space`,
 **Play part** `↵` (replays the part from 4 s before) and **+ Part** `/`. **Keep it filtered** (F, the
 button, the part menu, widen) is refused while Original plays: the page says `You are hearing the

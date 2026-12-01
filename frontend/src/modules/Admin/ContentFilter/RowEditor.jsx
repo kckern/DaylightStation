@@ -362,80 +362,86 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
   return (
     // A click must not leave a button focused: Enter would press it again (Enter plays the part).
-    <div className="cf-card-part" aria-label="Part under review" data-family={family || 'plays'}
+    // Its parts sit on the page's grid (cf-card-part--spread): the head beside the picture, the
+    // strip and its rows across the width below.
+    <div className="cf-card-part cf-card-part--spread" aria-label="Part under review" data-family={family || 'plays'}
       onMouseDown={(e) => { if (e.target.closest?.('button, [role="slider"]')) e.preventDefault(); }}>
-      {busyText && run ? <RunLock ratingKey={ratingKey} job={run} onChanged={onChanged} /> : null}
-      <div className="cf-card-part__identity">
-        <Popover opened={Boolean(panel)} onChange={(o) => { if (!o) setPanel(null); }} position="bottom-start" withinPortal width={360} shadow="md" trapFocus>
-          <Popover.Target>
-            <span>
-              <EffectMenu row={row} maxHideSec={maxHideSec} opened={menuOpen} onChange={setMenuOpen} disabled={fxDisabled}
-                onPick={(letter) => handlers.effect?.(letter)}
-                target={(
-                  <UnstyledButton className={`cf-card-part__fx is-${family || 'plays'}`} aria-label={`Effect: ${fx}. Change it`} disabled={fxDisabled}>
-                    <EffectIcon row={row} size={18} />
-                    <span>{fx}</span>
-                    <IconChevronDown size={14} aria-hidden="true" />
-                  </UnstyledButton>
-                )}>
-                <Menu.Divider />
-                {row.hand ? null : settingsItem}
-                {levelItem}
-                {wordItem}
-                {cardItem}
-                {handItems}
-              </EffectMenu>
-            </span>
-          </Popover.Target>
-          <Popover.Dropdown>
-            {panel === 'details' && details ? (
-              <div className="cf-card-part__panel">
-                <SegmentedControl size="xs" fullWidth aria-label="What is it" value={details.what} disabled={disabled}
-                  data={WHAT_ORDER.map((w) => ({ value: w, label: PART_KINDS[w].label }))}
-                  onChange={(w) => setDetails((x) => ({ ...x, what: w, category: categoriesFor(w).some((g) => g.items.some((i) => i.value === x.category)) ? x.category : '' }))} />
-                <Select size="xs" label="Category" placeholder="Choose…" searchable data={categoriesFor(details.what)} value={details.category || null} disabled={disabled}
-                  comboboxProps={{ withinPortal: false }} onChange={(v) => setDetails((x) => ({ ...x, category: v || '' }))} />
-                <TextInput size="xs" label="Label" maxLength={80} value={details.label} disabled={disabled} onChange={(e) => { const v = e.currentTarget.value; setDetails((x) => ({ ...x, label: v })); }} />
-                <div className="cf-card-part__cardbtns">
-                  <Button size="compact-xs" disabled={disabled || !details.category || !details.label.trim()} onClick={saveDetails}>Save details</Button>
+      <div className="cf-card-part__head">
+        {busyText && run ? <RunLock ratingKey={ratingKey} job={run} onChanged={onChanged} /> : null}
+        <div className="cf-card-part__identity">
+          <Popover opened={Boolean(panel)} onChange={(o) => { if (!o) setPanel(null); }} position="bottom-start" withinPortal width={360} shadow="md" trapFocus>
+            <Popover.Target>
+              <span>
+                <EffectMenu row={row} maxHideSec={maxHideSec} opened={menuOpen} onChange={setMenuOpen} disabled={fxDisabled}
+                  onPick={(letter) => handlers.effect?.(letter)}
+                  target={(
+                    <UnstyledButton className={`cf-card-part__fx is-${family || 'plays'}`} aria-label={`Effect: ${fx}. Change it`} disabled={fxDisabled}>
+                      <EffectIcon row={row} size={18} />
+                      <span>{fx}</span>
+                      <IconChevronDown size={14} aria-hidden="true" />
+                    </UnstyledButton>
+                  )}>
+                  <Menu.Divider />
+                  {row.hand ? null : settingsItem}
+                  {levelItem}
+                  {wordItem}
+                  {cardItem}
+                  {handItems}
+                </EffectMenu>
+              </span>
+            </Popover.Target>
+            <Popover.Dropdown>
+              {panel === 'details' && details ? (
+                <div className="cf-card-part__panel">
+                  <SegmentedControl size="xs" fullWidth aria-label="What is it" value={details.what} disabled={disabled}
+                    data={WHAT_ORDER.map((w) => ({ value: w, label: PART_KINDS[w].label }))}
+                    onChange={(w) => setDetails((x) => ({ ...x, what: w, category: categoriesFor(w).some((g) => g.items.some((i) => i.value === x.category)) ? x.category : '' }))} />
+                  <Select size="xs" label="Category" placeholder="Choose…" searchable data={categoriesFor(details.what)} value={details.category || null} disabled={disabled}
+                    comboboxProps={{ withinPortal: false }} onChange={(v) => setDetails((x) => ({ ...x, category: v || '' }))} />
+                  <TextInput size="xs" label="Label" maxLength={80} value={details.label} disabled={disabled} onChange={(e) => { const v = e.currentTarget.value; setDetails((x) => ({ ...x, label: v })); }} />
+                  <div className="cf-card-part__cardbtns">
+                    <Button size="compact-xs" disabled={disabled || !details.category || !details.label.trim()} onClick={saveDetails}>Save details</Button>
+                  </div>
                 </div>
-              </div>
-            ) : panel === 'bleep' ? (
-              <div className="cf-card-part__panel">
-                <CueBleepLevel value={cueLevel} film={filmShown} onSet={saveCueLevel} onTest={(l) => playTestBleep(l)} />
-              </div>
-            ) : panel === 'word' ? (
-              <div className="cf-card-part__panel">
-                <Text size="xs" c="dimmed">{`"${word}" in this film`}</Text>
-                <SegmentedControl size="xs" fullWidth data={WORD_CHOICES} value={wordRulings[word] || 'profile'} disabled={disabled} aria-label="This word in this film"
-                  onChange={(v) => act('word', [[`${base}/words/${encodeURIComponent(word)}`, { value: v === 'profile' ? null : v }, 'PUT']])} />
-                <Select size="xs" label={`All ${groupLabel(row.group).toLowerCase()} in this film`} placeholder="Use settings" data={GROUP_CHOICES} disabled={disabled} comboboxProps={{ withinPortal: false }}
-                  onChange={(v) => v && act('group', [[`${base}/settings`, { settings: { language: { [row.group]: v } } }, 'PUT']])} />
-              </div>
-            ) : (
-              <div className="cf-card-part__panel">
-                <TextInput size="xs" data-autofocus label={row.card?.approved ? 'Card (approved)' : 'Card shown in place of the skip'} maxLength={90}
-                  value={cardText} onChange={(e) => setCardText(e.currentTarget.value)} disabled={disabled} />
-                <div className="cf-card-part__cardbtns">
-                  <Button size="compact-xs" disabled={disabled || !cardText.trim()} onClick={() => act('card', rule({ card: { approve: true, text: cardText.trim() } }), 'Card approved.')}>Approve card</Button>
-                  <Button size="compact-xs" variant="subtle" disabled={disabled || !single}
-                    onClick={() => act('draft', [[isScene ? `${base}/scenes/${encodeURIComponent(row.peekId)}/card` : `${base}/cues/${encodeURIComponent(membersOf(row)[0])}/card`, {}, 'POST']], 'Card drafted.')}>Draft</Button>
-                  {row.card?.approved ? <Button size="compact-xs" variant="subtle" color="red" disabled={disabled} onClick={() => act('withdraw', rule({ card: null }))}>Withdraw</Button> : null}
+              ) : panel === 'bleep' ? (
+                <div className="cf-card-part__panel">
+                  <CueBleepLevel value={cueLevel} film={filmShown} onSet={saveCueLevel} onTest={(l) => playTestBleep(l)} />
                 </div>
-              </div>
-            )}
-          </Popover.Dropdown>
-        </Popover>
-        <Text className="cf-card-part__title" title={`${row.label} · ${timecode(row.in)}–${timecode(row.out)}`}>{row.label}</Text>
-        <span className="cf-card-part__facts" title={[row.group && groupLabel(row.group), row.modality, row.handFixed ? 'hand-fixed' : null].filter(Boolean).join(' · ')}>
-          <ChannelIcon row={row} size={16} />
-          <PartState row={row} refining={refining} />
-        </span>
+              ) : panel === 'word' ? (
+                <div className="cf-card-part__panel">
+                  <Text size="xs" c="dimmed">{`"${word}" in this film`}</Text>
+                  <SegmentedControl size="xs" fullWidth data={WORD_CHOICES} value={wordRulings[word] || 'profile'} disabled={disabled} aria-label="This word in this film"
+                    onChange={(v) => act('word', [[`${base}/words/${encodeURIComponent(word)}`, { value: v === 'profile' ? null : v }, 'PUT']])} />
+                  <Select size="xs" label={`All ${groupLabel(row.group).toLowerCase()} in this film`} placeholder="Use settings" data={GROUP_CHOICES} disabled={disabled} comboboxProps={{ withinPortal: false }}
+                    onChange={(v) => v && act('group', [[`${base}/settings`, { settings: { language: { [row.group]: v } } }, 'PUT']])} />
+                </div>
+              ) : (
+                <div className="cf-card-part__panel">
+                  <TextInput size="xs" data-autofocus label={row.card?.approved ? 'Card (approved)' : 'Card shown in place of the skip'} maxLength={90}
+                    value={cardText} onChange={(e) => setCardText(e.currentTarget.value)} disabled={disabled} />
+                  <div className="cf-card-part__cardbtns">
+                    <Button size="compact-xs" disabled={disabled || !cardText.trim()} onClick={() => act('card', rule({ card: { approve: true, text: cardText.trim() } }), 'Card approved.')}>Approve card</Button>
+                    <Button size="compact-xs" variant="subtle" disabled={disabled || !single}
+                      onClick={() => act('draft', [[isScene ? `${base}/scenes/${encodeURIComponent(row.peekId)}/card` : `${base}/cues/${encodeURIComponent(membersOf(row)[0])}/card`, {}, 'POST']], 'Card drafted.')}>Draft</Button>
+                    {row.card?.approved ? <Button size="compact-xs" variant="subtle" color="red" disabled={disabled} onClick={() => act('withdraw', rule({ card: null }))}>Withdraw</Button> : null}
+                  </div>
+                </div>
+              )}
+            </Popover.Dropdown>
+          </Popover>
+          <Text className="cf-card-part__title" title={`${row.label} · ${timecode(row.in)}–${timecode(row.out)}`}>{row.label}</Text>
+          <span className="cf-card-part__facts" title={[row.group && groupLabel(row.group), row.modality, row.handFixed ? 'hand-fixed' : null].filter(Boolean).join(' · ')}>
+            <ChannelIcon row={row} size={16} />
+            <PartState row={row} refining={refining} />
+          </span>
+        </div>
+
+        <div className="cf-card-part__why">
+          <Text size="sm" className="cf-card-part__whytext" title={why.text}>{why.text}</Text>
+        </div>
       </div>
 
-      <div className="cf-card-part__why">
-        <Text size="sm" className="cf-card-part__whytext" title={why.text}>{why.text}</Text>
-      </div>
+      <div className="cf-strip-caption" aria-hidden="true" />
 
       <div className="cf-card-part__timing">
         {showStrip ? (

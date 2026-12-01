@@ -105,9 +105,26 @@
 .cf-approve[data-state='approved'], .cf-approve[data-state='ready'] { border-color: var(--ds-success); }
 .cf-review { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 30vw, 520px); gap: var(--ds-space-lg); align-items: stretch; }
 @media (max-width: 1000px) { .cf-review { grid-template-columns: minmax(0, 1fr); } }
-.cf-review__side { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--ds-space-sm); min-width: 0; min-height: 0; overflow: hidden; }
-// The film keeps a height that leaves room for the card below it at 900 px.
-.cf-review__player { aspect-ratio: 16 / 9; height: 100%; max-width: 100%; min-height: 0; justify-self: center; background: var(--ds-background); border-radius: var(--admin-radius-md); overflow: hidden; position: relative; }
+// The review column (owner design 2026-12-01): the picture at 38 % of the height with the part's head
+// panel beside it, then the transport, the lanes, and the part in hand across the full width, where the
+// timing strip takes whatever height is left. The column is a size container: the picture is sized from
+// its height (cqh) and the fix row and decision bar narrow by its width.
+.cf-review__side { --cf-head-min: 180px; display: grid; container-type: size; gap: var(--ds-space-sm); min-width: 0; min-height: 0; overflow: hidden;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(160px, 38%) 36px auto 20px minmax(96px, 1fr) 40px 48px 28px;
+  grid-template-areas: "video head" "transport transport" "lanes lanes" "caption caption" "strip strip" "fix fix" "decide decide" "status status"; }
+// 16:9 at the first row's height; a narrow column (1280 wide windows) keeps the head panel readable,
+// so there the picture is as wide as the column allows less the head's minimum.
+.cf-review__player { grid-area: video; align-self: start; aspect-ratio: 16 / 9; height: auto; min-height: 0;
+  width: max(284px, min(calc(38cqh * 16 / 9), calc(100cqw - var(--cf-head-min) - var(--ds-space-sm))));
+  background: var(--ds-background); border-radius: var(--admin-radius-md); overflow: hidden; position: relative; }
+.cf-review__side > .cf-transport { grid-area: transport; }
+.cf-review__side > .cf-timeline { grid-area: lanes; min-width: 0; }
+.cf-review__side > .cf-keybar { grid-area: status; min-width: 0; }
+.cf-review__side > .cf-review__empty { grid-column: 1 / -1; grid-row: caption / strip; }
+// Approve: the sign-off panel and the key bar take the part's rows, both columns.
+.cf-review__approve { grid-column: 1 / -1; grid-row: caption / status; min-height: 0; display: flex; flex-direction: column; gap: var(--ds-space-sm); overflow: hidden; }
+.cf-review__approve > .cf-approve { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; }
 .cf-review__original { position: absolute; top: 10px; left: 10px; z-index: 5; padding: 3px 10px; border-radius: var(--admin-radius-sm); background: var(--ds-warning); color: #111; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; pointer-events: none; }
 .cf-review__player[data-original] { box-shadow: inset 0 0 0 2px var(--ds-warning); }
 // The review player only: a paused film is the frame under review, so nothing dims it. The Player's
@@ -117,7 +134,9 @@
 .cf-review__player .loading-overlay.paused .loading-spinner { width: 28px; height: 28px; padding: 5px; box-sizing: border-box; border-radius: 6px; background: #111; /* data-color: media-chrome scrim over video */ cursor: default; pointer-events: none; }
 .cf-review__list { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .cf-review__list > * { flex-shrink: 0; }
-.cf-review__list > .cf-review__rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+// Positioned, so a row's absolutely placed parts (visually hidden text) scroll with it: without it they
+// hung below the window and the page itself scrolled at 1440 and 1280.
+.cf-review__list > .cf-review__rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; position: relative; }
 .cf-review__rows { display: flex; flex-direction: column; border-bottom: 1px solid var(--ds-border); }
 .cf-review__row { border-top: 1px solid var(--ds-border); border-left: 3px solid transparent; }
 .cf-review__row:hover { background: var(--ds-surface); }
@@ -177,13 +196,29 @@
 .cf-legend__group { display: flex; flex-direction: column; gap: 3px; }
 .cf-legend__item { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ds-text-high); }
 
-// The part in hand (Fable design 2026-11-22): one 280px panel of five fixed lines. Nothing in it
-// changes its height, so the page never scrolls and nothing below it moves.
-.cf-card-part { height: 328px; box-sizing: border-box; padding: 12px; display: grid; grid-template-rows: 44px 24px 72px 40px 44px 40px; gap: 8px; min-width: 0; container-type: inline-size;
+// A boxed part panel (the new part, the sign-off panel): fixed rows, so nothing in it moves the page.
+.cf-card-part { box-sizing: border-box; padding: 12px; display: grid; gap: 8px; min-width: 0; min-height: 0;
   background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); border-left: 3px solid var(--ds-border); }
-.cf-card-part[data-family="audio"] { border-left-color: var(--cf-fx-audio); }
-.cf-card-part[data-family="picture"] { border-left-color: var(--cf-fx-picture); }
-.cf-card-part[data-family="skip"] { border-left-color: var(--cf-fx-skip); }
+// The part in hand (RowEditor) has no box of its own: its children sit on the review column's grid.
+// The head panel beside the picture carries the family colour; every row below has a fixed height
+// except the strip, so the page never scrolls and nothing moves.
+.cf-card-part--spread { display: contents; }
+.cf-card-part--spread > .cf-card-part__head { grid-area: head; min-width: 0; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); border-left: 3px solid var(--ds-border); }
+.cf-card-part--spread > .cf-strip-caption { grid-area: caption; min-width: 0; }
+.cf-card-part--spread > .cf-card-part__timing { grid-area: strip; min-height: 0; }
+.cf-card-part--spread > .cf-fix { grid-area: fix; }
+.cf-card-part--spread > .cf-card-part__actions { grid-area: decide; flex-wrap: nowrap; overflow: hidden; }
+.cf-card-part--spread > .cf-card-part__status { grid-area: status; }
+.cf-card-part[data-family="audio"], .cf-card-part[data-family="audio"] > .cf-card-part__head { border-left-color: var(--cf-fx-audio); }
+.cf-card-part[data-family="picture"], .cf-card-part[data-family="picture"] > .cf-card-part__head { border-left-color: var(--cf-fx-picture); }
+.cf-card-part[data-family="skip"], .cf-card-part[data-family="skip"] > .cf-card-part__head { border-left-color: var(--cf-fx-skip); }
+// In the head the identity wraps (effect, word, state) and the why line takes up to three lines.
+.cf-card-part__head .cf-card-part__identity { flex-wrap: wrap; row-gap: 8px; }
+.cf-card-part__head .cf-card-part__title { flex: 1 1 120px; }
+.cf-card-part__head .cf-card-part__facts { max-width: 100%; }
+.cf-card-part__head .cf-card-part__whytext { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .cf-card-part__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cf-card-part__fx { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--admin-radius-sm);
   border: 1px solid currentColor; font-size: 13px; font-weight: 700; color: var(--ds-text-mid); background: var(--ds-background); }
@@ -273,24 +308,21 @@
   .cf-decide .cf-card-part__btn { padding: 0 6px; }
   .cf-decide__divider { margin: 6px 4px; }
 }
-// Below a wide window the bar wraps under the play buttons, so the card grows a line.
-@media (max-width: 1700px) {
-  .cf-card-part:not(.cf-part-draft) { height: 372px; grid-template-rows: 44px 24px 72px 40px 88px 40px; }
-}
 .cf-card-part__panel { display: flex; flex-direction: column; gap: 8px; }
-/* A part being added by hand (PartDraft.jsx): the part card's size, its fields on one line. */
-.cf-part-draft { grid-template-rows: 32px 56px 72px 44px 40px; }
+/* A part being added by hand (PartDraft.jsx): a boxed panel over the part's rows, its fields on one line. */
+.cf-review__side > .cf-part-draft { grid-column: 1 / -1; grid-row: caption / status; overflow: hidden; }
+.cf-part-draft { grid-template-rows: 32px 56px minmax(72px, 1fr) 44px 40px; }
 .cf-part-draft .cf-card-part__identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cf-part-draft__fields { display: grid; grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 8px; align-items: end; min-width: 0; }
 .cf-part-draft__fields .mantine-SegmentedControl-root { align-self: end; }
 /* + Part under the film (not a slab): a small button with its key. */
 .cf-transport { display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; }
 .cf-transport__spacer { flex: 1 1 auto; }
-.cf-transport .cf-card-part__btn { flex: none; white-space: nowrap; }
+.cf-transport .cf-card-part__btn { flex: none; white-space: nowrap; height: 34px; }
 // Filtered | Original: green is the safe state, amber the one to watch (the filled amber keeps dark text).
 .cf-mode { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); background: var(--ds-surface); flex: none; }
 .cf-mode .cf-keybar__key { margin: 0 4px 0 2px; opacity: 0.55; }
-.cf-mode__opt { height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--admin-radius-sm); background: transparent; color: var(--ds-text-mid); font: inherit; font-size: 13px; cursor: pointer; }
+.cf-mode__opt { height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--admin-radius-sm); background: transparent; color: var(--ds-text-mid); font: inherit; font-size: 13px; cursor: pointer; }
 .cf-mode__opt:disabled { cursor: default; opacity: 0.5; }
 .cf-mode__opt[aria-checked="true"][data-opt="filtered"] { color: var(--ds-success); border-color: var(--ds-success); background: var(--ds-surface); font-weight: 700; }
 .cf-mode__opt[aria-checked="true"][data-opt="original"] { color: #111; background: var(--ds-warning); border-color: var(--ds-warning); font-weight: 700; }

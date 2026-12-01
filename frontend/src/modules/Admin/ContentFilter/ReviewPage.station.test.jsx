@@ -622,6 +622,19 @@ describe('review station keys', () => {
     expect(screen.getByRole('radio', { name: 'Filtered' }).getAttribute('aria-checked')).toBe('true');
     expect(document.body.textContent).not.toMatch(/Unfiltered/);
   });
+  it('the pill never traps you in Original: Filtered stays clickable when the part in hand goes away', async () => {
+    show();
+    await act(async () => { previewStore.publish({ peeking: 'w1' }); });
+    // The part in hand leaves the list (a re-audit dropped it) while the original plays.
+    await act(async () => { payload = base([]); rerender(); });
+    expect(document.querySelector('.cf-card-part')).toBeNull();
+    const filtered = screen.getByRole('radio', { name: 'Filtered' });
+    expect(filtered.disabled).toBe(false);
+    const unpeek = vi.spyOn(previewStore, 'unpeek');
+    fireEvent.click(filtered);
+    expect(unpeek).toHaveBeenCalled();
+    await act(async () => { previewStore.publish({ peeking: null }); });
+  });
   it('widen is refused while Original plays', async () => {
     const { renderHook } = await import('@testing-library/react');
     const { useReviewStation } = await import('./useReviewStation.js');

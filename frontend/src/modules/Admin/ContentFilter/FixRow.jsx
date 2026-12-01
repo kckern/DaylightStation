@@ -12,8 +12,12 @@ import { EffectValueIcon } from './partVisuals.jsx';
  * carries a word; no accent colour (the chip of the active edge is outlined, not filled).
  */
 const STEP = 0.05;
-/** At or under this width (px) the effects collapse into one Effect menu and the two ways back shorten. */
-export const NARROW_PX = 600;
+/**
+ * At or under this width (px) the effects collapse into one Effect menu and the two ways back shorten.
+ * The full row (both edges, three effects, both ways back in words) needs about 990 px; the row is the
+ * review column's full width since the 2026-12-01 layout, 1060 px at 1920 and 668 px at 1440.
+ */
+export const NARROW_PX = 1000;
 const EDGES = [['In', 'In'], ['Out', 'Out']];
 
 export function FixRow({ open = false, row = null, span = [0, 0], activeEdge = 0, onActiveEdge = () => {}, onNudge = () => {},

@@ -120,11 +120,18 @@ function FilmReview({ ratingKey, rowId, owner }) {
   // On Approve the part card is not on screen, so the keys that act on a part are off; Space still
   // plays and pauses the film, and ? still lists the keys.
   const row0 = data?.rows?.find((r) => r.id === selected?.id) || null;
-  // Original (W): the filter is lifted where the film is; the pill and the player
-  // say so while the player has it off (Fable design 2026-11-22: "a way to watch it unfiltered").
-  const playUnfiltered = () => {
-    if (!row0) return;
+  // Original (W): the filter is lifted where the film is; the pill and the player say so while
+  // the player has it off (Fable design 2026-11-22: a way to watch the original). Back to Filtered
+  // always works, even when the part in hand has left the list.
+  const toggleOriginal = () => {
+    if (!row0) {
+      if (!original) return;
+      previewStore.unpeek();
+      logger.info('content_filter.review.peek_off', { rk: ratingKey, rowId: null, via: 'no-part' });
+      return;
+    }
     station.handlers.playWithout();
+    // The event keeps its first name so saved log queries still find it.
     logger.info('content_filter.review.unfiltered', { rk: ratingKey, rowId: row0.id });
   };
   const addPart = () => {
@@ -156,7 +163,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
     setSelected(next);
     previewStore.refresh().catch(() => false);
   };
-  const baseHandlers = { ...station.handlers, playWithout: playUnfiltered,
+  const baseHandlers = { ...station.handlers, playWithout: toggleOriginal,
     // Esc: the station's own first (help, a timing draft), then the fix row.
     escape: () => station.handlers.escape() || cardPorts.current.closeFix?.() || false,
     openEffect: () => cardPorts.current.openEffect?.(),
@@ -287,15 +294,15 @@ function FilmReview({ ratingKey, rowId, owner }) {
         <div className="cf-review__side">
           <ReviewPlayer ratingKey={ratingKey} original={original} />
           <ReviewTransport original={original} onToggle={keyHandlers.playWithout} onPlayPause={keyHandlers.togglePlay} onPlayPart={keyHandlers.replay}
-            onAddPart={addPart} addDisabled={Boolean(draft) || notMatched} modeDisabled={!row} />
-          {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed">{EMPTY['add-parts']}</Text> : null}
+            onAddPart={addPart} addDisabled={Boolean(draft) || notMatched} modeDisabled={!row && !original} />
+          {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed" className="cf-review__empty">{EMPTY['add-parts']}</Text> : null}
           {data.rows.length ? <ReviewTimeline rows={station.scoped} selectedId={row?.id ?? null} onSelect={pickPart}
             onPartMenu={(r, at) => openPartMenu(r, at, 'timeline')} /> : null}
           {stage === 'approve' ? (
-            <>
+            <div className="cf-review__approve">
               <ApprovePanel data={data} approval={approval} tally={station.tally} running={running} onReview={() => station.setStage('review', 'approve-panel')} />
               {keyBar}
-            </>
+            </div>
           ) : draft ? (
             <PartDraft ratingKey={ratingKey} draft={draft} onChange={setDraft} onSaved={draftSaved} onCancel={() => cancelDraft('button')}
               ports={cardPorts} neighbours={data.rows} status={<>{keyBar}{draftNote ? <Text size="sm" role="status">{draftNote}</Text> : null}</>} />
