@@ -540,6 +540,19 @@ is fixed when the item is first resolved: an audience that changes mid-item
 (a rider joining) shows only in the app's own reports, and the row keeps
 whichever context opened it.
 
+**The item's source.** The row's `kind`, `parentId` and `grandparentId` come
+from the server's own lookup of the item, which is keyed by the report's
+`type` (an exact source name wins over the id's prefix). So `type` must name
+the item's real source. A Plex play response has no top-level `type` (only
+`metadata.type`), so the shared AudioPlayer decides by the item's id
+(`player/lib/playLogItem.js`: `plex:` ids, a `plex` field or a track type
+report `plex`, else `files`). Until 2026-12-01 it read the missing field and
+reported every Plex song from a browser as `files`; the files source knows no
+`plex:` id, so those rows have `kind: null`, no parents, and the client-built
+title `Song (Artist - undefined)` (a track's album is `metadata.album`, not
+`parentTitle`). `playLogTitle` now builds the client title from the parts
+that exist. Readers must not guess a kind from those titles.
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides

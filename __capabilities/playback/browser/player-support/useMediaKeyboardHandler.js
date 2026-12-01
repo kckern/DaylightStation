@@ -4,6 +4,7 @@ import { usePlayerKeyboard } from "../../../../frontend/src/lib/keyboard/keyboar
 import { acquirePlayerKeyboard } from "./playerKeyboardOwnership.js";
 import { createMediaTransportAdapter } from "./mediaTransportAdapter.js";
 import { recordPlaybackProgress } from '../player/lib/recordPlaybackProgress.js';
+import { playLogTitle } from '../player/lib/playLogItem.js';
 import { playContextFields } from '../player/lib/playContextFields.js';
 import { playbackLog } from "../contracts.mjs";
 import { getChildLogger } from "../../../../frontend/src/lib/logging/singleton.js";
@@ -239,7 +240,7 @@ export function useMediaKeyboardHandler(config) {
       });
       if (meta && type && assetId) {
         const { currentTime, percent } = readProgressSnapshot();
-        const title = meta.title + (meta.grandparentTitle ? ` (${meta.grandparentTitle} - ${meta.parentTitle})` : '');
+        const title = playLogTitle(meta);
         const progressPercent = Number.isFinite(percent) ? percent : 100;
         const logType = meta.source || (meta.plex ? 'plex' : null) || type;
         recordPlaybackProgress({ title, type: logType, assetId, seconds: currentTime, percent: progressPercent, listId: meta?.listId || null, ...playContextFields(meta) });

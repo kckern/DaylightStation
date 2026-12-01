@@ -6,6 +6,7 @@ import { ProgressBar } from '../components/ProgressBar.jsx';
 import { getLogger } from '../../../../../frontend/src/lib/logging/Logger.js';
 import { useImageUpscaleBlur } from '../hooks/useImageUpscaleBlur.js';
 import { useShaderDiagnostics } from '../hooks/useShaderDiagnostics.js';
+import { audioPlayLogType } from '../lib/playLogItem.js';
 
 const logger = getLogger().child({ component: 'AudioPlayer' });
 
@@ -65,7 +66,9 @@ export function AudioPlayer({
     isAudio: true,
     isVideo: false,
     meta: media,
-    type: ['track'].includes(type) ? 'plex' : 'files',
+    // The play/log source: a Plex play response has no top-level `type`, so the
+    // item's own id decides (see playLogItem.js).
+    type: audioPlayLogType(media),
     shader,
     setShader,
     cycleThroughClasses,
