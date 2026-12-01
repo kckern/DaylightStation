@@ -25,6 +25,16 @@ describe('subtitleSource', () => {
     expect(streams.map((s) => s.id)).toEqual([2, 1]);
     expect(streams[0]).toMatchObject({ id: 2, language: 'eng', codec: 'srt', forced: false, hearingImpaired: false, external: true });
   });
+  it('reads Plex flags as flags: JSON booleans, and "1"/"0" as an XML-shaped payload carries them', () => {
+    const part = { Stream: [
+      { id: 1, streamType: 3, codec: 'srt', languageCode: 'eng', forced: '1' },
+      { id: 2, streamType: 3, codec: 'srt', languageCode: 'eng', forced: '0', hearingImpaired: '1' },
+      { id: 3, streamType: 3, codec: 'srt', languageCode: 'eng', forced: false, hearingImpaired: '0' },
+    ] };
+    const { streams } = pickSubtitleStreams(part, { audioLanguage: 'eng' });
+    expect(streams.map((s) => [s.id, s.hearingImpaired])).toEqual([[3, false], [2, true]]);
+    expect(audioLanguageOf({ Stream: [{ streamType: 2, languageCode: 'jpn', selected: '0' }, { streamType: 2, languageCode: 'eng', selected: '1' }] })).toBe('eng');
+  });
   it('finds the audio language', () => {
     expect(audioLanguageOf({ Stream: [{ streamType: 2, languageCode: 'jpn' }, { streamType: 2, languageCode: 'eng', selected: true }] })).toBe('eng');
     expect(audioLanguageOf({ Stream: [{ streamType: 2, languageCode: 'jpn' }] })).toBe('jpn');

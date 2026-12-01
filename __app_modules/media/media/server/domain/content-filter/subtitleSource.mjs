@@ -8,19 +8,24 @@ import { parseSrt } from './subtitleWords.mjs';
 
 const streamsOf = (part, type) => (Array.isArray(part?.Stream) ? part.Stream : []).filter((s) => Number(s?.streamType) === type);
 const lang = (s) => String(s?.languageCode ?? s?.language ?? '').toLowerCase();
-const isEnglish = (l) => l === 'en' || l === 'eng';
+export const isEnglish = (l) => l === 'en' || l === 'eng';
+/**
+ * A Plex stream flag. The JSON API sends real booleans (what PlexAdapter and playerFeatures read);
+ * an XML-shaped payload sends "1"/"0", and "0" must not count as set.
+ */
+const flag = (v) => v === true || v === 1 || v === '1' || v === 'true';
 
 /** The selected audio stream's language code, else the first audio stream's, else null. */
 export function audioLanguageOf(part) {
   const audio = streamsOf(part, 2);
-  const s = audio.find((a) => a.selected) || audio[0];
+  const s = audio.find((a) => flag(a.selected)) || audio[0];
   return s ? (lang(s) || null) : null;
 }
 
 /** The part's usable text subtitle streams, best first. */
 export function pickSubtitleStreams(part, { audioLanguage } = {}) {
   const subs = streamsOf(part, 3);
-  const text = subs.filter((s) => subtitleKind(s.codec) === 'text' && !s.forced);
+  const text = subs.filter((s) => subtitleKind(s.codec) === 'text' && !flag(s.forced));
   if (!text.length) return { streams: [], reason: subs.length ? 'picture-only' : 'none' };
   const want = String(audioLanguage ?? '').toLowerCase();
   const rank = (s) => {
@@ -32,7 +37,7 @@ export function pickSubtitleStreams(part, { audioLanguage } = {}) {
   const streams = text.map((s, i) => ({
     id: s.id, language: lang(s) || null, codec: String(s.codec).toLowerCase(),
     label: s.displayTitle || s.extendedDisplayTitle || s.title || null,
-    forced: false, hearingImpaired: !!s.hearingImpaired, external: !!s.key, i,
+    forced: false, hearingImpaired: flag(s.hearingImpaired), external: !!s.key, i,
   })).sort((a, b) => rank(a) - rank(b) || a.hearingImpaired - b.hearingImpaired || (b.external - a.external) || a.i - b.i)
     .map(({ i, ...s }) => s);
   return { streams, reason: null };

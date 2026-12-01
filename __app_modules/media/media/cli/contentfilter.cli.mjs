@@ -54,7 +54,7 @@ import { fileURLToPath } from 'url';
 import yaml from 'js-yaml';
 import axios from 'axios';
 import {
-  compileWordList, findWordHits, hitToMuteCue, parseSrt, spokenStemsFor,
+  compileWordList, findWordHits, parseSrt, spokenStemsFor,
 } from '../server/domain/content-filter/subtitleWords.mjs';
 import { SubtitleCueReview, carryForwardDecisions } from '../server/application/content-filter/SubtitleCueReview.mjs';
 import { createLogger } from '#system/logging/logger.mjs';
@@ -652,6 +652,7 @@ const VALUE_FLAGS = {
   '--window': 'window', '--model': 'model', '--cover-window': 'cover-window',
   '--srt': 'srt', '--concurrency': 'concurrency', '--min-confidence': 'min-confidence',
   '--part': 'part', '--src': 'src', '--key': 'key', '--results': 'results', '--cues': 'cues', '--kinds': 'kinds', '--transcript': 'transcript', '--snap': 'snap', '--by': 'by', '--marks': 'marks', '--trust': 'trust', '--evidence': 'evidence', '--profile': 'profile', '--app': 'app', '--since': 'since', '--rk': 'rk', '--data-dir': 'data-dir', '--stage-dir': 'stage-dir',
+  '--streams': 'streams', '--usage-out': 'usage-out',
 };
 for (const [flag, key] of Object.entries(VALUE_FLAGS)) {
   const i = args.indexOf(flag);
@@ -968,39 +969,9 @@ async function main() {
   }
 
   if (command === 'srt-mutes') {
-    const rk = String(cmdArgs[0] || '').replace(/[^0-9]/g, '');
-    if (!rk) { console.error('Usage: contentfilter srt-mutes <plexRatingKey> [--srt file] [--write]'); process.exit(1); }
-    const edlPath = path.join(filterMediaDir(), 'edl', `${rk}.edl.yml`);
-    // The EDL is not read any more, but a title with no filter is still refused.
-    if (!existsSync(edlPath)) { console.error(`No EDL for ${rk}`); process.exit(1); }
-    const overridePath = path.join(filterCacheDir(), 'overrides', `${rk}.yml`);
-    const override = existsSync(overridePath) ? (yaml.load(readFileSync(overridePath, 'utf8')) || {}) : {};
-
-    const wordList = loadWordList();
-    const { lines: srt } = await loadSubtitles(rk);
-    // The SRT is authoritative for WHAT is said and roughly WHEN. Emit a mute for
-    // EVERY listed word; overlaps with VidAngel mutes are harmless, a missed word is not.
-    const newCues = findWordHits(srt, wordList).map(hitToMuteCue);
-    console.error(`SRT listed words: mute cues emitted (deduped): ${newCues.length} (word list: ${wordList.source ?? 'bad-words.yml'})`);
-    for (const c of newCues.slice(0, 12)) console.error(`  + ${c.label.padEnd(7)} @ ${c.in}s  (${c.category})`);
-    if (newCues.length > 12) console.error(`  … +${newCues.length - 12} more`);
-
-    if (args.includes('--write')) {
-      // addCues are LOCAL-time (NOT sync-shifted). Merge, replacing any prior srt-* cues.
-      const kept = (override.addCues || []).filter((c) => c.source !== 'srt');
-      override.contentId = `plex:${rk}`;
-      override.addCues = [...kept, ...newCues];
-      mkdirSync(path.dirname(overridePath), { recursive: true });
-      writeFileSync(overridePath, yaml.dump(override, { lineWidth: 140 }));
-      console.error(`\n✓ wrote ${newCues.length} srt mute addCues -> ${overridePath}`);
-      // A grown-up's srt cueOverride that no longer names an emitted cue does nothing.
-      const emitted = new Set(newCues.map((c) => c.id));
-      const orphans = Object.keys(override.cueOverrides || {}).filter((id) => /^srt/.test(id) && !emitted.has(id));
-      if (orphans.length) console.error(`⚠ ${orphans.length} srt cueOverrides match no emitted cue (orphaned): ${orphans.join(', ')}`);
-    } else {
-      console.error('\n(dry run — pass --write to add these mutes to the override)');
-    }
-    return;
+    // Retired 2026-12-01: `subtitles` reads the film's subtitles into a cue list (words and situations).
+    console.error('srt-mutes is replaced by Admin → Content filter → Start a filter → Read its subtitles. Existing srt mutes keep playing.');
+    process.exit(1);
   }
 
   if (command === 'refine-eval') {
@@ -1225,6 +1196,46 @@ async function main() {
     return;
   }
 
+  if (command === 'subtitles') {
+    const { runSubtitles, SUBTITLES_USAGE } = await import('./contentfilter/subtitlesCommand.mjs');
+    const rk = String(cmdArgs[0] || '').replace(/[^0-9]/g, '');
+    if (!rk) { console.error(SUBTITLES_USAGE); process.exit(1); }
+    if (!process.env.DAYLIGHT_BASE_PATH) process.env.DAYLIGHT_BASE_PATH = path.dirname(resolveDataDir());
+    const { getConfigService } = await import('../../../../cli/_bootstrap.mjs');
+    const { JevAdapter } = await import('#adapters/ai/JevAdapter.mjs');
+    const { createCliAiUsageLedger } = await import('../../../../cli/_aiUsage.mjs');
+    const logger = createLogger({ source: 'cli', app: 'content-filter', context: { module: 'subtitles' } });
+    const plex = () => loadPlexConfig();
+    try {
+      await runSubtitles({
+        rk, flags, args, dataFilterDir: filterCacheDir(), mediaFilterDir: filterMediaDir(),
+        fetchMetadata: async (key) => {
+          const { token, host } = plex();
+          const res = await axios.get(`${host}/library/metadata/${key}?X-Plex-Token=${token}`, { headers: { Accept: 'application/json' }, timeout: 15000 });
+          return res.data?.MediaContainer?.Metadata?.[0] ?? null;
+        },
+        fetchStream: async (stream, { timeoutMs }) => {
+          const { token, host } = plex();
+          const res = await axios.get(`${host}/library/streams/${stream.id}?X-Plex-Token=${token}`, { responseType: 'arraybuffer', timeout: timeoutMs });
+          return Buffer.from(res.data);
+        },
+        makeDecisionGateway: async ({ aiUsageLedger }) => {
+          const configService = await getConfigService();
+          const apiKey = configService.getSystemAuth?.('jev', 'api_key');
+          if (!apiKey) return null;
+          const ledger = aiUsageLedger || createCliAiUsageLedger(configService, logger);
+          return new JevAdapter({ apiKey }, { httpClient: axios, logger: logger.child({ module: 'jev' }), aiUsageLedger: ledger })
+            .scoped({ app: 'media', feature: 'content-filter-subtitles' });
+        },
+        log: (event, data) => logger.info(event, data),
+      });
+    } catch (err) {
+      console.error(`subtitles ${rk} failed: ${err.message}`);
+      process.exit(1);
+    }
+    return;
+  }
+
   if (command === 'srt-review') {
     const rk = String(cmdArgs[0] || '').replace(/[^0-9]/g, '');
     if (!rk) { console.error('Usage: contentfilter srt-review <plexRatingKey> [--srt file] [--out path] [--concurrency 4] [--min-confidence 0.7]'); process.exit(1); }
@@ -1374,9 +1385,11 @@ Commands:
   export <slug>         Emit a normalized FilterEDL (YAML; --json for JSON; --content-id plex:ID)
   calibrate <ratingKey> Derive a per-file time sync (offset/scale) that aligns cues to your
                         Plex file, via SRT-snap (default) or --method whisper. --write saves it.
-  srt-mutes <ratingKey> Scan the Plex English SRT (or --srt <file>) for every word in
-                        household bad-words.yml and emit one mute cue per word into the
-                        override. --write saves.
+  subtitles <ratingKey> Read the film's text subtitles with the decision model (Jev): word-list mutes and
+                        situations -> a rough cue list (source: subtitles), or a film from scratch when
+                        nothing is flagged. --streams <id,id> (else the best text streams), --write
+                        (only while the film has no EDL), --usage-out <file> (Jev usage as JSON lines).
+  srt-mutes             Retired: Admin → Content filter → Start a filter → Read its subtitles.
   srt-review <ratingKey> Ask the decision model (Jev) how each word-list cue is used in context and
                         write a review file for a grown-up (household/content-filter/review/<rk>.yml).
                         Never edits cues. --srt <file>, --out, --concurrency 4, --min-confidence 0.7.
