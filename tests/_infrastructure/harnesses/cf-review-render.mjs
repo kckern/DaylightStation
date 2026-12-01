@@ -6,7 +6,7 @@
  * aborted, so a render never joins a live session or writes anything.
  *
  *   node tests/_infrastructure/harnesses/cf-review-render.mjs --serve --out /tmp/x.png \
- *     [--state default|saving|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|approve|verdict|pending-mark|draft|no-peaks|unsure] [--size 1920x1080]
+ *     [--state default|saving|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|approve|verdict|pending-mark|draft|no-peaks|unsure|subtitles-pending|subtitles-failed|subtitles-empty|subtitles-evidence] [--size 1920x1080]
  *
  * `--serve` (the way Render tasks call it) starts the worktree's vite from frontend/ on a free port
  * (3150 by default, `--port` to change; never 3111-3113), waits for it, and kills its whole process group on the
@@ -50,6 +50,11 @@ const STATE_ACTIONS = {
   draft: async ({ press }) => press('/'),
   unsure: async ({ page }) => page.locator('[data-row-id="cue:c3"] .cf-review__pick').click(), // a part refine could not pin: the state chip's warning tone
   'no-peaks': async () => {}, // the peaks route answers 404 for this state
+  // A film started from its subtitles (subtitle-to-cue pipeline, Task 8): the review payload is swapped below.
+  'subtitles-pending': async () => {}, // the read is running: the run lock, no list
+  'subtitles-failed': async () => {}, // the read failed: its error, Try again, Start empty instead
+  'subtitles-empty': async () => {}, // the read flagged nothing, with one stretch not read
+  'subtitles-evidence': async () => {}, // the part in hand came from the subtitles: Jev's doubt and the lines it was read from
 };
 const STATES = Object.keys(STATE_ACTIONS);
 
@@ -74,6 +79,26 @@ const fixture = reviewRenderFixture();
 const IN_HAND = { 'fix-hand': { handFixed: true }, 'fix-picture': { kind: 'picture', modality: 'shown', group: 'sex_any', effect: 'blur' },
   'fix-worst': { handFixed: true, kind: 'picture', modality: 'shown', group: 'sex_any', effect: 'blur' } };
 if (IN_HAND[values.state]) Object.assign(fixture.review.rows.find((r) => r.id === 'cue:c17'), IN_HAND[values.state]);
+// The subtitles states: a pending read (GET review -> { pending: 'subtitles', job }), or a household film the read made.
+const readJob = (status, extra = {}) => ({ id: 'r-sub', kind: 'subtitles', status, step: 'subtitles',
+  steps: [{ name: 'subtitles', status, startedAt: new Date(Date.now() - 4 * 60000).toISOString(), ...(status === 'running' ? { progress: { phase: 'read', done: 5, total: 14 } } : {}) }], ...extra });
+const SUBTITLES = {
+  'subtitles-pending': () => ({ title: fixture.review.title, year: fixture.review.year, pending: 'subtitles', job: readJob('running'), rows: [] }),
+  'subtitles-failed': () => ({ title: fixture.review.title, year: fixture.review.year, pending: 'subtitles', rows: [],
+    job: readJob('failed', { error: 'Jev did not answer for 3 stretches in a row. Try again later.' }) }),
+  'subtitles-empty': () => ({ ...fixture.review, household: true, certification: { level: 'none' }, rows: [], reviewed: 0, total: 0, parts: null,
+    signOff: { ready: false, missing: ['No parts yet: press / at a moment to add one'], parent: null },
+    status: { filters: { present: true, parts: 0 }, refined: { present: false, measured: 0, of: 0 }, certified: 'none', household: true, next: 'add-parts' },
+    subtitles: { language: 'eng', lines: 1412, stretches: { total: 14, read: 13, failed: 1 }, unread: [{ in: 2412.5, out: 2655, reason: 'timeout' }] } }),
+};
+if (SUBTITLES[values.state]) fixture.review = SUBTITLES[values.state]();
+if (values.state === 'subtitles-evidence') {
+  Object.assign(fixture.review.rows.find((r) => r.id === 'cue:c17'), { timing: 'rough', unsure: ['subtitles-innocent'], reviewed: null, verdict: null,
+    evidence: [{ at: 3504.2, text: 'Get your hands off that, you idiot!' }, { at: 3506.9, text: 'Oh, damn it. Not again.' }, { at: 3509.1, text: 'Who left this here?' }] });
+  fixture.review.subtitles = { language: 'eng', lines: 1412, stretches: { total: 14, read: 14, failed: 0 }, unread: [] };
+}
+// A pending read has no parts: open the film itself, not a part's permalink.
+const filmPath = SUBTITLES[values.state] ? '' : '/cue:c17';
 const API = `/api/v1/content-filter/${fixture.ratingKey}`;
 const peaksPath = new URL(fixture.clips.clips[0].peaksUrl, origin).pathname;
 
@@ -139,8 +164,8 @@ try {
 
   // vite's first load after a cold start reloads once for dependency optimisation: one retry.
   const open = async () => {
-    await page.goto(`${values.base}/admin/content/filter/${fixture.ratingKey}/cue:c17`);
-    await page.locator('.cf-review-page').waitFor({ state: 'visible', timeout: 20000 });
+    await page.goto(`${values.base}/admin/content/filter/${fixture.ratingKey}${filmPath}`);
+    await page.locator('.cf-review-page, .cf-review-pending').first().waitFor({ state: 'visible', timeout: 20000 });
   };
   try {
     try { await open(); } catch { await open(); }

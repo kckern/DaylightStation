@@ -56,6 +56,12 @@ export function railStages({ data, tally = { done: 0, total: 0 }, roughRefine = 
   });
 }
 
+/** Why a subtitles read ended without a list, in words (a failed run's own error; an interrupted one has none). */
+export function subtitlesError(job) {
+  if (job?.error) return job.error;
+  return job?.status === 'interrupted' ? 'The read stopped before it finished.' : 'The read failed.';
+}
+
 /**
  * The same next-step words for a library card (FilterLibrary.jsx), from the library's own facts
  * (ContentFilterLibrary.mjs): `{ text, tone }`. One vocabulary on both pages, so a card never says
@@ -66,7 +72,9 @@ export function cardStep(film, { runText = null } = {}) {
   const rail = f.rail || {};
   const reviewed = f.reviewed || null;
   if (f.stage === 'parent') return { text: 'Approved', tone: 'done' };
-  if (f.job && (f.job.status === 'queued' || f.job.status === 'running')) return { text: runText || 'Refining…', tone: 'busy' };
+  // A film started from its subtitles has no list until the read lands; a read that ended without one says why.
+  if (f.pendingSubtitles && f.job && !open(f.job)) return { text: `Subtitles: ${subtitlesError(f.job)}`, tone: 'check' };
+  if (f.job && (f.job.status === 'queued' || f.job.status === 'running')) return { text: runText || (f.pendingSubtitles ? 'Reading its subtitles' : 'Refining…'), tone: 'busy' };
   // A film started here (hand-added parts): its next step is its first part.
   if (f.household && !f.parts) return { text: 'No parts yet', tone: 'todo' };
   if (rail.toRefine) return { text: `${rail.toRefine} to refine`, tone: 'todo' };

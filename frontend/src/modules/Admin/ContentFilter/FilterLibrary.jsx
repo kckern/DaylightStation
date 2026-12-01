@@ -62,7 +62,7 @@ const openSectionsPreference = browserPreference('cf-library-open', SECTIONS.fil
 export function runText(job, worker = null) {
   if (!job) return null;
   if (job.status === 'queued') return worker && !worker.alive ? 'Waiting for a filter worker' : 'Queued';
-  if (job.status === 'running') return `Running: ${job.step || 'starting'}`;
+  if (job.status === 'running') return job.kind === 'subtitles' ? 'Reading its subtitles' : `Running: ${job.step || 'starting'}`;
   if (job.status === 'failed') return `Failed at ${job.step}${job.error ? `: ${job.error}` : ''}`;
   if (job.status === 'interrupted') return `Interrupted at ${job.step || 'start'}`;
   if (job.status === 'cancelled') return `Stopped at ${job.step || 'start'}`;
@@ -284,7 +284,8 @@ function FilmCard({ film: f, worker }) {
         <span className="cf-card__count">{second}</span>
       </div>
       {/* A run in hand is the step line already; this line is for a run that failed or stopped. */}
-      <div className={`cf-card__run${f.job?.status === 'failed' ? ' is-failed' : ''}`} title={text || undefined}>{running ? null : text}</div>
+      {/* A subtitles read that ended without a list says so in the step line already. */}
+      <div className={`cf-card__run${f.job?.status === 'failed' ? ' is-failed' : ''}`} title={text || undefined}>{running || f.pendingSubtitles ? null : text}</div>
       {/* Refining happens on the film's page, filtered parts only (owner, 2026-11-21); the card opens it. */}
       <Button className="cf-card__run-action" size="compact-xs" fullWidth component={Link} to={`/admin/content/filter/${f.ratingKey}`}
         variant={f.stage === 'machine' || f.reviewed ? 'filled' : 'light'} disabled={unlinked}>

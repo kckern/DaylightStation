@@ -25,6 +25,15 @@ describe('RunLock', () => {
     expect(screen.getByText(/Syncing the film's clock…/)).toBeTruthy();
     expect(screen.getByText(/Effects, timing and the card are locked until it finishes/)).toBeTruthy();
   });
+  it('names a subtitles run', () => {
+    const sub = { id: 'r2', kind: 'subtitles', status: 'running', step: 'subtitles', steps: [{ name: 'subtitles', status: 'running', startedAt: started, progress: { phase: 'read', done: 4, total: 12 } }, { name: 'audit', status: 'queued' }] };
+    wrap(<RunLock ratingKey="77" job={sub} />);
+    expect(screen.getByRole('status').textContent).toMatch(/Reading this film’s subtitles/);
+    expect(screen.getByText(/Reading the subtitles — 4 of 12/)).toBeTruthy();
+    // No card or strip exists yet: the lock says when the parts come, not what is locked.
+    expect(screen.getByText(/Its parts appear here when the read finishes/)).toBeTruthy();
+    expect(screen.queryByText(/Effects, timing and the card are locked/)).toBeNull();
+  });
   it('Stop asks first, then cancels the run', async () => {
     const onChanged = vi.fn();
     wrap(<RunLock ratingKey="77" job={job} onChanged={onChanged} />);

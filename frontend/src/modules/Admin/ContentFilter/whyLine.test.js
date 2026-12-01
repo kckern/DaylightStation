@@ -53,5 +53,11 @@ describe('whyLine', () => {
     const lines = [whyLine(row({ unsure: ['refine-giveup'] })).text, whyLine(row({ unsure: ['safe-window'], timing: 'safe-window', in: 0, out: 3 })).text];
     for (const l of lines) { expect(l).toMatch(/[Dd]rag the handles/); expect(l).not.toMatch(/nudge/); }
   });
+  it('the subtitle pass says what Jev made of the word', () => {
+    const sub = (reason) => whyLine(row({ timing: 'rough', unsure: [reason] })).text;
+    expect(sub('subtitles-innocent')).toBe('Jev thinks this word is innocent here');
+    expect(sub('subtitles-unjudged')).toBe('Jev did not judge this word');
+    expect(sub('subtitles-unsure')).toBe('Jev was not sure about this');
+  });
   it('no row, no line', () => { expect(whyLine(null)).toEqual({ text: '', refine: false, tried: false }); });
 });

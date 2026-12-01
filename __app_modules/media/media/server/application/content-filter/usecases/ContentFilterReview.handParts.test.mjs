@@ -147,3 +147,17 @@ describe('ContentFilterReview: a film started from scratch', () => {
     expect(await setup().review.isHouseholdFilm('9')).toBe(false);
   });
 });
+
+describe('ContentFilterReview: a film started from its subtitles', () => {
+  it('carries the EDL\'s subtitles note, so the page can say nothing was flagged and name the unread minutes', async () => {
+    const subtitles = { streamId: 3, language: 'eng', lines: 1200, stretches: { total: 12, read: 11, failed: 1 }, unread: [{ in: 600, out: 900, reason: 'timeout' }] };
+    const { review } = setup({ state: { ...household(), raw: { ...household().raw, subtitles } } });
+    const got = await review.get({ ratingKey: '9' });
+    expect(got.household).toBe(true);
+    expect(got.subtitles).toEqual(subtitles);
+  });
+  it('a film with no subtitles note carries none', async () => {
+    const { review } = setup({ state: household() });
+    expect(await review.get({ ratingKey: '9' })).not.toHaveProperty('subtitles');
+  });
+});

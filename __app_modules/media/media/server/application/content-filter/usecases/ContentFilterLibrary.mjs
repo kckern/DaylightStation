@@ -88,8 +88,10 @@ export class ContentFilterLibrary {
     for (const [rk, m] of hits) {
       const hasFilter = !!(await this.#repo.getEdl(rk));
       // Its subtitles are being read (or the read ended without a list): the row links to the film.
-      const reading = !hasFilter && pendingSubtitlesRun(((await this.#jobs.record(rk))?.runs || []).at(-1));
-      movies.push({ ratingKey: rk, title: m.title, year: m.year, hasFilter, reading });
+      const latest = hasFilter ? null : ((await this.#jobs.record(rk))?.runs || []).at(-1);
+      const reading = !hasFilter && pendingSubtitlesRun(latest);
+      // How the read stands (queued, running, failed, interrupted): a failed read is not "being read".
+      movies.push({ ratingKey: rk, title: m.title, year: m.year, hasFilter, reading, ...(reading ? { readStatus: latest.status } : {}) });
     }
     return { movies };
   }

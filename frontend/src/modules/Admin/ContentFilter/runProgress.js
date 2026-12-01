@@ -10,9 +10,12 @@ const LABELS = {
   scenes: 'Building scenes',
   cards: 'Drafting cards',
   audit: 'Checking the result',
+  // A film started from its subtitles: the subtitles step reads them, stretch by stretch.
+  subtitles: 'Reading the subtitles',
 };
 
 function phaseKeys(job) {
+  if (job.kind === 'subtitles') return ['subtitles', 'audit'];
   if (job.kind === 'send-back') return ['preflight', 'sync', 'measure', 'audit'];
   if (job.kind === 'stage') {
     if (job.stage === 'refine') return ['preflight', 'sync', 'measure', 'audit'];
@@ -43,6 +46,9 @@ export function runPhases(job) {
     } else state = stateOf(steps.get(key)?.status);
     const out = { key, label: LABELS[key], state };
     if (key === 'measure' && state === 'running' && measuring && p.total) out.count = { done: p.done, total: p.total };
+    // The subtitles step reports stretches read of the film's total (refineProgress.mjs, phase `read`).
+    const read = key === 'subtitles' ? steps.get('subtitles')?.progress : null;
+    if (read?.phase === 'read' && state === 'running' && read.total) out.count = { done: read.done, total: read.total };
     return out;
   });
 }

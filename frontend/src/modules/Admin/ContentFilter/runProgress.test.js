@@ -38,6 +38,15 @@ describe('runPhases', () => {
     expect(p.find((x) => x.key === 'measure').state).toBe('done');
     expect(p.find((x) => x.key === 'scenes').state).toBe('failed');
   });
+  it('subtitles phases', () => {
+    const job = { kind: 'subtitles', status: 'running', step: 'subtitles', steps: [{ name: 'subtitles', status: 'running', progress: { phase: 'read', done: 4, total: 12 } }] };
+    expect(runPhases(job)).toEqual([
+      { key: 'subtitles', label: 'Reading the subtitles', state: 'running', count: { done: 4, total: 12 } },
+      { key: 'audit', label: 'Checking the result', state: 'waiting' },
+    ]);
+    // No count before the first stretch is read.
+    expect(runPhases({ kind: 'subtitles', status: 'queued', steps: [] })[0]).toEqual({ key: 'subtitles', label: 'Reading the subtitles', state: 'waiting' });
+  });
   it('a send-back has no scenes or cards phase', () => {
     expect(runPhases({ kind: 'send-back', status: 'queued', steps: [] }).map((x) => x.key)).toEqual(['preflight', 'sync', 'measure', 'audit']);
   });

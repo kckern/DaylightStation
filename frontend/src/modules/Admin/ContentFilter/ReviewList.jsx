@@ -27,6 +27,15 @@ const GROUP_LABELS = {
 /** A group key in words: the known ones by name, the rest with spaces. */
 export const groupLabel = (g) => GROUP_LABELS[g] || String(g || '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
+/** m:ss, or h:mm:ss from an hour on; seconds floored (a moment named in words: a subtitle line, unread minutes). */
+export function clock(t) {
+  if (!Number.isFinite(t)) return '';
+  const s = Math.max(0, Math.floor(t + 1e-6));
+  const m = Math.floor(s / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
 /** m:ss.s, or h:mm:ss.s from an hour on; tenths floored (a time code, not a rounded duration). */
 export function timecode(t) {
   if (!Number.isFinite(t)) return '';

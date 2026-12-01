@@ -231,6 +231,20 @@ describe('FilterLibrary', () => {
     expect(screen.queryByRole('link', { name: /Annie/ })).toBeNull();
     expect(screen.getByRole('link', { name: /Matilda/ })).toBeTruthy();
   });
+  it('a pending subtitles film shows its run on the card', async () => {
+    const reading = { ratingKey: '93', title: 'Heidi', year: 1937, stage: 'running', reviewed: null, linked: true, thumb: null, pendingSubtitles: true,
+      job: { kind: 'subtitles', status: 'running', step: 'subtitles', error: null, steps: [{ name: 'subtitles', status: 'running', progress: { phase: 'read', done: 4, total: 12 } }] } };
+    expect(cardStep(reading, { runText: 'Reading its subtitles' })).toEqual({ text: 'Reading its subtitles', tone: 'busy' });
+    const failed = { ...reading, job: { ...reading.job, status: 'failed', error: 'Jev did not answer.' } };
+    expect(cardStep(failed)).toEqual({ text: 'Subtitles: Jev did not answer.', tone: 'check' });
+    activeExtra = [reading];
+    resetLibrarySession(); reads.length = 0;
+    show(false);
+    const card = (await screen.findByRole('link', { name: /Heidi/ })).closest('.cf-card');
+    expect(within(card).getByText('Reading its subtitles')).toBeTruthy();
+    expect(within(card).getByRole('status', { name: 'Processing: Reading the subtitles 4/12' })).toBeTruthy();
+    activeExtra = [];
+  });
   it('a queued run waits visibly when no filter worker is running', () => {
     worker = { alive: false };
     show();

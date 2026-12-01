@@ -30,6 +30,10 @@ export function whyLine(row) {
       ? out('Plays: you let this part play.')
       : out('Plays: your settings let this kind of part play. Press an effect key to filter it anyway.');
   }
+  // A part from the film's subtitles (Task 7 reasons): what Jev made of it comes first, it is why the part is in doubt.
+  if (unsure.has('subtitles-innocent')) return out('Jev thinks this word is innocent here', rough);
+  if (unsure.has('subtitles-unjudged')) return out('Jev did not judge this word', rough);
+  if (unsure.has('subtitles-unsure')) return out('Jev was not sure about this', rough);
   if (unsure.has('exchange-by-length')) {
     // A word refine did not find keeps a wide window: say that, not that "the line runs" this long.
     if (unsure.has('refine-giveup')) return out(`Refine could not find this word, so a wider ${fmt(secs(row))} window is kept: too long to bleep, so it is skipped${behindCard}. Check it by ear and drag the handles.`);

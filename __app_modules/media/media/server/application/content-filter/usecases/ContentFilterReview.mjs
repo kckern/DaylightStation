@@ -531,6 +531,8 @@ export class ContentFilterReview {
       title: raw?.title ?? null,
       hasRefined: !!refined,
       ...(household ? { household: true } : {}),
+      // A film started from its subtitles: what was read (the page says when nothing was flagged, and names unread minutes).
+      ...(raw?.subtitles ? { subtitles: raw.subtitles } : {}),
       certification: { level: cert.level, ...(cert.blocking ? { blocking: cert.blocking } : {}) },
       audit: audit ? { ok: audit.ok, at: audit.at, fresh, running: auditing, failures: audit.failures || [] } : null,
       wordRulings: override.profilePatch?.languageWords || {},

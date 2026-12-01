@@ -68,7 +68,13 @@ describe('ContentFilterLibrary: start from subtitles', () => {
     expect(logger.info).toHaveBeenCalledWith('content-filter.subtitles.queued', expect.objectContaining({ ratingKey: '5', streams: [32, 31], by: 'parent' }));
     const f = (await lib.list({ view: 'active' })).films.find((x) => x.ratingKey === '5');
     expect(f).toMatchObject({ pendingSubtitles: true, stage: 'running', match: 'verified', job: { status: 'queued', kind: 'subtitles' } });
-    expect((await lib.plexMovies({ q: 'film' })).movies.find((m) => m.ratingKey === '5')).toMatchObject({ hasFilter: false, reading: true });
+    expect((await lib.plexMovies({ q: 'film' })).movies.find((m) => m.ratingKey === '5')).toMatchObject({ hasFilter: false, reading: true, readStatus: 'queued' });
+  });
+
+  it('a Plex row says how a read ended, so Start a filter never calls a failed read "reading"', async () => {
+    const { lib, records } = setup();
+    records[5] = { ratingKey: '5', runs: [{ id: 'r1', kind: 'subtitles', status: 'failed', step: 'subtitles', steps: [] }] };
+    expect((await lib.plexMovies({ q: 'film a' })).movies[0]).toMatchObject({ ratingKey: '5', reading: true, readStatus: 'failed' });
   });
 
   it('a pending film is listed after a restart (from the run store)', async () => {

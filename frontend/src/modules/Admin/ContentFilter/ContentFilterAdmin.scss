@@ -123,6 +123,8 @@
 .cf-review__side > .cf-timeline { grid-area: lanes; min-width: 0; }
 .cf-review__side > .cf-keybar { grid-area: status; min-width: 0; }
 .cf-review__side > .cf-review__empty { grid-column: 1 / -1; grid-row: caption / strip; }
+// A subtitles film with stretches Jev did not read: one line above the review, never in the grid.
+.cf-review__unread { flex: none; color: var(--ds-warning); }
 // Approve: the sign-off panel and the key bar take the part's rows, both columns.
 .cf-review__approve { grid-column: 1 / -1; grid-row: caption / status; min-height: 0; display: flex; flex-direction: column; gap: var(--ds-space-sm); overflow: hidden; }
 .cf-review__approve > .cf-approve { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; }
@@ -258,6 +260,12 @@
 .cf-state.is-done { color: var(--ds-success); }
 .cf-state.is-warn { color: var(--ds-warning); }
 .cf-card-part__why { display: flex; align-items: center; gap: 10px; min-width: 0; }
+// The subtitle lines a part was read from (Task 8): small, quiet, in the head panel under the why line.
+// The head scrolls when they do not fit, so nothing else moves.
+.cf-card-part__evidence { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cf-card-part__evidence-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 16px; color: var(--ds-text-mid); }
+.cf-card-part__evidence-lines li { display: flex; gap: 8px; min-width: 0; }
+.cf-card-part__evidence-at { flex: none; min-width: 44px; font-variant-numeric: tabular-nums; color: var(--ds-text-low); }
 .cf-part-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
 .cf-card-part__whytext { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ds-text-mid); }
 .cf-card-part__timing { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; min-width: 0; }

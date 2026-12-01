@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Anchor, Stack, Text } from '@mantine/core';
+import { Anchor, Button, Group, Stack, Text } from '@mantine/core';
 import { useVisibleRefresh } from '../../../lib/hooks/useVisibleRefresh.js';
 import { useApiResource } from '../../../lib/hooks/useApiResource.js';
+import { DaylightAPI } from '../../../lib/api.mjs';
 import { previewStore, useFilterPreview } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { LoadingState, ErrorState, SectionCard, createAppLogger } from '../../../lib/ui/index.js';
-import { ReviewList } from './ReviewList.jsx';
+import { ReviewList, clock } from './ReviewList.jsx';
+import { RunLock } from './RunLock.jsx';
+import { subtitlesError } from './railStages.js';
 import { ReviewTimeline } from './ReviewTimeline.jsx';
 import { ReviewKeyBar } from './ReviewKeyBar.jsx';
 import { useReviewKeys } from './useReviewKeys.js';
@@ -15,7 +18,7 @@ import { isOpen, plays } from './reviewScope.js';
 import { ReviewHeader } from './ReviewHeader.jsx';
 import { ReviewPlayer } from './ReviewPlayer.jsx';
 import { ReviewTransport } from './ReviewTransport.jsx';
-import { RowEditor, LOOP_LEAD_SEC, LOOP_TAIL_SEC } from './RowEditor.jsx';
+import { RowEditor, LOOP_LEAD_SEC, LOOP_TAIL_SEC, plainError } from './RowEditor.jsx';
 import { PartMenu } from './PartMenu.jsx';
 import { ApprovePanel, PANEL_ID, ReviewRail, tabId } from './ReviewRail.jsx';
 import { useFilmApproval, useFilmReviewOwner } from './useFilmApproval.js';
@@ -44,6 +47,13 @@ const EMPTY = {
   // A film started here (hand-added parts, 2026-11-30): add its parts by hand.
   'add-parts': 'No parts yet. Press / at a moment to add one.',
 };
+// A film started from its subtitles whose read flagged nothing (ops:docs/superpowers/specs/2026-12-01-content-filter-subtitle-to-cue-pipeline-design.md).
+const SUBTITLES_EMPTY = 'Its subtitles had nothing to flag. Press / at a moment to add a part.';
+/** The stretches of a subtitles film Jev did not read, as one line; null when every stretch was read. */
+export function unreadLine(subtitles) {
+  const spans = (subtitles?.unread || []).filter((u) => Number.isFinite(u?.in) && Number.isFinite(u?.out));
+  return spans.length ? `Its subtitles were not read between ${spans.map((u) => `${clock(u.in)}–${clock(u.out)}`).join(', ')}` : null;
+}
 const DRAFT_OPEN = 'Save the new part (S) or cancel it (Esc) first.';
 // I / O away from the part in hand (markMode.js, Task 10): the station's words for a new part being marked.
 const MARK_OPEN = 'Finish the new part (O) or cancel it (Esc) first.';
@@ -125,6 +135,13 @@ function FilmReview({ ratingKey, rowId, owner }) {
     previewStore.jumpToCue({ in: found.in });
   }, [rowId, data, ratingKey]);
   useEffect(() => { logger.info('review.mounted', { ratingKey }); }, [ratingKey]);
+  // A subtitles read that has settled done has its list: read the film again (the poll stops with the run).
+  const pendingStatus = data?.pending === 'subtitles' ? data.job?.status ?? null : null;
+  useEffect(() => {
+    if (pendingStatus !== 'done') return;
+    logger.info('content_filter.review.subtitles_landed', { rk: ratingKey });
+    reload();
+  }, [pendingStatus]); // eslint-disable-line react-hooks/exhaustive-deps
   // The keyboard station: the cursor is `selected`; scope, verdicts and stepping live in the hook.
   // Not matched to Plex: a key that still holds household work shows its review; runs are refused.
   const notMatched = data?.match === 'unmatched';
@@ -320,8 +337,12 @@ function FilmReview({ ratingKey, rowId, owner }) {
   if (loading && !data) return <LoadingState label="review" rows={6} />;
   if (error && (!data || !approval.blocked)) return <ErrorState error={error} onRetry={reload} label="Review" />;
   if (notMatched && !Array.isArray(data.rows)) return <UnmatchedFilm ratingKey={ratingKey} data={data} />;
+  if (data.pending === 'subtitles') return <PendingSubtitles ratingKey={ratingKey} data={data} reload={reload} />;
   const row = data.rows.find((r) => r.id === selected?.id) || null;
   const busyText = running ? RUN_BUSY_TEXT : null;
+  // A household film whose list came from its subtitles: its empty line says the read found nothing.
+  const addPartsText = data.subtitles ? SUBTITLES_EMPTY : EMPTY['add-parts'];
+  const unread = unreadLine(data.subtitles);
   const roughFiltered = station.roughRefineCount;
   const index = row ? station.scoped.findIndex((r) => r.id === row.id) : -1;
   // Picking a part from the list or the timeline while on Approve goes back to the parts.
@@ -364,12 +385,13 @@ function FilmReview({ ratingKey, rowId, owner }) {
       <ReviewRail stages={station.stages} plays={data.rows.filter(plays).length} value={stage} onChange={station.setStage} />
       {notMatched ? <Text size="sm" c="orange">{`Not matched to Plex: ${data.unmatched?.text || 'no Plex film'}. The review and override here are kept; runs are blocked.`}</Text> : null}
       {notice ? <Text size="sm" role="status">{notice}</Text> : null}
+      {unread ? <Text size="sm" className="cf-review__unread">{unread}</Text> : null}
       <div className="cf-review" id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(stage)}>
         <div className="cf-review__side">
           <ReviewPlayer ratingKey={ratingKey} original={original} />
           <ReviewTransport original={original} onToggle={keyHandlers.playWithout} onPlayPause={keyHandlers.togglePlay} onPlayPart={keyHandlers.replay}
             onAddPart={addPart} addDisabled={Boolean(draft) || notMatched} modeDisabled={!row && !original} />
-          {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed" className="cf-review__empty">{EMPTY['add-parts']}</Text> : null}
+          {!data.rows.length && !draft && data.status?.next === 'add-parts' ? <Text size="xs" c="dimmed" className="cf-review__empty">{addPartsText}</Text> : null}
           {data.rows.length ? <ReviewTimeline rows={station.scoped} selectedId={row?.id ?? null} onSelect={pickPart}
             onPartMenu={(r, at) => openPartMenu(r, at, 'timeline')} /> : null}
           {stage === 'approve' ? (
@@ -392,10 +414,57 @@ function FilmReview({ ratingKey, rowId, owner }) {
         <ReviewList rows={data.rows} reviewed={data.reviewed} total={data.total} audit={data.audit}
           selectedId={row?.id ?? null} onSelect={pickPart} scope={station.scope} onScope={station.setScope} refining={refining}
           onEffect={stage === 'approve' ? null : (r, letter) => station.handlers.effect?.(letter, r)}
-          emptyText={EMPTY[data.status?.next] || null} onPartMenu={fromList} maxHideSec={data.maxHideSec ?? null} />
+          emptyText={data.status?.next === 'add-parts' ? addPartsText : EMPTY[data.status?.next] || null} onPartMenu={fromList} maxHideSec={data.maxHideSec ?? null} />
       </div>
       <PartMenu row={partMenuRow} at={partMenu?.at ?? null} onClose={() => { openMenuId.current = null; setPartMenu(null); }} onAction={onPartAction} />
     </div>
+  );
+}
+
+/**
+ * A film started from its subtitles, before it has a list (GET review -> { pending: 'subtitles', job }):
+ * the run lock while they are read; a read that failed or stopped says why and offers Start empty
+ * instead or Try again. A read that lands done is re-read by the page (FilmReview).
+ */
+function PendingSubtitles({ ratingKey, data, reload }) {
+  const navigate = useNavigate();
+  const job = data.job || null;
+  const open = job?.status === 'queued' || job?.status === 'running';
+  const [busy, setBusy] = useState(null);
+  const [refused, setRefused] = useState(null);
+  useEffect(() => { logger.info('content_filter.review.subtitles_pending', { rk: ratingKey, status: job?.status ?? null, runId: job?.id ?? null }); }, [ratingKey, job?.id, job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const name = data.title || `Film ${ratingKey}`;
+  const start = async (how) => {
+    setBusy(how); setRefused(null);
+    const body = how === 'subtitles' ? { from: 'subtitles' } : {};
+    try {
+      await DaylightAPI(`${API}/${encodeURIComponent(ratingKey)}/start`, body, 'POST');
+      logger.info(how === 'subtitles' ? 'content_filter.review.subtitles_retried' : 'content_filter.review.subtitles_started_empty', { rk: ratingKey });
+      reload();
+    } catch (err) {
+      logger.warn('content_filter.review.subtitles_start_refused', { rk: ratingKey, how, error: err.message });
+      setRefused(plainError(err));
+    } finally { setBusy(null); }
+  };
+  // Stopping the read leaves the film with nothing: back to the films.
+  const stopped = () => { logger.info('content_filter.review.subtitles_stopped', { rk: ratingKey }); navigate('/admin/content/filter'); };
+  return (
+    <SectionCard title={data.year ? `${name} (${data.year})` : name}
+      actions={<Anchor component={Link} to="/admin/content/filter" size="sm">All films</Anchor>}>
+      <Stack gap="sm" className="cf-review-pending">
+        {open ? <RunLock ratingKey={ratingKey} job={job} onChanged={stopped} /> : (
+          <>
+            <Text size="sm" fw={600}>Its subtitles were not read</Text>
+            <Text size="sm">{subtitlesError(job)}</Text>
+            <Group gap="xs">
+              <Button size="compact-sm" variant="light" loading={busy === 'subtitles'} disabled={Boolean(busy)} onClick={() => start('subtitles')}>Try again</Button>
+              <Button size="compact-sm" variant="default" loading={busy === 'empty'} disabled={Boolean(busy)} onClick={() => start('empty')}>Start empty instead</Button>
+            </Group>
+            {refused ? <Text size="sm" role="status" c="orange">{refused}</Text> : null}
+          </>
+        )}
+      </Stack>
+    </SectionCard>
   );
 }
 
