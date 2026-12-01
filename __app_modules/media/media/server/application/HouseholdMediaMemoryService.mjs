@@ -361,6 +361,9 @@ export class HouseholdMediaMemoryService {
     else this.#logger.debug?.('media.carry-on.ranked', data);
     return {
       items,
+      // What was left out and why (`kind:app`, `stale`, `same-series`, ...):
+      // Something for now must not offer what carry on left out for its kind.
+      dropped,
       nowOn: build?.nowOn || [],
       nowPlayingKnown: build?.nowPlayingKnown === true,
       degraded: build?.degraded === true,

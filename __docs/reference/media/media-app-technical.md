@@ -1485,7 +1485,7 @@ reason, the same all day. Service:
 
 | Reason | Candidates |
 |---|---|
-| `next` | carry on's next-episode candidates (§2.4 carry-on build) whose series carry on does not show itself |
+| `next` | carry on's next-episode candidates (§2.4 carry-on build) whose series carry on does not show itself, never one carry on left out for its kind (`kind:app`, a routine, a test: a Fitness programme's next workout is not media); a stale series is still offered |
 | `favourite` | household favourites with no play-ledger start (the item, or one of its parts) in the last **60 days**; `quietDays` when the ledger (120 days read) knows the last play, else "not played for a while" |
 | `added` | Plex `/library/recentlyAdded` within **7 days**, collapsed to show/album, that nobody has started (ledger) |
 | `unwatched` | `PlexAdapter.getUnwatched`: films nobody has started and shows with no watched episode, newest additions first, from the Plex sections the household's search scopes name (`plex.libraryId` in `searchScopes`, §2.2 `GET /media/config`); anything in the ledger is left out |

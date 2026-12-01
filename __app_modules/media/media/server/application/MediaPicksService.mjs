@@ -226,13 +226,21 @@ export class MediaPicksService {
     if (typeof this.#memory.carryOnBuild !== 'function') return [];
     const build = await this.#memory.carryOnBuild({ householdId, limit: 12 });
     if (!build || Array.isArray(build)) return [];
-    const ranked = typeof this.#memory.rankCarryOnBuild === 'function'
-      ? (await this.#memory.rankCarryOnBuild(build, { householdId, limit: 12 }))?.items ?? []
-      : [];
+    const rankedBuild = typeof this.#memory.rankCarryOnBuild === 'function'
+      ? await this.#memory.rankCarryOnBuild(build, { householdId, limit: 12 })
+      : null;
+    const ranked = rankedBuild?.items ?? [];
+    // Carry on's kind rule holds here too: a next part of something last
+    // played in an app (a Fitness programme, a piano lesson), by a routine or
+    // as a test is not media, so it is never a pick. A stale series is still
+    // offered: that is what "next" is for.
+    const notMedia = new Set((rankedBuild?.dropped ?? [])
+      .filter((d) => String(d?.reason).startsWith('kind:'))
+      .map((d) => d.contentId));
     // What Carry on shows is not offered again here.
     const shown = new Set(ranked.flatMap((e) => [e.contentId, qualify(e.parentId, e.contentId), qualify(e.grandparentId, e.contentId)]).filter(Boolean));
     return (build.candidates || [])
-      .filter((e) => e?.reason === 'next-episode' && e.contentId)
+      .filter((e) => e?.reason === 'next-episode' && e.contentId && !notMedia.has(e.contentId))
       .map((e) => ({
         ...display({
           id: e.contentId, kind: 'item', type: e.type ?? 'episode', title: e.title, thumbnail: e.thumbnail,

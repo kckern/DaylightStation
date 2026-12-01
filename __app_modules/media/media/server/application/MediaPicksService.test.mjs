@@ -16,12 +16,12 @@ function memoryStore() {
 }
 
 function build({ rows = [], favourites = [], candidates = [], ranked = [], added = [], unwatched = [], nowPlaying = [], removed = [],
-  described = {}, store = null, local: startLocal = '2026-12-01 11:00:00' } = {}) {
+  described = {}, dropped = [], store = null, local: startLocal = '2026-12-01 11:00:00' } = {}) {
   let local = startLocal;
   const memory = {
     listFavourites: vi.fn(async () => ({ items: favourites })),
     carryOnBuild: vi.fn(async () => ({ candidates, nowOn: [] })),
-    rankCarryOnBuild: vi.fn(async () => ({ items: ranked })),
+    rankCarryOnBuild: vi.fn(async () => ({ items: ranked, dropped })),
     nowPlaying: vi.fn(async () => ({ known: true, list: nowPlaying })),
     listRemoved: vi.fn(async () => ({ items: removed.map((id) => ({ id })) })),
     describeMany: vi.fn(async (ids) => new Map(ids.map((id) => [id, described[id] ?? null]))),
@@ -77,6 +77,17 @@ describe('MediaPicksService', () => {
       ranked: [{ contentId: 'plex:ep4', grandparentId: '900' }],
     });
     expect((await service.picks({})).items).toEqual([]);
+  });
+
+  it('never offers the next part of something last played in an app; a stale series is still offered', async () => {
+    const { service } = build({
+      candidates: [
+        { contentId: 'plex:workout-2', reason: 'next-episode', title: 'Workout 2', grandparentId: '700', grandparentTitle: 'A Programme' },
+        { contentId: 'plex:ep9', reason: 'next-episode', title: 'Ep 9', grandparentId: '900', grandparentTitle: 'A Show' },
+      ],
+      dropped: [{ contentId: 'plex:workout-2', reason: 'kind:app' }, { contentId: 'plex:ep9', reason: 'stale' }],
+    });
+    expect((await service.picks({})).items.map((p) => p.id)).toEqual(['plex:ep9']);
   });
 
   it('is the same all day, built once; a new day builds again', async () => {
