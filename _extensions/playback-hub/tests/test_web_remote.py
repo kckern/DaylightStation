@@ -311,6 +311,80 @@ with tempfile.TemporaryDirectory() as td:
     e = spool_events()[-1]
     check(e["data"]["status"] == "400" and e["level"] == "warn" and "required" in e["data"]["error"], f"play 400 {e}")
 
+    # /api/play answers with the hub's lists: 200 / 404 / 409, same body
+    def answer_run(stdout, rc=0):
+        class R(Harness):
+            def run(self, argv, **kw):
+                self.runs.append((argv, kw))
+                return subprocess.CompletedProcess(argv, rc, stdout=stdout, stderr="")
+        return R
+    import json as _json
+    def cmd_out(applied, skipped):
+        return "[12:00:00] [cmd] log line\n" + _json.dumps({
+            "ok": True, "action": "pause", "applied": applied, "skipped": skipped,
+            "applied_count": len(applied), "skipped_count": len(skipped)}) + "\n"
+    nf = {"color": "nosuch", "reason": "unknown_target", "message": "No speaker is called nosuch."}
+    np_ = {"color": "grey", "reason": "not_playing", "message": "Grey isn't playing anything to pause."}
+    for applied, skipped, want in ((["grey"], [nf], 200), ([], [nf], 404),
+                                   ([], [np_], 409), ([], [nf, np_], 409)):
+        reset_spool()
+        with answer_run(cmd_out(applied, skipped))(slots, DEVICES,
+                                                   body={"action": "pause", "target": "grey,nosuch"}) as t:
+            t.h._post_play()
+        data, status = t.last()
+        check(status == want, f"play answer {applied}/{[x['reason'] for x in skipped]} -> {status} (want {want})")
+        check(data["skipped"] == skipped and data["applied"] == applied, f"body passes through {data}")
+        e = spool_events()[-1]
+        check(e["data"]["skip_reasons"] == ",".join(f"{x['color']}:{x['reason']}" for x in skipped)
+              if skipped else "skip_reasons" not in e["data"] or e["data"]["skip_reasons"] == "",
+              f"spool skip_reasons {e['data']}")
+        check(e["data"].get("applied_colors", "") == ",".join(applied), f"spool applied_colors {e['data']}")
+    # a crash with no JSON is still 500; a timeout 504
+    with answer_run("boom\n", rc=1)(slots, DEVICES, body={"action": "pause", "target": "grey"}) as t:
+        t.h._post_play()
+    check(t.last()[1] == 500, f"crash -> 500 {t.last()}")
+
+    class Slow(Harness):
+        def run(self, argv, **kw):
+            raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+    with Slow(slots, DEVICES, body={"action": "pause", "target": "grey"}) as t:
+        t.h._post_play()
+    check(t.last()[1] == 504, f"timeout -> 504 {t.last()}")
+
+    # shuffle / start reach the command line
+    ok_out = cmd_out(["grey"], [])
+    with answer_run(ok_out)(slots, DEVICES, body={"action": "play", "target": "grey", "content_id": "582033",
+                                                  "shuffle": True, "start": "plex:582033"}) as t:
+        t.h._post_play()
+    argv = t.runs[-1][0]
+    check(argv[argv.index("--shuffle") + 1] == "yes" and argv[argv.index("--start") + 1] == "plex:582033",
+          f"shuffle/start argv {argv}")
+    with answer_run(ok_out)(slots, DEVICES, body={"action": "play", "target": "grey", "content_id": "1",
+                                                  "shuffle": False}) as t:
+        t.h._post_play()
+    argv = t.runs[-1][0]
+    check(argv[argv.index("--shuffle") + 1] == "no" and "--start" not in argv, f"shuffle false argv {argv}")
+    with answer_run(ok_out)(slots, DEVICES, body={"action": "play", "target": "grey", "content_id": "1"}) as t:
+        t.h._post_play()
+    check("--shuffle" not in t.runs[-1][0], "no shuffle field -> no --shuffle")
+    with answer_run(ok_out)(slots, DEVICES, body={"action": "play", "target": "grey", "content_id": "1",
+                                                  "shuffle": "yes"}) as t:
+        t.h._post_play()
+    check(t.last()[1] == 400 and not t.runs, f"non-bool shuffle -> 400 {t.last()}")
+    with answer_run(ok_out)(slots, DEVICES, body={"action": "play", "target": "grey", "content_id": "1",
+                                                  "start": ""}) as t:
+        t.h._post_play()
+    check(t.last()[1] == 400, f"empty start -> 400 {t.last()}")
+
+    # features
+    check(set(web.HUB_FEATURES) == {"shuffle", "start", "skip_reasons", "fast_play"}, "features listed")
+    h = web.Handler.__new__(web.Handler)
+    got = []
+    h._json = lambda d, status=200: got.append((d, status))
+    h.path = "/api/features"
+    h.do_GET()
+    check(got == [({"features": ["shuffle", "start", "skip_reasons", "fast_play"]}, 200)], f"GET /api/features {got}")
+
     # /api/fix (slot_link stubbed)
     saved_sl = (web.slot_link.load_devices, web.slot_link.open_bluez, web.slot_link.fix_slot,
                 web.slot_link.read_records, web.slot_link.Player)

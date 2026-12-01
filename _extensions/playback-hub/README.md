@@ -370,14 +370,48 @@ If the API is unreachable, the daemon falls back to the existing cached `playlis
 | `POST` | `/api/playback/<slot>/volume` | `{volume}`: set the volume, held inside the slot's `volume.min`/`volume.max` (0–100 when unset); answers the volume actually set |
 | `POST` | `/api/playback/<slot>/stop` | No body. Ends the session through the daemon (`playback-hub.sh cmd stop <color>`), same as `/api/play` with `action: stop` |
 | `GET` | `/api/queue/<slot>` | `{ok, slot, current, items: [{index, plex_id, title}]}` from mpv's playlist; `current` is the playing entry's index or null, `plex_id` null for non-Plex files. 409 when nothing is playing |
-| `POST` | `/api/play` | Remote dispatch from DaylightStation — `{action,target,content_id,volume,duration_min,resume_previous}` (target = color, "all", "all-private", "all-public") |
+| `POST` | `/api/play` | Remote dispatch from DaylightStation — `{action,target,content_id,volume,duration_min,resume_previous,shuffle,start}` (target = color, comma list, "all", "all-private", "all-public"). Answers at once with what applied and why each speaker skipped: see **Play answers** below |
+| `GET` | `/api/features` | `{features: ["shuffle","start","skip_reasons","fast_play"]}`: what this hub's `/api/play` understands, for a caller deployed separately |
 | `GET` | `/api/verify/<color>` | Peak-meter audio-flow check (sink monitor sample) |
 | `GET` | `/api/bt/scan` / `/api/bt/paired` | BT discovery / known-device list — see below |
 | `POST` | `/api/bt/pair` / `/api/bt/unpair` | `{mac}` |
 | `POST` | `/api/service/restart` | Restart the playback-hub daemon |
 | `POST` | `/api/fix/<color\|slot>` | Fix: reconnect → restart player → replay, or bounded pairing; `{ok, code, result}` |
 
-**`/api/play` timing and volume.** A `play` returns once the slot is armed (about 2 s); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
+**`/api/play` timing and volume.** A `play` returns once the slot is armed (well under a second); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
+
+### Play answers
+
+`playback-hub.sh cmd` prints one JSON line and exits 0 whenever it ran:
+
+```json
+{"ok": true, "action": "pause", "applied": ["grey"],
+ "skipped": [{"color": "red", "reason": "not_playing",
+              "message": "Red band isn't playing anything to pause."}],
+ "applied_count": 1, "skipped_count": 1}
+```
+
+`message` is a plain sentence naming the speaker by its `label` (else `name`).
+
+| `reason` | When |
+|----------|------|
+| `unknown_target` | No device has that color (or a group has no devices) |
+| `session_ended` | A wind-down slot whose session has ended |
+| `not_allowed` | A wind-down slot whose policy refuses a play now |
+| `not_playing` | `pause` / `next` / `prev` / `volume` with no mpv running |
+| `failed` | mpv would not take the command, BlueZ refused a `disconnect`, or the wind-down policy errored |
+| `bad_request` | `play` with no `content_id`, `volume` with no number |
+| `unknown_action` | An action the hub does not have |
+
+There is no `released` reason: no command is refused because a speaker was handed back (a `play` takes it back).
+
+`web.py` answers **200** when anything applied, **404** when every target was `unknown_target`, **409** otherwise, all with that body; **504** when the command ran past 70 s, **500** only when it crashed or printed no JSON. `applied` means the command was accepted (a `play` armed the slot), not that sound is coming out: `/api/verify/<color>` is the audio check.
+
+**A play answers at once.** It arms the slot in one locked write (`lit_by_play` carried over only from a play still armed) and returns. The light decision through Home Assistant (`cast_light_before_play`, which records `lit_by_play`) and, when mpv is already running, the re-fetch, `loadlist` and background download run in a detached job (`play_job`) with stdin, stdout and stderr on the slot's `cast.log`, so the web request's pipe closes when `cmd` exits. A newer play for the slot changes its `cast_id`; the old job checks before each step and stops (`cast.play_job result=superseded`). Connecting a speaker with no link stays with the daemon's cast check. Events: `cast.armed` (cast_id, queue, shuffle, start), `cast.play_job` (result `loaded` or `superseded`, step). Test: `tests/test_play_answers.sh`.
+
+**`shuffle` and `start` belong to the cast.** The backend owns shuffling. `shuffle` (bool) and `start` (a content id such as `plex:582033`) are stored in `.armed.json`; the queue URL built for the armed slot (`armed_queue_url`) gains `shuffle=true` when it is true and `start=<URL-encoded id>` (`plex%3A582033`) when set, joined with `?` or `&` as the URL needs. When the armed `shuffle` field is present, true or false, the hub never shuffles that playlist itself (`effective_shuffle`); absent, the device config's `shuffle` applies as before. A warm reconnect reuses the cached playlist; a cold one refetches the same URL and resumes by track id.
+
+**Features.** `GET /api/features` lists `shuffle`, `start`, `skip_reasons` and `fast_play`. `/api/status` stays a bare per-slot list (existing readers index it), so the features are on their own route; a hub without the route answers 404, which means none of them.
 
 **`/api/bt/paired` covers every controller.** It lists each device BlueZ knows as paired, bonded, trusted or connected on ANY adapter (BlueZ ObjectManager via `busctl`, one call), with per-device `paired`/`bonded`/`trusted`/`connected`/`adapter`/`probe`/`source`. While a scan has discovered devices, `busctl --json` GetManagedObjects exits 1 with no output (systemd 255), so it then reads each `/org/bluez/hciN/dev_*` path with `busctl get-property` (`source: "dbus-tree"`). If D-Bus is unavailable it falls back to `bluetoothctl` (default controller only), probing `info` concurrently under an overall budget; a probe that times out keeps its device with `probe: "timeout"` and `null` flags — never read a missing answer as "unpaired". `/api/bt/scan`'s `paired` flag comes from the same inventory. Tests: `tests/test_bt_inventory.py`.
 
@@ -418,7 +452,8 @@ and keeps using it for that run.
   `bt.connect`, `track.start`, `playback.heartbeat`, …), `alert.<event>` for an alert
   (`data.severity`, `data.message`), `web.seek|jump|volume|stop|play|fix` for `web.py`
   (`data.status`, `ok`, `ms`, `error`, and for `/api/play` `action`, `target`,
-  `content_id`, `applied`, `skipped`).
+  `content_id`, `shuffle`, `start`, `applied`, `skipped`, `applied_colors` and
+  `skip_reasons` as `color:reason,...`).
 - `data` values are strings; a value over 500 characters is cut and ends in `...`.
 - `level`: an alert's severity (`critical` → `error`, `warning` → `warn`); a `logev`
   event whose name holds `fail`, `error` or `unpaired`, or with `result=fail` (a failed
@@ -963,7 +998,7 @@ no code change.
 - **Check the Plex item `Type` before playing.** `Mario Kart Double Dash!!` matches
   both a 33-track **album** and a video **episode** in Game Cycling; the episode
   loads as a single 54-minute item on an audio rig.
-- **`/api/play` returning `applied: 1` only means the command dispatched.** Confirm
+- **`/api/play` listing a color in `applied` only means the command dispatched.** Confirm
   real audio with `/api/verify/<color>` (`audio_flowing`), not with the HTTP status.
 
 ---

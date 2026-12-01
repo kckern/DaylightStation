@@ -42,7 +42,8 @@ count() { local n=0; [[ -f "$CALLS" ]] && n=$(grep -c "^$1 " "$CALLS"); echo "$n
 lit_field() { jq -r '.lit_by_play' "$(slot_dir "$1")/.armed.json" 2>/dev/null; }
 reset() { rm -f "$CALLS"; disarm_slot 5; disarm_slot 1; write_config "${1:-false}"; }
 
-play() { handle_cmd play "$1" 461309 >/dev/null 2>&1; }
+# A play answers at once; its light decision runs in a detached job. Wait for it.
+play() { handle_cmd play "$1" 461309 >/dev/null 2>&1; wait; }
 
 # 1. light off -> turned on and claimed; end of session turns it off
 reset; LIGHT=off; CONNECTED=false

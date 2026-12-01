@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# `cmd play` answers at once and every command says why it skipped a speaker.
+# Drives the real handle_cmd, play_job, arm_slot, armed_queue_url and
+# effective_shuffle. Nothing reaches HA, BlueZ, mpv or the network.
+set +e
+source "$(dirname "$0")/helpers.sh"
+HOME=$(setup_tmp); export HOME
+source "$(dirname "$0")/../playback-hub.sh"
+set +e
+shim_flock_if_absent
+
+BASE_DIR="$HOME/hub"; mkdir -p "$BASE_DIR"
+CONFIG_FILE="$HOME/config.json"
+TELEMETRY_DIR="$HOME/tel"; TELEMETRY_SPOOL="$TELEMETRY_DIR/spool.jsonl"
+CALLS="$HOME/calls"
+
+cat > "$CONFIG_FILE" <<'EOF'
+{"queue_base":"http://ds.test/api/v1/queue/plex/",
+ "devices":[
+  {"slot":5,"color":"grey","mac":"AA:BB:CC:00:00:05","name":"speaker","label":"Bedroom Bulb Speaker",
+   "class":"public","ha_entity_id":"switch.test"},
+  {"slot":1,"color":"red","mac":"AA:BB:CC:00:00:01","name":"Red band","class":"private"},
+  {"slot":2,"color":"green","mac":"AA:BB:CC:00:00:02","name":"Green band","class":"private",
+   "wind_down":{"fallback_queue":"1"}}
+ ]}
+EOF
+
+# --- stubs ------------------------------------------------------------------
+HA_DELAY=0; FETCH_DELAY=0; LIGHT=off; IPC_OK=1; PROFILE='{"allowed":true,"phase":"primary"}'
+ha_get_state() { sleep "$HA_DELAY"; echo "$LIGHT"; }
+ha_call_service() { echo "ha $2 $3" >> "$CALLS"; }
+device_path_for_mac() { echo "/org/bluez/hci0/dev_X"; }
+busctl() { case "$*" in *Disconnect*) return 1 ;; *) echo "b false" ;; esac; }
+timeout() { shift; "$@"; }
+fetch_and_cache() { sleep "$FETCH_DELAY"; echo "fetch $3 shuffle=$4" >> "$CALLS"; printf 'a\tu\tt\n' > "$(slot_dir "$1")/.bg_remaining"; }
+get_cached_path() { echo "/c/$1.mp3"; }
+socat() { local l; l=$(cat); echo "socat $l" >> "$CALLS"; }
+mpv_ipc() { echo "ipc $2" >> "$CALLS"; [[ "$IPC_OK" == 1 ]]; }
+loadlist_replace_preserving_pos() { echo "reconcile $1" >> "$CALLS"; }
+start_playback() { echo "start_playback $1" >> "$CALLS"; }
+stop_playback() { :; }
+has_profile() { [[ "$1" == 2 ]]; }
+profile_policy() { echo "$PROFILE"; }
+curl() { return 1; }
+
+now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
+mksock() { mkdir -p "$(dirname "$1")"; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$1"; }
+job_wait() { # slot: until its detached job (and its children) finish, at most 15 s
+    local pid i; pid=$(cat "$(slot_dir "$1")/.play_job.pid" 2>/dev/null)
+    for i in $(seq 1 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    for i in $(seq 1 50); do grep -q "^reconcile $1" "$CALLS" 2>/dev/null && break
+        [[ -S "$(slot_dir "$1")/mpv-socket" ]] || break; sleep 0.1; done
+}
+count() { local n=0; [[ -f "$CALLS" ]] && n=$(grep -c "^$1" "$CALLS"); echo "$n"; }
+reset() { rm -f "$CALLS"; disarm_slot 5; disarm_slot 1; rm -f "$(slot_dir 5)/mpv-socket" "$(slot_dir 1)/mpv-socket"
+          HA_DELAY=0; FETCH_DELAY=0; LIGHT=off; IPC_OK=1; }
+field() { jq -c ".$2" "$(slot_dir "$1")/.armed.json" 2>/dev/null; }
+reasons() { jq -r '[.skipped[] | "\(.color):\(.reason)"] | join(",")' <<< "$1"; }
+
+# 1. a play answers through a pipe at once, though HA and the fetch are slow
+reset; HA_DELAY=4; FETCH_DELAY=4
+mksock "$(slot_dir 5)/mpv-socket"
+t0=$(now_ms)
+out=$(handle_cmd play grey 582033 2>/dev/null | tail -1)
+t1=$(now_ms)
+assert_true "(( t1 - t0 < 3000 ))" "1: pipe reached EOF in $((t1 - t0)) ms (< 3000)"
+assert_eq '["grey"]' "$(jq -c .applied <<< "$out")" "1: applied lists the color"
+assert_eq "1 0" "$(jq -r '"\(.applied_count) \(.skipped_count)"' <<< "$out")" "1: counts"
+assert_eq "false" "$(field 5 lit_by_play)" "1: armed with lit_by_play false"
+assert_eq "0" "$(count ha)" "1: no HA call before the answer"
+
+# 2. the detached job decides the light, then reloads the live mpv
+job_wait 5
+assert_eq "1" "$(count 'ha turn_on')" "2: the job turned the light on"
+assert_eq "true" "$(field 5 lit_by_play)" "2: the job recorded lit_by_play"
+assert_eq "1" "$(count 'fetch http://ds.test/api/v1/queue/plex/582033 ')" "2: the job fetched the armed queue"
+assert_eq "1" "$(grep -c 'loadlist' "$CALLS")" "2: one loadlist into the live mpv"
+assert_true "grep -q 'reconcile 5' '$CALLS'" "2: the reconcile ran after the background download"
+assert_true "grep -q 'cast.play_job' '$(slot_dir 5)/cast.log'" "2: the job wrote to cast.log"
+
+# 3. a newer play supersedes the job: it exits before the loadlist
+reset; FETCH_DELAY=2
+mksock "$(slot_dir 1)/mpv-socket"
+handle_cmd play red 111 >/dev/null 2>&1
+sleep 0.5
+handle_cmd play red 222 >/dev/null 2>&1
+sleep 3.5; job_wait 1
+assert_eq "2" "$(count fetch)" "3: both jobs fetched"
+assert_eq "1" "$(grep -c 'loadlist' "$CALLS")" "3: only the newer play loadlists"
+assert_true "grep -q 'evt=cast.play_job result=superseded step=loadlist' '$(slot_dir 1)/cast.log'" "3: the old job logs superseded"
+assert_eq '"222"' "$(field 1 queue)" "3: the newer cast is armed"
+
+# 3b. a job for a cast that is no longer armed does nothing
+reset; mksock "$(slot_dir 1)/mpv-socket"
+arm_slot 1 111 "" "" api; old=$(cast_id_of 1); arm_slot 1 222 "" "" api
+play_job 1 "$old" "$(cast_device_json 1)" >/dev/null 2>&1
+assert_eq "0" "$(count fetch)" "3b: superseded job fetches nothing"
+
+# 4. reason codes, messages, exit 0
+reset
+out=$(handle_cmd pause grey,nosuch 2>/dev/null); rc=$?
+assert_eq "0" "$rc" "4: exit 0 though nothing applied"
+assert_eq "nosuch:unknown_target,grey:not_playing" "$(reasons "$out")" "4: unknown_target + not_playing"
+assert_eq "Bedroom Bulb Speaker isn't playing anything to pause." \
+    "$(jq -r '.skipped[] | select(.reason=="not_playing") | .message' <<< "$out")" "4: message names the label"
+assert_eq "No speaker is called nosuch." \
+    "$(jq -r '.skipped[] | select(.reason=="unknown_target") | .message' <<< "$out")" "4: unknown message"
+assert_eq "[]" "$(jq -c .applied <<< "$out")" "4: applied is an empty list"
+
+mksock "$(slot_dir 1)/mpv-socket"; IPC_OK=0
+out=$(handle_cmd next red 2>/dev/null)
+assert_eq "red:failed" "$(reasons "$out")" "4: failed when mpv will not take it"
+assert_eq "Red band didn't take the next command." "$(jq -r '.skipped[0].message' <<< "$out")" "4: name when no label"
+IPC_OK=1
+out=$(handle_cmd volume red 2>/dev/null)
+assert_eq "red:bad_request" "$(reasons "$out")" "4: volume with no value"
+out=$(handle_cmd volume red 40 2>/dev/null)
+assert_eq '["red"]' "$(jq -c .applied <<< "$out")" "4: volume applied"
+out=$(handle_cmd play red 2>/dev/null)
+assert_eq "red:bad_request" "$(reasons "$out")" "4: play with no content"
+out=$(handle_cmd dance red 2>/dev/null)
+assert_eq "red:unknown_action" "$(reasons "$out")" "4: unknown action"
+out=$(handle_cmd disconnect grey 2>/dev/null)
+assert_eq "grey:failed" "$(reasons "$out")" "4: disconnect that BlueZ refused"
+PROFILE='{"allowed":false,"phase":"ended"}'
+out=$(handle_cmd play green 1 2>/dev/null)
+assert_eq "green:session_ended" "$(reasons "$out")" "4: wind-down ended"
+PROFILE='{"allowed":false,"phase":"idle"}'
+out=$(handle_cmd play green 1 2>/dev/null)
+assert_eq "green:not_allowed" "$(reasons "$out")" "4: profile refuses"
+PROFILE='{"allowed":true,"phase":"primary"}'
+out=$(handle_cmd play green 1 2>/dev/null); job_wait 2
+assert_eq '["green"]' "$(jq -c .applied <<< "$out")" "4: profile play applied"
+assert_eq "1" "$(count 'start_playback 2')" "4: profile start runs detached"
+out=$(handle_cmd pause all-public 2>/dev/null)
+assert_eq "grey:not_playing" "$(reasons "$out")" "4: group target"
+assert_eq "1" "$(jq -s length <<< "$out")" "4: one JSON line on stdout"
+
+# 5. shuffle and start reach .armed.json and the queue URL
+reset
+handle_cmd play red 582033 --shuffle yes --start plex:582033 >/dev/null 2>&1
+assert_eq "true" "$(field 1 shuffle)" "5: shuffle stored"
+assert_eq '"plex:582033"' "$(field 1 start)" "5: start stored"
+assert_eq "http://ds.test/api/v1/queue/plex/582033?shuffle=true&start=plex%3A582033" \
+    "$(armed_queue_url 1)" "5: URL carries shuffle and the encoded start"
+assert_eq "false" "$(effective_shuffle 1 true)" "5: the hub does not shuffle again"
+
+handle_cmd play red 'http://q.test/x?a=1' --shuffle no >/dev/null 2>&1
+assert_eq "false" "$(field 1 shuffle)" "5: shuffle false stored"
+assert_eq "null" "$(field 1 start)" "5: no start, no field"
+assert_eq "http://q.test/x?a=1" "$(armed_queue_url 1)" "5: shuffle false adds nothing"
+assert_eq "false" "$(effective_shuffle 1 true)" "5: present false also turns local shuffle off"
+
+handle_cmd play red 'http://q.test/x?a=1' --start 'plex:9 9' >/dev/null 2>&1
+assert_eq "http://q.test/x?a=1&start=plex%3A9%209" "$(armed_queue_url 1)" "5: & join onto an existing query"
+assert_eq "null" "$(field 1 shuffle)" "5: no --shuffle, no field"
+assert_eq "true" "$(effective_shuffle 1 true)" "5: absent field keeps the device shuffle"
+assert_eq "true" "$(effective_shuffle 4 true)" "5: unarmed slot keeps the device shuffle"
+
+# 5b. the live-mpv reload builds with the cast URL and no local shuffle
+reset; mksock "$(slot_dir 1)/mpv-socket"
+handle_cmd play red 582033 --shuffle yes >/dev/null 2>&1; job_wait 1
+assert_eq "1" "$(count 'fetch http://ds.test/api/v1/queue/plex/582033?shuffle=true shuffle=false')" "5b: fetch with the cast URL, local shuffle off"
+
+# 6. a play spool event exists for the arm
+assert_true "grep -q '\"event\":\"playback-hub.cast.armed\"' '$TELEMETRY_SPOOL'" "6: cast.armed spooled"
+
+wait
+teardown_tmp
+finish
