@@ -15,7 +15,9 @@
  * Household media memory (__docs/reference/media/media-app-technical.md §2.4):
  * - GET    /household/recent       — Played on any screen, newest first
  * - GET    /household/carry-on     — Unfinished + next episodes; nowOn (long audio is
- *                                     Continue listening's rows, the answer below)
+ *                                     Continue listening's rows, the answer below); only
+ *                                     plays someone would resume, one per series, ranked
+ *                                     (?deviceId= or X-Daylight-Device ranks that screen's spots higher)
  * - GET    /household/continue     — Continue listening (lookup spec §13): long audio heard
  *                                     for ≥ continue.minListenedMin, one row per book
  *                                     or series; {items, reviewCount, minListenedMin}
@@ -38,6 +40,9 @@
  */
 import express from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
+
+// A screen id as the ledger and the screen registry write it (mediaHouse.mjs has the same).
+const CARRY_ON_SCREEN_ID = /^(fleet|browser|screen):[A-Za-z0-9._-]{1,96}$/;
 
 function serializeMediaQueue(queue) {
   return {
@@ -265,7 +270,19 @@ export function createMediaRouter(config) {
 
   router.get('/household/carry-on', asyncHandler(async (req, res) => {
     if (!requireHouseholdMemory(res)) return;
-    res.json(await householdMediaMemory.carryOn({ householdId: resolveHid(req), limit: req.query.limit }));
+    // The asking screen (its own spots rank a little higher): ?deviceId=, else the
+    // X-Daylight-Device header every site request carries, the id suggestions use.
+    // A named id that is not a screen id is refused; a header one (an ephemeral
+    // tab) is ignored.
+    const named = typeof req.query.deviceId === 'string' && req.query.deviceId.trim() ? req.query.deviceId.trim() : null;
+    if (named && !CARRY_ON_SCREEN_ID.test(named)) {
+      return res.status(400).json({ error: 'deviceId must be a screen id (fleet:|browser:|screen:)', code: 'INVALID_SCREEN_ID' });
+    }
+    const header = String(req.get('X-Daylight-Device') ?? '').trim();
+    const deviceId = named ?? (CARRY_ON_SCREEN_ID.test(header) ? header : null);
+    // The answer depends on the asking screen's header, so a cache must key on it.
+    res.vary('X-Daylight-Device');
+    res.json(await householdMediaMemory.carryOn({ householdId: resolveHid(req), limit: req.query.limit, deviceId }));
   }));
 
   router.get('/household/continue', asyncHandler(async (req, res) => {

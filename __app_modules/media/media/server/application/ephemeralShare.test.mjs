@@ -109,7 +109,8 @@ describe('a share: id is in no household list', () => {
     const rows = [1, 2, 3].map(() => ledgerRow(SHARE)).concat([1, 2, 3].map(() => ledgerRow(MOVIE)));
     const memory = {
       listFavourites: vi.fn(async () => ({ items: [{ id: SHARE, kind: 'item' }, { id: MOVIE, kind: 'item' }] })),
-      carryOn: vi.fn(async () => ({ items: [], nowOn: [] })),
+      carryOnBuild: vi.fn(async () => ({ candidates: [], nowOn: [] })),
+      rankCarryOnBuild: vi.fn(async () => ({ items: [], nowOn: [] })),
       listRemoved: vi.fn(async () => ({ items: [] })),
       nowPlaying: vi.fn(async () => ({ known: true, list: [] })),
       describeMany: vi.fn(async (ids) => new Map(ids.map((id) => [id, { title: id, type: 'movie' }]))),

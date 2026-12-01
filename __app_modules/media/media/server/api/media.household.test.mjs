@@ -44,7 +44,7 @@ function makeApp({ records = [], nowPlaying = [] } = {}) {
     logger: { info: vi.fn(), warn: vi.fn() },
   }));
   app.use(errorHandlerMiddleware({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-  return { app, mark };
+  return { app, mark, householdMediaMemory };
 }
 
 const P = (contentId, over) => ({ namespaceId: 'plex/6_movies', progress: { contentId, playhead: 0, duration: 0, lastPlayed: null, ...over } });
@@ -78,6 +78,27 @@ describe('GET /media/household/carry-on', () => {
       .get('/api/v1/media/household/carry-on').expect(200);
     expect(playing.body.items).toEqual([]);
     expect(playing.body.nowOn[0]).toMatchObject({ contentId: 'plex:film', screenId: 'office-tv' });
+  });
+
+  it('passes the asking screen (?deviceId=) through, and refuses one that is not a screen id', async () => {
+    const { app, householdMediaMemory } = makeApp({ records });
+    const spy = vi.spyOn(householdMediaMemory, 'carryOn');
+    await request(app).get('/api/v1/media/household/carry-on?deviceId=fleet:test-tv&limit=12').expect(200);
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ deviceId: 'fleet:test-tv', limit: '12' }));
+    await request(app).get('/api/v1/media/household/carry-on').expect(200);
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ deviceId: null }));
+    const bad = await request(app).get('/api/v1/media/household/carry-on?deviceId=nope').expect(400);
+    expect(bad.body.code).toBe('INVALID_SCREEN_ID');
+  });
+
+  it('without ?deviceId= the asking page is the X-Daylight-Device header (the id the web start page sends on every call)', async () => {
+    const { app, householdMediaMemory } = makeApp({ records });
+    const spy = vi.spyOn(householdMediaMemory, 'carryOn');
+    await request(app).get('/api/v1/media/household/carry-on?limit=12').set('X-Daylight-Device', 'browser:test-page').expect(200).expect('Vary', /X-Daylight-Device/);
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ deviceId: 'browser:test-page' }));
+    // An ephemeral tab is no screen: ranked for no screen, not refused.
+    await request(app).get('/api/v1/media/household/carry-on').set('X-Daylight-Device', 'ephemeral:test-tab').expect(200);
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ deviceId: null }));
   });
 });
 

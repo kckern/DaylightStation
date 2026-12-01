@@ -37,6 +37,8 @@ import {
   finishedEpisodeCandidates,
 } from "../domain/householdMediaList.mjs";
 import { readPlayReadingConfig } from "./playReadingConfig.mjs";
+import { kindOfPlay } from "../domain/playReading.mjs";
+import { rankCarryOn, seriesKey, localEpoch } from "../domain/carryOnRules.mjs";
 import { openSpotsOf, isSpotFinished, compareTimestamps } from "../../../../../__capabilities/playback/server/spot-history.mjs";
 import {
   continueSettings,
@@ -66,6 +68,12 @@ const NEXT_EPISODE_OFFERS = 8;
 const NEXT_EPISODE_SCAN = 40;
 const NEXT_EPISODE_LOOKUPS = 24;
 const RECENT_LEDGER_DAYS = 14;
+// Carry on: candidates read before ranking (dropped ones must not starve the
+// list), the ledger window that says what kind each play was, and the window
+// momentum counts in.
+const CARRY_ON_CANDIDATES = 40;
+const CARRY_ON_LEDGER_DAYS = 45;
+const MOMENTUM_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Songs are replayed, not resumed: a half-played track is not "carry on".
 const NOT_RESUMABLE_TYPES = new Set(['track']);
@@ -116,6 +124,7 @@ export class HouseholdMediaMemoryService {
   #continueConfig;
   #libraryKinds;
   #playReadingConfig;
+  #screenAliases;
   /** @type {Map<string, {at:number, value:Array|null}>} a book's parts, by book id */
   #partsCache = new Map();
   /** @type {Map<string, {at:number, ttl:number, value:Object|null}>} */
@@ -162,6 +171,9 @@ export class HouseholdMediaMemoryService {
     // () => the household media config, read for `play_reading.app_screens`
     // (screens that belong to an app, for plays recorded before contexts).
     playReadingConfig = () => null,
+    // (deviceId, householdId) => the screen's id plus its merged duplicates
+    // (ScreenRegistryService.aliasesOf); absent = the id alone.
+    screenAliases = null,
   }) {
     if (typeof progressMemory?.listAllProgress !== 'function') throw new TypeError('HouseholdMediaMemoryService requires progressMemory.listAllProgress');
     if (!listsStore) throw new TypeError('HouseholdMediaMemoryService requires listsStore');
@@ -182,6 +194,7 @@ export class HouseholdMediaMemoryService {
     this.#continueConfig = typeof continueConfig === 'function' ? continueConfig : () => null;
     this.#libraryKinds = typeof libraryKinds === 'function' ? libraryKinds : () => null;
     this.#playReadingConfig = typeof playReadingConfig === 'function' ? playReadingConfig : () => null;
+    this.#screenAliases = typeof screenAliases === 'function' ? screenAliases : async (id) => [id];
   }
 
   /** Whether watched/unwatched marks are wired (the router answers 501 if not). */
@@ -228,13 +241,35 @@ export class HouseholdMediaMemoryService {
     return { items, degraded: budget.degraded };
   }
 
-  async carryOn({ householdId, limit } = {}) {
+  /**
+   * Carry on: only plays someone would resume (not an app's, a routine's, a
+   * song, a clip, a finished or a stale spot), one per series, ranked by
+   * recency, time put in, momentum, fit and this screen (domain/carryOnRules.mjs).
+   * The same as rankCarryOnBuild(await carryOnBuild()).
+   * @param {{householdId?: string, limit?: number|string, deviceId?: string|null}} [q] - `deviceId`: the
+   *   asking screen; its spots rank a little higher
+   */
+  async carryOn({ householdId, limit, deviceId = null } = {}) {
+    const build = await this.carryOnBuild({ householdId, limit });
+    return this.rankCarryOnBuild(build, { householdId, deviceId, limit });
+  }
+
+  /**
+   * The expensive, screen-independent part of carry on: candidates described
+   * (catalog lookups), `nowOn`, and what the ledger says of each play (its kind,
+   * each series' momentum). A caller that answers many screens (suggestions)
+   * keeps one build per household and ranks it per screen.
+   * @returns {Promise<{candidates: Object[], nowOn: Object[], nowPlayingKnown: boolean, degraded: boolean,
+   *   reading: {latestKind: Map<string,string>, momentum: Map<string,number>, ledgerRows: number}}>}
+   */
+  async carryOnBuild({ householdId, limit } = {}) {
     const max = clampLimit(limit, 20);
     const budget = this.#budget();
-    const [records, removed, live] = await Promise.all([
+    const [records, removed, live, reading] = await Promise.all([
       this.#records(),
       this.#listsStore.loadRemoved(householdId),
       this.#readNowPlaying(),
+      this.#playReading(),
     ]);
     // Unfinished items and next episodes compete on recency (the time the
     // spot was left / the previous episode was finished), so a series the
@@ -242,7 +277,7 @@ export class HouseholdMediaMemoryService {
     // Display lookups hit the media server (whose requests serialize), so only
     // the newest few times the limit are described; songs filtered out of
     // those leave room without a second pass.
-    const { items, nowOn } = buildCarryOn(records, { removed, nowPlaying: live.list, limit: max * 3 });
+    const { items, nowOn } = buildCarryOn(records, { removed, nowPlaying: live.list, limit: Math.max(max * 3, CARRY_ON_CANDIDATES) });
     // Long audio (books, talks) is Continue listening's answer, the same one the
     // phone reads: listened, one row per book. It is left out of the plain list.
     const kinds = this.#kinds();
@@ -252,21 +287,64 @@ export class HouseholdMediaMemoryService {
       .map((item) => ({ item, at: item.spots?.[0]?.lastPlayed ?? item.lastPlayed }));
     const playing = new Set((live.list || []).map((np) => np.contentId));
     const decisions = await this.#loadDecisions(householdId);
-    const listening = (await this.#continueRows(records, removed, decisions, budget))
+    const listening = (await this.#continueRows(records, removed, decisions, budget, reading.latestKind))
       .rows
       .filter((row) => !playing.has(row.playContentId))
       .map((row) => ({ item: this.#asCarryOnEntry(row), at: row.lastPlayed }));
     const nextEpisodes = (await this.#nextEpisodes(records, removed, live.list, Math.min(max, NEXT_EPISODE_OFFERS), budget))
       .map((item) => ({ item, at: item.afterPlayedAt }));
-    const merged = [...unfinished, ...listening, ...nextEpisodes]
+    const candidates = [...unfinished, ...listening, ...nextEpisodes]
       .sort((a, b) => compareTimestamps(b.at, a.at))
-      .slice(0, max)
+      .slice(0, Math.max(max, CARRY_ON_CANDIDATES))
       .map(({ item }) => item);
     return {
-      items: merged,
+      candidates,
       nowOn: await this.#withDisplay(nowOn, budget),
       nowPlayingKnown: live.known,
       degraded: budget.degraded,
+      reading,
+    };
+  }
+
+  /**
+   * Qualify and rank a carry-on build for one screen. Cheap (no catalog
+   * lookups): the asking screen's aliases and the rules. An item with no ledger
+   * row is kept, so nothing vanishes for lack of history.
+   * @param {Awaited<ReturnType<HouseholdMediaMemoryService['carryOnBuild']>>} build
+   * @param {{householdId?: string, deviceId?: string|null, limit?: number|string}} [q]
+   * @returns {Promise<{items: Object[], nowOn: Object[], nowPlayingKnown: boolean, degraded: boolean}>}
+   */
+  async rankCarryOnBuild(build, { householdId, deviceId = null, limit } = {}) {
+    const max = clampLimit(limit, 20);
+    const candidates = build?.candidates || [];
+    const latestKind = build?.reading?.latestKind || new Map();
+    const momentum = build?.reading?.momentum || new Map();
+    const thisScreenIds = await this.#screenIdsOf(deviceId, householdId);
+    const { items, dropped } = rankCarryOn(candidates, {
+      now: this.#nowTimestamp(),
+      // A Continue listening row is a book: its plays are its parts'.
+      kindOf: (id, entry) => latestKind.get(entry?.playContentId ?? id) ?? null,
+      thisScreenIds,
+      momentumOf: (key) => momentum.get(key) ?? 0,
+      limit: max,
+    });
+    const byReason = {};
+    for (const { reason } of dropped) byReason[reason] = (byReason[reason] ?? 0) + 1;
+    const data = {
+      householdId: householdId ?? null, deviceId: deviceId ?? null, candidates: candidates.length,
+      kept: items.length, dropped: byReason, ledgerRows: build?.reading?.ledgerRows ?? 0,
+    };
+    // Every start-page load ranks, and nearly every ranking drops a same-series part,
+    // so a line is worth an info only when it left a play out for its kind (an app,
+    // a routine, a test): that is the judgement worth reading later.
+    if (dropped.some(({ reason }) => String(reason).startsWith('kind:'))) this.#logger.info?.('media.carry-on.ranked', data);
+    else if (typeof this.#logger.sampled === 'function') this.#logger.sampled('media.carry-on.ranked', data, { maxPerMinute: 6, aggregate: true });
+    else this.#logger.debug?.('media.carry-on.ranked', data);
+    return {
+      items,
+      nowOn: build?.nowOn || [],
+      nowPlayingKnown: build?.nowPlayingKnown === true,
+      degraded: build?.degraded === true,
     };
   }
 
@@ -280,12 +358,13 @@ export class HouseholdMediaMemoryService {
   async continueListening({ householdId, limit } = {}) {
     const max = clampLimit(limit, 20);
     const budget = this.#budget();
-    const [records, removed, decisions] = await Promise.all([
+    const [records, removed, decisions, reading] = await Promise.all([
       this.#records(),
       this.#listsStore.loadRemoved(householdId),
       this.#loadDecisions(householdId),
+      this.#playReading(),
     ]);
-    const { rows, minListenedMin } = await this.#continueRows(records, removed, decisions, budget);
+    const { rows, minListenedMin } = await this.#continueRows(records, removed, decisions, budget, reading.latestKind);
     return {
       items: rows.slice(0, max),
       reviewCount: rows.filter((row) => row.legacy).length,
@@ -297,12 +376,13 @@ export class HouseholdMediaMemoryService {
   /** The undecided legacy rows: progress from before listened time was measured. */
   async continueReview({ householdId } = {}) {
     const budget = this.#budget();
-    const [records, removed, decisions] = await Promise.all([
+    const [records, removed, decisions, reading] = await Promise.all([
       this.#records(),
       this.#listsStore.loadRemoved(householdId),
       this.#loadDecisions(householdId),
+      this.#playReading(),
     ]);
-    const { rows } = await this.#continueRows(records, removed, decisions, budget);
+    const { rows } = await this.#continueRows(records, removed, decisions, budget, reading.latestKind);
     return { items: rows.filter((row) => row.legacy), degraded: budget.degraded };
   }
 
@@ -459,6 +539,48 @@ export class HouseholdMediaMemoryService {
     }
   }
 
+  /**
+   * What the play ledger says of recent plays (45 days): the kind of each
+   * item's newest play (kindOfPlay, with play_reading.app_screens for rows
+   * written before contexts), and each series' momentum (distinct media plays
+   * in the last 7 days). No ledger = empty maps.
+   */
+  async #playReading() {
+    const plays = await this.#ledgerPlays({ from: new Date(this.#clock.now() - CARRY_ON_LEDGER_DAYS * DAY_MS).toISOString() });
+    const appScreens = this.appScreens();
+    const newest = new Map();
+    for (const row of plays) {
+      if (!row?.contentId) continue;
+      const prev = newest.get(row.contentId);
+      if (!prev || (Date.parse(row.startedAt) || 0) > (Date.parse(prev.startedAt) || 0)) newest.set(row.contentId, row);
+    }
+    const latestKind = new Map([...newest].map(([id, row]) => [id, kindOfPlay(row, { appScreens })]));
+    const nowMs = localEpoch(this.#nowTimestamp());
+    const sets = new Map();
+    for (const row of plays) {
+      const at = localEpoch(row?.localTime);
+      if (!row?.contentId || at === null || nowMs === null || nowMs - at > MOMENTUM_DAYS * DAY_MS) continue;
+      if (kindOfPlay(row, { appScreens }) !== 'media') continue;
+      const key = seriesKey({ contentId: row.contentId, type: row.kind ?? null, parentId: row.parentId ?? null, grandparentId: row.grandparentId ?? null });
+      if (!sets.has(key)) sets.set(key, new Set());
+      sets.get(key).add(row.contentId);
+    }
+    const momentum = new Map([...sets].map(([key, ids]) => [key, ids.size]));
+    return { latestKind, momentum, ledgerRows: plays.length };
+  }
+
+  /** The asking screen's id plus every duplicate merged into it; [] when none asked. */
+  async #screenIdsOf(deviceId, householdId) {
+    if (!deviceId) return [];
+    try {
+      const ids = await this.#screenAliases(deviceId, householdId);
+      return Array.isArray(ids) && ids.length ? ids : [deviceId];
+    } catch (error) {
+      this.#logger.warn?.('media.carry-on.screen_aliases_failed', { deviceId, error: error.message });
+      return [deviceId];
+    }
+  }
+
   async #readNowPlaying() {
     if (!this.#nowPlaying?.list) return { known: false, list: [] };
     try {
@@ -609,7 +731,7 @@ export class HouseholdMediaMemoryService {
    * Every Continue listening row (qualified and undecided legacy), newest first.
    * Reads progress fresh each call, so a finish or a hide shows at once.
    */
-  async #continueRows(records, removed, decisions, budget) {
+  async #continueRows(records, removed, decisions, budget, latestKind = new Map()) {
     let config = null;
     try { config = this.#continueConfig(); } catch { config = null; }
     const settings = continueSettings(config);
@@ -645,6 +767,9 @@ export class HouseholdMediaMemoryService {
         decisions,
         minListenedSec: settings.minListenedMin * 60,
         kind,
+        // The kind of the current part's newest play: an app's or a test's takes
+        // the book out, for the phone's Continue and the web's carry on alike.
+        playKind: latestKind.get(current.contentId) ?? null,
       });
       if (judged.row) rows.push(judged.row);
     }
@@ -682,6 +807,8 @@ export class HouseholdMediaMemoryService {
     return {
       ...row,
       reason: 'unfinished',
+      // Judged by Continue listening's rules, not carry on's (carryOnRules.mjs).
+      continueListening: true,
       namespaceId: null,
       percent,
       finished: false,

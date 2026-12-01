@@ -1360,10 +1360,39 @@ to carry on is correct, and leads with search and Browse.
   to resume (clips, idents, single songs); items barely started, which were
   browsed and not watched; items within the credits; test and shared clips;
   items gone stale for their kind; anything playing now.
+- *How it is decided today* (`domain/carryOnRules.mjs`, called from
+  `HouseholdMediaMemoryService.carryOn`). The kind of an item is the reading
+  (`kindOfPlay`) of its newest play-ledger row in the last 45 days, with
+  `play_reading.app_screens` for plays recorded before contexts existed; an
+  item the ledger never saw is kept, so nothing vanishes for lack of history.
+  A next episode takes the kind of the episode it follows, so the next ride
+  video after a workout is not offered either. Then, in order, an entry is
+  dropped as: `kind:<kind>` (any kind but media), `song` (type `track`),
+  `finished`, `too-short` (under 5 minutes long), `barely-started` (under a
+  minute or under 3% in), `credits` (past 95%), `stale` (last played more than
+  30 days ago for a film, 21 for an episode, 14 for anything else; a next
+  episode by when the one before it was finished). A Continue listening row
+  (a book, a talk) has already been judged by
+  Continue listening's own rules (`domain/continueListening.mjs`;
+  [technical reference](media-app-technical.md#get-householdcontinuelimit20)),
+  which leave out a book whose newest play was an app's or a test's, for the
+  phone's Continue and here alike. Ambient (the car, a phone), scheduled (a
+  routine-started bedtime story) and occasion (a talk from a household list)
+  plays keep it: carry on's own kind rule would drop every book. Forty candidates are read before the cut so
+  dropped ones do not starve the list.
 - *Order.* How recently, how much time was put in, how much is left, whether a
   series has momentum (several parts this week), whether it played on this
   screen or the one this device plays to, whether this is its usual time, and
-  who started it.
+  who started it. Today the score is 0.45 recency (halves in about five days)
+  + 0.2 time put in (full at 30 minutes; a next episode counts half) + 0.15
+  momentum (distinct media plays of the series in the last 7 days, full at 3)
+  + 0.1 fit (an hour or less left) + 0.1 this screen (the asking device or any
+  duplicate merged into it: `?deviceId=`, else the page's `X-Daylight-Device`
+  header; suggestions rank for the screen they answer). After sorting, only
+  the best entry of each series is kept. The usual time and who started it are
+  not yet used. An answer that dropped something logs
+  `media.carry-on.ranked {kept, dropped: counts by reason}` at info; one that
+  dropped nothing is sampled.
 - *Shows.* One card per series, course or album, never several parts of the
   same thing. Each card says why it is here: "27 min left · Living Room TV ·
   last night", "Next: episode 4".
@@ -1509,8 +1538,10 @@ The page described in
 [The start page and the household's memory](#the-start-page-and-the-households-memory)
 was built before this standard. Measured on 2026-12-01:
 
-- Carry on is ordered by last play only and includes app plays, test clips,
-  items under a minute and items already finished.
+- Carry on was ordered by last play only and included app plays, test clips,
+  items under a minute and items already finished. Since 2026-12-01 it keeps
+  only media plays someone would resume, one per series, ranked (see Carry on
+  above); usual time and who started it are not yet part of the order.
 - Recent is a flat list in which most entries are single songs and station
   idents.
 - New and "Usually at this time" are sections for questions the household

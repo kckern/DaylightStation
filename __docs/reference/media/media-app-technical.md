@@ -766,7 +766,10 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
 - **Leaves** when finished (every part finished, or the book id marked finished after
   its parts were last played), removed from Continue (the book or any of its parts,
   until played again after the removal), or unplayed for `continue.unplayedDays`
-  (default 90). Progress is read fresh on every call, so a finish or a hide shows at
+  (default 90), or when the current part's newest play-ledger row (45 days) reads as
+  an `app` or `not-household` play (`kindOfPlay`, `CONTINUE_DROPPED_KINDS`). Ambient,
+  scheduled (a routine's bedtime story) and occasion (a talk from a household list)
+  plays keep it. Progress is read fresh on every call, so a finish or a hide shows at
   once.
 - **Legacy entries** (progress from before listened time was measured) are not guessed:
   undecided they stay with `legacy: true` and are counted in `reviewCount`.
@@ -790,7 +793,7 @@ continue:
 A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
 `media.continue.review` (route), `media.continue.review_decided` (service).
 
-#### `GET /household/carry-on?limit=20`
+#### `GET /household/carry-on?limit=20&deviceId=`
 
 ```json
 { "items": [HouseholdEntry & { "reason": "unfinished" | "next-episode" }],
@@ -805,13 +808,30 @@ A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
   `afterPlayedAt`, and empty `spots`. At most one per show and 8 in all,
   scanning up to 40 recently finished items (24 lookups) so finished songs
   cannot hide an episode.
-- Both kinds are ranked together by recency (when the spot was left / the
-  previous episode finished), then cut to `limit`.
+- Up to 40 candidates of both kinds (newest first) are qualified and ranked by
+  `domain/carryOnRules.mjs` (`rankCarryOn`): only media plays someone would
+  resume (the newest ledger row's `kindOfPlay`, 45 days, with
+  `play_reading.app_screens`; no ledger row = kept), not songs, finished,
+  under 5 min, barely started, in the credits or stale; scored on recency, time
+  put in, momentum, fit and this screen; one entry per series; then cut to
+  `limit`. Each kept entry carries `score`. The asking screen is `deviceId`
+  (a screen id, else 400 `INVALID_SCREEN_ID`), else the `X-Daylight-Device`
+  header when it is a screen id (the web start page sends it; an `ephemeral:`
+  tab ranks for no screen); its spots and its merged duplicates'
+  (`ScreenRegistryService.aliasesOf`) rank higher. Rules and weights:
+  media-app.md, "Carry on (job 2)". The service splits into `carryOnBuild`
+  (catalog lookups, ledger reading; screen-independent) and
+  `rankCarryOnBuild(build, {deviceId})` (cheap). Log event:
+  `media.carry-on.ranked {candidates, kept, dropped: {reason: count}, ledgerRows}`,
+  info when something was dropped, otherwise sampled.
 - Songs (`type: "track"`) are never carry on.
 - Long audio (books, talks, audiobooks, podcasts) is not judged by open spots: carry on
   takes Continue listening's rows (`GET /household/continue`, above: listened, one row
   per book, legacy rows included) as `reason: "unfinished"` entries keyed by the book id,
-  with `playContentId`, and leaves out a row whose part is on a screen now.
+  with `playContentId` and `continueListening: true`, and leaves out a row whose part is on
+  a screen now. Such a row was already judged by Continue listening, the kind of its
+  newest play included; the ranking applies only that same set (`app`, `not-household`),
+  never carry on's own rules (audio plays read as ambient).
 - `nowOn`: items on a screen right now — online, with `state` in
   `playing | paused | buffering | loading | stalled` — are moved here instead
   of `items` ("Now on <screen> · Remote · Move here"). Two sources, fleet
@@ -1265,14 +1285,16 @@ favourites > carry on > time of day > new, matching through show/album ids (a
 dropped carry-on episode of a favourite show becomes that favourite's
 `continue`); anything **playing on any screen now** (and its show/album) and
 anything **removed from the household list** is left out. Nothing at all →
-`{ rows: [], empty: true }`: lead into Browse. The build (carry on, ledger
-scan, catalog lookups, recently added) is cached per household + screen for
+`{ rows: [], empty: true }`: lead into Browse. The build (carry on's
+candidates, ledger scan, catalog lookups, recently added) is cached for
 **5 min** — but only **10 s** when the build's carry on was `degraded`, and the response then says
 `degraded: true` — and is dropped on any household-list change (§2.4); favourites, now-playing and
 removals are applied on every request.
 A failing section is logged and left empty. The household-wide parts (carry
-on, New, the ledger scan) are cached once per household; only "Usually here
-at this time" is cached per screen, in a map capped at 200 screens.
+on's build, New, the ledger scan) are cached once per household; carry on is
+ranked on every request for the asking screen (`rankCarryOnBuild`, no catalog
+lookups); only "Usually here at this time" is cached per screen, in a map
+capped at 200 screens.
 
 Log events: `media.suggestions.built` (info: household build, counts, ms);
 `media.suggestions.section_failed`, `.ledger_read_failed`,
