@@ -915,6 +915,55 @@ suggestions. **400** on an unparseable `from`/`to`.
 **Response:** `{ "items": [PlayLedgerRow], "ledger": true }` (`ledger: false`
 with no ledger wired).
 
+#### `GET /household/history?days=14&limit=60`
+
+History (media-app.md, "History (job 6)"): the play ledger over the last
+`days` (default 14, at most 90, the ledger's retention), grouped into
+sittings and named on the server. `limit` caps the sittings (default 60, at
+most 200), newest first.
+
+- Rows are grouped by `groupSittings` in
+  `__app_modules/media/media/server/domain/playReading.mjs`: one screen, one
+  kind of play, one surface and one launched-from, with no gap over 45 min
+  between starts, no start more than 4 h after the first, and one local date.
+- A play that is not household use (a `development` or `test` tag) is left
+  out, and so is a play of an item removed from the household list at or
+  after the play (`isHiddenByRemoval` against the row's `localTime`).
+- Rows from before play contexts read by `play_reading.app_screens`: a
+  context-less play on a configured app screen is an app play, and its
+  sitting's `surface` is that screen's app.
+- `label` is `sittingLabel(sitting, { appScreens, nameOf })`: an occasion by
+  its list name ("A household list" without one), a routine by its name
+  ("Routine" without one), an app by its activity ("Piano lesson", "Workout",
+  "School", else "In an app"), ambient listening as "In the car" (surface
+  `car`) or "Music", a media sitting by its first item's series (episodes) or
+  title, else "Something played". The audience's names follow:
+  "Piano lesson · Name A", "Workout · Name A & Name B".
+- The first three items of each sitting are described from the catalog under
+  one request budget (`degraded: true` when a lookup ran out of time); later
+  items keep the ledger's title and kind, with no picture.
+- Audience names come from the household user profiles (`display_name`, else
+  `name`, else the id capitalised). Photos are `/static/img/users/<id>`.
+
+**Response:**
+
+```
+{ "sittings": [{
+    "id": "<deviceId>|<startedAt>", "deviceId", "screenId" (devices.yml key, null for a browser),
+    "kind": "media|app|occasion|ambient|scheduled", "surface": string|null,
+    "launchedFrom": {kind, id, name}|null, "origin": object|string|null,
+    "startedAt", "lastStartedAt" (ISO, the first and last start), "localTime" (the first start's local time),
+    "count" (distinct items), "label",
+    "audience": [{ "id", "name" }],
+    "items": [{ "contentId", "title", "thumbnail", "type", "startedAt", "grandparentTitle"?, "parentTitle"? }]
+  }],
+  "degraded": false }
+```
+
+`items` keeps up to 50 per sitting, in play order; `count` counts them all.
+Without a ledger wired the answer is `{ sittings: [], degraded: false }`. The
+read logs `media.history.read {days, rows, sittings, degraded}` at debug.
+
 #### Favourites
 
 | Route | Body / query | Response |

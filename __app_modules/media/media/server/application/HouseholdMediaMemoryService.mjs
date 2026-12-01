@@ -9,6 +9,8 @@
  *                           the next episode of a series; anything playing on
  *                           a screen right now is returned as `nowOn` instead
  *   favourites  RQ-FIND-14  household items and collections
+ *   history     job 6       the ledger's plays grouped into sittings, each named
+ *                           (domain/playReading.mjs groupSittings, sittingLabel)
  *   removal     RQ-FIND-15  hide from recent / carry on / suggestions, undoable
  *   marks       RQ-FIND-13  watched / unwatched (MarkContentWatched)
  *   continue    lookup §13  Continue listening: long audio really heard (listened
@@ -37,9 +39,9 @@ import {
   finishedEpisodeCandidates,
 } from "../domain/householdMediaList.mjs";
 import { readPlayReadingConfig } from "./playReadingConfig.mjs";
-import { kindOfPlay } from "../domain/playReading.mjs";
+import { kindOfPlay, groupSittings, sittingLabel } from "../domain/playReading.mjs";
 import { rankCarryOn, seriesKey, localEpoch } from "../domain/carryOnRules.mjs";
-import { openSpotsOf, isSpotFinished, compareTimestamps } from "../../../../../__capabilities/playback/server/spot-history.mjs";
+import { openSpotsOf, isSpotFinished, compareTimestamps, fleetIdOf } from "../../../../../__capabilities/playback/server/spot-history.mjs";
 import {
   continueSettings,
   continueCandidates,
@@ -68,6 +70,13 @@ const NEXT_EPISODE_OFFERS = 8;
 const NEXT_EPISODE_SCAN = 40;
 const NEXT_EPISODE_LOOKUPS = 24;
 const RECENT_LEDGER_DAYS = 14;
+// History: the window and the sittings returned, and how many of each sitting's
+// items are described (a catalog lookup each on a cold cache). The ledger keeps
+// 90 days, so a longer window reads nothing more.
+const HISTORY_DAYS = 14;
+const HISTORY_MAX_DAYS = 90;
+const HISTORY_SITTINGS = 60;
+const HISTORY_DESCRIBED_ITEMS = 3;
 // Carry on: candidates read before ranking (dropped ones must not starve the
 // list), the ledger window that says what kind each play was, and the window
 // momentum counts in.
@@ -125,6 +134,7 @@ export class HouseholdMediaMemoryService {
   #libraryKinds;
   #playReadingConfig;
   #screenAliases;
+  #displayName;
   /** @type {Map<string, {at:number, value:Array|null}>} a book's parts, by book id */
   #partsCache = new Map();
   /** @type {Map<string, {at:number, ttl:number, value:Object|null}>} */
@@ -174,6 +184,8 @@ export class HouseholdMediaMemoryService {
     // (deviceId, householdId) => the screen's id plus its merged duplicates
     // (ScreenRegistryService.aliasesOf); absent = the id alone.
     screenAliases = null,
+    // (userId) => a household member's display name, or null (History's audience).
+    displayName = null,
   }) {
     if (typeof progressMemory?.listAllProgress !== 'function') throw new TypeError('HouseholdMediaMemoryService requires progressMemory.listAllProgress');
     if (!listsStore) throw new TypeError('HouseholdMediaMemoryService requires listsStore');
@@ -195,6 +207,7 @@ export class HouseholdMediaMemoryService {
     this.#libraryKinds = typeof libraryKinds === 'function' ? libraryKinds : () => null;
     this.#playReadingConfig = typeof playReadingConfig === 'function' ? playReadingConfig : () => null;
     this.#screenAliases = typeof screenAliases === 'function' ? screenAliases : async (id) => [id];
+    this.#displayName = typeof displayName === 'function' ? displayName : () => null;
   }
 
   /** Whether watched/unwatched marks are wired (the router answers 501 if not). */
@@ -413,6 +426,80 @@ export class HouseholdMediaMemoryService {
     this.#logger.info?.('media.continue.review_decided', { householdId: householdId ?? null, decision, count: ids.length, all: !!all });
     for (const id of ids) this.#emitListChanged({ householdId: householdId ?? null, reason: `review-${decision}`, id });
     return { decided: ids, decision };
+  }
+
+  /**
+   * History (job 6): the ledger's plays over `days`, grouped into sittings
+   * (groupSittings: one screen, kind and container, close in time), newest
+   * first. Plays that are not household use are left out, and so are plays of
+   * an item removed from the household list at or after them. Each sitting is
+   * named server-side (sittingLabel), its first few items are described from
+   * the catalog, the rest keep the ledger's title. Rows from before play
+   * contexts read by the configured app screens.
+   * @param {{householdId?: string, days?: number|string, limit?: number|string}} [q]
+   * @returns {Promise<{sittings: Object[], degraded: boolean}>}
+   */
+  async history({ householdId, days, limit } = {}) {
+    const window = clampLimit(days, HISTORY_DAYS, HISTORY_MAX_DAYS);
+    const max = clampLimit(limit, HISTORY_SITTINGS);
+    if (!this.#playLedger) return { sittings: [], degraded: false };
+    const [plays, removed] = await Promise.all([
+      this.#ledgerPlays({ from: new Date(this.#clock.now() - window * DAY_MS).toISOString() }),
+      this.#listsStore.loadRemoved(householdId),
+    ]);
+    const kept = plays.filter((row) => row?.contentId && !isHiddenByRemoval(removed, row.contentId, row.localTime ?? row.startedAt));
+    const appScreens = this.appScreens();
+    const sittings = groupSittings(kept, { appScreens }).slice(0, max);
+    const budget = this.#budget();
+    const names = new Map();
+    const nameOf = (userId) => {
+      if (!names.has(userId)) names.set(userId, this.#personName(userId));
+      return names.get(userId);
+    };
+    const out = await Promise.all(sittings.map(async (sitting) => {
+      const items = await Promise.all(sitting.items.map(async (item, index) => {
+        const display = index < HISTORY_DESCRIBED_ITEMS ? await this.#describe(item.contentId, budget) : null;
+        return {
+          contentId: item.contentId,
+          title: display?.title ?? item.title ?? null,
+          thumbnail: display?.thumbnail ?? null,
+          type: display?.type ?? item.kind ?? null,
+          startedAt: item.startedAt,
+          ...(display?.grandparentTitle ? { grandparentTitle: display.grandparentTitle } : {}),
+          ...(display?.parentTitle ? { parentTitle: display.parentTitle } : {}),
+        };
+      }));
+      const surface = sitting.surface ?? (sitting.kind === 'app' ? appScreens[sitting.deviceId] ?? null : null);
+      const described = { ...sitting, surface, items };
+      return {
+        id: `${sitting.deviceId}|${sitting.startedAt}`,
+        deviceId: sitting.deviceId,
+        screenId: fleetIdOf(sitting.deviceId),
+        kind: sitting.kind,
+        surface,
+        launchedFrom: sitting.launchedFrom,
+        origin: sitting.origin,
+        startedAt: sitting.startedAt,
+        lastStartedAt: sitting.lastStartedAt,
+        localTime: sitting.localTime,
+        count: sitting.count,
+        label: sittingLabel(described, { appScreens, nameOf }),
+        audience: sitting.audience.map((id) => ({ id, name: nameOf(id) })),
+        items,
+      };
+    }));
+    this.#logger.debug?.('media.history.read', {
+      householdId: householdId ?? null, days: window, rows: plays.length, sittings: out.length, degraded: budget.degraded,
+    });
+    return { sittings: out, degraded: budget.degraded };
+  }
+
+  /** A household member's name; their id, capitalised, when the directory has none. */
+  #personName(userId) {
+    let name = null;
+    try { name = this.#displayName(userId); } catch { name = null; }
+    if (typeof name === 'string' && name.trim()) return name.trim();
+    return userId.charAt(0).toUpperCase() + userId.slice(1);
   }
 
   /**

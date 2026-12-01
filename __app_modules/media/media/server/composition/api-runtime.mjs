@@ -42,6 +42,11 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       // plays recorded before play contexts existed.
       playReadingConfig: () => configService.getHouseholdAppConfig?.(null, 'media') ?? null,
       screenAliases: async (id, householdId) => (screenRegistry ? screenRegistry.aliasesOf(id, householdId) : [id]),
+      // History names the people a play recorded (context.audience user ids).
+      displayName: (userId) => {
+        const profile = configService.getUserProfile?.(userId);
+        return profile?.display_name || profile?.name || null;
+      },
       logger: rootLogger.child({ module: 'household-media-memory' }),
     });
   }

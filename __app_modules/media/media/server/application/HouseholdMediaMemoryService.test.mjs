@@ -455,3 +455,93 @@ describe('carry on keeps only plays someone would resume, ranked (Phase 4)', () 
     expect(playLedger.plays).toHaveBeenCalledWith(expect.objectContaining({ from: new Date(0 - 45 * 86_400_000).toISOString() }));
   });
 });
+
+describe('history in sittings (Phase 5)', () => {
+  // clock.now() = 2026-12-01 18:00 UTC
+  const NOW = Date.UTC(2026, 11, 1, 18, 0);
+  const song = (minute, extra = {}) => ({
+    deviceId: 'fleet:test-phone', contentId: `plex:song${minute}`, title: `Song ${minute}`, kind: 'track', origin: null,
+    context: { surface: 'car' }, startedAt: new Date(Date.UTC(2026, 11, 1, 16, minute)).toISOString(),
+    localTime: `2026-12-01 08:${String(minute).padStart(2, '0')}:00`, ...extra,
+  });
+  const withLedger = (rows, extra = {}) => {
+    const { deps } = build();
+    const playLedger = { plays: vi.fn(async () => rows) };
+    const service = new HouseholdMediaMemoryService({ ...deps, clock: { now: () => NOW }, playLedger, ...extra });
+    return { service, deps, playLedger };
+  };
+
+  it('twenty songs in the car come back as one sitting labelled "In the car"', async () => {
+    const { service, playLedger } = withLedger(Array.from({ length: 20 }, (_, i) => song(i * 2)));
+    const { sittings, degraded } = await service.history({});
+    expect(playLedger.plays).toHaveBeenCalledWith(expect.objectContaining({ from: new Date(NOW - 14 * 86_400_000).toISOString() }));
+    expect(degraded).toBe(false);
+    expect(sittings).toHaveLength(1);
+    expect(sittings[0]).toMatchObject({
+      id: `fleet:test-phone|${song(0).startedAt}`, deviceId: 'fleet:test-phone', screenId: 'test-phone',
+      kind: 'ambient', surface: 'car', count: 20, label: 'In the car',
+      startedAt: song(0).startedAt, lastStartedAt: song(38).startedAt, audience: [],
+    });
+    expect(sittings[0].items).toHaveLength(20);
+    expect(sittings[0].items[0]).toEqual({ contentId: 'plex:song0', title: 'Song 0', thumbnail: null, type: 'track', startedAt: song(0).startedAt });
+  });
+
+  it('a development-tagged play is absent', async () => {
+    const { service } = withLedger([song(0), song(50, { contentId: 'plex:demo', deviceId: 'fleet:test-tv', context: { surface: 'media', tags: ['development'] } })]);
+    const { sittings } = await service.history({});
+    expect(sittings.map((s) => s.deviceId)).toEqual(['fleet:test-phone']);
+    expect(sittings.flatMap((s) => s.items.map((i) => i.contentId))).not.toContain('plex:demo');
+  });
+
+  it('an FHE sitting is labelled by its list, and its first items are described', async () => {
+    const fhe = { surface: 'screen-menu', launchedFrom: { kind: 'list', id: 'menu:fhe', name: 'Family Home Evening' } };
+    const { service } = withLedger([
+      song(0, { deviceId: 'fleet:test-tv', contentId: 'plex:11', kind: 'episode', context: fhe }),
+      song(5, { deviceId: 'fleet:test-tv', contentId: 'plex:film', kind: 'movie', context: fhe }),
+    ]);
+    const [sitting] = (await service.history({})).sittings;
+    expect(sitting).toMatchObject({ kind: 'occasion', label: 'Family Home Evening', count: 2, launchedFrom: fhe.launchedFrom });
+    expect(sitting.items[0]).toMatchObject({ contentId: 'plex:11', title: 'S1E1', thumbnail: '/t/11', type: 'episode' });
+  });
+
+  it('app plays from a configured app screen read as their app, with the people named', async () => {
+    const config = { play_reading: { app_screens: { 'browser:test-piano': 'piano' } } };
+    const { service } = withLedger(
+      [song(0, { deviceId: 'browser:test-piano', contentId: 'plex:film', kind: 'movie', context: null }),
+        song(3, { deviceId: 'browser:test-piano', contentId: 'plex:doc', kind: 'movie', context: { audience: ['user-a'] } })],
+      { playReadingConfig: () => config, displayName: (id) => (id === 'user-a' ? 'Person A' : null) },
+    );
+    const [sitting] = (await service.history({})).sittings;
+    expect(sitting).toMatchObject({ kind: 'app', surface: 'piano', label: 'Piano lesson · Person A', screenId: null,
+      audience: [{ id: 'user-a', name: 'Person A' }] });
+  });
+
+  it('an unnamed person keeps a readable name from their id', async () => {
+    const { service } = withLedger([song(0, { context: { surface: 'car', audience: ['user-b'] } })]);
+    const [sitting] = (await service.history({})).sittings;
+    expect(sitting.audience).toEqual([{ id: 'user-b', name: 'User-b' }]);
+    expect(sitting.label).toBe('In the car · User-b');
+  });
+
+  it('drops plays of a removed item made before its removal, and keeps later ones', async () => {
+    const { service, deps } = withLedger([song(0), song(2)]);
+    await deps.listsStore.saveRemoved({ 'plex:song0': { removedAt: '2026-12-01 08:01:00' } }, undefined);
+    const [sitting] = (await service.history({})).sittings;
+    expect(sitting.items.map((i) => i.contentId)).toEqual(['plex:song2']);
+  });
+
+  it('rows from before contexts (null kind, string origin, no title) still read as words', async () => {
+    const { service } = withLedger([song(0, { contentId: 'plex:gone', kind: null, title: null, origin: 'office-tv', context: null, deviceId: 'fleet:test-tv' })]);
+    const [sitting] = (await service.history({})).sittings;
+    expect(sitting.label).toBe('Something played');
+    expect(JSON.stringify(sitting)).not.toMatch(/undefined/);
+  });
+
+  it('caps days and the number of sittings; no ledger is an empty answer', async () => {
+    const rows = [0, 1, 2].map((d) => song(0, { deviceId: `fleet:test-${d}` }));
+    const { service, playLedger } = withLedger(rows);
+    expect((await service.history({ days: '400', limit: '2' })).sittings).toHaveLength(2);
+    expect(playLedger.plays).toHaveBeenLastCalledWith(expect.objectContaining({ from: new Date(NOW - 90 * 86_400_000).toISOString() }));
+    expect(await build().service.history({})).toEqual({ sittings: [], degraded: false });
+  });
+});

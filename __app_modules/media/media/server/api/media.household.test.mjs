@@ -9,7 +9,7 @@ import { createMediaRouter } from "./media.mjs";
 import { errorHandlerMiddleware } from '#system/http/middleware/index.mjs';
 import { HouseholdMediaMemoryService } from "../application/HouseholdMediaMemoryService.mjs";
 
-function makeApp({ records = [], nowPlaying = [] } = {}) {
+function makeApp({ records = [], nowPlaying = [], playLedger = null, playReadingConfig = null } = {}) {
   const favs = new Map();
   const removed = new Map();
   let tick = 0;
@@ -32,6 +32,8 @@ function makeApp({ records = [], nowPlaying = [] } = {}) {
     nowTimestamp: () => `2026-10-02 23:00:${String(tick++).padStart(2, '0')}`,
     clock: { now: () => 0 },
     logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+    playLedger,
+    ...(playReadingConfig ? { playReadingConfig } : {}),
   });
   const app = express();
   app.use(express.json());
@@ -162,6 +164,51 @@ describe('GET /media/household/plays', () => {
     await request(app).get('/api/v1/media/household/plays?from=yesterday').expect(400);
     const res = await request(app).get('/api/v1/media/household/plays?deviceId=fleet:tv').expect(200);
     expect(res.body).toEqual({ items: [], ledger: false });
+  });
+});
+
+describe('GET /media/household/history', () => {
+  const song = (minute, extra = {}) => ({
+    deviceId: 'fleet:test-phone', contentId: `plex:song${minute}`, title: `Song ${minute}`, kind: 'track', origin: null,
+    context: { surface: 'car' }, startedAt: new Date(Date.UTC(2026, 11, 1, 16, minute)).toISOString(),
+    localTime: `2026-12-01 08:${String(minute).padStart(2, '0')}:00`, ...extra,
+  });
+  const ledger = (rows) => ({ plays: vi.fn(async () => rows) });
+
+  it('twenty car songs are one sitting labelled "In the car" with count 20', async () => {
+    const { app } = makeApp({ playLedger: ledger(Array.from({ length: 20 }, (_, i) => song(i * 2))) });
+    const res = await request(app).get('/api/v1/media/household/history').expect(200);
+    expect(res.body.degraded).toBe(false);
+    expect(res.body.sittings).toHaveLength(1);
+    expect(res.body.sittings[0]).toMatchObject({ label: 'In the car', count: 20, kind: 'ambient', screenId: 'test-phone' });
+  });
+
+  it('a development-tagged play is absent', async () => {
+    const { app } = makeApp({ playLedger: ledger([song(0, { context: { surface: 'media', tags: ['development'] } })]) });
+    const res = await request(app).get('/api/v1/media/household/history').expect(200);
+    expect(res.body.sittings).toEqual([]);
+  });
+
+  it('an FHE sitting is labelled by its list', async () => {
+    const fhe = { surface: 'screen-menu', launchedFrom: { kind: 'list', id: 'menu:fhe', name: 'Family Home Evening' } };
+    const { app } = makeApp({ playLedger: ledger([song(0, { kind: 'episode', context: fhe }), song(4, { kind: 'episode', context: fhe })]) });
+    const res = await request(app).get('/api/v1/media/household/history').expect(200);
+    expect(res.body.sittings[0]).toMatchObject({ kind: 'occasion', label: 'Family Home Evening', count: 2 });
+  });
+
+  it('app plays from a configured app screen read as their app', async () => {
+    const config = { play_reading: { app_screens: { 'browser:test-garage': 'fitness' } } };
+    const { app } = makeApp({
+      playLedger: ledger([song(0, { deviceId: 'browser:test-garage', kind: 'episode', context: null })]),
+      playReadingConfig: () => config,
+    });
+    const res = await request(app).get('/api/v1/media/household/history?days=7&limit=10').expect(200);
+    expect(res.body.sittings[0]).toMatchObject({ kind: 'app', surface: 'fitness', label: 'Workout' });
+  });
+
+  it('with no ledger wired, an empty answer', async () => {
+    const res = await request(makeApp().app).get('/api/v1/media/household/history').expect(200);
+    expect(res.body).toEqual({ sittings: [], degraded: false });
   });
 });
 
