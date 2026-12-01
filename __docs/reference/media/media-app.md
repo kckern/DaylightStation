@@ -808,6 +808,22 @@ next.
    leaves Space alone in a text field, the search box, and on any control
    Space activates itself (a button, a menu item) (`shell/useSpaceToggle.js`).
 
+**A send to a speaker** (a playback-hub speaker, `speaker-<colour>`, such as
+the upstairs bulb) goes to the hub's play command, not through a screen's
+wake and load ([technical §2.3](media-app-technical.md#get-apiv1deviceidload)).
+The backend answers as soon as the hub takes it, but a speaker that is off can
+take 12–60 s to page, switch its light on and start, so the same bar reads
+**Starting on <speaker>…** (no wake step named) until that speaker's own state
+reads playing, then its session as for a screen. Not playing within 60 s, it
+reads **Didn't connect**, with Retry and Play here; nothing retries on its own,
+and the speaker playing later clears it. A refusal (the hub busy, the speaker
+unknown) reads **<speaker> didn't start · <the hub's words>**. A speaker reports
+the track it plays, not the playlist sent, so it is never read as "now playing
+something else". The tray, when the bar is not showing it, says the same
+(`cast/speakerStart.js`, log `outcome.speaker-resolved`). The words follow the
+phone widget's states in the cast-to-speaker spec
+(ops:docs/superpowers/specs/2026-12-01-cast-to-hub-speaker-design.md §3).
+
 Logs: `screen-handle.play-state` (`status` starting / playing / paused / failed
 / preempted / ended, with the outcome `phase`), `screen-handle.retry`,
 `screen-handle.play-here`, `picker.volume-step` / `picker.volume-failed`,

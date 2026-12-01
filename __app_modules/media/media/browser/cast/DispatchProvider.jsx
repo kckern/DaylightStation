@@ -23,6 +23,7 @@ import { PeekContext } from "../peek/PeekContext.js";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { executeItemAction, createOperationId } from "../actions/itemAction.js";
+import { speakerStartResolution, speakerStartDueAt, SPEAKER_DID_NOT_CONNECT, SPEAKER_REPORTED_PLAYING } from "./speakerStart.js";
 
 export const DispatchContext = createContext(null);
 
@@ -435,11 +436,40 @@ export function DispatchProvider({ children }) {
     }
   }, [fleetStore]);
 
+  // A start on a playback-hub speaker has no watchdog step: the backend
+  // answers once the hub takes the play. It reads "Starting on <name>…" until
+  // the speaker's own snapshot reads playing, and "Didn't connect" if it does
+  // not within 60 s (speakerStart.js). Never retried here.
+  const reconcileSpeakers = useCallback(() => {
+    const nowMs = Date.now();
+    for (const record of recordsRef.current.values()) {
+      const entry = fleetStore?.getEntry?.(record.targetId) ?? null;
+      const outcome = speakerStartResolution(record, entry, nowMs);
+      if (!outcome) continue;
+      const since = Date.parse(record.succeededAt ?? '');
+      mediaLog.speakerStartResolved({ attemptId: record.attemptId, targetId: record.targetId, outcome,
+        waitedMs: Number.isFinite(since) ? nowMs - since : null });
+      dispatch({ type: 'SPEAKER_RESOLVED', dispatchId: record.attemptId, outcome,
+        reason: outcome === 'timeout' ? SPEAKER_DID_NOT_CONNECT : SPEAKER_REPORTED_PLAYING });
+    }
+  }, [fleetStore]);
+
   useEffect(() => {
     if (!fleetStore?.subscribeAll) return undefined;
-    return fleetStore.subscribeAll(() => reconcileScreens());
-  }, [fleetStore, reconcileScreens]);
+    return fleetStore.subscribeAll(() => { reconcileScreens(); reconcileSpeakers(); });
+  }, [fleetStore, reconcileScreens, reconcileSpeakers]);
   useEffect(() => { reconcileScreens(); }, [state.byId, reconcileScreens]);
+  useEffect(() => {
+    reconcileSpeakers();
+    let due = null;
+    for (const record of state.byId.values()) {
+      const at = speakerStartDueAt(record);
+      if (at !== null && (due === null || at < due)) due = at;
+    }
+    if (due === null) return undefined;
+    const timer = setTimeout(reconcileSpeakers, Math.max(0, due - Date.now()));
+    return () => clearTimeout(timer);
+  }, [state.byId, reconcileSpeakers]);
 
   // Follow-ups wait for their own attempt to be CONFIRMED playing; an attempt
   // that fails, goes unconfirmed or vanishes drops its follow-up unrun, so

@@ -195,7 +195,7 @@ export function reduceDispatch(state, action) {
     case 'SUCCEEDED': {
       const { dispatchId, totalElapsedMs } = action;
       return update(state, dispatchId, () => ({
-        status: 'success', totalElapsedMs: totalElapsedMs ?? null,
+        status: 'success', totalElapsedMs: totalElapsedMs ?? null, succeededAt: now(),
         ...(action.appliedAs === 'add' ? { kind: 'add', operation: 'add', appliedAs: 'add' } : {}),
       }));
     }
@@ -217,6 +217,13 @@ export function reduceDispatch(state, action) {
         next = update(next, record.attemptId, () => ({ outcome: 'confirmed', reason: 'screen-reported-playing' }));
       }
       return next;
+    }
+    case 'SPEAKER_RESOLVED': {
+      // A start on a playback-hub speaker resolves from the speaker's fleet
+      // snapshot, not from a watchdog step (speakerStart.js).
+      const { dispatchId, outcome, reason } = action;
+      if (outcome !== 'confirmed' && outcome !== 'timeout') return state;
+      return update(state, dispatchId, () => ({ outcome, reason: reason ?? null }));
     }
     case 'LOCAL': {
       const { attemptId, kind, phase, item, command, reason, replacement, undo, ordinal, count } = action;

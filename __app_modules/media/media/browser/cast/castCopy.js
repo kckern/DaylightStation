@@ -3,6 +3,8 @@
 // and raw ids stop here — everything this module returns is meant to be
 // read by a person on a couch, not a developer in a log.
 
+import { isHubSpeaker } from "./speakerStart.js";
+
 // Wake-and-load steps (WakeAndLoadService.mjs STEPS) → what the user sees.
 // Order: power → verify → volume → prepare → prewarm → load (→ playback).
 // Wording fits the kind of screen (RELY.2a/AC3): a speaker is never a "TV".
@@ -196,6 +198,9 @@ export function notSentReason(d, kind) {
  * stopped at; unconfirmed → the screen never reported it playing.
  */
 export function failureReason(d, phase, kind) {
+  // A refused play to a playback-hub speaker carries the hub's own words.
+  if ((phase === 'failed' || phase === 'not-sent') && isHubSpeaker(d?.targetId ?? d?.deviceId)
+    && typeof d?.error === 'string' && d.error && d.error !== 'unknown') return d.error;
   if (phase === 'not-sent') return notSentReason(d, kind);
   if (phase === 'unconfirmed') return 'it never reported playing';
   const phrase = friendlyStepPhrase(d?.failedStep, kind);
