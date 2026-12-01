@@ -73,6 +73,13 @@ public class ButtonWidgetProvider extends AppWidgetProvider {
         if (request == null) return;
         if (shortcut) {
             store.write(request.confirmShortcut(), 0);
+            try {
+                net.kckern.daylight.shellkit.UiTelemetry.event(context, "Home", "placement.added",
+                        new org.json.JSONObject().put("id", request.contentId).put("request", request.requestId)
+                                .put("waitedMs", System.currentTimeMillis() - request.startedAt));
+            } catch (Exception ignored) {
+                // Telemetry never stops a placement.
+            }
             return;
         }
 

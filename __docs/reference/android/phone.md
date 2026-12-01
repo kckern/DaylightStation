@@ -1378,7 +1378,10 @@ home is a new file (lifecycle spec §3.5). Contract:
   home screen first, then what is Available. "On the home screen" is Android's own list of
   pinned shortcuts (enabled `pin-<id>`), as on the Games tab, so an icon removed on Home moves
   back to Available by itself; the placement records stand in only when that list cannot be read. A placement banner shows only when it needs an
-  answer (confirm, failed, extra widget).
+  answer (confirm, failed, extra widget). Tapping a ✓ row opens a sheet: Go to Home, or
+  **Add it again**, which asks Android to place another (for an icon the launcher still holds
+  but that cannot be found on Home: in a folder, on another page). Each step of a placement is
+  logged (see Telemetry: `placement.*`, `home.on_home`).
 - **The Play section** (D4, D5, D9): Continue listening and On this phone are flat 72 dp
   rows (cover, title, by-line, a progress line under Continue's), no box around them;
   "On this phone" in a by-line is muted with the offline glyph, never the accent. Your
@@ -1751,7 +1754,9 @@ Lookup, not discovery (ops:docs/superpowers/specs/2026-11-26-phone-lookup-and-br
 anything the household has can be found in two taps; nothing is proposed. Audio only.
 One screen, `BrowseActivity` (not exported), in three modes:
 
-- **Search**: the box at the top of the Play tab. Results as you type (250 ms after the
+- **Search**: the box at the top of the Play tab. The search screen's field is its top bar,
+  next to Back, with a clear (✕) button once something is typed (Material 3's open search);
+  there is no "Search" title over it. Results as you type (250 ms after the
   last key), grouped **Books · Movies · Shows · Talks and courses · Albums · Artists ·
   Playlists · Tracks**, five each with "N more". Movies and Shows are the phone's alone
   (the shell's `lookup` names `surface: phone`; a caller that names none, and the car's
@@ -3924,6 +3929,9 @@ then on every activity of the app is covered without code of its own. It records
 | `ui.tap`, `ui.swipe` | `control`: the telemetry tag (`UiTelemetry.tag`), else the control's accessibility label, else its id; a swipe adds `direction` |
 | `ui.screen.shown`, `ui.screen.hidden` | `visibleMs` on hidden |
 | `player.dismiss` (`how`: `swipe`, `chevron` or `back`), `player.stage`, `player.target`, `player.scrub` (`fromPct`, `toPct`), `player.swipe-skip`, `player.lyrics-seek`, `player.sleep`, `player.time-display`, `player.detail` (`waveform`, `quality`, `lyrics`), `remote.input` (`action`, `direction`, `status`) | Now playing's own; `target` is `local` or `screen` |
+| `home.on_home` | Each time Capture or Services is drawn: `tab`, `source` (`android`, Android's pinned list; `records`, the fallback), `launcher` (the Home package), `ids` on the home screen, `disagree` (ids where Daylight's placement records and Android's list differ) |
+| `placement.request`, `placement.added`, `placement.refused`, `placement.unconfirmed`, `placement.busy` | A shortcut placement: `id`, `request`, `kind` (`action` or `bookmark`), `launcher`; `added` (from Android's callback) adds `waitedMs`; `refused` adds `why`; `unconfirmed` is logged once per request when Android never answered; `busy` when another placement was still waiting |
+| `placement.added_sheet`, `placement.added_sheet.go_home`, `placement.added_sheet.add_again` | The sheet a ✓ row opens and its two buttons, with `id` |
 | `telemetry.dropped` | `count`, when the cap (below) threw old events away |
 
 Each event carries an `id`, its own timestamp, and `context` `{app: "phone", component:
