@@ -72,7 +72,7 @@ describe('a hand part over an existing picture part keeps its own row', () => {
 
 describe('hand rows in the review list', () => {
   it('rows version 6 carries hand: true, and the row is the marked span', () => {
-    expect(REVIEW_ROWS_VERSION).toBe(6);
+    expect(REVIEW_ROWS_VERSION).toBe(7);
     const ov = override([hand({ in: 10, out: 10.3 })]);
     const cues = resolveEffectiveCues({ edl, profile, override: ov });
     const [row] = reviewRows({ cues, source: ov.addCues, refined: edl, override: ov });
