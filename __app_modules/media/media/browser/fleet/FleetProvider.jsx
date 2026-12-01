@@ -7,6 +7,8 @@ import { useVisibleRefresh } from '@/lib/hooks/useVisibleRefresh.js';
 import { observeSocketStatus } from '../../../../../frontend/src/services/observeSocketStatus.js';
 import { subscribeTopic, subscribeTopicKind, onStatus, topics } from "../net/ws.js";
 import { useDevices } from "./useDevices.js";
+import { useAppScreens } from "./useAppScreens.js";
+import { markAppScreens } from "./appScreens.js";
 import { createFleetStore } from "./fleetStore.js";
 import mediaLog from "../logging/mediaLog.js";
 import { useClientIdentity } from "../identity/useClientIdentity.js";
@@ -51,6 +53,9 @@ function playbackSnapshot(message) {
 
 export function FleetProvider({ children }) {
   const { devices, loading, error, refresh } = useDevices();
+  // Screens that belong to another app (a piano or Fitness kiosk): marked
+  // `appScreen` so destination lists keep them under More.
+  const appScreens = useAppScreens();
   const [connected, setConnected] = useState(true);
   const { clientId, displayName, room, markPlaying, registered } = useClientIdentity();
   const storeRef = useRef(null);
@@ -199,11 +204,11 @@ export function FleetProvider({ children }) {
         connected: entry.connected,
         lastHeardAt: entry.lastSeenAt,
       }));
-    return sortFleetDevices(mergeRegistryNames(
+    return markAppScreens(sortFleetDevices(mergeRegistryNames(
       [...configured, ...browsers.filter(browser => !configured.some(device => device.id === browser.id))],
       registry.byId,
-    ));
-  }, [devices, browserEntries, clientId, displayName, uncertaintyTick, registry.byId]);
+    )), appScreens);
+  }, [devices, browserEntries, clientId, displayName, uncertaintyTick, registry.byId, appScreens]);
 
   // Another device was renamed since the list was read: re-read it (at most
   // every 10 s) so its room and "(was …)" catch up too.

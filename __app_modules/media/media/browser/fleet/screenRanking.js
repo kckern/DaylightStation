@@ -10,11 +10,13 @@
 //      unknown (fleet/browserLiveness.js, the Devices page's own order);
 //   4. by name.
 // Browser tabs rank after every screen and never take a top place unless
-// preferred, used before or kept. Asleep screens fall under More whenever
+// preferred, used before or kept; another app's screen (a piano or Fitness
+// kiosk) takes one only when preferred. Asleep screens fall under More whenever
 // enough better ones exist (a house whose screens are all asleep still shows
 // its first few).
 import { liveRank } from "./browserLiveness.js";
 import { deviceName } from "./deviceDisplay.js";
+import { isAppScreen } from "./appScreens.js";
 
 export const SCREEN_TOP_N = 3;
 
@@ -48,8 +50,16 @@ export function rankScreens(devices = [], options = {}) {
   return [...(devices ?? [])].sort(screenComparator(options));
 }
 
-/** Which screens may take a top place: not a browser tab, unless chosen or used. */
+/**
+ * Which screens may take a top place: not a browser tab, unless chosen or
+ * used; not another app's screen (fleet/appScreens.js), unless chosen — a
+ * habit never lifts a piano or Fitness kiosk out of More.
+ */
 export function screenCanTop({ preferredIds = [], weights = null } = {}) {
   const preferred = new Set(preferredIds ?? []);
-  return (device) => !isBrowserDevice(device) || preferred.has(device.id) || (weights?.get?.(device.id) ?? 0) > 0;
+  return (device) => {
+    if (preferred.has(device.id)) return true;
+    if (isAppScreen(device)) return false;
+    return !isBrowserDevice(device) || (weights?.get?.(device.id) ?? 0) > 0;
+  };
 }
