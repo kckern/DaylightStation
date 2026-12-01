@@ -89,6 +89,16 @@ import { useCoinCeremony } from "./useCoinCeremony.js";
 import { SCHOOL_REFRESH_EVENTS, DAY_SCOPED_EVENTS, COINS_CHANGED, GEMS_LOOK_EVENT, coalescer } from "./schoolRefreshEvents.js";
 
 const REFRESH_MS = 5 * 60_000;
+/**
+ * A FAILED RE-READ IS TRIED AGAIN SOON (2026-11-30). A child finished his last
+ * language sitting, the server marked the day complete, and the board's re-read
+ * timed out on a starved backend (35 s transport timeout, reads taking minutes).
+ * The card kept its old discs, which is right, but the next attempt was the
+ * five-minute poll, which timed out too. A learner whose read failed is read
+ * again on this backoff (the last step repeats until a read lands); any read
+ * that lands resets it.
+ */
+export const REREAD_RETRY_MS = [15_000, 30_000, 60_000, 120_000];
 
 // The subject wall's own icon set, addressed by subject id (icons/MANIFEST.md:
 // "filenames are the subject ids"), so the board and the wall say the same
@@ -482,7 +492,17 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
   // failed re-read can tell "keep what is showing" from "nothing to keep".
   const settledRef = useRef(new Set());
   const aliveRef = useRef(true);
-  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
+  // Per learner: the pending retry timer and how many retries in a row failed.
+  const retryRef = useRef({});
+  const refreshRef = useRef(null);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      for (const entry of Object.values(retryRef.current)) clearTimeout(entry?.timer);
+      retryRef.current = {};
+    };
+  }, []);
 
   /**
    * ONE CARD PER KID FROM THE FIRST PAINT, filled in as each read lands.
@@ -634,6 +654,44 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
       )));
     };
 
+    const readLanded = (kidId) => {
+      const entry = retryRef.current[kidId];
+      if (entry) { clearTimeout(entry.timer); delete retryRef.current[kidId]; }
+    };
+    const scheduleRetry = (kidId) => {
+      if (!aliveRef.current) return;
+      const entry = retryRef.current[kidId] ?? { attempts: 0, timer: null };
+      if (entry.timer) return; // one retry pending per learner is enough
+      const delay = REREAD_RETRY_MS[Math.min(entry.attempts, REREAD_RETRY_MS.length - 1)];
+      entry.attempts += 1;
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        if (aliveRef.current) refreshRef.current?.([kidId]);
+      }, delay);
+      retryRef.current[kidId] = entry;
+      schoolLog.selfService('status-board.reread-retry', { learnerId: kidId, attempt: entry.attempts, delayMs: delay });
+    };
+    /**
+     * A read that did not land. The transport answers a timeout or a network
+     * failure with `{ok:false}` rather than throwing, so this is the common
+     * failure, not the catch below. A card already on the board — settled, or
+     * painted from the snapshot — keeps exactly what it shows; only a card
+     * with nothing on it yet takes the fallback. Either way it is read again.
+     */
+    const readFailed = (kidId, generation, read, response, fallback) => {
+      if (!aliveRef.current || generationRef.current[kidId] !== generation) return;
+      schoolLog.selfServiceError?.('status-board.reread-failed', {
+        learnerId: kidId, read, status: response?.status ?? null, kind: response?.error?.kind ?? null,
+      });
+      scheduleRetry(kidId);
+      setRows((current) => (current ?? []).map((row) => {
+        if (row.kid.id !== kidId) return row;
+        if (settledRef.current.has(kidId) || (row.summary && !row.loading)) return { ...row, loading: false };
+        settledRef.current.add(kidId);
+        return { ...row, ...fallback(), loading: false };
+      }));
+    };
+
     // EACH CARD READS ITS OWN DIGEST, AND ITS PLAN AT THE SAME TIME (2026-11-20).
     // The roster digest cost 1.7 s alone and 9.5 s beside the board's other
     // first-paint reads, and every plan waited for it: a finished child's card
@@ -686,19 +744,21 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
           ? dayResponse.data?.learners?.find((row) => row.learnerId === kid.id) : null;
         const readingActivity = learner?.readingActivity ?? null;
         const fitnessActivity = learner?.fitnessActivity ?? null;
-        const settleWithoutPlan = () => {
+        const planless = () => {
           const summary = summarize([], [], [], readingActivity, fitnessActivity);
-          settle(kid.id, generation, { summary: summary.segments.length ? summary : null });
+          return { summary: summary.segments.length ? summary : null };
         };
+        const settleWithoutPlan = () => settle(kid.id, generation, planless());
         try {
           // Read beside the digest; re-read only if the digest names another day.
           const plan = planRead && effectiveDay === planDay
             ? await planRead
             : await schoolApi.agendaPreview(kid.id, effectiveDay);
-          if (!plan?.ok) return settleWithoutPlan();
-          // Only a live read carries makeup; a pinned day's preview never does.
-          if (!day) setMakeup((current) => ({ ...current, [kid.id]: plan.data?.makeup ?? null }));
-          settle(kid.id, generation, {
+          // A read that failed never redraws a card from less than it shows:
+          // without the digest the card has no sessions and no server verdict,
+          // so a finished day would read unfinished.
+          if (!plan?.ok) return readFailed(kid.id, generation, 'plan', plan, planless);
+          const withPlan = () => ({
             summary: {
               ...withServerVerdict(
                 summarize(plan.data?.sections, learner?.sessions ?? [], plan.data?.entries, readingActivity, fitnessActivity,
@@ -706,11 +766,17 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
                 learner?.dayCompletion),
             },
           });
+          // Only a live read carries makeup; a pinned day's preview never does.
+          if (!day) setMakeup((current) => ({ ...current, [kid.id]: plan.data?.makeup ?? null }));
+          if (!dayResponse?.ok) return readFailed(kid.id, generation, 'digest', dayResponse, withPlan);
+          readLanded(kid.id);
+          settle(kid.id, generation, withPlan());
           if (plan.data?.dayOff) {
             schoolLog.selfServiceDebug('status-board.day-off', { learnerId: kid.id, tier: plan.data.dayOff.tier });
           }
         } catch (error) {
           schoolLog.selfServiceError?.('status-board.load-failed', { learnerId: kid.id, error: error?.message });
+          scheduleRetry(kid.id);
           // A failed RE-read keeps the card as it was; only a card with nothing
           // on it yet falls back to the plan-less summary.
           if (!settledRef.current.has(kid.id)) settleWithoutPlan();
@@ -743,6 +809,7 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
       shownDayRef.current = effectiveDay;
     });
   }, [kids, day, schoolApi]);
+  refreshRef.current = refresh;
 
   // First read, and again whenever the roster or the pinned day changes.
   useEffect(() => {
