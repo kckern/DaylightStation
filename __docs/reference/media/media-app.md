@@ -849,13 +849,17 @@ when the start entered "sent", stored once.
 
 **A move onto a speaker** (Move to… or Play on… from this device's own
 playback, an `adopt` dispatch to `speaker-<colour>`) plays the session's queue
-on the hub: the container it was launched from as the content, the current
-item as where to start, and shuffled when the session was. Only an album or
-playlist from Plex can move; any other session is refused with **A speaker can
-only take over an album or playlist from Plex: send it something to play**
-(`handoff-unsupported`). The hub honours the start and the shuffle once its own
-command carries them (see the technical doc, §2.3); until then the container
-plays from its beginning, in order.
+on the hub: the current item's container as the content, the current item as
+where to start, and shuffled when the session was. It waits for the hub: until
+the hub honours a start item (`SendHubCommand` `supports.start`, coming with
+BULBCAST task B9) a move would restart the container from track 1, so it is
+refused with the old words, **A speaker can't take over a session: send it
+something to play** (`no-handoff`). Once it is supported, only a session that
+plays one whole album or playlist from Plex can move: every queue item from the
+current item's container, more than one item. A queue built from search, a mix
+of albums, or a single song started from an album page (moving it would play
+the whole album) is refused with **A speaker can only take over an album or
+playlist from Plex: send it something to play** (`handoff-unsupported`).
 
 Known limits: a speaker already playing something when the play is sent
 confirms at once (any playing state counts, because the hub reports the track,

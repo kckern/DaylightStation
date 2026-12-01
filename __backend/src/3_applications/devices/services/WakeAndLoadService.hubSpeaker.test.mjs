@@ -223,13 +223,17 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(gateway.calls).toHaveLength(0);
   });
 
-  it('a move onto a speaker plays the session\'s container from its current item, shuffled when the session was', async () => {
+  // A stand-in use case that honours `start` (BULBCAST B9 exposes `supports`).
+  const startReady = (execute) => ({ execute, supports: { shuffle: true, start: true } });
+  const fromAlbum = (contentId, container = 'plex:461309') => ({ contentId, containerContentId: container });
+
+  it('a move of a whole-playlist session plays the container from its current item, shuffled when the session was', async () => {
     const execute = vi.fn(async () => ({ applied: ['grey'], skipped: [] }));
-    const { svc } = makeService({ sendHubCommand: { execute } });
+    const { svc } = makeService({ sendHubCommand: startReady(execute) });
     const snapshot = {
       state: 'playing',
-      currentItem: { contentId: 'plex:2002', containerContentId: 'plex:461309' },
-      queue: { items: [{ contentId: 'plex:2001', containerContentId: 'plex:461309' }, { contentId: 'plex:2002', containerContentId: 'plex:461309' }], currentIndex: 1 },
+      currentItem: fromAlbum('plex:2002'),
+      queue: { items: [fromAlbum('plex:2001'), fromAlbum('plex:2002'), fromAlbum('plex:2003')], currentIndex: 1 },
       config: { shuffle: true },
     };
     const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: snapshot });
@@ -239,13 +243,44 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(result).toMatchObject({ ok: true, hubAck: 'applied' });
   });
 
-  it('a move onto a speaker of a session that is not a Plex container is refused in plain words, without calling the hub', async () => {
+  it('until the hub honours start, a move is refused as no-handoff (it would play from track 1)', async () => {
     const execute = vi.fn();
     const { svc } = makeService({ sendHubCommand: { execute } });
-    const result = await play(svc, {}, { dispatchId: 'd-4', adoptSnapshot: { currentItem: { contentId: 'files:song.mp3' }, queue: { items: [] } } });
+    const snapshot = { currentItem: fromAlbum('plex:2002'), queue: { items: [fromAlbum('plex:2001'), fromAlbum('plex:2002')] } };
+    const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: snapshot });
+    expect(execute).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-handoff' });
+    expect(result.error).toMatch(/can't take over a session/);
+  });
+
+  const refusedMove = async (snapshot) => {
+    const execute = vi.fn();
+    const { svc } = makeService({ sendHubCommand: startReady(execute) });
+    const result = await play(svc, {}, { dispatchId: 'd-4', adoptSnapshot: snapshot });
     expect(execute).not.toHaveBeenCalled();
     expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'handoff-unsupported' });
     expect(result.error).toMatch(/album or playlist from Plex/);
+  };
+
+  it('a session built from search (current item with no container, a later item from an album) is refused', async () => {
+    await refusedMove({ currentItem: { contentId: 'plex:9' }, queue: { items: [{ contentId: 'plex:9' }, fromAlbum('plex:2001')] } });
+  });
+
+  it('a mixed queue is refused', async () => {
+    await refusedMove({
+      currentItem: fromAlbum('plex:2001'),
+      queue: { items: [fromAlbum('plex:2001'), fromAlbum('plex:3001', 'plex:777')] },
+    });
+  });
+
+  it('a single song started from an album page is refused (moving it would play the whole album)', async () => {
+    const song = { contentId: 'plex:2002', playContext: { launchedFrom: { kind: 'album', id: 'plex:461309' } } };
+    await refusedMove({ currentItem: song, queue: { items: [song] } });
+  });
+
+  it('a session that is not from a Plex container is refused in plain words', async () => {
+    const file = { contentId: 'files:a.mp3', containerContentId: 'files:folder' };
+    await refusedMove({ currentItem: file, queue: { items: [file, { ...file, contentId: 'files:b.mp3' }] } });
   });
 
   it('a shuffle item action and a start reach the hub command; SendHubCommand takes them without complaint', async () => {

@@ -192,6 +192,8 @@ export function createQueueRouter(config) {
     // which always names its own start) is never reordered: only its start
     // moves. An id not in the queue is ignored. A move onto a speaker plays
     // the session's queue this way.
+    // Known limit: a station sequence is ordered before this, so a shuffled
+    // start goes ahead of its pinned head.
     const start = typeof req.query.start === 'string' && req.query.start.trim() ? req.query.start.trim() : null;
     let startItems = outcome.items;
     let startId = outcome.startId ?? null;

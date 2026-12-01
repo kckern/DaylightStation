@@ -63,7 +63,10 @@ Resolves a container ID to an ordered list of `PlayableItem`s.
 and `startIndex` points at it (the same field an ordered work, a book, answers
 with); with `shuffle`, it is placed first and the rest follow shuffled
 (`startIndex` 0). A book is never reordered; only its start moves. An id not in
-the queue is ignored (log `queue.start.unknown`).
+the queue is ignored (log `queue.start.unknown`). Known limit: a station-sequence
+playlist (pinned head, station IDs between songs; `__docs/reference/player/surround/sequences.md`)
+is ordered before `start` is applied, so a shuffled `start` goes first, ahead
+of the pinned head, rather than after it.
 
 **Response (200):**
 ```json
@@ -423,11 +426,16 @@ falls back to the screen path.
   hub adapter) gains optional `shuffle` and `start` in a separate change
   (BULBCAST task B9). Until then the container plays from its start, in order.
 - **A move onto a speaker** (an `adopt` dispatch with the session snapshot) is
-  a hub play of the session's queue: the container (`containerContentId` on
-  the queue items, else their `playContext.launchedFrom.id`) as `contentId`,
-  the current item as `start`, and `shuffle` when `config.shuffle` is on. A
-  session whose container is not a Plex rating key is refused as
-  `handoff-unsupported`.
+  a hub play of the session's queue: the current item's container
+  (`containerContentId`, else `playContext.launchedFrom.id`, read from the
+  current item only) as `contentId`, the current item as `start`, and
+  `shuffle` when `config.shuffle` is on. It is gated on the hub honouring
+  `start` (`sendHubCommand.supports?.start === true`, exposed with BULBCAST
+  B9); until then it is refused as `no-handoff`. With support, it is refused
+  as `handoff-unsupported` unless every queue item carries the current item's
+  container and there is more than one item (a search-built queue, a mixed
+  queue and a single song launched from an album page all refuse), or when
+  the container is not a Plex rating key.
 - **What it plays.** The item action's `item.contentId` (Play Now, Shuffle),
   else `play`, `queue`, `contentId` or `plex`. The hub resolves a queue under
   its Plex queue base, so only a Plex rating key (`plex:<n>` or `<n>`) can play

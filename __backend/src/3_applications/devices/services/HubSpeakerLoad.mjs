@@ -45,10 +45,13 @@
  * adapter; nothing here changes when that lands).
  *
  * A move onto a speaker (an adopt dispatch with the session's snapshot) is a
- * hub play of that session's queue: the container it was launched from as the
+ * hub play of that session's queue: the current item's container as the
  * content, the current item as `start`, and `shuffle` when the session was
- * shuffled. Only a Plex container can play on the hub; any other session is
- * refused as `handoff-unsupported`, in plain words.
+ * shuffled. It is offered only once the hub honours `start`
+ * (`sendHubCommand.supports.start === true`); before that it is refused as
+ * `no-handoff`. Only a session that plays one whole Plex container can move
+ * (every queue item from the current item's container, more than one item);
+ * any other is refused as `handoff-unsupported`, in plain words.
  *
  * @module applications/devices/services
  */
@@ -105,26 +108,36 @@ export function speakerPlayRequest(query = {}) {
   return { contentId, kind, ...(shuffle ? { shuffle: true } : {}), ...(start ? { start } : {}) };
 }
 
-/** The Plex container a session was launched from (its queue's own list), or null. */
-function sessionContainerId(snapshot) {
-  const items = [snapshot?.currentItem, ...(Array.isArray(snapshot?.queue?.items) ? snapshot.queue.items : [])];
-  for (const item of items) {
-    // `containerContentId`: the container that was played (the Media app's
-    // queue expansion stamps it on every child); else where it was launched from.
-    const id = item?.containerContentId ?? item?.playContext?.launchedFrom?.id ?? null;
-    if (typeof id === 'string' && id) return id;
-  }
-  return null;
+/** The container an item was played from: `containerContentId`, else where it was launched from. */
+function itemContainerId(item) {
+  // `containerContentId`: the container that was played (the Media app's queue
+  // expansion stamps it on every child); else the play context's launchedFrom.
+  const id = item?.containerContentId ?? item?.playContext?.launchedFrom?.id ?? null;
+  return typeof id === 'string' && id ? id : null;
+}
+
+/**
+ * The container a session plays whole, or null. Read from the current item
+ * only, and only when every queue item carries that same container: a queue
+ * built by hand (search picks, a mix of albums) is not one container, and a
+ * single song started from an album page is not the album — moving either
+ * would play something else.
+ */
+function wholeContainerId(snapshot) {
+  const container = itemContainerId(snapshot?.currentItem);
+  if (!container) return null;
+  const items = Array.isArray(snapshot?.queue?.items) ? snapshot.queue.items : [];
+  if (items.length < 2) return null;
+  return items.every((item) => itemContainerId(item) === container) ? container : null;
 }
 
 /**
  * A move onto a speaker: `{ contentId, kind, start?, shuffle? }` from the
- * session snapshot, or `{ refusal }` when the session's queue is not a Plex
+ * session snapshot, or `{ refusal }` when the session is not one whole Plex
  * container the hub can play.
  */
 export function speakerHandoffRequest(snapshot) {
-  const container = sessionContainerId(snapshot);
-  const contentId = hubPlayableContentId(container);
+  const contentId = hubPlayableContentId(wholeContainerId(snapshot));
   if (!contentId) return { refusal: 'handoff-unsupported' };
   const start = hubPlayableContentId(snapshot?.currentItem?.contentId);
   const shuffle = snapshot?.config?.shuffle === true;
@@ -191,7 +204,12 @@ export class HubSpeakerLoad {
       return finish();
     };
 
-    const request = adoptSnapshot ? speakerHandoffRequest(adoptSnapshot) : speakerPlayRequest(query);
+    // A move plays the session's container from its current item, so it waits
+    // until the hub honours `start` (SendHubCommand `supports.start`, BULBCAST
+    // B9); before that it would restart the container from track 1.
+    const handoffReady = this.#sendHubCommand?.supports?.start === true;
+    const request = !adoptSnapshot ? speakerPlayRequest(query)
+      : handoffReady ? speakerHandoffRequest(adoptSnapshot) : { refusal: 'no-handoff' };
     const volume = parseVolume(query?.volume);
     this.#logger.info?.('wake-and-load.hub-speaker.start', {
       deviceId, dispatchId, color, contentId: request.contentId ?? null, kind: request.kind ?? null, volume,
