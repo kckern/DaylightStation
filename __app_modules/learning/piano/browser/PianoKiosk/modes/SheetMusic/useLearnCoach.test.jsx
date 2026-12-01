@@ -3,10 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { createCoachPlan, applyCoachEvent } from '../../../../../../../shared/music/learnCoach.mjs';
 
-const h = vi.hoisted(() => ({ user: 'learner4', states: new Map(), calls: [], defer: null }));
+const h = vi.hoisted(() => ({ user: 'learner4', states: new Map(), calls: [], defer: null, logs: [] }));
 vi.mock('../../PianoUserContext.jsx', () => ({ usePianoUser: () => ({ currentUser: h.user }) }));
 vi.mock('../../PianoConfig.jsx', () => ({ usePianoKioskConfigOptional: () => ({ config: { timezone: 'America/Los_Angeles' } }) }));
-vi.mock('../../../../../../../frontend/src/lib/logging/Logger.js', () => ({ default: () => ({ child: () => ({ info() {}, warn() {}, error() {} }) }) }));
+vi.mock('../../../../../../../frontend/src/lib/logging/Logger.js', () => ({ default: () => ({ child: () => ({ info() {}, warn() {}, error() {}, sampled: (...args) => h.logs.push(args) }) }) }));
 vi.mock('../../../../../../../frontend/src/lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => {
   h.calls.push({ path, body, method });
   const user = path.split('/users/')[1].split('/')[0];
@@ -17,7 +17,7 @@ vi.mock('../../../../../../../frontend/src/lib/api.mjs', () => ({ DaylightAPI: a
 import useLearnCoach from './useLearnCoach.js';
 const plan = createCoachPlan({ scoreId: 'files:test.musicxml', fingerprint: 'content-a', segments: [{ id: 'opening', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }], tempoMap: [{ onsetQuarter: 0, bpm: 100 }] });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1 }, verdict: { passed: true }, diagnostics: { expected_notes: 3, matched_notes: 3, wrong_notes: 0, missed_notes: 0 } };
-beforeEach(() => { localStorage.clear();h.user = 'learner4';h.states.clear();h.calls = [];h.defer = null; });
+beforeEach(() => { localStorage.clear();h.user = 'learner4';h.states.clear();h.calls = [];h.defer = null;h.logs = []; });
 
 describe('Learn coaching lifecycle', () => {
   it('loads and saves after React replays the effect lifecycle in StrictMode', async () => {
@@ -92,5 +92,23 @@ describe('the projection\'s household day', () => {
       await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
       expect(result.current.projection.goldOpensOn).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('the piece\'s freshness log', () => {
+  const check = plan.tasks.find((task) => task.assist === 'none');
+  it('logs the whole freshness map once when the piece opens, and nothing for a piece with no coin', async () => {
+    const certified = [1, 2].reduce((state, n) => applyCoachEvent(state, { id: `c${n}`, type: 'outcome', task: check, result: good }, { plan, now: '2026-10-26T18:00:00Z', dayKey: '2026-10-26' }), undefined);
+    h.states.set('learner4', certified);
+    const { result, rerender } = renderHook(() => useLearnCoach({ plan }));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    rerender();
+    const lines = h.logs.filter(([event]) => event === 'piano.learn.freshness.piece');
+    expect(lines).toHaveLength(1);
+    expect(lines[0][1]).toEqual({ scoreId: plan.scoreId, units: { opening: { dueDay: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), level: 0, lapses: 0 } } });
+    h.logs = []; h.user = 'learner5';
+    const other = renderHook(() => useLearnCoach({ plan }));
+    await waitFor(() => expect(other.result.current.loaded).toBe(true));
+    expect(h.logs.filter(([event]) => event === 'piano.learn.freshness.piece')).toHaveLength(0);
   });
 });

@@ -80,7 +80,7 @@ describe('LearnCoach', () => {
   rerender(<LearnCoach {...props} coach={{ ...coach, projection: { ...projection } }} />);
   const calls = h.log.sampled.mock.calls.filter(([event]) => event === 'piano.learn.freshness');
   expect(calls).toHaveLength(1);
-  expect(calls[0][1]).toEqual({ scoreId: 'score', passageId: 'a', level: 0, dueDay: '2026-12-02', due: true });
+  expect(calls[0][1]).toEqual({ scoreId: 'score', passageId: 'a', level: 0, lapses: 0, dueDay: '2026-12-02', due: true });
  });
  it('logs nothing for a unit with no certificate', () => {
   h.log.sampled.mockClear();

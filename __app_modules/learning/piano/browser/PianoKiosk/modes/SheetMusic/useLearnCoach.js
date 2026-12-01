@@ -57,6 +57,16 @@ export default function useLearnCoach({ plan, legacy = {} }) {
   const active = snapshot?.key === key ? snapshot : { state: null, legacy: {}, loaded: currentUser === 'guest', saveStatus: currentUser === 'guest' ? 'guest' : 'loading' };
   const mergedLegacy = useMemo(() => ({ ...legacy, ...active.legacy }), [legacy, active.legacy]);
   const projection = useMemo(() => projectCoach({ plan, state: active.state, legacy: mergedLegacy, dayKey: today }), [plan, active.state, mergedLegacy, today]);
+  // FRESHNESS: one line per piece open with every certified unit's schedule, once the learner's state has loaded, so the
+  // spread of due days (and lapses) can be read per piece in the log store. The per-passage line is LearnCoach's.
+  const freshnessLogged = useRef(null);
+  useEffect(() => {
+    if (!active.loaded || freshnessLogged.current === key) return;
+    const units = Object.fromEntries(Object.entries(projection.freshness ?? {}).filter(([, value]) => value)
+      .map(([id, value]) => [id, { dueDay: value.dueDay, level: value.level, lapses: value.lapses ?? 0 }]));
+    freshnessLogged.current = key;
+    if (Object.keys(units).length) logger.sampled('piano.learn.freshness.piece', { scoreId: plan.scoreId, units }, { maxPerMinute: 20 });
+  }, [active.loaded, key, projection.freshness, plan.scoreId, logger]);
   const send = useCallback((event) => client.enqueue(scope, event, plan).catch((error) => {
     logger.warn('piano.learn.queue-failed', { learnerId: scope.profileId, error: error.message });
     return { saveStatus: 'error' };

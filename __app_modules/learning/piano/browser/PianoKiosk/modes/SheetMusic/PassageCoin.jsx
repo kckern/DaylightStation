@@ -9,8 +9,15 @@ export const BRONZE = '#cd7f32';
 /** A due unit's coin (freshness) keeps this share of its metal's saturation: dulled about 35%, never see-through. */
 export const DULL_SATURATION = 0.65;
 /**
+ * And moves this share of the way toward `DULL_GREY`: the silver coin is nearly achromatic, so desaturating it alone
+ * changed nothing a child could see; a light metal comes out darker and matte.
+ */
+export const DULL_DARKEN = 0.12;
+const DULL_GREY = 0x80;
+/**
  * A colour with its saturation cut to `DULL_SATURATION`, mixed toward its own grey (the luminance weights CSS
- * `saturate()` uses). Drawn into the coin's own fills, so state is never carried by opacity or a filter.
+ * `saturate()` uses), then `DULL_DARKEN` of the way toward a mid grey. Drawn into the coin's own fills, so state is
+ * never carried by opacity or a filter. A mid grey itself is unchanged.
  */
 export function dulled(color, keep = DULL_SATURATION) {
   const hex = typeof color === 'string' ? color.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)?.[1] : null;
@@ -18,7 +25,10 @@ export function dulled(color, keep = DULL_SATURATION) {
   const full = hex.length === 3 ? [...hex].map((char) => char + char).join('') : hex;
   const [r, g, b] = full.match(/../g).map((pair) => parseInt(pair, 16));
   const grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  const mix = (value) => Math.max(0, Math.min(255, Math.round(grey + (value - grey) * keep))).toString(16).padStart(2, '0');
+  const mix = (value) => {
+    const flat = grey + (value - grey) * keep;
+    return Math.max(0, Math.min(255, Math.round(flat + (DULL_GREY - flat) * DULL_DARKEN))).toString(16).padStart(2, '0');
+  };
   return `#${mix(r)}${mix(g)}${mix(b)}`;
 }
 const dullPalette = (metal) => Object.fromEntries(Object.entries(metal).map(([role, color]) => [role, dulled(color)]));
@@ -46,7 +56,8 @@ export function LetterCoin({ state, letter, size = '1em', ring = 'silver', class
     className={`piano-letter-coin${isDull ? ' is-dull' : ''}${className ? ` ${className}` : ''}`} data-state={state} data-ring={state === 'socket' ? ring : undefined}>
     {metal ? <>
       <circle cx="18" cy="19" r="17" fill={metal.rim} />
-      <circle cx="18" cy="17" r="17" fill={metal.light} />
+      {/* A dull coin has no sheen: its light ring takes the face colour, so it reads matte. */}
+      <circle cx="18" cy="17" r="17" fill={isDull ? metal.face : metal.light} />
       <circle cx="18" cy="17" r="13.5" fill={metal.face} stroke={metal.inner} strokeWidth="1.6" />
     </> : <circle className="piano-letter-coin__disc" cx="18" cy="18" r={state === 'socket' ? 15.5 : 16.5} />}
     <text className="piano-letter-coin__letter" x="18" y={metal ? 17.4 : 18.4} textAnchor="middle" dominantBaseline="central"

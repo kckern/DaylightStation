@@ -289,3 +289,28 @@ describe('Stage 4: skipping a review', () => {
     expect(skipped.resume.key).toBe(step(plan, 'b', 'right').key);
   });
 });
+
+describe('Stage 3 review fixes', () => {
+  it('a failed review on a unit that is not due changes nothing', () => {
+    const plan = planOf();
+    const state = silverOf(undefined, plan, 'tail');
+    const review = { ...check(plan, 'tail'), review: true };
+    expect(play(state, plan, review, lost, DAY).retention).toBeUndefined();
+  });
+
+  it('a failed review before the rollout day changes nothing', () => {
+    const plan = planOf(one, OLD_SILVER_POLICY, { rolloutDay: '2026-12-08' });
+    const state = silverOf(undefined, plan, 'tail', '2026-10-01');
+    expect(view(plan, state, '2026-12-07').freshness.tail.due).toBe(false);
+    expect(play(state, plan, { ...check(plan, 'tail'), review: true }, lost, '2026-12-07').retention).toBeUndefined();
+  });
+
+  it('reads only legacy progress for this content: another score version never certifies a unit for freshness', () => {
+    const plan = planOf();
+    const legacy = { fingerprint: { contentSha256: 'another-version' }, learn: { passages: { tail: { complete: true } } } };
+    expect(view(plan, undefined).freshness.tail).toBeNull();
+    const state = ['right', 'left', 'together'].reduce((s, skill) => play(s, plan, step(plan, 'tail', skill), good), undefined);
+    const after = applyCoachEvent(state, { id: 'legacy-check', type: 'outcome', task: check(plan, 'tail'), result: good }, { plan, now: `${DAY}T12:00:00Z`, dayKey: DAY, legacy });
+    expect(after.retention).toBeUndefined();
+  });
+});

@@ -1122,7 +1122,7 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
  * FRESHNESS (Stage 3): the unit's new `state.retention` entry after this take, or null for no change. A proof take refreshes a
  * unit that was certified before it and is due: a hints-off check that counted under the current Silver bar (a 'close' take
  * does not), or a passing mastery (score-tempo Gold) take. Note steps, drills, step-downs, the no-beat step and chosen tempos
- * below mastery never do (the warm-up and chosen tempos return before this). A failed review take lapses the unit. At most one
+ * below mastery never do (the warm-up and chosen tempos return before this). A failed review take on a due unit lapses it. At most one
  * write per unit per household day (`lastDay`). Reviews pay nothing: no achievement or count is touched here.
  */
 function freshnessUpdate(plan, current, task, result, { dayKey, legacy, passed, checkCounted }) {
@@ -1131,14 +1131,17 @@ function freshnessUpdate(plan, current, task, result, { dayKey, legacy, passed, 
   if (!segment) return null;
   const entry = current.retention?.[segment.id] ?? null;
   if (entry?.lastDay === dayKey) return null;
-  const fresh = unitFreshness(plan, current, segmentProjection(plan, current, legacy, segment, dayKey), dayKey);
+  // The legacy record counts only for this content, exactly as projectCoach reads it.
+  const compatibleLegacy = !legacy?.fingerprint?.contentSha256 || legacy.fingerprint.contentSha256 === plan.fingerprint ? legacy : {};
+  const fresh = unitFreshness(plan, current, segmentProjection(plan, current, compatibleLegacy, segment, dayKey), dayKey);
   if (!fresh) return null;
   // A review take is not judged on the unit's bar (it must not move the bar): read what it would have counted.
   const barCheck = task.assist === 'none' ? plan.tasks.find((item) => item.key === task.key && item.unitKind) : null;
   const counted = checkCounted || (barCheck && task.review ? Boolean(silverBarTake(silverBarProgress(barCheck, current, dayKey), result).counted) : false);
   const proof = task.assist === 'none' ? (barCheck ? counted : passed) : Boolean(task.mastery) && task.mode === 'cued' && task.tempoPercent >= 100 && passed;
   if (proof) return fresh.due ? refreshed(entry ?? fresh, dayKey) : null;
-  if (task.review && !passed) return lapsed(entry ?? fresh, dayKey);
+  // Only a due unit lapses: a review played early (the board's Review button, before the rollout day) misses nothing.
+  if (task.review && !passed) return fresh.due ? lapsed(entry ?? fresh, dayKey) : null;
   return null;
 }
 

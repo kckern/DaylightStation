@@ -114,6 +114,15 @@ describe('resolveLearnPlan', () => {
   });
 });
 
+describe('freshness policy', () => {
+  it('is household-only: a category or piece layer never moves the rollout day', () => {
+    expect(resolveLearnPlan({ score: score() }).freshness).toEqual({ rolloutDay: '2026-12-08' });
+    const plan = resolveLearnPlan({ score: score(), defaults: { freshness: { rolloutDay: '2026-12-20' } },
+      category: { freshness: { rolloutDay: '2027-01-01' } }, piece: { freshness: { rolloutDay: '2027-02-01' } } });
+    expect(plan.freshness).toEqual({ rolloutDay: '2026-12-20' });
+  });
+});
+
 describe('skipping policy', () => {
   it('reads the household policy only, so a category or piece layer cannot open steps the server refuses', () => {
     expect(resolveLearnPlan({ score: score() }).skipping).toEqual({ default: 'open-to-silver', learners: {}, pieces: {} });

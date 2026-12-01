@@ -68,6 +68,13 @@ describe('freshness', () => {
     expect(f.dueDay >= '2026-12-08' && f.dueDay <= '2026-12-14').toBe(true);
   });
 
+  it('normalizeFreshness reads the day of a YAML date and of a full timestamp', () => {
+    // js-yaml reads an unquoted `rolloutDay: 2026-12-09` as a Date; the kiosk then receives it as a timestamp string.
+    expect(normalizeFreshness({ rolloutDay: new Date('2026-12-09T00:00:00Z') })).toEqual({ rolloutDay: '2026-12-09' });
+    expect(normalizeFreshness({ rolloutDay: '2026-12-09T00:00:00.000Z' })).toEqual({ rolloutDay: '2026-12-09' });
+    expect(normalizeFreshness({ rolloutDay: new Date('nope') })).toEqual({ rolloutDay: '2026-12-08' });
+  });
+
   it('normalizeFreshness keeps a valid day and replaces anything else with the default', () => {
     expect(normalizeFreshness({ rolloutDay: '2027-01-04' })).toEqual({ rolloutDay: '2027-01-04' });
     expect(normalizeFreshness(undefined)).toEqual({ rolloutDay: '2026-12-08' });

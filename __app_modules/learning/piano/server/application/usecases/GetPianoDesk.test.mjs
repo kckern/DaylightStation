@@ -357,3 +357,15 @@ test('on the day a piece got Silver the strip has no next step and says when Gol
   assert.equal(earlier.goldOpensOn, null);
   assert.equal(earlier.next.passageId, 'm0-3');
 });
+
+// ── Freshness's rollout day is household-only (`sheetmusic.learn.freshness`), as the kiosk reads it ──
+test('reads the rollout day from the household layer only, never a piece override', () => {
+  // A legacy-complete passage has an undated certificate: due from the rollout day, so a past household day makes it a review.
+  const done = { scoreKey: KEY, record: record({ learn: { segments, passages: { ...PROGRESS, 'm0-4': { complete: true } } } }) };
+  const learn = (household, piece) => ({ learn: { freshness: { rolloutDay: household }, pieces: { [SCORE]: { freshness: { rolloutDay: piece } } } } });
+  const reviewed = deskFor({ a: [done] }, { sheetmusic: learn('2026-01-01', '2027-01-01') }).execute().players[0].piece;
+  assert.equal(reviewed.next.passageId, 'm0-4');
+  assert.equal(reviewed.next.skill, 'mastery');
+  const later = deskFor({ a: [done] }, { sheetmusic: learn('2027-01-01', '2026-01-01') }).execute().players[0].piece;
+  assert.notEqual(later.next.skill, 'mastery');
+});

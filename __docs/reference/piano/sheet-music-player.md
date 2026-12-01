@@ -2602,8 +2602,10 @@ coin and never changes a coin's state, shape or words (`STATE_WORDS` is untouche
 A unit's freshness is read from its newest coin: Gold if it has one, else Silver (a passage's Bronze). With no saved
 entry it is level 0, due the household day after that coin was earned (the achievement's `dayKey`). A passing proof
 on or after the due day moves it up one level and due again after that level's interval (the top level stays at 35
-days). A missed review take (a task flagged `review`, such as the retention run) puts it back to level 0, due
-tomorrow, and counts a lapse; the coin stays. Saved per unit in additive state:
+days). A missed review take on a due unit (a task flagged `review`) puts it back to level 0, due tomorrow, and counts a
+lapse; the coin stays. A review missed on a unit that is not due (early, or before the rollout day) changes nothing. A
+lapse is that day's one write for the unit, so the unit stays at level 0 for the rest of that household day, even if a
+later take passes. Saved per unit in additive state:
 `state.retention[unitId] = { level, lapses, lastDay, dueDay }` (read with `?.`; no `COACH_VERSION` change). The
 projection carries `projection.freshness[unitId] = { level, lapses, dueDay, due }`, or null for a unit with no coin.
 
@@ -2617,25 +2619,31 @@ A pass before the due day changes nothing.
 **What the dull coin means.** The unit is due to be played again. On the score's path, the drill's coach rail (also
 the office keyboard-only screen's menu map, which draws the same rail) and the passage board, a due unit's token
 carries `dull: true` (`railModel`, from `projection.freshness`) and its lettered coin is drawn with class `is-dull`:
-the same coin and letter, its metal about 35% less saturated (`dulled` / `DULL_SATURATION` in `PassageCoin.jsx`,
-mixed into the coin's own fills, since state is never carried by opacity or a CSS filter) and no shine animation. The
+the same coin and letter, its metal about 35% less saturated and 12% of the way toward a mid grey (`dulled` /
+`DULL_SATURATION` / `DULL_DARKEN` in `PassageCoin.jsx`), its light sheen ring drawn in the face colour so it reads
+matte, and no shine animation. Silver is nearly achromatic, so the darkening and the missing sheen are what show on a
+joined coin. All of it is mixed into the coin's own fills, since state is never carried by opacity or a CSS filter. The
 home strip's coins come from `passageProgress`, not the rail, and are not dulled.
 
 **Rollout seeding.** A coin earned before freshness existed would otherwise all come due on day one. Any certificate
 whose natural first due day falls before the rollout day (or that has no date, such as a legacy one) is spread over
-the seven days from the rollout day, by a stable hash of the unit id, so its due day never moves. The rollout day is
-config, normalised like the certification policy (`normalizeFreshness`) and carried on the coach plan, so the kiosk,
-the posted plan the server rebuilds and the home desk agree:
+the seven days from the rollout day, by a stable hash of the unit id, so its due day never moves: an undated
+certificate (legacy, or a coin with no achievement behind it) comes due somewhere from the rollout day to six days
+after it. The rollout day is household config only (`sheetmusic.learn.freshness`; a category, piece or learner layer
+is ignored, because it seeds every piece's old coins), normalised like the certification policy (`normalizeFreshness`,
+which also reads a YAML date or a full timestamp as its day) and carried on the coach plan, so the kiosk, the posted
+plan the server rebuilds and the home desk agree:
 
 ```yaml
 sheetmusic:
   learn:
     freshness:
-      rolloutDay: 2026-12-08   # YYYY-MM-DD; anything invalid falls back to this default
+      rolloutDay: '2026-12-08'   # YYYY-MM-DD, quoted; anything invalid falls back to this default
 ```
 
 **Logs.** `piano.learn.freshness` (sampled), once per passage open as soon as the unit has a coin:
-`{ scoreId, passageId, level, dueDay, due }`. Read the spread of seeded due days in the log store before review
+`{ scoreId, passageId, level, lapses, dueDay, due }`; and `piano.learn.freshness.piece` (sampled), once per piece open
+once the learner's state has loaded, with every certified unit: `{ scoreId, units: { <unitId>: { dueDay, level, lapses } } }`. Read the spread of seeded due days in the log store before review
 recommendations are turned on. Tests: `shared/music/learnFreshness.test.mjs`, `shared/music/learnCoach.freshness.test.mjs`,
 `passageRail.test.js`, `PassagePath.test.jsx`, `LearnCoach.test.jsx` and the real-Chromium journey in
 `LearnCoach.journey.test.jsx` (a coin earned yesterday is dull, one earned today is bright, both `data-state="silver"`).

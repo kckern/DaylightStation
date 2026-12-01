@@ -22,15 +22,22 @@ const plus = (dayKey, days) => new Date(Date.parse(`${day(dayKey)}T00:00:00Z`) +
 /** A stable 0-6 day offset for a unit id, so the seeded due days spread over the week and never move. */
 const spread = (id) => [...String(id)].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 7, 0);
 
-/** The freshness policy with anything invalid replaced by its default. */
+/**
+ * The freshness policy with anything invalid replaced by its default. YAML reads an unquoted `rolloutDay: 2026-12-08` as a
+ * Date, which reaches the kiosk as a timestamp string: both are read as their (UTC) day.
+ */
 export function normalizeFreshness(raw) {
-  return { rolloutDay: validDay(raw?.rolloutDay) ? raw.rolloutDay : FRESHNESS_DEFAULTS.rolloutDay };
+  const value = raw?.rolloutDay;
+  const asDay = value instanceof Date ? (Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : null)
+    : typeof value === 'string' ? value.slice(0, 10) : null;
+  return { rolloutDay: validDay(asDay) ? asDay : FRESHNESS_DEFAULTS.rolloutDay };
 }
 
 /**
  * A unit's freshness: `{ level, lapses, dueDay, due }`, or null with no certificate. `certificate` is the unit's
  * newest coin (`{ at, dayKey? }`: Gold if it has one, else Silver); `entry` is its saved `state.retention[id]`.
- * Without an entry the first review is the day after the certificate, unless that falls before the rollout day.
+ * Without an entry the first review is the day after the certificate, unless that falls before the rollout day. An
+ * undated certificate (legacy, or no achievement) is seeded like an early one: due between the rollout day and six days after it.
  */
 export function freshnessOf({ certificate, entry, dayKey, id, rolloutDay = FRESHNESS_DEFAULTS.rolloutDay }) {
   if (!certificate) return null;

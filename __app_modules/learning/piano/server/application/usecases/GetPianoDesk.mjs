@@ -69,8 +69,8 @@ export class GetPianoDesk {
     // The Gold ladder's speeds, household then piece (`pieces.<scoreId>`), as the kiosk resolves them.
     const piece = learn?.pieces?.[scoreId];
     const goldLadder = { tempos: piece?.goldTempos ?? learn?.goldTempos, minBpm: piece?.minBpm ?? learn?.minBpm };
-    // Freshness's rollout day, household then piece, as the kiosk resolves it.
-    const freshness = piece?.freshness ?? learn?.freshness;
+    // Freshness's rollout day: household-only, as the kiosk resolves it.
+    const freshness = learn?.freshness;
     const projection = projectRecord({ record, scoreId, segments, certification, goldLadder, freshness, dayKey });
     const passages = projection.segments.filter((segment) => segment.kind !== 'join').map(passageProgress);
     // A piece someone only opened or tried is not one they are learning.

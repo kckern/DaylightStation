@@ -279,7 +279,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   useEffect(() => {
     if (freshnessLogged.current || !freshness) return;
     freshnessLogged.current = true;
-    logger.sampled('piano.learn.freshness', { scoreId: score.id, passageId: segment.id, level: freshness.level, dueDay: freshness.dueDay, due: freshness.due }, { maxPerMinute: 20 });
+    logger.sampled('piano.learn.freshness', { scoreId: score.id, passageId: segment.id, level: freshness.level, lapses: freshness.lapses ?? 0, dueDay: freshness.dueDay, due: freshness.due }, { maxPerMinute: 20 });
   }, [logger, score.id, segment.id, freshness]);
 
   useEffect(() => {

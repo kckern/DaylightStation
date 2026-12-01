@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('../../../../../../../frontend/src/lib/api.mjs', () => ({ DaylightAPI: api.call }));
 
 import PassagePath from './PassagePath.jsx';
+import { LetterCoin } from './PassageCoin.jsx';
 import PassageBoard from './PassageBoard.jsx';
 import usePieceGemOffer from './usePieceGemOffer.js';
 import { railModel } from './passageRail.js';
@@ -206,6 +207,20 @@ describe('a dull coin (freshness, Stage 3)', () => {
     const shinyFill = shiny.querySelector('svg.piano-letter-coin[data-state="gold"] circle').getAttribute('fill');
     expect(dullFill).not.toBe(shinyFill);
     expect(dullFill).toBe(dulled(shinyFill));
+  });
+});
+
+describe('a dull silver coin reads matte (Stage 3 review)', () => {
+  // Silver is nearly achromatic, so desaturating it alone changes nothing a child can see: the dull coin is darker too.
+  const luminance = (hex) => { const [r, g, b] = hex.slice(1).match(/../g).map((pair) => parseInt(pair, 16)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const coin = (dull) => render(<LetterCoin state="joined" letter="A" dull={dull} />).container.querySelectorAll('svg.piano-letter-coin circle');
+  it('darkens the face by a clear step, and draws the sheen ring in the face colour', () => {
+    const [, freshLight, freshFace] = [...coin(false)].map((circle) => circle.getAttribute('fill'));
+    const [, dullLight, dullFace] = [...coin(true)].map((circle) => circle.getAttribute('fill'));
+    // Relative luminance on the 0-255 scale.
+    expect(luminance(freshFace) - luminance(dullFace)).toBeGreaterThanOrEqual(8);
+    expect(freshLight).not.toBe(freshFace);
+    expect(dullLight).toBe(dullFace);
   });
 });
 
