@@ -517,6 +517,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   // Retention replaces the mastery review (the spec): a mastery review is due daily for every Gold unit and would starve it.
   const review = retentionTask ? { ...retentionTask, review: true, reason: 'retention' } : reviewTask ? { ...reviewTask, review: true } : null;
   const setAsideToday = (id) => Boolean(dayKey) && current.setAside?.[id] === dayKey;
+  // R3: a unit that has stepped back to the no-beat step twice today keeps struggling, certified or not.
+  const regressedTwiceToday = (segment) => Boolean(dayKey) && current.regressions?.[segment.id]?.dayKey === dayKey && current.regressions[segment.id].count >= 2;
   const isJoin = (segment) => segment.kind === 'join';
   const passages = segments.filter((segment) => !isJoin(segment));
   const silverIds = new Set(passages.filter((segment) => segment.certification.silver).map((segment) => segment.id));
@@ -573,7 +575,7 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
     certifications: by((segment) => segment.certification),
     afterSetAside: by((segment) => open.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id ?? null),
     rhythmSkipped: by((segment) => Boolean(current.skippedRhythm?.[segment.id])),
-    canSetAside: by((segment) => !segment.certification.silver && !setAsideToday(segment.id) && missedTwice(current, segment)),
+    canSetAside: by((segment) => !setAsideToday(segment.id) && ((!segment.certification.silver && missedTwice(current, segment)) || regressedTwiceToday(segment))),
     piece: { total: passages.length,
       silver: passages.filter((segment) => segment.certification.silver).length,
       gold: passages.filter((segment) => segment.certification.gold).length,
@@ -864,9 +866,14 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   if (event.type === 'skip-rhythm') return { ...current, revision: current.revision + 1,
     skippedRhythm: { ...current.skippedRhythm, [task.passageId]: dayKey },
     goldResume: current.goldResume?.passageId === task.passageId && current.goldResume?.rhythm ? null : current.goldResume ?? null };
-  if (event.type === 'set-aside') return { ...current, revision: current.revision + 1,
-    setAside: { ...current.setAside, [task.passageId]: dayKey },
-    resume: current.resume?.passageId === task.passageId ? null : current.resume ?? null };
+  if (event.type === 'set-aside') {
+    const { [task.passageId]: _cleared, ...regressions } = current.regressions ?? {};
+    return { ...current, revision: current.revision + 1,
+      setAside: { ...current.setAside, [task.passageId]: dayKey },
+      resume: current.resume?.passageId === task.passageId ? null : current.resume ?? null,
+      goldResume: current.goldResume?.passageId === task.passageId ? null : current.goldResume ?? null,
+      regressions };
+  }
   if (event.type !== 'outcome' || !assessable(event.result, task)) return current;
   const result = event.result;
   if (chosenTempo(task)) return applyChosenTempo(current, task, result, { plan, now, dayKey, id: event.id, slot });
@@ -901,6 +908,11 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   // hard to play: the same task again, never the smaller-task recovery.
   else if (equivalent.slice(-2).length === 2 && equivalent.slice(-2).every((item) => !item.passedCredits.includes(task.key))) {
     next[slot] = task.mode === 'cued' && entryShiftBeats(result) ? task : recovery(plan, task, result, { evidence: next.evidence, dayKey }) ?? task;
+    // R3: each step-back to the no-beat step is counted per unit per day, in saved state (a reload must not reset it).
+    if (next[slot]?.reason === 'no-beat' && next[slot] !== task) {
+      const prior = current.regressions?.[task.passageId];
+      next.regressions = { ...current.regressions, [task.passageId]: { dayKey, count: prior?.dayKey === dayKey ? prior.count + 1 : 1 } };
+    }
   }
   else if (ready(next, task)) next[slot] = null;
   return next;

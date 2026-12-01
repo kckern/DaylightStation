@@ -163,3 +163,56 @@ describe('R1 on joins', () => {
     expect(next.parent.reason).toBe('smaller-join');
   });
 });
+
+describe('R3: the second step-back on one unit in one day offers "come back later", persisted', () => {
+  // Two different timed Gold steps of one unit: the same-parent guard allows one no-beat per step, so the unit's count
+  // is what climbs.
+  const rich = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 100 }] });
+  const steps = (plan) => plan.tasks.filter((t) => t.passageId === 'tail' && t.track === 'gold' && t.mode === 'cued' && !t.rhythm);
+  const twoStepBacks = (plan, dayKey = DAY) => {
+    const [a, b] = steps(plan);
+    let state = twice(undefined, plan, a, lost);
+    state = twice(state, plan, view(plan, state, dayKey).goldResume, good);
+    return { state: twice(state, plan, b, lost), a, b };
+  };
+
+  it('counts step-backs per unit per day in saved state and offers set-aside on the second', () => {
+    const plan = rich();
+    expect(steps(plan).length).toBeGreaterThan(1);
+    let state = twice(undefined, plan, steps(plan)[0], lost);
+    expect(state.regressions.tail).toEqual({ dayKey: DAY, count: 1 });
+    expect(view(plan, state).canSetAside.tail).toBe(false);
+    ({ state } = twoStepBacks(plan));
+    expect(state.regressions.tail).toEqual({ dayKey: DAY, count: 2 });
+    expect(view(plan, state).canSetAside.tail).toBe(true);
+  });
+
+  it('the count does not apply on a new day', () => {
+    const plan = rich();
+    const { state } = twoStepBacks(plan);
+    expect(view(plan, state, '2026-12-02').canSetAside.tail).toBe(false);
+    // A step-back on the new day starts the count again.
+    const [a] = steps(plan);
+    const next = play(state, plan, a, lost, '2026-12-02');
+    expect(next.regressions.tail).toEqual({ dayKey: '2026-12-02', count: 1 });
+  });
+
+  it('a set-aside clears the unit\'s Gold resume and its counter, and records the day', () => {
+    const plan = rich();
+    let { state, b } = twoStepBacks(plan);
+    expect(view(plan, state).goldResume.reason).toBe('no-beat');
+    state = event(state, plan, { type: 'set-aside', task: b });
+    expect(state.goldResume).toBeNull();
+    expect(state.regressions.tail).toBeUndefined();
+    expect(state.setAside.tail).toBe(DAY);
+  });
+
+  it('a certified unit can still be set aside once it has stepped back twice', () => {
+    const plan = rich();
+    let { state } = twoStepBacks(plan);
+    state = { ...state, achievements: { ...state.achievements, ...Object.fromEntries(plan.tasks.filter((t) => t.passageId === 'tail').map((t) => [t.key, { at: 'x', dayKey: DAY, provenance: 'demonstrated', evidenceIds: [] }])) } };
+    const p = view(plan, state);
+    expect(p.segments.find((x) => x.id === 'tail').certification.silver).toBeTruthy();
+    expect(p.canSetAside.tail).toBe(true);
+  });
+});

@@ -66,6 +66,18 @@ describe('acknowledged piano coaching', () => {
       expect(info.find(([name]) => name === 'piano.learn.set-aside')[1]).toMatchObject({ passageId: 'opening' });
     });
 
+    it('round-trips the step-back count (regressions) and clears it on set-aside', async () => {
+      const f = pianoCoachFixture(); const { service } = withLog(f);
+      await service.record('learner4', SCORE, f.outcome('attempt-one'));
+      const key = `learner4/${SCORE}`;
+      const record = f.records.get(key);
+      f.records.set(key, { ...record, learnCoach: { ...record.learnCoach, regressions: { opening: { dayKey: '2026-10-26', count: 2 } } } });
+      await service.record('learner4', SCORE, f.outcome('attempt-two'));
+      expect(f.records.get(key).learnCoach.regressions).toEqual({ opening: { dayKey: '2026-10-26', count: 2 } });
+      await service.record('learner4', SCORE, { plan: f.plan, event: { id: 'aside2', type: 'set-aside', profileId: 'learner4', task: silverTask(f) } });
+      expect(f.records.get(key).learnCoach.regressions).toEqual({});
+    });
+
     it('rejects unknown event types and assist values', async () => {
       const f = pianoCoachFixture(); const { service } = withLog(f);
       await expect(service.record('learner4', SCORE, { plan: f.plan, event: { id: 'x', type: 'other', profileId: 'learner4', task: silverTask(f) } })).rejects.toMatchObject({ status: 400 });
