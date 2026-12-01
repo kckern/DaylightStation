@@ -1,0 +1,201 @@
+// History (job 6): one vertical list of sittings grouped by day. Layout only;
+// colours from the --media-* aliases. Rows and their controls are at least
+// 44px tall; text truncates rather than wraps so a long show name never
+// pushes the ▶ off a phone-width row.
+.history-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  max-width: 880px;
+  min-width: 0;
+
+  .history-title {
+    font-size: 1.5rem;
+    font-weight: 600;
+    color: var(--media-text);
+  }
+
+  .history-day {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mantine-spacing-xs);
+    min-width: 0;
+  }
+
+  .history-day-title {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--media-muted);
+  }
+
+  .history-list,
+  .history-items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .history-sitting {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: var(--mantine-radius-md);
+
+    &[data-open='true'] {
+      background: var(--media-surface);
+      padding-bottom: var(--mantine-spacing-xs);
+    }
+  }
+
+  .history-sitting--skeleton {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--mantine-spacing-sm);
+    padding: 6px var(--mantine-spacing-xs);
+  }
+
+  .history-sitting-row {
+    display: flex;
+    align-items: center;
+    gap: var(--mantine-spacing-xs);
+    min-width: 0;
+  }
+
+  .history-sitting-main,
+  .history-item-main {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--mantine-spacing-sm);
+    min-width: 0;
+    min-height: 56px;
+    padding: 4px var(--mantine-spacing-xs);
+    border-radius: var(--mantine-radius-md);
+    color: var(--media-text);
+
+    &:hover, &:focus-visible { background: var(--media-surface); }
+  }
+
+  .history-item-main { min-height: 44px; }
+
+  .history-pictures {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+
+    // Overlapping, like a small fanned stack: the first picture in front.
+    .history-picture + .history-picture { margin-left: -28px; }
+    .history-picture:nth-child(1) { z-index: 3; }
+    .history-picture:nth-child(2) { z-index: 2; }
+  }
+
+  .history-picture {
+    position: relative;
+    width: 48px;
+    height: 48px;
+    border-radius: var(--mantine-radius-sm);
+    object-fit: cover;
+    background: var(--media-surface);
+    border: 1px solid var(--media-line);
+  }
+
+  .history-picture--icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--media-muted);
+  }
+
+  .history-item-thumb {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--mantine-radius-sm);
+    object-fit: cover;
+    background: var(--media-line);
+  }
+
+  .history-text {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .history-name {
+    font-size: var(--mantine-font-size-sm);
+    font-weight: 500;
+    color: var(--media-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .history-meta {
+    font-size: var(--mantine-font-size-xs);
+    color: var(--media-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .history-faces {
+    flex: 0 0 auto;
+    display: flex;
+
+    img {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1px solid var(--media-line);
+      background: var(--media-surface);
+    }
+
+    img + img { margin-left: -6px; }
+  }
+
+  .history-chevron {
+    flex: 0 0 auto;
+    color: var(--media-muted);
+    transition: transform var(--ds-motion-fast);
+  }
+
+  .history-sitting[data-open='true'] .history-chevron { transform: rotate(180deg); }
+
+  .history-play {
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    color: var(--media-text);
+  }
+
+  .history-items {
+    padding-left: calc(48px + var(--mantine-spacing-sm));
+  }
+
+  .history-item {
+    display: flex;
+    align-items: center;
+    gap: var(--mantine-spacing-xs);
+    min-width: 0;
+  }
+
+  .history-empty {
+    color: var(--media-muted);
+    margin: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .history-chevron { transition: none; }
+  }
+}
+
+@media (max-width: 480px) {
+  .history-view .history-items { padding-left: 0; }
+}

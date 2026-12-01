@@ -185,6 +185,9 @@ export const mediaLog = {
   moveHereSucceeded:      info('move-here.succeeded'),
   moveHereFailed:         warn('move-here.failed'),
   playedEarlierShown:     debug('played-earlier.shown'),
+  // History (job 6): the page read, and a sitting opened to its items.
+  historyShown:           info('history.shown'),
+  historySittingOpened:   info('history.sitting-opened'),
   householdDegradedReload: info('household.degraded-reload'),
   moveHereIgnored:        debug('move-here.ignored'),
   // P0 features (Phase 2a)

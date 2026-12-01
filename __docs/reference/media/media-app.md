@@ -1524,6 +1524,43 @@ contexts plays come from are the things the start page offers to start.
 - *Shows.* Plays grouped into sittings ("Phone · radio · 8:28 to 9:08 · 7
   tracks"), app plays named as their activity.
 - *Interface.* Its own page. The start page carries a link to it.
+- *Built* (2026-12-01): `browse/HistoryView.jsx`, `browse/historyModel.js`,
+  `browse/History.scss`, at `/media?view=history` (a Home-area view, so Back
+  names Home). It reads `GET /api/v1/media/household/history?days=14&limit=60`
+  (technical doc §2.4): two weeks of plays, grouped into sittings and named
+  on the server (`sittingLabel` in `server/domain/playReading.mjs`).
+  - One vertical list under the title "History", grouped by the day a sitting
+    started: "Today", "Yesterday", then dates ("Mon, Nov 30").
+  - One row per sitting, newest first: up to three small pictures from its
+    first items, overlapping (an icon for its kind when none has a picture:
+    a car, a note, a piano, a barbell, a school, a calendar, a list, a film);
+    its name; then "<screen> · 8:28 to 9:08 AM · 7 songs". A sitting of one
+    item reads "<screen> · 7:05 PM", with the item's title after it when the
+    name is not already that title. Counts use the item kind (songs,
+    episodes, films, videos), "things" when the kinds are mixed or unknown.
+  - Names: an occasion by its list ("Family Home Evening"), a routine by its
+    name, an app by its activity ("Piano lesson", "Workout", "School"),
+    ambient listening as "In the car" (the car) or "Music", a media sitting by
+    its first item's series or title. When the plays recorded who was there,
+    their names follow ("Piano lesson · <name>") and their photos
+    (`/static/img/users/<id>`, the generic user photo if one is missing) sit
+    at the row's end.
+  - Media, occasion and ambient rows carry ▶: the list, album or playlist the
+    sitting was played from when it has an id and more than one item, else
+    its first item. App and routine rows have no ▶: that app or routine
+    decides what plays next.
+  - A press on the row opens it in place (one open at a time) to its items,
+    each with picture, title and the time it started, a press to open it,
+    and the full ⋯ verbs (`useItemVerbs`); a play from there records the
+    entry point `{ point: 'history', position }`.
+  - The first read shows five skeleton rows; a failed read is one line,
+    "Couldn't load history.", with Try again; nothing played says "Things
+    played on any screen will show up here."
+  - Rows from before play contexts (2026-12-01) have many null kinds and
+    some missing titles. They still read as words: "Something played", "2
+    things", "Untitled"; no id or "undefined" reaches the page.
+  - Logged: `history.shown {sittings, days, kinds, degraded}` and
+    `history.sitting-opened {kind, surface, count, position}` (info).
 
 ### The header: what, and where
 
@@ -1613,8 +1650,10 @@ was built before this standard. Measured on 2026-12-01:
   items under a minute and items already finished. Since 2026-12-01 it keeps
   only media plays someone would resume, one per series, ranked (see Carry on
   above); usual time and who started it are not yet part of the order.
-- Recent is a flat list in which most entries are single songs and station
-  idents.
+- Recent was a flat list in which most entries were single songs and station
+  idents. Since 2026-12-01 History has its own page of sittings
+  ([History](#the-start-page-section-by-section), job 6, `/media?view=history`), and the
+  start page links to it in place of the Recent row.
 - New and "Usually at this time" are sections for questions the household
   does not ask. The household's occasions exist as programmes and lists but
   have no place on the page.
@@ -2046,6 +2085,7 @@ informational and need no input. Journeys: `screen-tv-input.runtime.test.mjs`.
 | View | Purpose | Reached from |
 |---|---|---|
 | **Home** | The start page: Resume, Playing now on other screens, this screen's suggestions (Favourites, Carry on, Usually (here) at this time, New) and the household's Recent — see [The start page](#the-start-page-and-the-households-memory). | Default; nav; breadcrumb. |
+| **History** | The household's plays on every screen over two weeks, as named sittings grouped by day; a row opens to its items with the full verbs (see "History (job 6)"). | The start page's History link. |
 | **Browse** | Hierarchical catalog listing with artwork or a recognisable placeholder, kind labels, natural part ordering, and a breadcrumb containing every parent. Long collections page automatically as the end approaches; there is no separate load-more hunt. Pages are 50 titles: `GET /api/v1/list/...?take=50&skip=N` returns `{ items, total }`, and for Plex path containers (e.g. `library/sections/6/all`) the page is fetched from Plex itself (`X-Plex-Container-Start/Size`), so a 2,800-title library opens in ~0.3 s instead of sending every title. Each history entry owns `{ path, scrollTop, focusedId, loadedCount }`, captured before drilling into a container or opening Detail through either Details or More → Open detail. Back re-fetches `loadedCount` rows in one request (capped at 1,000) so a row the person had scrolled to exists again, then restores the exact prior collection viewport and triggering row focus. `loadedCount` is a viewport snapshot like `scrollTop`: re-selecting the Browse area ignores it when matching the original root entry. A specific container adds Play / Shuffle / Add at the top and names the current destination. | Nav; container rows; container taps in search. |
 | **Detail** | One item: artwork, what it is and how long ("Movie · 1 hr 56 min", "TV Show · 12 episodes"), description (the source's summary when it has no description), how far each screen has got, one primary Play that names where it plays ("Play on Office Screen" / "Play here"), Play here (when it goes elsewhere) and Play on…, then **More ⋯** with the queue verbs named for their screen, Add on…, Show briefly on…, Quality…, favourite and watched marks. Opening it never plays. | A tap on any row or tile; ⋯ Open detail. |
 | **Now Playing** | Full local transport: seek bar, prev/play-pause/next/stop, volume, the queue panel, the tappable aim line, and the same session controls as a screen's Remote. Hosts the visual output of the player. | The handle; Escape/Back returns (the Back button names where it goes, e.g. "Home" with a back chevron). |
@@ -2072,6 +2112,7 @@ parameters coexist in one URL:
 | `/media?view=detail&contentId=<source:id>` | Item detail |
 | `/media?view=nowPlaying` | Now Playing |
 | `/media?view=fleet` | Fleet |
+| `/media?view=history` | History |
 | `/media?view=peek&deviceId=<id>` | Remote control for a device |
 | `/media?play=<contentId>&shuffle=1&shader=<s>&volume=<v>` | Deep-link autoplay (J9) |
 | `/media?queue=<contentId>` | Deep-link queue append, no autostart |

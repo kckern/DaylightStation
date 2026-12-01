@@ -4,6 +4,7 @@
 const NOUNS = {
   suggestions: 'suggestions',
   recent: 'recent items',
+  history: 'history',
   section: 'this section',
   item: 'this item',
   search: 'search results',
