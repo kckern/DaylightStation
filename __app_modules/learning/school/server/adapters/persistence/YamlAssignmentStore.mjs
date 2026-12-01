@@ -10,10 +10,11 @@
  */
 import path from 'path';
 import yaml from 'js-yaml';
+import { schoolYamlParseCache } from './yamlParseCache.mjs';
 import { IAssignmentStore } from "../../application/ports/IAssignmentStore.mjs";
 import { DomainInvariantError } from '#domains/core/errors/index.mjs';
 import { canonicalizeProgramPolicy } from "../../domain/flashcards/index.mjs";
-import { readDirectoryAsync, readTextFromPath, readTextFromPathAsync, writeFileAtomic } from '#system/utils/FileIO.mjs';
+import { readDirectoryAsync, readTextFromPathAsync, writeFileAtomic } from '#system/utils/FileIO.mjs';
 
 // One flat segment starting alphanumeric: "..", "/", and hidden names cannot
 // match, which is what keeps traversal out (same guard as the sibling stores).
@@ -123,18 +124,15 @@ export class YamlAssignmentStore extends IAssignmentStore {
    * "corrupt", which is what lets `put` refuse to clobber it.
    */
   async #read(learnerId) {
-    let text;
-    try {
-      text = await readTextFromPathAsync(this.#fileFor(learnerId));
-    } catch (err) {
-      if (err?.code === 'ENOENT') { this.#corruptCurrent.delete(learnerId); return null; }
-      this.#markCurrentCorrupt(learnerId);
-      return null;
-    }
+    // Read through School's parse cache: the board's one-learner re-read asks
+    // for this file about sixteen times (every projection, launcher and
+    // gate). A read or parse failure is never kept, so it is answered as
+    // before on every call.
     let raw;
     try {
-      raw = yaml.load(text);
-    } catch {
+      raw = await schoolYamlParseCache.read(this.#fileFor(learnerId));
+    } catch (err) {
+      if (err?.code === 'ENOENT') { this.#corruptCurrent.delete(learnerId); return null; }
       this.#markCurrentCorrupt(learnerId);
       return null;
     }
@@ -163,7 +161,7 @@ export class YamlAssignmentStore extends IAssignmentStore {
   readProgramEnrollment(learnerId, corpusId) {
     if (!isSafeLearnerId(learnerId)) return null;
     try {
-      const raw = yaml.load(readTextFromPath(this.#fileFor(learnerId)));
+      const raw = schoolYamlParseCache.readSync(this.#fileFor(learnerId));
       const found = (Array.isArray(raw?.programs) ? raw.programs : [])
         .find((entry) => entry?.corpusId === corpusId) ?? null;
       return found ? canonicalizeProgramPolicy(found) : null;

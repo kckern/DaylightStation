@@ -48,6 +48,15 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
   // file, and so does any other writer — so a read can never be staler than the
   // disk. Cached events never leave this class: readers get a clone.
   #parsed = new Map();
+  // The household scan in flight (every month's files stat'ed and, when
+  // changed, parsed), shared by every learner's listing that starts while it
+  // runs: a board re-read lists one learner's sessions five times at once
+  // (teacher day, holds, day verdict, preview, term), and each listing walked
+  // all ~270 files. `#writes` counts appends through this store; a listing
+  // never joins a scan that started before an append, so it always sees its
+  // own process's writes.
+  #scan = null;
+  #writes = 0;
 
   constructor(config = {}) {
     super();
@@ -206,10 +215,15 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
       }
       const stored = { ...event, sessionId, seq: maxSeq + 1 };
       events.push(stored);
-      await writeTextFileAsync(path.join(dir, `${sessionId}.yml`), dumpYaml({
-        schema: 'school.work-session/v1', sessionId,
-        startedAt: events[0]?.at ?? null, events,
-      }));
+      this.#writes += 1;
+      try {
+        await writeTextFileAsync(path.join(dir, `${sessionId}.yml`), dumpYaml({
+          schema: 'school.work-session/v1', sessionId,
+          startedAt: events[0]?.at ?? null, events,
+        }));
+      } finally {
+        this.#writes += 1;
+      }
       return stored;
     };
     const queued = this.#writeChain.then(run);
@@ -277,6 +291,29 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
   async #rowsFor(learnerId) {
     if (typeof learnerId !== 'string' || learnerId.trim() === '') return [];
     const out = [];
+    for (const { sessionIds, records } of await this.#scanAll()) {
+      records.forEach((record, index) => {
+        if (record.row.learnerId !== learnerId) return;
+        out.push({ sessionId: sessionIds[index], day: record.row.day, row: { ...record.row.row } });
+      });
+    }
+    return out; // months already newest-first
+  }
+
+  /** The current household scan, joined while it runs (see `#scan`). */
+  #scanAll() {
+    const writes = this.#writes;
+    if (this.#scan && this.#scan.writes === writes) return this.#scan.promise;
+    const scan = { writes, promise: this.#scanMonths() };
+    this.#scan = scan;
+    const settled = () => { if (this.#scan === scan) this.#scan = null; };
+    scan.promise.then(settled, settled);
+    return scan.promise;
+  }
+
+  /** Every month's session records, newest month first, each with its row. */
+  async #scanMonths() {
+    const out = [];
     const listed = new Set();
     for (const month of await this.#months()) {
       let entries;
@@ -293,16 +330,13 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
         listed.add(file);
         return this.#record(file);
       }));
-      records.forEach((record, index) => {
-        record.row ??= YamlWorkSessionDatastore.#rowOf(record.events);
-        if (record.row.learnerId !== learnerId) return;
-        out.push({ sessionId: sessionIds[index], day: record.row.day, row: { ...record.row.row } });
-      });
+      records.forEach((record) => { record.row ??= YamlWorkSessionDatastore.#rowOf(record.events); });
+      out.push({ month, sessionIds, records });
     }
     // A file that is no longer listed (moved, deleted) leaves the cache, so it
     // cannot outgrow what is on disk.
     for (const file of this.#parsed.keys()) if (!listed.has(file)) this.#parsed.delete(file);
-    return out; // months already newest-first
+    return out;
   }
 
   /** @inheritdoc */

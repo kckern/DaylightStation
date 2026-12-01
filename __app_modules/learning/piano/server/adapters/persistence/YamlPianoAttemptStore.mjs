@@ -49,6 +49,10 @@ export class YamlPianoAttemptStore {
   // cached file of every user on each listing: ~0.3 s per status-board
   // refresh, CPU profile 2026-11-30).
   #cachedByRoot = new Map();
+  // day folder -> { signature, files }: its .yml paths, until the folder changes.
+  #dayFiles = new Map();
+  // attempts root -> the last listing (see #listAll).
+  #listings = new Map();
 
   constructor({ usersDir, clock = () => new Date() }) {
     this.usersDir = usersDir;
@@ -165,18 +169,60 @@ export class YamlPianoAttemptStore {
     if (!SEGMENT_RE.test(String(userId))) return [];
     const root = path.join(this.usersDir, String(userId), 'apps', 'piano', 'attempts');
     if (!fileExists(root)) return [];
-    const files = readDirectory(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(entry.name))
-      .sort((a, b) => b.name.localeCompare(a.name))
-      .flatMap((day) => readDirectory(path.join(root, day.name))
-        .filter((name) => name.endsWith('.yml'))
-        .map((name) => path.join(root, day.name, name)));
-    this.#forgetMissing(files);
-    return files
-      .map((file) => (shared ? this.#readShared(file) : this.#read(file)))
+    // Voided records are filtered after the (stable) sort, which orders the
+    // survivors exactly as filtering first did; copies are made after the
+    // slice, which hands out the same records as copying every one first.
+    return this.#listAll(root)
       .filter((attempt) => includeVoided || !attempt?.voided)
-      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
-      .slice(0, Math.max(0, limit));
+      .slice(0, Math.max(0, limit))
+      .map((attempt) => (shared ? attempt : structuredClone(attempt)));
+  }
+
+  /**
+   * Every record under one user's root, shared and frozen, newest first.
+   *
+   * Exact on every call: each file is still stat'ed (`#readShared`), so an
+   * edit by anyone, in place or by rename, is seen at once. What is kept is
+   * the work around the stats (2026-11-30: ~45 ms per listing of a ~1,900-file
+   * history, three or four listings per status-board re-read):
+   * - each day folder's file list, until the folder's own signature changes
+   *   (a file added, removed or renamed into it changes it);
+   * - the sorted listing, reused while every file resolves to the very record
+   *   it held last time (same files, same order, unchanged signatures).
+   */
+  #listAll(root) {
+    const days = readDirectory(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(entry.name))
+      .sort((a, b) => b.name.localeCompare(a.name));
+    let sameFiles = true;
+    const lists = days.map((day) => {
+      const dir = path.join(root, day.name);
+      const signature = fileSignature(dir);
+      const cached = this.#dayFiles.get(dir);
+      if (signature && cached?.signature === signature) return cached.files;
+      sameFiles = false;
+      const files = readDirectory(dir).filter((name) => name.endsWith('.yml')).map((name) => path.join(dir, name));
+      if (signature) this.#dayFiles.set(dir, { signature, files });
+      else this.#dayFiles.delete(dir);
+      return files;
+    });
+    const memo = this.#listings.get(root);
+    if (!memo || memo.lists.length !== lists.length || lists.some((files, i) => files !== memo.lists[i])) sameFiles = false;
+    const files = sameFiles ? memo.files : lists.flat();
+    if (!sameFiles) {
+      this.#forgetMissing(files);
+      // A day folder that is gone leaves the folder cache too.
+      const present = new Set(days.map((day) => path.join(root, day.name)));
+      for (const dir of this.#dayFiles.keys()) {
+        if (path.dirname(dir) === root && !present.has(dir)) this.#dayFiles.delete(dir);
+      }
+    }
+    const inFileOrder = files.map((file) => this.#readShared(file));
+    if (sameFiles && inFileOrder.every((record, i) => record === memo.inFileOrder[i])) return memo.sorted;
+    const sorted = [...inFileOrder]
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    this.#listings.set(root, { lists, files, inFileOrder, sorted });
+    return sorted;
   }
 
   /**

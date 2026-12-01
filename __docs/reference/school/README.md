@@ -283,13 +283,19 @@ the cache.
 
 | Store | Why |
 |-------|-----|
-| `YamlWorkSessionDatastore` (`records/sessions/`) | A learner's listing has no index (the learner is inside each file), so every `listForLearner` / `listOpenForLearner` read and reduced **every** session in the household. Now a listing is one stat per file plus the cached reduced row. |
+| `YamlWorkSessionDatastore` (`records/sessions/`) | A learner's listing has no index (the learner is inside each file), so every `listForLearner` / `listOpenForLearner` read and reduced **every** session in the household. Now a listing is one stat per file plus the cached reduced row, and listings that start while a household scan is running share it (a board re-read lists one learner five times at once). A listing never joins a scan that started before an append through the store. |
 | `YamlCurriculumDatastore` (`content/school/`) | `CurriculumAccess` rebuilds its snapshot every 15 s; each rebuild parsed all ~430 curriculum files twice (one pass synchronous). Edits are still seen on the next rebuild. |
 | `YamlReviewQueue` (`runtime/review/`) | `listPending` (teacher day) read every live queue file synchronously on each call. |
-| `YamlPianoAttemptStore` (piano, used by School's piano course) | Already cached, but cloned the whole history per call. `list`/`listRecent` take `shared: true` to get the cached records, deep-frozen, without cloning. `PianoLearningService.requirementStatus(es)` and the teacher day's piano activity use it; only the matching attempts are copied out. Pruning entries for deleted files walks only that user's cached files (it walked every user's on each listing). |
-| `YamlLexiconRepository` (card-ladder word lexicons, media mount) | Every card-ladder deck read expands its lexicon, several times per agenda projection, and each expansion re-parsed and re-validated the whole word list (about 11% of a board refresh). The validated lexicon is kept; callers get copies. |
+| `YamlPianoAttemptStore` (piano, used by School's piano course) | Already cached, but cloned the whole history per call. `list`/`listRecent` take `shared: true` to get the cached records, deep-frozen, without cloning. `PianoLearningService.requirementStatus(es)` and the teacher day's piano activity use it; only the matching attempts are copied out. Pruning entries for deleted files walks only that user's cached files (it walked every user's on each listing). A listing still stats every file, but keeps each day folder's file list until the folder changes and reuses the sorted listing while every file resolves to the record it held (a ~1,900-file history went from ~45 to ~26 ms per listing). |
+| `YamlLexiconRepository` (card-ladder word lexicons, media mount) | Every card-ladder deck read expands its lexicon, several times per agenda projection, and each expansion re-parsed and re-validated the whole word list (about 11% of a board refresh). The validated lexicon is kept; callers get copies, except deck expansion, which only reads it (`getLexicon(ref, { shared: true })`). |
+| School's other YAML stores, through `adapters/persistence/yamlParseCache.mjs` | One shared, bounded cache (4,096 files, least recently used out) for files a board re-read used to parse again and again: a learner's assignment file (about sixteen reads per re-read), card-ladder status/day/tuning files, the language-study log and progress, learning-evidence days, the book log shelf, program-day files and the term-verdict file. A read or parse failure is never kept; the stores that report corrupt or unreadable files fall back to their own uncached read on any failure, so those answers are unchanged. |
 | `YamlLearningContentRepository` (decks, banks, documents, actions) | A lookup by id parses every file on its shelf to find the id. Each file's parse is kept; matches are still handed out as copies. |
-| `YamlTokenRegistry` (`runtime/tokens/`, walk only) | `liveAccessCodes` walks every token record on each agenda build and preview (several hundred files). The walk keeps each record's parse; `get()` still reads the file. |
+| `YamlTokenRegistry` (`runtime/tokens/`, walk only) | `liveAccessCodes` walks every token record on each agenda build and preview (several hundred files). The walk keeps each record's parse; `get()` still reads the file. The records are stat'ed (and, when changed, read) 32 at a time and then handled in directory order: one at a time, the walk was ~150 ms of waiting per preview. |
+
+Two more of the same kind, outside the stores: `offsetMinutesFor` (study-day
+arithmetic) keeps each timezone's offset per UTC minute (every transition since
+1970 falls on a whole minute), and the teacher day reads a learner's session
+events side by side rather than one file round trip after another.
 
 Measured 2026-11-30 against a copy of the household's own files (warm reads):
 a learner's session listing went from 0.5 to 1.8 s down to about 20 ms, the
@@ -349,6 +355,23 @@ every learner's cold projection at once (5-9 s on 2026-11-30). A failed read is
 logged (`school.day-read.warm-failed`) and skipped; the run ends with
 `school.day-read.warmed`. `DAYLIGHT_SCHOOL_WARM_READS=off` turns it off.
 
+**Ready before the board asks.** The index tells listeners which answers an
+invalidation dropped and whether anyone had read each one
+(`onInvalidate`). `SchoolDayReadPrefetch` (wired in `lifecycle-runtime.mjs`)
+recomputes that learner's live-day board answers on the next turn: the
+teacher-day evidence row (`GetTeacherToday.prepare`, which skips the live
+activity reads) and the JSON preview, named for the live day and live. The bus
+runs this before the WebSocket broadcast leaves, so the board's re-read joins a
+computation already under way or finds the answer kept. Only answers someone
+read are refilled, so with nobody watching the chain stops after one
+recompute; past days, PNGs and economy-keyed answers are left for their next
+reader. Learners are prefetched one at a time; evidence that lands mid-round
+queues one more round (the running answer is not kept). A failed read logs
+`school.day-read.prefetch-failed` (warn); each round logs
+`school.day-read.prefetched` (debug, with `durationMs`).
+`DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off` turns it off. The index keys live in
+one place (`dayReadKeys`), shared by the readers and the prefetcher.
+
 A computation that was running when its learner's evidence arrived reaches the
 readers that joined it but is never kept. Failures are not kept. Readers get
 copies. The index serves display reads only: the day-complete and piano lesson
@@ -362,6 +385,19 @@ day went from 30-160 ms to 6-26 ms and an agenda preview from 110-470 ms to
 from 0.8-1.0 s to about 90 ms. A board re-read after one learner's event recomputes that
 learner only. The answers were identical, field for field, cold, kept and
 recomputed, for the live day and five named days.
+
+The event re-read itself (one learner's teacher-day row plus the JSON preview
+for the live day, after a `school` event drops them) was then cut by the parse
+caches, the parallel token walk and session-event reads, the shared session
+scan, the piano listing and the prefetch above. Measured 2026-11-30 on the same
+copy, base and change run alternately on a heavily loaded host (load average
+35-55): median 1.39 s wall / 0.95 s main-thread CPU before, 0.59 s / 0.48 s
+after; at a load average near 9 the before figures were 0.1-0.46 s per learner
+and the after figures 0.05-0.22 s. The prefetch adds the head start between the
+bus and the Portal's request on top. Every teacher-day row, preview, day
+verdict, piano lesson gate, session listing, token set and piano listing was
+byte-identical before and after (451 answers: four learners, live and eight
+named days, cold, kept and recomputed).
 
 Quiz and flashcard tallies are **never merged**: one is server-graded evidence,
 the other a self-report.

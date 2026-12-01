@@ -522,6 +522,44 @@ try {
     setTimeout(() => { warm.run().catch(() => {}); }, 60_000).unref?.();
   }
 
+  // Recompute a learner's board answers the moment new evidence drops them
+  // (SchoolDayReadPrefetch): the index hears the event before the Portal
+  // does, so the board's re-read joins a computation already running. Only
+  // the live day's teacher-day row and JSON preview, and only answers someone
+  // was reading. Off with DAYLIGHT_SCHOOL_DAY_READ_PREFETCH=off.
+  if (dependencies.schoolLifecycle?.dayReadIndex && (getTeacherToday || agendaResource?.previewData)
+    && process.env.DAYLIGHT_SCHOOL_DAY_READ_PREFETCH !== 'off') {
+    const { SchoolDayReadPrefetch } = await import("../application/SchoolDayReadPrefetch.mjs");
+    const { dayReadKeys } = await import("../application/SchoolDayReadIndex.mjs");
+    const liveDay = () => agendaResource?.liveStudyDay?.() ?? null;
+    const preview = (named) => ({
+      name: named ? 'agenda-preview' : 'agenda-preview-live',
+      keys: (day) => [dayReadKeys.agendaPreview(day, { named, economy: false })],
+      read: (learnerId) => agendaResource.previewData({
+        learnerId, learnerName: agendaResource.learnerName(learnerId), studyDay: named ? liveDay() : null, economy: false,
+      }),
+    });
+    new SchoolDayReadPrefetch({
+      index: dependencies.schoolLifecycle.dayReadIndex,
+      liveStudyDay: liveDay,
+      reads: [
+        getTeacherToday && {
+          name: 'teacher-day',
+          keys: (day) => [dayReadKeys.teacherDay(day)],
+          // The evidence row only: the board's own read does the live
+          // activity reads (book log, piano, fitness), which are never kept.
+          read: (learnerId) => getTeacherToday.prepare({ learnerId }),
+        },
+        // The board names the day it shows; the console's Today reads it live.
+        agendaResource?.previewData && preview(true),
+        agendaResource?.previewData && preview(false),
+      ].filter(Boolean),
+      // Past the publisher's turn, before the Portal's request can arrive.
+      schedule: (run) => { setImmediate(run); },
+      logger: schoolLifecycleLogger,
+    }).start();
+  }
+
   // Printable report card (Task 7, spec R5b adequacy MUST 2) — a bespoke
   // pdfkit renderer under `1_rendering/school/reportcard/`, sharing the
   // `documents/` theme's fonts but none of the block-pipeline machinery.

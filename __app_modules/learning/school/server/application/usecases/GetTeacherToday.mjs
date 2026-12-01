@@ -12,6 +12,7 @@ import { ValidationError } from '#domains/core/errors/index.mjs';
 import { projectReadingActivity, readingMinutes } from "../../domain/readingActivity.mjs";
 import { projectFitnessActivity } from "../../domain/fitnessActivity.mjs";
 import { curriculumPosterRef, schoolArtifactRef } from '#apps/common/resources/publicResourceRefs.mjs';
+import { dayReadKeys } from "../SchoolDayReadIndex.mjs";
 
 const DEFAULT_BOUNDARY_HOUR = 4;
 // A session has something reviewable only once it has been submitted; before
@@ -192,9 +193,12 @@ export class GetTeacherToday {
     const processedToday = [];
     const reduced = [];
 
-    for (const row of indexRows) {
-      // eslint-disable-next-line no-await-in-loop
-      const events = await this.#sessions.readEvents(row.sessionId);
+    // Every session's events are requested at once and then handled in index
+    // order. One at a time, a learner's ~140 sessions were ~140 sequential
+    // filesystem round trips on every row build (2026-11-30).
+    const eventsByRow = await Promise.all(indexRows.map((row) => this.#sessions.readEvents(row.sessionId)));
+    for (const [rowIndex, row] of indexRows.entries()) {
+      const events = eventsByRow[rowIndex];
       if (!events.length) continue;
       const state = reduceSession(events);
       reduced.push(state);
@@ -309,7 +313,19 @@ export class GetTeacherToday {
     };
   }
 
-  async execute({ studyDay = null, version = 'v1', learnerId = null } = {}) {
+  /**
+   * Build and keep each scoped learner's v2 evidence row in the day-read
+   * index, and nothing else: no activity reads, no answer. The prefetcher
+   * (`SchoolDayReadPrefetch`) calls it when new evidence drops a row, so the
+   * board's re-read finds the row ready; the board's own read still does the
+   * live activity reads. Without an index there is nothing to keep.
+   */
+  async prepare({ studyDay = null, learnerId = null } = {}) {
+    if (!this.#dayReadIndex) return;
+    await this.execute({ studyDay, version: 'v2', learnerId, coreOnly: true });
+  }
+
+  async execute({ studyDay = null, version = 'v1', learnerId = null, coreOnly = false } = {}) {
     const isV2 = version === 'v2' || studyDay !== null;
     const nowMs = this.#clock().getTime();
     const selectedStudyDay = studyDay ?? studyDayForInstant(nowMs, {
@@ -347,7 +363,7 @@ export class GetTeacherToday {
     // have STARTED inside today's study window; `projectFitnessActivity`
     // re-dates each one by its start and drops the rest.
     let fitnessSessionsToday = null;
-    if (isV2 && this.#fitnessSessions) {
+    if (isV2 && this.#fitnessSessions && !coreOnly) {
       try {
         fitnessSessionsToday = await this.#fitnessSessions.listSessionsInRange(
           selectedStudyDay, addStudyDays(selectedStudyDay, 1),
@@ -372,8 +388,9 @@ export class GetTeacherToday {
       });
       // eslint-disable-next-line no-await-in-loop
       const core = isV2 && this.#dayReadIndex
-        ? await this.#dayReadIndex.read(learner.id, `teacher-day|${selectedStudyDay}|${studyDay ? 'as-of' : 'live'}`, buildCore)
+        ? await this.#dayReadIndex.read(learner.id, dayReadKeys.teacherDay(selectedStudyDay, { asOf: Boolean(studyDay) }), buildCore)
         : await buildCore();
+      if (coreOnly) continue;
       const { sessions, processedToday, attention, reflections, dayCompletion } = core;
       let readingActivity = { status: 'unavailable', studyDay: selectedStudyDay, hasActivity: null };
       if (isV2 && this.#bookLog) {

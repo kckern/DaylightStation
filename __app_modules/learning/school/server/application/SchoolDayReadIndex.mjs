@@ -34,6 +34,15 @@
  * disk by another process, a course gaining an episode in Plex. Whatever goes
  * stale that way heals within it.
  *
+ * READY BEFORE THE BOARD ASKS. `onInvalidate(listener)` hears which kept
+ * answers an invalidation dropped, and whether anyone had read each one
+ * (`consumed`). The prefetcher (`SchoolDayReadPrefetch`) recomputes the live
+ * day's board answers for that learner straight away, so the board's re-read,
+ * which the same event triggers over the WebSocket, joins a computation that
+ * is already running or finds the answer kept. `expectPrefetch` marks the
+ * keys a prefetch is about to fill: an answer only the prefetcher has read is
+ * not `consumed`, so nobody watching means no prefetch chain.
+ *
  * NOT FOR GATES. This serves read-only display surfaces. The day-complete
  * gate, the piano lesson gate, the agenda that prints and every scan path keep
  * computing their answers directly.
@@ -45,11 +54,32 @@ export const DEFAULT_DAY_READ_MAX_AGE_MS = 30 * 60_000;
 const DEFAULT_MAX_ENTRIES = 512;
 const SEP = '\u0000';
 
+/**
+ * The keys the day reads are kept under: one place, so the readers that fill
+ * them (`GetTeacherToday`, `SchoolLifecycleAgendaResource`) and the prefetcher
+ * that refills them cannot drift apart.
+ */
+export const dayReadKeys = Object.freeze({
+  /** A learner's teacher-day evidence row: `asOf` when a study day was named. */
+  teacherDay: (day, { asOf = false } = {}) => `teacher-day|${day}|${asOf ? 'as-of' : 'live'}`,
+  /** The agenda preview as data. */
+  agendaPreview: (day, { named = false, economy = true } = {}) => [
+    'agenda-preview', day, named ? 'named' : 'live', economy ? 'economy' : 'plain',
+  ].join('|'),
+  /** The agenda preview rendered to PNG. */
+  agendaPng: (day, { named = false, economy = true, learnerName = '' } = {}) => [
+    'agenda-png', day, named ? 'named' : 'live', economy ? 'economy' : 'plain', learnerName ?? '',
+  ].join('|'),
+});
+
 export class SchoolDayReadIndex {
   #entries = new Map(); // `${learnerId}${SEP}${key}` -> entry
   #byLearner = new Map(); // learnerId -> Set<entryKey>
   #maxAgeMs; #maxEntries; #now; #logger;
   #stats = { hits: 0, joins: 0, misses: 0, invalidations: 0 };
+  #listeners = new Set();
+  /** entry keys a prefetch is about to fill (see `expectPrefetch`). */
+  #prefetching = new Set();
 
   constructor({
     maxAgeMs = DEFAULT_DAY_READ_MAX_AGE_MS, maxEntries = DEFAULT_MAX_ENTRIES,
@@ -81,6 +111,7 @@ export class SchoolDayReadIndex {
     }
     if (entry) {
       if (entry.settled) this.#stats.hits += 1; else this.#stats.joins += 1;
+      entry.consumed = true;
       // Refresh LRU order.
       this.#entries.delete(entryKey);
       this.#entries.set(entryKey, entry);
@@ -88,7 +119,9 @@ export class SchoolDayReadIndex {
     }
     this.#stats.misses += 1;
     const startedAt = this.#now();
-    entry = { settled: false, at: startedAt, promise: null };
+    // A miss the prefetcher announced is not a reader; anyone after it is.
+    const consumed = !this.#prefetching.delete(entryKey);
+    entry = { settled: false, at: startedAt, promise: null, consumed };
     entry.promise = Promise.resolve().then(compute);
     this.#entries.set(entryKey, entry);
     if (!this.#byLearner.has(learnerId)) this.#byLearner.set(learnerId, new Set());
@@ -119,18 +152,64 @@ export class SchoolDayReadIndex {
     if (!keys?.size) return;
     this.#stats.invalidations += 1;
     const marker = scope ? `|${scope}|` : null;
+    const dropped = [];
     for (const entryKey of [...keys]) {
       if (marker && !`${entryKey}|`.includes(marker)) continue;
+      dropped.push(this.#droppedOf(entryKey));
       this.#drop(learnerId, entryKey);
     }
+    this.#notify(learnerId, dropped);
   }
 
   /** A household-wide change (the calendar, a pass mark): drop everything. */
   invalidateAll() {
     if (!this.#entries.size) return;
     this.#stats.invalidations += 1;
+    const byLearner = new Map();
+    for (const [learnerId, keys] of this.#byLearner) {
+      byLearner.set(learnerId, [...keys].map((entryKey) => this.#droppedOf(entryKey)));
+    }
     this.#entries.clear();
     this.#byLearner.clear();
+    for (const [learnerId, dropped] of byLearner) this.#notify(learnerId, dropped);
+  }
+
+  /**
+   * Hear every invalidation that dropped something:
+   * `listener({ learnerId, dropped: [{ key, consumed }] })`. A listener that
+   * throws is logged and skipped; it never fails the invalidation.
+   * @returns {() => void} unsubscribe
+   */
+  onInvalidate(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  }
+
+  /**
+   * The prefetcher is about to read these keys for this learner: the miss each
+   * read makes is the prefetcher's, not a reader's. Returns a function that
+   * forgets whichever marks no miss used (the read was a hit, or failed early).
+   */
+  expectPrefetch(learnerId, keys = []) {
+    const marked = keys.map((key) => `${learnerId}${SEP}${key}`);
+    for (const entryKey of marked) this.#prefetching.add(entryKey);
+    return () => { for (const entryKey of marked) this.#prefetching.delete(entryKey); };
+  }
+
+  #droppedOf(entryKey) {
+    return { key: entryKey.slice(entryKey.indexOf(SEP) + 1), consumed: this.#entries.get(entryKey)?.consumed === true };
+  }
+
+  #notify(learnerId, dropped) {
+    if (!dropped.length) return;
+    for (const listener of this.#listeners) {
+      try {
+        listener({ learnerId, dropped });
+      } catch (error) {
+        this.#logger?.warn?.('school.day-read.listener-failed', { learnerId, error: error?.message });
+      }
+    }
   }
 
   /** Counters since construction, for diagnostics. */

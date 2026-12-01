@@ -97,4 +97,22 @@ describe('GetTeacherToday — day-read index', () => {
     await teacherDay.execute();
     expect(p.sessions.listForLearner).toHaveBeenCalledTimes(4);
   });
+
+  it('prepare keeps one learner\'s row without any live activity read, and the next read hits it', async () => {
+    const p = ports();
+    const index = new SchoolDayReadIndex();
+    const teacherDay = useCase(p, index);
+    await teacherDay.prepare({ learnerId: 'learner4' });
+    expect(p.sessions.listForLearner.mock.calls.map(([id]) => id)).toEqual(['learner4']);
+    expect(p.bookLog.listForLearner).not.toHaveBeenCalled();
+    expect(p.pianoDayActivity.forLearnerDay).not.toHaveBeenCalled();
+    const read = await teacherDay.execute({ version: 'v2', learnerId: 'learner4' });
+    expect(p.sessions.listForLearner).toHaveBeenCalledTimes(1);
+    expect(strip(read)).toEqual(strip(await useCase(ports()).execute({ version: 'v2', learnerId: 'learner4' })));
+    // Without an index there is nothing to keep, so nothing is read.
+    const bare = ports();
+    await useCase(bare).prepare({ learnerId: 'learner4' });
+    expect(bare.sessions.listForLearner).not.toHaveBeenCalled();
+  });
 });
+

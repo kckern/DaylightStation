@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SchoolDayReadIndex } from "./SchoolDayReadIndex.mjs";
+import { SchoolDayReadIndex, dayReadKeys } from "./SchoolDayReadIndex.mjs";
 
 function deferred() {
   let resolve; let reject;
@@ -116,4 +116,47 @@ describe('SchoolDayReadIndex', () => {
     await index.read(null, 'k', compute);
     expect(compute).toHaveBeenCalledTimes(2);
   });
+
+  it('tells listeners what an invalidation dropped, and whether anyone had read it', async () => {
+    const index = new SchoolDayReadIndex();
+    const heard = [];
+    const stop = index.onInvalidate((change) => heard.push(change));
+    const compute = async () => ({ ok: true });
+    await index.read('learner1', 'read-by-a-reader', compute);
+    const forget = index.expectPrefetch('learner1', ['prefetched']);
+    await index.read('learner1', 'prefetched', compute);
+    forget();
+    index.invalidate('learner1');
+    expect(heard).toEqual([{ learnerId: 'learner1', dropped: [
+      { key: 'read-by-a-reader', consumed: true }, { key: 'prefetched', consumed: false },
+    ] }]);
+    // A reader that hits a prefetched answer consumes it.
+    index.expectPrefetch('learner1', ['prefetched'])();
+    const forget2 = index.expectPrefetch('learner1', ['prefetched']);
+    await index.read('learner1', 'prefetched', compute);
+    forget2();
+    await index.read('learner1', 'prefetched', compute);
+    await index.read('learner2', 'k', compute);
+    index.invalidateAll();
+    expect(heard.slice(1)).toEqual([
+      { learnerId: 'learner1', dropped: [{ key: 'prefetched', consumed: true }] },
+      { learnerId: 'learner2', dropped: [{ key: 'k', consumed: true }] },
+    ]);
+    // Nothing dropped, nothing heard; a listener that throws is only logged.
+    index.invalidate('learner1');
+    expect(heard).toHaveLength(3);
+    index.onInvalidate(() => { throw new Error('boom'); });
+    await index.read('learner1', 'k', compute);
+    expect(() => index.invalidate('learner1')).not.toThrow();
+    expect(heard).toHaveLength(4);
+    stop();
+  });
+
+  it('keeps the keys its readers build (dayReadKeys)', () => {
+    expect(dayReadKeys.teacherDay('2026-11-30')).toBe('teacher-day|2026-11-30|live');
+    expect(dayReadKeys.teacherDay('2026-11-30', { asOf: true })).toBe('teacher-day|2026-11-30|as-of');
+    expect(dayReadKeys.agendaPreview('2026-11-30', { named: true, economy: false })).toBe('agenda-preview|2026-11-30|named|plain');
+    expect(dayReadKeys.agendaPng('2026-11-30', { learnerName: 'A' })).toBe('agenda-png|2026-11-30|live|economy|A');
+  });
 });
+

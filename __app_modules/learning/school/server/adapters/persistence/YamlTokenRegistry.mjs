@@ -107,6 +107,25 @@ function outranks(record, body, existing) {
 }
 
 
+/** How many record reads a walk keeps in flight. */
+const WALK_CONCURRENCY = 32;
+
+/** `fn` over every item, at most {@link WALK_CONCURRENCY} at once; results in input order. */
+async function readAllBounded(items, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      // eslint-disable-next-line no-await-in-loop
+      results[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(WALK_CONCURRENCY, items.length) }, worker));
+  return results;
+}
+
 export class YamlTokenRegistry extends ITokenRegistry {
   #configService;
   #writeChain = Promise.resolve();
@@ -294,15 +313,23 @@ export class YamlTokenRegistry extends ITokenRegistry {
     } catch {
       return { removed: 0, kept: 0 }; // no directory yet: nothing ever minted
     }
+    // Every record's stat (and, when it changed, its parse) is requested at
+    // once, a bounded number in flight, and the results are then handled in
+    // directory order exactly as before. One at a time, several hundred
+    // filesystem round trips made `liveAccessCodes` ~150 ms of waiting on
+    // every agenda build and preview (2026-11-30).
+    const reads = await readAllBounded(names, (name) => (name.endsWith('.yml')
+      ? this.#walkRead(name).then((raw) => ({ raw }), (error) => ({ error }))
+      : null));
     let removed = 0;
     let kept = 0;
-    for (const name of names) {
+    for (const [i, name] of names.entries()) {
       let expired = false;
       let record = null;
       if (name.endsWith('.yml')) {
         try {
-          // eslint-disable-next-line no-await-in-loop
-          const raw = await this.#walkRead(name);
+          if (reads[i].error) throw reads[i].error;
+          const { raw } = reads[i];
           record = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
           const expiresMs = Date.parse(raw?.expiresAt ?? '');
           // Unparseable, corrupt, or unexpiring records are all KEPT: deletion

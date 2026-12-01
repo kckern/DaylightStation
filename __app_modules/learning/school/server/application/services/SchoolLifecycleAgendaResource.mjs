@@ -1,3 +1,5 @@
+import { dayReadKeys } from "../SchoolDayReadIndex.mjs";
+
 /** Agenda construction and PNG rendering without exposing renderers or roster ports to HTTP. */
 export class SchoolLifecycleAgendaResource {
   /**
@@ -41,10 +43,9 @@ export class SchoolLifecycleAgendaResource {
     // Everything the answer varies by, besides the learner's evidence: the
     // day, whether it was named (a named day plans at its midpoint, a live one
     // at the clock), and the economy flag the use case was asked with.
-    const key = [
-      'agenda-preview', day, command.studyDay == null ? 'live' : 'named',
-      command.economy === false ? 'plain' : 'economy',
-    ].join('|');
+    const key = dayReadKeys.agendaPreview(day, {
+      named: command.studyDay != null, economy: command.economy !== false,
+    });
     return this.previewIndex.read(learnerId, key, compute);
   }
   /**
@@ -63,10 +64,9 @@ export class SchoolLifecycleAgendaResource {
     const day = command?.studyDay ?? this.liveStudyDay?.() ?? null;
     const kept = !this.previewIndex || typeof learnerId !== 'string' || !learnerId || !day
       ? await render()
-      : await this.previewIndex.read(learnerId, [
-        'agenda-png', day, command.studyDay == null ? 'live' : 'named',
-        command.economy === false ? 'plain' : 'economy', command.learnerName ?? '',
-      ].join('|'), render);
+      : await this.previewIndex.read(learnerId, dayReadKeys.agendaPng(day, {
+        named: command.studyDay != null, economy: command.economy !== false, learnerName: command.learnerName ?? '',
+      }), render);
     return { buffer: Buffer.from(kept.bytes.buffer, kept.bytes.byteOffset, kept.bytes.byteLength), filename: kept.filename };
   }
   issue(command) { return this.buildAgenda.execute(command); }

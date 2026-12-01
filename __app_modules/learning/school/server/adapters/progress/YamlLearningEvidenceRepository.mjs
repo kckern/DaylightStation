@@ -2,6 +2,7 @@ import path from 'node:path';
 import { ILearningEvidenceRepository } from "../../application/ports/ILearningEvidenceRepository.mjs";
 import { validateLearningEvidence } from "../../domain/progress/index.mjs";
 import { ensureDir, fileExists, loadYamlSafe, readDirectory, saveYaml } from '#system/utils/FileIO.mjs';
+import { schoolYamlParseCache } from '../persistence/yamlParseCache.mjs';
 
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.yml$/;
 
@@ -68,7 +69,8 @@ export class YamlLearningEvidenceRepository extends ILearningEvidenceRepository 
       })
       .sort()
       .flatMap((file) => {
-        const rows = loadYamlSafe(path.join(directory, file.replace(/\.yml$/, ''))) || [];
+        // Shared (frozen) parses: every caller copies or only reads the rows.
+        const rows = schoolYamlParseCache.loadSafeSync(path.join(directory, file.replace(/\.yml$/, '')), { shared: true }) || [];
         if (!Array.isArray(rows)) throw new Error(`School learning evidence file '${file}' is corrupt`);
         return rows;
       });

@@ -4,7 +4,9 @@ import { expandLexiconDeck, isLexiconDeck } from "../../domain/cardLadder/index.
 /** A lexicon deck with ordinary cards; any other deck unchanged. Throws on an invalid deck. */
 export function expandDeckWithLexicons(raw, lexicons) {
   if (!isLexiconDeck(raw)) return raw;
-  const { errors, deck } = expandLexiconDeck(raw, lexicons.getLexicon(raw.lexicon));
+  // Read only: the expansion copies each entry's fields into new cards, so
+  // the kept lexicon is lent, not copied (~6 ms of every board re-read).
+  const { errors, deck } = expandLexiconDeck(raw, lexicons.getLexicon(raw.lexicon, { shared: true }));
   if (errors.length) throw new Error(errors.join('; '));
   return deck;
 }

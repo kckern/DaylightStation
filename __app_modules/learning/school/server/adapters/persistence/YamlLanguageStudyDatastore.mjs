@@ -19,6 +19,7 @@ import path from 'path';
 import { dirExists, listEntries, loadYamlSafe, saveYaml, ensureDir, listYamlFiles, writeBinary, deleteFile } from '#system/utils/FileIO.mjs';
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import { RECORDING_FORMATS, isRecordingFormat } from "../../domain/language/recordingFormats.mjs";
+import { schoolYamlParseCache } from './yamlParseCache.mjs';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -78,7 +79,7 @@ export class YamlLanguageStudyDatastore {
   readProgress(userId, corpusId) {
     const dir = this.#userDir(userId, corpusId);
     if (!dir) return null;
-    return loadYamlSafe(path.join(dir, 'progress'));
+    return schoolYamlParseCache.loadSafeSync(path.join(dir, 'progress'));
   }
 
   writeProgress(userId, corpusId, progress) {
@@ -118,7 +119,7 @@ export class YamlLanguageStudyDatastore {
     if (!dir) return [];
     const dayStr = String(day);
     if (!DAY_RE.test(dayStr)) return [];
-    return loadYamlSafe(path.join(dir, 'log', dayStr)) || [];
+    return schoolYamlParseCache.loadSafeSync(path.join(dir, 'log', dayStr)) || [];
   }
 
   /**
@@ -133,7 +134,8 @@ export class YamlLanguageStudyDatastore {
     return listEntries(logDir)
       .filter((f) => /^\d{4}-\d{2}-\d{2}\.yml$/.test(f))
       .sort()
-      .flatMap((f) => loadYamlSafe(path.join(logDir, f.replace(/\.yml$/, ''))) || []);
+      // Each day file is parsed once per change (School's parse cache).
+      .flatMap((f) => schoolYamlParseCache.loadSafeSync(path.join(logDir, f.replace(/\.yml$/, ''))) || []);
   }
 
   // -- media ---------------------------------------------------------------

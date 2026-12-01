@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  copyDirectoryOnce, dirExists, listDirs, listYamlFiles, loadYaml, resolveYamlPath, saveYamlToPathAtomic,
+  copyDirectoryOnce, dirExists, listDirs, listYamlFiles, resolveYamlPath, saveYamlToPathAtomic,
 } from '#system/utils/FileIO.mjs';
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import { DomainInvariantError } from '#domains/core/errors/index.mjs';
@@ -9,6 +9,7 @@ import {
   DAY_SCHEMA, SLUG, STATUS_SCHEMA_V3, TUNING_FILE_SCHEMA, TUNING_HISTORY_KEEP, emptyDay, emptyStatusV3, emptyTuning, isDaySchema, isStatusV3Schema,
   migrateStatusV2, normalizeStatusV3,
 } from "../../domain/cardLadder/index.mjs";
+import { schoolYamlParseCache } from '../persistence/yamlParseCache.mjs';
 
 const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -79,7 +80,8 @@ export class YamlCardLadderStore {
   #load(base, parse, empty, context) {
     if (!resolveYamlPath(base)) return { state: 'missing', value: empty() };
     try {
-      const raw = loadYaml(base);
+      // Parsed once per change of the file (School's parse cache).
+      const raw = schoolYamlParseCache.loadSync(base);
       return { state: 'ok', value: raw == null ? empty() : parse(raw) };
     } catch (error) {
       // One event for every file kind (`kind: status | day | tuning`).

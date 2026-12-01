@@ -1,5 +1,6 @@
 import path from 'path';
 import yaml from 'js-yaml';
+import { schoolYamlParseCache } from './yamlParseCache.mjs';
 import { IProgramDayStore } from '../../application/ports/IProgramDayStore.mjs';
 import { fileExists, readFile, writeFileAtomic, saveYamlToPathAtomic, listFiles, readDirectoryAsync, readTextFromPathAsync } from '#system/utils/FileIO.mjs';
 
@@ -30,6 +31,16 @@ export class YamlProgramDayStore extends IProgramDayStore {
 
   async #load(learnerId, day) {
     const file = this.#file(learnerId, day);
+    // School's parse cache while the file is unchanged; any failure there
+    // takes the uncached path below, which answers it exactly as before.
+    try {
+      const { text, value: doc } = await schoolYamlParseCache.readEntry(file);
+      if (text.trim() && doc && Array.isArray(doc.events)
+        && (!this.#strict || (doc.learnerId === learnerId && doc.studyDay === day
+          && this.#validateEvents?.(doc.events, { learnerId, studyDay: day })))) {
+        return { status: 'ok', events: doc.events, file, text };
+      }
+    } catch { /* answered below */ }
     let text;
     if(this.#strict){
       try{text=await readTextFromPathAsync(file);}catch(error){return {status:error.code==='ENOENT'?'missing':'unreadable',events:[],file,text:null};}

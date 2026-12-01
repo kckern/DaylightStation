@@ -27,14 +27,22 @@ export class YamlLexiconRepository {
     this.#signature = io.signature ?? (io.load ? () => null : fileSignature);
   }
 
-  getLexicon(ref) {
+  /**
+   * @param {string} ref
+   * @param {{shared?: boolean}} [opts] - `shared: true` hands out the kept
+   *   lexicon itself, for a caller that only reads it (deck expansion copies
+   *   the fields it needs into new cards). Everyone else gets a copy.
+   */
+  getLexicon(ref, { shared = false } = {}) {
     const parsed = parseMediaRef(ref);
     if (!parsed.ok) throw new Error(`lexicon '${ref}': ${parsed.error}`);
     const file = path.resolve(this.#root, parsed.path);
     if (file !== this.#root && !file.startsWith(`${this.#root}${path.sep}`)) throw new Error(`lexicon '${ref}': escapes the media root`);
     const signature = this.#signature(file);
     const cached = signature ? this.#parsed.get(file) : null;
-    if (cached && cached.signature === signature && cached.ref === ref) return structuredClone(cached.lexicon);
+    if (cached && cached.signature === signature && cached.ref === ref) {
+      return shared ? cached.lexicon : structuredClone(cached.lexicon);
+    }
     const lexicon = this.#read(ref, file);
     if (signature) this.#parsed.set(file, { signature, ref, lexicon: structuredClone(lexicon) });
     else this.#parsed.delete(file);

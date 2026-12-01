@@ -30,8 +30,31 @@ function offsetFormatter(timezone) {
   return formatter;
 }
 
+// timezone -> Map(UTC minute -> offset). An offset changes only at a
+// transition, and every transition in the time zone database since 1970 falls
+// on a whole minute, so one minute's answer is the answer for every instant
+// in it. A plan projection asks this for every session event it compares
+// (~7 ms of every status-board re-read, 2026-11-30); most land in a minute
+// already asked. Bounded: a full map is simply emptied.
+const offsetByMinute = new Map();
+const OFFSET_MINUTES_KEPT = 8192;
+
 export function offsetMinutesFor(timezone, epochMs) {
   if (!timezone) return 0;
+  const minute = Math.floor(epochMs / 60_000);
+  let byMinute = offsetByMinute.get(timezone);
+  const kept = byMinute?.get(minute);
+  if (kept !== undefined) return kept;
+  const offset = computeOffsetMinutes(timezone, epochMs);
+  if (Number.isFinite(minute)) {
+    if (!byMinute) { byMinute = new Map(); offsetByMinute.set(timezone, byMinute); }
+    if (byMinute.size >= OFFSET_MINUTES_KEPT) byMinute.clear();
+    byMinute.set(minute, offset);
+  }
+  return offset;
+}
+
+function computeOffsetMinutes(timezone, epochMs) {
   try {
     const parts = Object.fromEntries(
       offsetFormatter(timezone).formatToParts(new Date(epochMs)).map((p) => [p.type, p.value]),

@@ -69,4 +69,31 @@ describe('YamlWorkSessionDatastore parse cache', () => {
     expect((await store.readEvents('ses-a'))[0].learnerId).toBe('learner1');
     expect((await store.listForLearner('learner1'))[0].state).not.toBe('tampered');
   });
+
+  it('listings that start together share one household scan, each with its own rows', async () => {
+    const store = await seeded();
+    await store.listForLearner('learner1');
+    const readdir = vi.spyOn(fs, 'readdir');
+    const [a, b, c] = await Promise.all([
+      store.listForLearner('learner1'), store.listOpenForLearner('learner2'), store.listForLearner('learner1'),
+    ]);
+    // One scan: the sessions root once, then each of the two months once.
+    expect(readdir.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(a).toEqual(c);
+    expect(a).not.toBe(c);
+    a[0].state = 'tampered';
+    expect(c[0].state).not.toBe('tampered');
+    expect(a.map((row) => row.sessionId)).toEqual(['ses-a', 'ses-c']);
+    expect(b.map((row) => row.sessionId)).toEqual(['ses-b']);
+  });
+
+  it('a listing that starts after an append never joins a scan from before it', async () => {
+    const store = await seeded();
+    const before = store.listForLearner('learner1');
+    await store.appendEvent('ses-d', { type: 'created', at: '2026-11-04T17:00:00.000Z', learnerId: 'learner1', unitId: 'math.04' });
+    const after = await store.listForLearner('learner1');
+    await before;
+    expect(after.map((row) => row.sessionId)).toContain('ses-d');
+  });
 });
+

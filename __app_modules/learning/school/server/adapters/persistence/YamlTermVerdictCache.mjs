@@ -16,6 +16,7 @@
  */
 import path from 'path';
 import yaml from 'js-yaml';
+import { schoolYamlParseCache } from './yamlParseCache.mjs';
 import { fileExists, readFile, saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 import { ITermVerdictCache } from "../../application/ports/ITermVerdictCache.mjs";
 
@@ -42,10 +43,19 @@ export class YamlTermVerdictCache extends ITermVerdictCache {
   async read(learnerId, termId) {
     const file = this.#fileFor(learnerId, termId);
     if (!fileExists(file)) return null;
-    const text = readFile(file);
-    if (typeof text !== 'string' || !text.trim()) return null;
+    // School's parse cache while the file is unchanged (a term of verdict rows
+    // is read on every agenda preview and teacher day); any failure there
+    // takes the uncached path, which answers it exactly as before.
+    let text;
     let raw;
-    try { raw = yaml.load(text); } catch (err) {
+    let cached = false;
+    try {
+      ({ text, value: raw } = schoolYamlParseCache.readEntrySync(file));
+      cached = true;
+    } catch { /* answered below */ }
+    if (!cached) text = readFile(file);
+    if (typeof text !== 'string' || !text.trim()) return null;
+    if (!cached) try { raw = yaml.load(text); } catch (err) {
       this.#logger.warn?.('school.term-verdicts.corrupt', { learnerId, termId, file, error: err.message });
       return null;
     }

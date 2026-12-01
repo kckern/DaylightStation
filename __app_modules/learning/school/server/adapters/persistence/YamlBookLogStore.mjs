@@ -48,6 +48,7 @@
  */
 import path from 'path';
 import yaml from 'js-yaml';
+import { schoolYamlParseCache } from './yamlParseCache.mjs';
 import { fileExists, readFile, writeFileAtomic, ensureDir } from '#system/utils/FileIO.mjs';
 import { shortId } from '#system/utils/id.mjs';
 import { readingFromLegacyItem } from "../../domain/bookShelf.mjs";
@@ -112,14 +113,25 @@ export class YamlBookLogStore extends IBookLogStore {
   #load(learnerId) {
     const file = this.#fileFor(learnerId);
     if (!fileExists(file)) return { status: 'missing', readings: [], legacy: false, text: null, file };
+    // The parse is School's cached one while the file is unchanged (the board
+    // reads a shelf several times per refresh). Any failure there takes the
+    // uncached path below, which answers it exactly as before.
     let text;
+    let parsed;
+    let cached = false;
     try {
-      text = readFile(file);
-    } catch (error) {
-      return { status: 'unreadable', readings: [], legacy: false, text: null, file, reason: error.message };
+      ({ text, value: parsed } = schoolYamlParseCache.readEntrySync(file));
+      cached = true;
+    } catch { /* answered below */ }
+    if (!cached) {
+      try {
+        text = readFile(file);
+      } catch (error) {
+        return { status: 'unreadable', readings: [], legacy: false, text: null, file, reason: error.message };
+      }
     }
     try {
-      const parsed = yaml.load(text);
+      if (!cached) parsed = yaml.load(text);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return { status: 'corrupt', readings: [], legacy: false, text, file, reason: 'root must be a mapping' };
       }
