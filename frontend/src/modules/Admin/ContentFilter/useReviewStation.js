@@ -48,6 +48,8 @@ function enqueueLevelWrite(path, owner, value) {
 
 export const RUN_BUSY_TEXT = 'A refine is running: effects, timing and the card text can change when it finishes.';
 
+const ORIGINAL_PLAYING_TEXT = 'Original is playing. Switch back to the filtered film to keep it filtered.';
+
 export function useReviewStation({ ratingKey, data, effectHolds = null, reload, refreshReview, selected, select, activeView, runBusy = false, openRowId = null }) {
   const rk = String(ratingKey);
   const rows = data?.rows;
@@ -268,8 +270,18 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     advance(r);
   };
 
+  // Keeping it filtered (approve, and widen, which approves) is refused while Original plays: the
+  // part would be judged unheard. One guard here, so no control can bypass it.
+  const originalPlaying = () => {
+    if (previewStore.getSnapshot().peeking == null) return false;
+    refuse('content_filter.review.verdict_refused', { rk, rowId: row?.id, reason: 'original-playing' });
+    setMessage(ORIGINAL_PLAYING_TEXT);
+    return true;
+  };
+
   const verdict = (v, reason) => {
     if (!row) return;
+    if (v === 'approve' && originalPlaying()) return;
     if (heldByTiming('verdict')) return;
     // A verdict on a part whose effect is still saving would judge the old effect (review 2026-11-23).
     if (row.effectHeld) {
@@ -368,6 +380,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
 
   const widen = () => {
     if (!row) return;
+    if (originalPlaying()) return;
     if (row.effectHeld) {
       refuse('content_filter.review.verdict_refused', { rk, rowId: row.id, reason: 'effect-saving' });
       setMessage('Saving the effect: one moment, then try again.');

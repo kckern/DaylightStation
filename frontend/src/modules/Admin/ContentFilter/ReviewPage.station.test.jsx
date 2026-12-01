@@ -586,6 +586,19 @@ describe('review station keys', () => {
     expect(reviewCalls()).toHaveLength(0);
     await act(async () => { previewStore.publish({ peeking: null }); });
   });
+  it('widen is refused while Original plays', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const { useReviewStation } = await import('./useReviewStation.js');
+    const data = three();
+    const { result } = renderHook(() => useReviewStation({ ratingKey: '77', data, reload: vi.fn(), refreshReview: vi.fn(), selected: { id: 'cue:w1' }, select: vi.fn(), activeView: { current: true } }));
+    await act(async () => { previewStore.publish({ peeking: 'w1' }); });
+    calls.length = 0;
+    await act(async () => { result.current.handlers.widen(); });
+    expect(result.current.message).toMatch(/Original is playing/);
+    expect(reviewCalls()).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+    await act(async () => { previewStore.publish({ peeking: null }); });
+  });
   it('A and X write nothing and say which key took over', async () => {
     show(); press('a');
     expect(await screen.findByText('A is now F (Keep it filtered).')).toBeTruthy();

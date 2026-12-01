@@ -162,11 +162,6 @@ function FilmReview({ ratingKey, rowId, owner }) {
     fix: () => (cardPorts.current.fix ?? cardPorts.current.openEffect)?.(),
     nudge: (by) => cardPorts.current.nudge?.(by),
     moved: (was, now, verb) => station.handlers.say(`${was} is now ${now} (${verb}).`),
-    // Keep it filtered is refused while Original plays: the part would be judged unheard.
-    verdict: (v, reason) => {
-      if (v === 'approve' && unfiltered) { station.handlers.say('Original is playing. Switch back to the filtered film to keep it filtered.'); return; }
-      station.handlers.verdict(v, reason);
-    },
     markIn: () => cardPorts.current.markIn?.(), markOut: () => cardPorts.current.markOut?.(),
     // ← → seek the film; the part in hand stays (owner, 2026-11-30).
     seekBy: (by) => {

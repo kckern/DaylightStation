@@ -18,6 +18,26 @@ describe('useReviewKeys', () => {
     press('e'); expect(h.fix).toHaveBeenCalledTimes(1);
     expect(h.effect).not.toHaveBeenCalled();
   });
+  it('letter keys fire by physical code under a non-Latin layout', () => {
+    const h = handlers(); render(<Host h={h} />);
+    press('ㄹ', { code: 'KeyF' }); expect(h.verdict).toHaveBeenLastCalledWith('approve', undefined);
+    press('ㅣ', { code: 'KeyL' }); expect(h.verdict).toHaveBeenLastCalledWith('remove', undefined);
+    press('ㄷ', { code: 'KeyE' }); expect(h.fix).toHaveBeenCalledTimes(1);
+    press('ㅡ', { code: 'KeyM' }); expect(h.effect).toHaveBeenLastCalledWith('m');
+    press('ㅐ', { code: 'KeyO' }); expect(h.markOut).toHaveBeenCalledTimes(1);
+  });
+  it('typing Korean into an input still triggers nothing', () => {
+    const h = handlers(); render(<Host h={h} />);
+    const t = screen.getByTestId('text'); t.focus();
+    press('ㄹ', { code: 'KeyF' }, t); press('ㅣ', { code: 'KeyL' }, t); press('ㄷ', { code: 'KeyE' }, t);
+    press('ㄹ', { code: 'KeyF', isComposing: true }, document.body);
+    expect(h.verdict).not.toHaveBeenCalled(); expect(h.fix).not.toHaveBeenCalled();
+  });
+  it('Shift+F does not approve', () => {
+    const h = handlers(); render(<Host h={h} />);
+    press('F', { code: 'KeyF', shiftKey: true }); press('L', { code: 'KeyL', shiftKey: true });
+    expect(h.verdict).not.toHaveBeenCalled();
+  });
   it('A and X only say where the verb went', () => {
     const h = handlers(); render(<Host h={h} />);
     press('a'); press('x');

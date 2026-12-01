@@ -81,7 +81,10 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     const h = ref.current;
     const { key } = e;
-    const lower = key.length === 1 ? key.toLowerCase() : key;
+    // Single-letter keys match by physical key (KeyF) first, so they work under a non-Latin layout
+    // (a Korean layout makes e.key ㄹ); the current e.key is the fallback (tests, synthetic events).
+    const codeLetter = /^Key[A-Z]$/.test(e.code || '') ? e.code.slice(3).toLowerCase() : null;
+    const lower = codeLetter || (key.length === 1 ? key.toLowerCase() : key);
     const active = document.activeElement;
     // An open dropdown (a Select listing its options) owns every key, Esc included: Esc closes it,
     // never the part being added behind it (review 2026-11-30).
@@ -146,8 +149,8 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
     if (lower === 's' && !e.shiftKey) return take(h.save);
     // F keeps it filtered, L lets it play, E fixes it (review UX redesign, spec decision 7). A and X
     // are retired: they only say where their verb went.
-    if (lower === 'f') return take(() => h.verdict?.('approve', undefined));
-    if (lower === 'l') return take(() => h.verdict?.('remove', undefined));
+    if (lower === 'f' && !e.shiftKey) return take(() => h.verdict?.('approve', undefined));
+    if (lower === 'l' && !e.shiftKey) return take(() => h.verdict?.('remove', undefined));
     if (lower === 'a') return take(() => h.moved?.('A', 'F', 'Keep it filtered'));
     if (lower === 'x') return take(() => h.moved?.('X', 'L', 'Let it play'));
     if (lower === 'r' && e.shiftKey) return take(h.refineAll);
