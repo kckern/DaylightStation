@@ -437,7 +437,9 @@ and progress:
   controls (its Remote), under the screen's name and what it is doing, while
   something plays. Started by never carries an origin across a change of
   player on the screen (its fleet id and its browser id are two players), and
-  says nothing when the current play's origin is unknown.
+  says nothing when the current play's origin is unknown. It reads back from
+  the item playing now, and a screen's live origin counts only for the item
+  that screen is playing.
 - **Add only** (RQ-PLAY-10), in the same words as Now Playing: "Queue what
   others send is on: plays from other devices join the queue." with **Turn
   off** — anyone can switch it off from the row (toast "Stopped queueing what

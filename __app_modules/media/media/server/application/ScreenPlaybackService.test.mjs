@@ -98,6 +98,55 @@ describe('ScreenPlaybackService.startedBy', () => {
     expect(result.at).toBe(at(8));
   });
 
+  it('the run is built back from the current item, not the newest row: a newer cast on another player does not name an older lesson', async () => {
+    const rows = [
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:song', title: 'Song', startedAt: at(2), origin: { kind: 'device', id: 'browser:dad' }, context: null },
+      { deviceId: 'browser:tablet', contentId: 'piano:lesson', title: 'Lesson', startedAt: at(10), origin: null, context: null },
+    ];
+    const browserPlayback = { get: (id) => (id === 'browser:tablet' ? { deviceId: 'browser:tablet', contentId: 'piano:lesson', origin: null, at: NOW } : null), list: () => [] };
+    const { service } = build({ rows, aliases: ['fleet:livingroom-tv', 'browser:tablet'], browserPlayback });
+    const result = await service.startedBy({ deviceId: 'livingroom-tv' });
+    expect(result.playing).toEqual({ contentId: 'piano:lesson', title: 'Lesson' });
+    expect(result.startedBy).toBeNull();
+    expect(result.runStartedAt).toBe(at(10));
+  });
+
+  it('a current item with no row in the lookback takes no origin from other rows', async () => {
+    const rows = [{ deviceId: 'fleet:livingroom-tv', contentId: 'plex:old', startedAt: at(2), origin: routine, context: null }];
+    const { service } = build({ rows, nowPlaying: [{ deviceId: 'fleet:livingroom-tv', contentId: 'plex:new' }] });
+    const result = await service.startedBy({ deviceId: 'livingroom-tv' });
+    expect(result.playing).toEqual({ contentId: 'plex:new', title: null });
+    expect(result.startedBy).toBeNull();
+    expect(result.runStartedAt).toBeNull();
+  });
+
+  it('a snapshot origin is used only for the item the snapshot is playing', async () => {
+    const rows = [{ deviceId: 'browser:tablet', contentId: 'piano:lesson', startedAt: at(1), origin: null, context: null }];
+    const snapshot = { currentItem: null, meta: { origin: { kind: 'device', id: 'browser:dad' }, updatedAt: at(30) } };
+    const browserPlayback = { get: (id) => (id === 'browser:tablet' ? { deviceId: 'browser:tablet', contentId: 'piano:lesson', origin: null, at: NOW } : null), list: () => [] };
+    const { service } = build({ rows, snapshot, aliases: ['fleet:livingroom-tv', 'browser:tablet'], browserPlayback });
+    const result = await service.startedBy({ deviceId: 'livingroom-tv' });
+    expect(result.playing).toMatchObject({ contentId: 'piano:lesson' });
+    expect(result.startedBy).toBeNull();
+    expect(result.source).toBeNull();
+  });
+
+  it('queue items take the origin of the picked play that began their run, never an older one', async () => {
+    const rows = [
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:3', startedAt: at(2), origin: null, context: { surface: 'media', initiation: 'queue' } },
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:2', startedAt: at(6), origin: null, context: { surface: 'media', initiation: 'queue' } },
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:1', startedAt: at(10), origin: routine, context: { surface: 'routine', initiation: 'scheduled' } },
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:0', startedAt: at(15), origin: { kind: 'device', id: 'browser:dad' }, context: null },
+    ];
+    for (const contentId of ['plex:3', 'plex:2']) {
+      const { service } = build({ rows, nowPlaying: [{ deviceId: 'fleet:livingroom-tv', contentId }] });
+      const result = await service.startedBy({ deviceId: 'livingroom-tv' });
+      expect(result.startedBy).toEqual(routine);
+      expect(result.at).toBe(at(10));
+      expect(result.runStartedAt).toBe(at(10));
+    }
+  });
+
   it('carries the audience recorded on the current play, or none', async () => {
     const rows = [
       { deviceId: 'fleet:livingroom-tv', contentId: 'piano:lesson', startedAt: at(2), origin: null, context: { surface: 'piano', initiation: 'app', audience: ['test-learner'] } },

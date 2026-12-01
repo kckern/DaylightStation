@@ -50,6 +50,10 @@ describe('normalizePlayContext', () => {
     expect(normalizePlayContext({ surface: 'fitness', audience: 'test-learner' })).toEqual({ surface: 'fitness' });
   });
 
+  it('drops a whitespace-only audience entry', () => {
+    expect(normalizePlayContext({ surface: 'piano', audience: ['   ', 'test-learner'] })).toEqual({ surface: 'piano', audience: ['test-learner'] });
+  });
+
   it('a context holding only an audience is not null', () => {
     expect(normalizePlayContext({ audience: ['test-learner'] })).toEqual({ audience: ['test-learner'] });
   });

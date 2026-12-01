@@ -9,7 +9,8 @@
  * Both read the play ledger (one row per start per screen; merged duplicate
  * screens included via the registry's aliases). "Started by" prefers the
  * screen's live session snapshot (`meta.origin`, set by whoever last drove
- * it), else walks back the ledger through the current run of plays — starts
+ * it, used only while the snapshot is playing the current item), else walks
+ * back the ledger from the current item's start through its run of plays — starts
  * no more than `runGapMs` (30 min) apart — to the first one that carries an
  * origin. A queue a routine started is "started by" that routine for every
  * item of the run. A run never spans two reporters (a screen's fleet id and its
@@ -43,7 +44,11 @@ export function readOrigin(origin) {
   return { kind: 'unknown', id: null, name: text };
 }
 
-/** A play with a recorded context that is not a queue item begins its own run. */
+/**
+ * A play with a recorded context that is not a queue item begins its own run.
+ * A context with no `initiation` counts as not a queue item and stands alone,
+ * so a player must send `initiation: 'queue'` on the items its queue advances to.
+ */
 function startsOwnRun(row) {
   const ctx = row?.context;
   return Boolean(ctx && typeof ctx === 'object' && ctx.initiation !== 'queue');
@@ -160,13 +165,16 @@ export class ScreenPlaybackService {
     const currentId = snapshot?.currentItem?.contentId ?? live?.contentId ?? browser?.contentId ?? null;
     const rows = await this.#rows(aliases, now - STARTED_BY_LOOKBACK_MS, 500);
 
-    // The current run: newest start back through starts ≤ runGapMs apart, all
+    // The current run: from the current item's newest start (the newest row when
+    // nothing reports what is playing) back through starts ≤ runGapMs apart, all
     // reported by the same player. A change of reporter (two players on one
     // screen) ends it, and so does a play whose recorded context says it was not
     // a queue item: that play starts its own run. Rows with no context (all
-    // older data) keep the plain gap rule.
+    // older data) keep the plain gap rule. A current item with no row in the
+    // lookback has no run, so no ledger origin.
+    const anchor = currentId ? rows.findIndex((r) => r.contentId === currentId) : (rows.length ? 0 : -1);
     const run = [];
-    for (const row of rows) {
+    for (const row of anchor >= 0 ? rows.slice(anchor) : []) {
       const prev = run[run.length - 1];
       if (prev) {
         if (Date.parse(prev.startedAt) - Date.parse(row.startedAt) > this.#runGapMs) break;
@@ -175,7 +183,7 @@ export class ScreenPlaybackService {
       }
       run.push(row);
     }
-    const currentRow = currentId ? run.find((r) => r.contentId === currentId) ?? null : (run[0] ?? null);
+    const currentRow = run[0] ?? null;
     const originRow = run.find((r) => readOrigin(r.origin)) ?? null;
 
     let startedBy = null;
@@ -183,11 +191,14 @@ export class ScreenPlaybackService {
     let source = null;
     // A browser has no device snapshot: its own state frame says how the item it
     // is playing now started (the routine that drove the tab, the device that sent it).
+    // Either origin counts only for the item it describes: an idle snapshot can
+    // still hold the origin of an earlier cast.
     const browserOrigin = browser && browser.contentId === currentId ? readOrigin(browser.origin) : null;
-    const snapshotOrigin = readOrigin(snapshot?.meta?.origin) ?? browserOrigin;
+    const snapshotOwn = currentId && snapshot?.currentItem?.contentId === currentId ? readOrigin(snapshot?.meta?.origin) : null;
+    const snapshotOrigin = snapshotOwn ?? browserOrigin;
     if (snapshotOrigin && snapshotOrigin.kind !== 'unknown') {
       startedBy = snapshotOrigin;
-      at = currentRow?.startedAt ?? originRow?.startedAt ?? snapshot?.meta?.updatedAt
+      at = currentRow?.startedAt ?? originRow?.startedAt ?? (snapshotOwn ? snapshot?.meta?.updatedAt : null)
         ?? (browserOrigin ? new Date(browser.at).toISOString() : null);
       source = 'snapshot';
     } else if (originRow) {
