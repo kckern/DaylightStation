@@ -131,7 +131,7 @@ describe('PianoMenu with an owed lesson', () => {
   it('puts the child latest piece above the Sheet Music tile, opening straight into it', async () => {
     gateState = GATED;
     const piece = { scoreId: 'files:docs/sheet-music/jesu.mxl', cover: '/api/cover.jpg', practicedAt: '2026-08-21T11:00:00Z', total: 2, silver: 1, gold: 0,
-      next: { passageId: 'b' }, nextGoldPassageId: 'a', passages: [{ id: 'a', start: 0, end: 4, state: 'silver' }, { id: 'b', start: 5, end: 8, state: 'todo' }] };
+      next: { passageId: 'b' }, nextPassageId: 'a', passages: [{ id: 'a', start: 0, end: 4, state: 'silver' }, { id: 'b', start: 5, end: 8, state: 'todo' }] };
     activityResponse = { players: [{ ...ACTIVITY.players[0], piece }] };
     renderMenu();
     const latest = await screen.findByRole('button', { name: /^Play / });
@@ -145,7 +145,7 @@ describe('PianoMenu with an owed lesson', () => {
     gateState = GATED;
     const scoreId = 'files:docs/sheet-music/odd #1 ?50%.musicxml';
     const piece = { scoreId, cover: null, practicedAt: '2026-08-21T11:00:00Z', total: 1, silver: 0, gold: 0,
-      next: { passageId: 'a' }, nextGoldPassageId: null, passages: [{ id: 'a', start: 0, end: 4, state: 'todo' }] };
+      next: { passageId: 'a' }, nextPassageId: null, passages: [{ id: 'a', start: 0, end: 4, state: 'todo' }] };
     activityResponse = { players: [{ ...ACTIVITY.players[0], piece }] };
     renderMenu();
     fireEvent.click(await screen.findByRole('button', { name: /^Play / }));

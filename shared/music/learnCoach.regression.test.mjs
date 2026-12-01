@@ -228,7 +228,7 @@ describe('set-aside on the Gold lap', () => {
   it('moves the Gold lap on to the next unit once a unit is set aside, and names it after the set-aside', () => {
     const plan = plan2();
     let state = silverAll(plan);
-    expect(view(plan, state).piece.nextGoldPassageId).toBe('one');
+    expect(view(plan, state).piece.nextPassageId).toBe('one');
     const [a, b] = stepsOf(plan, 'one');
     state = twice(state, plan, a, lost);
     state = twice(state, plan, view(plan, state).goldResume, good);
@@ -236,7 +236,7 @@ describe('set-aside on the Gold lap', () => {
     expect(view(plan, state).canSetAside.one).toBe(true);
     state = event(state, plan, { type: 'set-aside', task: checkOf(plan, 'one') });
     const after = view(plan, state);
-    expect(after.piece.nextGoldPassageId).toBe('two');
+    expect(after.piece.nextPassageId).toBe('two');
     expect(after.afterSetAside.one).toBe('two');
   });
 

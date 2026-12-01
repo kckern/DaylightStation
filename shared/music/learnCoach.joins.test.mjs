@@ -280,18 +280,17 @@ describe('laps (2026-11-23 night)', () => {
     expect(proj(plan, state).segments.find((s) => s.id === 'p1').certification.gold).toBeTruthy();
     expect(proj(plan, state).recommended.passageId).toBe('p3');
   });
-  it('the Gold lap follows lap order (passages, then the joins below the top) and only after piece Silver', () => {
+  it('the Gold lap is interleaved (A, B, A+B, C, D, C+D) and only starts after piece Silver', () => {
     const plan = planOf(4);
     let state = bronze(undefined, plan, ['p1', 'p2', 'p3', 'p4']);
-    expect(proj(plan, state).piece.nextGoldPassageId).toBeNull();
+    expect(proj(plan, state).piece.nextPassageId).toBeNull();
     state = silverAll(state, plan, ['join:p1:p2', 'join:p3:p4', 'join:p1:p4']);
-    expect(proj(plan, state).piece.nextGoldPassageId).toBe('p1');
-    state = goldAll(state, plan, ['p1', 'p2', 'p3', 'p4']);
-    expect(proj(plan, state).piece.nextGoldPassageId).toBe('join:p1:p2');
-    state = goldAll(state, plan, ['join:p1:p2']);
-    expect(proj(plan, state).piece.nextGoldPassageId).toBe('join:p3:p4');
-    state = goldAll(state, plan, ['join:p3:p4']);
-    expect(proj(plan, state)).toMatchObject({ lap: 'diamond', piece: { nextGoldPassageId: null, polishReady: true } });
+    for (const id of ['p1', 'p2', 'join:p1:p2', 'p3', 'p4', 'join:p3:p4']) {
+      expect(proj(plan, state).piece.nextPassageId).toBe(id);
+      expect(proj(plan, state).recommended.passageId).toBe(id);
+      state = goldAll(state, plan, [id]);
+    }
+    expect(proj(plan, state)).toMatchObject({ lap: 'diamond', recommended: null, piece: { nextPassageId: null, polishReady: true } });
   });
 });
 

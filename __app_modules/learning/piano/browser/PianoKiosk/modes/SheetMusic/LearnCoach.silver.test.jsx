@@ -214,4 +214,22 @@ describe('Silver in LearnCoach', () => {
     act(() => vi.advanceTimersByTime(PASSAGE_CEREMONY_MS));
     expect(onPassageChange).toHaveBeenCalledWith('join:a:b');
   });
+
+  it('after a Gold in the Gold lap the child goes to the lap\'s one target, projection.recommended', async () => {
+    vi.useFakeTimers();
+    const plan = planOf([seg('a', 0, 3), seg('b', 4, 7)]); const gold = plan.tasks.find((t) => t.skill === 'mastery' && t.passageId === 'a');
+    const timed = (id) => ({ ...clean(id), criteria: { completeness: 1, cleanliness: 1, placement: 1 } });
+    let state = null; for (const id of ['a', 'b', 'join:a:b']) state = apply(state, plan, plan.tasks.find((t) => t.skill === 'silver' && t.passageId === id), clean(`s-${id}`));
+    state = apply(state, plan, gold, timed('g1'));
+    const onPassageChange = vi.fn(); let coach = fakeCoach(plan, state, '2026-11-18');
+    coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); });
+    const view = render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={onPassageChange} />);
+    act(() => h.lab.onPickStep({ id: gold.key }));
+    await finish(timed('g2'));
+    coach = { ...coach, state, projection: projectCoach({ plan, state, dayKey: '2026-11-18' }) };
+    expect(coach.projection.recommended.passageId).toBe('b');
+    view.rerender(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={onPassageChange} />);
+    act(() => vi.advanceTimersByTime(PASSAGE_CEREMONY_MS));
+    expect(onPassageChange).toHaveBeenCalledWith('b');
+  });
 });

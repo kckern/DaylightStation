@@ -229,7 +229,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   // Silver played again: the unit is certified, so the coach would hand over Gold. The child's own choice holds the Silver lap.
   const replayTask = certification.silver && replayKey ? projected?.skills.find((skill) => skill.key === replayKey) ?? null : null;
   const replayStart = certification.silver ? silverReplayStart(projected, access) : null;
-  const silverNext = recommended ?? projected?.skills.find((task) => task.track === 'silver' && !task.ready);
+  // The coach's pick, unless it is Gold work (the Gold lap's walk names the unit; its steps come from `goldNext`/`goldDrill`).
+  const silverNext = (recommended && !isGoldWork(recommended) ? recommended : null) ?? projected?.skills.find((task) => task.track === 'silver' && !task.ready);
   const next = replayTask ?? (lane === 'gold' ? goldDrill ?? goldNext : null) ?? silverNext ?? goldDrill ?? goldNext
     ?? projected?.skills.find((task) => !task.ready)
     ?? (coach.projection.review?.passageId === segment.id ? coach.projection.review : null) ?? segment.tasks?.at(-1) ?? null;
@@ -326,8 +327,6 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const celebrated = moment ? (!moment.was.gold && certification.gold ? 'gold' : !moment.was.silver && certification.silver ? 'silver' : null) : null;
   const followingId = coach.projection.recommended?.passageId;
   const nextPassage = followingId && followingId !== segment.id ? coach.projection.segments.find((item) => item.id === followingId) : null;
-  const nextGoldId = piece.nextGoldPassageId;
-  const nextGold = nextGoldId && nextGoldId !== segment.id ? coach.projection.segments.find((item) => item.id === nextGoldId) : null;
   // A passage's first certificate is Bronze; a join's is Silver, and the final join (or the one passage of a
   // one-passage piece) is the piece played through. Gold is still every passage.
   const isJoin = segment.kind === 'join';
@@ -335,7 +334,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const pieceDone = celebrated === 'gold' ? piece.polishReady === true
     : celebrated === 'silver' && piece.pieceSilver === true && (isJoin ? segment.final === true : piece.total === 1);
   // After a Gold won off the lap (before the piece is played through) the child goes on to the coach's next unit.
-  const leaveFor = celebrated === 'silver' ? (pieceDone ? null : nextPassage) : celebrated === 'gold' ? (pieceDone ? null : nextGold ?? nextPassage) : null;
+  const leaveFor = celebrated === 'silver' ? (pieceDone ? null : nextPassage) : celebrated === 'gold' ? (pieceDone ? null : nextPassage) : null;
   // A pass that does not certify moves straight on, the way a drill's next rep
   // arrives under its card. A Silver or Gold stays on the finished take.
   useEffect(() => {

@@ -97,6 +97,16 @@ describe('the path', () => {
     expect(rail.tokens[1].aria).toBe('Play it all, bars 1–24');
   });
 
+  it('in the Gold lap the target is the coach\'s recommended unit (a held unit\'s check included), never "again" while a stop exists', () => {
+    const plan = planOf(2);
+    const bronzeState = bronze(plan, null, ['m0-3', 'm4-7']);
+    const state = earn(plan, bronzeState, 'join:m0-3:m4-7', 'silver', 'j');
+    const stop = { passageId: 'm4-7', skill: 'silver', assist: 'none', reason: 'silver-bar' };
+    const projection = { ...projectCoach({ plan, state, dayKey: '2026-11-23' }), recommended: stop };
+    expect(railModel({ segments: projection.segments, projection, selectedId: null }).target).toEqual({ passageId: 'm4-7', kind: 'next' });
+    expect(railModel({ segments: projection.segments, projection: { ...projection, recommended: null }, selectedId: null }).target.kind).toBe('again');
+  });
+
   it('opens out for Gold once the piece is played through: silver links, A in time', () => {
     const plan = planOf(2);
     let state = bronze(plan, null, ['m0-3', 'm4-7']);
@@ -105,7 +115,7 @@ describe('the path', () => {
     expect(rail.lap).toBe('gold');
     expect(path(rail)).toBe('A:silver*> B:silver');
     expect(links(rail)).toEqual(['joined']);
-    expect(rail).toMatchObject({ caption: 'A in time', target: { passageId: 'm0-3', kind: 'gold' } });
+    expect(rail).toMatchObject({ caption: 'A in time', target: { passageId: 'm0-3', kind: 'next' } });
     expect(rail.ladder).toMatchObject({ current: 'gold', text: 'Gold · 0 of 2' });
     // While a join's Silver lands the host holds the Silver drawing: the whole piece is one coin.
     expect(path(model(plan, state, 'join:m0-3:m4-7', { lap: 'silver' }))).toBe('A–B:joined*>');

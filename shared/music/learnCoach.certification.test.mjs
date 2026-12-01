@@ -183,7 +183,7 @@ describe('what comes next', () => {
     for (const id of ['join:one:two', 'join:one:solo']) state = play(state, plan, task(plan, 'silver', id));
     const done = view(plan, state);
     expect(done.recommended).toMatchObject({ passageId: 'one', track: 'gold' });
-    expect(done.piece).toMatchObject({ total: 3, silver: 3, gold: 0, pieceSilver: true, nextPassageId: 'one', nextGoldPassageId: 'one' });
+    expect(done.piece).toMatchObject({ total: 3, silver: 3, gold: 0, pieceSilver: true, nextPassageId: 'one' });
   });
   it('canSetAside is true after two straight misses of any Silver-track task or drill', () => {
     const plan = planOf(); const right = task(plan, 'right');

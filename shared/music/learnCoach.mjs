@@ -695,9 +695,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
       // Polish (the final join played in time) opens when every passage and every join below the top is Gold.
       polishReady: passages.length > 0 && segments.filter((segment) => !segment.final).every((segment) => Boolean(segment.certification.gold)),
       pieceSilver,
-      nextPassageId: lap === 'gold' ? nextGold?.id ?? null : open.find((segment) => !isJoin(segment))?.id ?? null,
-      // The Gold lap's next unit, in lap order (passages, then the joins below the top); none before piece Silver.
-      nextGoldPassageId: nextGold?.id ?? null },
+      // In the Gold lap this is the walk's target (the unit `recommended` names); before it, the next passage to Bronze.
+      nextPassageId: lap === 'gold' ? nextGold?.id ?? null : open.find((segment) => !isJoin(segment))?.id ?? null },
     retainedLegacy: { passages: legacy.learn?.passages ?? {}, compatible: compatibleLegacy === legacy } };
 }
 

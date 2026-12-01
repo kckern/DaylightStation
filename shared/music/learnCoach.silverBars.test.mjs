@@ -160,7 +160,7 @@ describe('Silver bars: a certificate earned under the old bar keeps its coin but
     state = play(state, plan, check(plan, 'p1'), take(1));
     const p = view(plan, state);
     expect(p.segments[0].silverGated).toBe(false);
-    expect(p.piece.nextGoldPassageId).toBe('p1');
+    expect(p.piece.nextPassageId).toBe('p1');
     expect(state.achievements[check(plan, 'p1').key]).toEqual(before);
   });
   it('a wide unit is asked once more, in its own words', () => {
