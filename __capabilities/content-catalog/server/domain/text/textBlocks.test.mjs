@@ -15,6 +15,22 @@ describe('textBlocks', () => {
     expect(blocks[1]).toEqual({ t: 'note', role: 'summary', text: 'A sum' });
     expect(blocks[3]).toEqual({ t: 'verse', n: '1', lines: [{ text: 'And it came to pass.', indent: false, break: 'para' }], chars: 15 });
   });
+  it('scripture: D&C subtitle is a note right after the heading, before the headnote', () => {
+    const blocks = scriptureBlocks([
+      { verse: '1', headings: { background: 'An epistle.', heading: 'The Waters', subtitle: 'August 1831 • Missouri River', headnote: 'A headnote.', title: 'Dropped', subheading: 'Dropped', section_subtitle: 'Dropped' }, text: 'Behold.' },
+    ]);
+    expect(blocks.filter(b => b.t !== 'verse')).toEqual([
+      { t: 'note', role: 'background', text: 'An epistle.' },
+      { t: 'heading', text: 'The Waters' },
+      { t: 'note', role: 'subtitle', text: 'August 1831 • Missouri River' },
+      { t: 'note', role: 'headnote', text: 'A headnote.' },
+    ]);
+  });
+  it('every builder answers [] for null and non-array input', () => {
+    for (const build of [scriptureBlocks, talkBlocks, stanzaBlocks]) {
+      for (const input of [null, undefined, 'text', 42, { a: 1 }]) expect(build(input)).toEqual([]);
+    }
+  });
   it('talk: ## strings are headings, the rest paragraphs', () => {
     expect(talkBlocks(['Brothers and sisters.', '## Peace', 'Second.'])).toEqual([
       { t: 'para', lines: [{ text: 'Brothers and sisters.' }], chars: 18 },
@@ -27,6 +43,9 @@ describe('textBlocks', () => {
       { t: 'stanza', n: 1, lines: [{ text: 'High on the mountain top' }, { text: 'A banner is unfurled.' }], chars: 37 },
       { t: 'stanza', n: 2, lines: [{ text: 'For God remembers still' }], chars: 20 },
     ]);
+  });
+  it('empty stanzas are skipped and numbering stays contiguous', () => {
+    expect(stanzaBlocks([['One'], [], ['', '  '], null, ['Two']]).map(b => [b.n, b.lines[0].text])).toEqual([[1, 'One'], [2, 'Two']]);
   });
   it('talk byline: By and Presented by removed, office split off', () => {
     expect(talkByline('By Elder Gary E. Stevenson • Of the Quorum of the Twelve Apostles'))
