@@ -125,13 +125,16 @@ wait "$srv_pid" 2>/dev/null
 assert_eq "true	55" "$pv" "pause + volume in one round trip"
 assert_eq "	" "$(mpv_pause_volume "$HOME/absent.sock")" "no socket -> empty fields"
 
-# unwritable telemetry dir: logev still succeeds
+# unwritable telemetry dir: logev still succeeds. The spool path sits under a
+# regular file, so it cannot be created even by root (the hub's test runs log in
+# as root, where chmod-based read-only dirs are still writable).
 n_before=$(wc -l < "$spool" | tr -d ' ')
-chmod 400 "$spool"; chmod 500 "$TELEMETRY_DIR"
-( set -euo pipefail; logev red nowrite.ok >/dev/null 2>&1; echo survived ) > "$HOME/ro.out" 2>&1
-chmod 700 "$TELEMETRY_DIR"; chmod 600 "$spool"
+: > "$HOME/not-a-dir"
+( set -euo pipefail; TELEMETRY_DIR="$HOME/not-a-dir/telemetry"; TELEMETRY_SPOOL="$TELEMETRY_DIR/spool.jsonl"
+  logev red nowrite.ok >/dev/null 2>&1; echo survived ) > "$HOME/ro.out" 2>&1
 assert_eq "survived" "$(tail -1 "$HOME/ro.out")" "unwritable spool never fails logev"
 assert_eq "$n_before" "$(wc -l < "$spool" | tr -d ' ')" "nothing written when unwritable"
+assert_false '[[ -e "$HOME/not-a-dir/telemetry" ]]' "no spool path created under a file"
 TELEMETRY_DIR="$HOME/nope/nested" TELEMETRY_SPOOL="/dev/null/x/spool.jsonl"
 ( set -euo pipefail; tel_spool info x y ""; echo survived2 ) > "$HOME/ro2.out" 2>&1
 assert_eq "survived2" "$(tail -1 "$HOME/ro2.out")" "impossible path never fails"
