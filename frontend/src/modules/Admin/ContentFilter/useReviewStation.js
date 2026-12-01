@@ -314,7 +314,7 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     const waited = writesWaiting(rk);
     const held = effectHolds?.hold(row.id, to, label) ?? null;
     const current = () => held == null || effectHolds.isCurrent(row.id, held);
-    setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press A to approve.`);
+    setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press F to keep it filtered.`);
     const queuedAt = Date.now();
     let sentCalls = 0;
     queueWrite(rk, async () => {
@@ -329,14 +329,14 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
       logger.info('content_filter.review.effect', { rk, rowId: row.id, kind: row.kind, from, to, waited, saveMs: Date.now() - queuedAt });
       if (!activeView.current) return;
       // The last message wins: an earlier click's failure may have landed after this one was shown.
-      if (current() && errorShown.current) { errorShown.current = false; setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press A to approve.`); }
+      if (current() && errorShown.current) { errorShown.current = false; setMessage(to === 'off' ? 'Off: this part now plays. Press → for the next part.' : `${label} applied. Watch it, then press F to keep it filtered.`); }
       reload();
       if (!current()) return;
       // The player reads its filter once: refresh it where the film is. The playhead stays put
       // (owner, 2026-11-30: changing the handling reset it); Enter replays the part.
       const accepted = await previewStore.refresh().catch(() => false);
       if (!activeView.current || latest.current.selectedId !== row.id) return;
-      if (!accepted) { logger.warn('content_filter.review.effect_preview_stale', { rk, rowId: row.id }); setMessage(`${label} applied, but the preview could not refresh. Press Enter to play the part, then A to approve.`); }
+      if (!accepted) { logger.warn('content_filter.review.effect_preview_stale', { rk, rowId: row.id }); setMessage(`${label} applied, but the preview could not refresh. Press Enter to play the part, then F to keep it filtered.`); }
     }, (err) => {
       if (held != null) effectHolds.release(row.id, held);
       logger.warn('content_filter.review.action_failed', { rk, rowId: row.id, key: 'effect', to, error: err.message });
@@ -692,6 +692,8 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     bleepLevel: changeBleepLevel, setBleepLevel, setHouseholdLevel,
     retryPreview: previewRecovery ? retryPreview : null,
     help: () => setHelpOpen((v) => !v),
+    // A one-line status message from the page (a retired key naming its replacement).
+    say: (text) => setMessage(text),
     timingDirty,
     escape: () => {
       if (helpOpen) { setHelpOpen(false); return true; }

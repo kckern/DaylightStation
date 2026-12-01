@@ -84,10 +84,10 @@ describe('RowEditor (the part card)', () => {
     fireEvent.click(btn('Play or pause')); fireEvent.click(btn('Filtered')); fireEvent.click(btn('Unfiltered'));
     expect(handlers.togglePlay).toHaveBeenCalled(); expect(handlers.replay).toHaveBeenCalled(); expect(handlers.playWithout).toHaveBeenCalled();
     const kbds = [...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent);
-    expect(kbds).toEqual(expect.arrayContaining(['E', 'A', 'X', 'D', 'W', 'Space', 'R']));
+    expect(kbds).toEqual(expect.arrayContaining(['E', 'F', 'L', 'D', 'W', 'Space', 'R']));
     await openEffects();
     const menuKeys = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent);
-    expect(menuKeys).toEqual(expect.arrayContaining(['M', 'P', 'K', 'F']));
+    expect(menuKeys).toEqual(expect.arrayContaining(['M', 'P', 'K']));
     fireEvent.click(item('Bleep'));
     expect(handlers.effect).toHaveBeenCalledWith('p');
   });
@@ -270,7 +270,7 @@ describe('the effect menu stays short (review 2026-11-22)', () => {
     show(word);
     await openEffects();
     const items = [...document.querySelectorAll('[role="menuitem"]')].map((n) => n.textContent.trim());
-    expect(items).toEqual(['MuteM', 'BleepP', 'SkipK', 'Let it play (off)F', 'Use household settings', 'More for this word…']);
+    expect(items).toEqual(['MuteM', 'BleepP', 'SkipK', 'Let it play (off)', 'Use household settings', 'More for this word…']);
   });
   it('a letter in the open menu picks that effect and closes it', async () => {
     const handlers = { effect: vi.fn() };

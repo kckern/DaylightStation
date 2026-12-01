@@ -33,6 +33,17 @@ describe('EffectMenu keys', () => {
     expect(later).not.toHaveBeenCalled();
   });
 
+  it('F picks nothing and the off item shows no key; M still picks', () => {
+    const { onPick } = mount();
+    key('f');
+    expect(onPick).not.toHaveBeenCalled();
+    const off = [...document.querySelectorAll('[role="menuitem"]')].find((n) => /Let it play \(off\)/.test(n.textContent));
+    expect(off).toBeTruthy();
+    expect(off.querySelector('kbd')).toBeNull();
+    key('m');
+    expect(onPick).toHaveBeenCalledWith('m');
+  });
+
   it('repeat counts; ctrl, alt and unknown keys do not; a closed menu does nothing', () => {
     const { onPick } = mount();
     key(letter, { repeat: true });

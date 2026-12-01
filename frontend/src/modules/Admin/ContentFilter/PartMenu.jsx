@@ -27,8 +27,8 @@ export function partMenuItems(row) {
   const playing = plays(row);
   const scene = isSceneRow(row);
   const play = [['↵', 'Play filtered', 'play'], ['W', 'Play unfiltered', 'unfiltered'], [null, 'Jump to it', 'jump']];
-  const effects = effectOptions(row).map(([k, label, v]) => [k, label === 'Off' ? 'No effect' : label, 'effect', k.toLowerCase(), v]);
-  const verdicts = playing ? [] : [['A', 'Approve', 'verdict', 'approve'], ['X', 'Let it play', 'verdict', 'remove'], ['D', 'Redo', 'verdict', 'redo']];
+  const effects = effectOptions(row).map(([k, label, v]) => [v === 'off' ? null : k, label === 'Off' ? 'No effect' : label, 'effect', k.toLowerCase(), v]);
+  const verdicts = playing ? [] : [['F', 'Keep it filtered', 'verdict', 'approve'], ['L', 'Let it play', 'verdict', 'remove'], ['D', 'Redo', 'verdict', 'redo']];
   // A part added by hand keeps its timing (never refined); its card edits and removes it.
   const refine = playing || scene || row.hand ? [] : [['R', 'Refine', 'refine']];
   const hand = row.hand ? [[null, 'Details…', 'details'], [null, 'Remove part', 'remove-part']] : [];

@@ -25,7 +25,7 @@ import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow } from './handPart.js'
  *   2. why it gets its effect, and Refine (R)
  *   3. the timing strip with every part in its window; a drag, a nudge or I / O saves itself
  *      (AUTOSAVE_MS after the last move), with Undo for the last saves and Reset to the measured timing
- *   4. play (Space), filtered (Enter), unfiltered (W) | Approve (A), Let it play (X), Redo (D), Undo (U)
+ *   4. play (Space), filtered (Enter), unfiltered (W) | Approve (F), Let it play (L), Redo (D), Undo (U)
  *   5. one status line for messages, the redo reasons and run notes
  * Every button carries its key. The full keymap is behind ? in the header.
  */
@@ -476,8 +476,8 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         </div>
         {playing ? null : stage === 'refine' ? null : (
           <div className="cf-card-part__verdicts">
-            <KeyButton k="A" role={changedCount || verdict ? 'secondary' : 'primary'} color="green" className={`is-approve${verdict === 'approve' ? ' is-chosen' : ''}`} icon={verdict === 'approve'} aria-pressed={verdict === 'approve'} disabled={verdictLocked} onClick={() => handlers.verdict?.('approve')}>Approve</KeyButton>
-            <KeyButton k="X" role="secondary" color="gray" className={verdict === 'remove' ? 'is-chosen' : ''} icon={verdict === 'remove'} aria-pressed={verdict === 'remove'} disabled={verdictLocked || Boolean(busyText)}
+            <KeyButton k="F" role={changedCount || verdict ? 'secondary' : 'primary'} color="green" className={`is-approve${verdict === 'approve' ? ' is-chosen' : ''}`} icon={verdict === 'approve'} aria-pressed={verdict === 'approve'} disabled={verdictLocked} onClick={() => handlers.verdict?.('approve')}>Approve</KeyButton>
+            <KeyButton k="L" role="secondary" color="gray" className={verdict === 'remove' ? 'is-chosen' : ''} icon={verdict === 'remove'} aria-pressed={verdict === 'remove'} disabled={verdictLocked || Boolean(busyText)}
               title={busyText ? 'Let it play waits until the refine finishes' : undefined} onClick={() => handlers.verdict?.('remove')}>Let it play</KeyButton>
             <KeyButton k="D" role="secondary" color="orange" className={verdict === 'redo' ? 'is-chosen' : ''} icon={verdict === 'redo'} aria-pressed={verdict === 'redo'} disabled={verdictLocked} onClick={() => (handlers.redo ? handlers.redo() : handlers.verdict?.('redo'))}>Redo</KeyButton>
             {canUndo ? <KeyButton k="U" role="tool" className="is-icon" aria-label="Undo the last verdict" title="Undo the last verdict (U)" disabled={Boolean(busyText)} onClick={handlers.undo}><IconArrowBackUp size={16} aria-hidden="true" /></KeyButton> : null}

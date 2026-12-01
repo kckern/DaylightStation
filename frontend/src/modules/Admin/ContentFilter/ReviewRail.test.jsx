@@ -216,13 +216,13 @@ describe('the rail on the review page', () => {
     expect(log.info).toHaveBeenCalledWith('content_filter.review.stage_tab', expect.objectContaining({ stage: 'review', from: 'approve', via: 'approve-panel' }));
     toggle.mockRestore();
   });
-  it('the Refine tab shows no verdict buttons, and A there says where verdicts are given', async () => {
+  it('the Refine tab shows no verdict buttons, and F there says where verdicts are given', async () => {
     payload = film(rows());
     render(ui());
     expect(open()).toBe('refine');
     expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Redo/ })).toBeNull();
-    fireEvent.keyDown(document.body, { key: 'a' });
+    fireEvent.keyDown(document.body, { key: 'f' });
     expect(await screen.findByText('Verdicts are given on the Review tab.')).toBeTruthy();
     expect(calls).toHaveLength(0);
   });

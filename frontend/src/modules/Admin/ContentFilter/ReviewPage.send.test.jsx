@@ -155,7 +155,7 @@ describe('refine from the review page', () => {
   it('a part being refined takes no verdict: A says to wait for the new timing', async () => {
     payload = base(rows, { job: { id: 'r1', kind: 'send-back', status: 'running', step: 'refine', cues: ['a'] } });
     render(ui());
-    key('a');
+    key('f');
     expect(await screen.findByText(/This part is being refined/)).toBeTruthy();
     expect(calls).toHaveLength(0);
   });

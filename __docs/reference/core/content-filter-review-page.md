@@ -159,8 +159,8 @@ pick is refused, e.g. while unsaved timing holds the cursor).
    back to what each replaced, or to the measured timing if the part had no hand fix) and **Reset**
    (drop the hand fix). A refused save shows its message and is not retried on the same draft. Each band carries its part's label (the word to listen for;
    an ellipsis when narrow, full name on hover).
-4. **Actions**: ▶ (Space), **Filtered (Enter)**, **Unfiltered (W)** | **Approve (A)**, **Let it play
-   (X)**, **Redo (D)** (the reason prompt), ↶ (U). On the Refine tab there are no verdict buttons.
+4. **Actions**: ▶ (Space), **Filtered (Enter)**, **Unfiltered (W)** | **Approve (F)**, **Let it play
+   (L)**, **Redo (D)** (the reason prompt), ↶ (U). On the Refine tab there are no verdict buttons.
 
 **Button roles** (one decision per card). Exactly one button is **primary** (filled): **Approve**
 while the part has no verdict. The rest are
@@ -172,7 +172,7 @@ second filled button. Only gray buttons get a gray border.
    (their tooltips keep them) before anything is clipped.
 
 The **effect menu** (`EffectMenu.jsx`; a menu, not a cycle, so no effect is saved on the way): the
-effects that fit the part's channel with their keys (said `M` mute, `P` bleep, `K` skip, `F` off;
+effects that fit the part's channel with their keys (said `M` mute, `P` bleep, `K` skip, off (no key: menu only);
 shown `B` blur, `H` hide picture, `K` skip, `F` off; true scenes `K` skip, `B` hide picture, `F`
 off; `O` is the out point), the current one checked; then **Use household settings**; for a word, **More for this
 word…** (a popover: this word in this film, Settings / Play / Mute / Bleep, and all of its group in
@@ -216,7 +216,7 @@ made while another write is out waits its turn (`content_filter.review.effect` c
 write the server does not answer within 15 s rejects so one hung request cannot stall the film's
 chain; the request itself is not cancelled and may still land late, the queue only stops waiting for it. A failed save puts the row back on what the server has, with the error, unless a later write
 to that part has since succeeded; a part with several cues reloads after a partial failure.
-**A, X and D wait while the part's effect is held**: the page says `Saving the effect: one moment,
+**F, L and D wait while the part's effect is held**: the page says `Saving the effect: one moment,
 then approve.`, sends nothing and logs `content_filter.review.verdict_refused` (`reason:
 'effect-saving'`), since a verdict would judge the old effect.
 
@@ -232,8 +232,8 @@ row, opens one menu for that part. It takes the part in hand first (`pickPart`; 
 refused, e.g. by unsaved timing, the menu stays shut). It names the part and its time, then
 **Play filtered (↵)**, **Play unfiltered (W)**, **Jump to it**; the effects that fit with their keys
 (current checked; off reads "No effect") and **Use household settings** (`station.handlers.settings`,
-the same `{ effect: 'profile', disabled: false }` PUT as the card's menu); **Approve (A)**, **Let it
-play (X)**, **Redo (D)** (the reason prompt, as the Redo button) unless the part plays; **Refine
+the same `{ effect: 'profile', disabled: false }` PUT as the card's menu); **Keep it filtered (F)**, **Let it
+play (L)**, **Redo (D)** (the reason prompt, as the Redo button) unless the part plays; **Refine
 (R)** unless it plays or is a true scene; **Set in point here (I)** / **Set out point here (O)** for
 a single cue. The keys work inside the menu (Enter is Play filtered unless an item has focus). An
 item runs on the next render, through the same handlers as the keys, and only if that part is still
@@ -448,10 +448,10 @@ last message, the preview retry and the `?` keymap sheet.
 
 - **Keys.** `Space` play/pause the film, always (a focused button is blurred, never pressed);
   `Enter` play the part with its effect from 4 s before (a focused button or link keeps Enter);
-  `W` play it without the effect; `←` / `→` seek the film 1 s (Shift 5 s); `Page Down` / `Page Up` next / previous part; `A` approve; `X` let it play
-  (remove); `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
+  `W` play it without the effect; `←` / `→` seek the film 1 s (Shift 5 s); `Page Down` / `Page Up` next / previous part; `F` keep it filtered (approve; refused while Original plays); `L` let it play
+  (remove); `E` fix it (opens the effect menu, or Handling while a part is being added); `,` / `.` nudge the active timing handle 50 ms (Shift 250 ms, held keys repeat); `A` and `X` are retired and only say "A is now F (Keep it filtered)." / "X is now L (Let it play)."; `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
   `U` undo; `R` refine this part; `I` / `O` set the single cue's in / out point at the playhead (the
-  timing saves itself a moment later; `F` is the filter-off effect key, not an out point); `Shift+R` refine every rough filtered part; effect keys as above;
+  timing saves itself a moment later); `Shift+R` refine every rough filtered part; effect keys as above;
   `[` / `]` the film's bleep level; `Shift+D` re-refine the parts marked Redo; `/` add a part at the playhead
   and, while one is being added, `S` save it / `Esc` cancel it ([Adding a part by hand](#adding-a-part-by-hand-2026-11-30)); `?` keymap (it lists the timing
   handles' keys too); `Esc` drops an unsaved timing change, else closes. An effect
@@ -459,7 +459,7 @@ last message, the preview retry and the `?` keymap sheet.
   (`content_filter.review.effect`), refreshes the player's filter and replays the part with the new
   effect (`previewStore.refresh()` then `jumpToCue`; if the refresh is refused the message says so
   and nothing replays). It records **no verdict** and does not move the cursor: the part waits for
-  `A` ("Mute applied. Watch it, then press A to approve."). While the `?` sheet is open only `?` and `Esc` act.
+  `F` ("Mute applied. Watch it, then press F to keep it filtered."). While the `?` sheet is open only `?` and `Esc` act.
 - **Cursor and scope.** Moving the cursor seeks 4 s before the part and plays. One scope drives the
   list, the timeline and stepping: the rail tab (`stage`) × To do only × order. A part that plays is never
   "open" except on the Plays tab. Stepping does not wrap ("That is the last part in this view.").
