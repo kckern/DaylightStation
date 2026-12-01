@@ -22,8 +22,10 @@ export function verseLines(text) {
   let pending = null;
   const push = () => {
     const t = cleanScriptureLine(current).replace(/\s{2,}/g, ' ').trim();
-    if (t) out.push({ text: t, indent, break: pending });
-    if (t) pending = null;
+    if (t) {
+      out.push({ text: t, indent, break: pending });
+      pending = null;
+    }
     current = '';
     indent = false;
   };

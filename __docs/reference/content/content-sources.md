@@ -385,7 +385,7 @@ The renderer interface:
 | `scripture` | Verse-numbered prose/poetry with headings, section markers, and `scripture-guide.generateReference()` for title generation |
 | (default) | Generic verse arrays or paragraph blocks based on `contentType` |
 
-The scripture renderer uses `scripture-guide.generateReference()` on the frontend to convert verse IDs back to human-readable references (e.g., `25065` → "John 3:16") for display titles. It also parses verse-level formatting markers (`§¶`, poetry/prose detection) into structured JSX.
+The scripture renderer uses `scripture-guide.generateReference()` on the frontend to convert verse IDs back to human-readable references (e.g., `25065` → "John 3:16") for display titles. It also parses verse-level formatting markers (`§¶`, poetry/prose detection) into structured JSX. The marker rules (paragraph, poetry, prose, line break and indent marks, footnote removal, small caps) have one copy, `shared/contracts/media/scriptureMarks.mjs`; server code that reads scripture text imports the same module rather than repeating them.
 
 **This pattern is generic.** A Shakespeare renderer could format act/scene headings, stage directions, and character dialogue with appropriate CSS classes — all declared in the registry, triggered by `renderer: shakespeare` in the manifest.
 

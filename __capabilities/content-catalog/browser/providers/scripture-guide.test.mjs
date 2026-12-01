@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { convertVersesToScriptureData } from './scripture-guide.jsx';
+import { convertVersesToScriptureData, scriptureDataToJSX } from './scripture-guide.jsx';
 
 const verses = [
   { verse_id: '1', verse: '1', format: 'prose', headings: { heading: 'Some Success｢9｣' }, text: '§¶◄And it came to pass｢3050｣ that they did go forth. ' },
@@ -8,8 +8,17 @@ const verses = [
   { verse_id: '4', verse: '4', format: 'prose', text: '◄Alma₂ said ｟lord｠ unto them' },
 ];
 
-describe('convertVersesToScriptureData (web, before the shared module)', () => {
+describe('convertVersesToScriptureData (web output pinned)', () => {
   it('keeps its block grouping, footnote stripping and marks', () => {
     expect(convertVersesToScriptureData(verses)).toMatchSnapshot();
+  });
+});
+
+describe('scriptureDataToJSX headings', () => {
+  it('trims a heading, removes footnote marks and raises small caps (shared rule, intentional)', () => {
+    const tree = scriptureDataToJSX([{ e: 'h4', heading: '  The ｟lord｠ speaks｢9｣ ' }]);
+    const [h4] = tree.props.children;
+    expect(h4.type).toBe('h4');
+    expect(h4.props.children).toBe('The  LORD speaks');
   });
 });

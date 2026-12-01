@@ -65,15 +65,12 @@ export function convertVersesToScriptureData(verses) {
     let currentLineText = "";
     let currentLineIndent = false;
 
-    // Footnote marks removed, small caps raised (shared rules)
-    const processLine = (line) => cleanScriptureLine(line);
-
     // Helper to push the current line into the block, then reset
     const pushCurrentLine = () => {
       if (currentLineText.trim().length > 0) {
         currentBlock.contents.push({
-          // Strip out bracketed references like ｢367｣
-          line: processLine(currentLineText),
+          // Footnote marks like ｢367｣ removed, small caps raised (shared rule: cleanScriptureLine)
+          line: cleanScriptureLine(currentLineText),
           indent: currentLineIndent
         });
       }

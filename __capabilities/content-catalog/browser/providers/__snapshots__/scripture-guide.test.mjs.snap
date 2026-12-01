@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`convertVersesToScriptureData (web, before the shared module) > keeps its block grouping, footnote stripping and marks 1`] = `
+exports[`convertVersesToScriptureData (web output pinned) > keeps its block grouping, footnote stripping and marks 1`] = `
 [
   {
     "e": "h4",

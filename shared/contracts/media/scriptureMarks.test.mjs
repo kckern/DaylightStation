@@ -29,4 +29,20 @@ describe('scriptureMarks', () => {
     expect(verseLines('')).toEqual([]);
     expect(verseLines(null)).toEqual([]);
   });
+  it('drops an indent that a paragraph mark follows (as the web does)', () => {
+    expect(verseLines('_¶text')).toEqual([{ text: 'text', indent: false, break: 'para' }]);
+  });
+  it('treats a / at the start of a verse as a line break', () => {
+    expect(verseLines('/first line/second')).toEqual([
+      { text: 'first line', indent: false, break: 'line' },
+      { text: 'second', indent: false, break: 'line' },
+    ]);
+  });
+  it('starts a paragraph at a ◄ in the middle of poetry', () => {
+    expect(verseLines('▼one/two◄prose after')).toEqual([
+      { text: 'one', indent: false, break: 'para' },
+      { text: 'two', indent: false, break: 'line' },
+      { text: 'prose after', indent: false, break: 'para' },
+    ]);
+  });
 });
