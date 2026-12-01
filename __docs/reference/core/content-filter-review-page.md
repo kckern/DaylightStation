@@ -401,6 +401,44 @@ timeline's and strip's marks: audio (mute, bleep), picture (blur, hide), skip. *
 with `is-unsure` for amber), so a row of chips never competes with the verdict colours. Grey plays
 or has nothing to say; the accent blue is the stage in hand and the selection.
 
+## Adding a part by hand (2026-11-30)
+
+A moment no cue list covers (a word nobody tagged, something on screen, a sound, a whole scene) is
+added on the film's own review page, in the part card's place (`PartDraft.jsx`). Design:
+`ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-design.md`.
+
+- **Open.** `/`, or the small **+ Part /** button under the film, opens a new part at the playhead
+  and pauses the film (`content_filter.review.part_draft`). On the Approve tab the button goes back
+  to Review first.
+- **What is it** sets the channel, a default length from the playhead and the handling (owner
+  ruling 3): **Word** (`kind: speech`) 0.6 s from 0.1 s before, Mute; **On screen** (`visual`) 3 s,
+  Blur; **Sound** (`sound`) 1 s, Mute; **Whole scene** (`visual`) 10 s, Skip. Changing it resizes the
+  span until the span has been moved, and keeps a handling that still fits.
+- **Category** is grouped: the language groups for a word (`language/profanity`,
+  `language/blasphemy`, `language/language_sexual`, `language/language_racial`,
+  `language/language_childish`; the **Label** says the word), the sources' other category paths for
+  the rest (`handPart.js`). **Handling** lists the channel's effects (`E` opens it).
+- **Timing.** The timing strip (drag, wheel zoom, Shift+wheel pan) and `I` / `O` at the playhead
+  (`←` / `→` seek 1 s, Shift 5 s). After I / O, a dragged edge or a change of kind the film plays the
+  part from 1 s before to 1 s after. The part plays filtered in the preview while it is a draft
+  (`previewStore` drafts `$add`); `Enter` plays it from 1 s before.
+- **Save** (`S` or the button) posts it (`POST /:rk/parts`); a draft is never saved on its own.
+  Refused in words when the category or label is empty or the span is under 0.05 s. **Cancel**
+  (`Esc`, also from the label field, or the button) drops it (`part_cancelled`). While a draft is
+  open the keys that act on the part in hand (verdicts, Page Up / Down, effect letters, U, R, W)
+  only say "Save the new part (S) or cancel it (Esc) first."
+- **After Save** the part is in hand and marked approved by the admin who added it. Until the
+  re-audit lists it, the page shows the row the save answered with (`withHandEdits`).
+- **What you mark is what is hidden** (owner ruling 2): a hand part is never padded, snapped,
+  refined, turned into a line skip or into a hidden picture.
+- **A part added by hand** (`row.hand`) has, in its card's effect menu and in its part menu,
+  **Details** (what it is, category, label: `PUT /:rk/parts/:id`, `part_edited`) and **Remove part**
+  (`DELETE /:rk/parts/:id`, drops its rulings and mark; `part_removed`). It has no Refine and no
+  "Drop the hand fix"; its timing saves through the usual autosave as its own in/out, and Undo puts
+  the previous span back. `R` on it says it is not refined; Refine all and rework skip it.
+- **A film started from scratch** (library **Start a filter**) opens with "No parts yet. Press / at a
+  moment to add one." in the list and the status card. Its card counts "Parts added by hand".
+
 ## Review station
 
 One capture-phase listener owns the keys (they work while the video has focus; never inside text
@@ -409,12 +447,12 @@ last message, the preview retry and the `?` keymap sheet.
 
 - **Keys.** `Space` play/pause the film, always (a focused button is blurred, never pressed);
   `Enter` play the part with its effect from 4 s before (a focused button or link keeps Enter);
-  `W` play it without the effect; `→` / `←` next / previous part; `A` approve; `X` let it play
+  `W` play it without the effect; `←` / `→` seek the film 1 s (Shift 5 s); `Page Down` / `Page Up` next / previous part; `A` approve; `X` let it play
   (remove); `D` redo, then `1` edges, `2` category, `3` action, `4` timing or `Enter` for none;
-  `U` undo; `R` refine this part; `I` / `O` set the single cue's in / out point at the playhead (as
-  drafts: nothing is written until `S` saves, and `F` is the filter-off effect key, not an out
-  point); `S` save the timing; `Shift+R` refine every rough filtered part; effect keys as above;
-  `[` / `]` the film's bleep level; `Shift+D` re-refine the parts marked Redo; `?` keymap (it lists the timing
+  `U` undo; `R` refine this part; `I` / `O` set the single cue's in / out point at the playhead (the
+  timing saves itself a moment later; `F` is the filter-off effect key, not an out point); `Shift+R` refine every rough filtered part; effect keys as above;
+  `[` / `]` the film's bleep level; `Shift+D` re-refine the parts marked Redo; `/` add a part at the playhead
+  and, while one is being added, `S` save it / `Esc` cancel it ([Adding a part by hand](#adding-a-part-by-hand-2026-11-30)); `?` keymap (it lists the timing
   handles' keys too); `Esc` drops an unsaved timing change, else closes. An effect
   key or button applies the effect through `PUT /:rk/cues/:id` / `/scenes/:id`
   (`content_filter.review.effect`), refreshes the player's filter and replays the part with the new

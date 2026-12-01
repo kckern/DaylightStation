@@ -92,7 +92,9 @@ sync: { scale: 1.0, offsetSec: 1.25 }
 cueOverrides:
   va123: { disabled: true }
 addCues:
-  - { id: manual-1, category: sex_nudity, channel: video, in: 4512, out: 4518 }
+  # a part added by hand on the review page (source household, local seconds)
+  - { id: hand-mfx2k3a, source: household, kind: speech, category: language/profanity, label: damn,
+      in: 4512.31, out: 4512.9, precision: ms, effect: mute, by: admin, at: 2026-11-30 }
 cards:
   - { after: va456, text: "Skipped a long torture scene." }
 ```
@@ -100,6 +102,15 @@ cards:
 Override effect/time values take precedence over the base cue. Manual `addCues` are
 already in local playback time and are not globally synchronized. Per-cue precise times
 also bypass global synchronization.
+
+**Hand-added parts** (`source: household`, ids `hand-<base36 ms>`; review page, see
+[Hand-added parts and films started from scratch](#hand-added-parts-and-films-started-from-scratch)) resolve
+hand-fixed and ruled: never padded (`widenCue`), never re-read as a line or exchange (R4), never
+turned into a hidden picture (`longHide.js`), never snapped (`contentfilter snap` skips them,
+`snapTargets.mjs`) and never refined. Rulings on them (handling, card, bleep level) live in
+`cueOverrides` by id like any cue. Every override writer keeps `addCues`; a finished worker run
+saves its claim-time override with the current hand parts, their rulings, review marks and a
+household sign-off (`mergeRunOverride`, `domain/content-filter/runOverride.mjs`).
 
 ## Resolution and effects
 
@@ -1088,7 +1099,8 @@ running (`content_filter.review.audit_requested`; 2026-11-12, Terminator 2 was r
 but had never been audited, so its list was empty), and reads a film with only VidAngel's rough EDL
 (`hasRefined: false`; its rows come from an audit of the raw EDL). It carries `status` (`filmStatus.mjs`):
 `{ filters: { present, parts }, refined: { present, measured, of }, certified, next }`, `next` one of
-`none | refine | running | checking | check-failed | review | approve | done` (`approve` only when the
+`none | add-parts | refine | running | checking | check-failed | review | approve | done` (`add-parts`: a film started
+from scratch with no parts yet; `approve` only when the
 sign-off would be accepted). A failed check is kept on the run record (`auditError`,
 `content-filter.audit.failed`) and the route stops asking until **Retry**; the payload also carries
 `auditRunning` and the filter `worker` status. It returns the latest audit's rows (`cli/contentfilter/reviewRows.mjs`): **every part in the
@@ -1151,6 +1163,51 @@ title index every 10 minutes.
 Moved to [content-filter-review-page.md](./content-filter-review-page.md): layout, the stage rail, the part card,
 the effect and part menus, the timing strip (drafts, I / O, neighbours), the timeline, the bleep volume panel and
 per-cue level, and the review station keys.
+
+### Hand-added parts and films started from scratch
+
+Design: `ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-design.md` (owner rulings
+2026-11-30: a household film filters once it has parts, sign-off optional; a hand part hides exactly
+what was marked; default handling by channel). Domain: `domain/content-filter/householdFilm.mjs`.
+
+```text
+POST   /:rk/parts      { kind: speech|visual|sound, category, label, in, out, effect, by? } -> { part, row }
+PUT    /:rk/parts/:id  { kind?, category?, label? }                                          -> { part }
+DELETE /:rk/parts/:id                                                                         -> { removed }
+GET    /library/plex-movies?q=   -> { movies: [{ ratingKey, title, year, hasFilter }] }  (2+ characters, at most 20)
+POST   /:rk/start      { by? }   -> { ratingKey, title, year }   404 not a Plex movie, 409 has an EDL
+```
+
+- `addPart` (`ContentFilterReview`) checks the fields (400 in the card's words: "Choose a category for
+  this part.", "Say what this part is (a word or a few words).", "A part must be at least 0.05 seconds
+  long."), appends the part to `addCues`, writes an `approve` review mark for `cue:<id>` by `by` and
+  answers with the row the next audit will list (built by the audit's own resolver and `reviewRows`).
+  Each parts write re-audits the film and goes through the film's write queue.
+- **Timing** of a hand part goes through the usual `PUT /:rk/cues/:id { nudge }`: for a hand id the
+  server writes the part's own `in`/`out` (local, ms, at least 0.05 s), no clock conversion;
+  `nudge: null` is refused ("A part you added has no measured timing to go back to."). The cue
+  lookup of `ruleCue` finds `addCues` ids.
+- Review rows carry `hand: true` (`REVIEW_ROWS_VERSION` 6).
+- Runs: `POST /:rk/jobs` refuses cues with a `hand-` id (400) and any run on a film started from
+  scratch (409).
+- **A film started from scratch**: `POST /:rk/start` writes `edl/<rk>.edl.yml`
+  `{ contentId, title, year, source: household, sourceRef: { ratingKey }, runtimeUnalteredSec,
+  precision: ms, cues: [] }` from the library's Plex snapshot, and an override `{ contentId }` when
+  there is none (`content-filter.film.started`). It has no refined list (`refinedEdlNameOf` names
+  none), so it is read on the rough path. Its **certification** is computed from its hand parts
+  (`householdCertification`): `none` with none, `machine` with one or more, `parent` when
+  `override.certification.parent = { by, at }` is set. `readiness()` (the player's switch), the
+  audit, `ContentFilterReview.get` (no "Refine the filtered parts first"; with no parts "No parts yet:
+  press / at a moment to add one"), `approve` / `withdraw` (they write and clear
+  `override.certification.parent`) and the library all read it there. `filterDigest` leaves
+  `override.certification` out. Its status `next` is `add-parts` until it has a part
+  (`filmStatus({ household, handParts })`, status `household: true`); its stage skips the refined and
+  scenes gates (`filmStage({ household })`: `audited` before its first audit). The library lists it in
+  progress, never under Not started, with `household: true, parts: n` (card: "No parts yet").
+- A Plex re-key leaves household data at the old key, as for nudges and marks.
+- Logs: backend `content-filter.part.added|edited|removed`, `content-filter.film.started`; frontend
+  `content_filter.review.part_draft|part_saved|part_cancelled|part_edited|part_removed|part_refused`,
+  `content_filter.library.film_started`.
 
 ### Review history and `review-stats`
 
