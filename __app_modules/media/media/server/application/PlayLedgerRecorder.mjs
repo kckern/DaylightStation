@@ -49,10 +49,13 @@ export class PlayLedgerRecorder {
 
   /**
    * A progress report from a screen.
-   * @param {{deviceId:string, contentId:string, atEpoch:number, startedAt:string, localTime:string, metadata?:Object, origin?:string|null}} report
+   * Clients send `context` (how the play started, see ../domain/playContext.mjs) on
+   * every report; the one on the report that opens a row is kept. A row opened by
+   * the same item resuming after the gap stores `initiation: 'resumed'`.
+   * @param {{deviceId:string, contentId:string, atEpoch:number, startedAt:string, localTime:string, metadata?:Object, origin?:string|null, context?:Object|null}} report
    * @returns {Promise<{opened:boolean, written:boolean}>}
    */
-  async observe({ deviceId, contentId, atEpoch, startedAt, localTime, metadata = null, origin = null }) {
+  async observe({ deviceId, contentId, atEpoch, startedAt, localTime, metadata = null, origin = null, context = null }) {
     if (!deviceId || !contentId) return { opened: false, written: false };
     // A shared video is played once and kept nowhere: never a start in the ledger. But
     // the screen IS now playing it, not what it played before, so that earlier
@@ -61,19 +64,26 @@ export class PlayLedgerRecorder {
       this.#registry.close({ surfaceId: deviceId, at: atEpoch });
       return { opened: false, written: false };
     }
+    // The same item coming back on this screen after the resume gap is a resume,
+    // whatever the client called it. Checked before the reap below, which would
+    // forget the quiet session. After a backend restart the registry is empty, so
+    // such a resume cannot be told from a fresh start and keeps the client's word.
+    const prior = this.#registry.get(deviceId);
+    const resumed = Boolean(prior && prior.contentId === contentId
+      && prior.isStale({ now: atEpoch, ttlMs: this.#resumeGapMs }));
+    if (resumed) this.#registry.close({ surfaceId: deviceId, at: atEpoch });
     // Keep the registry bounded: sessions quiet past the resume gap are gone
     // (and the next report for them is a new start anyway).
     this.#registry.reapStale({ now: atEpoch, ttlMs: this.#resumeGapMs });
-    const live = this.#registry.get(deviceId);
-    if (live && live.contentId === contentId && live.isStale({ now: atEpoch, ttlMs: this.#resumeGapMs })) {
-      this.#registry.close({ surfaceId: deviceId, at: atEpoch });
-    }
     const { opened } = this.#registry.record({ surfaceId: deviceId, contentId, at: atEpoch });
     if (!opened) return { opened: false, written: false };
+    if (resumed && context && typeof context === 'object' && !Array.isArray(context)) {
+      context = { ...context, initiation: 'resumed' };
+    }
     if (!origin && this.#originHints) origin = this.#originHints.take(deviceId, atEpoch);
     try {
-      await this.#store.append(buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, metadata, origin }));
-      this.#logger.info?.('media.play-ledger.started', { deviceId, contentId, origin: origin ?? null });
+      await this.#store.append(buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, metadata, origin, context }));
+      this.#logger.info?.('media.play-ledger.started', { deviceId, contentId, origin: origin ?? null, surface: context?.surface ?? null });
       return { opened: true, written: true };
     } catch (error) {
       this.#logger.warn?.('media.play-ledger.write_failed', { deviceId, contentId, error: error.message });

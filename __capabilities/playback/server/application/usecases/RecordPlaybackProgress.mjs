@@ -127,6 +127,9 @@ export class RecordPlaybackProgress {
     // {kind:'device'|'routine', id, name} or legacy free text. The ledger
     // normalizes it (see #domains/media/playLedger normalizeLedgerOrigin).
     origin = null,
+    // How this playback started, as the starting surface recorded it ({surface,
+    // initiation, entry, launchedFrom, tags, audience}); the ledger normalizes it.
+    context = null,
     // When the client heard this position (epoch ms): a phone sends progress it
     // kept while offline later. Such a report must never move the place backwards
     // or call itself the newest play (ops:docs/superpowers/plans/
@@ -357,6 +360,7 @@ export class RecordPlaybackProgress {
             type: itemMetadata?.type || itemFacts?.type || null,
           },
           origin: typeof origin === 'string' || (origin && typeof origin === 'object') ? origin : null,
+          context: context && typeof context === 'object' && !Array.isArray(context) ? context : null,
         });
       } catch (error) {
         this.logger.warn?.('play.log.ledger_failed', { assetId, error: error.message });

@@ -164,6 +164,8 @@ export const mediaLog = {
   // Visual redesign (2026-10): a row stepped with its ‹ › buttons, a tile's editions opened.
   rowStepped:             debug('home.row-stepped'),
   tileEditionOpened:      info('home.tile-edition-opened'),
+  // The tile's play disc right-clicked or held: the screen picker for this one play.
+  tileScreenPickerOpened: info('home.tile-screen-picker-opened'),
   householdLoadFailed:    warn('household.load-failed'),
   // A list/item/search load failed; the detail stays in the log, the screen shows one quiet line.
   loadFailed:             warn('load.failed'),

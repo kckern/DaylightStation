@@ -7,19 +7,22 @@
 // item (a look); the small ▶ disc on the art's corner is the one deliberate
 // play, and its accessible name says where it plays ("Play Sonic on Office
 // Screen"). No Play bar, no slab: a disc on the thumbnail.
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader, UnstyledButton } from '@mantine/core';
 import { IconPlayerPlayFilled, IconPlayerPauseFilled, IconCast, IconCheck } from '@tabler/icons-react';
 import { useUnwatchedCount } from "./unwatchedCounts.js";
 import { ItemMenu } from "../household/ItemMenu.jsx";
 import { tileKind } from "./tilePresentation.js";
 import { usePlayingOn } from "../fleet/usePlayingOn.js";
+import mediaLog from "../logging/mediaLog.js";
 import { useStartingOn } from "../cast/useStartingOn.js";
 
 // Plex serves an audiobook as an "album" with a book cover (taller than wide):
 // a poster on a square tile would lose its title, so art that is clearly
 // portrait switches an album tile to the poster shape once it has loaded.
 const PORTRAIT_RATIO = 1.3;
+// How long the disc is held before it asks where to play instead of playing.
+export const DISC_HOLD_MS = 500;
 
 export function HomeTile({
   item, title: titleOverride = null, meta = null, size = 'normal', onPicture, pictureLabel,
@@ -59,6 +62,40 @@ export function HomeTile({
   const discLabel = on
     ? `${on.paused ? 'Resume' : 'Pause'} ${title} on ${on.name}`
     : (playLabel ?? `Play ${title}`);
+  // The disc plays where it says. A right-click or a long press asks instead:
+  // it opens the screen picker for this one play and leaves the remembered
+  // destination alone. Not offered while the item is on a screen (the disc is
+  // that screen's pause) or while a start is in flight.
+  const holdTimer = useRef(null);
+  const heldRef = useRef(false);
+  const canChoose = !on && !starting && typeof onVerb === 'function';
+  const chooseScreen = (via) => {
+    mediaLog.tileScreenPickerOpened({ contentId: item?.id ?? null, via });
+    onVerb('playOn');
+  };
+  const cancelHold = () => { clearTimeout(holdTimer.current); holdTimer.current = null; };
+  useEffect(() => cancelHold, []);
+  const startHold = (event) => {
+    heldRef.current = false;
+    if (!canChoose || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    cancelHold();
+    holdTimer.current = setTimeout(() => { heldRef.current = true; holdTimer.current = null; chooseScreen('long-press'); }, DISC_HOLD_MS);
+  };
+  const onDiscContextMenu = (event) => {
+    // A long press on touch also fires contextmenu: never open twice, never the browser's menu.
+    event.preventDefault();
+    event.stopPropagation();
+    cancelHold();
+    if (!canChoose || heldRef.current) return;
+    heldRef.current = true;
+    chooseScreen('context-menu');
+  };
+  const onDiscClick = (event) => {
+    event.stopPropagation();
+    // The release that ends a long press is not a play.
+    if (heldRef.current) { heldRef.current = false; return; }
+    if (on) toggle(on, item.id); else onPlay();
+  };
   return (
     <div className={`home-tile home-tile--${size} home-tile--${kind}`} data-testid={testId} data-kind={kind}>
       <div className="home-tile-art">
@@ -104,11 +141,17 @@ export function HomeTile({
             aria-busy={starting || undefined}
             disabled={starting}
             aria-label={discLabel}
-            title={discLabel}
-            onClick={(event) => { event.stopPropagation(); if (on) toggle(on, item.id); else onPlay(); }}
+            title={canChoose ? `${discLabel}. Right-click or hold to choose a screen` : discLabel}
+            onClick={onDiscClick}
+            onContextMenu={onDiscContextMenu}
+            onPointerDown={startHold}
+            onPointerUp={cancelHold}
+            onPointerLeave={cancelHold}
+            onPointerCancel={cancelHold}
+            aria-haspopup={canChoose ? 'dialog' : undefined}
           >
             {starting
-              ? <Loader size={16} color="gray" aria-hidden />
+              ? <Loader size={18} color="dark.9" aria-hidden />
               : on
                 ? (on.paused ? <IconPlayerPlayFilled size={16} aria-hidden /> : <IconPlayerPauseFilled size={16} aria-hidden />)
                 : playElsewhere ? <IconCast size={18} aria-hidden /> : <IconPlayerPlayFilled size={16} aria-hidden />}
