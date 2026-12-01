@@ -70,6 +70,16 @@ export class GetLearnerDayCompletion {
   // No clock field: the instant this read is answered for is the projection's,
   // so there is only one of it.
   #timezone; #planProjection;
+  // `${learnerId}|${studyDay ?? ''}` -> { generation, promise }: a projection
+  // in flight. The status board asks for one learner's teacher day, term grid
+  // and agenda at once, and each used to run this same projection (seconds
+  // each under load; 2026-11-30 the board's reads reached 35 s). Concurrent
+  // asks now share the running one. Nothing is kept once it settles, so a
+  // read is never older than a computation that was already running when it
+  // arrived, and `invalidate` (new evidence for the learner) stops a later
+  // read from joining one that started before the evidence landed.
+  #inflight = new Map();
+  #generation = new Map(); // learnerId -> count of invalidations
 
   constructor({
     curriculum, assignments, sessions, launchers = new Map(),
@@ -107,10 +117,31 @@ export class GetLearnerDayCompletion {
    *                      faults: Array<{subject: string|null, reason: string}>,
    *                      sections: object[], replayed: boolean }>}
    */
+  /** New completion evidence for this learner: the next read computes anew. */
+  invalidate(learnerId) {
+    if (typeof learnerId !== 'string' || !learnerId) return;
+    this.#generation.set(learnerId, (this.#generation.get(learnerId) ?? 0) + 1);
+    for (const key of this.#inflight.keys()) if (key.startsWith(`${learnerId}|`)) this.#inflight.delete(key);
+  }
+
   async execute({ learnerId, studyDay = null } = {}) {
     if (typeof learnerId !== 'string' || !learnerId.trim()) {
       throw new Error('GetLearnerDayCompletion requires learnerId');
     }
+    const key = `${learnerId}|${studyDay ?? ''}`;
+    const generation = this.#generation.get(learnerId) ?? 0;
+    let entry = this.#inflight.get(key);
+    if (!entry || entry.generation !== generation) {
+      entry = { generation, promise: this.#compute({ learnerId, studyDay }) };
+      this.#inflight.set(key, entry);
+      const settled = () => { if (this.#inflight.get(key) === entry) this.#inflight.delete(key); };
+      entry.promise.then(settled, settled);
+    }
+    // Every reader gets its own copy of the shared answer.
+    return structuredClone(await entry.promise);
+  }
+
+  async #compute({ learnerId, studyDay }) {
     let replay = null;
     if (studyDay != null) {
       const window = studyDayWindowForDate(studyDay, { timezone: this.#timezone });

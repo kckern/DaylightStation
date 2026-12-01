@@ -297,6 +297,16 @@ projections. Those were the reads that made `/teacher/day` and
 `/lifecycle/learners/:id/{term,agenda/preview}` take 3 to 35 s and stalled the
 event loop.
 
+**One "is today done" computation per learner and day at a time.**
+`GetLearnerDayCompletion.execute` shares a projection that is already running
+for the same learner and study day, so the board's teacher day, term grid and
+agenda reads, which arrive together, compute it once. Each caller gets its own
+copy. Nothing is kept after the computation settles, so an answer is never older than a
+computation that was already running when the read arrived. New completion
+evidence for the learner (the term grid's `invalidate`, driven by
+`onCompletionInputChanged` and calendar edits) stops a later read from joining
+one that started before the evidence landed.
+
 Quiz and flashcard tallies are **never merged**: one is server-graded evidence,
 the other a self-report.
 
