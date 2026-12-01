@@ -6,7 +6,7 @@
 
 export const REVIEW_PLAYBACK_REASONS = Object.freeze([
   'fell-back', 'metadata-unavailable', 'multi-part', 'server-no-direct',
-  'probe-unavailable', 'codec-string-unknown', 'browser-cannot-play', 'browser-can-play',
+  'probe-unavailable', 'metadata-timeout', 'codec-string-unknown', 'browser-cannot-play', 'browser-can-play',
 ]);
 
 const PROFILE_HEX = { baseline: '42E0', 'constrained baseline': '42E0', main: '4D40', high: '6400' };
