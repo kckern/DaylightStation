@@ -477,6 +477,9 @@ export function SinglePlayer(props = {}) {
       // Who started this playback (a routine, another device), for the
       // play ledger — reported on play/log (media tech doc §2.4).
       if (play?.origin) withCap.origin = play.origin;
+      // How the play started (a host app's own activity), forwarded on every
+      // progress report as `context` (playContextFields.js).
+      if (play?.playContext) withCap.playContext = play.playContext;
 
       setMediaInfo(withTracks(withCap));
       setIsReady(true);
