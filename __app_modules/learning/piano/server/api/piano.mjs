@@ -737,9 +737,9 @@ export function createPianoRouter({ pianoContainer, schoolLearnerDirectory = nul
   // stacks/sections, and crystallized songs anyone kept, each tagged with the author
   // (current-player userId from the kiosk — trusted from the body per design §6).
   //
-  // Ids MUST be dot-free ([a-z0-9-]): FileIO/DataService append `.yml` by inspecting
-  // the trailing extension, so a dot in the id would corrupt the filename (MEMORY.md).
-  // The same charset also blocks `/`, `\`, `..` and uppercase → no path traversal.
+  // Ids stay in [a-z0-9-]: the adapter's YAML helpers treat a trailing `.yml`/`.yaml` as
+  // an extension already present (an id ending that way would be stored under the wrong
+  // name), and the same charset blocks `/`, `\`, `..` and uppercase → no path traversal.
   // Required top-level payload field per family (the "heavy" note/layer/section data).
   const PRODUCER_REQUIRED = { loops: 'notes', crate: 'layers', songs: 'sections' };
 
@@ -983,8 +983,7 @@ export function createPianoRouter({ pianoContainer, schoolLearnerDirectory = nul
   }));
 
   // ── Practice history (per-user, per-score sheet-music record) ───────────────
-  // scoreKey is a dot-free slug (FileIO appends .yml by sniffing the extension,
-  // so a dot would corrupt the filename — same rule as PRODUCER_ID_RE).
+  // scoreKey is a plain slug, same rule as PRODUCER_ID_RE (no dots, slashes or uppercase).
   const PRACTICE_KEY_RE = /^[a-z0-9-]{1,120}$/;
   router.get('/users/:userId/practice/:scoreKey/coach', asyncHandler(async (req, res) => {
     if (!pianoLearnCoachService) return res.status(501).json({ error: 'Coaching unavailable' });

@@ -101,7 +101,8 @@ describe('media refs', () => {
   });
   it('derives the word package directory and grouped, language-neutral per-word asset ids', () => {
     expect(wordPackageDir(REF)).toBe('language/korean-vocab');
-    expect(wordPackageDir('media:language/korean-vocab/other.yml')).toBeNull();
+    expect(wordPackageDir('media:language/korean-vocab/other.yml')).toBe('language/korean-vocab');
+    expect(wordPackageDir('media:lexicon.yml')).toBeNull();
     expect(wordAssetIds(REF, { id: 'gawi', group: GROUP })).toEqual({
       image: 'media:language/korean-vocab/words/week-01-classroom/gawi/image.jpg',
       audio: 'media:language/korean-vocab/words/week-01-classroom/gawi/term.mp3',

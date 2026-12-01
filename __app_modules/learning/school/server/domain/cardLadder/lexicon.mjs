@@ -59,18 +59,15 @@ export function parseMediaRef(ref) {
 }
 
 /**
- * The name a package gives its lexicon document inside the package directory.
- * It is part of the package's published reference format (`media:<dir>/lexicon.yml`),
- * not a storage lookup: nothing here reads the file or picks a serialization.
+ * The package directory a `media:<dir>/<document>` reference sits in, or null.
+ * The domain knows a lexicon ref names a document inside a package directory; the
+ * document's file name and serialization belong to the adapter that reads it.
  */
-export const LEXICON_DOCUMENT = 'lexicon.yml';
-
-/** The package directory a `media:<dir>/lexicon.yml` reference names, or null. */
 export function wordPackageDir(lexiconRef) {
   const parsed = parseMediaRef(lexiconRef);
-  const suffix = `/${LEXICON_DOCUMENT}`;
-  if (!parsed.ok || !parsed.path.endsWith(suffix)) return null;
-  return parsed.path.slice(0, -suffix.length);
+  if (!parsed.ok) return null;
+  const slash = parsed.path.lastIndexOf('/');
+  return slash > 0 ? parsed.path.slice(0, slash) : null;
 }
 
 /**

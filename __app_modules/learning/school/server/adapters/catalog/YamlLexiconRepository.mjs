@@ -2,6 +2,9 @@ import path from 'node:path';
 import { readYamlFromPath } from '#system/utils/FileIO.mjs';
 import { parseMediaRef, validateLexicon, wordPackageDir } from "../../domain/cardLadder/index.mjs";
 
+/** The file a package keeps its word lexicon in. Storage naming, so it lives with the YAML adapter. */
+const LEXICON_FILE = 'lexicon.yml';
+
 /**
  * Reads `media:<dir>/lexicon.yml` word lexicons from the School media root and
  * returns the validated lexicon: `{ package, language, gloss, program, quiz, entries }`.
@@ -23,6 +26,8 @@ export class YamlLexiconRepository {
     try { raw = this.#load(file); } catch (error) {
       throw new Error(`lexicon '${ref}': ${error?.code === 'ENOENT' ? 'not found' : error.message}`);
     }
+    // The adapter owns the on-disk document name; the domain only sees the package directory.
+    if (path.posix.basename(parsed.path) !== LEXICON_FILE) throw new Error(`lexicon '${ref}': a lexicon document must be named ${LEXICON_FILE}`);
     const { errors, lexicon } = validateLexicon(raw);
     if (errors.length) throw new Error(`lexicon '${ref}': ${errors.join('; ')}`);
     // The package id keys learner status and recordings. Pinning it to the
