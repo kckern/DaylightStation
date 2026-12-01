@@ -82,6 +82,7 @@ try {
     if (await reachable(values.base)) throw Object.assign(new Error(`port ${values.port} already serves something; stop it or pick --port`), { exitCode: 2 });
     server = spawn('npx', ['vite', '--port', values.port, '--strictPort'], { cwd: resolve(repo, 'frontend'), detached: true, stdio: 'ignore' });
     group = server.pid;
+    server.on('error', (e) => { process.stderr.write(`cf-review-render: could not start vite (${e.message}); is npx on PATH?\n`); stopServer(); process.exit(2); });
     server.on('exit', () => { server = null; });
     const until = Date.now() + 60000;
     while (!(await reachable(values.base))) {
@@ -101,15 +102,16 @@ try {
   page.on('requestfailed', (r) => { if (new URL(r.url()).origin === origin) problems.push(`requestfailed: ${r.url()}`); });
   await page.routeWebSocket(/.*/, () => {});
   // Vite proxies these prefixes to a live backend. Nothing may reach it: writes are acknowledged and dropped,
-  // reads answered from the fixture or `{}`. Only the backend's own prefix, never a source path that merely
-  // contains /api/ (vite serves `__capabilities/*/server/api/…` as modules), and never a module/page load.
+  // reads answered from the fixture, `{}`, or an empty document/script/stylesheet by type. Only the backend's
+  // prefixes, never a source path that merely contains /api/ (vite serves `__capabilities/*/server/api/…` as modules).
   const PROXIED = /^\/(api|vendor|harvest|home|print|data|ws)(\/|$)/;
-  const LOADS = new Set(['document', 'script', 'stylesheet', 'font']);
+  const EMPTY = { document: ['text/html', ''], script: ['text/javascript', ''], stylesheet: ['text/css', ''], font: ['font/woff2', ''] };
   await page.route((url) => url.origin === origin && PROXIED.test(url.pathname), (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
     if (request.method() !== 'GET') return route.fulfill({ json: {} });
-    if (LOADS.has(request.resourceType()) && !pathname.startsWith('/api/')) return route.fallback();
+    const empty = EMPTY[request.resourceType()];
+    if (empty && !pathname.startsWith('/api/')) return route.fulfill({ contentType: empty[0], body: empty[1] });
     if (pathname === `${API}/review`) return route.fulfill({ json: fixture.review });
     if (pathname === `${API}/clips`) return route.fulfill({ json: fixture.clips });
     if (pathname === peaksPath) return values.state === 'no-peaks' ? route.fulfill({ status: 404, json: { error: 'no peaks' } }) : route.fulfill({ json: fixture.peaks });
