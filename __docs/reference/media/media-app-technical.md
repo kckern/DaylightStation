@@ -540,6 +540,18 @@ is fixed when the item is first resolved: an audience that changes mid-item
 (a rider joining) shows only in the app's own reports, and the row keeps
 whichever context opened it.
 
+The Media app builds its context once per play in `useContentDispatch`
+(`lib/mediaPlayContext.js`): `surface: media`, the initiation, `entry` from
+the surface that was tapped and `launchedFrom` for a container. A local play
+puts it on the queue item; a play sent to a screen puts it on the item
+action's `item`, which travels unchanged through `/device/:id/load`
+(`itemAction`) to the screen's item-action owner, whose queue items the
+screen's Player then reports. Screens loaded by URL (not Media sessions) get
+no item action and so no context. `queueOps` marks every entry that does not
+start now (behind the started one, or added with Add / Play next)
+`initiation: 'queue'`, so an advancing queue never starts a new started-by
+run.
+
 **Defaults** (NF-DEF): unfinished after **5 min or 5%** played; finished at
 the library's completion rule — default **90%**, read as "the credits have
 started" (`watch_completion` in the household media config; Fitness overrides
