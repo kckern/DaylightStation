@@ -7,7 +7,7 @@ import { previewStore } from '../../../../../__app_modules/media/media/browser/c
 import { TimingStrip, MIN_GAP, spanText } from './TimingStrip.jsx';
 import { effectFamily } from './partVisuals.jsx';
 import { plays } from './reviewScope.js';
-import { PART_KINDS, WHAT_ORDER, categoriesFor, checkDraft, handlingFor, overlapsOf, previewCue, provisionalRow, toPart, withWhat } from './handPart.js';
+import { PART_KINDS, WHAT_ORDER, categoriesFor, checkDraft, handlingFor, channelOf, overlapsOf, previewCue, provisionalRow, toPart, withWhat } from './handPart.js';
 import { StripCaption } from './StripCaption.jsx';
 import { MarkMode } from './MarkMode.jsx';
 import { plainError, LOOP_LEAD_SEC, LOOP_TAIL_SEC } from './RowEditor.jsx';
@@ -81,10 +81,11 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
   const k = PART_KINDS[draft.what];
   const filtered = neighbours.filter((r) => !plays(r) && Number.isFinite(r.in) && Number.isFinite(r.out));
   // A part marked across a saved one (I / O, Task 10) says so: the first by name, the rest counted.
-  const crossed = overlapsOf(draft.span, filtered);
+  // Only the same channel counts (audio with audio, picture with picture): a word inside a blur is normal.
+  const crossed = overlapsOf(draft.span, filtered, channelOf(draft));
   const overlapText = crossed.length ? `Overlaps "${crossed[0].label}"${crossed.length > 1 ? ` + ${crossed.length - 1} more` : ''}` : null;
   const near = filtered
-    .map((r) => ({ id: r.id, span: [r.in, r.out], saved: [r.in, r.out], editable: false, family: effectFamily(r), label: r.label, row: r }));
+    .map((r) => ({ id: r.id, span: [r.in, r.out], saved: [r.in, r.out], editable: false, family: effectFamily(r), channel: channelOf(r), label: r.label, row: r }));
   return (
     <div className="cf-card-part cf-part-draft" aria-label="New part" data-family={effectFamily({ effect: draft.effect }) || 'plays'}
       onMouseDown={(e) => { if (e.target.closest?.('button, [role="slider"]')) e.preventDefault(); }}>
@@ -107,9 +108,9 @@ export function PartDraft({ ratingKey, draft, onChange, onSaved = () => {}, onCa
           dropdownOpened={handlingOpen} onDropdownOpen={() => setHandlingOpen(true)} onDropdownClose={() => setHandlingOpen(false)}
           disabled={saving} comboboxProps={{ withinPortal: false }} onChange={(v) => { if (v) set({ effect: v, effectChosen: true }); setHandlingOpen(false); }} />
       </div>
-      <StripCaption left={<MarkMode fixed="edges" ratingKey={ratingKey} />} />
+      <StripCaption left={<MarkMode alwaysEdges ratingKey={ratingKey} />} />
       <div className="cf-card-part__timing">
-        <TimingStrip span={draft.span} saved={draft.span} minGap={MIN_GAP} disabled={saving} neighbours={near} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
+        <TimingStrip span={draft.span} saved={draft.span} channel={channelOf(draft)} minGap={MIN_GAP} disabled={saving} neighbours={near} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
           row={{ id: 'hand-draft', label: draft.label.trim() || k.label }}
           onChange={(span) => set({ span, touched: true })} onNotice={setNotice}
           onDragging={(on) => { if (!on) pass(latest.current.span); }} />

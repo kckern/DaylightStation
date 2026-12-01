@@ -100,6 +100,13 @@ describe('PartDraft (a part added by hand)', () => {
     expect(document.querySelector('.cf-strip__band:not(.is-neighbour)').classList.contains('is-overlap')).toBe(true);
   });
 
+  it('a part on another channel is not an overlap: a word inside a blur is normal', () => {
+    show({ ...draftAt(100, 'word'), span: [100, 103], touched: true },
+      [{ id: 'subject:p', label: 'poster', in: 99, out: 110, effect: 'blur', modality: 'shown', acts: true }]);
+    expect(screen.queryByText(/^Overlaps/)).toBeNull();
+    expect(document.querySelector('.cf-strip__band:not(.is-neighbour)').classList.contains('is-overlap')).toBe(false);
+  });
+
   it('says nothing about overlaps when it crosses no part', () => {
     show(draftAt(100, 'word'), [{ id: 'cue:a', label: 'alpha', in: 50, out: 51, effect: 'mute', modality: 'said', acts: true }]);
     expect(screen.queryByText(/^Overlaps/)).toBeNull();

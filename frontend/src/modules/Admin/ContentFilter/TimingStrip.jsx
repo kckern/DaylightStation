@@ -123,7 +123,7 @@ const GRAB_PX = 16;
  */
 export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice = () => {}, disabled = false, lockedText = null, saving = false, minGap = MIN_GAP, onEdgeMove = null, neighbours = [], onNeighbourChange = () => {},
   row = null, onPartMenu = null, onPick = null, applying = false, onDragging = () => {},
-  activeEdge = 0, onActiveEdge = () => {}, apiRef = null }) {
+  activeEdge = 0, onActiveEdge = () => {}, apiRef = null, channel = null }) {
   const [win, setWin] = useState(() => windowFor(saved));
   const [dragging, setDragging] = useState(null);
   // A pan of the ruler or a range being drawn on empty track ('pan' | 'range'), and that range.
@@ -220,7 +220,9 @@ export function TimingStrip({ span, saved = span, onChange = () => {}, onNotice 
   // A part that crosses another (a new part marked across a saved one, Task 10) is hatched, and the
   // parts it crosses do not limit its handles: only the ones wholly before or after it do.
   const crosses = (p, q) => p[0] < q[1] && q[0] < p[1];
-  const overlap = neighbours.some((n) => crosses(span, n.span));
+  // Only a neighbour on the same channel makes an overlap (a word inside a blur is normal); with no
+  // channel known on either side, any crossing counts. The handle limits below ignore every part it crosses.
+  const overlap = neighbours.some((n) => crosses(span, n.span) && (!channel || !n.channel || n.channel === channel));
   const limitsFor = (id, cur) => parts.filter((x) => x.id !== id && !crosses(cur, x.span));
   const report = (id, next) => (id === FOCUS ? onChange(next) : onNeighbourChange(id, next));
 

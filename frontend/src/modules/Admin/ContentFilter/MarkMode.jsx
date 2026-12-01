@@ -11,9 +11,12 @@ const POLL_MS = 100;
  * What I and O will do now, in the strip caption's left slot (markMode.js): this part's edges, a new
  * part, or the new part being marked. It reads the playhead every 100 ms and the pending mark. Not a
  * live region: it changes as the film plays, and the key bar is the page's one voice.
- * `fixed`: a mode that does not follow the playhead (a part being added keeps I / O for its own edges).
+ * `alwaysEdges`: the new-part card's caption. While a part is being added, I / O always set that new
+ * part's own edges wherever the playhead is, so the label says so and does not follow the playhead.
+ * With no playhead yet (the player not bound) it shows nothing.
  */
-export function MarkMode({ part = null, adjustable = true, index = null, ratingKey = null, fixed = null }) {
+export function MarkMode({ part = null, adjustable = true, index = null, ratingKey = null, alwaysEdges = false }) {
+  const fixed = alwaysEdges ? 'edges' : null;
   const pending = usePendingMark();
   const [t, setT] = useState(() => previewStore.currentTime());
   useEffect(() => {
@@ -28,6 +31,7 @@ export function MarkMode({ part = null, adjustable = true, index = null, ratingK
     logger.debug('content_filter.review.mark.mode-changed', { rk: ratingKey, from: was.current, to: mode, at: t, rowId: part?.id ?? null });
     was.current = mode;
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!fixed && pending == null && t == null) return null;
   return <span className="cf-markmode" data-mode={mode}>{markLabel(mode, { index, pending })}</span>;
 }
 

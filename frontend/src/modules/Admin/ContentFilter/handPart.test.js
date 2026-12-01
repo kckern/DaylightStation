@@ -80,4 +80,15 @@ describe('draftSpan and overlapsOf: a new part marked with I and O', () => {
     expect(overlapsOf([11, 12], rows).map((r) => r.id)).toEqual(['a', 'c']);
     expect(overlapsOf([30, 31], rows)).toEqual([]);
   });
+  it('with a channel, counts only rows on that channel (audio with audio, picture with picture)', async () => {
+    const { overlapsOf, channelOf } = await import('./handPart.js');
+    const rows = [{ id: 'w', in: 10, out: 12, modality: 'said' }, { id: 's', in: 10, out: 12, modality: 'heard' }, { id: 'p', in: 9, out: 20, modality: 'shown' }];
+    expect(overlapsOf([11, 12], rows, 'audio').map((r) => r.id)).toEqual(['w', 's']);
+    expect(overlapsOf([11, 12], rows, 'picture').map((r) => r.id)).toEqual(['p']);
+    expect(channelOf({ kind: 'speech' })).toBe('audio');
+    expect(channelOf({ kind: 'visual' })).toBe('picture');
+    expect(channelOf({ kind: 'sound' })).toBe('audio');
+    expect(channelOf({ modality: 'shown' })).toBe('picture');
+    expect(channelOf({})).toBeNull();
+  });
 });

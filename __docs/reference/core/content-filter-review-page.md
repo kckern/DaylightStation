@@ -124,9 +124,9 @@ refreshes the filter in place and never seeks. Logged: `content_filter.review.pe
 in hand, so a moment can be found by ear and then marked with I / O; held, they keep seeking.
 `Page Down` / `Page Up` step to the next / previous part (they were `→` / `←` before). A focused
 timing handle or rail tab keeps `←` `→` for itself, as before. What I / O mean depends on where the
-playhead is: within 3 s of the part in hand they move its edges, farther away they mark a new part
-(see [Marking with I and O](#marking-with-i-and-o-2026-12-01)). Arriving on a part, the film waits 4 s
-before it, so there I / O start a new part until the film plays (or is sought) to within 3 s.
+playhead is: within 5 s of the part in hand they move its edges, farther away they mark a new part
+(see [Marking with I and O](#marking-with-i-and-o-2026-12-01)). 5 s is the 4 s a step parks the film
+before a part, plus 1, so I / O on arriving at a part adjust that part.
 
 **Timeline** (`ReviewTimeline.jsx`): two lanes, **Film** (the whole film) and **Near** (90 s around
 the part in hand; its range is the label's tooltip, so the label never changes width). Everything
@@ -520,11 +520,12 @@ added on the film's own review page, in the part card's place (`PartDraft.jsx`).
 Owner: "whenever it's playing on a space that is sufficiently distant from the segment in question,
 the I and the O buttons should basically create new segments … the trouble is not to confuse it with
 adjusting existing in and out points." So I / O have two modes, decided at the key by the playhead
-(`markMode.js`, `NEAR_PART_SEC = 3`), and the strip caption's left slot always says which
-(`MarkMode.jsx`, `.cf-markmode[data-mode]`, not a live region):
+(`markMode.js`, `NEAR_PART_SEC = PREVIEW_LEAD_SEC + 1` = 5 s, so the spot a step parks the film,
+4 s before the part, counts as near), and the strip caption's left slot says which
+(`MarkMode.jsx`, `.cf-markmode[data-mode]`, not a live region; nothing before the player reports a time):
 
 - **This part's edges** (`I/O → Part 17 edges`, blue like the part in hand's band): the playhead is
-  inside the part in hand or within 3 s of either edge. I / O set its in / out point, as before.
+  inside the part in hand or within 5 s of either edge. I / O set its in / out point, as before.
 - **A new part** (`I/O → new part`, a dashed green outline): the playhead is farther away, or no
   part is in hand. `I` marks the new part's in point there (`markStore`); the part in hand is not
   touched. `O` alone says "Press I first to start a new part."
@@ -541,10 +542,12 @@ adjusting existing in and out points." So I / O have two modes, decided at the k
 - **Off** (`I/O off: several parts together`): near a part with no single edge (several parts
   together, or one that plays). I / O do nothing.
 
-While a new part is open, I / O always set its own edges (`I/O → this part's edges`). A new part that
-crosses a saved one says so on its card (`Overlaps "bravo"`, `+ n more`), its band on the strip is
-hatched (`is-overlap`), and the parts it crosses do not limit its handles (only the ones wholly
-before or after it do). The part menu's **Set in / out point here** always moves the part in hand's
+While a new part is open, I / O always set that new part's own edges wherever the playhead is, and
+its caption always reads `I/O → this part's edges` (`<MarkMode alwaysEdges>`). A new part that crosses
+a saved part on the same channel (audio with audio, picture with picture: a word inside a blur is
+normal) says so on its card (`Overlaps "bravo"`, `+ n more`) and its band on the strip is hatched
+(`is-overlap`; the same rule for the part in hand). The parts it crosses, on any channel, do not limit
+its handles (only the ones wholly before or after it do). The part menu's **Set in / out point here** always moves the part in hand's
 edge, wherever the playhead is.
 
 ## Review station
@@ -689,7 +692,7 @@ of the admin page) unless marked server. `rk` is the film's rating key. Fields:
 | `toggle_play` (debug) | `rk, to` |
 | `mark.mode-changed` (debug) | `rk, from, to, at, rowId`: what I / O mean changed (`edges`, `new`, `pending`, `none`) |
 | `mark.pending` | `rk, at, moved`: a new part's in point marked (`moved`: I again moved it) |
-| `mark.created` | `rk, in, out, swapped, overlaps` (row ids the new span crosses): O opened the new part |
+| `mark.created` | `rk, in, out, swapped, overlaps` (row ids on the same channel the new span crosses): O opened the new part |
 | `mark.cancelled` | `rk, at, via` (`key` Esc, `slash` /, `leave` the film unmounted) |
 | `mark_refused` | `rk, rowId, edge, at` (+ `span`, or `mark` for an O at the pending mark) |
 | `action_failed` (warn) | `rk, rowId, key, to?, error` |

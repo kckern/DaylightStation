@@ -1,4 +1,5 @@
 import { timecode } from './ReviewList.jsx';
+import { PREVIEW_LEAD_SEC } from '../../../../../__app_modules/media/media/browser/content-filter/preview/previewStore.js';
 
 /**
  * What I and O will do at the playhead (owner, 2026-12-01: "whenever it's playing on a space that is
@@ -8,9 +9,12 @@ import { timecode } from './ReviewList.jsx';
  * - 'new'     anywhere else, or with no part in hand: I starts a new part there;
  * - 'pending' a new part's in point is marked: O finishes it, Esc cancels it;
  * - 'none'    near a part with no single edge to move (several parts together, or one that plays);
- *             also with no playhead.
+ *             also with no playhead (the caption then shows nothing: MarkMode.jsx).
  */
-export const NEAR_PART_SEC = 3;
+// Near covers the arrival lead: stepping to a part parks the film PREVIEW_LEAD_SEC (4 s) before it, and a
+// parent who arrives and presses I means that part's in point (coordinator ruling 2026-12-01). One second
+// of margin on top. (RowEditor's LOOP_LEAD_SEC is the 1 s edit-loop lead, not the arrival lead.)
+export const NEAR_PART_SEC = PREVIEW_LEAD_SEC + 1;
 
 export function markMode({ t, part, adjustable = true, pending = null }) {
   if (pending != null) return 'pending';

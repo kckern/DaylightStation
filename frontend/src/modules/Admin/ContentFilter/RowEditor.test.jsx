@@ -39,8 +39,9 @@ describe('RowEditor (the part card)', () => {
     expect(head.querySelector('.cf-card-part__why')).toBeTruthy();
     // Direct children, in grid order: the head, the empty caption, the strip, the fix row, the decision bar, the status line.
     expect([...card.children].map((n) => n.className.split(' ')[0])).toEqual(['cf-card-part__head', 'cf-strip-caption', 'cf-card-part__timing', 'cf-fix', 'cf-card-part__actions', 'cf-card-part__status']);
-    // The caption's left says what I / O will do (Task 10); with nothing saving there is no status.
-    expect(card.querySelector('.cf-strip-caption__left .cf-markmode')).toBeTruthy();
+    // The caption's left says what I / O will do (Task 10), but not before there is a playhead; with
+    // nothing saving there is no status either.
+    expect(card.querySelector('.cf-strip-caption').textContent).toBe('');
     expect(card.querySelector('.cf-strip-caption [role="status"]')).toBeNull();
   });
   it('the part state is said once: one state chip, no timing chip, no "Refined" pill', () => {

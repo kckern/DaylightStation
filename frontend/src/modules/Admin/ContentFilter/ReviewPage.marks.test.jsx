@@ -75,6 +75,33 @@ describe('I / O marks a new part away from the part in hand', () => {
     expect(calls.find((c) => c.method === 'PUT' && c.path.endsWith('/cues/w1')).body).toEqual({ nudge: { in: 10, out: 11 } });
   });
 
+  it('arriving at a part (the film 4 s before it), I adjusts that part, not a new one', async () => {
+    show();
+    at(6); press('i');
+    expect(markStore.get()).toBeNull();
+    expect(logged('info', 'content_filter.review.mark.pending')).toHaveLength(0);
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.path.endsWith('/cues/w1'))).toBeTruthy(), { timeout: 2000 });
+    expect(calls.find((c) => c.method === 'PUT' && c.path.endsWith('/cues/w1')).body).toEqual({ nudge: { in: 6, out: 10.5 } });
+  });
+
+  it('with no playhead yet the caption says nothing about I / O', () => {
+    now = null;
+    show();
+    expect(document.querySelector('.cf-strip-caption')).toBeTruthy();
+    expect(document.querySelector('.cf-markmode')).toBeNull();
+  });
+
+  it('a new part across a part on another channel is not an overlap (a word inside a blur is normal)', () => {
+    payload = base([row('cue:w1', 'alpha', { in: 10, out: 10.5 }), row('subject:p1', 'poster', { kind: 'picture', modality: 'shown', effect: 'blur', in: 63, out: 70, members: ['p1'] })]);
+    show();
+    at(60); press('i');
+    at(64.5); press('o');
+    const card = newCard();
+    expect(within(card).queryByText(/^Overlaps/)).toBeNull();
+    expect(card.querySelector('.cf-strip__band:not(.is-neighbour)').classList.contains('is-overlap')).toBe(false);
+    expect(logged('info', 'content_filter.review.mark.created')[0][1]).toMatchObject({ overlaps: [] });
+  });
+
   it('Esc cancels a pending mark', () => {
     show();
     at(60); press('i');

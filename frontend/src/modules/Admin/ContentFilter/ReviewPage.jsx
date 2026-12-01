@@ -20,7 +20,7 @@ import { PartMenu } from './PartMenu.jsx';
 import { ApprovePanel, PANEL_ID, ReviewRail, tabId } from './ReviewRail.jsx';
 import { useFilmApproval, useFilmReviewOwner } from './useFilmApproval.js';
 import { PartDraft } from './PartDraft.jsx';
-import { draftAt, draftSpan, overlapsOf, withHandEdits } from './handPart.js';
+import { channelOf, draftAt, draftSpan, overlapsOf, withHandEdits } from './handPart.js';
 import { markMode } from './markMode.js';
 import { markStore, usePendingMark } from './markStore.js';
 import './ContentFilterAdmin.scss';
@@ -189,7 +189,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
     setDraft(next); setDraftNote(swapped ? MARK_SWAPPED : null);
     previewStore.playSpan(next.span[0] - LOOP_LEAD_SEC, next.span[1] + LOOP_TAIL_SEC);
     logger.info('content_filter.review.mark.created', { rk: ratingKey, in: next.span[0], out: next.span[1], swapped,
-      overlaps: overlapsOf(next.span, (data?.rows || []).filter((r) => !plays(r))).map((r) => r.id) });
+      overlaps: overlapsOf(next.span, (data?.rows || []).filter((r) => !plays(r)), channelOf(next)).map((r) => r.id) });
   };
   const addPart = () => {
     if (draft) return;

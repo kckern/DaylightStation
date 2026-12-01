@@ -21,7 +21,7 @@ import { MarkMode } from './MarkMode.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
 import { DecisionBar, Key, KeyButton } from './DecisionBar.jsx';
-import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow } from './handPart.js';
+import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow, channelOf } from './handPart.js';
 
 /**
  * The part in hand, as one fixed-height panel (Fable design 2026-11-22, owner: "consolidate, make
@@ -216,7 +216,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
   // The parts the strip shows beside this one: filtered, one cue each (a hand fix is per cue).
   const near = neighbours.filter((r) => r.id !== row.id && !plays(r) && Number.isFinite(r.in) && Number.isFinite(r.out))
     .map((r) => ({ id: r.id, span: drafts[r.id] || [r.in, r.out], saved: [r.in, r.out], editable: singleOf(r) && !isSceneRow(r), minGap: minGapOf(r),
-      family: effectFamily(r), label: r.label, row: r }));
+      family: effectFamily(r), channel: channelOf(r), label: r.label, row: r }));
   spanNow.current = span;
   const changedOwn = !same(span, [row.in, row.out]);
   const changedOthers = near.filter((n) => drafts[n.id] && !same(drafts[n.id], n.saved));
@@ -450,7 +450,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
 
       <div className="cf-card-part__timing">
         {showStrip ? (
-          <TimingStrip span={span} saved={[row.in, row.out]} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={(g) => { setGripped(g); if (g) setFixOpen(true); }} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
+          <TimingStrip span={span} saved={[row.in, row.out]} channel={channelOf(row)} onChange={editSpan} onEdgeMove={edgeLoop} onNotice={setNotice} disabled={stripDisabled} lockedText={busyText ? 'Locked while the run works' : null} saving={pending === 'nudge'} minGap={minGapOf(row)} onDragging={(g) => { setGripped(g); if (g) setFixOpen(true); }} activeEdge={activeEdge} onActiveEdge={setActiveEdge} apiRef={stripApi}
             neighbours={near} onNeighbourChange={(id, next) => setDrafts((d) => ({ ...d, [id]: next }))}
             row={row} onPartMenu={onPartMenu} onPick={onPickPart} applying={pending === 'nudge'} />
         ) : (
