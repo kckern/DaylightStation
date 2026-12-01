@@ -486,7 +486,9 @@ export class LocalContentAdapter {
    * @returns {Promise<PlayableItem|ListableItem|null>}
    */
   async getItem(id) {
-    const [prefix, localId] = id.split(':');
+    // The queue and the catalog gateway ask with the resolved compound id
+    // ("local-content:talk:…"); without stripping it no single talk queued (0 items).
+    const [prefix, localId] = String(id).replace(/^local-content:/, '').split(':');
     if (!localId) return null;
 
     if (prefix === 'talk') {

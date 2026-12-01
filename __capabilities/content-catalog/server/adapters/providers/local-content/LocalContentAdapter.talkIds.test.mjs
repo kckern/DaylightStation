@@ -54,3 +54,17 @@ describe('LocalContentAdapter talk ids', () => {
     expect(await adapter.getItem('talk:ldsgc209912/26')).toBeNull();
   });
 });
+
+describe('LocalContentAdapter one talk as a queue', () => {
+  // The queue asks with the resolved compound id, `local-content:talk:…`.
+  it('a talk id resolves to that one talk, with or without the source prefix', async () => {
+    for (const id of ['talk:ldsgc/ldsgc202510/26', 'local-content:talk:ldsgc/ldsgc202510/26']) {
+      const items = await adapter.resolvePlayables(id);
+      expect(items.map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/26']);
+    }
+  });
+
+  it('getItem accepts the source prefix too', async () => {
+    expect((await adapter.getItem('local-content:talk:ldsgc/ldsgc202510/26'))?.id).toBe('talk:ldsgc/ldsgc202510/26');
+  });
+});
