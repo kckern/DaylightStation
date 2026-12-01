@@ -24,7 +24,7 @@ export function readPlayReadingConfig(mediaConfig) {
     const raw = mediaConfig?.play_reading?.app_screens;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { appScreens };
     for (const [deviceId, surface] of Object.entries(raw)) {
-      if (typeof deviceId !== 'string' || !DEVICE_ID.test(deviceId)) continue;
+      if (!DEVICE_ID.test(deviceId)) continue;
       if (typeof surface !== 'string' || !APP_SURFACES.has(surface)) continue;
       appScreens[deviceId] = surface;
     }

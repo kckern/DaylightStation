@@ -1,6 +1,7 @@
 /**
- * A report whose `type` names no registered source (an id prefix that is a URL
- * scheme, say) still resolves its item by the compound id's own prefix.
+ * A report whose `type` is the item's kind rather than a source (FitnessPlayer
+ * and the keyboard skip fall back to it) still resolves its item by the
+ * compound id's own prefix.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { RecordPlaybackProgress } from "./RecordPlaybackProgress.mjs";
@@ -25,7 +26,23 @@ function build(contentCatalog) {
 }
 
 describe('RecordPlaybackProgress source resolution', () => {
-  it('falls back to the compound id\'s prefix when the type names no source', async () => {
+  it('a files: video reported as type video resolves the files source', async () => {
+    const files = { source: 'files', localId: 'test/clip.mp4' };
+    const contentCatalog = {
+      resolveSource: vi.fn(() => null),
+      resolve: vi.fn((id) => (id.startsWith('files:') ? files : null)),
+      progressNamespace: vi.fn(async () => 'files'),
+      getItem: vi.fn(async () => ({ title: 'Test clip', type: 'video', metadata: {} })),
+    };
+    const { useCase } = build(contentCatalog);
+    await useCase.execute({ type: 'video', assetId: 'files:test/clip.mp4', seconds: 30, percent: 10, spotDeviceId: 'fleet:test-tv' });
+    expect(contentCatalog.resolveSource).toHaveBeenCalledWith('video', 'files:test/clip.mp4');
+    expect(contentCatalog.resolve).toHaveBeenCalledWith('files:test/clip.mp4');
+    expect(contentCatalog.getItem).toHaveBeenCalledWith(files, 'files:test/clip.mp4');
+    expect(contentCatalog.progressNamespace).toHaveBeenCalledWith(files, 'files:test/clip.mp4');
+  });
+
+  it('a plex: id reported with its kind as type resolves the Plex source', async () => {
     const plex = { source: 'plex', localId: '1001' };
     const contentCatalog = {
       resolveSource: vi.fn(() => null),
@@ -34,8 +51,7 @@ describe('RecordPlaybackProgress source resolution', () => {
       getItem: vi.fn(async () => ({ title: 'Test item', type: 'episode', metadata: {} })),
     };
     const { useCase } = build(contentCatalog);
-    await useCase.execute({ type: 'https', assetId: 'plex:1001', seconds: 30, percent: 10, spotDeviceId: 'fleet:test-tv' });
-    expect(contentCatalog.resolveSource).toHaveBeenCalledWith('https', 'plex:1001');
+    await useCase.execute({ type: 'episode', assetId: 'plex:1001', seconds: 30, percent: 10, spotDeviceId: 'fleet:test-tv' });
     expect(contentCatalog.resolve).toHaveBeenCalledWith('plex:1001');
     expect(contentCatalog.getItem).toHaveBeenCalledWith(plex, 'plex:1001');
     expect(contentCatalog.progressNamespace).toHaveBeenCalledWith(plex, 'plex:1001');
