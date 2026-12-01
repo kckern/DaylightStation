@@ -52,6 +52,26 @@ describe('stretchesOf', () => {
   it('refuses a film whose stretches would pass maxLinesPerBatch', () => {
     expect(() => stretchesOf(lines(7000), SUBTITLE_PASS_DEFAULTS)).toThrow('too many subtitle lines');
   });
+  it('stretchesOf with partial options uses the defaults', () => {
+    expect(stretchesOf(lines(30), { maxBatches: 150 })).toEqual(stretchesOf(lines(30), SUBTITLE_PASS_DEFAULTS));
+    expect(stretchesOf(lines(30))).toEqual(stretchesOf(lines(30), SUBTITLE_PASS_DEFAULTS));
+  });
+  it('a non-integer linesPerBatch is rejected or floored', () => {
+    expect(passConfig({ linesPerBatch: 12.7, overlap: -1, maxBatches: 0, maxLinesPerBatch: 40.2, maxWordChecks: -5, retries: 1.5 }))
+      .toEqual({ ...SUBTITLE_PASS_DEFAULTS, linesPerBatch: 12, maxLinesPerBatch: 40, retries: 1 });
+    expect(passConfig({ overlap: 0, retries: 0 })).toMatchObject({ overlap: 0, retries: 0 });
+    // Floored to 0, below the minimum of 1: the default stands.
+    expect(stretchesOf(lines(30), { linesPerBatch: 0.5 })).toEqual(stretchesOf(lines(30), SUBTITLE_PASS_DEFAULTS));
+    expect(stretchesOf(lines(30), { linesPerBatch: 10.9, overlap: 0 })[0]).toEqual({ index: 0, from: 0, to: 10 });
+  });
+  it('stretchesOf never loops forever', () => {
+    for (const opts of [{ linesPerBatch: NaN }, { linesPerBatch: 'x' }, { maxBatches: 0 }, { overlap: 12 }, { overlap: NaN }, { linesPerBatch: 1, overlap: 5 }]) {
+      let s = null;
+      try { s = stretchesOf(lines(30), opts); } catch (e) { expect(e).toBeInstanceOf(Error); continue; }
+      expect(s.length).toBeLessThanOrEqual(30);
+      expect(s.at(-1).to).toBe(30);
+    }
+  });
   it('has no stretches for no lines, one for a few', () => {
     expect(stretchesOf([], SUBTITLE_PASS_DEFAULTS)).toEqual([]);
     expect(stretchesOf(lines(5), SUBTITLE_PASS_DEFAULTS)).toEqual([{ index: 0, from: 0, to: 5 }]);
@@ -133,6 +153,12 @@ describe('mergeSituations', () => {
     const w = wordCue(hit, line, null, opts);
     const out = mergeSituations([a, b, w], { mergeGapSec: 5 });
     expect(out.map((c) => c.id)).toEqual([w.id, a.id, b.id]);
+  });
+  it('a merged confidence ignores missing ones, and stays null when none is known', () => {
+    const a = { ...situationCue({ group: 'violence', anchor: 0, lines: [L(10, 12)], probability: 0.8 }), confidence: null };
+    const b = { ...situationCue({ group: 'violence', anchor: 0, lines: [L(13, 15)], probability: 0.8 }), confidence: 0.4 };
+    expect(mergeSituations([a, b], { mergeGapSec: 5 })[0].confidence).toBe(0.4);
+    expect(mergeSituations([a, { ...b, confidence: null }], { mergeGapSec: 5 })[0].confidence).toBeNull();
   });
   it('dedupes evidence by time when overlapping stretches anchor the same line', () => {
     const a = situationCue({ group: 'violence', leaf: 'violence_blood_gore/implied', anchor: 1, lines: lines.slice(0, 2), probability: 0.8 });

@@ -14,7 +14,7 @@ import { buildRefinedEdl, anchorsFrom, refinedEdlName, stripRefined } from '../.
 
 export const MIGRATE_USAGE = `Usage: contentfilter migrate-refined <ratingKey> [--src <path|url>] [--write]
 
-Builds the refined EDL (refined/<workId>-<tagSetId>.edl.yml, videoskip-<skipFileId>.edl.yml) from the override's refined cues and
+Builds the refined EDL (refined/<workId>-<tagSetId>.edl.yml, videoskip-<skipFileId>.edl.yml, subtitles-<ratingKey>.edl.yml) from the override's refined cues and
 strips them from the override (keeping its sync and person-set keys). Without
 --write it prints what it would do.`;
 

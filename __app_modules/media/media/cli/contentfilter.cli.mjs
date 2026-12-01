@@ -1385,7 +1385,7 @@ Commands:
                         household/content-filter/review/<rk>.refine.yml. --part, --src, --cues,
                         --kinds, --limit, --concurrency, --no-region, --transcript, --write.
   sync <ratingKey>      Fit this copy's sync from the anchors in the tag set's refined EDL
-                        (refined/<workId>-<tagSetId> or videoskip-<id>.edl.yml); detects a different cut as
+                        (refined/<workId>-<tagSetId>, videoskip-<id> or subtitles-<rk>.edl.yml); detects a different cut as
                         segments. No decision model. --part, --src, --transcript, --write.
   pin-page <ratingKey>  Clip page for safe-window mutes: mark where each word starts. --src.
   pin <ratingKey>       Snap the marks to the words and write them as ms mutes. --src, --marks, --write.

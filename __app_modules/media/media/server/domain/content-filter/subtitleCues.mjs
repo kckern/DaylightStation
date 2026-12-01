@@ -23,12 +23,20 @@ export const SUBTITLE_PASS_DEFAULTS = Object.freeze({
   timeoutMs: 20000, retries: 1, maxUnreadShare: 0.5, mergeGapSec: 5,
 });
 
-/** The defaults with any finite number from the household file laid over them (known keys only). */
+/** Knobs that count things: floored; under their minimum (1, or 0 for these) they are dropped. */
+const COUNT_KNOBS = Object.freeze({ linesPerBatch: 1, overlap: 0, maxBatches: 1, maxLinesPerBatch: 1, maxWordChecks: 0, retries: 0 });
+
+/**
+ * The defaults with any finite number from the household file laid over them (known keys only).
+ * Count knobs are floored to integers; one below its minimum keeps the default.
+ */
 export function passConfig(doc) {
   const out = { ...SUBTITLE_PASS_DEFAULTS };
   for (const k of Object.keys(out)) {
-    const v = doc?.[k];
-    if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    let v = doc?.[k];
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    if (k in COUNT_KNOBS) { v = Math.floor(v); if (v < COUNT_KNOBS[k]) continue; }
+    out[k] = v;
   }
   return out;
 }
@@ -39,7 +47,9 @@ export function passConfig(doc) {
  * `maxLinesPerBatch` the film is refused. Stretches overlap by `overlap` lines, less when the
  * overlap alone would push the count past `maxBatches` (every line is always read).
  */
-export function stretchesOf(lines, { linesPerBatch, overlap = 0, maxBatches, maxLinesPerBatch } = SUBTITLE_PASS_DEFAULTS) {
+export function stretchesOf(lines, opts = {}) {
+  // Missing or invalid knobs take the defaults (passConfig): a NaN size would never end the loop.
+  const { linesPerBatch, overlap, maxBatches, maxLinesPerBatch } = passConfig(opts);
   const n = lines?.length || 0;
   if (!n) return [];
   const size = Math.max(linesPerBatch, Math.ceil(n / maxBatches));
@@ -48,6 +58,7 @@ export function stretchesOf(lines, { linesPerBatch, overlap = 0, maxBatches, max
   let o = Math.max(0, Math.min(overlap, size - 1));
   while (o > 0 && count(size - o) > maxBatches) o--;
   const step = size - o;
+  if (!Number.isFinite(size) || !(step >= 1)) throw new Error(`bad stretch size ${size} (step ${step})`);
   const out = [];
   for (let from = 0; ; from += step) {
     const to = Math.min(from + size, n);
@@ -139,6 +150,9 @@ export function mergeSituations(cues, { mergeGapSec = SUBTITLE_PASS_DEFAULTS.mer
   return [...others, ...merged].sort(byTime);
 }
 
+/** The larger of the known confidences; null when neither is known. */
+const maxKnown = (...v) => { const known = v.filter(Number.isFinite); return known.length ? Math.max(...known) : null; };
+
 function mergeTwo(a, b) {
   const surer = (b.confidence ?? 0) > (a.confidence ?? 0) ? b : a;
   const seen = new Set();
@@ -147,7 +161,7 @@ function mergeTwo(a, b) {
   return {
     ...a, category: surer.category, label: surer.label,
     in: Math.min(a.in, b.in), out: Math.max(a.out, b.out),
-    confidence: Math.max(a.confidence ?? 0, b.confidence ?? 0),
+    confidence: maxKnown(a.confidence, b.confidence),
     evidence,
   };
 }
