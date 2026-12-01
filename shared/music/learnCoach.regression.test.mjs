@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
 import { applyCoachEvent, coachTaskKey, createCoachPlan, projectCoach, MAX_DRILL_DEPTH } from './learnCoach.mjs';
 
 const DAY = '2026-12-01';
 const segments = [{ id: 'tail', inMeasure: 5, outMeasure: 8, playableParts: ['rh', 'lh'] }];
-const planOf = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 50 }] });
+const planOf = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 50 }], certification: OLD_SILVER_POLICY });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 0.95, placement: 0.9 },
   diagnostics: { expected_notes: 12, matched_notes: 12, wrong_notes: 0, missed_notes: 0 }, spans: {} };
 // Notes missing: the take stopped short, like a learner's 0.375 at 50%.
@@ -134,7 +135,7 @@ describe('R1: a cued Gold take that misses on notes steps back to the same bars 
 
 describe('R1 on joins', () => {
   const seg = (n) => ({ id: `p${n}`, inMeasure: (n - 1) * 4, outMeasure: n * 4 - 1, printedMeasures: [String((n - 1) * 4 + 1), String(n * 4)], playableParts: ['rh', 'lh'] });
-  const jplan = () => createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: [1, 2, 3, 4].map(seg), tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 } });
+  const jplan = () => createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: [1, 2, 3, 4].map(seg), tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 }, certification: OLD_SILVER_POLICY });
   const check = (plan, id) => plan.segments.find((s) => s.id === id).tasks.find((t) => t.assist === 'none');
   const ready = (plan) => ['join:p1:p2', 'join:p3:p4'].reduce((acc, id) => play(acc, plan, check(plan, id)),
     ['p1', 'p2', 'p3', 'p4'].reduce((acc, id) => play(acc, plan, check(plan, id)), undefined));
@@ -167,7 +168,7 @@ describe('R1 on joins', () => {
 describe('R3: the second step-back on one unit in one day offers "come back later", persisted', () => {
   // Two different timed Gold steps of one unit: the same-parent guard allows one no-beat per step, so the unit's count
   // is what climbs.
-  const rich = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 100 }] });
+  const rich = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 100 }], certification: OLD_SILVER_POLICY });
   const steps = (plan) => plan.tasks.filter((t) => t.passageId === 'tail' && t.track === 'gold' && t.mode === 'cued' && !t.rhythm);
   const twoStepBacks = (plan, dayKey = DAY) => {
     const [a, b] = steps(plan);
@@ -219,7 +220,7 @@ describe('R3: the second step-back on one unit in one day offers "come back late
 
 describe('set-aside on the Gold lap', () => {
   const seg2 = [{ id: 'one', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }, { id: 'two', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] }];
-  const plan2 = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: seg2, tempoMap: [{ onsetQuarter: 0, bpm: 100 }] });
+  const plan2 = () => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: seg2, tempoMap: [{ onsetQuarter: 0, bpm: 100 }], certification: OLD_SILVER_POLICY });
   const silverAll = (plan) => plan.tasks.filter((t) => t.track === 'silver').reduce((state, t) => play(state, plan, t, good), undefined);
   const stepsOf = (plan, id) => plan.tasks.filter((t) => t.passageId === id && t.track === 'gold' && t.mode === 'cued' && !t.rhythm);
   const checkOf = (plan, id) => plan.tasks.find((t) => t.passageId === id && t.assist === 'none');

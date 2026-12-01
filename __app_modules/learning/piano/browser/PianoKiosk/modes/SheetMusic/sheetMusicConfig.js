@@ -28,7 +28,10 @@ export const SHEET_MUSIC_DEFAULTS = {
     passages: { targetMeasures: 4, minMeasures: 3, maxMeasures: 5 },
     tempo: { fallbackBpm: 90, minimumPercent: 15, maximumPercent: 100, adjustable: true },
     feedback: { successReturnMs: 900 },
-    certification: CERTIFICATION_DEFAULTS,
+    // The flat keys only: the per-unit Silver bars (`passage`, `pair`, `wide`) are the code defaults of
+    // `normalizeCertification`, so a layer's old flat `cleanliness` / `checkPasses` still reaches `wide` after the merge.
+    certification: { silver: { stepPasses: CERTIFICATION_DEFAULTS.silver.stepPasses, stallSeconds: CERTIFICATION_DEFAULTS.silver.stallSeconds },
+      flower: CERTIFICATION_DEFAULTS.flower, testOutFirst: CERTIFICATION_DEFAULTS.testOutFirst },
     // The Gold ladder's speeds (ascending, the last 100) and the floor in beats per minute that lifts slow rungs.
     goldTempos: GOLD_LADDER_DEFAULTS.tempos,
     minBpm: GOLD_LADDER_DEFAULTS.minBpm,

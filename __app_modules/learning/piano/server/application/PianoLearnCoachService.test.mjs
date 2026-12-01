@@ -5,6 +5,7 @@ import { pianoCoachFixture } from '../../../../../tests/_lib/pianoCoachFixture.m
 
 import captured from '../../../../../shared/music/__fixtures__/learnCoachCapturedPractice.json';
 import { createCoachPlan, makeCoachTask, MAX_DRILL_DEPTH } from '../../../../../shared/music/learnCoach.mjs';
+import { OLD_SILVER_POLICY } from '../../../../../shared/music/__fixtures__/oldSilverPolicy.mjs';
 
 const SCORE = 'files-test-musicxml';
 describe('acknowledged piano coaching', () => {
@@ -76,6 +77,19 @@ describe('acknowledged piano coaching', () => {
       expect(f.records.get(key).learnCoach.regressions).toEqual({ opening: { dayKey: '2026-10-26', count: 2 } });
       await service.record('learner4', SCORE, { plan: f.plan, event: { id: 'aside2', type: 'set-aside', profileId: 'learner4', task: silverTask(f) } });
       expect(f.records.get(key).learnCoach.regressions).toEqual({});
+    });
+
+    it('round-trips the Silver bar state (silverBar, silverFails)', async () => {
+      const f = pianoCoachFixture(); const { service } = withLog(f);
+      await service.record('learner4', SCORE, f.outcome('attempt-one'));
+      const key = `learner4/${SCORE}`;
+      const bar = { opening: { clean: 1, allowed: 1, lastDay: '2026-10-26' } }; const fails = { opening: { dayKey: '2026-10-26', count: 3 } };
+      const record = f.records.get(key);
+      f.records.set(key, { ...record, learnCoach: { ...record.learnCoach, silverBar: bar, silverFails: fails } });
+      await service.record('learner4', SCORE, f.outcome('attempt-two'));
+      const stored = f.records.get(key).learnCoach;
+      expect(stored.silverBar).toEqual(bar);
+      expect(stored.silverFails).toEqual(fails);
     });
 
     it('rejects unknown event types and assist values', async () => {
@@ -162,7 +176,7 @@ describe('acknowledged piano coaching', () => {
       const f = pianoCoachFixture(); const key = `files-captured-score-${index}-musicxml`;
       const scoreId = `files:captured-score-${index}.musicxml`;
       f.records.set(`learner4/${key}`, structuredClone(fixture.record));
-      const plan = createCoachPlan({ scoreId, fingerprint: fixture.record.fingerprint.contentSha256,
+      const plan = createCoachPlan({ scoreId, fingerprint: fixture.record.fingerprint.contentSha256, certification: OLD_SILVER_POLICY,
         segments: [{ id: 'm0-3', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
       const body = { plan, event: { id: `migration-${index}`, profileId: 'learner4', type: 'selection', task: plan.tasks[0] } };
       const service = new PianoLearnCoachService(f);
@@ -175,7 +189,7 @@ describe('acknowledged piano coaching', () => {
 
 
   describe('whole-piece log', () => {
-    const twoPassages = (f) => createCoachPlan({ scoreId: f.plan.scoreId, fingerprint: f.plan.fingerprint, tempoMap: f.plan.tempoMap,
+    const twoPassages = (f) => createCoachPlan({ scoreId: f.plan.scoreId, fingerprint: f.plan.fingerprint, tempoMap: f.plan.tempoMap, certification: OLD_SILVER_POLICY,
       segments: [{ id: 'a', inMeasure: 0, outMeasure: 1, playableParts: ['rh', 'lh'] }, { id: 'b', inMeasure: 2, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
     const setup = () => {
       const f = pianoCoachFixture(); const plan = twoPassages(f); const notes = []; const info = [];

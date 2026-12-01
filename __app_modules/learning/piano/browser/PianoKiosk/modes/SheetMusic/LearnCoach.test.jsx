@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import KeyboardOnlyContext from './office/KeyboardOnlyContext.js';
 import { PianoFullscreenProvider, usePianoFullscreen } from '../../PianoFullscreenContext.jsx';
 import LearnCoach, { coachTempoTrack, passageDrill, passFills, recoveryWording, nextName, silverReplayStart } from './LearnCoach.jsx';
-import { applyCoachEvent, coachTaskKey, createCoachPlan, projectCoach } from '../../../../../../../shared/music/learnCoach.mjs';
+import { applyCoachEvent, coachFeedback, coachTaskKey, createCoachPlan, projectCoach, silverBarProgress, silverBarWords } from '../../../../../../../shared/music/learnCoach.mjs';
+import { OLD_SILVER_POLICY } from '../../../../../../../shared/music/__fixtures__/oldSilverPolicy.mjs';
 const h = vi.hoisted(() => ({ profile: 'guest', lab: null, labs: 0,
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), sampled: vi.fn() } }));
 vi.mock('../../../../../../../frontend/src/lib/logging/Logger.js', () => ({ default: () => ({ child: () => h.log }) }));
@@ -15,7 +16,7 @@ vi.mock('../Exercises/ScorePassage.jsx', () => ({ default: (props) => { h.previe
 vi.mock('./LearnLab.jsx', () => ({ default: (props) => { h.lab = props; h.labs += 1;
   return <div>Drill surface{props.notice}{props.extraControls}{props.resultLabel && <strong>{props.resultLabel}</strong>}{props.resultActions}
     <footer>{props.railStart}{props.railEnd}</footer></div>; } }));
-const plan = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: { testOutFirst: false }, segments: [{ id: 'a', label: 'Segment 1', barLabel: 'Bars 1–4', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
+const plan = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: { testOutFirst: false, ...OLD_SILVER_POLICY }, segments: [{ id: 'a', label: 'Segment 1', barLabel: 'Bars 1–4', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
 const props = { score: { id: 'score', musicXml: '<score />' }, plan, segment: plan.segments[0], onBack: vi.fn(), onListen: vi.fn() };
 const passed = { assessmentId: 'take', status: 'completed', score: 1, diagnostics: { expected_notes: 8, matched_notes: 8 }, criteria: { completeness: 1, cleanliness: 1, placement: 1 }, verdict: { passed: true } };
 const keyOf = (skill) => plan.tasks.find((task) => task.passageId === 'a' && task.skill === skill).key;
@@ -243,7 +244,7 @@ describe('LearnCoach', () => {
   expect(h.log.info).toHaveBeenLastCalledWith('piano.learn.coach.take', expect.objectContaining({ placementShare: null }));
  });
  it('hands the drill its coach rail: the passages as coins (a coin changes passage) and the ladder (it opens the board)', () => {
-  const two = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments: [
+  const two = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: OLD_SILVER_POLICY, segments: [
     { id: 'a', label: 'Segment 1', barLabel: 'Bars 1–4', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] },
     { id: 'b', label: 'Segment 2', barLabel: 'Bars 5–8', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] }] });
   const onPassageChange = vi.fn();
@@ -276,7 +277,7 @@ describe('LearnCoach', () => {
  });
 
  it('on the office: Previous and Next name the passage they open, and the menu draws the passage map', () => {
-  const three = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments: ['a', 'b', 'c'].map((id, index) => (
+  const three = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: OLD_SILVER_POLICY, segments: ['a', 'b', 'c'].map((id, index) => (
     { id, label: `Segment ${index + 1}`, barLabel: `Bars ${index * 4 + 1}–${index * 4 + 4}`, inMeasure: index * 4, outMeasure: index * 4 + 3, playableParts: ['rh', 'lh'] })) });
   const published = {};
   const target = document.createElement('div'); document.body.appendChild(target);
@@ -441,4 +442,22 @@ it('the pass card after a no-beat step names the step it returns to, not its bar
   const parent = { skill: 'timed-50', label: 'Gold 50%', range: { start: 0, end: 3 }, depth: 0 };
   const task = { reason: 'no-beat', depth: 1, parent, range: { start: 1, end: 2 } };
   expect(nextName(task, { inMeasure: 0, outMeasure: 7 }, [])).toBe('50%');
+});
+
+describe('Silver bar words', () => {
+  const one = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments: [{ id: 'a', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
+  const check = one.tasks.find((t) => t.assist === 'none');
+  const taken = (cleanliness) => ({ status: 'completed', criteria: { completeness: 1, cleanliness, placement: 1 }, diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 0, missed_notes: 0 } });
+  const barFor = (state) => silverBarProgress(check, state, '2026-12-01');
+  const fail = (state, id) => applyCoachEvent(state, { id, type: 'outcome', task: check, result: taken(0.5) }, { plan: one, now: '2026-12-01T12:00:00Z', dayKey: '2026-12-01' });
+  it('says a counted check of two counts, and names the allowance take in a child\'s words', () => {
+    expect(coachFeedback(taken(1), check, { bar: barFor(undefined) })).toMatchObject({ title: 'That one counts', reason: 'silver-count' });
+    let state; for (let i = 0; i < 5; i += 1) state = fail(state, `f${i}`);
+    expect(coachFeedback(taken(0.96), check, { bar: barFor(state) })).toMatchObject({ title: 'Close enough: that one counts', reason: 'silver-allowed' });
+  });
+  it('asks for a clean check to open Gold when Silver was earned under an older bar', () => {
+    expect(silverBarWords('passage')).toBe('Play it with no wrong notes to open Gold');
+    expect(silverBarWords('pair')).toBe('Play it with no wrong notes to open Gold');
+    expect(silverBarWords('wide')).toBe('Play it once more to open Gold');
+  });
 });

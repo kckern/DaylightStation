@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
 import { createCoachPlan, projectCoach, applyCoachEvent, coachSummary, buildJoinTree } from './learnCoach.mjs';
 
 const seg = (n, parts = ['rh', 'lh']) => ({ id: `p${n}`, inMeasure: (n - 1) * 4, outMeasure: n * 4 - 1, printedMeasures: [String((n - 1) * 4 + 1), String(n * 4)], playableParts: parts });
 const many = (count, parts) => Array.from({ length: count }, (_, i) => seg(i + 1, parts));
-const planOf = (count = 6, parts) => createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: many(count, parts), tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 } });
+const planOf = (count = 6, parts) => createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: many(count, parts), tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 }, certification: OLD_SILVER_POLICY });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 0.95, placement: 0.95 }, verdict: { passed: true }, diagnostics: { expected_notes: 10, matched_notes: 10, wrong_notes: 0, missed_notes: 0 } };
 const bad = { ...good, criteria: { completeness: 0.4, cleanliness: 0.4, placement: 0.4 }, diagnostics: { expected_notes: 10, matched_notes: 4, wrong_notes: 6, missed_notes: 6 } };
 const dayKey = '2026-11-23';

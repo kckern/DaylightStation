@@ -779,8 +779,35 @@ smaller steps for the rest of the day, only **Try again** on the whole check). I
 every remaining passage is set aside, the earliest returns. The check ends as a miss after
 `stallSeconds` with no newly matched note, including when the first note is never found.
 
+**Silver bars by unit size.** No one-and-done: the smallest units are error-free, bigger ones are more
+permissive, and an allowance keeps anyone from being walled in. The check's bar depends on its unit
+(completeness is 1 always; the bar is on cleanliness):
+
+| Unit | Bar | Checks needed | Allowance |
+|---|---|---|---|
+| `passage` (one passage; Bronze. A one-passage piece's passage too) | 1.0, zero wrong keys | 2 passing checks, not necessarily in a row, across takes and days | After 5 *failed* checks of that unit in one household day, a check at 0.95 or better counts as **one** of the two. At least one of the two must be fully clean. |
+| `pair` (a join whose members are both passages) | 1.0 | 1 | After 5 failed checks in one day, a check at 0.95 or better counts. |
+| `wide` (every other join, the whole piece included) | 0.9 | 1 | None. |
+
+The progress is additive saved state, never the capped evidence: `state.silverBar[unit] = { clean, allowed,
+lastDay }` and `state.silverFails[unit] = { dayKey, count }` (failed checks per household day, reset on a new
+day). While the allowance is open the check is judged at the lower threshold, so the verdict the kiosk shows
+agrees with the count; the take is still counted `clean` only if it reached the bar. The result card says
+"That one counts" for one check of several and "Close enough: that one counts" for an allowance take. The
+drilling between checks is the free note steps; a failed free take shows its trouble-spot badges (see
+Trouble-spot badges). Logged as `piano.learn.silver-bar` `{ unit, kind, cleanliness, counted, clean, allowed,
+met, allowanceOpen }` when a check is judged. A unit's check keeps its key whatever its bar, so earned
+certificates are kept.
+
+**Certificates earned under an older bar** keep their coin, but Gold on that unit (and the Gold lap's next
+unit) does not open until the unit's bar is met. The coach then recommends the unit's Silver check with
+`reason: 'silver-bar'` (`projection.silverBarNext`), worded "Play it with no wrong notes to open Gold" for a
+passage or pair and "Play it once more to open Gold" for a wide join. Units with no check of their own (Gold
+or legacy certificates) are not gated.
+
 Policy comes from `sheetmusic.learn.certification` and resolves through the same
-household, category, piece, user and user-piece layers as other Learn settings:
+household, category, piece, user and user-piece layers as other Learn settings (the per-unit blocks merge
+field by field). The values below are the code defaults:
 
 ```yaml
 sheetmusic:
@@ -788,9 +815,10 @@ sheetmusic:
     certification:
       silver:
         stepPasses: 1      # clean takes per step before the check
-        checkPasses: 1     # passing Silver checks required
-        cleanliness: 0.8   # share of played notes that must be correct
         stallSeconds: 30   # time without a new correct note
+        passage: { cleanliness: 1,   checkPasses: 2, allowance: { after: 5, cleanliness: 0.95 } }
+        pair:    { cleanliness: 1,   checkPasses: 1, allowance: { after: 5, cleanliness: 0.95 } }
+        wide:    { cleanliness: 0.9, checkPasses: 1 }
       flower:
         after: both-hands  # when a passage is partway: both-hands | together | first-step
     goldTempos: [50, 70, 85, 100]  # the Gold ladder's speeds: ascending, 1-100, the last 100
@@ -801,7 +829,9 @@ sheetmusic:
         goldTempos: [60, 80, 100]  # one piece's own speeds
 ```
 
-Invalid values use these defaults. Policy changes never remove earned credit.
+Invalid values use these defaults (cleanliness finite, above 0 and at most 1; passes and `after` whole
+numbers). The old flat `silver.cleanliness` and `silver.checkPasses` feed `wide` only, and only while `wide` is
+absent; `allowance: null` turns an allowance off. Policy changes never remove earned credit.
 
 Hands-together free grading reads newly pressed keys only. Releases and keys still
 down from earlier notes are never wrong. A position across both hands completes when

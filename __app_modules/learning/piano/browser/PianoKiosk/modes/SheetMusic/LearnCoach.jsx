@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { coachFeedback, coachTaskKey, entryShiftBeats, isGoldWork, passageProgress } from '../../../../../../../shared/music/learnCoach.mjs';
+import { coachFeedback, coachTaskKey, entryShiftBeats, isGoldWork, passageProgress, silverBarTake } from '../../../../../../../shared/music/learnCoach.mjs';
 import { currentStep, passageAccess, resolveSkipMode } from '../../../../../../../shared/music/learnSkipping.mjs';
 import getLogger from '../../../../../../../frontend/src/lib/logging/Logger.js';
 import { roundScore } from '../../../performance/timedVerdicts.js';
@@ -283,8 +283,15 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       return { ...task, key: coachTaskKey(task) }; })(step) : step;
     raw = { ...raw, assessmentId: raw.assessmentId ?? freshId() };
     // Bars named as printed: a score with a pickup numbers it 0 (the owner's "Bar 25" on a bars 21–24 passage).
-    const message = coachFeedback(raw, played, { barLabel: (start, end) => measureRangeLabel(measuresRef.current, start, end) });
-    const passed = message.reason === 'silver' || message.reason === 'passed';
+    // A Silver check is judged against its unit's bar as it stood before this take (certification.silver bars).
+    const silverBar = played.assist === 'none' && !played.review ? projected?.silverBar ?? null : null;
+    const message = coachFeedback(raw, played, { barLabel: (start, end) => measureRangeLabel(measuresRef.current, start, end), bar: silverBar });
+    const passed = ['silver', 'passed', 'silver-count', 'silver-allowed'].includes(message.reason);
+    if (silverBar) {
+      const taken = silverBarTake(silverBar, raw);
+      logger.info('piano.learn.silver-bar', { scoreId: score.id, unit: segment.id, kind: silverBar.kind, cleanliness: roundScore(taken.cleanliness), counted: taken.counted,
+        clean: taken.clean, allowed: taken.allowed, met: taken.met, allowanceOpen: taken.allowanceOpen });
+    }
     logger.info('piano.learn.coach.take', { scoreId: score.id, passageId: segment.id, skill: played.skill, depth: played.depth ?? 0, reason: message.reason, taskReason: played.reason ?? null, passed,
       // The scores the take was judged on, so a timing failure can be read from the log alone.
       tempoPercent: played.tempoPercent ?? 100,

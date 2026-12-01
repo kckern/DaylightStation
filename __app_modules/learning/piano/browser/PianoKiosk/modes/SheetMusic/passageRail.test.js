@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createCoachPlan, projectCoach, applyCoachEvent } from '../../../../../../../shared/music/learnCoach.mjs';
 import { boardColumns, letterOf, passageTile, pathLayout, pieceGemOffered, railFits, railModel } from './passageRail.js';
+import { OLD_SILVER_POLICY } from '../../../../../../../shared/music/__fixtures__/oldSilverPolicy.mjs';
 
 const segment = (index, bars = 4, parts = ['rh', 'lh']) => ({ id: `m${index * 4}-${index * 4 + bars - 1}`, inMeasure: index * 4, outMeasure: index * 4 + bars - 1,
   printedMeasures: [index * 4 + 1, index * 4 + bars], barLabel: `Bars ${index * 4 + 1}–${index * 4 + bars}`, playableParts: parts });
-const planOf = (count, parts) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'f', segments: Array.from({ length: count }, (_, index) => segment(index, 4, parts)) });
+const planOf = (count, parts) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'f', certification: OLD_SILVER_POLICY, segments: Array.from({ length: count }, (_, index) => segment(index, 4, parts)) });
 const pass = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1, placement: 1 }, diagnostics: { expected_notes: 8, matched_notes: 8 } };
 const earn = (plan, state, passage, skill, id) => applyCoachEvent(state, { id, type: 'outcome', result: pass,
   task: plan.tasks.find((task) => task.passageId === passage && task.skill === skill) }, { plan, now: '2026-11-18T20:00:00.000Z', dayKey: '2026-11-18' });
