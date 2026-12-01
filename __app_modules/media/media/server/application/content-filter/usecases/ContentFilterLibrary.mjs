@@ -26,6 +26,7 @@ import { filmMatch } from '../../../domain/content-filter/plexMatch.mjs';
 import { countReviewed, railCounts } from './ContentFilterReview.mjs';
 import { isHouseholdFilm, handPartsOf, householdCertification, HAND_SOURCE } from '../../../domain/content-filter/householdFilm.mjs';
 import { pickSubtitleStreams, audioLanguageOf } from '../../../domain/content-filter/subtitleSource.mjs';
+import { SUBTITLE_PENDING_STATUSES } from '../../../domain/content-filter/subtitleCues.mjs';
 
 /** Movies a "Start a filter" search lists at most. */
 export const PLEX_SEARCH_LIMIT = 20;
@@ -36,11 +37,9 @@ export const isUntouched = (f) => f.stage === 'rough' && !f.reviewed && !f.job;
 export const INDEX_TTL_MS = 10 * 60 * 1000;
 /** Past this a snapshot is not served while it refreshes: the read waits for the sweep. */
 export const STALE_MAX_MS = 60 * 60 * 1000;
-/** A film started from its subtitles stays listed while its read is open or ended without a cue list. */
-const SUBTITLE_LISTED = new Set(['queued', 'running', 'failed', 'interrupted']);
 const OPEN = new Set(['queued', 'running']);
 /** A film with no cue list whose latest run is its subtitles being read (or that read ending badly). */
-const pendingSubtitlesRun = (run) => run?.kind === 'subtitles' && SUBTITLE_LISTED.has(run.status);
+const pendingSubtitlesRun = (run) => run?.kind === 'subtitles' && SUBTITLE_PENDING_STATUSES.has(run.status);
 /** Why a film's subtitles cannot be read (pickSubtitleStreams' reason), as the Admin shows it. */
 const PICK_TEXT = Object.freeze({
   'picture-only': 'This film has only picture subtitles; add its parts by hand.',
@@ -104,8 +103,10 @@ export class ContentFilterLibrary {
     const rk = String(ratingKey);
     if (await this.#repo.getEdl(rk)) throw Object.assign(new Error('This film already has a filter.'), { status: 409 });
     const latest = ((await this.#jobs.record(rk))?.runs || []).at(-1);
-    if (latest?.kind === 'subtitles' && OPEN.has(latest.status)) {
-      throw Object.assign(new Error('Its subtitles are being read. Wait for that, or stop it.'), { status: 409 });
+    // Any open run is refused: a make export writes this film's first cue list too.
+    if (latest && OPEN.has(latest.status)) {
+      throw Object.assign(new Error(latest.kind === 'subtitles' ? 'Its subtitles are being read. Wait for that, or stop it.'
+        : 'A run is open on this film. Wait for it, or stop it.'), { status: 409 });
     }
     const movie = (await this.#liveMovies({ fresh: true }))?.get(rk);
     if (!movie) throw Object.assign(new Error('That is not a film in Plex.'), { status: 404 });

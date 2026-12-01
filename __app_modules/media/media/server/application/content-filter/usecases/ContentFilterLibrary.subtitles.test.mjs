@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ContentFilterLibrary } from './ContentFilterLibrary.mjs';
 import { JobConflict } from '../jobs/ContentFilterJobs.mjs';
+import { SUBTITLE_PENDING_STATUSES } from '../../../domain/content-filter/subtitleCues.mjs';
 
 // Start a filter from a film's subtitles (ops:docs/superpowers/specs/2026-12-01-content-filter-subtitle-to-cue-pipeline-design.md).
 const plexItems = [
@@ -118,6 +119,18 @@ describe('ContentFilterLibrary: start from subtitles', () => {
     await lib.startFromSubtitles({ ratingKey: '5' });
     await expect(lib.startFilm({ ratingKey: '5' })).rejects.toMatchObject({ status: 409, message: 'Its subtitles are being read. Wait for that, or stop it.' });
     expect(files.edl[5]).toBeUndefined();
+  });
+
+  it('startFilm refuses while any other run is open on the film, and writes nothing', async () => {
+    const { lib, files, records } = setup();
+    records[5] = { ratingKey: '5', runs: [{ id: 'r1', kind: 'make', status: 'running', step: 'export', steps: [] }] };
+    await expect(lib.startFilm({ ratingKey: '5' })).rejects.toMatchObject({ status: 409, message: 'A run is open on this film. Wait for it, or stop it.' });
+    expect(files.edl[5]).toBeUndefined();
+    expect(files.override[5]).toBeUndefined();
+  });
+
+  it('the pending statuses are one shared list', () => {
+    expect([...SUBTITLE_PENDING_STATUSES]).toEqual(['queued', 'running', 'failed', 'interrupted']);
   });
 
   it('a cancelled subtitles run lists nothing', async () => {

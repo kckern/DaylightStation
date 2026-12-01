@@ -12,6 +12,7 @@ import { filmStage } from '../../../domain/content-filter/filmStage.mjs';
 import { createTitleQueue } from '../titleQueue.mjs';
 import { REVIEW_ROWS_VERSION } from '../../../domain/content-filter/reviewRowsVersion.mjs';
 import { HAND_SOURCE, isHouseholdFilm, handPartsOf, householdCertification } from '../../../domain/content-filter/householdFilm.mjs';
+import { SUBTITLE_PENDING_STATUSES } from '../../../domain/content-filter/subtitleCues.mjs';
 
 export class ReviewError extends Error {
   constructor(message, status, extra = {}) { super(message); this.name = 'ReviewError'; this.status = status; Object.assign(this, extra); }
@@ -187,7 +188,7 @@ export class ContentFilterReview {
   async pendingSubtitles(ratingKey) {
     if (await this.#repo.getEdl(ratingKey)) return null;
     const run = ((await this.#jobs.record(ratingKey))?.runs || []).at(-1);
-    if (run?.kind !== 'subtitles' || !['queued', 'running', 'failed', 'interrupted'].includes(run.status)) return null;
+    if (run?.kind !== 'subtitles' || !SUBTITLE_PENDING_STATUSES.has(run.status)) return null;
     const failedStep = run.status === 'failed' || run.status === 'interrupted' ? (run.steps || []).find((st) => st.name === run.step) : null;
     return { job: { id: run.id, kind: run.kind, status: run.status, step: run.step ?? null, steps: run.steps || [],
       error: failedStep?.error ?? null, ...(run.worker ? { remote: true } : {}) } };

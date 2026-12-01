@@ -15,6 +15,7 @@ const make = (o = {}) => new ContentFilterJobs({
   draftCards: o.draftCards ?? (async () => ({ drafted: 1 })),
   inputsOf: async (rk) => ({ ratingKey: rk, override: { sync: {} } }),
   applyResults: o.applyResults || (async () => {}),
+  ...(o.recordUsage ? { recordUsage: o.recordUsage } : {}),
   logPath: () => null, logger: o.logger || { info() {}, warn() {}, debug() {} },
 });
 
@@ -48,6 +49,17 @@ describe('remote filter worker API', () => {
     expect(run.steps.find((s) => s.name === 'subtitles')).toMatchObject({ status: 'failed', error: GAINED_EDL_TEXT });
     expect(warns.find(([e]) => e === 'content-filter.subtitles.save-refused')?.[1]).toMatchObject({ ratingKey: '1', reason: 'has-edl' });
     expect((await jobs.state()).running).toEqual([]);
+  });
+  it('a failed worker run still hands its Jev usage to the app; a done one leaves it to applyResults', async () => {
+    const recorded = [];
+    const jobs = make({ film: async () => ({ hasEdl: false }), recordUsage: async (rk, rows) => { recorded.push([rk, rows]); } });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    const { run } = await jobs.claimRemote({ owner: 'w1' });
+    const rows = [{ provider: 'jev', costUsd: 0.01 }];
+    expect(await jobs.complete({ ratingKey: '1', runId: run.id, owner: 'w1', status: 'failed', step: 'subtitles', error: 'Jev did not answer', results: { aiUsage: rows, subtitles: true } }))
+      .toEqual({ status: 'failed' });
+    expect(recorded).toEqual([['1', rows]]);
+    expect((await jobs.record('1')).runs[0]).toMatchObject({ status: 'failed', step: 'subtitles' });
   });
   it('progress records the step and heartbeat; another worker is refused', async () => {
     const jobs = make(); await jobs.enqueue({ ratingKey: '1', kind: 'make' });

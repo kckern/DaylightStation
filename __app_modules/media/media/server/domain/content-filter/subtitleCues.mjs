@@ -12,6 +12,12 @@ import { HAND_SOURCE } from './householdFilm.mjs';
 
 export const SUBTITLES_SOURCE = 'subtitles';
 
+/**
+ * A film started from its subtitles has no cue list until its run saves one: it stays listed (library,
+ * review page, Start a filter's `reading`) while its latest subtitles run has one of these statuses.
+ */
+export const SUBTITLE_PENDING_STATUSES = Object.freeze(new Set(['queued', 'running', 'failed', 'interrupted']));
+
 /** A subtitles run refuses to save over a cue list the film gained meanwhile (the command, the jobs). */
 export const GAINED_EDL_TEXT = 'This film got a cue list while its subtitles were read; nothing was saved.';
 const PRECISION = 'srt-line';

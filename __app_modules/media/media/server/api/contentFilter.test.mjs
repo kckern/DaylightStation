@@ -212,11 +212,18 @@ describe('start a filter from its subtitles', () => {
     expect(res.body).toEqual({ error: 'This film has only picture subtitles; add its parts by hand.' });
   });
 
-  it('POST /:rk/start with no `from` still starts an empty filter (200)', async () => {
-    const { app, contentFilterLibrary } = build();
+  it('POST /:rk/start with no `from` still starts an empty filter (200) and audits it', async () => {
+    const { app, contentFilterLibrary, jobs } = build();
     const res = await request(app).post('/cf/5/start').send({});
     expect(res.status).toBe(200);
     expect(contentFilterLibrary.startFilm).toHaveBeenCalled();
+    expect(jobs.audit).toHaveBeenCalledWith('5');
+  });
+
+  it('a subtitles start asks for no audit (the film has no list yet)', async () => {
+    const { app, jobs } = build();
+    expect((await request(app).post('/cf/5/start').send({ from: 'subtitles' })).status).toBe(202);
+    expect(jobs.audit).not.toHaveBeenCalled();
   });
 
   it('POST /:rk/start while the subtitles are read answers with the library\'s own copy', async () => {

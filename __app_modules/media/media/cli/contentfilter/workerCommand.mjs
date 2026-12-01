@@ -37,7 +37,7 @@ function readJsonl(p) {
 
 /**
  * Lay a claimed run's inputs out the way the CLI reads them, in `root/<rk>-<runId>`.
- * @returns {{ dir, dataDir, mediaDir, overridePath, collect: ({ exported }) => object }}
+ * @returns {{ dir, dataDir, mediaDir, overridePath, collect: ({ exported }) => object, usage: () => object|null }}
  */
 export function stageRun(claimed, { root, realDataDir = null }) {
   const { ratingKey: rk, run, inputs } = claimed;
@@ -92,7 +92,9 @@ export function stageRun(claimed, { root, realDataDir = null }) {
       ...(run.kind === 'subtitles' ? { aiUsage: readJsonl(usagePath(mediaDir, rk)), subtitles: true } : {}),
     };
   };
-  return { dir, dataDir, mediaDir, overridePath, collect };
+  // A subtitles run's Jev spend, handed back even when the run fails (it was billed all the same).
+  const usage = () => (run.kind === 'subtitles' ? { aiUsage: readJsonl(usagePath(mediaDir, rk)), subtitles: true } : null);
+  return { dir, dataDir, mediaDir, overridePath, collect, usage };
 }
 
 /** The CLI arguments for one step of a claimed run. */
@@ -136,9 +138,11 @@ export async function runWorker({ api, owner, runStep, stageRoot, realDataDir = 
     const refused = (e) => { if (/no longer yours/i.test(String(e?.message))) { stopped = true; abort?.abort(); } };
     const beat = () => { if (!beating) return; api.progress(rk, run.id, { owner }).catch(refused).finally(() => { if (beating) schedule(beat, WORKER_HEARTBEAT_MS); }); };
     schedule(beat, WORKER_HEARTBEAT_MS);
-    let failure = null; let exported = false;
+    let failure = null; let exported = false; let stage = null;
+    // The spend a failed run carries back; a usage file that cannot be read sends none.
+    const spent = () => { try { return stage?.usage?.() || null; } catch { return null; } };
     try {
-      const stage = stageRun(claimed, { root: stageRoot, realDataDir });
+      stage = stageRun(claimed, { root: stageRoot, realDataDir });
       // Transcripts outlive the run: a failed run's is kept here and given to the next run of the
       // film (2026-11-12: a retry after a scenes failure spent another hour transcribing).
       const wordsDir = path.join(stage.mediaDir, 'content-filter', 'refine', rk);
@@ -176,14 +180,18 @@ export async function runWorker({ api, owner, runStep, stageRoot, realDataDir = 
         rmSync(stage.dir, { recursive: true, force: true });
         continue;
       }
-      if (failure) await api.complete(rk, run.id, { owner, status: 'failed', ...failure });
+      if (failure) {
+        const results = spent();
+        await api.complete(rk, run.id, { owner, status: 'failed', ...failure, ...(results ? { results } : {}) });
+      }
       else await api.complete(rk, run.id, { owner, status: 'done', results: stage.collect({ exported }) });
       log(failure ? 'content-filter.worker.failed' : 'content-filter.worker.done', { owner, ratingKey: rk, runId: run.id, ...(failure || {}) });
       rmSync(stage.dir, { recursive: true, force: true });
     } catch (e) {
       beating = false;
       log('content-filter.worker.error', { owner, ratingKey: rk, runId: run.id, error: e.message });
-      await api.complete(rk, run.id, { owner, status: 'failed', step: failure?.step || 'worker', error: e.message }).catch(() => {});
+      const results = spent();
+      await api.complete(rk, run.id, { owner, status: 'failed', step: failure?.step || 'worker', error: e.message, ...(results ? { results } : {}) }).catch(() => {});
     }
   }
 }

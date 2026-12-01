@@ -469,6 +469,8 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
           return res.status(202).json(await contentFilterLibrary.startFromSubtitles({ ratingKey, by }));
         }
         res.json(await contentFilterLibrary.startFilm({ ratingKey, by }));
+        // The new household film gets its (empty) list checked, as every other write does.
+        jobs?.audit?.(ratingKey)?.catch?.(() => {});
       } catch (error) {
         if (error.status === 404 || error.status === 409) return res.status(error.status).json({ error: error.message });
         throw error;

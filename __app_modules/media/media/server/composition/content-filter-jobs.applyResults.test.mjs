@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { applyRunResults } from './content-filter-jobs.mjs';
+import { applyRunResults, recordRunUsage } from './content-filter-jobs.mjs';
 import { GAINED_EDL_TEXT, subtitleEdl } from '../domain/content-filter/subtitleCues.mjs';
 import { isHouseholdFilm, householdCertification } from '../domain/content-filter/householdFilm.mjs';
 
@@ -31,7 +31,9 @@ describe('applyRunResults: a subtitles run', () => {
     await expect(apply('5', { edl, override: { contentId: 'plex:5' }, aiUsage: [jevRow], subtitles: true })).rejects.toThrow(GAINED_EDL_TEXT);
     expect(repo.saveEdl).not.toHaveBeenCalled();
     expect(repo.saveOverride).not.toHaveBeenCalled();
-    expect(recordUsage).not.toHaveBeenCalled();
+    // The spend was billed whatever happens to the list.
+    expect(recordUsage).toHaveBeenCalledTimes(1);
+    expect(recordUsage.mock.calls[0][0]).toMatchObject({ provider: 'jev', app: 'media', feature: 'content-filter-subtitles' });
     expect(logger.warn).toHaveBeenCalledWith('content-filter.subtitles.save-refused', expect.objectContaining({ ratingKey: '5', reason: 'has-edl' }));
   });
 
@@ -61,6 +63,29 @@ describe('applyRunResults: a subtitles run', () => {
     expect(isHouseholdFilm(files.edl)).toBe(true);
     expect(files.edl.cues).toEqual([]);
     expect(householdCertification(files.override).level).toBe('none');
+  });
+
+  it('a subtitles result with no EDL throws and writes nothing', async () => {
+    const { apply, repo, recordUsage } = setup();
+    await expect(apply('5', { override: { contentId: 'plex:5' }, aiUsage: [jevRow], subtitles: true })).rejects.toThrow(/no cue list/i);
+    expect(repo.saveEdl).not.toHaveBeenCalled();
+    expect(repo.saveOverride).not.toHaveBeenCalled();
+    expect(recordUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a worker row\'s ts only when it is a date', async () => {
+    const { apply, recordUsage } = setup();
+    await apply('5', { edl: subtitleEdl({ ratingKey: '5', cues: [wordCue] }), subtitles: true,
+      aiUsage: [{ ...jevRow, ts: 'yesterday-ish' }, jevRow] });
+    expect(recordUsage.mock.calls[0][0]).not.toHaveProperty('ts');
+    expect(recordUsage.mock.calls[1][0].ts).toBe('2026-12-01T00:00:00.000Z');
+  });
+
+  it('recordRunUsage records only Jev rows, under forced attribution', async () => {
+    const recordUsage = vi.fn(async () => {});
+    await recordRunUsage({ recordUsage, logger: { warn: vi.fn() } })('5', [jevRow, { provider: 'openai' }, null]);
+    expect(recordUsage).toHaveBeenCalledTimes(1);
+    expect(recordUsage.mock.calls[0][0]).toMatchObject({ app: 'media', feature: 'content-filter-subtitles', origin: 'worker:content-filter' });
   });
 
   it('a ledger failure does not fail the save', async () => {

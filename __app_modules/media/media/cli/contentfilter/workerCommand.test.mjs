@@ -199,4 +199,16 @@ describe('a subtitles run on the worker', () => {
     expect(api.result.results.subtitles).toBe(true);
     expect(api.result.results.aiUsage).toEqual([]);
   });
+
+  it('a failed subtitles step still sends the Jev usage it spent', async () => {
+    const api = fakeApi([subClaimed()]);
+    await runWorker({ api, owner: 'w1', ticks: 1, sleep: async () => {}, stageRoot: mkdtempSync(path.join(os.tmpdir(), 'cf-w-')), realDataDir: null,
+      runStep: async (_name, ctx) => {
+        const f = path.join(ctx.mediaDir, 'content-filter', 'refine', '77', 'ai-usage.jsonl');
+        mkdirSync(path.dirname(f), { recursive: true });
+        writeFileSync(f, '{"provider":"jev","costUsd":0.02}\n');
+        return { code: 1, stderrTail: 'Jev did not answer for 9 of 10 stretches; nothing was saved.' };
+      } });
+    expect(api.result).toMatchObject({ status: 'failed', step: 'subtitles', results: { aiUsage: [{ provider: 'jev', costUsd: 0.02 }], subtitles: true } });
+  });
 });

@@ -8,7 +8,7 @@
  * (Task 9, owner ruling 2026-11-07). executor 'inline': runs here.
  */
 import { foldProgress, parseRefineLine } from '../../../domain/content-filter/refine/refineProgress.mjs';
-import { GAINED_EDL_TEXT } from '../../../domain/content-filter/subtitleCues.mjs';
+import { GAINED_EDL_TEXT, SUBTITLE_PENDING_STATUSES } from '../../../domain/content-filter/subtitleCues.mjs';
 
 const PROGRESS_MIN_MS = 2000;
 const int = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(100000, Math.floor(Number(v)))) : null);
@@ -36,22 +36,22 @@ const LIGHT_STAGES = new Set(['audit', 'cards']);
 /** Steps the app always runs itself (no Python): after a remote worker's results land. */
 const APP_STEPS = new Set(['cards', 'audit']);
 const OPEN = new Set(['queued', 'running']);
-/** A film started from its subtitles stays listed while its read is open or ended without a cue list. */
-const SUBTITLE_LISTED = new Set(['queued', 'running', 'failed', 'interrupted']);
 const TAIL = 500;
 
 export class ContentFilterJobs {
-  #store; #cli; #film; #digestOf; #draftCards; #clearNudges; #logPath; #logger; #now; #executor; #debounceMs; #schedule; #inputsOf; #applyResults;
+  #store; #cli; #film; #digestOf; #draftCards; #clearNudges; #logPath; #logger; #now; #executor; #debounceMs; #schedule; #inputsOf; #applyResults; #recordUsage;
   #queue = []; #heavy = null; #audits = new Map(); #auditChain = Promise.resolve(); #locks = new Map(); #settled = new Set(); #audited = new Set(); #auditing = new Set();
 
   constructor({ store, cli, film, digestOf, draftCards = null, clearNudges = async () => {}, logPath = () => null,
     logger = console, now = () => new Date(), executor = 'worker', auditDebounceMs = 2000, schedule,
-    inputsOf = async () => null, applyResults = async () => {} }) {
+    inputsOf = async () => null, applyResults = async () => {}, recordUsage = async () => {} }) {
     if (!store || !cli || !film || !digestOf || !schedule) throw new Error('ContentFilterJobs requires store, cli, film, digestOf and schedule');
     /** schedule(fn, ms): the composition's timer (application code holds no global timers). */
     this.#schedule = schedule;
     /** Remote worker: what a claimed run gets (inputsOf) and how its results are saved (applyResults). */
     this.#inputsOf = inputsOf; this.#applyResults = applyResults;
+    /** recordUsage(rk, rows): a failed worker run's AI spend (a done run's goes through applyResults). */
+    this.#recordUsage = recordUsage;
     this.#store = store; this.#cli = cli; this.#film = film; this.#digestOf = digestOf; this.#draftCards = draftCards;
     this.#clearNudges = clearNudges; this.#logPath = logPath; this.#logger = logger; this.#now = now; this.#bootAt = now().getTime();
     this.#executor = executor; this.#debounceMs = auditDebounceMs;
@@ -393,6 +393,12 @@ export class ContentFilterJobs {
     // "not saved" that was (review 2026-11-12).
     const run = await this.#mine(rk, runId, owner, (r) => { r.saving = true; return structuredClone(r); });
     let failed = status === 'done' ? null : { step: step || run.step, error: String(error || 'The filter worker reported a failure.').slice(-TAIL) };
+    // A failed run's spend was billed all the same: it is recorded, never dropped with the run.
+    if (failed && Array.isArray(results?.aiUsage) && results.aiUsage.length) {
+      try { await this.#recordUsage(rk, results.aiUsage); } catch (e) {
+        this.#logger.warn?.('content-filter.job.usage-record-failed', { ratingKey: rk, runId: run.id, error: e.message });
+      }
+    }
     if (!failed) {
       try { await this.#applyResults(rk, results || {}); } catch (e) { failed = { step: 'save', error: e.message }; }
     }
@@ -557,7 +563,7 @@ export class ContentFilterJobs {
     const out = [];
     for (const rec of await this.#store.list()) {
       const run = (rec.runs || []).at(-1);
-      if (run?.kind === 'subtitles' && SUBTITLE_LISTED.has(run.status)) out.push({ ratingKey: String(rec.ratingKey), run: structuredClone(run) });
+      if (run?.kind === 'subtitles' && SUBTITLE_PENDING_STATUSES.has(run.status)) out.push({ ratingKey: String(rec.ratingKey), run: structuredClone(run) });
     }
     return out;
   }
