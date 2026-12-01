@@ -435,7 +435,9 @@ and progress:
   "Started by Dad's phone, 7:02" while it plays; nothing when the start's
   origin is unknown. The same line shows in the header of that screen's
   controls (its Remote), under the screen's name and what it is doing, while
-  something plays.
+  something plays. Started by never carries an origin across a change of
+  player on the screen (its fleet id and its browser id are two players), and
+  says nothing when the current play's origin is unknown.
 - **Add only** (RQ-PLAY-10), in the same words as Now Playing: "Queue what
   others send is on: plays from other devices join the queue." with **Turn
   off** — anyone can switch it off from the row (toast "Stopped queueing what
@@ -1277,6 +1279,8 @@ simply lacks them.
 | Launched from | What it was playing as part of | a show, album, playlist, station, course, workout, or household list (named: "Family Home Evening") |
 | Who | Who started it, and who was there | the starting device or person; the audience when the screen knows it |
 | Outcome | How it ended | finished, stopped, skipped within seconds, replaced, screen went off, failed; and the time actually played |
+
+`audience` is the household members using the screen when the starting app knows them (the Piano app's current pupil, the Fitness riders), recorded as user ids.
 
 **Declared context.** Whoever starts a play may also state its context
 outright, as optional tags that ride with the play: "this is development",

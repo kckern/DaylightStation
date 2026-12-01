@@ -47,6 +47,7 @@ describe('ScreenPlaybackService.startedBy', () => {
       at: at(50),
       source: 'ledger',
       runStartedAt: at(50),
+      audience: [],
     });
   });
 
@@ -60,6 +61,52 @@ describe('ScreenPlaybackService.startedBy', () => {
     expect(result.startedBy).toBeNull();
     expect(result.playing).toBeNull(); // nothing reports playing now
     expect(result.runStartedAt).toBe(at(5));
+  });
+
+  it('a change of player on the screen ends the run: a play under another alias does not borrow the cast before it', async () => {
+    const rows = [
+      { deviceId: 'browser:tablet', contentId: 'piano:lesson', title: 'Lesson', startedAt: at(1), origin: null, context: null },
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:song', title: 'Song', startedAt: at(10), origin: { kind: 'device', id: 'browser:dad' }, context: null },
+    ];
+    const { service } = build({ rows, aliases: ['fleet:livingroom-tv', 'browser:tablet'], nowPlaying: [{ deviceId: 'browser:tablet', contentId: 'piano:lesson' }] });
+    const result = await service.startedBy({ deviceId: 'livingroom-tv' });
+    expect(result.playing).toEqual({ contentId: 'piano:lesson', title: 'Lesson' });
+    expect(result.startedBy).toBeNull();
+    expect(result.source).toBeNull();
+    expect(result.runStartedAt).toBe(at(1));
+  });
+
+  it('a play with a recorded context that is not a queue item stands alone', async () => {
+    const rows = [
+      { deviceId: 'fleet:livingroom-tv', contentId: 'piano:lesson', title: 'Lesson', startedAt: at(2), origin: null, context: { surface: 'piano', initiation: 'app' } },
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:song', title: 'Song', startedAt: at(8), origin: { kind: 'device', id: 'browser:dad' }, context: null },
+    ];
+    const { service } = build({ rows, nowPlaying: [{ deviceId: 'fleet:livingroom-tv', contentId: 'piano:lesson' }] });
+    const result = await service.startedBy({ deviceId: 'livingroom-tv' });
+    expect(result.startedBy).toBeNull();
+    expect(result.runStartedAt).toBe(at(2));
+  });
+
+  it('a queue item with a recorded context still takes the origin of the play that started the queue', async () => {
+    const rows = [
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:2', startedAt: at(2), origin: null, context: { surface: 'media', initiation: 'queue' } },
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:1', startedAt: at(8), origin: { kind: 'device', id: 'browser:dad' }, context: { surface: 'media', initiation: 'sent' } },
+    ];
+    const { service } = build({ rows, nowPlaying: [{ deviceId: 'fleet:livingroom-tv', contentId: 'plex:2' }] });
+    const result = await service.startedBy({ deviceId: 'livingroom-tv' });
+    expect(result.startedBy).toEqual({ kind: 'device', id: 'browser:dad', name: "Dad's laptop" });
+    expect(result.at).toBe(at(8));
+  });
+
+  it('carries the audience recorded on the current play, or none', async () => {
+    const rows = [
+      { deviceId: 'fleet:livingroom-tv', contentId: 'piano:lesson', startedAt: at(2), origin: null, context: { surface: 'piano', initiation: 'app', audience: ['test-learner'] } },
+      { deviceId: 'fleet:livingroom-tv', contentId: 'plex:1', startedAt: at(50), origin: null, context: null },
+    ];
+    const { service } = build({ rows, nowPlaying: [{ deviceId: 'fleet:livingroom-tv', contentId: 'piano:lesson' }] });
+    expect((await service.startedBy({ deviceId: 'livingroom-tv' })).audience).toEqual(['test-learner']);
+    const other = build({ rows: rows.slice(1), nowPlaying: [{ deviceId: 'fleet:livingroom-tv', contentId: 'plex:1' }] });
+    expect((await other.service.startedBy({ deviceId: 'livingroom-tv' })).audience).toEqual([]);
   });
 
   it('the live snapshot\'s origin wins and a device origin is named from the registry', async () => {

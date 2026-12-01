@@ -17,6 +17,9 @@ export const PLAY_ENTRY_POINTS = Object.freeze(['search', 'browse', 'home', 'det
 
 const TAG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_TAGS = 8;
+/** Household user ids: who is using the screen, when the starting app knows. */
+const USER_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const MAX_AUDIENCE = 8;
 
 function text(value, max) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
@@ -25,7 +28,7 @@ function text(value, max) {
 /**
  * @param {unknown} input
  * @returns {{surface?:string, initiation?:string, entry?:{point:string, section:string|null, position:number|null},
- *   launchedFrom?:{kind:string|null, id:string|null, name:string|null}, tags?:string[]}|null}
+ *   launchedFrom?:{kind:string|null, id:string|null, name:string|null}, tags?:string[], audience?:string[]}|null}
  */
 export function normalizePlayContext(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
@@ -48,6 +51,9 @@ export function normalizePlayContext(input) {
 
   const tags = [...new Set((Array.isArray(input.tags) ? input.tags : []).filter((t) => typeof t === 'string' && TAG.test(t)))].slice(0, MAX_TAGS);
   if (tags.length) out.tags = tags;
+
+  const audience = [...new Set((Array.isArray(input.audience) ? input.audience : []).filter((u) => typeof u === 'string' && USER_ID.test(u)))].slice(0, MAX_AUDIENCE);
+  if (audience.length) out.audience = audience;
 
   return Object.keys(out).length ? out : null;
 }
