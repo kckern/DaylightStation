@@ -368,6 +368,25 @@ describe('CardLadderProgram', () => {
     expect(api.close).toHaveBeenCalledWith('s', { userId: 'test-learner', reason: 'leave' });
   });
 
+  // 2026-11-30: a 60% bar under "Done for today" read as half finished next
+  // to "Today counts". Once the day counts the bar is full; the minutes stay
+  // on the card.
+  it('fills the time bar once the day counts, and tracks minutes until then', async () => {
+    const summaryAt = (doneToday) => ({ ...openWith(null), data: { ...openWith(null).data, item: { id: 'summary', type: 'summary', quizzed: 4, doneToday: true }, progress: { phase: 'summary', rechecksLeft: 0, round: null, activeMs: 540000, capMs: 900000, doneToday } } });
+    const bar = () => document.querySelector('.wl-header__time > div').style.transform;
+    const api = fakeApi();
+    api.open.mockResolvedValue(summaryAt(true));
+    const r = renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api} />);
+    await screen.findByTestId('summary-card');
+    expect(bar()).toBe('scaleX(1)');
+    r.unmount();
+    const api2 = fakeApi();
+    api2.open.mockResolvedValue(summaryAt(false));
+    renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api2} />);
+    await screen.findByTestId('summary-card');
+    expect(bar()).toBe('scaleX(0.6)');
+  });
+
   it('the result card\'s primary closes the sitting as goal when under the cap', async () => {
     const api = fakeApi();
     const onExit = vi.fn();

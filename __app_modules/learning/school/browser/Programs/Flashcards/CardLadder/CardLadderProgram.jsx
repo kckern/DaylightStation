@@ -764,7 +764,10 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
       );
     }
   }
-  const pct = progress?.capMs ? Math.min(100, Math.round((progress.activeMs / progress.capMs) * 100)) : 0;
+  // Once the day counts the bar is full: a part-filled bar beside "Today
+  // counts" read as half finished (2026-11-30). The minutes stay on the card.
+  const pct = progress?.doneToday ? 100
+    : progress?.capMs ? Math.min(100, Math.round((progress.activeMs / progress.capMs) * 100)) : 0;
   const remaining = remainingLabel(progress);
   return (
     <CardLadderStage>

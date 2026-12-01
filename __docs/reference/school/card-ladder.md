@@ -957,6 +957,9 @@ leaves it:
 
 - **Today counts** with the success tick, and the day's active minutes beside
   the day's time (`progress.activeMs` of `progress.capMs`: *9 min of 15*).
+  The header's time bar is full once the day counts (`progress.doneToday`):
+  a part-filled bar beside *Today counts* read as half finished. Before that
+  it tracks the minutes.
 - What was practised: *You practised 7 words* (`item.quizzed`; *cards* for a
   see-and-type package such as the keyboard deck).
 - **Moved up today**: one row of key caps, each card that climbed the ladder
