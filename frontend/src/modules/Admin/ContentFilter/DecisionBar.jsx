@@ -13,11 +13,11 @@ export const Key = ({ k }) => <kbd className="cf-keybar__key">{k}</kbd>;
 
 /** A button that shows its key. */
 const ROLE_VARIANT = { primary: 'filled', secondary: 'outline', tool: 'subtle' };
-export const KeyButton = forwardRef(function KeyButton({ k, role, variant, icon = null, className = '', children, ...rest }, ref) {
+export const KeyButton = forwardRef(function KeyButton({ k, role, variant, icon = null, iconEnd = null, className = '', children, ...rest }, ref) {
   return (
     <Button ref={ref} size="sm" variant={variant ?? (role ? ROLE_VARIANT[role] : undefined)}
       className={`cf-card-part__btn ${role ? `is-${role}` : ''} ${rest.color === 'gray' ? 'is-gray' : ''} ${className}`} {...rest}>
-      <span className="cf-card__btn">{icon}<span className="cf-card__btn-label">{children}</span>{k ? <> <Key k={k} /></> : null}</span>
+      <span className="cf-card__btn">{icon}<span className="cf-card__btn-label">{children}</span>{k ? <> <Key k={k} /></> : null}{iconEnd}</span>
     </Button>
   );
 });
@@ -49,7 +49,7 @@ export function DecisionBar({ row, stage = 'review', verdict = null, locked = fa
       {verbs ? (
         <>
           <KeyButton k="L" role="secondary" color="gray" disabled={locked || busy} title={busy ? 'Let it play waits until the refine finishes' : undefined} onClick={() => handlers.verdict?.('remove')}>Let it play</KeyButton>
-          <KeyButton k="E" role="secondary" color="gray" aria-pressed={fixOpen} onClick={handlers.fix}>Fix it</KeyButton>
+          <KeyButton k="E" role="secondary" color="gray" aria-pressed={fixOpen} disabled={busy} onClick={handlers.fix}>Fix it</KeyButton>
           <KeyButton k="F" role={primary && stage !== 'refine' ? 'primary' : 'secondary'} color={primary ? undefined : 'gray'} disabled={locked} onClick={() => handlers.verdict?.('approve')}>Keep it filtered</KeyButton>
         </>
       ) : null}
@@ -58,7 +58,7 @@ export function DecisionBar({ row, stage = 'review', verdict = null, locked = fa
       <span className="cf-decide__where" aria-label={position ? `Part ${position.index + 1} of ${position.total}` : 'Not in this list'}>
         {position ? `${position.index + 1} of ${position.total}` : '–'}
       </span>
-      <KeyButton role="tool" color="gray" disabled={Boolean(position) && position.index >= position.total - 1} title="Page Down" onClick={handlers.next}>Next <IconChevronRight size={16} aria-hidden="true" /></KeyButton>
+      <KeyButton role="tool" color="gray" disabled={Boolean(position) && position.index >= position.total - 1} title="Page Down" iconEnd={<IconChevronRight size={16} aria-hidden="true" />} onClick={handlers.next}>Next</KeyButton>
     </div>
   );
 }

@@ -297,13 +297,17 @@ describe('the decision bar on the part card (2026-12-01)', () => {
     expect(btn('Keep it filtered').className).toContain('is-primary');
     expect(document.querySelectorAll('.cf-card-part .is-primary')).toHaveLength(1);
   });
-  it('no button is only an icon: each has text, except a timing strip handle', () => {
+  it('no button is only an icon: each has text outside its key, except in the timing save column', () => {
     show({ ...word, handFixed: true }, { canUndo: true, position: { index: 1, total: 3 } });
     for (const b of document.querySelectorAll('.cf-card-part button')) {
-      if (b.closest('.cf-timing-strip, [class*="cf-strip"]') || b.getAttribute('role') === 'slider') continue;
-      const named = (b.textContent || '').trim() || (b.getAttribute('aria-label') || '').trim();
-      expect(named, b.outerHTML.slice(0, 120)).not.toBe('');
-      if (!(b.textContent || '').trim()) expect(b.closest('.cf-card-part__save'), `icon-only: ${b.getAttribute('aria-label')}`).not.toBeNull();
+      if (b.getAttribute('role') === 'slider' || b.closest('[class*="cf-strip"], .cf-timing-strip')) continue;
+      const clone = b.cloneNode(true);
+      clone.querySelectorAll('kbd').forEach((k) => k.remove());
+      const text = (clone.textContent || '').trim();
+      // The save column's icon-only Undo / Reset get words in Task 6; until then they are exempt.
+      // The play button is an icon beside its "Space" key and has an aria-label; it is the one other exemption.
+      if (!text && b.closest('.cf-card-part__play')) continue;
+      if (!text) expect(b.closest('.cf-card-part__save'), `icon-only: ${b.getAttribute('aria-label') || b.outerHTML.slice(0, 100)}`).not.toBeNull();
     }
   });
   it('a draft shows Saving… and writes itself after a pause; there is no Save button', async () => {

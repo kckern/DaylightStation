@@ -21,14 +21,14 @@ import { PART_KINDS, WHAT_ORDER, categoriesFor, whatOfRow } from './handPart.js'
 
 /**
  * The part in hand, as one fixed-height panel (Fable design 2026-11-22, owner: "consolidate, make
- * better use of the space, the buttons should be more prominent"). Six lines, none of which grows:
+ * better use of the space, the buttons should be more prominent"). Five lines (the play buttons and the decision bar share the fourth), none of which grows:
  *   1. identity: the effect (a menu, E), the label, its channel and its timing
  *   2. why it gets its effect
  *   3. the timing strip with every part in its window; a drag, a nudge or I / O saves itself
  *      (AUTOSAVE_MS after the last move), with Undo for the last saves and Reset to the measured timing
- *   4. play (Space), filtered (Enter), unfiltered (W)
- *   5. the decision bar (DecisionBar.jsx): Undo, More | Let it play, Fix it, Keep it filtered | Previous, 17 of 22, Next
- *   6. one status line for messages, the redo reasons and run notes
+ *   4. play (Space), filtered (Enter), unfiltered (W), then the decision bar (DecisionBar.jsx): Undo, More |
+ *      Let it play, Fix it, Keep it filtered | Previous, 17 of 22, Next
+ *   5. one status line for messages, the redo reasons and run notes
  * Every button carries its key. The full keymap is behind ? in the header.
  */
 const logger = createAppLogger('admin').child('content-filter');
