@@ -16,6 +16,7 @@ import { ChannelIcon, EffectIcon, effectFamily } from './partVisuals.jsx';
 import { PartState } from './PartState.jsx';
 import { EffectMenu, effectOptions } from './EffectMenu.jsx';
 import { FixRow } from './FixRow.jsx';
+import { StripCaption } from './StripCaption.jsx';
 import { CueBleepLevel, playTestBleep } from './BleepLevelPanel.jsx';
 import { BLEEP_LEVEL_DEFAULT } from '../../../../../shared/contracts/content-filter/filterSettings.mjs';
 import { DecisionBar, Key, KeyButton } from './DecisionBar.jsx';
@@ -441,7 +442,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         </div>
       </div>
 
-      <div className="cf-strip-caption" aria-hidden="true" />
+      <StripCaption saving={pending === 'nudge' ? 'saving' : unsaved ? (refusedError ? 'refused' : 'saving') : null} />
 
       <div className="cf-card-part__timing">
         {showStrip ? (
@@ -461,7 +462,7 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         effects={effectOptions(row).filter(([, , v]) => v !== 'off')} onEffect={(letter) => handlers.effect?.(letter)} maxHideSec={maxHideSec}
         canUndoTiming={!unsaved && pending !== 'nudge' && Boolean(history.current[row.id]?.length)} onUndoTiming={undoTiming}
         canReset={!unsaved && pending !== 'nudge' && Boolean(row.handFixed && !row.hand)} onReset={() => act('nudge', rule({ nudge: null }), 'Hand fix dropped.')}
-        disabled={stripDisabled} note={unsaved || pending === 'nudge' ? (pending === 'nudge' ? 'Saving…' : refusedError ? 'Timing not saved' : 'Saving timing…') : null} />
+        disabled={stripDisabled} />
 
       <div className="cf-card-part__actions">
         <DecisionBar row={row} stage={stage} verdict={verdict} locked={verdictLocked} busy={Boolean(busyText)} original={original} canUndo={canUndo}

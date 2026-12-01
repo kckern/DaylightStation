@@ -24,7 +24,7 @@ const EDGES = [['In', 'In'], ['Out', 'Out']];
 
 export function FixRow({ open = false, row = null, span = [0, 0], activeEdge = 0, onActiveEdge = () => {}, onNudge = () => {},
   effects = [], onEffect = () => {}, canUndoTiming = false, onUndoTiming = () => {}, canReset = false, onReset = () => {},
-  disabled = false, edgesDisabled = false, maxHideSec = null, note = null }) {
+  disabled = false, edgesDisabled = false, maxHideSec = null }) {
   // Measured, not a CSS switch: the narrow layout swaps controls, so only one set is ever in the page.
   // The full row is drawn first; when its controls overflow, the row collapses a step (before paint)
   // and remembers the width the looser step needed, so it steps back only once the row is that wide.
@@ -51,7 +51,7 @@ export function FixRow({ open = false, row = null, span = [0, 0], activeEdge = 0
     if (at > 0 && looser != null && el.clientWidth >= looser) setStep(at - 1);
   }, []);
   // What the row holds changed: try the full row again (the check below collapses it before paint).
-  const shape = `${open}|${effects.map((e) => e[0]).join('')}|${canUndoTiming}|${canReset}|${note ? 1 : 0}`;
+  const shape = `${open}|${effects.map((e) => e[0]).join('')}|${canUndoTiming}|${canReset}`;
   useLayoutEffect(() => { if (measured) { needs.current = []; setStep(0); } }, [shape]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { check(); });
   useEffect(() => {
@@ -112,7 +112,6 @@ export function FixRow({ open = false, row = null, span = [0, 0], activeEdge = 0
       ) : (
         <span className="cf-fix__hint"><kbd className="cf-keybar__key">E</kbd> fix timing or effect · , . nudge · I O mark · drag an edge · wheel zooms</span>
       )}
-      {note ? <span className="cf-fix__note" role="status">{note}</span> : null}
     </div>
   );
 }

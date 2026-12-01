@@ -415,6 +415,14 @@ Deltas add up and apply once per animation frame. From 1 s to 10 minutes wide, n
 sideways scroll or Shift + wheel pans. Zoomed under 12 s the ticks go to half and tenth
 seconds and the labels to whole seconds. A save keeps the zoom while the saved span is on screen.
 
+**Strip anatomy.** Above the strip sits the caption (`StripCaption.jsx`, one 20 px row): a left slot and,
+at the right, where the timing save stands, "Saving…" or "Timing not saved" (`role="status"`; the fix row
+no longer repeats it). The strip has three bands of height: the ruler (`--cf-ruler-h`, 26 px: ticks and
+their labels), an 18 px row for the band labels, then the wave area; bands start under the ruler and the
+handle bars start under the label row, so a handle never covers a label. The playhead's line starts at
+the ruler's bottom edge and a 7 x 6 px cap marks it at the very top of the ruler (labels start 11 px
+down), so it never crosses a tick label. The lanes' playheads are unchanged.
+
 **Motion.** The playhead on the strip and both timeline lanes is `Playhead.jsx`: it reads the film's
 time every animation frame and writes its own `left` (no React state, nothing written while paused),
 so it moves with the picture and jumps cleanly on a seek. It was polled into state every 100 ms (strip)

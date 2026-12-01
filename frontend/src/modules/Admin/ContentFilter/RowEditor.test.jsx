@@ -328,7 +328,9 @@ describe('the decision bar on the part card (2026-12-01)', () => {
     const ports = { current: {} };
     show(word, { ports });
     act(() => ports.current.markIn());
-    expect(screen.getByRole('status', { name: '' }).textContent).toMatch(/Saving/);
+    const saving = screen.getByText(/Saving/);
+    expect(saving.closest('.cf-strip-caption')).toBeTruthy();
+    expect(screen.getAllByText(/Saving/)).toHaveLength(1); // the fix row no longer repeats it
     expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull();
     expect(calls).toHaveLength(0);
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });

@@ -6,7 +6,7 @@
  * aborted, so a render never joins a live session or writes anything.
  *
  *   node tests/_infrastructure/harnesses/cf-review-render.mjs --serve --out /tmp/x.png \
- *     [--state default|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|approve|verdict|pending-mark|draft|no-peaks|unsure] [--size 1920x1080]
+ *     [--state default|saving|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|approve|verdict|pending-mark|draft|no-peaks|unsure] [--size 1920x1080]
  *
  * `--serve` (the way Render tasks call it) starts the worktree's vite from frontend/ on a free port
  * (3150 by default, `--port` to change; never 3111-3113), waits for it, and kills its whole process group on the
@@ -44,6 +44,8 @@ const STATE_ACTIONS = {
   verdict: async ({ press, page }) => { await press('f'); await page.waitForTimeout(1500); },
   'pending-mark': async ({ press, setPosition }) => { await setPosition(3600); await press('i'); await setPosition(3604); },
   'nudge-out': async ({ press, setPosition }) => { await setPosition(3508.2); await press('o'); await press('.'); }, // Out becomes the active handle, then moves 50 ms
+  // A timing save that never lands: the nudge POST is held open, so the strip caption reads Saving…
+  saving: async ({ press, page, setPosition }) => { await setPosition(3508.2); await press('o'); await press('.'); await page.waitForTimeout(1500); },
   draft: async ({ press }) => press('/'),
   unsure: async ({ page }) => page.locator('[data-row-id="cue:c3"] .cf-review__pick').click(), // a part refine could not pin: the state chip's warning tone
   'no-peaks': async () => {}, // the peaks route answers 404 for this state
@@ -52,10 +54,10 @@ const STATES = Object.keys(STATE_ACTIONS);
 
 const { values } = parseArgs({ options: {
   serve: { type: 'boolean', default: false }, port: { type: 'string', default: '3150' }, base: { type: 'string' },
-  out: { type: 'string' }, state: { type: 'string', default: 'default' }, size: { type: 'string', default: '1920x1080' },
+  out: { type: 'string' }, at: { type: 'string' }, state: { type: 'string', default: 'default' }, size: { type: 'string', default: '1920x1080' },
 } });
 const usage = (why) => {
-  process.stderr.write(`cf-review-render: ${why}\nusage: cf-review-render.mjs (--serve [--port 3150] | --base <url>) --out <png> [--state ${STATES.join('|')}] [--size 1920x1080]\n`);
+  process.stderr.write(`cf-review-render: ${why}\nusage: cf-review-render.mjs (--serve [--port 3150] | --base <url>) --out <png> [--state ${STATES.join('|')}] [--size 1920x1080] [--at <seconds>]\n`);
   process.exit(2);
 };
 if (!values.out) usage('--out is required');
@@ -124,7 +126,7 @@ try {
   await page.route((url) => url.origin === origin && PROXIED.test(url.pathname), (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
-    if (request.method() !== 'GET') return route.fulfill({ json: {} });
+    if (request.method() !== 'GET') return values.state === 'saving' ? undefined : route.fulfill({ json: {} }); // saving: the write never answers
     const empty = EMPTY[request.resourceType()];
     if (empty && !pathname.startsWith('/api/')) return route.fulfill({ contentType: empty[0], body: empty[1] });
     if (pathname === `${API}/review`) return route.fulfill({ json: fixture.review });
@@ -158,6 +160,7 @@ try {
   }, STORE_URL);
   const setPosition = (at) => page.evaluate((t) => { window.__cfRender.at = t; }, at);
   const press = (key) => page.keyboard.press(key);
+  if (values.at != null) await setPosition(Number(values.at)); // the fake player's film time, before the state acts
   await STATE_ACTIONS[values.state]({ page, press, setPosition });
   // No video exists here: hide the player's own config text and spinner so the picture reads as plain black.
   await page.addStyleTag({ content: '.cf-review__player > :not(.cf-review__unfiltered) { visibility: hidden !important; }' });

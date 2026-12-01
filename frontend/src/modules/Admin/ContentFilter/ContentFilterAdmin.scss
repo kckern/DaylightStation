@@ -208,6 +208,9 @@
   display: flex; flex-direction: column; gap: 8px;
   background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); border-left: 3px solid var(--ds-border); }
 .cf-card-part--spread > .cf-strip-caption { grid-area: caption; min-width: 0; }
+.cf-strip-caption { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-sm); min-width: 0; font-size: 12px; line-height: 20px; color: var(--ds-text-mid); }
+.cf-strip-caption__left { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-strip-caption__saving { flex: none; margin-left: auto; white-space: nowrap; }
 .cf-card-part--spread > .cf-card-part__timing { grid-area: strip; min-height: 0; }
 .cf-card-part--spread > .cf-fix { grid-area: fix; }
 .cf-card-part--spread > .cf-card-part__actions { grid-area: decide; flex-wrap: nowrap; overflow: hidden; }
@@ -267,7 +270,6 @@
 .cf-fix__fx[aria-pressed="true"] { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
 .cf-fix__fx-in { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 13px; }
 .cf-fix__fx-in .cf-keybar__key { min-width: 16px; font-size: 10px; opacity: 0.55; background: transparent; border-color: currentColor; }
-.cf-fix__note { flex: none; margin-left: auto; font-size: 12px; color: var(--ds-text-mid); white-space: nowrap; }
 // A narrow card keeps the row on one line: key hints go (titles keep them), then the edge's
 // buttons and chips tighten. The effects collapse into one Effect menu and the ways back shorten
 // (FixRow.jsx measures the row, NARROW_PX), so the row never needs to scroll.
@@ -348,13 +350,13 @@
 // in hand solid with white handles. A handle's hit is 20px and the full track height, biased outward
 // (Start reaches left, End right) so two close handles never cover each other.
 .cf-strip { min-width: 0; height: 100%; }
+.cf-strip { --cf-ruler-h: 26px; --cf-label-row-h: 18px; }
 .cf-strip__track { position: relative; height: 100%; box-sizing: border-box; background: var(--ds-background); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-sm); cursor: pointer; touch-action: none; user-select: none; }
 .cf-strip__tick { position: absolute; top: 0; width: 1px; height: 5px; background: var(--ds-text-low); pointer-events: none; }
 .cf-strip__tick.is-major { height: 10px; background: var(--ds-text-mid); }
 .cf-strip__label { position: absolute; top: 11px; left: 3px; font-family: var(--ds-font-mono); font-size: 10px; line-height: 1; color: var(--ds-text-mid); white-space: nowrap; }
-.cf-strip__band { position: absolute; top: 30px; bottom: 8px; background: var(--ds-accent); border-radius: 3px; overflow: hidden; display: flex; align-items: center; box-sizing: border-box; padding: 0 6px; }
-.cf-strip__bandlabel { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 11px; font-weight: 600; line-height: 1; color: #fff; text-shadow: 0 0 2px rgba(0, 0, 0, 0.6); pointer-events: none; /* data-color: white label with dark halo on the band fill */ }
-.cf-card-part__autosave { text-align: center; }
+.cf-strip__band { position: absolute; top: var(--cf-ruler-h); bottom: 8px; background: var(--ds-accent); border-radius: 3px; overflow: hidden; display: flex; align-items: flex-start; box-sizing: border-box; padding: 0 6px; }
+.cf-strip__bandlabel { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 11px; font-weight: 600; line-height: var(--cf-label-row-h); color: #fff; text-shadow: 0 0 2px rgba(0, 0, 0, 0.6); pointer-events: none; /* data-color: white label with dark halo on the band fill */ }
 .cf-strip__band.is-neighbour { opacity: 0.6; background: var(--ds-text-low); }
 .cf-strip__band.is-neighbour.is-audio { background: var(--cf-fx-audio); }
 .cf-strip__band.is-neighbour.is-picture { background: var(--cf-fx-picture); }
@@ -363,11 +365,13 @@
 .cf-strip__saved { position: absolute; bottom: 2px; height: 3px; background: var(--ds-text-mid); pointer-events: none; }
 .cf-strip__saved.is-pending { background: var(--ds-warning); animation: ds-pending-pulse calc(var(--ds-motion-sweep) / 2) ease-in-out infinite alternate; }
 @media (prefers-reduced-motion: reduce) { .cf-strip__saved.is-pending { animation: none; } }
-.cf-strip__playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ds-warning); pointer-events: none; z-index: 1; }
+.cf-strip__playhead { position: absolute; top: var(--cf-ruler-h); bottom: 0; width: 2px; margin-left: -1px; background: var(--ds-warning); pointer-events: none; z-index: 1; }
+// The cap sits at the very top of the ruler (tick labels start 11 px down), so the line itself never crosses the ruler's text.
+.cf-strip__playhead::before { content: ''; position: absolute; top: calc(-1 * var(--cf-ruler-h)); left: -2.5px; width: 7px; height: 6px; border-radius: 0 0 3px 3px; background: var(--ds-warning); }
 .cf-strip__handle { position: absolute; top: 0; bottom: 0; width: 20px; cursor: ew-resize; touch-action: none; z-index: 2; }
 .cf-strip__handle.is-start { margin-left: -16px; }
 .cf-strip__handle.is-end { margin-left: -4px; }
-.cf-strip__handle::before { content: ''; position: absolute; top: 24px; bottom: 4px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); /* data-color: white drag handle with dark edge, readable on any band */ }
+.cf-strip__handle::before { content: ''; position: absolute; top: calc(var(--cf-ruler-h) + var(--cf-label-row-h)); bottom: 4px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); /* data-color: white drag handle with dark edge, readable on any band */ }
 .cf-strip__handle.is-start::before { left: 14px; }
 .cf-strip__handle.is-end::before { left: 2px; }
 .cf-strip__handle:not(.is-neighbour)::before { background: var(--ds-text-mid); }
