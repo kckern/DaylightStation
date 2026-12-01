@@ -234,12 +234,13 @@ for (const [size, viewport] of SIZES) {
           await page.keyboard.press('Escape');
         }
         await page.keyboard.press('Tab');
-        // A focused tile in a sideways row scrolls into view (snapping, asynchronously): measure once it has settled.
+        // The page may scroll a focused control into view (asynchronously): measure once it has settled.
+        // (Start-page sections are one line of whole tiles; nothing scrolls sideways.)
         await page.evaluate(() => new Promise((resolve) => {
           let last = null; let still = 0;
           const tick = () => {
             const r = document.activeElement?.getBoundingClientRect?.();
-            const key = r ? `${Math.round(r.left)},${Math.round(r.top)},${document.activeElement.closest('.home-row-scroll')?.scrollLeft ?? ''}` : '';
+            const key = r ? `${Math.round(r.left)},${Math.round(r.top)}` : '';
             still = key === last ? still + 1 : 0; last = key;
             if (still >= 10) resolve(); else requestAnimationFrame(tick);
           };

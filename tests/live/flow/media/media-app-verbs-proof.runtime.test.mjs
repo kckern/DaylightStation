@@ -9,6 +9,10 @@ import {
 import { goArea, openSearch, resultRow, playResult, detailVerb, openDetailMore } from './lib/search.mjs';
 import { aimAt, aimLabel } from './lib/aim.mjs';
 import { revealBrowseRow } from '../../../_lib/mediaBrowseScroll.mjs';
+import { revealTile } from './lib/home.mjs';
+
+// Added this week in the household seed and never played: one of the day's picks.
+const PICK = 'plex:675677';
 
 // The play and line-up verbs, at the aim, on every surface. Aim = a real
 // mounted receiver (acceptance-media), read back through its own published
@@ -49,7 +53,7 @@ async function searchFor(page, text, id) {
 const trayRow = (page, text) => page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: text });
 
 // ---------------------------------------------------------------------------
-test('[PLAY.1a/AC1][PLAY.1a/AC3][PLACE.1a/AC3] Play now plays at the aim from search, browsing, details, a suggestion and a recent item, and each confirmation names the item and the screen', async ({ browser, request }) => {
+test('[PLAY.1a/AC1][PLAY.1a/AC3][PLACE.1a/AC3] Play now plays at the aim from search, browsing, details, a Carry on tile and a pick, and each confirmation names the item and the screen', async ({ browser, request }) => {
   const { page, done } = await setup(browser, request);
   const playedHere = async () => (await page.locator('video').count()) === 0;
   const expectPlayedAtAim = async (id, title) => {
@@ -72,13 +76,16 @@ test('[PLAY.1a/AC1][PLAY.1a/AC3][PLACE.1a/AC3] Play now plays at the aim from se
   await page.getByTestId('detail-play-now').click();
   await expectPlayedAtAim(ITEM.HOSPITAL, 'Hospital');
 
-  // Home: a recent item and a suggestion ("Usually at this time").
+  // Home: a Carry on tile and one of the day's picks.
   await gotoMedia(page, '/media');
-  await expect(page.getByTestId('home-row-recent')).toBeVisible({ timeout: 60000 });
-  await page.getByTestId(`home-tile-recent-${ITEM.ARRIVAL}-play`).click(); // the tile's ▶ (its picture opens the info view)
+  await expect(page.getByTestId('home-row-carry-on')).toBeVisible({ timeout: 60000 });
+  await revealTile(page, 'carry-on', `home-tile-carry-on-${ITEM.ARRIVAL}`);
+  await page.getByTestId(`home-tile-carry-on-${ITEM.ARRIVAL}-play`).click(); // the tile's ▶ (its picture opens the info view)
   await expectPlayedAtAim(ITEM.ARRIVAL, 'Arrival');
-  await page.getByTestId(`home-tile-time-of-day-${ITEM.FAITH}-play`).click();
-  await expectPlayedAtAim(ITEM.FAITH, 'Faith');
+  await gotoMedia(page, '/media');
+  await revealTile(page, 'picks', `home-tile-picks-${PICK}`);
+  await page.getByTestId(`home-tile-picks-${PICK}-play`).click();
+  await expectPlayedAtAim(PICK, 'Mario Kart Arcade GP');
 
   // Browsing: a film in the Movies library. The acceptance server streams only
   // its allowlisted titles (BRANCH_ALLOWED_TITLES), so the library's first film
@@ -115,18 +122,18 @@ test('[PLAY.5a/AC1][PLAY.5a/AC2][PLAY.6a/AC1][PLACE.1a/AC3] Play next puts items
   await expectQueue([ITEM.DISCLOSURE, ITEM.ARRIVAL, ITEM.HOSPITAL], 'Play next from details');
 
   await gotoMedia(page, '/media');
-  await expect(page.getByTestId('home-row-recent')).toBeVisible({ timeout: 60000 });
-  const tile = page.getByTestId(`home-tile-time-of-day-${ITEM.FAITH}`);
+  await expect(page.getByTestId('home-row-picks')).toBeVisible({ timeout: 60000 });
+  const tile = await revealTile(page, 'picks', `home-tile-picks-${PICK}`);
   await tile.scrollIntoViewIfNeeded();
   await tile.getByRole('button', { name: /More actions for/ }).click();
-  await page.getByTestId(`home-tile-time-of-day-${ITEM.FAITH}-verb-playNext`).click();
-  await expectQueue([ITEM.DISCLOSURE, ITEM.ARRIVAL, ITEM.HOSPITAL, ITEM.FAITH], 'Play next from a tile');
+  await page.getByTestId(`home-tile-picks-${PICK}-verb-playNext`).click();
+  await expectQueue([ITEM.DISCLOSURE, ITEM.ARRIVAL, ITEM.HOSPITAL, PICK], 'Play next from a tile');
 
   // Add (to the end): from details and from a browsed item.
   await gotoMedia(page, `/media?view=detail&contentId=${encodeURIComponent(ITEM.KEEPY)}`);
   await expect(page.getByTestId('detail-view')).toBeVisible({ timeout: 60000 });
   await detailVerb(page, 'detail-add');
-  await expectQueue([ITEM.DISCLOSURE, ITEM.ARRIVAL, ITEM.HOSPITAL, ITEM.FAITH, ITEM.KEEPY], 'Add from details');
+  await expectQueue([ITEM.DISCLOSURE, ITEM.ARRIVAL, ITEM.HOSPITAL, PICK, ITEM.KEEPY], 'Add from details');
   await goArea(page, vp, 'browse');
   await page.getByTestId('browse-open-plex:').click();
   await page.locator('[data-testid^="browse-open-plex:library/sections/6/"]').first().click();
@@ -136,7 +143,7 @@ test('[PLAY.5a/AC1][PLAY.5a/AC2][PLAY.6a/AC1][PLACE.1a/AC3] Play next puts items
   const leafId = (await leaf.getAttribute('data-testid')).replace('result-play-all-', '');
   await page.getByTestId(`result-more-${leafId}`).click();
   await page.getByRole('menuitem', { name: /^Add to Queue( on .+)?$/ }).click();
-  await expectQueue([ITEM.DISCLOSURE, ITEM.ARRIVAL, ITEM.HOSPITAL, ITEM.FAITH, ITEM.KEEPY, leafId], 'Add from browsing');
+  await expectQueue([ITEM.DISCLOSURE, ITEM.ARRIVAL, ITEM.HOSPITAL, PICK, ITEM.KEEPY, leafId], 'Add from browsing');
 
   // The aim read the same afterwards, and the verbs never touched this device.
   expect(await aimLabel(page)).toBe(A_NAME);

@@ -4,6 +4,7 @@ import { A, A_NAME, startOutcome, ITEM, VIEWPORTS, newAppPage, gotoMedia, warmMe
 import { isPhone, goArea, openSearch, closeSearch, resultRows, resultRow, rowPicture, searchSurface, waitForSearchSettled, whereAmI, playResultHere, openDetailMore, openRowMenuAll, openTileMenuAll, scopeEmptyNotice, searchEverything } from './lib/search.mjs';
 import { startSseServer, streamItem } from './lib/sseServer.mjs';
 import { aimAt } from './lib/aim.mjs';
+import { revealTile } from './lib/home.mjs';
 
 // FIND — search, results states, browse, details. Real catalog (the acceptance
 // server's read-only Plex passthrough), real mounted receiver where a screen is
@@ -336,7 +337,7 @@ test('[FIND.5a/AC1] every kind of content (video, music, hymns, books, photos, Y
 // A tile's ⋯ with every verb showing (Details sits behind its More (k)).
 const openTileMenuIn = (page, testId) => openTileMenuAll(page, testId);
 
-test('[FIND.8a/AC1] details open in one step from search, browsing, suggestions and recent', async ({ browser }) => {
+test('[FIND.8a/AC1] details open in one step from search, browsing and the start page', async ({ browser }) => {
   const vp = VIEWPORTS.laptop;
   const { context, page } = await newAppPage(browser, vp);
   await gotoMedia(page);
@@ -360,15 +361,19 @@ test('[FIND.8a/AC1] details open in one step from search, browsing, suggestions 
   await openRowMenuAll(page, ARRIVAL);
   await page.getByTestId(`result-action-detail-${ARRIVAL}`).click();
   await detailOpen(ARRIVAL);
-  // Recent (the seeded household's recents) and a suggestion ("Usually at this time").
+  // The start page: a Carry on tile and one of the day's picks (the seed's
+  // added-this-week item).
   await goArea(page, vp, 'home');
-  await expect(page.getByTestId('home-row-recent')).toBeVisible({ timeout: 30000 });
-  const recent = await openTileMenuIn(page, `home-tile-recent-${ITEM.ARRIVAL}`);
-  await recent.getByTestId(`home-tile-recent-${ITEM.ARRIVAL}-verb-details`).click();
+  await expect(page.getByTestId('home-row-carry-on')).toBeVisible({ timeout: 30000 });
+  await revealTile(page, 'carry-on', `home-tile-carry-on-${ITEM.ARRIVAL}`);
+  const carry = await openTileMenuIn(page, `home-tile-carry-on-${ITEM.ARRIVAL}`);
+  await carry.getByTestId(`home-tile-carry-on-${ITEM.ARRIVAL}-verb-details`).click();
   await detailOpen(ITEM.ARRIVAL);
-  const suggestion = await openTileMenuIn(page, `home-tile-time-of-day-${ITEM.FAITH}`);
-  await suggestion.getByTestId(`home-tile-time-of-day-${ITEM.FAITH}-verb-details`).click();
-  await detailOpen(ITEM.FAITH);
+  await goArea(page, vp, 'home');
+  await revealTile(page, 'picks', 'home-tile-picks-plex:675677');
+  const pick = await openTileMenuIn(page, 'home-tile-picks-plex:675677');
+  await pick.getByTestId('home-tile-picks-plex:675677-verb-details').click();
+  await detailOpen('plex:675677');
   // Browsing: a leaf in a library has its own details action.
   await goArea(page, vp, 'browse');
   await page.getByTestId('browse-open-plex:').click();

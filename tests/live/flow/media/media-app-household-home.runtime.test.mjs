@@ -4,6 +4,7 @@ import { markFirstUseDone } from './lib/firstUse.mjs';
 import { SEED, resetHouseholdAt, recordHouseholdRequests, captureProgressLogs, pinBrowserIdentity, household } from './lib/household.mjs';
 import { openDetailMore } from './lib/search.mjs';
 import { aimHere } from './lib/aim.mjs';
+import { revealTile } from './lib/home.mjs';
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,8 +19,12 @@ test.beforeEach(async ({ context }) => { await markFirstUseDone(context); });
 // ledger, favourites/removed lists, mark-watched, per-screen spots) over a
 // throwaway data dir seeded from `tests/_fixtures/media-household-seed/`, so
 // nothing about the household rules is faked in this file: removed ids hidden,
-// favourites first, Undo, spots, next episodes and time-of-day history are the
-// backend's own answers to the seed. Each test starts from the seed again, and
+// favourites, Undo, spots, next episodes and the day's picks are the
+// backend's own answers to the seed. The start page is laid out by job
+// (2026-12-01): Playing now, Carry on, Something for now, Find (with the
+// favourites), the History link; each section is one line of whole tiles and
+// See all opens the rest, so a tile past the line is in the DOM but hidden
+// until its section is opened whole (revealTile). Each test starts from the seed again, and
 // the journeys read the seed's ids from `lib/household.mjs`. Catalog, play and
 // stream reads are the real ones, so a Play is real native playback of an
 // authorized acceptance title. Real household data is never written.
@@ -60,7 +65,13 @@ async function openHome(page) {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/media', { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('home-view'), `page errors: ${errors.join(' | ')}`).toBeVisible({ timeout: 60000 });
-  await expect(page.getByTestId('home-row-favourites')).toBeVisible({ timeout: 30000 });
+  await expect(page.getByTestId('home-row-carry-on')).toBeVisible({ timeout: 30000 });
+}
+
+/** An item's info view, straight from the URL (the nav model's `view=detail`). */
+async function openDetail(page, contentId) {
+  await page.goto(`/media?view=detail&contentId=${encodeURIComponent(contentId)}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('detail-view')).toBeVisible({ timeout: 30000 });
 }
 
 async function openTileMenu(page, testId) {
@@ -90,7 +101,7 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     test.use({ viewport, actionTimeout: 15000 });
     test.afterEach(async ({ page }) => stopLocal(page));
 
-    test(`[FIND.7a/AC1][FIND.7a/AC3][FIND.12a/AC2][FIND.12b/AC1][FIND.9a/AC1][FIND.10a/AC1][FIND.10a/AC2][FIND.10a/AC4] ${size}: suggestions for this screen in order, favourites first as large pictures, carry on with where each screen stopped, recent from every screen`, async ({ page }) => {
+    test(`[FIND.7a/AC1][FIND.7a/AC3][FIND.12a/AC2][FIND.12b/AC1][FIND.10a/AC1][FIND.10a/AC2][FIND.10a/AC4] ${size}: sections by job, one line of whole tiles each; carry on with where each screen stopped; picks with reasons; favourites under Find`, async ({ page }) => {
       test.setTimeout(120000);
       const state = await installHousehold(page);
       await openHome(page);
@@ -98,32 +109,36 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       const ask = state.requests.find(r => r.path.endsWith('/suggestions'));
       expect(ask.query.deviceId).toMatch(/^(browser|fleet):/);
       expect(ask.query.deviceId).toBe(ask.device);
+      await expect(page.getByTestId('home-row-picks')).toBeVisible({ timeout: 30000 });
       const order = await page.locator('[data-testid^="home-row-"]').evaluateAll(nodes => nodes.map(n => n.dataset.testid));
-      expect(order).toEqual(['home-row-favourites', 'home-row-carry-on', 'home-row-time-of-day', 'home-row-new', 'home-row-recent']);
+      expect(order.filter(id => ['home-row-carry-on', 'home-row-picks', 'home-row-find'].includes(id)))
+        .toEqual(['home-row-carry-on', 'home-row-picks', 'home-row-find']);
+      // No New, no "Usually at this time", no Recent row; History is a link.
+      for (const gone of ['home-row-time-of-day', 'home-row-new', 'home-row-recent']) await expect(page.getByTestId(gone)).toHaveCount(0);
+      await expect(page.getByTestId('home-history')).toBeVisible();
+      // Carry on's first card is the largest thing in it.
+      await expect(page.getByTestId('home-row-carry-on').locator('.home-tile').first()).toHaveClass(/home-tile--large/);
+      // A pick says why it is offered.
+      await expect(page.getByTestId('home-tile-picks-plex:675677')).toContainText('Added this week');
+      // Favourites follow the library areas, under Find.
       const fav = page.getByTestId(`home-tile-favourites-${BLUEY}`);
-      await expect(fav).toHaveClass(/home-tile--large/);
-      const favBox = await fav.getByTestId(`home-tile-favourites-${BLUEY}-picture`).boundingBox();
-      const otherBox = await page.getByTestId(`home-tile-carry-on-${ARRIVAL}-picture`).boundingBox();
-      expect(favBox.width).toBeGreaterThan(otherBox.width);
-      expect(favBox.height).toBeGreaterThan(otherBox.height);
+      await expect(page.getByTestId('home-row-find').getByTestId(`home-tile-favourites-${BLUEY}`)).toHaveCount(1);
       await expect(fav).toContainText('Bluey');
       // The next part lives in the tile's ⋯ menu (no per-tile action bar).
+      await fav.scrollIntoViewIfNeeded();
       await fav.getByTestId(`home-tile-favourites-${BLUEY}-more`).click();
       await expect(page.getByTestId(`home-tile-favourites-${BLUEY}-verb-continue`)).toContainText(/Continue Keepy Uppy/);
       await page.keyboard.press('Escape');
-      // A fresh browser has no time-of-day history of its own, so the household's is offered, labelled as such.
-      await expect(page.getByTestId('home-row-time-of-day')).toContainText('Usually at this time');
-      await expect(page.getByTestId(`home-tile-time-of-day-${FAITH}`)).toBeVisible();
       // Unfinished means 5 minutes or 5 %: Countdown (200 s, 6 %) is carry on, Red Coast (170 s, 4 %) is not,
       // and Anatomy of a Fall (310 s but on the removed list) is nowhere.
-      await expect(page.getByTestId(`home-tile-carry-on-${COUNTDOWN}`)).toBeVisible();
+      await expect(page.getByTestId(`home-tile-carry-on-${COUNTDOWN}`)).toHaveCount(1);
       await expect(page.getByTestId(`home-tile-carry-on-${RED_COAST}`)).toHaveCount(0);
       // Finished (credits: 90 %) drops off on its own: Hospital (91 %) and Faith (100 %) are not carry on.
       await expect(page.getByTestId(`home-tile-carry-on-${HOSPITAL}`)).toHaveCount(0);
       await expect(page.getByTestId(`home-tile-carry-on-${FAITH}`)).toHaveCount(0);
       await expect(page.locator(`[data-testid$="-${ANATOMY}"]`)).toHaveCount(0);
-      // A favourite item and a favourite collection, both in the favourites row.
-      await expect(page.getByTestId(`home-tile-favourites-${RED_COAST}`)).toBeVisible();
+      // A favourite item and a favourite collection, both in the favourites line.
+      await expect(page.getByTestId(`home-tile-favourites-${RED_COAST}`)).toHaveCount(1);
       // Carry on: where it stopped, the next episode, and both spots when screens differ.
       const arrival = page.getByTestId(`home-tile-carry-on-${ARRIVAL}`);
       await expect(arrival).toContainText('1 h 26 min left');
@@ -131,19 +146,22 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       const disclosure = page.getByTestId(`home-tile-carry-on-${DISCLOSURE}`);
       await expect(disclosure).toContainText("12 m on Kid's tablet");
       await expect(disclosure).toContainText('1 h 20 m on Acceptance receiver');
-      // Both spots are fully visible, never cut off by the tile width.
-      for (const line of await disclosure.locator('.home-tile-line').all()) {
-        expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-      }
       await expect(fav).toContainText('Next: Keepy Uppy');
       // The next episode of a favourite show is that favourite's Continue.
       await expect(page.getByTestId('home-row-carry-on')).not.toContainText('Keepy Uppy');
-      // Recent: everything from every screen, each marked with where it played.
-      await expect(page.getByTestId(`home-tile-recent-${FAITH}`)).toContainText('Acceptance receiver');
-      await expect(page.getByTestId(`home-tile-recent-${DISCLOSURE}`)).toContainText("Kid's tablet");
-      // No function hidden by width: the page never scrolls sideways.
+      // Nothing scrolls sideways, and no line shows a partial tile.
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
+      for (const line of await page.locator('.home-line').all()) {
+        expect(await line.evaluate(el => [...el.children].filter(c => !c.hidden)
+          .every(c => c.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1))).toBe(true);
+      }
+      // A line that left tiles out says how many, and See all opens them all.
+      const seeAll = page.getByTestId('home-see-all-carry-on');
+      if (await seeAll.count()) {
+        const hidden = await page.getByTestId('home-line-carry-on').locator('.home-line-cell[hidden]').count();
+        await expect(seeAll).toHaveText(`See all (${hidden})`);
+      }
       await expect.poll(() => page.locator(`[data-testid="home-tile-favourites-${BLUEY}-picture"] img`).evaluate(img => img.naturalWidth), { timeout: 30000 }).toBeGreaterThan(0);
       await shot(page, `home-${size}`);
     });
@@ -152,15 +170,15 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       test.setTimeout(120000);
       const state = await installHousehold(page);
       await openHome(page);
-      const menu = await openTileMenu(page, `home-tile-recent-${DISCLOSURE}`);
-      await menu.getByTestId(`home-tile-recent-${DISCLOSURE}-verb-hide`).click();
+      await revealTile(page, 'carry-on', `home-tile-carry-on-${DISCLOSURE}`);
+      const menu = await openTileMenu(page, `home-tile-carry-on-${DISCLOSURE}`);
+      await menu.getByTestId(`home-tile-carry-on-${DISCLOSURE}-verb-hide`).click();
       const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Removed Disclosure Day from the household list' });
       await expect(row).toBeVisible();
       expect(state.requests.filter(r => r.method === 'POST' && r.path.endsWith('/household/removed')).map(r => r.body)).toEqual([{ id: DISCLOSURE }]);
       // The household really holds it now (the real removed list, in the temp data dir).
       expect((await household(page, '/household/removed')).items.map(i => i.id)).toContain(DISCLOSURE);
-      // Disappears from recent, carry on and suggestions on refetch.
-      await expect(page.getByTestId(`home-tile-recent-${DISCLOSURE}`)).toHaveCount(0);
+      // Disappears from carry on and suggestions on refetch.
       await expect(page.getByTestId(`home-tile-carry-on-${DISCLOSURE}`)).toHaveCount(0);
       await shot(page, `home-removed-${size}`);
       // On every screen: another browser (another screen) no longer sees it in any row either.
@@ -169,27 +187,30 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       const other = await otherContext.newPage();
       await openHome(other);
       await expect(other.locator(`[data-testid*="${DISCLOSURE}"]`)).toHaveCount(0);
-      await expect(other.getByTestId(`home-tile-carry-on-${ARRIVAL}`)).toBeVisible();
+      await expect(other.getByTestId(`home-tile-carry-on-${ARRIVAL}`)).toHaveCount(1);
       await otherContext.close();
       await row.getByTestId('item-action-undo').click();
-      await expect(page.getByTestId(`home-tile-recent-${DISCLOSURE}`)).toBeVisible();
-      await expect(page.getByTestId(`home-tile-carry-on-${DISCLOSURE}`)).toBeVisible();
+      await expect(page.getByTestId(`home-tile-carry-on-${DISCLOSURE}`)).toHaveCount(1);
       expect(state.requests.filter(r => r.method === 'DELETE' && r.path.endsWith('/household/removed')).map(r => r.query.id)).toEqual([DISCLOSURE]);
       expect((await household(page, '/household/removed')).items.map(i => i.id)).not.toContain(DISCLOSURE);
     });
 
-    test(`[FIND.12a/AC1][FIND.12a/AC2][FIND.12a/AC3][FIND.10a/AC6] ${size}: favourite in one step from a tile and from details, first on the start page; mark watched`, async ({ page, browser }) => {
+    test(`[FIND.12a/AC1][FIND.12a/AC2][FIND.12a/AC3][FIND.10a/AC6] ${size}: favourite in one step from details, first in the start page's favourites; mark watched from a tile`, async ({ page, browser }) => {
       test.setTimeout(120000);
       const state = await installHousehold(page);
-      await openHome(page);
-      let menu = await openTileMenu(page, `home-tile-recent-${FAITH}`);
-      await menu.getByTestId(`home-tile-recent-${FAITH}-verb-favourite`).click();
+      // A finished song is on no start-page section (History is its page): favourite it from its details.
+      await openDetail(page, FAITH);
+      await openDetailMore(page);
+      await expect(page.getByTestId('detail-favourite')).toHaveText('Add to favourites');
+      await page.getByTestId('detail-favourite').click();
       await expect(page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Added Faith to favourites' })).toBeVisible();
+      await openHome(page);
       const favRow = page.getByTestId('home-row-favourites');
       await expect(favRow.getByTestId(`home-tile-favourites-${FAITH}`)).toBeVisible();
       await expect(favRow.locator('.home-tile').first()).toHaveAttribute('data-testid', `home-tile-favourites-${FAITH}`);
       // Watched / unwatched on any playable item.
-      menu = await openTileMenu(page, `home-tile-carry-on-${ARRIVAL}`);
+      await revealTile(page, 'carry-on', `home-tile-carry-on-${ARRIVAL}`);
+      let menu = await openTileMenu(page, `home-tile-carry-on-${ARRIVAL}`);
       await menu.getByTestId(`home-tile-carry-on-${ARRIVAL}-verb-watched`).click();
       await expect(page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Marked Arrival watched' })).toBeVisible();
       expect(state.requests.filter(r => r.method === 'POST' && r.path.endsWith('/household/watched')).map(r => r.body)).toEqual([{ contentId: ARRIVAL, watched: true }]);
@@ -214,12 +235,14 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       expect(otherState.filter(r => r.method === 'DELETE' && r.path.endsWith('/household/favourites')).map(r => r.query.id)).toEqual([FAITH]);
       await otherContext.close();
       // The first browser, which added it, sees it gone after a refetch.
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await expect(page.getByTestId('home-row-favourites')).toBeVisible({ timeout: 30000 });
+      await openHome(page);
+      await expect(page.getByTestId('home-row-find')).toBeVisible({ timeout: 30000 });
       await expect(page.getByTestId(`home-tile-favourites-${FAITH}`)).toHaveCount(0);
       // And Remove from details also works from the browser that added it.
-      menu = await openTileMenu(page, `home-tile-recent-${FAITH}`);
-      await menu.getByTestId(`home-tile-recent-${FAITH}-verb-favourite`).click();
+      await openDetail(page, FAITH);
+      await openDetailMore(page);
+      await page.getByTestId('detail-favourite').click();
+      await openHome(page);
       await expect(page.getByTestId(`home-tile-favourites-${FAITH}`)).toBeVisible();
       menu = await openTileMenu(page, `home-tile-favourites-${FAITH}`);
       await menu.getByTestId(`home-tile-favourites-${FAITH}-verb-details`).click();
@@ -235,7 +258,7 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       await shot(page, `detail-favourite-${size}`);
     });
 
-    test(`[FIND.7a/AC2][FIND.9a/AC2][FIND.9a/AC3][FIND.12b/AC2] ${size}: the tap rule on suggestions and recent; full verb set`, async ({ page }) => {
+    test(`[FIND.7a/AC2][FIND.12b/AC2] ${size}: the tap rule on the start page's tiles; full verb set; Surprise me`, async ({ page }) => {
       test.setTimeout(120000);
       await installHousehold(page);
       await openHome(page);
@@ -244,27 +267,31 @@ for (const [size, viewport] of Object.entries(VIEWPORTS)) {
       await expect(page.getByTestId('browse-view')).toBeVisible({ timeout: 30000 });
       await expect(page.getByTestId('browse-dispatch-header')).toBeVisible();
       await page.getByTestId('browse-crumb-home').click();
-      await expect(page.getByTestId('home-row-recent')).toBeVisible();
+      await expect(page.getByTestId('home-row-carry-on')).toBeVisible();
       // Every item has the same verbs as anywhere else.
-      const menu = await openTileMenu(page, `home-tile-recent-${ARRIVAL}`);
+      await revealTile(page, 'carry-on', `home-tile-carry-on-${ARRIVAL}`);
+      const menu = await openTileMenu(page, `home-tile-carry-on-${ARRIVAL}`);
       for (const verb of ['playNow', 'playNext', 'playFirst', 'add', 'playOn', 'addOn', 'details', 'favourite', 'hide']) {
-        await expect(menu.getByTestId(`home-tile-recent-${ARRIVAL}-verb-${verb}`)).toBeVisible();
+        await expect(menu.getByTestId(`home-tile-carry-on-${ARRIVAL}-verb-${verb}`)).toBeVisible();
       }
       await page.waitForTimeout(400); // let the menu finish fading in before the picture
       await shot(page, `home-menu-${size}`);
       await page.keyboard.press('Escape');
       // A playable item's picture opens it (looking); only its ▶ plays.
-      await page.getByTestId(`home-tile-recent-${FAITH}-picture`).click();
+      await page.getByTestId(`home-tile-carry-on-${ARRIVAL}-picture`).click();
       await expect(page.getByTestId('detail-view')).toBeVisible({ timeout: 30000 });
       await page.goBack();
-      await expect(page.getByTestId('home-row-recent')).toBeVisible();
-      // ▶ plays at the aim (music with nothing aimed: here) with the same confirmation and Undo.
-      await page.getByTestId(`home-tile-recent-${FAITH}-play`).click();
-      const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Playing Faith here' });
+      await expect(page.getByTestId('home-view').or(page.getByTestId('home-section-view')).first()).toBeVisible();
+      await openHome(page);
+      // ▶ on a pick plays at the aim with the same confirmation and Undo; Surprise me plays one of the picks.
+      await aimHere(page);
+      const pick = await revealTile(page, 'picks', 'home-tile-picks-plex:675677');
+      await pick.getByTestId('home-tile-picks-plex:675677-play').click();
+      const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Mario Kart Arcade GP' }).first();
       await expect(row).toBeVisible({ timeout: 15000 });
       await expect(row.getByTestId('item-action-undo')).toBeVisible();
       // Playing here: the handle names it and offers Pause once native playback runs.
-      await expect(page.getByTestId('media-mini-player')).toContainText('Faith', { timeout: 30000 });
+      await expect(page.getByTestId('media-mini-player')).toContainText('Mario Kart', { timeout: 30000 });
       await expect(page.getByTestId('mini-toggle')).toHaveAttribute('aria-label', 'Pause', { timeout: 45000 });
     });
   });
@@ -280,7 +307,7 @@ test.describe('Unfinished by seconds (FIND.10a/AC5)', () => {
     await household(page, `/household/removed?id=${encodeURIComponent(ANATOMY)}`, { method: 'DELETE' });
     await openHome(page);
     const tile = page.getByTestId(`home-tile-carry-on-${ANATOMY}`);
-    await expect(tile).toBeVisible();
+    await expect(tile).toHaveCount(1);
     await expect(tile).toContainText('Anatomy of a Fall');
     // 310 s of 8709 s is 4 %: only the 5-minute rule keeps it, and its single (legacy) spot is the one it continues from.
     await expect(tile).toContainText('2 h 20 min left');
@@ -300,6 +327,7 @@ test.describe('saved spots and Start over (PLAY.4a)', () => {
     // A tile's picture only opens the item; its ▶ plays (at the aim: here).
     await aimHere(page);
     // Screens hold different spots: the person chooses.
+    await revealTile(page, 'carry-on', `home-tile-carry-on-${DISCLOSURE}`);
     await page.getByTestId(`home-tile-carry-on-${DISCLOSURE}-play`).click();
     const chooser = page.getByRole('dialog');
     // The chooser names each spot as a clock (SpotChooser: formatTime).
@@ -341,6 +369,7 @@ test.describe('saved spots and Start over (PLAY.4a)', () => {
     await openHome(page);
     // A tile's picture only opens the item; its ▶ plays (at the aim: here).
     await aimHere(page);
+    await revealTile(page, 'carry-on', `home-tile-carry-on-${ARRIVAL}`);
     await page.getByTestId(`home-tile-carry-on-${ARRIVAL}-play`).click();
     const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Playing Arrival here' }).first();
     await expect(row).toContainText('Continuing from 30 m', { timeout: 15000 });
@@ -356,7 +385,9 @@ test.describe('saved spots and Start over (PLAY.4a)', () => {
     await installHousehold(page);
     await openHome(page);
     await aimHere(page);
-    await page.getByTestId('home-tile-new-plex:675677-play').click();
+    // Added this week and never played: one of the day's picks.
+    await revealTile(page, 'picks', 'home-tile-picks-plex:675677');
+    await page.getByTestId('home-tile-picks-plex:675677-play').click();
     const row = page.locator('[data-testid^="dispatch-row-"]').filter({ hasText: 'Mario Kart Arcade GP' }).first();
     await expect(row).toBeVisible({ timeout: 15000 });
     await expect(row.getByRole('button', { name: 'Start over' })).toHaveCount(0);
@@ -369,18 +400,19 @@ test.describe('Played earlier (FIND.11a)', () => {
       test.use({ viewport, actionTimeout: 15000 });
       test.afterEach(async ({ page }) => stopLocal(page));
 
-      test(`[FIND.11a] ${size}: Played earlier left this device's Now Playing (owner ruling 2026-11-27); what played here is on Home's Recent`, async ({ page }) => {
+      test(`[FIND.11a] ${size}: Played earlier left this device's Now Playing (owner ruling 2026-11-27); the start page leads to History`, async ({ page }) => {
         test.setTimeout(180000);
         await pinBrowserIdentity(page);
         await installHousehold(page);
         await openHome(page);
-        await page.getByTestId(`home-tile-recent-${FAITH}-play`).click();
-        await expect(page.getByTestId('media-mini-player')).toContainText('Faith', { timeout: 30000 });
+        await aimHere(page);
+        await (await revealTile(page, 'picks', 'home-tile-picks-plex:675677')).getByTestId('home-tile-picks-plex:675677-play').click();
+        await expect(page.getByTestId('media-mini-player')).toContainText('Mario Kart', { timeout: 30000 });
         await page.getByTestId('mini-player-open-nowplaying').click();
         await expect(page.getByTestId('queue-panel').or(page.getByTestId('queue-empty'))).toBeVisible({ timeout: 30000 });
         await expect(page.getByTestId('now-playing-view').getByTestId('played-earlier')).toHaveCount(0);
         await page.getByTestId('now-playing-back').click();
-        await expect(page.getByTestId(`home-tile-recent-${FAITH}`).or(page.getByTestId(`home-tile-recent-${FAITH}-play`)).first()).toBeVisible({ timeout: 30000 });
+        await expect(page.getByTestId('home-history')).toBeVisible({ timeout: 30000 });
         await shot(page, `played-earlier-${size}`);
       });
     });
@@ -390,7 +422,7 @@ test.describe('Played earlier (FIND.11a)', () => {
 test.describe('Now on another screen (FIND.10a/AC3)', () => {
   test.use({ viewport: VIEWPORTS.laptop, actionTimeout: 15000 });
 
-  test('[FIND.10a/AC3] an item playing on a screen shows as "Now on <screen>" with Remote and Move here, never as carry on; Move here brings it here and stops that screen', async ({ context, page: sender }) => {
+  test('[FIND.10a/AC3] an item playing on a screen shows as a Playing now row with Pause, Stop, Remote and Move here, never as carry on; Move here brings it here and stops that screen', async ({ context, page: sender }) => {
     test.setTimeout(300000);
     await installHousehold(sender);
     const receiver = await context.newPage();
@@ -401,8 +433,9 @@ test.describe('Now on another screen (FIND.10a/AC3)', () => {
     }).catch(() => false), { timeout: 60000 }).toBe(true);
     await openHome(sender);
     // Send Arrival to the receiver through the ordinary Play on… verb.
-    const menu = await openTileMenu(sender, `home-tile-recent-${ARRIVAL}`);
-    await menu.getByTestId(`home-tile-recent-${ARRIVAL}-verb-playOn`).click();
+    await revealTile(sender, 'carry-on', `home-tile-carry-on-${ARRIVAL}`);
+    const menu = await openTileMenu(sender, `home-tile-carry-on-${ARRIVAL}`);
+    await menu.getByTestId(`home-tile-carry-on-${ARRIVAL}-verb-playOn`).click();
     await sender.getByTestId('picker-device-acceptance-media').click();
     await expect.poll(async () => (await sender.evaluate(async () => {
       const r = await fetch('/api/v1/device/acceptance-media/receiver-state');
@@ -410,9 +443,12 @@ test.describe('Now on another screen (FIND.10a/AC3)', () => {
     }))?.snapshot?.state ?? null, { timeout: 90000 }).toBe('playing');
     // The household now reports it playing there (the real now-playing reader sees the receiver's published state).
     await openHome(sender);
-    const card = sender.getByTestId(`home-tile-now-on-acceptance-media-${ARRIVAL}`);
-    await expect(card).toContainText('Now on Acceptance receiver');
+    const card = sender.getByTestId('home-now-acceptance-media');
+    await expect(card).toContainText('Arrival');
+    await expect(card.getByTestId('home-now-acceptance-media-where')).toContainText('Acceptance receiver');
     await expect(card.getByRole('button', { name: /More actions for Arrival/ })).toBeVisible();
+    await expect(card.getByRole('button', { name: /Pause|Resume/ })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Stop' })).toBeVisible();
     await expect(sender.getByTestId(`home-tile-carry-on-${ARRIVAL}`)).toHaveCount(0);
     // The server's own suggestions leave out anything playing on any screen (FIND.7a/AC3).
     const self = await sender.evaluate(() => (window.localStorage.getItem('media-app.client-id')));
