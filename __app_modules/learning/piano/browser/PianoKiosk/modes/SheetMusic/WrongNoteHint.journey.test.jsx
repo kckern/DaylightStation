@@ -106,10 +106,12 @@ describe('the wrong-note hint stays until the answer is played',()=>{
    expect(await keys(page,'wrong')).toEqual([]);
    expect(await keys(page,'correct')).toEqual([D4]);
    await page.screenshot({path:path.join(ARTIFACTS,'2-wrong-lifted.png')});
-   // Lift everything: the whole chord is lit, at full strength.
+   // Lift everything: the whole chord is lit, at full strength: a saturated blue fill, not the pale reading tint.
    await hold(page,[]);
    expect(await keys(page,'target')).toEqual([D3,D4]);
    expect(await page.locator('.piano-exercise-run .piano-keyboard.target-dim').count()).toBe(0);
+   expect(await page.locator(`.piano-exercise-run .piano-key[data-note="${D3}"]`).evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(31, 143, 255)');
+   await page.screenshot({path:path.join(ARTIFACTS,'2b-all-lifted.png')});
    // Put the right hand back first (the matcher calls this a partial chord): still lit, D4 green.
    await hold(page,[D4]);
    expect(await keys(page,'target')).toEqual([D3]);

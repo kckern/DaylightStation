@@ -160,10 +160,10 @@ describe('keyboard hint drawing', () => {
 
 describe('stuck help key labels', () => {
   const notes = [{ midi: 60, finger: 1 }, { midi: 64 }];
-  it('names the lit keys, with the finger when the note carries one, only at the reveal rung', () => {
-    const labels = huntKeyLabels({ help: 'reveal', notes, target: [60, 64], accidental: 'sharp' });
+  it('names the lit keys, with the finger when the note carries one, from the three-wrong rung', () => {
+    const labels = huntKeyLabels({ help: 'recue', notes, target: [60, 64], accidental: 'sharp' });
     expect([...labels]).toEqual([[60, { name: 'C', finger: 1 }], [64, { name: 'E', finger: null }]]);
-    expect(huntKeyLabels({ help: 'recue', notes, target: [60, 64] })).toBeNull();
+    expect([...huntKeyLabels({ help: 'reveal', notes, target: [60, 64] }).keys()]).toEqual([60, 64]);
     expect(huntKeyLabels({ help: null, notes, target: [60, 64] })).toBeNull();
   });
   it('labels only keys that are lit: none when nothing is lit (the Silver check)', () => {

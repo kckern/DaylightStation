@@ -334,12 +334,12 @@ export function keyboardHintSets({ notes = [], policy = 'always', lastWrong = nu
 }
 
 /**
- * The stuck help's words on the keyboard: at the `reveal` rung (stuckLadder.js), each lit key
+ * The stuck help's words on the keyboard: from the three-wrong `recue` rung (stuckLadder.js), each lit key
  * shows its letter, spelled as `huntNames` spells it, and the finger when the event's note
  * carries one (`finger`, as bank drills author it). Nothing is labelled unless it is lit.
  */
 export function huntKeyLabels({ help, notes = [], target = [], accidental }) {
-  if (help !== 'reveal' || !target.length) return null;
+  if ((help !== 'recue' && help !== 'reveal') || !target.length) return null;
   const lit = new Set(target);
   const labels = new Map();
   for (const note of notes) {

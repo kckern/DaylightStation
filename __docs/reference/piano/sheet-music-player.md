@@ -2648,7 +2648,9 @@ verdicts and saved data are unchanged.
   different owed event (the cursor left it). A plain `hit` (part of a chord) keeps it. Another
   wrong key replaces it. A new take starts with none.
 - **The keyboard** (`keyboardHintSets`, footer `PianoKeyboard`): after a wrong key the owed keys
-  still missing are lit at **full strength** and pulse (no `target-dim` half shade); before any
+  still missing are lit at **full strength** and pulse (no `target-dim` half shade): a saturated
+  blue fill (`.target-pulse .piano-key.target`, `#1f8fff`, as strong as the green correct key)
+  breathing between 75% and 100% opacity, never the pale reading tint; before any
   wrong key `always` keeps its half shade unless the learner has `keyboardHints: always`. Owed keys
   that are held are drawn **green** (`correctNotes`, `.piano-key.correct`) and drop out of the lit
   set, so a chord shows what is still missing. A key a correct press answered is also green while
@@ -2658,9 +2660,9 @@ verdicts and saved data are unchanged.
 - **The staff** keeps its owed-note red on `lastWrong` ("find this one") until the note is played,
   and the played-note ghost (`wrongNoteGhosts`, on by default on free note steps, see above)
   stays beside it until the next correct note.
-- **Stuck labels**: at the stuck ladder's `reveal` rung (`stuckLadder.js`, six wrong keys on one
-  note; the status line names the note at the same moment) each lit key carries its letter,
-  spelled as the status line spells it, and the finger number when the event's note carries one
+- **Stuck labels**: from three wrong keys on one note (the stuck ladder's `recue` rung,
+  `stuckLadder.js`; the status-line sentence still waits for `reveal`, six) each lit key carries
+  its letter, spelled as the status line spells it, and the finger number when the event's note carries one
   (`finger`, as bank drills author it; compiled MusicXML passages carry none today, so Learn shows
   the letter only). `huntKeyLabels` → `PianoKeyboard keyLabels` → `.piano-key__hint`. Nothing
   unlit is labelled.

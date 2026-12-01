@@ -399,13 +399,15 @@ describe('ExerciseRun — score material, handed down as props', () => {
     await screen.findByText('Play the first note to begin.');
     press(view, current, 64);
     await waitFor(() => expect(document.querySelector('.piano-exercise-run')).toHaveAttribute('data-displayed-cursor', '1'));
-    // Owed F4 (65). Five wrong keys: lit, unlabelled.
-    for (const midi of [61, 62, 63, 66, 67]) press(view, current, midi);
+    // Owed F4 (65). Two wrong keys: lit, unlabelled.
+    for (const midi of [61, 62]) press(view, current, midi);
     await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-target', '65'));
     expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', '');
-    // The sixth climbs to the reveal rung: the lit key says its letter (no fingering in this score).
-    press(view, current, 68);
+    // The third wrong key on the same note: the lit key says its letter (no fingering in this score).
+    press(view, current, 63);
     await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', '65:F'));
+    // The status line still names the note only at the reveal rung (six).
+    expect(screen.queryByText(/Look for F/)).toBeNull();
     press(view, current, 65);
     await waitFor(() => expect(screen.getByTestId('keyboard')).toHaveAttribute('data-labels', ''));
   });
