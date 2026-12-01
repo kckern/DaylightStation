@@ -26,6 +26,7 @@ DEVICES_YAML = BASE / "devices.yml"
 DEVICES_JSON_LEGACY = BASE / "devices.json"
 SLOTS_DIR = BASE / "slots"
 DEFAULT_QUEUE_BASE = "https://daylightlocal.kckern.net/api/v1/queue/plex/"
+REMOTE_ACTIONS = ("seek", "jump", "volume", "stop")
 TIME_RE = re.compile(r"^(?:[01]?\d|2[0-3]):[0-5]\d$")
 
 # ---------------------------------------------------------------------------
@@ -186,6 +187,42 @@ def mpv_command(sock_path, cmd):
         return json.loads(line)
     except Exception:
         return None
+
+def queue_from_mpv_playlist(entries):
+    """Turn mpv's `playlist` property into the remote's queue.
+
+    Returns (items, current) where items is a list of
+    {"index", "plex_id", "title"} and current is the index of the entry mpv
+    marks `current` (or `playing`), or None. Cache files are named
+    `<plex_id>.mp3`, so plex_id is the basename without its extension when
+    that is all digits, else None. Entries that are not dicts or have no
+    filename still keep their index."""
+    items = []
+    current = None
+    for i, entry in enumerate(entries if isinstance(entries, list) else []):
+        plex_id = None
+        title = None
+        if isinstance(entry, dict):
+            filename = entry.get("filename")
+            if isinstance(filename, str) and filename:
+                stem = os.path.splitext(os.path.basename(filename))[0]
+                if stem.isdigit():
+                    plex_id = stem
+            t = entry.get("title")
+            if isinstance(t, str) and t:
+                title = t
+            if current is None and (entry.get("current") is True or entry.get("playing") is True):
+                current = i
+        items.append({"index": i, "plex_id": plex_id, "title": title})
+    return items, current
+
+
+def _is_number(value):
+    """A real finite number: not bool, NaN, inf or a string."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return value == value and value not in (float("inf"), float("-inf"))
+
 
 def time_to_minutes(value):
     if not isinstance(value, str) or not TIME_RE.match(value):
@@ -1503,6 +1540,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._bt_scan()
         if path == "/api/bt/paired":
             return self._bt_paired()
+        if path.startswith("/api/queue/"):
+            return self._get_queue(path[len("/api/queue/"):].strip("/"))
         if path.startswith("/api/verify/"):
             color = path[len("/api/verify/"):]
             return self._verify_audio(color)
@@ -1673,6 +1712,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._json({"ok": True})
 
     def _playback(self, slot, action):
+        if action in REMOTE_ACTIONS:
+            return self._remote_action(slot, action)
         sock_path = SLOTS_DIR / str(slot) / "mpv-socket"
         cmd_map = {
             "toggle": ["cycle", "pause"],
@@ -1713,6 +1754,92 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         r = mpv_command(sock_path, cmd)
         self._json({"ok": r is not None, "response": r})
+
+    # ---- remote control (phone remote) ----
+
+    def _mpv_alive(self, sock_path):
+        """True when the slot's mpv socket exists and mpv answers."""
+        if not Path(sock_path).exists():
+            return False
+        return mpv_command(sock_path, ["get_property", "pause"]) is not None
+
+    def _remote_action(self, slot, action):
+        """POST /api/playback/<slot>/seek|jump|volume|stop."""
+        sock_path = SLOTS_DIR / str(slot) / "mpv-socket"
+
+        if action == "stop":
+            device = next((d for d in read_devices() if d.get("slot") == slot), None)
+            if not device or not device.get("color"):
+                return self._json({"ok": False, "error": "slot not found"}, 404)
+            # The daemon owns session state, so ending one goes through it.
+            cmd = [str(BASE / "playback-hub.sh"), "cmd", "stop", str(device["color"])]
+            return self._run_hub_cmd(cmd, timeout=30)
+
+        try:
+            body = self._read_body()
+        except Exception:
+            return self._json({"ok": False, "error": "invalid JSON body"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"ok": False, "error": "body must be an object"}, 400)
+
+        if action == "seek":
+            seconds = body.get("seconds")
+            if not _is_number(seconds) or seconds < 0:
+                return self._json({"ok": False, "error": "seconds must be a number >= 0"}, 400)
+            if not self._mpv_alive(sock_path):
+                return self._json({"ok": False, "error": "not playing"}, 409)
+            r = mpv_command(sock_path, ["seek", seconds, "absolute"])
+            return self._json({"ok": r is not None, "seconds": seconds, "response": r})
+
+        if action == "jump":
+            index = body.get("index")
+            if isinstance(index, bool) or not isinstance(index, int):
+                return self._json({"ok": False, "error": "index must be an integer"}, 400)
+            if not self._mpv_alive(sock_path):
+                return self._json({"ok": False, "error": "not playing"}, 409)
+            rc = mpv_command(sock_path, ["get_property", "playlist-count"])
+            count = rc.get("data") if isinstance(rc, dict) else None
+            if isinstance(count, bool) or not isinstance(count, int):
+                return self._json({"ok": False, "error": "not playing"}, 409)
+            if index < 0 or index >= count:
+                return self._json({"ok": False, "error": f"index out of range (0..{count - 1})"}, 400)
+            r = mpv_command(sock_path, ["playlist-play-index", index])
+            return self._json({"ok": r is not None, "index": index, "response": r})
+
+        # volume
+        volume = body.get("volume")
+        if not _is_number(volume):
+            return self._json({"ok": False, "error": "volume must be a number"}, 400)
+        device = next((d for d in read_devices() if d.get("slot") == slot), None)
+        if not device:
+            return self._json({"ok": False, "error": "slot not found"}, 404)
+        limits = device.get("volume") if isinstance(device.get("volume"), dict) else {}
+        vmin = limits.get("min", 0)
+        vmax = limits.get("max", 100)
+        vmin = vmin if _is_number(vmin) else 0
+        vmax = vmax if _is_number(vmax) else 100
+        v = int(round(min(max(volume, vmin), vmax)))
+        if not self._mpv_alive(sock_path):
+            return self._json({"ok": False, "error": "not playing"}, 409)
+        r = mpv_command(sock_path, ["set_property", "volume", v])
+        return self._json({"ok": r is not None, "volume": v})
+
+    def _get_queue(self, slot_text):
+        """GET /api/queue/<slot> — what mpv has queued, and which is playing."""
+        try:
+            slot = int(slot_text)
+        except (TypeError, ValueError):
+            return self._json({"ok": False, "error": "slot must be an integer"}, 400)
+        if not any(d.get("slot") == slot for d in read_devices()):
+            return self._json({"ok": False, "error": "slot not found"}, 404)
+        sock_path = SLOTS_DIR / str(slot) / "mpv-socket"
+        if not Path(sock_path).exists():
+            return self._json({"ok": False, "error": "not playing"}, 409)
+        r = mpv_command(sock_path, ["get_property", "playlist"])
+        if not isinstance(r, dict) or r.get("error") not in (None, "success"):
+            return self._json({"ok": False, "error": "not playing"}, 409)
+        items, current = queue_from_mpv_playlist(r.get("data") or [])
+        return self._json({"ok": True, "slot": slot, "current": current, "items": items})
 
     def _bt_scan(self):
         # Run a scan, then list discovered devices (default controller) plus
@@ -1834,8 +1961,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if resume is not None:
             cmd += ["--resume", "yes" if resume else "no"]
 
+        return self._run_hub_cmd(cmd, timeout=70)
+
+    def _run_hub_cmd(self, cmd, timeout=70):
+        """Run `playback-hub.sh cmd ...` and answer with its JSON result."""
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=70)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return self._json({"ok": False, "error": "command timed out"}, 504)
         except Exception as e:

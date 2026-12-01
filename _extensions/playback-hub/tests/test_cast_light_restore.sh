@@ -35,6 +35,7 @@ resolve_queue_url() { echo ""; }
 fetch_and_cache() { :; }
 socat() { :; }
 curl() { return 1; }
+cast_spawn() { :; }   # the reconnect ladder has its own test (test_cast_reconnect.sh)
 
 calls() { [[ -f "$CALLS" ]] && cat "$CALLS" | tr '\n' ';'; }
 count() { local n=0; [[ -f "$CALLS" ]] && n=$(grep -c "^$1 " "$CALLS"); echo "$n"; }
