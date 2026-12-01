@@ -117,8 +117,31 @@ assert_true 'grep -q "\"evt\":\"cast.light_kept\".*\"reason\":\"handback\"" "$(s
 # 10. stop still restores the light
 reset; LIGHT=off; CONNECTED=false
 play grey
-rm -f "$CALLS"; handle_cmd stop grey >/dev/null 2>&1
-assert_eq "1" "$(count turn_off)" "10: stop turns a lit cast's light off once"
+t0=$(date +%s); rm -f "$CALLS"; out=$(handle_cmd stop grey 2>/dev/null | tail -1)
+wait_off() { local i; for i in $(seq 1 80); do [[ "$(count turn_off)" -ge 1 ]] && return; sleep 0.1; done; }
+wait_off
+assert_eq '["grey"]' "$(jq -c .applied <<< "$out")" "10: stop applied"
+assert_eq "1" "$(count turn_off)" "10: stop turns a lit cast's light off once (detached)"
+
+# 10b. stop answers before Home Assistant does
+reset; LIGHT=off; CONNECTED=false
+play grey
+ha_call_service() { sleep 4; echo "$2 $3" >> "$CALLS"; return 0; }
+t0=$(date +%s); out=$(handle_cmd stop grey 2>/dev/null | tail -1); t1=$(date +%s)
+assert_true "(( t1 - t0 < 3 ))" "10b: stop answers at once ($((t1 - t0)) s)"
+wait_off
+assert_eq "1" "$(count turn_off)" "10b: the light-off still happens"
+
+# 10c. a play that arms again before the detached light-off inherits the claim
+reset; LIGHT=off; CONNECTED=false
+play grey
+ha_call_service() { echo "$2 $3" >> "$CALLS"; return 0; }
+lit=$(armed_locked 5 _armed_take_unlocked "$(slot_dir 5)/.armed.json")
+arm_slot 5 999 "" "" api
+rm -f "$CALLS"
+end_session_light 5 tag "$lit" restore stop detached >/dev/null 2>&1
+assert_eq "0" "$(count turn_off)" "10c: the light is left on for the newer cast"
+assert_eq "true" "$(lit_field 5)" "10c: the newer cast holds the claim"
 
 # 8. arm_slot defaults lit_by_play to false (scheduled fires, older callers)
 arm_slot 5 461309 "" "" "scheduled:x"

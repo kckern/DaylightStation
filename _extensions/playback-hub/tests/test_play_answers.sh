@@ -25,10 +25,22 @@ cat > "$CONFIG_FILE" <<'EOF'
  ]}
 EOF
 
+eval "real_fetch_and_cache() $(declare -f fetch_and_cache | tail -n +2)"
+
 # --- stubs ------------------------------------------------------------------
 HA_DELAY=0; FETCH_DELAY=0; LIGHT=off; IPC_OK=1; PROFILE='{"allowed":true,"phase":"primary"}'
-ha_get_state() { sleep "$HA_DELAY"; echo "$LIGHT"; }
-ha_call_service() { echo "ha $2 $3" >> "$CALLS"; }
+GET_HOOK=""
+ha_get_state() { sleep "$HA_DELAY"; local l="$LIGHT"; [[ -n "$GET_HOOK" ]] && eval "$GET_HOOK"; echo "$l"; }
+TURN_ON_HOOK=""; TURN_ON_OK=1
+ha_call_service() {
+    echo "ha $2 $3" >> "$CALLS"
+    if [[ "$2" == turn_on ]]; then
+        [[ -n "$TURN_ON_HOOK" ]] && eval "$TURN_ON_HOOK"
+        [[ "$TURN_ON_OK" == 1 ]] || return 1
+        LIGHT=on
+    elif [[ "$2" == turn_off ]]; then LIGHT=off; fi
+    return 0
+}
 device_path_for_mac() { echo "/org/bluez/hci0/dev_X"; }
 busctl() { case "$*" in *Disconnect*) return 1 ;; *) echo "b false" ;; esac; }
 timeout() { shift; "$@"; }
@@ -37,14 +49,17 @@ get_cached_path() { echo "/c/$1.mp3"; }
 socat() { local l; l=$(cat); echo "socat $l" >> "$CALLS"; }
 mpv_ipc() { echo "ipc $2" >> "$CALLS"; [[ "$IPC_OK" == 1 ]]; }
 loadlist_replace_preserving_pos() { echo "reconcile $1" >> "$CALLS"; }
-start_playback() { echo "start_playback $1" >> "$CALLS"; }
+START_DELAY=0
+start_playback() { sleep "$START_DELAY"; echo "start_playback $1" >> "$CALLS"; }
 stop_playback() { :; }
 has_profile() { [[ "$1" == 2 ]]; }
 profile_policy() { echo "$PROFILE"; }
 curl() { return 1; }
 
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
-mksock() { mkdir -p "$(dirname "$1")"; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$1"; }
+# A live mpv: its socket plus an mpv.pid naming a live process (default: this shell).
+mksock() { mkdir -p "$(dirname "$1")"; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$1"
+           echo "${2:-$$}" > "$(dirname "$1")/mpv.pid"; }
 job_wait() { # slot: until its detached job (and its children) finish, at most 15 s
     local pid i; pid=$(cat "$(slot_dir "$1")/.play_job.pid" 2>/dev/null)
     for i in $(seq 1 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
@@ -52,8 +67,9 @@ job_wait() { # slot: until its detached job (and its children) finish, at most 1
         [[ -S "$(slot_dir "$1")/mpv-socket" ]] || break; sleep 0.1; done
 }
 count() { local n=0; [[ -f "$CALLS" ]] && n=$(grep -c "^$1" "$CALLS"); echo "$n"; }
-reset() { rm -f "$CALLS"; disarm_slot 5; disarm_slot 1; rm -f "$(slot_dir 5)/mpv-socket" "$(slot_dir 1)/mpv-socket"
-          HA_DELAY=0; FETCH_DELAY=0; LIGHT=off; IPC_OK=1; }
+reset() { rm -f "$CALLS"; disarm_slot 5; disarm_slot 1
+          rm -f "$(slot_dir 5)/mpv-socket" "$(slot_dir 1)/mpv-socket" "$(slot_dir 5)/mpv.pid" "$(slot_dir 1)/mpv.pid"
+          HA_DELAY=0; FETCH_DELAY=0; LIGHT=off; IPC_OK=1; GET_HOOK=""; TURN_ON_HOOK=""; TURN_ON_OK=1; START_DELAY=0; }
 field() { jq -c ".$2" "$(slot_dir "$1")/.armed.json" 2>/dev/null; }
 reasons() { jq -r '[.skipped[] | "\(.color):\(.reason)"] | join(",")' <<< "$1"; }
 
@@ -78,23 +94,130 @@ assert_eq "1" "$(grep -c 'loadlist' "$CALLS")" "2: one loadlist into the live mp
 assert_true "grep -q 'reconcile 5' '$CALLS'" "2: the reconcile ran after the background download"
 assert_true "grep -q 'cast.play_job' '$(slot_dir 5)/cast.log'" "2: the job wrote to cast.log"
 
-# 3. a newer play supersedes the job: it exits before the loadlist
+# 3. one job per slot: a newer play kills the older job before spawning its own
 reset; FETCH_DELAY=2
 mksock "$(slot_dir 1)/mpv-socket"
 handle_cmd play red 111 >/dev/null 2>&1
+first=$(cat "$(slot_dir 1)/.play_job.pid")
 sleep 0.5
 handle_cmd play red 222 >/dev/null 2>&1
-sleep 3.5; job_wait 1
-assert_eq "2" "$(count fetch)" "3: both jobs fetched"
+assert_false "kill -0 $first 2>/dev/null" "3: the older job is gone"
+sleep 2.5; job_wait 1
+assert_eq "1" "$(count 'fetch http://ds.test/api/v1/queue/plex/222')" "3: the newer job fetched"
+assert_eq "0" "$(count 'fetch http://ds.test/api/v1/queue/plex/111')" "3: the killed job never wrote its playlist"
 assert_eq "1" "$(grep -c 'loadlist' "$CALLS")" "3: only the newer play loadlists"
-assert_true "grep -q 'evt=cast.play_job result=superseded step=loadlist' '$(slot_dir 1)/cast.log'" "3: the old job logs superseded"
+assert_true "grep -q '\"result\":\"replaced\"' '$(slot_dir 1)/events.jsonl'" "3: the replacement is logged"
 assert_eq '"222"' "$(field 1 queue)" "3: the newer cast is armed"
+
+# 3a. an older job that reaches the playlist lock after a newer arm stops there
+reset; mksock "$(slot_dir 1)/mpv-socket"
+arm_slot 1 111 "" "" api; old=$(cast_id_of 1)
+GET_HOOK=""
+fetch_and_cache() { echo "fetch $3" >> "$CALLS"; arm_slot 1 222 "" "" api; }
+play_job 1 "$old" "$(cast_device_json 1)" "$$" >/dev/null 2>&1
+fetch_and_cache() { sleep "$FETCH_DELAY"; echo "fetch $3 shuffle=$4" >> "$CALLS"; printf 'a\tu\tt\n' > "$(slot_dir "$1")/.bg_remaining"; }
+assert_eq "0" "$(grep -c 'loadlist' "$CALLS")" "3a: superseded after its fetch, the old job does not loadlist"
+assert_true "grep -q '\"evt\":\"cast.play_job\".*\"step\":\"loadlist\"' '$(slot_dir 1)/events.jsonl'" "3a: logged superseded"
 
 # 3b. a job for a cast that is no longer armed does nothing
 reset; mksock "$(slot_dir 1)/mpv-socket"
 arm_slot 1 111 "" "" api; old=$(cast_id_of 1); arm_slot 1 222 "" "" api
-play_job 1 "$old" "$(cast_device_json 1)" >/dev/null 2>&1
+play_job 1 "$old" "$(cast_device_json 1)" "$$" >/dev/null 2>&1
 assert_eq "0" "$(count fetch)" "3b: superseded job fetches nothing"
+
+# 3c. reload only the mpv live at the tap: none then, the watchdog starts one
+# during a slow light step -> the job neither fetches nor loadlists
+reset; HA_DELAY=2
+handle_cmd play grey 582033 >/dev/null 2>&1
+sleep 0.5; mksock "$(slot_dir 5)/mpv-socket"
+job_wait 5
+assert_eq "1" "$(count 'ha turn_on')" "3c: the light step still ran"
+assert_eq "0" "$(count fetch)" "3c: no fetch for a player the job did not see"
+assert_eq "0" "$(grep -c loadlist "$CALLS")" "3c: no loadlist"
+
+# 3d. the mpv seen at the tap was replaced -> no reload
+reset; sleep 600 & tap=$!
+mksock "$(slot_dir 1)/mpv-socket" "$tap"
+arm_slot 1 111 "" "" api; cid=$(cast_id_of 1)
+echo 999999 > "$(slot_dir 1)/mpv.pid"
+play_job 1 "$cid" "$(cast_device_json 1)" "$tap" >/dev/null 2>&1
+kill "$tap" 2>/dev/null
+assert_eq "0" "$(count fetch)" "3d: a different mpv now -> no reload"
+
+# --- light: claim first ---------------------------------------------------
+light_job() { local cid; cid=$(cast_id_of 5); play_job 5 "$cid" "$(cast_device_json 5)" "" >/dev/null 2>&1; }
+
+# L1. stop between the read and the claim -> no turn_on, nothing left claimed
+reset; arm_slot 5 1 "" "" api
+GET_HOOK='end_session 5 tag >/dev/null 2>&1'
+light_job
+assert_eq "0" "$(count 'ha turn_on')" "L1: a stopped cast never turns the light on"
+assert_eq "off" "$LIGHT" "L1: light stays off"
+
+# L2. superseded between the read and the claim -> no turn_on
+reset; arm_slot 5 1 "" "" api; cid=$(cast_id_of 5)
+GET_HOOK='arm_slot 5 2 "" "" api'
+play_job 5 "$cid" "$(cast_device_json 5)" "" >/dev/null 2>&1
+assert_eq "0" "$(count 'ha turn_on')" "L2: a superseded job does not turn the light on"
+
+# L3. the claim is written before the turn_on is called
+reset; arm_slot 5 1 "" "" api
+TURN_ON_HOOK='echo "during lit=$(armed_field 5 lit_by_play) pending=$(armed_field 5 light_pending)" >> "$CALLS"'
+light_job
+assert_eq "1" "$(count 'during lit=true pending=true')" "L3: claimed (and pending) before turn_on"
+assert_eq "true" "$(field 5 lit_by_play)" "L3: claim kept after turn_on"
+assert_eq "null" "$(field 5 light_pending)" "L3: pending cleared when done"
+
+# L4. turn_on failure clears the claim
+reset; arm_slot 5 1 "" "" api; TURN_ON_OK=0
+light_job
+assert_eq "false" "$(field 5 lit_by_play)" "L4: failed turn_on -> no claim"
+assert_eq "null" "$(field 5 light_pending_at)" "L4: pending cleared"
+assert_true "grep -q 'cast.light_failed' '$(slot_dir 5)/events.jsonl'" "L4: cast.light_failed logged"
+
+# L4b. a claim carried from an earlier play survives a failed turn_on
+reset; arm_slot 5 1 "" "" api true; TURN_ON_OK=0
+light_job
+assert_eq "true" "$(field 5 lit_by_play)" "L4b: the earlier play's claim stands"
+
+# L5. a stop during the turn_on -> the light ends off
+reset; arm_slot 5 1 "" "" api
+TURN_ON_HOOK='end_session 5 tag >/dev/null 2>&1'
+light_job
+assert_eq "off" "$LIGHT" "L5: stopped during turn_on, the light is put back off"
+assert_eq "turn_off" "$(grep '^ha ' "$CALLS" | tail -1 | awk '{print $2}')" "L5: the last HA call is a turn_off"
+
+# L6. lit, then superseded during the turn_on -> the newer cast holds the claim
+reset; arm_slot 5 1 "" "" api
+TURN_ON_HOOK='arm_slot 5 2 "" "" api "$(armed_field 5 lit_by_play)"'
+light_job
+assert_eq "true" "$(field 5 lit_by_play)" "L6: newer cast inherits the claim"
+assert_eq '"2"' "$(field 5 queue)" "L6: newer cast armed"
+assert_eq "on" "$LIGHT" "L6: light left on for the newer cast"
+end_session 5 tag >/dev/null 2>&1
+assert_eq "off" "$LIGHT" "L6: the newer cast's end turns it off"
+
+# --- light pending vs the ladder -------------------------------------------
+NOW=1000; cast_now() { echo "$NOW"; }
+configured_slots() { echo 5; }
+bt_connected() { return 1; }
+cast_running() { return 1; }
+SPAWNS="$HOME/spawns"; cast_spawn() { echo "$1 $2" >> "$SPAWNS"; }
+reset; rm -f "$SPAWNS"; arm_slot 5 1 "" "" api; cid=$(cast_id_of 5)
+armed_locked 5 _light_claim_unlocked "$(slot_dir 5)/.armed.json" "$cid" "$NOW"
+NOW=$((NOW + CAST_PLAY_WAKE_SEC + 5))
+cast_check_once >/dev/null 2>&1
+assert_false "[[ -s '$SPAWNS' ]]" "P1: no ladder past wake_until while the light is pending"
+LIGHT=off; cast_light_check 5 switch.test; rc=$?
+assert_eq "1" "$rc" "P1: a pending light reading off is not 'owner switched it off'"
+NOW=$((1000 + CAST_LIGHT_PENDING_MAX_SEC + 1))
+cast_check_once >/dev/null 2>&1
+assert_eq "cast_connect_ladder 5" "$(cat "$SPAWNS" 2>/dev/null)" "P2: an expired pending lets the ladder start"
+assert_true "grep -q 'cast.light_pending_expired' '$(slot_dir 5)/events.jsonl'" "P2: expiry logged"
+assert_eq "null" "$(field 5 light_pending_at)" "P2: expired marker cleared"
+cast_light_check 5 switch.test; rc=$?
+assert_eq "3" "$rc" "P2: after expiry, off reads as off"
+cast_now() { date +%s; }
 
 # 4. reason codes, messages, exit 0
 reset
@@ -129,7 +252,10 @@ PROFILE='{"allowed":false,"phase":"idle"}'
 out=$(handle_cmd play green 1 2>/dev/null)
 assert_eq "green:not_allowed" "$(reasons "$out")" "4: profile refuses"
 PROFILE='{"allowed":true,"phase":"primary"}'
-out=$(handle_cmd play green 1 2>/dev/null); job_wait 2
+START_DELAY=4; t0=$(now_ms)
+out=$(handle_cmd play green 1 2>/dev/null | tail -1); t1=$(now_ms)
+assert_true "(( t1 - t0 < 3000 ))" "4: profile start_playback detach does not hold the pipe ($((t1 - t0)) ms)"
+job_wait 2; START_DELAY=0
 assert_eq '["green"]' "$(jq -c .applied <<< "$out")" "4: profile play applied"
 assert_eq "1" "$(count 'start_playback 2')" "4: profile start runs detached"
 out=$(handle_cmd pause all-public 2>/dev/null)
@@ -154,13 +280,31 @@ assert_eq "false" "$(effective_shuffle 1 true)" "5: present false also turns loc
 handle_cmd play red 'http://q.test/x?a=1' --start 'plex:9 9' >/dev/null 2>&1
 assert_eq "http://q.test/x?a=1&start=plex%3A9%209" "$(armed_queue_url 1)" "5: & join onto an existing query"
 assert_eq "null" "$(field 1 shuffle)" "5: no --shuffle, no field"
-assert_eq "true" "$(effective_shuffle 1 true)" "5: absent field keeps the device shuffle"
+assert_eq "false" "$(effective_shuffle 1 true)" "5: a named start turns local shuffle off"
+
+handle_cmd play red 'http://q.test/x?shuffle=false&a=1&start=x' --shuffle yes --start plex:5 >/dev/null 2>&1
+assert_eq "http://q.test/x?a=1&shuffle=true&start=plex%3A5" "$(armed_queue_url 1)" "5: existing keys are replaced, never duplicated"
+assert_eq "http://h/q?shuffle=true" "$(url_add_param 'http://h/q?shuffle=false' shuffle true)" "5: url_add_param replaces"
+assert_eq "http://h/q?a=1&b=2" "$(url_add_param 'http://h/q?a=1' b 2)" "5: url_add_param appends"
+assert_eq "http://h/q?b=2" "$(url_add_param 'http://h/q' b 2)" "5: url_add_param starts a query"
+
+handle_cmd play red 582033 >/dev/null 2>&1
+assert_eq "true" "$(effective_shuffle 1 true)" "5: neither field keeps the device shuffle"
 assert_eq "true" "$(effective_shuffle 4 true)" "5: unarmed slot keeps the device shuffle"
 
 # 5b. the live-mpv reload builds with the cast URL and no local shuffle
 reset; mksock "$(slot_dir 1)/mpv-socket"
 handle_cmd play red 582033 --shuffle yes >/dev/null 2>&1; job_wait 1
 assert_eq "1" "$(count 'fetch http://ds.test/api/v1/queue/plex/582033?shuffle=true shuffle=false')" "5b: fetch with the cast URL, local shuffle off"
+
+# 5c. in order with start=: the playlist begins at the backend's startIndex
+reset
+curl_api() { echo '{"items":[{"contentId":"plex:1","mediaUrl":"/m/1"},{"contentId":"plex:2","mediaUrl":"/m/2"},{"contentId":"plex:3","mediaUrl":"/m/3"}],"startIndex":2}'; }
+rebuild_playlist_from_queue() { echo "rebuild $(jq -c '[.items[].contentId]' <<< "$3")" >> "$CALLS"; }
+real_fetch_and_cache 1 tag 'http://ds.test/q/1?start=plex%3A3' false >/dev/null 2>&1
+assert_eq 'rebuild ["plex:3","plex:1","plex:2"]' "$(grep '^rebuild' "$CALLS" | tail -1)" "5c: start item first, the rest wrap round"
+real_fetch_and_cache 1 tag 'http://ds.test/q/1' false >/dev/null 2>&1
+assert_eq 'rebuild ["plex:1","plex:2","plex:3"]' "$(grep '^rebuild' "$CALLS" | tail -1)" "5c: no start= in the URL, order untouched"
 
 # 6. a play spool event exists for the arm
 assert_true "grep -q '\"event\":\"playback-hub.cast.armed\"' '$TELEMETRY_SPOOL'" "6: cast.armed spooled"
