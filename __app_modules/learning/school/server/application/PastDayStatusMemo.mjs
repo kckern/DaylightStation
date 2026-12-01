@@ -18,10 +18,13 @@
  * session, a day-read write, a completion input) — bumps the learner's
  * generation, and `invalidateAll()` bumps every one. A replay that started
  * before an invalidation still answers its waiters but is not kept, and a call
- * made after it never joins it. A replay pending longer than `maxPendingMs`
- * (15 s) is not joined either: the next caller starts a fresh one (the same per-learner generation rule as
- * `GetLearnerDayCompletion`). A throw or an `{ error: true }` answer is never
- * kept. Entries also expire after `maxAgeMs` (a backstop for evidence that
+ * made after it never joins it (the same per-learner generation rule as
+ * `GetLearnerDayCompletion`). A replay pending longer than `maxPendingMs`
+ * (15 s) is not joined either: the next caller starts a fresh one, and the
+ * abandoned replay, if it ever settles, is not kept over its replacement. A
+ * throw, an `{ error: true }` answer, or a `{ readFailed: true }` answer (a
+ * launcher that swallowed its own read failure, e.g. `SurfaceProgramLauncher`)
+ * is never kept. Entries also expire after `maxAgeMs` (a backstop for evidence that
  * arrives by a path nothing invalidates on) and the least recently used are
  * dropped beyond `maxEntries`.
  *
@@ -170,7 +173,8 @@ export class PastDayStatusMemo {
       throw err;
     }
     if (this.#entries.get(key) === entry) {
-      const kept = value != null && value.error !== true && this.#generationOf(learnerId) === generation
+      const kept = value != null && value.error !== true && value.readFailed !== true
+        && this.#generationOf(learnerId) === generation
         ? copyOf(value, UNCLONEABLE) : UNCLONEABLE;
       if (kept === UNCLONEABLE) {
         this.#entries.delete(key);

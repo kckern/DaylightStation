@@ -214,7 +214,12 @@ describe('SurfaceProgramLauncher', () => {
         clock: () => new Date('2026-07-30T12:00:00Z'), logger: silentLogger,
       });
       const status = await launcher.status({ userId: 'kid1' });
-      expect(status).toEqual({ doneToday: false, progressLabel: null, score: null, servedWork: [] });
+      // Same answer the agenda has always drawn (offered, not a fault), plus
+      // `readFailed` so a past-day memo never keeps it (2026-12-01 review I3).
+      expect(status).toEqual({ doneToday: false, progressLabel: null, score: null, servedWork: [], readFailed: true });
+      expect(status.error).toBeUndefined();
+      // A replayed day fails the same way.
+      expect(await launcher.status({ userId: 'kid1', day: '2026-07-28' })).toMatchObject({ readFailed: true, doneToday: false });
     });
   });
 });

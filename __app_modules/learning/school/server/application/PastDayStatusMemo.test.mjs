@@ -204,4 +204,39 @@ describe('PastDayStatusMemo', () => {
     expect(await ask(memo, launcher, { userId: 'kid1', day: PAST })).toEqual({ doneToday: true });
     expect(calls).toHaveLength(2);
   });
+
+  it('a swallowed launcher failure is not kept', async () => {
+    const { launcher, calls } = counting({
+      answer: (_a, n) => (n === 1
+        ? { doneToday: false, progressLabel: null, score: null, servedWork: [], readFailed: true }
+        : { doneToday: true }),
+    });
+    const memo = memoWith();
+    expect(await ask(memo, launcher, { userId: 'kid1', day: PAST })).toMatchObject({ readFailed: true });
+    expect(await ask(memo, launcher, { userId: 'kid1', day: PAST })).toEqual({ doneToday: true });
+    expect(calls).toHaveLength(2);
+    expect(await ask(memo, launcher, { userId: 'kid1', day: PAST })).toEqual({ doneToday: true });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a stale replay resolving after its replacement is not kept and does not overwrite it', async () => {
+    let now = 1_000;
+    let releaseStale;
+    const { launcher, calls } = counting({
+      answer: (_a, n) => (n === 1
+        ? new Promise((resolve) => { releaseStale = () => resolve({ doneToday: false, stale: true }); })
+        : { doneToday: true }),
+    });
+    const memo = memoWith({ now: () => now, maxPendingMs: 100 });
+    const stale = ask(memo, launcher, { userId: 'kid1', day: PAST });
+    await Promise.resolve();
+    now += 101;
+    expect(await ask(memo, launcher, { userId: 'kid1', day: PAST })).toEqual({ doneToday: true });
+    releaseStale();
+    // Its own waiter still gets its answer...
+    expect(await stale).toEqual({ doneToday: false, stale: true });
+    // ...but the replacement is what stays kept.
+    expect(await ask(memo, launcher, { userId: 'kid1', day: PAST })).toEqual({ doneToday: true });
+    expect(calls).toHaveLength(2);
+  });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FitnessCourseCurriculumCatalog } from "../../../../__app_modules/learning/school/server/application/FitnessCourseCurriculumCatalog.mjs";
+import { CurriculumAccess } from "../../../../__app_modules/learning/school/server/application/CurriculumAccess.mjs";
 
 const authored = {
   schema: 'school.fitness-course/v1', work: 'bike-basics', title: 'Bike Basics', subject: 'skills',
@@ -54,5 +55,86 @@ describe('FitnessCourseCurriculumCatalog', () => {
     const works = await catalog.listWorks();
     expect(works.items).toEqual([]);
     expect(works.errors[0]).toMatch(/Fitness course unavailable/);
+  });
+
+  describe('catalogSignature', () => {
+    const quiet = { info: vi.fn(), warn: vi.fn() };
+    const signed = (state) => ({ ...base(), catalogSignature: vi.fn(async () => state.signature) });
+
+    it('curriculum reuse works through the fitness course wrapper', async () => {
+      const state = { signature: 'base-1', now: 0 };
+      const baseCatalog = signed(state);
+      const episodes = vi.fn(async () => source);
+      const catalog = new FitnessCourseCurriculumCatalog({
+        baseCatalog, sourceProvider: { getPlayableEpisodes: episodes },
+        clock: () => state.now, logger: quiet,
+      });
+      const curriculum = new CurriculumAccess({ catalog, clock: () => state.now, logger: quiet });
+
+      expect(await curriculum.getWork('skills/bike-basics')).toMatchObject({ work: 'bike-basics' });
+      for (let i = 1; i <= 3; i += 1) {
+        state.now = i * 20_000; // past both 15 s TTLs
+        // eslint-disable-next-line no-await-in-loop
+        expect(await curriculum.getWork('skills/bike-basics')).toMatchObject({ work: 'bike-basics' });
+      }
+      expect(curriculum.stats().reused).toBeGreaterThan(0);
+      expect(curriculum.stats().loads).toBe(1);
+      // The base tree was read once: an unchanged base is never re-listed just
+      // to fingerprint the projection.
+      expect(baseCatalog.listWorks).toHaveBeenCalledTimes(1);
+      // ...but the Fitness source is asked again every TTL, so a new episode is
+      // seen without a base-file change.
+      expect(episodes.mock.calls.length).toBeGreaterThan(1);
+    });
+
+    it('a change in the projected course data changes the signature', async () => {
+      const state = { signature: 'base-1', now: 0, source };
+      const catalog = new FitnessCourseCurriculumCatalog({
+        baseCatalog: signed(state), sourceProvider: { getPlayableEpisodes: vi.fn(async () => state.source) },
+        clock: () => state.now, logger: quiet,
+      });
+      const first = await catalog.catalogSignature();
+      expect(first).toEqual(expect.any(String));
+      state.now = 20_000;
+      expect(await catalog.catalogSignature()).toBe(first);
+
+      // A new episode in the show: no base file changed.
+      state.source = { items: [...source.items, { id: '102', title: 'Climb', duration: 900 }] };
+      state.now = 40_000;
+      const second = await catalog.catalogSignature();
+      expect(second).not.toBe(first);
+
+      // A retitled episode changes the units too (courseRevision alone would miss it).
+      state.source = { items: [{ id: '101', title: 'Ride (new)', duration: 600 }, state.source.items[1]] };
+      state.now = 60_000;
+      expect(await catalog.catalogSignature()).not.toBe(second);
+    });
+
+    it('a base change inside the TTL reloads the projection before signing', async () => {
+      const state = { signature: 'base-1', now: 0 };
+      const baseCatalog = signed(state);
+      const catalog = new FitnessCourseCurriculumCatalog({
+        baseCatalog, sourceProvider: { getPlayableEpisodes: vi.fn(async () => source) },
+        clock: () => state.now, logger: quiet,
+      });
+      const first = await catalog.catalogSignature();
+      state.signature = 'base-2';
+      state.now = 1_000; // still inside the wrapper's own TTL
+      expect(await catalog.catalogSignature()).not.toBe(first);
+      expect(baseCatalog.listWorks).toHaveBeenCalledTimes(2);
+    });
+
+    it('is null when the base cannot sign', async () => {
+      const catalog = new FitnessCourseCurriculumCatalog({
+        baseCatalog: base(), sourceProvider: { getPlayableEpisodes: vi.fn(async () => source) },
+        clock: () => 1, logger: quiet,
+      });
+      expect(await catalog.catalogSignature()).toBeNull();
+      const nullBase = new FitnessCourseCurriculumCatalog({
+        baseCatalog: signed({ signature: null }), sourceProvider: { getPlayableEpisodes: vi.fn(async () => source) },
+        clock: () => 1, logger: quiet,
+      });
+      expect(await nullBase.catalogSignature()).toBeNull();
+    });
   });
 });
