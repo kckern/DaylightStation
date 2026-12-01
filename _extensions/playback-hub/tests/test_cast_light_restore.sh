@@ -144,7 +144,19 @@ assert_eq "0" "$(count turn_off)" "10c: the light is left on for the newer cast"
 assert_eq "true" "$(lit_field 5)" "10c: the newer cast holds the claim"
 
 # 8. arm_slot defaults lit_by_play to false (scheduled fires, older callers)
+disarm_slot 5
 arm_slot 5 461309 "" "" "scheduled:x"
 assert_eq "false" "$(lit_field 5)" "8: arm_slot without the 6th arg writes false"
+
+# 8b. a claim held by the live cast being replaced carries over inside the
+# locked write (a claim landing just before the arm is never lost)
+armed_update 5 '.lit_by_play = true | .light_pending = true | .light_pending_at = 123'
+arm_slot 5 2 "" "" api false
+assert_eq "true" "$(lit_field 5)" "8b: the new arm keeps the claim"
+assert_eq "123" "$(armed_field 5 light_pending_at)" "8b: and its pending marker"
+# 8c. ...but not from a cast that has expired
+armed_update 5 '.expires_at = 1'
+arm_slot 5 3 "" "" api false
+assert_eq "false" "$(lit_field 5)" "8c: an expired cast's claim is not carried"
 
 teardown_tmp; finish

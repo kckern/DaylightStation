@@ -57,6 +57,8 @@ CAST_REPAIR_WAIT_SEC=30          # seconds to wait for a link after a re-pair
 CAST_RECONNECT_SEC_DEFAULT=60    # default `cast_reconnect_sec`: how long a public cast that dropped is held open for its speaker
 CAST_PLAY_WAKE_SEC=20            # a play's wake window: seconds a speaker gets to connect by itself before the cast check starts its ladder (scheduled wakes get BT_WAKE_TIMEOUT)
 CAST_LIGHT_PENDING_MAX_SEC=90    # a play job's light claim waiting on Home Assistant (light_pending) stands this long at most; older counts as cleared (cast.light_pending_expired)
+CAST_LIGHT_OFF_PENDING_MAX_SEC=60 # a session end's light-off in flight (.light_off_pending) counts this long at most (turn_off with retries is ~36 s)
+CAST_LIGHT_OFF_WAIT_SEC=40       # how long a play job waits for that light-off to land before turning the light back on
 CAST_CHECK_INTERVAL=5            # seconds between the daemon's cast checks (starts a ladder / drop hold for an armed public slot with no link)
 
 # Central cache manager — sourced for both direct-exec and source (tests).
@@ -323,7 +325,7 @@ dispatch_alert() {
 #
 # Usage: ha_call_service <domain> <service> <entity_id>
 ha_call_service() {
-    local domain="$1" service="$2" entity_id="$3"
+    local domain="$1" service="$2" entity_id="$3" attempts="${4:-3}"
     local base_url ha_path timeout
     base_url=$(jq -r '.daylight_station.base_url // empty' "$CONFIG_FILE" 2>/dev/null)
     ha_path=$(jq -r '.daylight_station.ha_call_path // "/api/v1/home-automation/ha/call"' "$CONFIG_FILE" 2>/dev/null)
@@ -332,18 +334,19 @@ ha_call_service() {
 
     local payload="{\"domain\":\"$domain\",\"service\":\"$service\",\"data\":{\"entity_id\":\"$entity_id\"}}"
     local attempt sleeps=(2 4 8)
-    for attempt in 0 1 2; do
+    [[ "$attempts" =~ ^[1-3]$ ]] || attempts=3
+    for ((attempt=0; attempt<attempts; attempt++)); do
         if curl -sf --connect-timeout 5 --max-time "$timeout" \
             -X POST -H "Content-Type: application/json" \
             -d "$payload" "${base_url}${ha_path}" >/dev/null 2>&1; then
             return 0
         fi
-        if (( attempt < 2 )); then
+        if (( attempt < attempts - 1 )); then
             log "ha_call" "$domain.$service $entity_id failed (attempt $((attempt+1))), retrying in ${sleeps[$attempt]}s"
             sleep "${sleeps[$attempt]}"
         fi
     done
-    log "ha_call" "$domain.$service $entity_id FAILED after 3 attempts"
+    log "ha_call" "$domain.$service $entity_id FAILED after $attempts attempt(s)"
     return 1
 }
 
@@ -532,7 +535,27 @@ arm_slot() {
          + (if $start == "" then {} else {start: $start} end)')
     # cast_id names this arm: a ladder or drop hold for an earlier cast sees it
     # change and stops (a new play supersedes it).
-    armed_locked "$slot" atomic_write_json "$armed_path" "$payload"
+    armed_locked "$slot" _arm_write_unlocked "$armed_path" "$payload" "$(date +%s)"
+}
+
+# Under the armed lock: write a new arm. A light claim held by the cast it
+# replaces (one still live: not past expires_at) carries over, with its
+# pending marker: the light is on, or coming on, because of that cast. Read
+# from the file being replaced, inside the same lock, so a claim written a
+# moment before the arm is never lost.
+_arm_write_unlocked() { # path payload now
+    local path="$1" payload="$2" now="$3" carried
+    if [[ -f "$path" ]]; then
+        carried=$(jq -c --argjson n "$now" '
+            if ((.expires_at == null) or (.expires_at >= $n)) and (.lit_by_play == true)
+            then {lit_by_play: true}
+                 + (if .light_pending_at then {light_pending: true, light_pending_at: .light_pending_at} else {} end)
+            else {} end' "$path" 2>/dev/null) || carried=""
+        if [[ -n "$carried" && "$carried" != "{}" ]]; then
+            payload=$(jq -c --argjson c "$carried" '. + $c' <<< "$payload") || return 1
+        fi
+    fi
+    atomic_write_json "$path" "$payload"
 }
 
 # Every read-modify-write of .armed.json, and every disarm, runs under one
@@ -1902,28 +1925,72 @@ end_session_light() {
         fi
         return 0
     fi
-    if [[ -n "$detached" && -n "$ha_eid" ]] && is_armed_for_play "$slot"; then
-        if [[ "$lit" == "true" || "$ha_off" == "true" ]]; then
-            armed_update "$slot" '.lit_by_play = true' || true
-            logev "$name" cast.light_handed_over entity="$ha_eid" reason="$reason"
-        fi
+    # Optional ha_turn_off_on_stop (public devices power off the bedroom light
+    # when the alarm finishes), or a cast that switched the light on putting it
+    # back off. A light that was already on when the cast came in is left alone.
+    [[ -n "$ha_eid" && ( "$ha_off" == "true" || "$lit" == "true" ) ]] || return 0
+    # Under the armed lock: a play that armed the slot again since the disarm
+    # inherits the light (skip the off, hand it the claim); otherwise mark the
+    # off as in flight (.light_off_pending), so a play arriving during it
+    # reads the light as off and turns it back on once the off has landed.
+    local dir; dir=$(slot_dir "$slot")
+    if ! armed_locked "$slot" _light_off_begin_unlocked "$dir/.armed.json" "$dir/.light_off_pending" "$(cast_now)"; then
+        logev "$name" cast.light_handed_over entity="$ha_eid" reason="$reason"
         return 0
     fi
-    # Optional ha_turn_off_on_stop — used by public devices to power off
-    # the bedroom light when the alarm finishes its duration.
-    if [[ "$ha_off" == "true" && -n "$ha_eid" ]]; then
+    if [[ "$ha_off" == "true" ]]; then
         log "$name" "ha_turn_off_on_stop set, firing switch.turn_off $ha_eid"
-        ha_call_service switch turn_off "$ha_eid" || true
-    fi
-    # A cast that switched the light on puts it back off. A light that was
-    # already on when the cast came in is left alone. Skipped when
-    # ha_turn_off_on_stop has just turned it off.
-    if [[ "$lit" == "true" && -n "$ha_eid" && "$ha_off" != "true" ]]; then
+    else
         log "$name" "cast lit $ha_eid; firing switch.turn_off"
-        ha_call_service switch turn_off "$ha_eid" || true
-        logev "$name" cast.light_restored entity="$ha_eid"
     fi
+    ha_turn_off_guarded "$slot" "$ha_eid" "$name" || true
+    rm -f "$dir/.light_off_pending"
+    [[ "$ha_off" == "true" ]] || logev "$name" cast.light_restored entity="$ha_eid"
     return 0
+}
+
+# Under the armed lock: begin a session end's light-off. 1 (and the claim
+# handed over) when a newer play has armed the slot; else the in-flight marker.
+_light_off_begin_unlocked() { # armed_path marker now
+    local path="$1" marker="$2" now="$3"
+    if [[ -f "$path" ]]; then
+        _armed_update_unlocked "$path" '.lit_by_play = true' || true
+        return 1
+    fi
+    echo "$now" > "$marker"
+}
+
+# 0 while a session end's light-off is in flight for the slot; a stale marker
+# (a killed job) is removed.
+light_off_pending_fresh() { # slot
+    local m at; m="$(slot_dir "$1")/.light_off_pending"
+    at=$(cat "$m" 2>/dev/null)
+    [[ "$at" =~ ^[0-9]+$ ]] || return 1
+    (( $(cast_now) - at <= CAST_LIGHT_OFF_PENDING_MAX_SEC )) && return 0
+    rm -f "$m"
+    return 1
+}
+
+# turn_off with its own retries. Before each retry the light is read again:
+# off -> the earlier call landed, done; on while a newer play has armed the
+# slot -> the light is that play's now (or the owner's), never switched off.
+ha_turn_off_guarded() { # slot entity tag
+    local slot="$1" entity="$2" tag="$3" attempt st sleeps=(2 4)
+    for attempt in 0 1 2; do
+        if (( attempt > 0 )); then
+            st=$(ha_get_state "$entity" 2>/dev/null) || st=""
+            if [[ "$st" == "off" ]]; then
+                logev "$tag" cast.light_off_landed entity="$entity" attempt="$attempt"; return 0
+            fi
+            if [[ "$st" == "on" ]] && is_armed_for_play "$slot"; then
+                logev "$tag" cast.light_off_abandoned entity="$entity" why=armed_again; return 0
+            fi
+        fi
+        ha_call_service switch turn_off "$entity" 1 && return 0
+        (( attempt < 2 )) && sleep "${sleeps[$attempt]}"
+    done
+    logev "$tag" cast.light_off_failed entity="$entity"
+    return 1
 }
 
 # Light-pending: a play job has claimed the light (lit_by_play) and is waiting
@@ -1973,11 +2040,25 @@ cast_light_claim_first() {
     local slot="$1" entity="$2" connected="$3" tag="$4" cid="$5"
     local path light_before ok
     path="$(slot_dir "$slot")/.armed.json"
-    light_before=$(ha_get_state "$entity" 2>/dev/null) || light_before=""
+    local off_in_flight=false
+    if light_off_pending_fresh "$slot"; then
+        # A session end is switching it off right now: it is off, whatever it reads.
+        off_in_flight=true; light_before=off
+    else
+        light_before=$(ha_get_state "$entity" 2>/dev/null) || light_before=""
+    fi
     if [[ "$light_before" == "off" ]]; then
         if ! armed_locked "$slot" _light_claim_unlocked "$path" "$cid" "$(cast_now)"; then
             logev "$tag" cast.light before=off result=not_claimed fate="$(cast_fate "$slot" "$cid")"
             return 2
+        fi
+        if [[ "$off_in_flight" == true ]]; then
+            local _w
+            for ((_w=0; _w < CAST_LIGHT_OFF_WAIT_SEC * 2; _w++)); do
+                light_off_pending_fresh "$slot" || break
+                sleep 0.5
+            done
+            logev "$tag" cast.light_waited_for_off waited_half_sec="$_w"
         fi
         log "cmd" "$tag: light $entity is off; claimed, calling HA turn_on"
         if ha_call_service switch turn_on "$entity"; then ok=true; else ok=false; fi
@@ -2806,12 +2887,18 @@ fetch_and_cache() {
 
     # A cast's `start=` in order: the backend keeps the order and names the
     # start item by `startIndex` (shuffled, it already put it first). The
-    # playlist starts there and wraps round. Only for a URL that asked: a
-    # configured book queue's own startIndex is left to the resume state.
+    # prime and the download begin there (so it plays first, at once), and the
+    # natural order is recorded in .playlist_order: once the download is done
+    # the playlist is put back in that order around the playing track
+    # (playlist_restore_order), so it runs on to the real end. Only for a URL
+    # that asked: a configured book queue's own startIndex is left to the
+    # resume state.
+    rm -f "$dir/.playlist_order"
     if [[ "$queue_url" =~ [?\&]start= ]]; then
         local _si
         _si=$(jq -r '.startIndex // 0' <<< "$queue_json" 2>/dev/null)
         if [[ "$_si" =~ ^[0-9]+$ ]] && (( _si > 0 )); then
+            jq -r '.items[].contentId | tostring | sub("plex:"; "")' <<< "$queue_json" > "$dir/.playlist_order"
             queue_json=$(jq -c --argjson i "$_si" \
                 'if $i < (.items | length) then .items = (.items[$i:] + .items[:$i]) | .startIndex = 0 else . end' \
                 <<< "$queue_json")
@@ -2835,9 +2922,32 @@ fetch_and_cache() {
 # a single position-preserving loadlist replace once .bg_done is touched (see
 # start_playback), which closes the warm-cache subset-loop race. On finish:
 # rm .bg_remaining/downloader.pid, touch .bg_done, emit bg.complete.
+# Put playlist.m3u back in the queue's natural order (.playlist_order, one id
+# per line, written for a cast that named a `start`). Entries not in the order
+# (a bumper) stay first. The reconcile that follows (.bg_done) keeps the
+# playing track and its position.
+playlist_restore_order() { # slot
+    local dir; dir="$(slot_dir "$1")"
+    [[ -s "$dir/.playlist_order" && -f "$dir/playlist.m3u" ]] || return 0
+    awk -v OFS='\t' '
+        NR == FNR { rank[$0] = FNR; next }
+        /^#EXTM3U/ { next }
+        /^#EXTINF/ { inf = $0; next }
+        /^[[:space:]]*$/ { next }
+        /^#/ { next }
+        { id = $0; sub(/.*\//, "", id); sub(/\.[^.]*$/, "", id)
+          r = (id in rank) ? rank[id] : 0; n++
+          print r, n, inf, $0; inf = "" }' "$dir/.playlist_order" "$dir/playlist.m3u" \
+      | sort -t $'\t' -k1,1n -k2,2n \
+      | awk -F '\t' 'BEGIN { print "#EXTM3U" } { if ($3 != "") print $3; print $4 }' \
+      > "$dir/playlist.m3u.ordered" && mv "$dir/playlist.m3u.ordered" "$dir/playlist.m3u"
+    rm -f "$dir/.playlist_order"
+    logev "$1" playlist.order_restored
+}
+
 spawn_bg_downloader() {
     local slot="$1" name="$2" dir; dir="$(slot_dir "$slot")"
-    [[ -s "$dir/.bg_remaining" ]] || { touch "$dir/.bg_done"; return 0; }
+    [[ -s "$dir/.bg_remaining" ]] || { playlist_restore_order "$slot"; touch "$dir/.bg_done"; return 0; }
     ( exec 9>&-; set +e
       local plex_id url title cpath
       while IFS=$'\t' read -r plex_id url title; do
@@ -2856,6 +2966,7 @@ spawn_bg_downloader() {
           fi
       done < "$dir/.bg_remaining"
       rm -f "$dir/.bg_remaining" "$dir/downloader.pid"
+      playlist_restore_order "$slot"
       touch "$dir/.bg_done"
       logev "$name" bg.complete file_count="$(grep -c '^/' "$dir/playlist.m3u" 2>/dev/null || echo 0)"
     ) &
@@ -4712,12 +4823,9 @@ handle_cmd() {
                 fi
                 log "cmd" "play target=$color slot=$slot queue=$content_id volume=$play_volume duration=$play_duration shuffle=${shuffle:-device} start=$start" >&2
                 # Arm only, in one locked write. A claim on the light from a
-                # play still armed carries over (the light is on because of
-                # it); the job below decides about the light for this play.
-                local prior_lit
-                prior_lit=$(armed_field "$slot" lit_by_play)
-                [[ "$prior_lit" == "true" ]] || prior_lit=false
-                arm_slot "$slot" "$content_id" "$play_volume" "$play_duration" "api" "$prior_lit" \
+                # play still armed carries over inside that write (arm_slot);
+                # the job below decides about the light for this play.
+                arm_slot "$slot" "$content_id" "$play_volume" "$play_duration" "api" false \
                     "" "$shuffle" "$start"
                 local cid; cid=$(cast_id_of "$slot")
                 logev "$tag" cast.armed cast_id="$cid" queue="$content_id" shuffle="${shuffle:-device}" start="$start"

@@ -30,15 +30,20 @@ eval "real_fetch_and_cache() $(declare -f fetch_and_cache | tail -n +2)"
 # --- stubs ------------------------------------------------------------------
 HA_DELAY=0; FETCH_DELAY=0; LIGHT=off; IPC_OK=1; PROFILE='{"allowed":true,"phase":"primary"}'
 GET_HOOK=""
-ha_get_state() { sleep "$HA_DELAY"; local l="$LIGHT"; [[ -n "$GET_HOOK" ]] && eval "$GET_HOOK"; echo "$l"; }
-TURN_ON_HOOK=""; TURN_ON_OK=1
+ha_get_state() { sleep "$HA_DELAY"; local l="$LIGHT"; [[ -n "$LIGHT_FILE" ]] && l=$(cat "$LIGHT_FILE"); [[ -n "$GET_HOOK" ]] && eval "$GET_HOOK"; echo "$l"; }
+TURN_ON_HOOK=""; TURN_ON_OK=1; TURN_OFF_HOOK=""; TURN_OFF_OK=1; LIGHT_FILE=""
+set_light() { LIGHT="$1"; [[ -n "$LIGHT_FILE" ]] && echo "$1" > "$LIGHT_FILE"; }
 ha_call_service() {
     echo "ha $2 $3" >> "$CALLS"
     if [[ "$2" == turn_on ]]; then
         [[ -n "$TURN_ON_HOOK" ]] && eval "$TURN_ON_HOOK"
         [[ "$TURN_ON_OK" == 1 ]] || return 1
-        LIGHT=on
-    elif [[ "$2" == turn_off ]]; then LIGHT=off; fi
+        set_light on
+    elif [[ "$2" == turn_off ]]; then
+        [[ -n "$TURN_OFF_HOOK" ]] && eval "$TURN_OFF_HOOK"
+        [[ "$TURN_OFF_OK" == 1 ]] || return 1
+        set_light off
+    fi
     return 0
 }
 device_path_for_mac() { echo "/org/bluez/hci0/dev_X"; }
@@ -69,7 +74,8 @@ job_wait() { # slot: until its detached job (and its children) finish, at most 1
 count() { local n=0; [[ -f "$CALLS" ]] && n=$(grep -c "^$1" "$CALLS"); echo "$n"; }
 reset() { rm -f "$CALLS"; disarm_slot 5; disarm_slot 1
           rm -f "$(slot_dir 5)/mpv-socket" "$(slot_dir 1)/mpv-socket" "$(slot_dir 5)/mpv.pid" "$(slot_dir 1)/mpv.pid"
-          HA_DELAY=0; FETCH_DELAY=0; LIGHT=off; IPC_OK=1; GET_HOOK=""; TURN_ON_HOOK=""; TURN_ON_OK=1; START_DELAY=0; }
+          HA_DELAY=0; FETCH_DELAY=0; LIGHT=off; IPC_OK=1; GET_HOOK=""; TURN_ON_HOOK=""; TURN_ON_OK=1; START_DELAY=0
+          TURN_OFF_HOOK=""; TURN_OFF_OK=1; LIGHT_FILE=""; rm -f "$(slot_dir 5)/.light_off_pending"; }
 field() { jq -c ".$2" "$(slot_dir "$1")/.armed.json" 2>/dev/null; }
 reasons() { jq -r '[.skipped[] | "\(.color):\(.reason)"] | join(",")' <<< "$1"; }
 
@@ -197,6 +203,41 @@ assert_eq "on" "$LIGHT" "L6: light left on for the newer cast"
 end_session 5 tag >/dev/null 2>&1
 assert_eq "off" "$LIGHT" "L6: the newer cast's end turns it off"
 
+# L7. stop, then a play during the stop's turn_off: the light ends on, claimed
+# by the new cast, and the new cast is not ended as "owner switched it off"
+reset; LIGHT_FILE="$HOME/light"; set_light on
+arm_slot 5 1 "" "" api true
+TURN_OFF_HOOK='TURN_OFF_HOOK=""; handle_cmd play grey 2 >/dev/null 2>&1; sleep 1'
+end_session 5 tag >/dev/null 2>&1
+TURN_OFF_HOOK=""; wait
+assert_eq "on" "$(cat "$LIGHT_FILE")" "L7: the light ends on"
+assert_eq "turn_on" "$(grep '^ha ' "$CALLS" | tail -1 | awk '{print $2}')" "L7: turned back on after the off landed"
+assert_eq '"2"' "$(field 5 queue)" "L7: the new cast is armed"
+assert_eq "true" "$(field 5 lit_by_play)" "L7: and holds the claim"
+assert_false "[[ -f '$(slot_dir 5)/.light_off_pending' ]]" "L7: the off marker is cleared"
+cast_light_check 5 switch.test; rc=$?
+assert_eq "0" "$rc" "L7: the light check reads it as the cast's light, not owner-off"
+
+# L8. a claim landing just before the arm (an older job) survives the new arm
+reset; arm_slot 5 1 "" "" api; cid=$(cast_id_of 5)
+armed_locked 5 _light_claim_unlocked "$(slot_dir 5)/.armed.json" "$cid" "$(date +%s)"
+LIGHT=on
+handle_cmd play grey 2 >/dev/null 2>&1; wait
+assert_eq "true" "$(field 5 lit_by_play)" "L8: the new arm keeps the older job's claim"
+
+# L9. a retried turn_off re-reads the light first
+reset; arm_slot 5 1 "" "" api; TURN_OFF_OK=0
+sleep() { :; }
+LIGHT=on; ha_turn_off_guarded 5 switch.test tag >/dev/null 2>&1
+assert_eq "1" "$(count 'ha turn_off')" "L9: on while armed again -> no retry"
+rm -f "$CALLS"; disarm_slot 5; LIGHT=off
+ha_turn_off_guarded 5 switch.test tag >/dev/null 2>&1
+assert_eq "1" "$(count 'ha turn_off')" "L9: reads off -> the earlier off landed, no retry"
+rm -f "$CALLS"; LIGHT=on
+ha_turn_off_guarded 5 switch.test tag >/dev/null 2>&1
+assert_eq "3" "$(count 'ha turn_off')" "L9: still on and not armed -> retried"
+unset -f sleep
+
 # --- light pending vs the ladder -------------------------------------------
 NOW=1000; cast_now() { echo "$NOW"; }
 configured_slots() { echo 5; }
@@ -302,9 +343,22 @@ reset
 curl_api() { echo '{"items":[{"contentId":"plex:1","mediaUrl":"/m/1"},{"contentId":"plex:2","mediaUrl":"/m/2"},{"contentId":"plex:3","mediaUrl":"/m/3"}],"startIndex":2}'; }
 rebuild_playlist_from_queue() { echo "rebuild $(jq -c '[.items[].contentId]' <<< "$3")" >> "$CALLS"; }
 real_fetch_and_cache 1 tag 'http://ds.test/q/1?start=plex%3A3' false >/dev/null 2>&1
-assert_eq 'rebuild ["plex:3","plex:1","plex:2"]' "$(grep '^rebuild' "$CALLS" | tail -1)" "5c: start item first, the rest wrap round"
+assert_eq 'rebuild ["plex:3","plex:1","plex:2"]' "$(grep '^rebuild' "$CALLS" | tail -1)" "5c: the start item is primed and played first"
+assert_eq "1 2 3" "$(tr '\n' ' ' < "$(slot_dir 1)/.playlist_order" | sed 's/ $//')" "5c: the natural order is recorded"
 real_fetch_and_cache 1 tag 'http://ds.test/q/1' false >/dev/null 2>&1
 assert_eq 'rebuild ["plex:1","plex:2","plex:3"]' "$(grep '^rebuild' "$CALLS" | tail -1)" "5c: no start= in the URL, order untouched"
+assert_false "[[ -f '$(slot_dir 1)/.playlist_order' ]]" "5c: no order file without start="
+
+# 5d. once downloaded, the playlist goes back to its natural order (a bumper stays first)
+d1=$(slot_dir 1)
+printf '1\n2\n3\n' > "$d1/.playlist_order"
+printf '#EXTM3U\n#EXTINF:-1,Bumper\n/c/9.mp3\n#EXTINF:-1,Three\n/c/3.mp3\n#EXTINF:-1,One\n/c/1.mp3\n#EXTINF:-1,Two\n/c/2.mp3\n' > "$d1/playlist.m3u"
+playlist_restore_order 1 >/dev/null 2>&1
+assert_eq "9 1 2 3" "$(grep '^/' "$d1/playlist.m3u" | sed 's|.*/||; s|\.mp3||' | tr '\n' ' ' | sed 's/ $//')" "5d: natural order restored"
+assert_eq "#EXTINF:-1,One" "$(sed -n 4p "$d1/playlist.m3u")" "5d: titles travel with their tracks"
+assert_eq "#EXTM3U" "$(head -1 "$d1/playlist.m3u")" "5d: header kept"
+assert_eq "2" "$(playlist_index_of "$d1/playlist.m3u" 2)" "5d: resume by track id finds the natural index"
+assert_false "[[ -f '$d1/.playlist_order' ]]" "5d: order file consumed"
 
 # 6. a play spool event exists for the arm
 assert_true "grep -q '\"event\":\"playback-hub.cast.armed\"' '$TELEMETRY_SPOOL'" "6: cast.armed spooled"
