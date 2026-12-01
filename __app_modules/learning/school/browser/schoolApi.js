@@ -60,8 +60,8 @@ function buildSchoolApi(transport, legacy = false) {
   // The shared board: the rewards cache re-reads it on every School event, in
   // the background, and the server drops its kept board on those same events
   // (coins, School facts, workouts), so `fresh` would only re-read every
-  // achievement source each time. Unannounced achievements (a race, a board
-  // game) show within the board's 60 s backstop. The personal rewards view
+  // achievement source each time. Races, glider runs and board games drop the
+  // kept board from their own writers. The personal rewards view
   // renders only its learner's cells.
   gems: () => reqAbsolute('/api/v1/earnings/gems', { timeoutMs: 15_000 }),
   putEarnRates: (learnerId, body) => req(`/teacher/economy/earn-rates/${encodeURIComponent(learnerId)}`, body, 'PUT'),

@@ -22,7 +22,7 @@ const pricedWeek = (n) => ({
   learners: [{ learnerId: 'kid1', learnerName: 'Kid 1', lines: [], totals: { silver: n, gems: 0 }, work: {} }],
 });
 
-function build({ rules = RULES, keepMs = 60_000, joinFreshMs = 1_000, roster } = {}) {
+function build({ rules = RULES, keepMs = 60_000, roster } = {}) {
   let t = 1_000_000;
   const calls = [];
   const preview = {
@@ -37,7 +37,7 @@ function build({ rules = RULES, keepMs = 60_000, joinFreshMs = 1_000, roster } =
   };
   const svc = new GemBoardService({
     preview, rules: { get: async () => ruleset.current }, economy, config: { catalog: () => ({ mode: 'live' }) },
-    logger: silent, now: () => t, keepMs, joinFreshMs,
+    logger: silent, now: () => t, keepMs,
   });
   return { svc, preview, economy, calls, ruleset, advance: (ms) => { t += ms; } };
 }
@@ -104,20 +104,19 @@ describe('GemBoardService kept answer', () => {
     expect(svc.stats()).toMatchObject({ computed: 1, joined: 2 });
   });
 
-  it('a fresh read joins a fresh computation started within joinFreshMs, never an older one', async () => {
+  it('a fresh read never joins a computation someone else started, even a fresh one a moment old', async () => {
     const gates = [deferred(), deferred(), deferred()];
-    const { svc, preview, advance } = build({ joinFreshMs: 1_000, roster: async (_a, n) => { await gates[n - 1].promise; return pricedWeek(n); } });
+    const { svc, preview, calls } = build({ roster: async (_a, n) => { await gates[n - 1].promise; return pricedWeek(n); } });
     const first = svc.board({ fresh: true });
     await Promise.resolve();
-    advance(500);
-    const joined = svc.board({ fresh: true });
+    const second = svc.board({ fresh: true }); // same instant: still its own read
     await Promise.resolve();
-    advance(1_000); // the first computation is now 1.5 s old
-    const late = svc.board({ fresh: true });
+    const shared = svc.board(); // a shared reader may join either
     await Promise.resolve();
     gates.forEach((g) => g.resolve());
-    await Promise.all([first, joined, late]);
+    await Promise.all([first, second, shared]);
     expect(preview.roster).toHaveBeenCalledTimes(2);
+    expect(calls.every((c) => c.fresh === true)).toBe(true);
   });
 
   it('a fresh read does not join a shared (non-fresh) computation', async () => {
@@ -233,6 +232,7 @@ describe('watchGemBoardEvidence', () => {
     const watch = watchGemBoardEvidence({ eventBus: bus, gemBoard, preview, logger: silent });
     expect(GEM_BOARD_EVIDENCE_TOPICS).toEqual(expect.arrayContaining([
       'economy.coins-changed', 'school', 'school.session.outcome-recorded', 'piano.lesson.completed', 'fitness.session.ended',
+      'state-gates',
     ]));
     for (const topic of GEM_BOARD_EVIDENCE_TOPICS) handlers.get(topic)({ learnerId: 'kid1' });
     expect(gemBoard.invalidate).toHaveBeenCalledTimes(GEM_BOARD_EVIDENCE_TOPICS.length);
@@ -240,6 +240,27 @@ describe('watchGemBoardEvidence', () => {
     expect(gemBoard.invalidate).toHaveBeenCalledWith('economy.coins-changed');
     watch.stop();
     expect(handlers.size).toBe(0);
+  });
+
+  it('a state-gates observation (a ring earned mid-workout) clears the kept board', async () => {
+    const handlers = new Map();
+    const bus = { subscribe: (topic, fn) => { handlers.set(topic, fn); return () => handlers.delete(topic); } };
+    const { svc, preview } = build();
+    watchGemBoardEvidence({ eventBus: bus, gemBoard: svc, preview: { invalidateAchievements() {} } });
+    await svc.board();
+    handlers.get('state-gates')({ schema: 'daylight.state-gates-event/v1', gateId: 'fitness.weekly-rings' });
+    await svc.board();
+    expect(preview.roster).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs nothing to the console by default when a drop fails', () => {
+    const handlers = new Map();
+    const bus = { subscribe: (topic, fn) => { handlers.set(topic, fn); return () => {}; } };
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    watchGemBoardEvidence({ eventBus: bus, gemBoard: { invalidate() { throw new Error('boom'); } }, preview: null });
+    handlers.get('school')({});
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it('is a no-op without a bus', () => {

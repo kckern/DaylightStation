@@ -8,18 +8,20 @@
  * DISPLAY ONLY. A finished board (with the priced week it folded) is kept
  * until new evidence, so repeated and simultaneous reads cost one computation:
  *   - `invalidate()` drops every kept board. The composition calls it on each
- *     evidence fact on the bus (coins moved, School facts, a workout ended:
- *     `watchGemBoardEvidence`); a board older than `keepMs` (60 s, the same
- *     minute the shared achievement copy already allowed) is computed again,
- *     the backstop for evidence nothing announces;
+ *     evidence fact on the bus (coins moved, School facts, a workout ended, a
+ *     state gate observed: `watchGemBoardEvidence`) and from each writer that
+ *     announces nothing (`createEvidenceChangedHook`: races, glider runs,
+ *     workouts, board games, rungs, pieces, Polish, challenge attempts); a
+ *     board older than `keepMs` (60 s) is computed again, a backstop only;
  *   - the key is the week asked for (null = today's study day), the earn-rules
- *     revision and the catalog mode, so a rules edit is seen at once;
+ *     revision and the catalog mode, so a rules edit is seen at once. It does
+ *     not include the roster: a roster change shows at the next drop or 60 s;
  *   - a computation overtaken by an invalidation answers the readers that
  *     joined it but is never kept, and later readers never join it;
- *   - `fresh` is never answered from a kept board: it computes with the
- *     evidence read now. It joins only a fresh computation started less than
- *     `joinFreshMs` (1 s) earlier and not overtaken, and its result becomes the
- *     kept board for the shared readers after it;
+ *   - `fresh` is never answered from a kept board and never joins a
+ *     computation another reader started: it always computes with the evidence
+ *     read now (the piano picker looks fresh the moment a game ends, with no
+ *     settle). Its result becomes the kept board for the shared readers after it;
  *   - a caller that passes its own priced `roster` bypasses all of this.
  * Payouts, credit and the bank never read it: they price through
  * EarningsPreviewService themselves.
@@ -28,12 +30,11 @@ import { buildGemBoard, gemCategories, lifetimeGemsByRule } from "../domain/earn
 import { isPayoutEntry, paidRefOf } from "../domain/index.mjs";
 
 const KEEP_MS = 60_000;
-const JOIN_FRESH_MS = 1_000;
 const MAX_KEPT = 8;
 const AREAS = new Set(['move', 'school', 'games']);
 
 export class GemBoardService {
-  #preview; #rules; #economy; #config; #logger; #now; #keepMs; #joinFreshMs;
+  #preview; #rules; #economy; #config; #logger; #now; #keepMs;
   #warnedGroups = new Set(); // custom gem.group slugs already reported (once per process)
   #generation = 0; // bumped by invalidate(): a computation from an older generation is never kept
   #kept = new Map(); // key -> { at, value: {roster, board} } (at = when its evidence was read)
@@ -48,15 +49,14 @@ export class GemBoardService {
    * @param {{catalog: () => {mode: string}}} deps.config
    * @param {() => number} [deps.now] - ms clock for the backstop age
    * @param {number} [deps.keepMs=60000] - backstop age of a kept board
-   * @param {number} [deps.joinFreshMs=1000] - how old a fresh computation a fresh read may join
    */
-  constructor({ preview, rules, economy, config, logger = console, now = () => Date.now(), keepMs = KEEP_MS, joinFreshMs = JOIN_FRESH_MS }) {
+  constructor({ preview, rules, economy, config, logger = console, now = () => Date.now(), keepMs = KEEP_MS }) {
     if (!preview?.roster) throw new Error('GemBoardService requires preview');
     if (!rules?.get) throw new Error('GemBoardService requires rules');
     if (!economy?.getHistory || !economy?.peekBalance) throw new Error('GemBoardService requires economy');
     if (!config?.catalog) throw new Error('GemBoardService requires config');
     this.#preview = preview; this.#rules = rules; this.#economy = economy; this.#config = config; this.#logger = logger;
-    this.#now = now; this.#keepMs = keepMs; this.#joinFreshMs = joinFreshMs;
+    this.#now = now; this.#keepMs = keepMs;
   }
 
   /** Drop every kept board: new evidence (coins, a School fact, a workout). Running computations finish but are not kept. */
@@ -132,8 +132,8 @@ export class GemBoardService {
       }
     }
     const runs = this.#running.get(key) ?? [];
-    const joinable = runs.find((r) => r.generation === this.#generation
-      && (!fresh || (r.fresh && now - r.startedAt <= this.#joinFreshMs)));
+    // Shared readers join any computation not overtaken; a fresh read never joins.
+    const joinable = fresh ? null : runs.find((r) => r.generation === this.#generation);
     if (joinable) {
       this.#stats.joined += 1;
       const value = await joinable.promise;

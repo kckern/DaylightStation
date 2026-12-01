@@ -95,10 +95,11 @@ export function cachedSheetRewards({ weeks, config, logger = console }) {
  * Every bus fact that can change what the Gem Board (and the priced week it
  * shares with `GET /earnings/preview`) shows: coins moved on the ledger,
  * School's facts (graded work, a green day, ladders, story reads, book log,
- * assignments, scans), a piano lesson or challenge, a workout ending. Each one
- * drops every kept board and the minute-shared achievement copy; the board's
- * 60 s backstop covers what nothing announces (a race, a glider run, a board
- * game win). Wide on purpose: these arrive a few times an hour.
+ * assignments, scans), a piano lesson or challenge, a workout ending, a state
+ * gate observed. Each one drops every kept board and the minute-shared
+ * achievement copy. Writers that announce nothing call `onEvidenceChanged`
+ * through `createEvidenceChangedHook`; the 60 s backstop is only a backstop.
+ * Wide on purpose: these arrive a few times an hour.
  */
 export const GEM_BOARD_EVIDENCE_TOPICS = Object.freeze([
   'economy.coins-changed',
@@ -114,6 +115,11 @@ export const GEM_BOARD_EVIDENCE_TOPICS = Object.freeze([
   'fitness.session.ended',
   'fitness.school-attempt.accepted',
   'fitness.school-attempt.assessed',
+  // A state gate observed: a ring earned mid-workout moves the week's ring
+  // silver, and the Portal re-reads on it. Computing a board never observes a
+  // gate (StateGatesEngine publishes only on observation writes), and an
+  // invalidation never starts a computation, so this cannot loop.
+  'state-gates',
 ]);
 
 /**
@@ -124,7 +130,9 @@ export const GEM_BOARD_EVIDENCE_TOPICS = Object.freeze([
  * still applies).
  * @returns {{stop: () => void}}
  */
-export function watchGemBoardEvidence({ eventBus, gemBoard, preview, logger = console }) {
+const NO_LOG = Object.freeze({ debug() {}, info() {}, warn() {}, error() {} });
+
+export function watchGemBoardEvidence({ eventBus, gemBoard, preview, logger = NO_LOG }) {
   if (typeof eventBus?.subscribe !== 'function') return { stop() {} };
   const unsubscribers = GEM_BOARD_EVIDENCE_TOPICS.map((topic) => eventBus.subscribe(topic, () => {
     try {
@@ -135,6 +143,26 @@ export function watchGemBoardEvidence({ eventBus, gemBoard, preview, logger = co
     }
   }));
   return { stop: () => unsubscribers.forEach((off) => { if (typeof off === 'function') off(); }) };
+}
+
+/**
+ * A late-bound "earnings evidence changed" callback for writers that announce
+ * nothing on the bus (a cycle race or glider run saved, a workout saved or
+ * deleted, a board game, rung, piece or Polish entry, a piano challenge
+ * attempt). The composition root builds it before those modules and hands each
+ * writer `hook.notify`; once the earnings runtime exists it binds its
+ * `onEvidenceChanged`. Before that, and when the target throws, a notify does
+ * nothing: a writer must never fail because the board could not be dropped.
+ * @returns {{notify: (source: string) => void, bind: (fn: ((source: string) => void)|null) => void}}
+ */
+export function createEvidenceChangedHook() {
+  let target = null;
+  return {
+    notify(source) {
+      try { target?.(source); } catch { /* display cache only: never fail the writer */ }
+    },
+    bind(fn) { target = typeof fn === 'function' ? fn : null; },
+  };
 }
 
 export async function createEconomyEarningsRuntime({schoolLifecycle,economyApi,fitnessRings,schoolLearnerDirectory,measuresTimezone,rootLogger,achievementProviders = [],sessionParticipants = null,previewCacheNow = () => Date.now(),eventBus = null}) {
@@ -237,7 +265,7 @@ export async function createEconomyEarningsRuntime({schoolLifecycle,economyApi,f
       logger: rootLogger.child({ module: 'economy-gem-board' }),
     });
     // Kept boards and the shared achievement copy drop on new evidence.
-    watchGemBoardEvidence({ eventBus, gemBoard, preview: earningsPreview, logger: rootLogger.child({ module: 'economy-gem-board' }) });
+    const evidenceWatch = watchGemBoardEvidence({ eventBus, gemBoard, preview: earningsPreview, logger: rootLogger.child({ module: 'economy-gem-board' }) });
     // What one workout was worth (the fitness coin ceremony) and the week's
     // standings (the fitness home cards, with their Move gems off the board).
     // Read-only over the same preview.
@@ -257,7 +285,13 @@ export async function createEconomyEarningsRuntime({schoolLifecycle,economyApi,f
       gemBoard,
       logger: rootLogger.child({ module: 'economy-earnings-api' }),
     });
-    return { router, earningsPreview, payoutService, weekCloseService, workoutEarnings, gemBoard };
+    // For writers that announce nothing on the bus (`createEvidenceChangedHook`):
+    // the 60 s backstop is a backstop, not the main path.
+    const onEvidenceChanged = (source) => {
+      earningsPreview.invalidateAchievements();
+      gemBoard.invalidate(source ?? 'evidence-changed');
+    };
+    return { router, earningsPreview, payoutService, weekCloseService, workoutEarnings, gemBoard, evidenceWatch, onEvidenceChanged };
 }
 
 // Every fact that can move a payout line, by topic. School's `school`

@@ -602,7 +602,9 @@ never read it.
 
 - **Key:** the week asked for (none = today's study day, so the study-day
   boundary starts a new board), the earn-rules revision (a rules or rates edit
-  is seen at once) and the catalog mode. At most 8 boards are kept.
+  is seen at once) and the catalog mode. At most 8 boards are kept. The key
+  does **not** include the roster: a learner added to or removed from the
+  School roster shows at the next drop or within the 60 s backstop.
 - **Dropped by evidence:** `watchGemBoardEvidence`
   (`composition/earnings.mjs`, `GEM_BOARD_EVIDENCE_TOPICS`) drops every kept
   board, and the preview's minute-shared achievement copy, on
@@ -610,28 +612,44 @@ never read it.
   `school.completion.state-observed`, `school.card-ladder.day-complete`,
   `school.language.day-complete`, `school.assignments.changed`,
   `piano.lesson.completed`, `piano.school-challenge.completed`,
-  `fitness.session.ended`, `fitness.school-attempt.accepted` and
-  `.assessed`. Internal subscribers run before the WebSocket broadcast, so a
-  screen that re-reads on the event never gets the old board.
-- **Backstop:** a board older than 60 s is computed again. That covers what
-  nothing announces (a cycle race, a Skyline Glider run, a board-game win, a
-  hand edit) and is the same minute the shared achievement copy already allowed.
+  `fitness.session.ended`, `fitness.school-attempt.accepted`, `.assessed`
+  and `state-gates` (a ring earned mid-workout moves the week's ring silver,
+  and the Portal re-reads on it; computing a board never observes a gate, and
+  a drop never starts a computation, so this cannot loop). Internal
+  subscribers run before the WebSocket broadcast, so a screen that re-reads on
+  the event never gets the old board.
+- **Dropped by writers that announce nothing:** `createEvidenceChangedHook`
+  (`composition/earnings.mjs`) is built in `app.mjs` before the writers and
+  bound to the runtime's `onEvidenceChanged` once it exists (which also drops
+  the shared achievement copy). Each writer gets the callback through its
+  composition and calls it after a successful write, never failing the write:
+  a cycle race saved (`CycleRaceService`), a new Skyline Glider run
+  (`SkylineGliderRunService`), a workout saved or deleted
+  (`FitnessSessionOperations` → `createSessionsChangedFanout`), a board game
+  saved per player or archived (`DataServicePianoGameRepository`, the chess
+  archive `createChessArchiveStore`), a rung reached (`PianoRungLog`), a piece,
+  Silver, Gold or Polish entry (`PianoPieceLog`), and a piano challenge attempt
+  saved or voided (`YamlPianoAttemptStore`; practice attempts tell nothing).
+- **Backstop:** a board older than 60 s is computed again. It is a backstop,
+  not the main path: it covers hand edits, synced files and a writer not
+  listed above, and is the same minute the shared achievement copy already
+  allowed.
 - **Never overtaken:** a computation still running when evidence arrives
   answers the readers that joined it but is not kept, and no later reader joins
   it. An older computation that finishes after a newer one never replaces it.
 - **Joining:** readers arriving while a board is being computed wait for it
   instead of starting their own.
-- **`?fresh=1` keeps its meaning:** it is never answered from a kept board. It
-  reads the evidence now, joining only a fresh computation started under 1 s
-  earlier and not overtaken, and what it read becomes the kept board for the
-  shared readers after it.
+- **`?fresh=1` keeps its meaning:** it is never answered from a kept board and
+  never joins a computation another reader started (the piano picker looks
+  fresh the moment a game ends, with no settle). It reads the evidence now,
+  and what it read becomes the kept board for the shared readers after it.
 - A caller that passes its own priced `roster` (the fitness standings) folds it
   on the spot; nothing is kept.
 
 Who asks fresh: the overlay when a person opens it, the fitness ceremony after
 a race, flight or workout, and the piano picker. The Portal's rewards cache
 (`schoolApi.gems`) re-reads in the background on every `school` and
-`state-gates` event and asks for the **shared** board: those same events drop
+`state-gates` event and asks for the **shared** board: those same topics drop
 the kept board on the server first, and before 2026-12-01 its `fresh=1` re-read
 every achievement source on every School event.
 
@@ -860,9 +878,9 @@ not celebrated a second time.
   interrupted by opening a game shows again on return. Coin cue from
   `frontend/src/lib/economy/coinCeremonyAudio.js`, primed on the first gesture.
 - **School Portal**: no ceremony since the personal reward chests replaced it
-  (2026-11). The chest reads the shared board through the rewards cache; the
-  status board still fires `school:gems-look` on a coin burst, and nothing
-  listens to it.
+  (2026-11). The chest reads the shared board through the rewards cache. (The
+  status board's `school:gems-look` window event, which nothing listened to,
+  was removed 2026-12-01.)
 - Events: `gem-ceremony.found`, `.none` (debug: a look that found nothing
   new), `.shown`, `.dismissed` (`reason`), `.look-failed`.
 
