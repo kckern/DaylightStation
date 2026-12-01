@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCoachEvent, createCoachPlan, projectCoach } from './learnCoach.mjs';
+import { applyCoachEvent, coachTaskKey, createCoachPlan, projectCoach, MAX_DRILL_DEPTH } from './learnCoach.mjs';
 
 const DAY = '2026-12-01';
 const segments = [{ id: 'tail', inMeasure: 5, outMeasure: 8, playableParts: ['rh', 'lh'] }];
@@ -31,7 +31,9 @@ describe('R1: a cued Gold take that misses on notes steps back to the same bars 
   it('a timing-only miss keeps today\'s step (slower beat), never the no-beat step', () => {
     const plan = planOf();
     const resume = view(plan, twice(undefined, plan, goldStep(plan), late)).goldResume;
-    expect(resume?.reason).not.toBe('no-beat');
+    expect(resume).not.toBeNull();
+    // 50% is already the slowest speed, so the timing-only path goes to the rhythm step.
+    expect(resume.reason).toBe('rhythm');
   });
 
   it('two passes of the no-beat step return to the timed step it came from', () => {
@@ -48,7 +50,115 @@ describe('R1: a cued Gold take that misses on notes steps back to the same bars 
     const step = goldStep(plan);
     let state = twice(undefined, plan, step, lost);
     const before = Object.keys(state.achievements).sort();
-    state = twice(state, plan, view(plan, state).goldResume, good);
+    const counts = structuredClone(state.counts);
+    const free = view(plan, state).goldResume;
+    state = twice(state, plan, free, good);
     expect(Object.keys(state.achievements).sort()).toEqual(before);
+    expect(state.counts).toEqual(counts);
+    const planKeys = new Set(plan.tasks.map((t) => t.key));
+    for (const item of state.evidence.filter((e) => e.task.reason === 'no-beat')) expect(item.eligible.filter((k) => planKeys.has(k))).toEqual([]);
+  });
+
+  it('keeps the no-beat step in the Gold slot, not the Silver resume slot', () => {
+    const plan = planOf();
+    const state = twice(undefined, plan, goldStep(plan), lost);
+    expect(view(plan, state).goldResume.reason).toBe('no-beat');
+    expect(state.resume ?? null).toBeNull();
+  });
+
+  it('does not apply to the rhythm step or to a take already at the deepest drill', () => {
+    const plan = planOf();
+    const step = goldStep(plan);
+    const rhythm = plan.tasks.find((t) => t.passageId === 'tail' && t.rhythm);
+    if (rhythm) expect(view(plan, twice(undefined, plan, rhythm, lost)).goldResume?.reason).not.toBe('no-beat');
+    const deep = { ...step, depth: MAX_DRILL_DEPTH, parent: step };
+    expect(view(plan, twice(undefined, plan, deep, lost)).goldResume?.reason).not.toBe('no-beat');
+  });
+
+  it('never recurses: a failed no-beat take does not yield another no-beat step', () => {
+    const plan = planOf();
+    let state = twice(undefined, plan, goldStep(plan), lost);
+    const free = view(plan, state).goldResume;
+    state = twice(state, plan, free, lost);
+    expect(view(plan, state).goldResume.reason).not.toBe('no-beat');
+  });
+
+  it('the old floor still holds: a cued take at the deepest drill with low completeness reaches find-notes', () => {
+    const plan = planOf();
+    const step = goldStep(plan);
+    const deep = { ...step, depth: MAX_DRILL_DEPTH, parent: step };
+    const state = twice(undefined, plan, deep, lost);
+    expect(view(plan, state).goldResume.reason).toBe('find-notes');
+  });
+
+  it('leaves the key of an existing task shape unchanged', () => {
+    const plan = planOf();
+    const step = goldStep(plan);
+    expect(coachTaskKey(step)).toBe(step.key);
+    expect(coachTaskKey({ ...step, reason: 'focus-bars' })).toBe(step.key);
+    expect(coachTaskKey({ ...step, reason: 'no-beat' })).toBe(`${step.key.slice(0, -1)},["no-beat"]]`);
+  });
+
+  it('after a passed no-beat step, a further miss at the timed step escalates instead of looping, until a new day', () => {
+    const plan = planOf();
+    const step = goldStep(plan);
+    let state = twice(undefined, plan, step, lost);
+    state = twice(state, plan, view(plan, state).goldResume, good);
+    expect(view(plan, state).goldResume.key).toBe(step.key);
+    state = play(state, plan, step, lost);
+    const next = view(plan, state).goldResume;
+    expect(next.reason).not.toBe('no-beat');
+    expect(next.key).not.toBe(step.key);
+    // The next day the same parent steps back to no-beat again.
+    let day2 = twice(undefined, plan, step, lost);
+    day2 = twice(day2, plan, view(plan, day2).goldResume, good);
+    day2 = play(day2, plan, step, lost, '2026-12-02');
+    expect(view(plan, day2, '2026-12-02').goldResume.reason).toBe('no-beat');
+  });
+
+  it('a no-beat step that shrinks still proves nothing in its descendants', () => {
+    const plan = planOf();
+    let state = twice(undefined, plan, goldStep(plan), lost);
+    const free = view(plan, state).goldResume;
+    state = twice(state, plan, free, { ...good, criteria: { completeness: 0.5, cleanliness: 0.9, placement: 0 } });
+    const child = view(plan, state).goldResume;
+    expect(child.depth).toBeGreaterThan(free.depth);
+    const achievements = Object.keys(state.achievements).sort();
+    const counts = structuredClone(state.counts);
+    state = twice(state, plan, child, good);
+    expect(Object.keys(state.achievements).sort()).toEqual(achievements);
+    expect(state.counts).toEqual(counts);
+  });
+});
+
+describe('R1 on joins', () => {
+  const seg = (n) => ({ id: `p${n}`, inMeasure: (n - 1) * 4, outMeasure: n * 4 - 1, printedMeasures: [String((n - 1) * 4 + 1), String(n * 4)], playableParts: ['rh', 'lh'] });
+  const jplan = () => createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: [1, 2, 3, 4].map(seg), tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 } });
+  const check = (plan, id) => plan.segments.find((s) => s.id === id).tasks.find((t) => t.assist === 'none');
+  const ready = (plan) => ['join:p1:p2', 'join:p3:p4'].reduce((acc, id) => play(acc, plan, check(plan, id)),
+    ['p1', 'p2', 'p3', 'p4'].reduce((acc, id) => play(acc, plan, check(plan, id)), undefined));
+  const span = (missed) => ({ diagnostics: { expected_notes: 4, missed_notes: missed, wrong_notes: 0 } });
+  const spansOf = (map) => Object.fromEntries(Object.entries(map).map(([m, x]) => [`measure:${m}`, span(x)]));
+  const bad = { ...good, criteria: { completeness: 0.4, cleanliness: 0.4, placement: 0.4 }, diagnostics: { expected_notes: 10, matched_notes: 4, wrong_notes: 6, missed_notes: 6 } };
+  const timed = (plan, id) => plan.segments.find((s) => s.id === id).tasks.find((t) => t.skill === 'timed-70');
+
+  it('a join take with misses spread evenly (no heavy half) steps back to no-beat over the whole join', () => {
+    const plan = jplan();
+    const top = timed(plan, 'join:p1:p2');
+    const even = { ...bad, spans: spansOf({ 0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1 }) };
+    const next = view(plan, twice(ready(plan), plan, top, even)).goldResume;
+    expect(next).toMatchObject({ reason: 'no-beat', mode: 'free', range: top.range });
+  });
+
+  it('two misses at the smaller-join half step give no-beat over the half, parented by that step', () => {
+    const plan = jplan();
+    const top = timed(plan, 'join:p1:p2');
+    let state = twice(ready(plan), plan, top, { ...bad, spans: spansOf({ 1: 3, 2: 2 }) });
+    const half = view(plan, state).goldResume;
+    expect(half.reason).toBe('smaller-join');
+    state = twice(state, plan, half, bad);
+    const next = view(plan, state).goldResume;
+    expect(next).toMatchObject({ reason: 'no-beat', mode: 'free', range: half.range });
+    expect(next.parent.reason).toBe('smaller-join');
   });
 });

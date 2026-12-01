@@ -447,8 +447,14 @@ function segmentProjection(plan, state, legacy, segment) {
     masteredAt: masteredAt?.at ?? null, certification: { silver, gold } };
 }
 
+/** The task or any ancestor is Gold work: a no-beat step of a Gold take (free, so not Gold work itself) lives in the Gold slot. */
+const goldLineage = (task) => { for (let cur = task; cur; cur = cur.parent) if (isGoldWork(cur)) return true; return false; };
+/** The task or any ancestor is the no-beat step: practice at any depth, it proves nothing. */
+const noBeatLineage = (task) => { for (let cur = task; cur; cur = cur.parent) if (cur.reason === 'no-beat') return true; return false; };
+
 function missedTwice(state, segment) {
-  const recent = state.evidence.filter((item) => item.task.passageId === segment.id && !isGoldWork(item.task)).slice(-2);
+  // No-beat takes are Gold practice, not Silver misses: leave them out so they never offer "come back later".
+  const recent = state.evidence.filter((item) => item.task.passageId === segment.id && !isGoldWork(item.task) && !noBeatLineage(item.task)).slice(-2);
   return recent.length === 2 && recent.every((item) => !item.passedCredits.includes(item.task.key));
 }
 
@@ -652,22 +658,30 @@ function joinRecovery(plan, join, task, result) {
 }
 
 /**
- * The smaller step after two misses. Timing-only misses slow down. Otherwise the
+ * The smaller step after two misses. A join's step down to its heavy half comes first, then the no-beat step (R1,
+ * `noBeat`) for a cued take that misses on notes, then the smaller step below. Timing-only misses slow down. Otherwise the
  * hardest bar (for an unfinished take, the first bar it did not reach) is
  * practised with the bar before it, so the drill includes the way into it; when
  * that is already the task, the bar alone; a one-bar task drops to its harder hand.
  */
-function recovery(plan, task, result) {
-  return noBeat(plan, task, result) ?? smallerStep(plan, task, result) ?? findTheNotes(plan, task, result);
+function recovery(plan, task, result, { evidence = [], dayKey = null } = {}) {
+  const smaller = smallerStep(plan, task, result);
+  // A join whose misses sit in one half keeps its step down to that half; R1 then applies to the half's own take.
+  if (smaller?.reason === 'smaller-join') return smaller;
+  return noBeat(plan, task, result, { evidence, dayKey }) ?? smaller ?? findTheNotes(plan, task, result);
 }
 
 /**
  * R1 (2026-12-01): a cued take that misses on NOTES (completeness under NO_BEAT_COMPLETENESS) is not helped by more
  * timed takes or a smaller timed drill. The same bars and hands, free, no beat, judged on the notes alone; two passes
- * return to the timed step (the existing parent return). Timing-only misses keep the slower-beat path. A learner,
- * Happy Birthday m0-3 at 50%, completeness 0.375 then 0.429: more timed takes were the only offer.
+ * return to the timed step (the existing parent return). Timing-only misses keep the slower-beat path.
+ * See ops:docs/superpowers/plans/2026-12-01-learn-coach-regression-reinforcement.md.
  */
-function noBeat(plan, task, result) {
+function noBeat(plan, task, result, { evidence = [], dayKey = null } = {}) {
+  // Passed free play of these bars today and back at the timed step still missing: the beat is the problem now, so
+  // escalate to the smaller step instead of looping.
+  if (evidence.some((item) => item.dayKey === dayKey && item.task?.reason === 'no-beat' && item.task.parent?.key === task.key
+    && item.passedCredits.includes(item.task.key))) return null;
   if (task.mode !== 'cued' || task.rhythm || task.reason === 'no-beat' || (task.depth ?? 0) >= MAX_DRILL_DEPTH) return null;
   if (!((result.criteria?.completeness ?? 1) < NO_BEAT_COMPLETENESS)) return null;
   return makeCoachTask(plan, { ...task, mode: 'free', tempoPercent: null, stepTempoPercent: null,
@@ -837,8 +851,6 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   if (!event?.id || current.evidence.some((prior) => prior.id === event.id)) return current;
   if (!validTask(plan, event.task)) throw new Error('Invalid coaching task identity');
   const task = makeCoachTask(plan, event.task);
-  // A no-beat step-down of a Gold take is Gold work for the resume slot (it returns to a Gold parent).
-  const goldLineage = (at) => { for (let cur = at; cur; cur = cur.parent) if (isGoldWork(cur)) return true; return false; };
   const slot = isGoldWork(task) || goldLineage(task) ? 'goldResume' : 'resume';
   // Starting a take on a passage set aside today brings it back: the learner chose
   // it, so it is coached again (smaller steps, and "come back later" once more).
@@ -859,7 +871,7 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   const result = event.result;
   if (chosenTempo(task)) return applyChosenTempo(current, task, result, { plan, now, dayKey, id: event.id, slot });
   // A step down to a join's half, or the no-beat step, is practice: it proves none of the steps it resembles (no credit, no counts).
-  const candidates = task.stepDown || task.reason === 'no-beat' ? [] : plan.tasks.filter((candidate) => {
+  const candidates = task.stepDown || noBeatLineage(task) ? [] : plan.tasks.filter((candidate) => {
     if (!canProve(task, candidate)) return false;
     const segment = plan.segments.find((item) => item.id === candidate.passageId);
     if (!segment.authoredLadder || candidate.source === 'demonstration') return true;
@@ -888,7 +900,7 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   // A named shifted entry is a start that missed the count, not a passage too
   // hard to play: the same task again, never the smaller-task recovery.
   else if (equivalent.slice(-2).length === 2 && equivalent.slice(-2).every((item) => !item.passedCredits.includes(task.key))) {
-    next[slot] = task.mode === 'cued' && entryShiftBeats(result) ? task : recovery(plan, task, result) ?? task;
+    next[slot] = task.mode === 'cued' && entryShiftBeats(result) ? task : recovery(plan, task, result, { evidence: next.evidence, dayKey }) ?? task;
   }
   else if (ready(next, task)) next[slot] = null;
   return next;
