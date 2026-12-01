@@ -173,7 +173,8 @@ None of these is in the repo. All go in the private tokens file.
 The phone needs no top-level entry and no control token in that file. Two more
 settings exist with defaults that normally fit, and are set under `defaults:` in
 `devices/phone.yml` only when they do not: `identity.device` (sent as
-`X-Daylight-Device`; default `fleet:phone`) and `backend.baseUrl` (the backend's
+`X-Daylight-Device`; default `fleet:phone`; on an Android emulator either becomes
+`fleet:phone-emulator`, see **Testing without touching the household**) and `backend.baseUrl` (the backend's
 origin; default: the origin of the start URL). Giving the phone its own progress
 spot on the backend also needs a `phone` entry in the household's `devices.yml`,
 which is a data change and not part of the build.
@@ -715,15 +716,29 @@ queue-add event's `kind` follows the same rule. What it changes:
   `GET /media/status` says which (`writesHousehold`). A test that needs these opts in by creating
   `files/emulatorprogress` in the app's data dir
   (`adb shell run-as <package> touch files/emulatorprogress`; read on every write, no restart
-  needed). Opted in or not, every request of the media service from an emulator carries its own
-  device, never the phone's: `X-Daylight-Device: fleet:<device id>-emulator` (the id its inbox
-  polls as), and its progress reports carry session ids `phone-emulator-<8 hex>`. Home knows no
+  needed). Opted in or not, every request the app makes from an emulator carries its own device,
+  never the phone's: core `Backend.deviceHeader()` answers `fleet:<device id>-emulator` (or
+  `<identity.device>-emulator` when that is set) on an install that `core.Emulator` finds to be an
+  emulator (from `Build`; the rules the media inbox used, now in core), for every capability. Its
+  progress reports carry session ids `phone-emulator-<8 hex>`. Home knows no
   device of that id, so a report keeps no per-screen spot and no play-ledger row
   (`play.log.spot_device_unknown`), its Plex session is the shared "DaylightStation Web" one under
   its own surface id, and a screen command it sends is attributed to it; the household's place for
   the item does move, which is what the test opted in to. No `devices.yml` entry is needed. A real
-  device is unchanged. Other capabilities on the emulator (quick input, the log transport, the
-  heartbeat) still send the device's own `fleet:<id>`: only the media service's client is renamed.
+  device is unchanged. What the other capabilities' routes do with `fleet:phone-emulator`, which no
+  household device file declares:
+  - quick input (Journalist, Nutribot): `403 device_not_allowed` before the body is read (the
+    device is bound to no user). The queue keeps the input and tries again with backoff, saying
+    the phone is not bound; nothing is written for anyone, so its sends need no opt-in;
+  - shares (`/api/v1/share/...`): the same, the device must be bound for shares;
+  - the telemetry relay (`/api/v1/client-log`): accepted; the emulator's lines carry
+    `context.device: fleet:phone-emulator`, so they are told apart from the phone's;
+  - one-tap actions: `/api/v1/emulator/library`, `/handheld` and presentation files are served
+    to anyone; a ROM (`/api/v1/emulator/rom/...`) needs an admitted caller (signed in or a
+    declared screen), so on an emulator a game download is refused `401 admission_required`
+    unless a `phone-emulator` (or `gametab-emulator`) entry is added to `devices.yml`. The
+    phone configures no `api:` action; one would reach its route as the emulator;
+  - bookmarks, notifications and car actions call no backend route of their own.
   Why: from 2026-11-27 an emulator on a laptop sent `fleet:phone` and `phone-` session ids, so its
   plays (the owner's book among them) read as a second engine playing beside the owner's phone.
   `ProgressGuard` is the other switch, and stops more: in a debuggable build only it keeps the
@@ -3837,7 +3852,7 @@ reports no network; a network coming up wakes the queue.
 ```
 POST <the destination's route>?user=<identity.user>
 Content-Type: audio/ogg | audio/mp4 | text/plain; charset=utf-8 | image/jpeg
-X-Daylight-Device: fleet:<key>     (identity.device; default fleet:phone)
+X-Daylight-Device: fleet:<key>     (identity.device; default fleet:phone; fleet:<key>-emulator on an emulator)
 X-Daylight-Input-Id: <id>
 X-Daylight-Recorded-At: <epoch ms the input was captured>
 <the file, as it is>

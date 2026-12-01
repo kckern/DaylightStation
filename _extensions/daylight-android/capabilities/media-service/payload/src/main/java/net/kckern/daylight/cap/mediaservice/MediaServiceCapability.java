@@ -125,8 +125,8 @@ public final class MediaServiceCapability implements Capability {
         catch (Exception notJson) { return failure(400, "bad_request").body.toString(); }
         return call(parsed).body.toString();
     };
-    /** Whether this install runs on an Android emulator (EmulatorProgress). Set in tests. */
-    boolean emulator = runningOnEmulator();
+    /** Whether this install runs on an Android emulator (Backend.onEmulator, set in register; EmulatorProgress). */
+    boolean emulator;
     /** Whether a test opted an emulator in to posting progress: the file EmulatorProgress.OPT_IN. Set in tests. */
     java.util.function.BooleanSupplier progressOptIn = this::progressOptInFileThere;
     /** The X-Daylight-Device every request of this capability carries (set in register). */
@@ -148,10 +148,9 @@ public final class MediaServiceCapability implements Capability {
     @Override public void register(final CoreContext core) {
         this.core = core;
         this.backend = Backend.from(core);
-        // Every request of this capability names the install: the device, or on an emulator its
-        // own id (EmulatorProgress), so an emulator is never taken for the phone.
-        final String emulatorDevice = EmulatorProgress.deviceHeader(emulator, core.deviceId());
-        clientDevice = emulatorDevice == null ? backend::deviceHeader : () -> emulatorDevice;
+        this.emulator = backend.onEmulator();
+        // Every request names the install: on an emulator, its own id (Backend.deviceHeader).
+        clientDevice = backend::deviceHeader;
         // Media calls decide "is home there": a short connect timeout (captive Wi-Fi answers nothing).
         BackendHttp http = BackendHttp.fastConnect(clientDevice, CONNECT_MS);
         // Media calls (resolve, browse, progress) give up quickly both ways; the inbox's long poll
@@ -718,7 +717,7 @@ public final class MediaServiceCapability implements Capability {
             if ("share-status".equals(op)) return shareStatus(request);
             if ("share-item-play".equals(op)) return shareItemPlay(request);
             if ("share-retry".equals(op)) return shareRetry(request);
-            if ("screens".equals(op)) return new Outcome(200, ScreenRemote.without(screens.screens(), core.deviceId(), InboxIdentity.inboxDeviceId(core.deviceId(), runningOnEmulator())));
+            if ("screens".equals(op)) return new Outcome(200, ScreenRemote.without(screens.screens(), core.deviceId(), InboxIdentity.inboxDeviceId(core.deviceId(), emulator)));
             if ("screen-session".equals(op)) return new Outcome(200, ScreenThumbs.absolutize(screens.session(Json.str(request, "device")), ref -> backend.absolute(ref)));
             // A screen is the household's: an emulator not opted in drives none (EmulatorProgress).
             if ("screen-command".equals(op)) return writesHousehold() ? new Outcome(200, screens.command(request))
@@ -1665,14 +1664,6 @@ public final class MediaServiceCapability implements Capability {
         }
     }
 
-    private static boolean runningOnEmulator() {
-        try {
-            return InboxIdentity.emulator(android.os.Build.FINGERPRINT, android.os.Build.HARDWARE,
-                    android.os.Build.PRODUCT, android.os.Build.MODEL);
-        } catch (Throwable noAndroid) {
-            return false;   // a JVM test
-        }
-    }
 
     private static String buildModel() {
         try { return android.os.Build.MODEL; } catch (Throwable noAndroid) { return ""; }

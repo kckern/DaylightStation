@@ -3,7 +3,6 @@ package net.kckern.daylight.cap.mediaservice;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -39,17 +38,13 @@ final class InboxIdentity {
 
     /** An Android emulator (the SDK images), from Build fields. */
     static boolean emulator(String fingerprint, String hardware, String product, String model) {
-        String f = lower(fingerprint), h = lower(hardware), p = lower(product), m = lower(model);
-        return f.startsWith("generic") || f.contains("/sdk_gphone") || f.contains("emulator")
-                || h.equals("ranchu") || h.equals("goldfish")
-                || p.startsWith("sdk_gphone") || p.contains("emulator") || p.equals("sdk")
-                || m.contains("android sdk built for") || m.startsWith("sdk_gphone");
+        return net.kckern.daylight.core.Emulator.is(fingerprint, hardware, product, model);
     }
 
     /** The id this install polls and is addressed as: the device's own, or its emulator twin. */
     static String inboxDeviceId(String deviceId, boolean emulator) {
         if (deviceId == null || deviceId.isEmpty()) return deviceId;
-        return emulator ? deviceId + "-emulator" : deviceId;
+        return emulator ? net.kckern.daylight.core.Emulator.twin(deviceId) : deviceId;
     }
 
     /** The model as a short query value. */
@@ -58,5 +53,4 @@ final class InboxIdentity {
         return m.length() > 64 ? m.substring(0, 64) : m;
     }
 
-    private static String lower(String s) { return s == null ? "" : s.toLowerCase(Locale.ROOT); }
 }

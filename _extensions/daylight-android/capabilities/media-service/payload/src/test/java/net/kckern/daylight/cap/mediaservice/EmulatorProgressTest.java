@@ -100,14 +100,16 @@ public class EmulatorProgressTest {
     @After public void tearDown() throws Exception {
         for (MediaServiceCapability c : caps) c.stop();
         TestCore.releaseMainThread();
+        net.kckern.daylight.core.Emulator.forceForTests(null);
         home.close();
     }
 
     /** A capability with the real HTTP client (no api passed in), on an emulator or a device. */
     private MediaServiceCapability capability(boolean emulator) throws Exception {
         CoreRuntime core = TestCore.create(tmp.newFolder());
+        // What core reads from android.os.Build on a real install (Backend.from, at register).
+        net.kckern.daylight.core.Emulator.forceForTests(emulator);
         MediaServiceCapability cap = new MediaServiceCapability(null, () -> now, id -> { });
-        cap.emulator = emulator;              // before register: the header is wired from it
         cap.progressOptIn = () -> optedIn;
         core.add(cap);
         core.prepare(new JSONObject());
@@ -161,9 +163,7 @@ public class EmulatorProgressTest {
     @Test public void anEmulatorsSessionAndDeviceAreItsOwn() {
         assertEquals("phone-ab12cd34", EmulatorProgress.sessionId(false, "ab12cd34"));
         assertEquals("phone-emulator-ab12cd34", EmulatorProgress.sessionId(true, "ab12cd34"));
-        assertNull("a device keeps its ordinary header", EmulatorProgress.deviceHeader(false, "phone"));
-        assertEquals("the id its inbox polls as", "fleet:phone-emulator", EmulatorProgress.deviceHeader(true, "phone"));
-        assertNull(EmulatorProgress.deviceHeader(true, ""));
+        assertEquals("the id its inbox polls as", "phone-emulator", InboxIdentity.inboxDeviceId("phone", true));
     }
 
     // ── an emulator not opted in ──
