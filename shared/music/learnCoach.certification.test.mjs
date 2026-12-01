@@ -173,7 +173,7 @@ describe('what comes next', () => {
     for (const id of ['one', 'two', 'solo']) state = applyCoachEvent(state, { id, type: 'set-aside', task: task(plan, 'silver', id) }, { plan, now: 'x', dayKey: DAY });
     expect(view(plan, state).recommended.passageId).toBe('one');
   });
-  it('recommended is null only when every passage and join has Silver', () => {
+  it('the Silver laps recommend a Silver step; once every passage and join has Silver the Gold lap starts at the first Gold stop', () => {
     const plan = planOf(); let state;
     // Laps: every passage to Bronze first, then the joins.
     for (const id of ['one', 'two']) state = play(state, plan, task(plan, 'silver', id));
@@ -182,8 +182,8 @@ describe('what comes next', () => {
     expect(view(plan, state).recommended.passageId).toBe('join:one:two');
     for (const id of ['join:one:two', 'join:one:solo']) state = play(state, plan, task(plan, 'silver', id));
     const done = view(plan, state);
-    expect(done.recommended).toBeNull();
-    expect(done.piece).toMatchObject({ total: 3, silver: 3, gold: 0, pieceSilver: true, nextPassageId: null, nextGoldPassageId: 'one' });
+    expect(done.recommended).toMatchObject({ passageId: 'one', track: 'gold' });
+    expect(done.piece).toMatchObject({ total: 3, silver: 3, gold: 0, pieceSilver: true, nextPassageId: 'one', nextGoldPassageId: 'one' });
   });
   it('canSetAside is true after two straight misses of any Silver-track task or drill', () => {
     const plan = planOf(); const right = task(plan, 'right');

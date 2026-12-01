@@ -623,8 +623,15 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
   const level = new Map();
   for (const segment of segments) if (isJoin(segment)) level.set(segment.id, 1 + Math.max(0, ...segment.members.map((id) => level.get(id) ?? 0)));
   const joinLap = segments.filter(isJoin).sort((a, b) => level.get(a.id) - level.get(b.id) || a.inMeasure - b.inMeasure);
-  const goldLap = [...passages, ...joinLap.filter((segment) => !segment.final)].filter((segment) => segment.skills.some((task) => task.track === 'gold'));
   const finalUnit = segments.find((segment) => segment.final) ?? (passages.length === 1 ? passages[0] : null);
+  // THE GOLD LAP (2026-12-01, owner): one interleaved order for every piece. Each join comes straight after its
+  // second half (A, B, A+B, C, D, C+D, then joins of joins), so a pair is stitched while both halves are fresh.
+  // ops:docs/superpowers/specs/2026-12-01-learn-gold-lap-routing-and-badge-hold-design.md
+  const byId = new Map(segments.map((segment) => [segment.id, segment]));
+  const walk = (unit) => (!unit ? [] : isJoin(unit) ? [...unit.members.flatMap((id) => walk(byId.get(id))), unit] : [unit]);
+  const walked = finalUnit && isJoin(finalUnit) ? walk(finalUnit) : [...passages];
+  const strays = segments.filter((segment) => !walked.includes(segment)); // units outside the final join's tree
+  const goldLap = [...walked, ...strays].filter((segment) => !segment.final && segment.skills.some((task) => task.track === 'gold'));
   const pieceSilver = Boolean(finalUnit?.certification.silver);
   const lap = passages.some((segment) => !segment.certification.silver) ? 'bronze'
     : !pieceSilver && joinLap.length > 0 ? 'silver' : goldLap.some((segment) => !segment.certification.gold) ? 'gold' : 'diamond';
@@ -646,7 +653,6 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
     return (plan.certification.testOutFirst !== false && !touched(segment) && pending.find((task) => task.assist === 'none')) || pending[0];
   };
   const inOrder = [...open.filter((segment) => !setAsideToday(segment.id)), ...open.filter((segment) => setAsideToday(segment.id))];
-  const recommended = drill ?? inOrder.map(nextStep).find(Boolean) ?? null;
   const by = (value) => Object.fromEntries(segments.map((segment) => [segment.id, value(segment)]));
   const byPassage = (value) => Object.fromEntries(passages.map((segment) => [segment.id, value(segment)]));
   const goldMap = by((segment) => {
@@ -660,19 +666,23 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
     return segment.skills.find((task) => task.track === 'gold' && !task.ready && !(task.rhythm && current.skippedRhythm?.[segment.id])) ?? null;
   });
   // The Gold lap in order, units set aside today last (like the Bronze and Silver laps), so a set-aside moves on.
-  const goldOpen = pieceSilver ? goldLap.filter((segment) => !segment.certification.gold && !segment.silverGated && (!isJoin(segment) || goldMap[segment.id])) : [];
-  const nextGold = [...goldOpen.filter((segment) => !setAsideToday(segment.id)), ...goldOpen.filter((segment) => setAsideToday(segment.id))][0] ?? null;
+  // Each stop: a held unit's clean check (Silver earned under an older bar, the new one not met), else its next Gold step.
+  // A join waits for both halves' Gold; units set aside today go to the back. ONE target for the rail, the home strip and
+  // the step after a celebration: `recommended` and `piece.nextPassageId`.
+  const halvesGold = (segment) => !isJoin(segment) || segment.members.every((id) => byId.get(id)?.certification.gold);
+  const stopTask = (segment) => (segment.silverGated ? segment.skills.find((task) => task.assist === 'none') ?? null : goldMap[segment.id]);
+  const goldStops = pieceSilver ? goldLap.filter((segment) => !segment.certification.gold && halvesGold(segment) && stopTask(segment)) : [];
+  const nextGold = [...goldStops.filter((segment) => !setAsideToday(segment.id)), ...goldStops.filter((segment) => setAsideToday(segment.id))][0] ?? null;
+  const recommended = drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(nextStep).find(Boolean) ?? null);
   const baseBpm = Number.isFinite(plan.tempoMap?.[0]?.bpm) && plan.tempoMap[0].bpm > 0 ? plan.tempoMap[0].bpm : null;
   return { segments, recommended, review, state: current, lap, lapProgress, baseBpm,
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
     // Units whose Silver was earned under an older bar and whose Gold waits: the first one's Silver check, in lap order.
-    // Units whose Silver was earned under an older bar and whose Gold waits: the first one's Silver check, in lap order.
-    silverBarNext: ((gatedUnit) => (gatedUnit ? gatedUnit.skills.find((task) => task.assist === 'none') ?? null : null))(
-      [...passages, ...joinLap].find((segment) => segment.silverGated)),
+    goldLapOrder: goldLap.map((segment) => segment.id),
     certifications: by((segment) => segment.certification),
     afterSetAside: by((segment) => open.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id
-      ?? (lap === 'gold' ? goldOpen.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id : null) ?? null),
+      ?? (lap === 'gold' ? goldStops.find((other) => other.id !== segment.id && !setAsideToday(other.id))?.id : null) ?? null),
     rhythmSkipped: by((segment) => Boolean(current.skippedRhythm?.[segment.id])),
     canSetAside: by((segment) => !setAsideToday(segment.id) && ((!segment.certification.silver && missedTwice(current, segment)) || regressedTwiceToday(segment)
       || (segment.silverGated && checksMissedTwiceToday(current, segment, dayKey)))),
@@ -685,7 +695,7 @@ export function projectCoach({ plan, state, legacy = {}, dayKey }) {
       // Polish (the final join played in time) opens when every passage and every join below the top is Gold.
       polishReady: passages.length > 0 && segments.filter((segment) => !segment.final).every((segment) => Boolean(segment.certification.gold)),
       pieceSilver,
-      nextPassageId: open.find((segment) => !isJoin(segment))?.id ?? null,
+      nextPassageId: lap === 'gold' ? nextGold?.id ?? null : open.find((segment) => !isJoin(segment))?.id ?? null,
       // The Gold lap's next unit, in lap order (passages, then the joins below the top); none before piece Silver.
       nextGoldPassageId: nextGold?.id ?? null },
     retainedLegacy: { passages: legacy.learn?.passages ?? {}, compatible: compatibleLegacy === legacy } };

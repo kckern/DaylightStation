@@ -228,8 +228,10 @@ describe('laps (2026-11-23 night)', () => {
   const walk = (plan) => {
     let state; const seen = [];
     for (let guard = 0; guard < 40; guard += 1) {
-      const next = proj(plan, state).recommended;
-      if (!next) break;
+      const view = proj(plan, state);
+      // The Silver laps only: from the Gold lap on the recommendation is a Gold stop (see learnCoach.goldLap.test.mjs).
+      if (!view.recommended || !['bronze', 'silver'].includes(view.lap)) break;
+      const next = view.recommended;
       seen.push(next.passageId); state = play(state, plan, check(plan, next.passageId));
     }
     return { seen, state };

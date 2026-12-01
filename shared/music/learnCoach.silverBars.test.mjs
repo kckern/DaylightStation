@@ -148,8 +148,8 @@ describe('Silver bars: a certificate earned under the old bar keeps its coin but
     expect(p.certifications.p1.silver).toBeTruthy();
     expect(p.segments[0].silverGated).toBe(true);
     expect(p.gold.p1).toBeNull();
-    expect(p.piece.nextGoldPassageId).toBeNull();
-    expect(p.silverBarNext).toMatchObject({ passageId: 'p1', assist: 'none', reason: 'silver-bar', ready: false, label: 'Play it with no wrong notes to open Gold' });
+    expect(p.piece.nextPassageId).toBe('p1');
+    expect(p.recommended).toMatchObject({ passageId: 'p1', assist: 'none', reason: 'silver-bar', ready: false, label: 'Play it with no wrong notes to open Gold' });
     expect(coachSummary(p, { state }).silver).toBe(1);
   });
   it('opens Gold again once the new bar is met, without re-celebrating the coin', () => {
