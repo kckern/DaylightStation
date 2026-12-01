@@ -1,5 +1,5 @@
 /**
- * Wiring: /api/v1/text/item over the REAL content registry (createContentRegistry)
+ * Wiring: /api/v1/text/item and /text/anchors over the REAL content registry (createContentRegistry)
  * and the real createApiRouters composition. Proves that `talk:` reaches
  * LocalContentAdapter, `readalong:` ReadalongAdapter and `singalong:` SingalongAdapter
  * for TextService, and that anchors resolve into the household tree. Temp data tree
@@ -123,6 +123,25 @@ describe('/text/item over the real registry', () => {
     expect(after.body.rev).toBe(before.body.rev);
     expect(after.headers.etag).not.toBe(before.headers.etag);
     await request(app).get('/text/item/talk/ldsgc/ldsgc202510/12').set('If-None-Match', before.headers.etag).expect(200);
+  });
+
+  it('POST /text/anchors saves into the household tree and the next GET is anchored', async () => {
+    const before = await request(app).get('/text/item/readalong/poetry/remedy/01').expect(200);
+    const r = await request(app).post('/text/anchors/readalong/poetry/remedy/01')
+      .send({ block: 0, positionMs: 1500, rev: before.body.rev }).expect(200);
+    expect(r.body.timing).toMatchObject({ source: 'anchored' });
+    expect(r.body.timing.starts[0]).toBe(1500);
+    const file = path.join(household, 'history/text-anchors/readalong/poetry/remedy/01/default.yml');
+    expect(fs.readFileSync(file, 'utf8')).toContain('positionMs: 1500');
+    const after = await request(app).get('/text/item/readalong/poetry/remedy/01').expect(200);
+    expect(after.body.timing.starts[0]).toBe(1500);
+    expect(after.headers.etag).toBe(r.headers.etag);
+  });
+
+  it('POST /text/anchors refuses a stale rev with 409', async () => {
+    const r = await request(app).post('/text/anchors/readalong/poetry/remedy/01')
+      .send({ block: 0, positionMs: 1500, rev: 'not-this-text' }).expect(409);
+    expect(r.body).toEqual({ error: 'refused', why: 'rev' });
   });
 
   it('no anchor read failed against the household tree', () => {

@@ -3,6 +3,21 @@ import { splatPath } from '#api/utils/wildcard.mjs';
 
 const TEXT_CACHE_CONTROL = 'private, max-age=3600';
 
+/** A whole number >= 0 from a JSON number or a numeric string; NaN for anything else. */
+function wholeNumber(v) {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+  return Number.isInteger(n) && n >= 0 ? n : NaN;
+}
+
+/** `{block, positionMs, rev}` from a request body, or null when it is not one. */
+function anchorBody(body) {
+  const block = wholeNumber(body?.block);
+  const positionMs = wholeNumber(body?.positionMs);
+  const rev = body?.rev;
+  if (Number.isNaN(block) || Number.isNaN(positionMs) || typeof rev !== 'string' || !rev) return null;
+  return { block, positionMs, rev };
+}
+
 /**
  * /api/v1/text — the text of a readalong item for the phone (spec 4.2): one block
  * shape for scripture, talks, poems and hymns, with timing and a text-only `rev`.
@@ -16,15 +31,26 @@ const TEXT_CACHE_CONTROL = 'private, max-age=3600';
  *   404 unknown item, or a container (a conference, a collection)
  *   502 the catalog could not be read (logged by TextService as text.item.failed)
  *
- * Anchors (spec 4.4) and browse (8.2) are added by later tasks.
- * Served events (`text.item.served`, `text.item.none`) are logged by TextService.
+ * POST /anchors/:source/<id>   body `{block, positionMs, rev}` ("The reading is here", spec 4.4)
+ *   200 `{timing}`, the merged timing (source `anchored`), with the new ETag
+ *   400 no id, or a body that is not a whole block index, a whole position in ms and a rev
+ *       (numeric strings are accepted and coerced; the service is never called)
+ *   404 unknown item, a container, or an item with no text
+ *   409 `{error:'refused', why}` (`rev` | `not-timed` | `position` | `order`)
+ *   502 the catalog or the anchor file could not be read or written
+ *
+ * Browse (8.2) is added by a later task. Served, saved and refused events
+ * (`text.item.served`, `text.item.none`, `text.anchor.saved`, `text.anchor.refused`,
+ * `text.anchor.failed`) are logged by TextService; the router logs only a throw.
  *
  * @param {object} deps
- * @param {{item:Function}} deps.textService
+ * @param {{item:Function, anchor:Function}} deps.textService
  * @param {object} [deps.logger] structured logger
  */
 export function createTextRouter({ textService, logger = {} } = {}) {
-  if (typeof textService?.item !== 'function') throw new TypeError('createTextRouter requires textService');
+  if (typeof textService?.item !== 'function' || typeof textService?.anchor !== 'function') {
+    throw new TypeError('createTextRouter requires textService with item and anchor');
+  }
   const router = express.Router();
 
   router.get('/item/:source{/*splat}', async (req, res) => {
@@ -44,6 +70,27 @@ export function createTextRouter({ textService, logger = {} } = {}) {
       return res.status(404).json({ error: 'not_found' });
     } catch (err) {
       logger.warn?.('text.item.failed', { source, id: localId, error: String(err?.message ?? err) });
+      return res.status(500).json({ error: 'failed' });
+    }
+  });
+
+  router.post('/anchors/:source{/*splat}', express.json({ limit: '4kb' }), async (req, res) => {
+    const { source } = req.params;
+    const localId = splatPath(req);
+    if (!localId) return res.status(400).json({ error: 'text id required' });
+    const body = anchorBody(req.body);
+    if (!body) return res.status(400).json({ error: 'block, positionMs and rev required' });
+    try {
+      const out = await textService.anchor(source, localId, body);
+      if (out?.kind === 'ok') {
+        if (out.etag) res.set('ETag', `"${out.etag}"`);
+        return res.json({ timing: out.timing });
+      }
+      if (out?.kind === 'refused') return res.status(409).json({ error: 'refused', why: out.why });
+      if (out?.kind === 'failed') return res.status(502).json({ error: 'failed' });
+      return res.status(404).json({ error: 'not_found' });
+    } catch (err) {
+      logger.warn?.('text.anchor.failed', { source, id: localId, error: String(err?.message ?? err) });
       return res.status(500).json({ error: 'failed' });
     }
   });

@@ -12,7 +12,7 @@ const ETAG = '0123456789abcdef';
 const quietLogger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), sampled: vi.fn() });
 const app = (svc, logger = quietLogger()) => {
   const a = express();
-  a.use('/text', createTextRouter({ textService: svc, logger }));
+  a.use('/text', createTextRouter({ textService: { item: vi.fn(), anchor: vi.fn(), ...svc }, logger }));
   return a;
 };
 
@@ -77,7 +77,84 @@ describe('GET /text/item', () => {
     expect(logger.warn).toHaveBeenCalledWith('text.item.failed', expect.objectContaining({ source: 'talk', id: 'x', error: 'boom' }));
   });
 
-  it('requires a text service', () => {
+  it('requires a text service with item and anchor', () => {
     expect(() => createTextRouter({})).toThrow(TypeError);
+    expect(() => createTextRouter({ textService: { item() {} } })).toThrow(TypeError);
+  });
+});
+
+describe('POST /text/anchors', () => {
+  const TIMING = { source: 'anchored', starts: [null, 9000] };
+
+  it('saves and answers the merged timing, with the new etag', async () => {
+    const logger = quietLogger();
+    const anchor = vi.fn(async () => ({ kind: 'ok', timing: TIMING, deltaMs: 1200, etag: ETAG }));
+    const r = await request(app({ anchor }, logger)).post('/text/anchors/readalong/scripture/bom/sebom/34541')
+      .send({ block: 1, positionMs: 9000, rev: 'r' }).expect(200);
+    expect(r.body).toEqual({ timing: TIMING });
+    expect(r.headers.etag).toBe(`"${ETAG}"`);
+    expect(anchor).toHaveBeenCalledWith('readalong', 'scripture/bom/sebom/34541', { block: 1, positionMs: 9000, rev: 'r' });
+    // TextService logs text.anchor.saved (with recording and deltaMs); the router adds no second line.
+    expect(logger.info).not.toHaveBeenCalled();
+  });
+
+  it('coerces numeric strings and passes only block, positionMs and rev', async () => {
+    const anchor = vi.fn(async () => ({ kind: 'ok', timing: TIMING, deltaMs: 0, etag: ETAG }));
+    await request(app({ anchor })).post('/text/anchors/talk/x').send({ block: '2', positionMs: '4500', rev: 'r', extra: 1 }).expect(200);
+    expect(anchor).toHaveBeenCalledWith('talk', 'x', { block: 2, positionMs: 4500, rev: 'r' });
+  });
+
+  it('409 with the reason when refused (TextService logs text.anchor.refused)', async () => {
+    const logger = quietLogger();
+    const r = await request(app({ anchor: async () => ({ kind: 'refused', why: 'order' }) }, logger))
+      .post('/text/anchors/talk/x').send({ block: 1, positionMs: 5, rev: 'r' }).expect(409);
+    expect(r.body).toEqual({ error: 'refused', why: 'order' });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no body', undefined],
+    ['a block that is not a number', { block: 'a', positionMs: 5, rev: 'r' }],
+    ['a fractional block', { block: 1.5, positionMs: 5, rev: 'r' }],
+    ['a negative block', { block: -1, positionMs: 5, rev: 'r' }],
+    ['no position', { block: 1, rev: 'r' }],
+    ['a fractional position', { block: 1, positionMs: 5.5, rev: 'r' }],
+    ['a negative position', { block: 1, positionMs: -5, rev: 'r' }],
+    ['an empty position string', { block: 1, positionMs: '', rev: 'r' }],
+    ['a null block', { block: null, positionMs: 5, rev: 'r' }],
+    ['no rev', { block: 1, positionMs: 5 }],
+    ['an empty rev', { block: 1, positionMs: 5, rev: '' }],
+  ])('400 for %s, never calling the service', async (_, body) => {
+    const anchor = vi.fn();
+    const req = request(app({ anchor })).post('/text/anchors/talk/x');
+    await (body === undefined ? req : req.send(body)).expect(400);
+    expect(anchor).not.toHaveBeenCalled();
+  });
+
+  it('400 with no id', async () => {
+    const anchor = vi.fn();
+    await request(app({ anchor })).post('/text/anchors/talk').send({ block: 1, positionMs: 5, rev: 'r' }).expect(400);
+    expect(anchor).not.toHaveBeenCalled();
+  });
+
+  it('404 for an unknown item and for an item with no text', async () => {
+    const body = { block: 1, positionMs: 5, rev: 'r' };
+    await request(app({ anchor: async () => ({ kind: 'not_found' }) })).post('/text/anchors/plex/1').send(body).expect(404);
+    await request(app({ anchor: async () => ({ kind: 'none', id: 'talk:x' }) })).post('/text/anchors/talk/x').send(body).expect(404);
+  });
+
+  it('502 when the service answers failed (already logged by TextService)', async () => {
+    const logger = quietLogger();
+    const r = await request(app({ anchor: async () => ({ kind: 'failed' }) }, logger))
+      .post('/text/anchors/talk/x').send({ block: 1, positionMs: 5, rev: 'r' }).expect(502);
+    expect(r.body).toEqual({ error: 'failed' });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('500 with text.anchor.failed when the service throws', async () => {
+    const logger = quietLogger();
+    await request(app({ anchor: async () => { throw new Error('boom'); } }, logger))
+      .post('/text/anchors/talk/x').send({ block: 1, positionMs: 5, rev: 'r' }).expect(500);
+    expect(logger.warn).toHaveBeenCalledWith('text.anchor.failed', expect.objectContaining({ source: 'talk', id: 'x', error: 'boom' }));
   });
 });
