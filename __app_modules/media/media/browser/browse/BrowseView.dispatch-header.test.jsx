@@ -15,7 +15,7 @@
 // body) are stubbed, same as SearchMode.test.jsx.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 
 // ── useListBrowse: control items/loading directly, no network ──
@@ -152,12 +152,14 @@ describe('BrowseView — container dispatch header (Task 15)', () => {
     expect(screen.queryByTestId('browse-dispatch-header')).not.toBeInTheDocument();
   });
 
-  it('the header offers the info view\'s row: ▶ (naming where), Play on…, More ⋯ — Shuffle and Queue inside More', () => {
+  it('the header offers the info view\'s row: one Play control (naming where, with its ▾) and More ⋯ — Shuffle and Queue inside More', () => {
     renderBrowse({ containerItem });
     expect(screen.getByTestId('browse-dispatch-header')).toBeInTheDocument();
     // Nothing aimed or learned: the ▶ says it plays here.
     expect(screen.getByTestId('browse-dispatch-play')).toHaveTextContent('Play here');
-    expect(screen.getByTestId('browse-dispatch-play-on')).toHaveTextContent('Play on…');
+    expect(screen.getByTestId('browse-dispatch-play-choose')).toHaveAccessibleName('Choose where to play Tuttle Twins');
+    expect(screen.queryByTestId('browse-dispatch-play-on')).toBeNull();
+    expect(screen.queryByTestId('browse-dispatch-play-here')).toBeNull();
     expect(screen.queryByTestId('browse-dispatch-shuffle')).toBeNull();
     fireEvent.click(screen.getByTestId('browse-dispatch-more'));
     expect(screen.getByTestId('browse-dispatch-shuffle')).toHaveTextContent('Shuffle');
@@ -350,7 +352,8 @@ describe('BrowseView — a playable row: the tap looks, its ▶ plays', () => {
     };
     renderBrowse();
     const play = screen.getByTestId('result-play-all-plex:685088');
-    expect(play).toHaveTextContent('Play');
+    // An icon: the row does not repeat the destination in words.
+    expect(play.textContent).toBe('');
     expect(play).toHaveAccessibleName('Play Episode 3 here');
     fireEvent.click(play);
 
@@ -359,6 +362,20 @@ describe('BrowseView — a playable row: the tap looks, its ▶ plays', () => {
     }), expect.objectContaining({ entry: { point: 'browse' } }));
     expect(queuePlayNow).not.toHaveBeenCalled();
     expect(navPush).not.toHaveBeenCalled();
+  });
+
+  it('a right-click on a row ▶ opens the destination list for that play; a pick plays it there', () => {
+    browseState = {
+      items: [{ id: 'plex:685088', title: 'Episode 3', type: 'episode', thumbnail: 'episode.jpg' }],
+      total: 1, loading: false, error: null,
+    };
+    renderBrowse();
+    const play = screen.getByTestId('result-play-all-plex:685088');
+    act(() => { fireEvent.contextMenu(play); });
+    expect(dispatchLeafVerbMock).not.toHaveBeenCalled();
+    act(() => { fireEvent.click(screen.getByTestId('row-dest-list-row-local')); });
+    expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:685088', expect.objectContaining({ id: 'plex:685088' }),
+      expect.objectContaining({ entry: { point: 'browse' }, targetIds: [] }));
   });
 
   it('a row played inside a container page names that container as where it was launched from', () => {

@@ -2,8 +2,8 @@ import { test, expect } from '@playwright/test';
 import { markFirstUseDone } from './lib/firstUse.mjs';
 import { aimAt, aimHere, aimLocator, stepChip } from './lib/aim.mjs';
 
-// The phone's search sheet names where ▶ plays with the destination chip; a
-// tap walks the cycle (usual screen, other screens, This device).
+// The phone's search sheet names where ▶ plays with the compact destination
+// control; a tap opens the destination list and a row picks (lib/aim.mjs).
 const chipIn = (scope) => scope.getByTestId('search-destination-chip');
 const RECEIVER = '▶ Acceptance receiver';
 const HERE = '▶ This device';
@@ -71,25 +71,24 @@ test('[PLACE.2a/AC5] a closed app restores a remote aim, and still does after mo
   await stepChip(chipIn(searchMode), RECEIVER);
   await expect(chipIn(searchMode)).toContainText('Acceptance receiver');
   const beforeClose = await readClockAndAim(page);
-  expect(beforeClose).toMatchObject({ now: startedAt.getTime(), aim: { targetIds: [receiverTargetId], activityAt: startedAt.getTime() } });
+  expect(beforeClose).toMatchObject({ now: startedAt.getTime(), aim: { targetIds: [receiverTargetId] } });
   await page.close();
 
   const beforeExpiry = await context.newPage();
   await context.clock.setFixedTime(beforeExpiryAt);
   await beforeExpiry.goto('/media');
   const beforeExpiryFirstLayout = await readClockAndAim(beforeExpiry);
-  expect(beforeExpiryFirstLayout).toMatchObject({ now: beforeExpiryAt.getTime(), aim: { targetIds: [receiverTargetId], activityAt: startedAt.getTime() } });
+  expect(beforeExpiryFirstLayout).toMatchObject({ now: beforeExpiryAt.getTime(), aim: { targetIds: [receiverTargetId] } });
   await expect(beforeExpiry.getByTestId('media-search-launcher')).toBeVisible({ timeout: 30000 });
   await beforeExpiry.getByTestId('media-search-launcher').click();
   const beforeExpirySearch = beforeExpiry.getByTestId('search-mode');
   await expect(chipIn(beforeExpirySearch)).toContainText('Acceptance receiver');
-  // Opening Search is user activity. Make the resulting lease explicit with
-  // the chip (away and back) so the final closed interval has a known baseline.
+  // Away and back through the list: a pick writes the same stored aim.
   await stepChip(chipIn(beforeExpirySearch), HERE);
   await stepChip(chipIn(beforeExpirySearch), RECEIVER);
   await expect(chipIn(beforeExpirySearch)).toContainText('Acceptance receiver');
   const afterKnownRenewal = await readClockAndAim(beforeExpiry);
-  expect(afterKnownRenewal).toMatchObject({ now: beforeExpiryAt.getTime(), aim: { targetIds: [receiverTargetId], activityAt: beforeExpiryAt.getTime() } });
+  expect(afterKnownRenewal).toMatchObject({ now: beforeExpiryAt.getTime(), aim: { targetIds: [receiverTargetId] } });
   await beforeExpiry.close();
 
   const afterExpiry = await context.newPage();

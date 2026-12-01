@@ -1,11 +1,9 @@
 import React, { useLayoutEffect } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, act, fireEvent } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import { CastTargetProvider, CAST_TARGET_KEY } from "./CastTargetProvider.jsx";
 import { useCastTarget } from "./useCastTarget.js";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
-import { ClientIdentityContext } from "../identity/ClientIdentityProvider.jsx";
-import { PeekContext } from "../peek/PeekContext.js";
 
 vi.mock("../logging/mediaLog.js", () => {
   const stub = new Proxy({}, { get: (target, key) => (target[key] ??= vi.fn()) });
@@ -41,10 +39,11 @@ describe('CastTargetProvider', () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('defaults to mode=transfer with empty targets', () => {
+  it('a browser with nothing stored starts on This device', () => {
     render(<CastTargetProvider><Probe /></CastTargetProvider>);
     expect(screen.getByTestId('mode')).toHaveTextContent('transfer');
     expect(screen.getByTestId('targets')).toHaveTextContent('');
+    expect(screen.getByTestId('here')).toHaveTextContent('here');
   });
 
   it('toggleTarget adds and removes ids; multi-select is ad-hoc', () => {
@@ -74,16 +73,16 @@ describe('CastTargetProvider', () => {
     expect(screen.getByTestId('targets')).toHaveTextContent('lr');
   });
 
-  it('setTargets replaces the set and logs search-cycle activity', async () => {
+  it('setTargets replaces the set (the list that picked it logs the change)', () => {
     render(<CastTargetProvider><Probe /></CastTargetProvider>);
     act(() => { screen.getByTestId('toggle-lr').click(); });
     act(() => { screen.getByTestId('set-two').click(); });
     expect(screen.getByTestId('targets')).toHaveTextContent('a,b');
-    const { default: log } = await import("../logging/mediaLog.js");
-    expect(log.aimActivity).toHaveBeenCalledWith(expect.objectContaining({ source: 'search-cycle', targetIds: ['a', 'b'] }));
+    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toEqual({ mode: 'transfer', targetIds: ['a', 'b'], here: false });
   });
 
   it('This device is an explicit, persisted choice distinct from nothing aimed', () => {
+    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: [], here: false }));
     const { unmount } = render(<CastTargetProvider><Probe /></CastTargetProvider>);
     expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
     act(() => { screen.getByTestId('set-here').click(); });
@@ -93,16 +92,11 @@ describe('CastTargetProvider', () => {
 
     const second = render(<CastTargetProvider><Probe /></CastTargetProvider>);
     expect(screen.getByTestId('here')).toHaveTextContent('here');
-    // Aiming at a screen ends it; so does clearing back to nothing aimed.
+    // Aiming at a screen ends it; Start fresh returns to This device.
     act(() => { screen.getByTestId('set-two').click(); });
     expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
-    act(() => { screen.getByTestId('set-here').click(); });
-    act(() => { screen.getByTestId('toggle-lr').click(); });
-    expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
     act(() => { screen.getByTestId('clear').click(); });
-    act(() => { screen.getByTestId('set-here').click(); });
-    act(() => { screen.getByTestId('clear').click(); });
-    expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
+    expect(screen.getByTestId('here')).toHaveTextContent('here');
     second.unmount();
   });
 
@@ -126,127 +120,23 @@ describe('CastTargetProvider', () => {
     expect(onInitial.mock.calls[0]).toEqual([{ mode: 'fork', targetIds: ['office'] }]);
   });
 
-  it('renews the persisted idle lease from a real pointer interaction', () => {
-    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_100_000);
-    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({
-      mode: 'fork', targetIds: ['office'], activityAt: 1_700_000_000_000,
-    }));
-    render(<CastTargetProvider><Probe /></CastTargetProvider>);
-
-    fireEvent.pointerDown(document.body);
-
-    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toMatchObject({
-      targetIds: ['office'], activityAt: 1_700_000_100_000,
-    });
+  it('a restored aim at another app\'s screen is let go, and the destination is This device', () => {
+    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['piano-tablet'] }));
+    const fleet = { devices: [{ id: 'piano-tablet', name: 'Piano Tablet', appScreen: 'piano' }] };
+    render(<FleetContext.Provider value={fleet}><CastTargetProvider><Probe /></CastTargetProvider></FleetContext.Provider>);
+    expect(screen.getByTestId('targets')).toHaveTextContent('');
+    expect(screen.getByTestId('here')).toHaveTextContent('here');
+    expect(mediaLogStub.aimAppScreenReleased).toHaveBeenCalledWith({ targetIds: ['piano-tablet'], kept: [] });
   });
 
-  it('keeps the aim on reload after a known two-hour idle observation', () => {
-    const now = 1_700_000_000_000;
-    vi.spyOn(Date, 'now').mockReturnValue(now);
-    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({
-      mode: 'fork', targetIds: ['office'], activityAt: now - (2 * 60 * 60 * 1000),
-    }));
-    const fleet = { store: { getEntry: () => ({ snapshot: { state: 'idle' } }), subscribeAll: () => () => {} } };
-
-    render(
-      <ClientIdentityContext.Provider value={{ clientId: 'phone' }}>
-        <FleetContext.Provider value={fleet}>
-          <PeekContext.Provider value={{ getSteeringActivity: () => null }}>
-            <CastTargetProvider><Probe /></CastTargetProvider>
-          </PeekContext.Provider>
-        </FleetContext.Provider>
-      </ClientIdentityContext.Provider>
-    );
-
-    expect(screen.getByTestId('targets')).toHaveTextContent('office');
-    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toMatchObject({ targetIds: ['office'] });
-  });
-
-  it('retains an otherwise-expired aim on first layout when matching sent playback is active', () => {
-    const now = 1_700_000_000_000;
-    vi.spyOn(Date, 'now').mockReturnValue(now);
-    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({
-      mode: 'fork', targetIds: ['office'], activityAt: now - (2 * 60 * 60 * 1000) - 1,
-    }));
-    const sent = {
-      ownerId: 'office',
-      playback: {
-        sessionId: 'sent-session', contentId: 'plex:arrival',
-        queueItemId: 'arrival-visit', ownerInstanceId: 'owner-office', playbackRevision: 7,
-      },
-    };
-    const fleet = { store: {
-      getEntry: () => ({
-        snapshot: {
-          sessionId: 'sent-session', state: 'playing',
-          currentItem: { contentId: 'plex:arrival', queueItemId: 'arrival-visit' },
-          meta: {
-            ownerId: 'office',
-            playbackOwner: { ownerInstanceId: 'owner-office', playbackRevision: 7 },
-          },
-        },
-      }),
-      subscribeAll: () => () => {},
-    } };
-    const onInitial = vi.fn();
-
-    render(
-      <ClientIdentityContext.Provider value={{ clientId: 'phone' }}>
-        <FleetContext.Provider value={fleet}>
-          <PeekContext.Provider value={{ getSteeringActivity: () => sent }}>
-            <CastTargetProvider><InitialProbe onInitial={onInitial} /></CastTargetProvider>
-          </PeekContext.Provider>
-        </FleetContext.Provider>
-      </ClientIdentityContext.Provider>
-    );
-
-    expect(onInitial.mock.calls[0]).toEqual([{ mode: 'fork', targetIds: ['office'] }]);
-    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toMatchObject({
-      targetIds: ['office'], exemptionStartedAt: now,
-    });
-  });
-
-  it('ends a steering exemption when a fresh fleet update names newer playback', () => {
-    const now = 1_700_000_000_000;
-    vi.spyOn(Date, 'now').mockReturnValue(now);
-    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({
-      mode: 'fork', targetIds: ['office'], activityAt: now - (60 * 60 * 1000),
-    }));
-    const steering = { ownerId: 'office', playback: { sessionId: 's-1', contentId: 'plex:1', queueItemId: 'q-1', ownerInstanceId: 'owner-1', playbackRevision: 2 } };
-    const activeFleet = { store: { getEntry: () => ({
-      snapshot: { sessionId: 's-1', state: 'playing', currentItem: { contentId: 'plex:1', queueItemId: 'q-1' }, meta: { ownerId: 'office', playbackOwner: { ownerInstanceId: 'owner-1', playbackRevision: 2 } } },
-    }), subscribeAll: () => () => {} } };
-    const newerFleet = { store: { getEntry: () => ({
-      snapshot: { sessionId: 's-1', state: 'playing', currentItem: { contentId: 'plex:1', queueItemId: 'q-1' }, meta: { ownerId: 'other', playbackOwner: { ownerInstanceId: 'owner-1', playbackRevision: 2 } } },
-    }), subscribeAll: () => () => {} } };
-    const renderTree = (fleet) => (
-      <ClientIdentityContext.Provider value={{ clientId: 'phone' }}>
-        <FleetContext.Provider value={fleet}>
-          <PeekContext.Provider value={{ getSteeringActivity: () => steering }}>
-            <CastTargetProvider><Probe /></CastTargetProvider>
-          </PeekContext.Provider>
-        </FleetContext.Provider>
-      </ClientIdentityContext.Provider>
-    );
-
-    const view = render(renderTree(activeFleet));
-    expect(screen.getByTestId('targets')).toHaveTextContent('office');
-    view.rerender(renderTree(newerFleet));
-    expect(screen.getByTestId('targets')).toHaveTextContent('office');
-    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toMatchObject({ exemptionStartedAt: null });
-  });
-
-  it('renews the aim on any key, including inside an aria-modal dialog and during IME composition', () => {
-    mediaLogStub.aimActivity.mockClear();
-    render(<CastTargetProvider><Probe /></CastTargetProvider>);
-    const dialog = document.createElement('div');
-    dialog.setAttribute('aria-modal', 'true');
-    dialog.innerHTML = '<button>ok</button>';
-    document.body.appendChild(dialog);
-    const button = dialog.querySelector('button');
-    button.focus();
-    act(() => { button.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, isComposing: true, ctrlKey: true, repeat: true })); });
-    expect(mediaLogStub.aimActivity).toHaveBeenCalledWith(expect.objectContaining({ source: 'interaction' }));
-    dialog.remove();
+  it('another app\'s screen picked on this page stays the destination', () => {
+    const fleet = { devices: [{ id: 'piano-tablet', name: 'Piano Tablet', appScreen: 'piano' }] };
+    function PickPiano() {
+      const { setTargets, targetIds } = useCastTarget();
+      return <button data-testid="pick" onClick={() => setTargets(['piano-tablet'])}>{targetIds.join(',')}</button>;
+    }
+    render(<FleetContext.Provider value={fleet}><CastTargetProvider><PickPiano /></CastTargetProvider></FleetContext.Provider>);
+    act(() => { screen.getByTestId('pick').click(); });
+    expect(screen.getByTestId('pick')).toHaveTextContent('piano-tablet');
   });
 });

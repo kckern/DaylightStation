@@ -16,17 +16,15 @@ const { lifecycleReset } = vi.hoisted(() => ({ lifecycleReset: vi.fn() }));
 // Settings leads to screen admin / routine history through the nav stack.
 vi.mock("./NavProvider.jsx", () => ({ useNav: () => ({ push: () => {} }) }));
 vi.mock("../search/MediaContentSearch.jsx", () => ({
-  MediaContentSearch: ({ destinationWrapper: Wrapper }) => (
-    <div data-testid="media-content-search-stub" data-first-use={Wrapper ? 'chip' : 'none'} />
-  ),
+  MediaContentSearch: () => <div data-testid="media-content-search-stub" />,
 }));
 const { compact } = vi.hoisted(() => ({ compact: { value: false } }));
 vi.mock('@/lib/ui/useCompactViewport.js', () => ({ useCompactViewport: () => compact.value }));
 vi.mock("./FleetIndicator.jsx", () => ({
   FleetIndicator: () => <div data-testid="fleet-indicator-stub" />,
 }));
-vi.mock("../search/DestinationChip.jsx", () => ({
-  DestinationChip: ({ compact }) => <div data-testid="destination-chip-stub" data-compact={compact ? 'yes' : 'no'} />,
+vi.mock("../search/DestinationControl.jsx", () => ({
+  DestinationControl: ({ compact }) => <div data-testid="destination-control-stub" data-compact={compact ? 'yes' : 'no'} />,
 }));
 vi.mock("../controller/useSessionController.js", () => ({
   useSessionController: () => ({ lifecycle: { reset: lifecycleReset } }),
@@ -84,21 +82,25 @@ describe('Dock', () => {
     expect(screen.getByTestId('fleet-indicator-stub')).toBeInTheDocument();
   });
 
-  it('desktop: no header "Playing on" control — the destination lives in the search box, first-use hint on its chip', () => {
+  it('desktop: "Plays on" is its own control after the search box, outside it, with the first-use hint on it', () => {
     compact.value = false;
     renderDock({ onOpenSearch: vi.fn() });
-    expect(screen.queryByTestId('destination-chip-stub')).toBeNull();
-    expect(screen.getByTestId('media-content-search-stub')).toHaveAttribute('data-first-use', 'chip');
+    const search = screen.getByTestId('media-content-search-stub');
+    const control = screen.getByTestId('destination-control-stub');
+    expect(control).toHaveAttribute('data-compact', 'no');
+    expect(search.contains(control)).toBe(false);
+    // Right after the search box in the row.
+    expect(search.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(control.closest('.media-destination-anchor')).not.toBeNull();
   });
 
-  it('phone: no header "Playing on" control — the same chip rides the search launcher, first-use hint on it', () => {
+  it('phone: the compact control rides the search launcher, first-use hint on it', () => {
     compact.value = true;
     renderDock({ onOpenSearch: vi.fn() });
     const row = screen.getByTestId('media-search-launcher-row');
     expect(within(row).getByTestId('media-search-launcher')).toHaveTextContent('Search media…');
-    expect(within(row).getByTestId('destination-chip-stub')).toHaveAttribute('data-compact', 'yes');
-    expect(screen.queryByText('Playing on')).toBeNull();
-    expect(screen.getByTestId('media-content-search-stub')).toHaveAttribute('data-first-use', 'none');
+    expect(within(row).getByTestId('destination-control-stub')).toHaveAttribute('data-compact', 'yes');
+    expect(screen.getAllByTestId('destination-control-stub')).toHaveLength(1);
   });
 
   it('does not blow up when onOpenSearch is omitted', () => {

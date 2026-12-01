@@ -1,40 +1,52 @@
-// The careful choice of destination (owner ruling 2026-11-27, "Destination
-// chip: cycle or pick from a list"). Click / Tab on the chip still cycles;
-// the ▾ joined to the chip's right edge opens every destination as a list:
-// the screens that can take a film (the same set the cycle walks), ranked by
-// fleet/screenRanking.js — the usual film screen, then habit weight, then
-// what is on now, then by name — top three then More, and This device.
+// The destination list: ONE list of where a play can go, used everywhere a
+// destination is chosen (owner ruling 2026-12-01, "play(dst) UX
+// consolidated"):
 //
-// Each row reads its live state (castCopy.pickerRowState: Asleep, Ready,
-// Playing: <title>) and the current destination carries a ✓. Opening the
-// list only reads the fleet store: nothing is woken, powered or contacted.
-// A pick writes the same sticky aim a cycle step writes (useDestinationCycle
-// `pick`). Keyboard: Alt+↓ in the box (or ↓ on the chip / ▾) opens it, ↑ ↓
-// move, Enter picks, Esc or Tab closes and keeps the choice; either way focus
-// goes back to the search box.
-import React, { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
-import { Menu, UnstyledButton } from '@mantine/core';
+//   - the header's "Plays on …" control (search/DestinationControl.jsx):
+//     a pick changes where every plain ▶ plays from this browser;
+//   - the ▾ of a Play control (browse/PlaySplitButton.jsx) and a right-click
+//     or long press on a row's ▶ or a tile's disc (search/PlayChoice.jsx):
+//     a pick plays that one item there, and the header's choice stays.
+//
+// Rows: the screens that can play the thing (a film never lists a speaker;
+// browser tabs and this browser are not screens here), ranked by
+// fleet/screenRanking.js — the screen ▶ would use, then habit weight, then
+// what is on now, then by name — the top three, then More (k) in place. Each
+// row says what a play there would do: "Ready", "Asleep · will wake",
+// "Playing <title> · will be replaced". Another app's screen
+// (fleet/appScreens.js: a piano or Fitness kiosk) is always under More unless
+// it is the current choice. Then This device, always one press away, and,
+// for a one-off play, "Choose several screens…" (the multi-screen picker).
+//
+// Opening the list only reads the fleet store: nothing is woken, powered or
+// contacted. Logged as `dest.list-opened {current, screens, via}` and, on a
+// pick, once, `dest.list-picked {from, to, via, rank, oneOff}`.
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Menu } from '@mantine/core';
 import {
   IconCheck, IconChevronDown, IconDeviceDesktop, IconDeviceLaptop, IconDeviceMobile,
-  IconDeviceTablet, IconDeviceTv, IconSpeakerphone, IconBrowser,
+  IconDeviceTablet, IconDeviceTv, IconSpeakerphone, IconBrowser, IconDevicesPlus,
 } from '@tabler/icons-react';
-import { TopMoreMenu } from '@/lib/ui/TopMore.jsx';
 import { useDismissLayer } from '@/lib/ui/dismiss/useDismissLayer.js';
+import { splitTopMore } from '@/lib/ui/splitTopMore.js';
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { deviceName, deviceGlyph } from "../fleet/deviceDisplay.js";
-import { rankScreens, SCREEN_TOP_N } from "../fleet/screenRanking.js";
-import { pickerRowState } from "../cast/castCopy.js";
-import { aimKey } from "../habits/destinationCycle.js";
+import { rankScreens, SCREEN_TOP_N, isBrowserDevice } from "../fleet/screenRanking.js";
+import { isAppScreen } from "../fleet/appScreens.js";
+import { pickerStatus, deviceKind } from "../cast/castCopy.js";
+import { aimKey } from "../habits/aimKey.js";
+import { canPlayOn } from "../habits/playDestination.js";
+import { itemKind } from "../habits/mediaHabits.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import mediaLog from "../logging/mediaLog.js";
 
 const NO_IDS = Object.freeze([]);
 const FILM = Object.freeze({ type: 'movie' });
 export const HERE_ROW_ID = 'local';
-// Above the search results (Mantine popover layer, 300).
+// Above the search results (Mantine popover layer, 300) and the item dialogs.
 const LIST_Z_INDEX = 600;
 
-const GLYPHS = {
+export const GLYPHS = {
   tv: IconDeviceTv,
   desktop: IconDeviceDesktop,
   tablet: IconDeviceTablet,
@@ -44,22 +56,45 @@ const GLYPHS = {
 };
 
 /**
- * The list's screens: the cycle's own screens (kind-filtered the same way),
- * as devices, in the shared ranking. Pure.
- * @returns {Object[]} devices
+ * The screens a list offers for `item` (a film when null), ranked. Pure.
+ * Browser tabs and this browser are left out (This device is its own row);
+ * another app's screen is never a preferred (top) screen.
  */
-export function destinationListScreens({ order = [], devices = [], usualIds = [], weights = null } = {}) {
-  const ids = new Set(order.filter((step) => step.targetIds.length === 1).map((step) => step.targetIds[0]));
-  const screens = devices.filter((device) => ids.has(device?.id));
-  return rankScreens(screens, { preferredIds: usualIds, weights });
+export function destinationScreens({ devices = [], item = null, localId = null, usualIds = [], weights = null } = {}) {
+  const kind = item ? itemKind(item) : 'video';
+  const screens = (devices ?? []).filter((d) => d?.id && d.id !== localId && !isBrowserDevice(d) && canPlayOn(d, kind));
+  const preferred = (usualIds ?? []).filter((id) => !screens.some((d) => d.id === id && isAppScreen(d)));
+  return rankScreens(screens, { preferredIds: preferred, weights });
 }
 
-/** The row the chip currently names (✓), or null when ▶ would ask. */
-export function currentRowId(current) {
-  if (!current) return null;
-  const ids = current.unaimed ? current.shownIds : current.targetIds;
-  if (ids == null) return null;
-  return aimKey(ids);
+/**
+ * What a play on this screen would do, in words. Pure.
+ * @returns {{ text: string, tone: 'idle'|'off'|'active', disabled: boolean }}
+ */
+export function destinationConsequence({ entry = null, device = null, contentId = null, oneOff = false } = {}) {
+  // A phone listens only while its app is open: a play would sit unheard.
+  if (deviceKind(device) === 'phone' && (!entry || entry.offline || entry.isStale)) {
+    return { text: 'Open the app on the phone first', tone: 'off', disabled: oneOff };
+  }
+  const plain = pickerStatus(entry, device);
+  if (plain.tone === 'off') return { text: 'Asleep · will wake', tone: 'off', disabled: false };
+  if (plain.tone === 'active') {
+    const snap = entry?.snapshot;
+    const title = snap?.currentItem?.title ?? '';
+    const paused = snap?.state === 'paused';
+    if (contentId && snap?.currentItem?.contentId === contentId) {
+      return { text: paused ? 'Paused on this · will start over' : 'Playing this · will start over', tone: 'active', disabled: false };
+    }
+    return { text: `${paused ? 'Paused on' : 'Playing'} ${title} · will be replaced`, tone: 'active', disabled: false };
+  }
+  return { text: 'Ready', tone: 'idle', disabled: false };
+}
+
+/** The checked row: an aim's key, This device ('local'), or null (▶ asks). */
+export function currentRowId(destination) {
+  if (!destination) return null;
+  if (destination.source === 'ask') return null;
+  return aimKey(destination.targetIds ?? NO_IDS);
 }
 
 const noSubscribe = () => () => {};
@@ -85,111 +120,131 @@ function RowBody({ name, status, tone, testId }) {
   );
 }
 
-function ScreenRow({ device, checked, rank, onPick }) {
+function ScreenRow({ device, checked, rank, onPick, testId, contentId, oneOff, moreRow }) {
   const entry = useLiveEntry(device.id);
-  // Choosing a destination never sends, so no row is disabled here.
-  const state = pickerRowState({ entry, device });
+  const state = destinationConsequence({ entry, device, contentId, oneOff });
   const Icon = GLYPHS[deviceGlyph(device)] ?? IconDeviceDesktop;
   return (
     <Menu.Item
-      data-testid={`dest-list-row-${device.id}`}
+      data-testid={`${testId}-row-${device.id}`}
+      data-app-screen={isAppScreen(device) ? device.appScreen : undefined}
+      data-more-row={moreRow || undefined}
       className="media-dest-list-row"
       data-current={checked || undefined}
       aria-current={checked ? 'true' : undefined}
+      disabled={state.disabled}
       leftSection={<Icon size={18} stroke={1.6} aria-hidden />}
       rightSection={checked ? <IconCheck size={16} stroke={2.2} aria-label="Current" /> : null}
       onClick={() => onPick([device.id], rank)}
     >
-      <RowBody name={deviceName(device)} status={state.text} tone={state.tone} testId={`dest-list-status-${device.id}`} />
+      <RowBody name={deviceName(device)} status={state.text} tone={state.tone} testId={`${testId}-status-${device.id}`} />
     </Menu.Item>
   );
 }
 
-function HereRow({ checked, rank, onPick }) {
-  return (
-    <Menu.Item
-      data-testid={`dest-list-row-${HERE_ROW_ID}`}
-      className="media-dest-list-row"
-      data-current={checked || undefined}
-      aria-current={checked ? 'true' : undefined}
-      leftSection={<IconDeviceLaptop size={18} stroke={1.6} aria-hidden />}
-      rightSection={checked ? <IconCheck size={16} stroke={2.2} aria-label="Current" /> : null}
-      onClick={() => onPick(NO_IDS, rank)}
-    >
-      <RowBody name="This device" status="Plays here" tone="idle" />
-    </Menu.Item>
-  );
-}
-
-/** On open: the current row, else the first. Module-level so it runs once per mount. */
+/** On open: the current row, else the first. */
 function focusCurrentRow(dropdown) {
   if (!dropdown) return;
   const row = dropdown.querySelector('[role="menuitem"][aria-current="true"]')
-    ?? dropdown.querySelector('[role="menuitem"]');
+    ?? dropdown.querySelector('[role="menuitem"]:not([data-disabled])');
   (row ?? dropdown).focus({ preventScroll: true });
 }
 
 /**
- * The ▾ and its list.
- * @param {{ open: boolean, onOpenChange: (open: boolean) => void, compact?: boolean,
- *   returnFocusRef?: React.RefObject, cycle: ReturnType<typeof import('./DestinationChip.jsx').useDestinationCycle> }} props
+ * @param {object} p
+ * @param {boolean} p.opened
+ * @param {(open: boolean) => void} p.onOpenChange
+ * @param {React.ReactElement} p.target - the control the list hangs from
+ * @param {object|null} [p.item] - the item a one-off pick plays (kind-filters the screens); null: the header
+ * @param {string|null} [p.checkedId] - the row to tick (currentRowId)
+ * @param {(ids: string[], ctx: {rank: number}) => void} p.onPick
+ * @param {(() => void)|null} [p.onChooseSeveral] - offers "Choose several screens…"
+ * @param {string} [p.heading]
+ * @param {string} p.via - for the log: 'header' | 'play-control' | 'row' | 'tile'
+ * @param {boolean} [p.openOnTargetClick] - false: only the caller opens it (a row ▶'s click plays)
+ * @param {React.RefObject|null} [p.returnFocusRef] - where focus goes on close (else the target)
  */
-export function DestinationList({ open, onOpenChange, compact = false, returnFocusRef = null, cycle }) {
+export function DestinationMenu({
+  opened, onOpenChange, target, item = null, checkedId = null, onPick, onChooseSeveral = null,
+  heading = 'Plays on', via, openOnTargetClick = true, returnFocusRef = null, compact = false,
+  testId = 'dest-list', position = 'bottom-end',
+}) {
   const fleet = useContext(FleetContext);
-  const { screenWeightsFor } = usePlayDestination({ aimIds: NO_IDS, here: false });
-  const weights = screenWeightsFor(FILM);
-  const { current, pick, order, usualIds } = cycle;
+  const oneOff = item != null;
+  const { destinationFor, screenWeightsFor } = usePlayDestination({ aimIds: NO_IDS, here: false });
+  const subject = item ?? FILM;
+  const usual = destinationFor(subject);
+  const usualKey = usual.source === 'learned' ? usual.targetIds.join(',') : '';
+  const weights = screenWeightsFor(subject);
   const devices = fleet?.devices ?? NO_IDS;
+  const localId = fleet?.identity?.deviceId ?? null;
   const screens = useMemo(
-    () => destinationListScreens({ order, devices, usualIds, weights }),
-    [order, devices, usualIds, weights],
+    () => destinationScreens({ devices, item, localId, usualIds: usualKey ? usualKey.split(',') : NO_IDS, weights }),
+    [devices, item, localId, usualKey, weights],
   );
-  const checkedId = currentRowId(current);
+  // Top three ordinary screens; another app's screen only ever under More
+  // (shown on top only while it is the current choice).
+  const split = useMemo(() => {
+    const ordinary = screens.filter((d) => !isAppScreen(d));
+    const apps = screens.filter((d) => isAppScreen(d));
+    const keep = checkedId && checkedId !== HERE_ROW_ID ? [checkedId] : [];
+    const parts = splitTopMore(ordinary, { n: SCREEN_TOP_N, keepIds: keep });
+    const appsOnTop = apps.filter((d) => keep.includes(d.id));
+    return {
+      top: rankScreens([...parts.top, ...appsOnTop], { preferredIds: screens.map((d) => d.id) }),
+      more: [...parts.more, ...apps.filter((d) => !keep.includes(d.id))],
+    };
+  }, [screens, checkedId]);
+  const [expanded, setExpanded] = useState(false);
+  const dropdownRef = useRef(null);
+  const focusFirstMore = useRef(false);
+  useEffect(() => { if (!opened) setExpanded(false); }, [opened]);
+  useLayoutEffect(() => {
+    if (!expanded || !focusFirstMore.current) return;
+    focusFirstMore.current = false;
+    dropdownRef.current?.querySelector('[data-more-row]')?.focus({ preventScroll: false });
+  }, [expanded]);
 
-  const returnFocus = useCallback(() => {
-    returnFocusRef?.current?.focus?.({ preventScroll: true });
-  }, [returnFocusRef]);
   const close = useCallback((refocus = true) => {
     onOpenChange(false);
-    if (refocus) returnFocus();
-  }, [onOpenChange, returnFocus]);
-  useDismissLayer(open, close);
+    if (refocus) returnFocusRef?.current?.focus?.({ preventScroll: true });
+  }, [onOpenChange, returnFocusRef]);
+  useDismissLayer(opened, close);
 
   useEffect(() => {
-    if (!open) return;
-    mediaLog.destListOpened({ current: checkedId, screens: screens.length });
+    if (!opened) return;
+    mediaLog.destListOpened({ current: checkedId, screens: screens.length + 1, via, oneOff });
     // Logged once per opening; the list's contents moving while open is not a new open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [opened]);
 
-  const onPick = useCallback((ids, rank) => {
-    pick(ids, { rank });
+  const pick = useCallback((ids, rank) => {
+    mediaLog.destListPicked({ from: checkedId ?? 'none', to: aimKey(ids), via, rank, oneOff, contentId: item?.id ?? null });
     close(true);
-  }, [pick, close]);
+    onPick(ids, { rank });
+  }, [checkedId, via, oneOff, item, close, onPick]);
 
   const onDropdownKeys = (event) => {
-    if (event.key === 'Escape' || event.key === 'Tab') {
-      // Esc keeps the choice; Tab in the search grammar belongs to the cycle,
-      // never to traversal out of the list.
+    if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
       close(true);
+    } else if (event.key === 'Tab') {
+      // Tab is never captured: the list closes and focus moves on as usual.
+      close(false);
     }
   };
 
-  const onToggleKeys = (event) => {
-    if (event.key === 'ArrowDown' && !open) {
-      event.preventDefault();
-      event.stopPropagation();
-      onOpenChange(true);
-    }
-  };
-
+  const ranked = [...split.top, ...split.more];
+  const rankOf = (device) => ranked.indexOf(device) + 1;
   return (
     <Menu
-      opened={open}
-      onChange={(next) => (next ? onOpenChange(true) : close(false))}
-      position="bottom-end"
+      opened={opened}
+      onChange={(next) => {
+        if (next) { if (openOnTargetClick) onOpenChange(true); return; }
+        close(false);
+      }}
+      position={position}
       offset={4}
       withinPortal
       zIndex={LIST_Z_INDEX}
@@ -198,52 +253,72 @@ export function DestinationList({ open, onOpenChange, compact = false, returnFoc
       returnFocus={false}
       transitionProps={{ duration: 0 }}
     >
-      <Menu.Target>
-        <UnstyledButton
-          data-testid="search-destination-list-toggle"
-          className="media-destination-list-toggle"
-          aria-label="Choose where things play from a list"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          title="Choose from a list (Alt+↓)"
-          // The search box keeps its focus, words and open list.
-          onMouseDown={(e) => e.preventDefault()}
-          onKeyDown={onToggleKeys}
-        >
-          <IconChevronDown size={16} stroke={2} aria-hidden />
-        </UnstyledButton>
-      </Menu.Target>
+      <Menu.Target>{target}</Menu.Target>
       <Menu.Dropdown
-        data-testid="dest-list"
+        data-testid={testId}
         className={`media-dest-list${compact ? ' media-dest-list--compact' : ''}`}
-        ref={focusCurrentRow}
+        ref={(node) => { dropdownRef.current = node; focusCurrentRow(node); }}
         onKeyDownCapture={onDropdownKeys}
-        // A press in the list is inside the search (see the input accessory).
+        // A press in the list is inside whatever surface opened it (an open search stays open).
         onMouseDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
       >
-        <Menu.Label>Plays on</Menu.Label>
-        <TopMoreMenu
-          items={screens}
-          n={SCREEN_TOP_N}
-          keepIds={checkedId && checkedId !== HERE_ROW_ID ? [checkedId] : []}
-          testId="dest-list"
-          onExpand={(counts) => mediaLog.listMoreExpanded({ surface: 'dest-list', ...counts })}
-          renderItem={(device) => (
-            <ScreenRow
-              key={device.id}
-              device={device}
-              checked={checkedId === device.id}
-              rank={screens.indexOf(device) + 1}
-              onPick={onPick}
-            />
-          )}
-        />
+        <Menu.Label>{heading}</Menu.Label>
+        {split.top.map((device) => (
+          <ScreenRow key={device.id} device={device} checked={checkedId === device.id} rank={rankOf(device)}
+            onPick={pick} testId={testId} contentId={item?.id ?? null} oneOff={oneOff} />
+        ))}
+        {split.more.length > 0 && !expanded && (
+          <Menu.Item
+            data-testid={`${testId}-more`}
+            className="ds-top-more"
+            closeMenuOnClick={false}
+            aria-expanded={false}
+            rightSection={<IconChevronDown size={14} aria-hidden />}
+            onClick={(event) => {
+              event.stopPropagation?.();
+              focusFirstMore.current = true;
+              setExpanded(true);
+              mediaLog.listMoreExpanded({ surface: 'dest-list', shown: split.top.length, hidden: split.more.length });
+            }}
+          >
+            {`More (${split.more.length})`}
+          </Menu.Item>
+        )}
+        {expanded && split.more.length > 0 && <Menu.Divider />}
+        {expanded && split.more.map((device) => (
+          <ScreenRow key={device.id} device={device} checked={checkedId === device.id} rank={rankOf(device)}
+            onPick={pick} testId={testId} contentId={item?.id ?? null} oneOff={oneOff} moreRow />
+        ))}
         <Menu.Divider />
-        <HereRow checked={checkedId === HERE_ROW_ID} rank={screens.length + 1} onPick={onPick} />
+        <Menu.Item
+          data-testid={`${testId}-row-${HERE_ROW_ID}`}
+          className="media-dest-list-row"
+          data-current={checkedId === HERE_ROW_ID || undefined}
+          aria-current={checkedId === HERE_ROW_ID ? 'true' : undefined}
+          leftSection={<IconDeviceLaptop size={18} stroke={1.6} aria-hidden />}
+          rightSection={checkedId === HERE_ROW_ID ? <IconCheck size={16} stroke={2.2} aria-label="Current" /> : null}
+          onClick={() => pick(NO_IDS, ranked.length + 1)}
+        >
+          <RowBody name="This device" status="Plays here" tone="idle" />
+        </Menu.Item>
+        {onChooseSeveral && (
+          <Menu.Item
+            data-testid={`${testId}-several`}
+            className="media-dest-list-several"
+            leftSection={<IconDevicesPlus size={16} stroke={1.6} aria-hidden />}
+            onClick={() => {
+              // Not a change yet: the several-screens picker logs its own send.
+              close(false);
+              onChooseSeveral();
+            }}
+          >
+            Choose several screens…
+          </Menu.Item>
+        )}
       </Menu.Dropdown>
     </Menu>
   );
 }
 
-export default DestinationList;
+export default DestinationMenu;

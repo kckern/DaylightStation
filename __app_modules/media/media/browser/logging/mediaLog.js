@@ -95,16 +95,16 @@ export const mediaLog = {
   outcomeUndoFailed:      warn('outcome.undo-failed'),
   outcomeUndone:          info('outcome.undone'),
   destinationChanged:     info('dispatch.destination_changed'),
-  // The search box's destination chip: one step of its cycle (Tab, Shift+Tab
-  // or a click), and an aimed screen that left the fleet being let go.
-  searchDestinationCycled: info('search.destination-cycled'),
+  // The destination list (header "Plays on", a Play control's ▾, a row ▶'s
+  // right-click or long press): opened, and every change of destination
+  // picked from it, once, as `{from, to, via, oneOff}`. An aimed screen that
+  // left the fleet being let go; a restored aim at another app's screen let go.
   searchDestinationStale: info('search.destination-stale'),
   destListOpened:         info('dest.list-opened'),
   destListPicked:         info('dest.list-picked'),
   aimRestored:            info('aim.restored'),
+  aimAppScreenReleased:   info('aim.app-screen-released'),
   aimActivity:            sampled('aim.activity', { maxPerMinute: 30, aggregate: true }),
-  aimExpired:             info('aim.expired'),
-  aimExemption:           info('aim.exemption'),
   castSheetOpened:        info('cast.sheet_opened'),
   peekEntered:            info('peek.entered'),
   peekExited:             info('peek.exited'),

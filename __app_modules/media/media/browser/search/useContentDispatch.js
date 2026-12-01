@@ -315,7 +315,9 @@ export function useContentDispatch() {
     const { shuffle = false } = opts;
     if (controller || Object.keys(quality?.getOverrides(id) ?? {}).length) return runAction(shuffle ? 'shuffle' : 'playNow', id, { ...item, itemType: 'container' }, { collection: true, entry: opts.entry });
     const title = item?.title ?? null;
-    const dest = destinationFor(item);
+    // `opts.targetIds`: a one-off destination picked for this play (the
+    // destination list from a Play control's ▾ or a ▶'s right-click).
+    const dest = Array.isArray(opts.targetIds) ? { targetIds: opts.targetIds, source: 'chosen' } : destinationFor(item);
     if (dest.source === 'ask') return 'ask';
     if (dest.targetIds.length > 0) {
       castTo(dest.targetIds, dest.source === 'aim' ? mode : 'fork', id, title, { shuffle });

@@ -1,81 +1,68 @@
-// The destination chip's careful choice (owner ruling 2026-11-27): the ▾
-// joined to the chip opens every destination as a list — the cycle's screens
-// in the shared ranking, top three then More, and This device — with each
-// row's live state. Opening only reads; a pick writes the same sticky aim a
-// cycle step does. Esc keeps the choice; focus goes back to the search box.
-import React, { useRef, useState } from 'react';
+// The one destination list (header control, a Play control's ▾, a ▶'s
+// right-click): ranked screens, top three then More, each row saying what a
+// play there would do; another app's screen only under More; This device
+// always one press away; "Choose several screens…" for a one-off play.
+import React, { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, within } from '@testing-library/react';
-import { MantineProvider } from '@mantine/core';
-import { CastTargetProvider, CAST_TARGET_KEY } from "../cast/CastTargetProvider.jsx";
-import { useCastTarget } from "../cast/useCastTarget.js";
+import { MantineProvider, Button } from '@mantine/core';
+import { CastTargetProvider } from "../cast/CastTargetProvider.jsx";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { habitsStore, resetHabitsStoreForTests } from "../habits/mediaHabits.js";
+import { resolvePlayDestination } from "../habits/playDestination.js";
 import mediaLog from "../logging/mediaLog.js";
-import { DestinationChip } from "./DestinationChip.jsx";
-import { destinationListScreens, currentRowId } from "./DestinationList.jsx";
+import { DestinationMenu, destinationScreens, destinationConsequence, currentRowId } from "./DestinationList.jsx";
 
 vi.mock("../logging/mediaLog.js", () => {
   const stub = new Proxy({}, { get: (target, key) => (target[key] ??= vi.fn()) });
   return { default: stub, mediaLog: stub };
 });
 
-const screenDevice = (id, name, type = 'shield-tv') => ({ id, name, type, content_control: { provider: 'fully-kiosk' } });
+const screenDevice = (id, name, type = 'shield-tv', extra = {}) => ({ id, name, type, content_control: { provider: 'fully-kiosk' }, ...extra });
 const office = screenDevice('office-tv', 'Office Screen', 'linux-pc');
 const living = screenDevice('livingroom-tv', 'Living Room TV');
 const bedroom = screenDevice('bedroom-tv', 'Bedroom TV');
-const guest = screenDevice('guest-tv', 'Guest Room TV');
-const portal = screenDevice('portal', 'Portal', 'android-tablet');
-const speaker = { id: 'speaker-red', name: 'Red Headset', type: 'speaker' };
-const DEVICES = [living, office, bedroom, guest, portal, speaker];
+const piano = screenDevice('piano-tablet', 'Piano Tablet', 'android-tablet', { appScreen: 'piano' });
+const speaker = { id: 'speaker-red', name: 'Red Headset', type: 'speaker', fleet: true };
+const tab = { id: 'browser:other', name: 'Kitchen browser', type: 'browser' };
+const DEVICES = [living, office, bedroom, piano, speaker, tab];
 
 function fakeStore(entries = {}) {
-  return {
-    getEntry: vi.fn((id) => entries[id] ?? null),
-    subscribeDevice: vi.fn(() => () => {}),
-  };
+  return { getEntry: vi.fn((id) => entries[id] ?? null), subscribeDevice: vi.fn(() => () => {}) };
 }
 
 function fleetValue({ devices = DEVICES, store = fakeStore() } = {}) {
   return { devices, loading: false, error: null, refresh: vi.fn(), store, identity: { clientId: 'me', deviceId: 'browser:me' } };
 }
 
-function AimProbe() {
-  const { targetIds, here } = useCastTarget();
-  return <span data-testid="aim-probe">{here ? 'here' : targetIds.join(',')}</span>;
-}
-
-// The search surface: an input that owns where focus returns, as Media's does.
-function Surface({ controlled = false }) {
-  const inputRef = useRef(null);
+function Harness({ item = null, checkedId = null, onPick = vi.fn(), onChooseSeveral = null }) {
   const [open, setOpen] = useState(false);
   return (
-    <>
-      <input ref={inputRef} data-testid="search-input" />
-      <DestinationChip
-        returnFocusRef={inputRef}
-        {...(controlled ? { listOpen: open, onListOpenChange: setOpen } : {})}
-      />
-    </>
+    <DestinationMenu
+      opened={open}
+      onOpenChange={setOpen}
+      item={item}
+      checkedId={checkedId}
+      onPick={onPick}
+      onChooseSeveral={onChooseSeveral}
+      via={item ? 'play-control' : 'header'}
+      target={<Button data-testid="open-list">open</Button>}
+    />
   );
 }
 
-function tree(fleet = fleetValue(), props = {}) {
+function tree(props = {}, fleet = fleetValue()) {
   return (
     <MantineProvider>
       <FleetContext.Provider value={fleet}>
-        <CastTargetProvider>
-          <Surface {...props} />
-          <AimProbe />
-        </CastTargetProvider>
+        <CastTargetProvider><Harness {...props} /></CastTargetProvider>
       </FleetContext.Provider>
     </MantineProvider>
   );
 }
 
-const toggle = () => screen.getByTestId('search-destination-list-toggle');
-const list = () => screen.queryByTestId('dest-list');
-const openList = () => act(() => { fireEvent.click(toggle()); });
+const open = () => act(() => { fireEvent.click(screen.getByTestId('open-list')); });
+const rowIds = () => within(screen.getByTestId('dest-list')).getAllByRole('menuitem').map((el) => el.getAttribute('data-testid'));
 
 let fetchSpy;
 beforeEach(() => {
@@ -86,143 +73,150 @@ beforeEach(() => {
 });
 afterEach(() => fetchSpy.mockRestore());
 
-describe('destinationListScreens (pure)', () => {
-  it('lists only the cycle\'s screens, usual first, then habit weight, then by name', () => {
-    const order = [
-      { targetIds: ['office-tv'] }, { targetIds: ['bedroom-tv'] }, { targetIds: ['livingroom-tv'] }, { targetIds: [] },
-    ];
-    const weights = new Map([['livingroom-tv', 2]]);
-    const ranked = destinationListScreens({ order, devices: DEVICES, usualIds: ['office-tv'], weights });
-    expect(ranked.map((d) => d.id)).toEqual(['office-tv', 'livingroom-tv', 'bedroom-tv']);
+describe('destinationScreens (pure)', () => {
+  it('a film lists screens only: no speaker, no browser tab, not this browser', () => {
+    const ids = destinationScreens({ devices: DEVICES, localId: 'browser:me' }).map((d) => d.id);
+    expect(ids).toEqual(expect.arrayContaining(['office-tv', 'livingroom-tv', 'bedroom-tv', 'piano-tablet']));
+    expect(ids).not.toContain('speaker-red');
+    expect(ids).not.toContain('browser:other');
   });
 
-  it('names the current row: an aim, the learned screen ▶ follows, This device, or none when ▶ asks', () => {
-    expect(currentRowId({ unaimed: false, targetIds: ['office-tv'] })).toBe('office-tv');
-    expect(currentRowId({ unaimed: true, shownIds: ['office-tv'], targetIds: [] })).toBe('office-tv');
-    expect(currentRowId({ unaimed: false, targetIds: [] })).toBe('local');
-    expect(currentRowId({ unaimed: true, shownIds: null, targetIds: [] })).toBeNull();
+  it('a song lists the speakers too', () => {
+    const ids = destinationScreens({ devices: DEVICES, item: { id: 'plex:9', type: 'track' } }).map((d) => d.id);
+    expect(ids).toContain('speaker-red');
+  });
+
+  it('the usual screen leads, then habit weight, then by name; an app screen is never preferred', () => {
+    const weights = new Map([['livingroom-tv', 2]]);
+    const ranked = destinationScreens({ devices: [living, office, bedroom, piano], usualIds: ['office-tv'], weights }).map((d) => d.id);
+    expect(ranked.slice(0, 2)).toEqual(['office-tv', 'livingroom-tv']);
+    expect(destinationScreens({ devices: [office, piano], usualIds: ['piano-tablet'] })[0].id).toBe('office-tv');
   });
 });
 
-describe('DestinationChip ▾ list', () => {
-  it('the ▾ opens the list: top three screens (usual first), More, then This device; never a speaker', () => {
-    habitsStore().recordScreen('video', ['office-tv']);
-    render(tree());
-    expect(list()).toBeNull();
-    openList();
-    const rows = within(list()).getAllByRole('menuitem').map((el) => el.getAttribute('data-testid'));
-    expect(rows).toEqual([
-      'dest-list-row-office-tv', 'dest-list-row-bedroom-tv', 'dest-list-row-guest-tv',
-      'dest-list-more', 'dest-list-row-local',
-    ]);
-    expect(screen.queryByTestId('dest-list-row-speaker-red')).toBeNull();
-    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
-    expect(mediaLog.destListOpened).toHaveBeenCalledWith({ current: 'office-tv', screens: 5 });
+describe('destinationConsequence (pure)', () => {
+  it('says what a play would do there', () => {
+    expect(destinationConsequence({ entry: { snapshot: { state: 'idle' } }, device: office }).text).toBe('Ready');
+    expect(destinationConsequence({ entry: { offline: true }, device: office }).text).toBe('Asleep · will wake');
+    expect(destinationConsequence({
+      entry: { snapshot: { state: 'playing', currentItem: { title: 'Bluey', contentId: 'plex:1' } } }, device: office,
+    }).text).toBe('Playing Bluey · will be replaced');
+    expect(destinationConsequence({
+      entry: { snapshot: { state: 'paused', currentItem: { title: 'Bluey', contentId: 'plex:1' } } }, device: office,
+    }).text).toBe('Paused on Bluey · will be replaced');
+    expect(destinationConsequence({
+      entry: { snapshot: { state: 'playing', currentItem: { title: 'Bluey', contentId: 'plex:1' } } }, device: office, contentId: 'plex:1',
+    }).text).toBe('Playing this · will start over');
   });
 
-  it('More shows the rest in the same list', () => {
+  it('a phone whose app is closed cannot take a one-off play', () => {
+    const phone = { id: 'phone', type: 'phone', content_control: { provider: 'daylight-android' } };
+    expect(destinationConsequence({ entry: null, device: phone, oneOff: true })).toMatchObject({ disabled: true });
+    expect(destinationConsequence({ entry: null, device: phone, oneOff: false })).toMatchObject({ disabled: false });
+  });
+});
+
+describe('currentRowId', () => {
+  it('ticks the aim, This device, or nothing when ▶ asks', () => {
+    expect(currentRowId({ source: 'aim', targetIds: ['office-tv'] })).toBe('office-tv');
+    expect(currentRowId({ source: 'learned', targetIds: ['office-tv'] })).toBe('office-tv');
+    expect(currentRowId({ source: 'here', targetIds: [] })).toBe('local');
+    expect(currentRowId({ source: 'ask', targetIds: [] })).toBeNull();
+  });
+});
+
+describe('DestinationMenu', () => {
+  it('top three screens, More, then This device; another app\'s screen only under More', () => {
     render(tree());
-    openList();
+    open();
+    expect(rowIds()).toEqual([
+      'dest-list-row-bedroom-tv', 'dest-list-row-livingroom-tv', 'dest-list-row-office-tv',
+      'dest-list-more', 'dest-list-row-local',
+    ]);
     act(() => { fireEvent.click(screen.getByTestId('dest-list-more')); });
-    expect(screen.getByTestId('dest-list-row-livingroom-tv')).toBeInTheDocument();
-    expect(screen.getByTestId('dest-list-row-portal')).toBeInTheDocument();
+    expect(screen.getByTestId('dest-list-row-piano-tablet')).toHaveAttribute('data-app-screen', 'piano');
     expect(mediaLog.listMoreExpanded).toHaveBeenCalledWith(expect.objectContaining({ surface: 'dest-list' }));
   });
 
-  it('each row shows its state (Asleep / Playing: <title>) and the current one is ticked', () => {
-    habitsStore().recordScreen('video', ['office-tv']);
-    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['bedroom-tv'], activityAt: Date.now() }));
+  it('an app screen stays under More even when it is the only other one', () => {
+    render(tree({}, fleetValue({ devices: [office, piano] })));
+    open();
+    expect(rowIds()).toEqual(['dest-list-row-office-tv', 'dest-list-more', 'dest-list-row-local']);
+  });
+
+  it('an app screen that is the current choice is shown on top, ticked', () => {
+    render(tree({ checkedId: 'piano-tablet' }));
+    open();
+    expect(screen.getByTestId('dest-list-row-piano-tablet')).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('each row says what a play there would do', () => {
     const store = fakeStore({
       'office-tv': { offline: true },
       'bedroom-tv': { snapshot: { state: 'playing', currentItem: { title: 'Bluey', contentId: 'plex:1' } } },
+      'livingroom-tv': { snapshot: { state: 'idle' } },
     });
-    render(tree(fleetValue({ store })));
-    openList();
-    expect(screen.getByTestId('dest-list-status-office-tv')).toHaveTextContent('Asleep');
-    expect(screen.getByTestId('dest-list-status-bedroom-tv')).toHaveTextContent('Playing: Bluey');
-    expect(screen.getByTestId('dest-list-row-bedroom-tv')).toHaveAttribute('aria-current', 'true');
-    expect(within(screen.getByTestId('dest-list-row-bedroom-tv')).getByLabelText('Current')).toBeInTheDocument();
-    expect(screen.getByTestId('dest-list-row-office-tv')).not.toHaveAttribute('aria-current');
+    render(tree({}, fleetValue({ store })));
+    open();
+    expect(screen.getByTestId('dest-list-status-office-tv')).toHaveTextContent('Asleep · will wake');
+    expect(screen.getByTestId('dest-list-status-bedroom-tv')).toHaveTextContent('Playing Bluey · will be replaced');
+    expect(screen.getByTestId('dest-list-status-livingroom-tv')).toHaveTextContent('Ready');
   });
 
-  it('opening never wakes anything: no request, no aim change, only reads of the fleet store', () => {
-    habitsStore().recordScreen('video', ['office-tv']);
+  it('opening never wakes anything: no request, only reads of the fleet store', () => {
     const store = fakeStore();
-    render(tree(fleetValue({ store })));
-    openList();
-    act(() => { fireEvent.click(screen.getByTestId('dest-list-more')); });
+    render(tree({}, fleetValue({ store })));
+    open();
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(screen.getByTestId('aim-probe')).toHaveTextContent('');
     expect(Object.keys(store).sort()).toEqual(['getEntry', 'subscribeDevice']);
   });
 
-  it('a pick sets the sticky destination, logs from/to/rank, closes, and focus goes back to the box', () => {
-    habitsStore().recordScreen('video', ['office-tv']);
-    render(tree());
-    openList();
-    act(() => { fireEvent.click(screen.getByTestId('dest-list-row-guest-tv')); });
-    expect(screen.getByTestId('aim-probe')).toHaveTextContent('guest-tv');
-    expect(screen.getByTestId('search-destination-chip')).toHaveTextContent('▶ Guest Room TV');
-    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toMatchObject({ targetIds: ['guest-tv'] });
-    expect(mediaLog.destListPicked).toHaveBeenCalledWith({ from: 'unaimed', to: 'guest-tv', rank: 3 });
-    expect(list()).toBeNull();
-    expect(document.activeElement).toBe(screen.getByTestId('search-input'));
+  it('a pick hands back the screens and logs the change once', () => {
+    const onPick = vi.fn();
+    render(tree({ onPick, checkedId: 'local' }));
+    open();
+    act(() => { fireEvent.click(screen.getByTestId('dest-list-row-office-tv')); });
+    expect(onPick).toHaveBeenCalledWith(['office-tv'], { rank: 3 });
+    expect(mediaLog.destListPicked).toHaveBeenCalledTimes(1);
+    expect(mediaLog.destListPicked).toHaveBeenCalledWith(expect.objectContaining({ from: 'local', to: 'office-tv', via: 'header', oneOff: false }));
+    expect(screen.queryByTestId('dest-list')).toBeNull();
   });
 
-  it('picking This device chooses here on purpose (a film ▶ then plays here)', () => {
-    habitsStore().recordScreen('video', ['office-tv']);
-    render(tree());
-    openList();
+  it('This device is always there, one press away', () => {
+    const onPick = vi.fn();
+    render(tree({ onPick, checkedId: 'office-tv' }));
+    open();
     act(() => { fireEvent.click(screen.getByTestId('dest-list-row-local')); });
-    expect(screen.getByTestId('aim-probe')).toHaveTextContent('here');
-    expect(screen.getByTestId('search-destination-chip')).toHaveTextContent('▶ This device');
-    expect(mediaLog.destListPicked).toHaveBeenCalledWith({ from: 'unaimed', to: 'local', rank: 6 });
+    expect(onPick).toHaveBeenCalledWith([], expect.any(Object));
   });
 
-  it('Esc closes the list, keeps the current choice, and returns focus to the box', () => {
-    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['bedroom-tv'], activityAt: Date.now() }));
-    render(tree());
-    openList();
-    // Focus lands on the current row when the list opens.
+  it('a one-off list offers "Choose several screens…" last, and it does not count as a change', () => {
+    const onChooseSeveral = vi.fn();
+    render(tree({ item: { id: 'plex:1', type: 'movie', title: 'Up' }, onChooseSeveral }));
+    open();
+    const rows = rowIds();
+    expect(rows[rows.length - 1]).toBe('dest-list-several');
+    act(() => { fireEvent.click(screen.getByTestId('dest-list-several')); });
+    expect(onChooseSeveral).toHaveBeenCalled();
+    expect(mediaLog.destListPicked).not.toHaveBeenCalled();
+  });
+
+  it('Esc closes without a change', () => {
+    const onPick = vi.fn();
+    render(tree({ onPick, checkedId: 'bedroom-tv' }));
+    open();
     expect(document.activeElement).toBe(screen.getByTestId('dest-list-row-bedroom-tv'));
     act(() => { fireEvent.keyDown(document.activeElement, { key: 'Escape' }); });
-    expect(list()).toBeNull();
-    expect(screen.getByTestId('aim-probe')).toHaveTextContent('bedroom-tv');
-    expect(mediaLog.destListPicked).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(screen.getByTestId('search-input'));
+    expect(screen.queryByTestId('dest-list')).toBeNull();
+    expect(onPick).not.toHaveBeenCalled();
   });
+});
 
-  it('keyboard: ↓ on the ▾ (or on the chip) opens it; Enter on a row picks it', () => {
-    render(tree());
-    act(() => { fireEvent.keyDown(toggle(), { key: 'ArrowDown' }); });
-    expect(list()).not.toBeNull();
-    act(() => { fireEvent.keyDown(document.activeElement, { key: 'Escape' }); });
-    expect(list()).toBeNull();
-
-    act(() => { fireEvent.keyDown(screen.getByTestId('search-destination-chip'), { key: 'ArrowDown' }); });
-    expect(list()).not.toBeNull();
-    const row = screen.getByTestId('dest-list-row-bedroom-tv');
-    act(() => { row.focus(); });
-    // Mantine menu items are buttons: Enter activates them as a click.
-    act(() => { fireEvent.keyDown(row, { key: 'Enter' }); fireEvent.click(row); });
-    expect(screen.getByTestId('aim-probe')).toHaveTextContent('bedroom-tv');
-    expect(list()).toBeNull();
-  });
-
-  it('a click on the chip itself still cycles (the list is the careful option, not a replacement)', () => {
-    habitsStore().recordScreen('video', ['office-tv']);
-    render(tree());
-    fireEvent.click(screen.getByTestId('search-destination-chip'));
-    expect(list()).toBeNull();
-    expect(mediaLog.searchDestinationCycled).toHaveBeenCalledWith(expect.objectContaining({ via: 'click' }));
-  });
-
-  it('a surface that owns the open state (Alt+↓ in the box) drives the same list', () => {
-    render(tree(fleetValue(), { controlled: true }));
-    openList();
-    expect(list()).not.toBeNull();
-    act(() => { fireEvent.click(screen.getByTestId('dest-list-row-bedroom-tv')); });
-    expect(list()).toBeNull();
-    expect(screen.getByTestId('aim-probe')).toHaveTextContent('bedroom-tv');
+describe('app screens never become the destination without a pick', () => {
+  it('a habit on an app screen is not followed', () => {
+    habitsStore().recordScreen('video', ['piano-tablet']);
+    const d = resolvePlayDestination({ learnedIds: ['piano-tablet'], devices: [piano, office], kind: 'video' });
+    expect(d.source).toBe('ask');
+    expect(resolvePlayDestination({ learnedIds: ['office-tv'], devices: [piano, office], kind: 'video' }).source).toBe('learned');
   });
 });

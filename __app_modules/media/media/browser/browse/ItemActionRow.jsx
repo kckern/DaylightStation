@@ -1,9 +1,14 @@
-// One item's row of play controls: the info view's row 1 (owner ruling
-// 2026-11-26), shared with the Browse header (2026-11-27) so a container page
-// and an info page offer the same four controls with the same labels.
+// One item's row of play controls: the info view's row 1, shared with the
+// Browse header so a container page and an info page offer the same controls
+// with the same labels. Since 2026-12-01 (owner: "play(dst) UX consolidated")
+// it is ONE Play control and More ⋯: the Play control is a split button whose
+// main part plays where it says ("Play on Office Screen", "Play here",
+// "Resume on … · 42:10") and whose ▾ opens the destination list
+// (search/DestinationList.jsx) for this one play; the header's destination
+// stays. "Play here" and "Play on…" are rows of that list, not buttons.
 import React, { useState } from 'react';
 import { Text, Button, Group, Menu } from '@mantine/core';
-import { IconPlayerSkipBack, IconPlayerPlayFilled, IconPlayerTrackNext, IconRowInsertTop, IconPlaylistAdd, IconCast, IconRotate, IconDots, IconArrowsShuffle, IconPlaylist, IconPhoto, IconAdjustments, IconHeart, IconHeartFilled, IconEye, IconEyeOff } from '@tabler/icons-react';
+import { IconChevronDown, IconPlayerSkipBack, IconPlayerPlayFilled, IconPlayerTrackNext, IconRowInsertTop, IconPlaylistAdd, IconCast, IconRotate, IconDots, IconArrowsShuffle, IconPlaylist, IconPhoto, IconAdjustments, IconHeart, IconHeartFilled, IconEye, IconEyeOff } from '@tabler/icons-react';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { useContentDispatch } from "../search/useContentDispatch.js";
 import { ItemDestinationPicker } from "../actions/ItemDestinationPicker.jsx";
@@ -21,6 +26,7 @@ import { usePlayDestination } from "../habits/usePlayDestination.js";
 import { usePlayingOn } from "../fleet/usePlayingOn.js";
 import { usePhoneKeeps } from "../cast/usePhoneKeeps.jsx";
 import { containerLaunch } from "../lib/mediaPlayContext.js";
+import { DestinationMenu, currentRowId } from "../search/DestinationList.jsx";
 
 // More ⋯ entries keep the test ids their buttons had before the owner's
 // 2026-11-26 ruling moved them here.
@@ -101,15 +107,15 @@ function DetailMoreMenu({ contentId, entries, qualitySummary: summary, playNextH
 
 
 const DEFAULT_TEST_IDS = Object.freeze({
-  row: 'detail-row-one', play: 'detail-play-now', playHere: 'detail-play-here', playOn: 'detail-play-on',
+  row: 'detail-row-one', play: 'detail-play-now', choose: 'detail-play-choose',
   more: 'detail-more', moreMenu: 'detail-more-menu', menu: MORE_TEST_ID,
 });
 
 /**
- * Row 1 of the info view (owner ruling 2026-11-26), shared with the Browse
- * header so both pages offer the same four controls: the amber
- * "▶ Play on <dest>" (Start over on <screen> when the item is already there),
- * Play here, Play on…, and More ⋯ from the one menu table.
+ * Row 1 of the info view, shared with the Browse header: the amber Play
+ * control ("▶ Play on <dest>", Start over on <screen> when the item is
+ * already there) with its ▾ destination list, and More ⋯ from the one menu
+ * table.
  *
  * `testIds` renames the controls for another page (Browse keeps its
  * `browse-dispatch-*` ids); `stopPreview` runs before any verb that sends the
@@ -120,6 +126,7 @@ export function ItemActionRow({
   playRef = null, stopPreview = () => {}, testIds = DEFAULT_TEST_IDS, surface = 'detail',
 }) {
   const [oneShot, setOneShot] = useState(null);
+  const [chooseOpen, setChooseOpen] = useState(false);
   const { dispatchLeafVerb, playContainerAsQueue, addContainerToQueue } = useContentDispatch();
   // A collection plays as a whole, replacing the queue (Browse's ▶ before
   // 2026-11-27 did the same); a leaf plays through the household verbs.
@@ -157,49 +164,77 @@ export function ItemActionRow({
   const playLabel = on ? `Start over on ${on.name}`
     : cont ? `${cont.label}${elsewhere ? ` on ${whereName}` : where.source === 'ask' ? ' on…' : ' here'}`
       : resumable ? resumeLabel(sentence, resumeAt) : sentence;
-  const playContinue = () => {
+  // Play the next part; `targetIds` when one was picked from the list.
+  const playContinue = (targetIds = null) => {
     const episode = { id: cont.contentId, title: cont.title, type: 'episode', itemType: 'leaf' };
     mediaLog.collectionContinued({ collectionId: contentId, contentId: cont.contentId, label: cont.label });
     // The next episode is started from inside its show's page.
-    const inside = { ...from, launchedFrom: containerLaunch(contentId, item) };
+    const inside = { ...from, launchedFrom: containerLaunch(contentId, item), ...(targetIds ? { targetIds } : {}) };
     if (dispatchLeafVerb('playNow', cont.contentId, episode, inside) === 'ask') setOneShot({ kind: 'playOn', item: episode, ...inside });
   };
+  // ▶ asks where (nothing chosen, a film): the main part opens the list too.
+  const asks = !on && where.source === 'ask';
+  // One play on the screens picked from the ▾ list ([] = here).
+  const playOn = (targetIds) => {
+    stopPreview();
+    if (cont) { playContinue(targetIds); return; }
+    if (collection) { playContainerAsQueue(contentId, item, { ...from, targetIds }); return; }
+    run('playNow', item, { entry, entryPoint: from.entry, targetIds });
+  };
+  const title = item?.title ? String(item.title) : null;
   return (
     <>
       <Group className="detail-actions detail-row-one" gap="sm" data-testid={ids.row}>
-        <Button
-          data-testid={ids.play}
-          className="detail-play-primary"
-          ref={playRef}
-          onKeyDown={(e) => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }}
-          leftSection={on ? <IconRotate size={18} /> : elsewhere ? <IconCast size={18} /> : <IconPlayerPlayFilled size={18} />}
-          loading={(!collection && pendingResume) || starting}
-          data-busy={starting || undefined}
-          onClick={() => {
-            stopPreview();
-            if (on) { startOverOn(on, contentId); return; }
-            if (cont) { playContinue(); return; }
-            const route = collection ? playWhole() : run('playNow', item, { entry, entryPoint: from.entry });
-            if (route === 'ask') setOneShot({ kind: 'playOn', item, ...from });
-          }}
-        >
-          {playLabel}
-        </Button>
-        {/* Play here whenever ▶ goes to a screen: the aim's, or the one the
-            item is already on (where PLAY is Start over). */}
-        {(elsewhere || on) && (
+        <Button.Group className="detail-play-split">
           <Button
-            data-testid={ids.playHere}
-            variant="default"
-            onClick={() => { stopPreview(); dispatchLeafVerb('playNow', contentId, item, { ...from, targetIds: [] }); }}
+            data-testid={ids.play}
+            className="detail-play-primary"
+            ref={playRef}
+            onKeyDown={(e) => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }}
+            leftSection={on ? <IconRotate size={18} /> : elsewhere ? <IconCast size={18} /> : <IconPlayerPlayFilled size={18} />}
+            loading={(!collection && pendingResume) || starting}
+            data-busy={starting || undefined}
+            onClick={() => {
+              stopPreview();
+              if (asks) { setChooseOpen(true); return; }
+              if (on) { startOverOn(on, contentId); return; }
+              if (cont) { playContinue(); return; }
+              const route = collection ? playWhole() : run('playNow', item, { entry, entryPoint: from.entry });
+              if (route === 'ask') setChooseOpen(true);
+            }}
           >
-            {MENU_LABELS.playHere}
+            {playLabel}
           </Button>
-        )}
-        {/* When ▶ itself asks where ("Play on…"), a second Play on… says the same thing twice. */}
-        {!(where.source === 'ask' && !on) && (
-          <Button variant="default" data-testid={ids.playOn} onClick={() => { stopPreview(); setOneShot({ kind: 'playOn', item, ...from }); }}>{MENU_LABELS.playOn}</Button>
-        )}
+          <DestinationMenu
+            opened={chooseOpen}
+            onOpenChange={setChooseOpen}
+            item={item}
+            checkedId={on ? null : currentRowId(where)}
+            onPick={(targetIds) => playOn(targetIds)}
+            onChooseSeveral={() => { stopPreview(); setOneShot({ kind: 'playOn', item, ...from }); }}
+            heading={title ? `Play ${title} on` : 'Play on'}
+            via="play-control"
+            testId={`${ids.choose}-list`}
+            target={(
+              <Button
+                data-testid={ids.choose}
+                className="detail-play-primary detail-play-choose"
+                aria-label={title ? `Choose where to play ${title}` : 'Choose where to play'}
+                title="Choose where to play"
+                aria-haspopup="menu"
+                aria-expanded={chooseOpen}
+                px={10}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowDown' || chooseOpen) return;
+                  e.preventDefault();
+                  setChooseOpen(true);
+                }}
+              >
+                <IconChevronDown size={18} aria-hidden />
+              </Button>
+            )}
+          />
+        </Button.Group>
         <DetailMoreMenu
           contentId={contentId}
           testIds={ids}

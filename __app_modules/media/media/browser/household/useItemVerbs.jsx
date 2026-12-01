@@ -77,7 +77,10 @@ export function useItemVerbs() {
         push('detail', { contentId: item.id });
         return 'detail';
       case 'playNow': {
-        const route = collection ? playContainerAsQueue(item.id, item, from) : playLeaf(item, ctx.entry, from);
+        // `ctx.targetIds`: one play somewhere else, picked from the
+        // destination list (the remembered destination stays).
+        const at = Array.isArray(ctx.targetIds) ? { ...from, targetIds: ctx.targetIds } : from;
+        const route = collection ? playContainerAsQueue(item.id, item, at) : playLeaf(item, ctx.entry, at);
         // A film nobody has chosen a screen for: ask where (Play on…).
         if (route === 'ask') { setOneShot({ kind: 'playOn', item, ...from }); return 'picker'; }
         return route;
