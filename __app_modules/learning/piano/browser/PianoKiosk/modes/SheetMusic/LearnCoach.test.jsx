@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import KeyboardOnlyContext from './office/KeyboardOnlyContext.js';
 import { PianoFullscreenProvider, usePianoFullscreen } from '../../PianoFullscreenContext.jsx';
-import LearnCoach, { coachTempoTrack, passageDrill, passFills, recoveryWording, nextName, silverReplayStart } from './LearnCoach.jsx';
+import LearnCoach, { AUTO_STEP_CLEAN, coachTempoTrack, nextRungOffer, passageDrill, passFills, recoveryWording, nextName, silverReplayStart } from './LearnCoach.jsx';
 import { applyCoachEvent, coachFeedback, coachTaskKey, createCoachPlan, projectCoach, silverBarProgress, silverBarWords } from '../../../../../../../shared/music/learnCoach.mjs';
 import { OLD_SILVER_POLICY } from '../../../../../../../shared/music/__fixtures__/oldSilverPolicy.mjs';
 const h = vi.hoisted(() => ({ profile: 'guest', lab: null, labs: 0,
@@ -429,6 +429,65 @@ describe('the chosen tempo on a coached step', () => {
   expect(screen.getByText(`Back to ${timed.tempoPercent}%`)).toBeInTheDocument();
   // No smaller step is offered for a miss at a chosen tempo.
   expect(screen.queryByRole('button', { name: /slower|^Practice / })).toBeNull();
+ });
+ describe('the next-rung offer (Stage 6, Task 17)', () => {
+  const together = () => segment.skills.find((s) => s.skill === `timed-${ladder[0]}`);
+  const clean = { criteria: { completeness: 1, cleanliness: 1, placement: 1 } };
+  const nextStop = () => coachTempoTrack(segment, together()).stops.find((stop) => stop > together().tempoPercent);
+  it('offers the next stop of the step\'s own tempo track after a clean cued pass', () => {
+   expect(nextStop()).toBeGreaterThan(together().tempoPercent);
+   expect(nextRungOffer({ task: together(), result: clean, passage: segment })).toEqual({ percent: nextStop() });
+   // One hand with the beat climbs its own track.
+   const right = segment.skills.find((s) => s.skill === `timed-${ladder[0]}-rh`);
+   expect(nextRungOffer({ task: right, result: clean, passage: segment })).toEqual({ percent: coachTempoTrack(segment, right).stops.find((stop) => stop > right.tempoPercent) });
+  });
+  it('offers nothing on rhythm, no-beat, warm-up, review, free or drill tasks, a take under AUTO_STEP_CLEAN, the top rung, or a chosen-tempo take', () => {
+   const base = together();
+   const none = (task, result = clean) => expect(nextRungOffer({ task, result, passage: segment })).toBeNull();
+   none(step('rhythm'));
+   none({ ...base, mode: 'free', tempoPercent: null, reason: 'no-beat', parent: base, depth: 1 });
+   none({ ...base, mode: 'free', tempoPercent: null, reason: 'warm-up' });
+   none({ ...base, review: true, reason: 'freshness' });
+   none(step('together'));
+   none({ ...base, reason: 'slower-beat', parent: base, depth: 1 });
+   none(base, { criteria: { completeness: 1, cleanliness: AUTO_STEP_CLEAN - 0.05, placement: 1 } });
+   none(step('mastery'));
+   none({ ...base, tempoPercent: nextStop(), stepTempoPercent: base.tempoPercent });
+   expect(nextRungOffer({ task: base, result: { criteria: { completeness: 1, cleanliness: AUTO_STEP_CLEAN, placement: 1 } }, passage: segment })).toEqual({ percent: nextStop() });
+  });
+  it('a clean pass offers "Try it faster"; taking it plays the next take at that stop, and a pass tests the step out', async () => {
+   const coach = goldCoach();
+   const view = render(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   act(() => h.lab.onPickStep({ id: together().key }));
+   await act(async () => { h.lab.onStarted(); h.lab.onOutcome({ ...passed, assessmentId: 'n1' }, { tempoPercent: together().tempoPercent }); });
+   view.rerender(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   // The step needs two good takes: its next rep waits, with the offer beside it.
+   expect(h.lab.coachingTask.key).toBe(together().key);
+   const offer = screen.getByRole('button', { name: `Try it faster · ${nextStop()}%` });
+   expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.next-rung-offer', expect.objectContaining({ from: together().tempoPercent, to: nextStop() }));
+   fireEvent.click(offer);
+   expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.next-rung-taken', expect.objectContaining({ from: together().tempoPercent, to: nextStop() }));
+   expect(h.lab.tempoChoice.value).toBe(nextStop());
+   expect(screen.queryByRole('button', { name: /Try it faster/ })).toBeNull();
+   await act(async () => { h.lab.onStarted(); h.lab.onOutcome({ ...passed, assessmentId: 'n2' }, { tempoPercent: nextStop() }); });
+   const played = coach.record.mock.calls.at(-1)[0];
+   expect(played).toMatchObject({ tempoPercent: nextStop(), stepTempoPercent: together().tempoPercent });
+   const after = coach.projection.segments[0].skills;
+   expect(after.find((s) => s.key === together().key).ready).toBe(true);
+   // A chosen-tempo pass offers no further rung.
+   view.rerender(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   expect(screen.queryByRole('button', { name: /Try it faster/ })).toBeNull();
+  });
+  it('a pass under AUTO_STEP_CLEAN offers nothing', async () => {
+   const coach = goldCoach();
+   const view = render(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   act(() => h.lab.onPickStep({ id: together().key }));
+   const rough = { ...passed, assessmentId: 'r1', criteria: { completeness: 1, cleanliness: 0.85, placement: 1 } };
+   await act(async () => { h.lab.onStarted(); h.lab.onOutcome(rough, { tempoPercent: together().tempoPercent }); });
+   view.rerender(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   expect(h.lab.coachingTask.key).toBe(together().key);
+   expect(screen.queryByRole('button', { name: /Try it faster/ })).toBeNull();
+  });
  });
  it('Skip rhythm lives on the result card: offered after any miss, never in the header', async () => {
   const coach = goldCoach();

@@ -503,6 +503,18 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   pass card says `Passed at 75%` / `Everything up to 75% done`. A miss at a chosen tempo changes nothing
   (no step is charged, no smaller step offered); two in a row go back to the step's tempo, and the
   result line says `Back to 50%` (`piano.learn.tempo.snap-back`).
+- **Next rung offer** (Stage 6, the "Auto BPM" idea, as an offer and never an automatic jump). After a passing take of
+  a plan Gold step at its own tempo whose cleanliness is at least `AUTO_STEP_CLEAN` (0.9), while that step's next take
+  waits, the status line shows one touch button **Try it faster · 60%**: the next stop of the step's own tempo track
+  (`nextRungOffer` in `LearnCoach.jsx`, from `coachTempoTrack`, so the plan's rungs, never a list). Tapping it sets the
+  track to that stop; the take that follows is an ordinary chosen-tempo take, so the test-out rules above apply
+  unchanged (a pass tests the step out, a miss changes nothing). Never offered on the rhythm step, the no-beat step, the
+  warm-up, a review, a free or beat task, a recovery drill, a take already at a chosen tempo, or the top rung (score
+  tempo). The pass card itself is a 2.2 s cover that takes no touch (`RepInterstitial`), so the button stands on the
+  status line under it and stays until a take starts or another step is chosen; when the pass clears the step, the
+  next step is faster anyway and nothing is offered. **Touch only:** the office keyboard-only menu has no free key
+  (`office/officeMenu.js` is full, C4 to C5), so the office screen does not draw it. Logs
+  `piano.learn.coach.next-rung-offer` `{ from, to }` when shown and `piano.learn.coach.next-rung-taken` on the tap.
 - **Click volume** (`LearnClickVolume.jsx`): one button, a speaker with level bars, opening an opaque
   sheet of four big level pictures (Soft · Medium · Loud · Max). Each tap sounds two clicks at that
   level (`playClickPair`) and closes the sheet; usable mid-take. Persisted as before (`clickLevel.js`).

@@ -140,6 +140,25 @@ export function coachTempoTrack(passage, task) {
   return { stops: tempoTrackStops({ ladder, stepPercent: task.tempoPercent, floor }), ladder, earned, stepPercent: task.tempoPercent };
 }
 
+/** A cued Gold pass at least this clean is offered the next stop of its tempo track (Stage 6, Task 17). */
+export const AUTO_STEP_CLEAN = 0.9;
+/**
+ * THE NEXT-RUNG OFFER (Stage 6, Task 17; the Melodics "Auto BPM" idea, as an OFFER, never an automatic jump): after a PASSING
+ * take of a plan Gold step at its own tempo with cleanliness at least AUTO_STEP_CLEAN, `{ percent }` is the next stop of the
+ * step's tempo track (`coachTempoTrack`, the plan's own rungs, never a list here). Taking it is the chosen-tempo path, so the
+ * coach's test-out rules apply unchanged. Null for the rhythm step, the no-beat step, the warm-up, a review, a free or beat
+ * task, a recovery drill, a take already at a chosen tempo, and the top rung. The caller passes passed takes only.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- pure rule is exported for focused contract tests
+export function nextRungOffer({ task, result, passage }) {
+  if (!task || task.mode !== 'cued' || !isGoldWork(task) || task.rhythm || task.reason || task.review || task.parent || (task.depth ?? 0) > 0) return null;
+  if (Number.isFinite(task.stepTempoPercent) || !Number.isFinite(task.tempoPercent)) return null;
+  const cleanliness = result?.criteria?.cleanliness;
+  if (!(Number.isFinite(cleanliness) && cleanliness >= AUTO_STEP_CLEAN)) return null;
+  const next = coachTempoTrack(passage, task)?.stops.find((stop) => stop > task.tempoPercent);
+  return Number.isFinite(next) ? { percent: next } : null;
+}
+
 /** A step the child cannot start yet: its picture, dimmed, under a small lock. */
 const lockedIcon = (icon) => <span className="piano-learn-coach__locked">{icon}<Icon name="lock" className="piano-learn-coach__lock" /></span>;
 
@@ -233,6 +252,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const [choice, setChoice] = useState(null);
   // Misses in a row at a chosen tempo, and on the rhythm step, by step key: two of either changes what is offered.
   const [misses, setMisses] = useState({});
+  // The next-rung offer (Task 17) after a clean pass: { id, key, from, to }, drawn while that step's next take waits.
+  const [offer, setOffer] = useState(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
@@ -307,7 +328,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
 
   const begin = (wanted) => {
     setHolding(false); setHoldWords(null); afterHold.current = null;
-    setSelected(wanted ?? null); setRun(null); setResult(null); setMoment(null);
+    setSelected(wanted ?? null); setRun(null); setResult(null); setMoment(null); setOffer(null);
     if (wanted) {
       setLane(inGoldLane(wanted) ? 'gold' : null);
       // A review shares its step's key, but playing it again is the review, not Silver practice.
@@ -319,7 +340,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const started = () => {
     const playing = taskRef.current;
     if (!playing) return;
-    setRun(playing); setResult(null);
+    setRun(playing); setResult(null); setOffer(null);
     // A new take began under a held pass (Listen, a restart): the hold is over, and its pending advance is stale.
     if (holdingRef.current) { setHolding(false); setHoldWords(null); setMoment(null); }
     afterHold.current = null;
@@ -371,6 +392,9 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     if (backTo != null) { setChoice(null); setMisses((counts) => ({ ...counts, [step.key]: 0 }));
       logger.info('piano.learn.tempo.snap-back', { scoreId: score.id, passageId: segment.id, skill: step.skill, from: playedTempo, to: backTo }); }
     if (passed) setChoice(null);
+    // A clean pass of a Gold step at its own tempo offers the next stop of its track (never a chosen-tempo take).
+    const rung = passed && !chosen ? nextRungOffer({ task: played, result: raw, passage: projected }) : null;
+    setOffer(rung ? { id: raw.assessmentId, key: step.key, from: step.tempoPercent, to: rung.percent } : null);
     if (passed) { if (held) setHolding(true); setMoment({ id: raw.assessmentId, task: played, step, raw, was: { silver: Boolean(certification.silver), gold: Boolean(certification.gold), flower: Boolean(projected?.flower) } }); setResult(null); }
     else if (raw.verdict?.passed === true) {
       // The run took this take as a pass (a "close" Silver take included) and showed no result card, so a "try again" card
@@ -565,7 +589,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       logger.info('piano.learn.coach.skip', { userId: coach.profileId, scoreId: score.id, passageId: segment.id, from: from.skill, to: wanted.skill, mode: skipMode });
     }
     setHolding(false); setHoldWords(null); afterHold.current = null;
-    setSelected(wanted); setRun(null); setResult(null); setMoment(null); setLane(isGoldWork(wanted) ? 'gold' : null);
+    setSelected(wanted); setRun(null); setResult(null); setMoment(null); setOffer(null); setLane(isGoldWork(wanted) ? 'gold' : null);
     setReplayKey(certification.silver && !isGoldWork(wanted) ? wanted.key : null);
     setRunNumber((number) => number + 1);
   }, [projected, access, skipMode, coach.profileId, logger, score.id, segment.id, certification.silver]);
@@ -608,6 +632,21 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   // THE COACH RAIL'S ENDS (LearnLab `railStart` / `railEnd`, 2026-11-24): the piece's passages as coins,
   // this unit ringed (a tap opens one), and the level ladder with its word (a tap opens the board).
   const keyOnly = useKeyboardOnly();
+  // THE NEXT-RUNG OFFER (Task 17): while the passed step's next take waits, one touch button sets the track to the next stop.
+  // The pass card is a 2.2 s cover that takes no touch (RepInterstitial), so the button stands on the status line under it and
+  // stays until a take starts or another step is chosen. Touch only: the office menu has no free key (officeMenu.js is full,
+  // C4..C5), so the office screen does not draw it.
+  const offerShown = !keyOnly && offer && task && offer.key === task.key && !run && chosenPercent == null ? offer : null;
+  useEffect(() => {
+    if (offerShown) logger.info('piano.learn.coach.next-rung-offer', { scoreId: score.id, passageId: segment.id, skill: task?.skill ?? null, from: offerShown.from, to: offerShown.to });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once per offered pass
+  }, [offerShown?.id]);
+  const takeOffer = () => {
+    logger.info('piano.learn.coach.next-rung-taken', { scoreId: score.id, passageId: segment.id, skill: task.skill, from: offerShown.from, to: offerShown.to });
+    setChoice({ key: task.key, percent: offerShown.to }); setOffer(null);
+  };
+  const offerButton = offerShown ? <button type="button" className="piano-learn-lab__action" aria-label={`Try it faster · ${offerShown.to}%`} onClick={takeOffer}>
+    <span>Try it faster · {offerShown.to}%</span></button> : null;
   // Another unit of this piece is due a review (Stage 4): one line that recommends it, with a button that opens it. Never forced,
   // and not over a take in progress.
   const queued = !thisReview && dueReviews[0]?.passageId !== segment.id ? dueReviews[0] ?? null : null;
@@ -666,7 +705,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     {loaded && material ? <LearnLab key={`${runNumber}:${task.key}`} score={score} revision={plan.fingerprint} segment={material.segment} rung={material.rung}
       coachingTask={task} assist={takeAssist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
-      extraControls={keyOnly || result ? null : <>{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
+      extraControls={keyOnly || result ? null : <>{offerButton}{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
       onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} onHoldEnd={endHold} holdCaption={holdWords} player={player} {...railProps}
       onListen={() => onListen?.(task)}
       tempo={{ ...tempo, tempoMap: plan.tempoMap, adjustable: false }} feedback={feedback}
