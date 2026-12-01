@@ -284,10 +284,28 @@ export function wrongEventState(event) {
 /** The events the run asks for: the bank instance's, or the compiled score's. One source for the hold, the badges and the log. */
 const askEventsOf = (instance, snapshot) => (instance ? instance.events : (snapshot.expectation?.events ?? []));
 
-/** A lifted finger answers nothing, so it must not take the after-wrong hint away. */
+/**
+ * Matcher events (assessmentAttempt.js) that mean the owed note is answered or gone:
+ * the onset completed (`onset_complete`, `offbeat` on a timed claim), a span or the
+ * take finished, or a cued take's clock passed it (`miss`). A plain `hit` is part of
+ * a chord and leaves the rest still owed, so it is not here.
+ */
+const HINT_PROGRESS = new Set(['onset_complete', 'offbeat', 'span_complete', 'attempt_complete', 'miss', 'integrity_error']);
+const HINT_ENDED = new Set(['complete', 'terminated']);
+
+/**
+ * Once a wrong key reveals the answer it stays revealed until the answer is played
+ * (owner, 2026-12-01). Hands moving — a lifted key, part of a chord held, a wrong
+ * chord still down — is not progress and keeps the hint. Drawing only: nothing
+ * here touches scoring.
+ */
 export function nextLastWrong(previous, event) {
-  if (event?.type === 'ignored' && event.reason === 'held_released') return previous;
-  return wrongEventState(event);
+  if (event?.type === 'wrong') return wrongEventState(event);
+  if (!previous) return null;
+  if (HINT_PROGRESS.has(event?.type)) return null;
+  if (event?.type === 'ignored' && HINT_ENDED.has(event.reason)) return null;
+  if (event?.eventId != null && previous.eventId != null && event.eventId !== previous.eventId) return null;
+  return previous;
 }
 
 /** Identifies the held keys and each key's latest strike, so a re-strike is observed. */

@@ -67,8 +67,51 @@ describe('hands-together input helpers', () => {
     const { nextLastWrong } = await import('./ExerciseRun.jsx');
     const wrong = { midi: 61, eventId: 'a' };
     expect(nextLastWrong(wrong, { type: 'ignored', reason: 'held_released' })).toBe(wrong);
-    expect(nextLastWrong(wrong, { type: 'hit', eventId: 'a' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'onset_complete', eventId: 'a' })).toBeNull();
     expect(nextLastWrong(null, { type: 'wrong', midi: 62, eventId: 'b' })).toEqual({ midi: 62, eventId: 'b' });
+  });
+
+  // Owner rule (2026-12-01): once a wrong key reveals the answer, it stays
+  // revealed until the answer is played. Hands moving is not progress.
+  it('keeps the hint while hands move, and clears it only when the owed note is played', async () => {
+    const { nextLastWrong } = await import('./ExerciseRun.jsx');
+    const wrong = { midi: 62, eventId: 'b' };
+    expect(nextLastWrong(wrong, { type: 'partial', eventId: 'b', held: [69] })).toBe(wrong);
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'held_wrong_latched' })).toBe(wrong);
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'held_released' })).toBe(wrong);
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'tie_restrike' })).toBe(wrong);
+    // Part of a chord played: the rest is still owed, so the hint stays.
+    expect(nextLastWrong(wrong, { type: 'hit', eventId: 'b' })).toBe(wrong);
+    expect(nextLastWrong(wrong, { type: 'wrong', midi: 64, eventId: 'b' })).toEqual({ midi: 64, eventId: 'b' });
+    expect(nextLastWrong(wrong, { type: 'onset_complete', eventId: 'b' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'span_complete', spanId: 's1' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'attempt_complete' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'complete' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'terminated' })).toBeNull();
+    // A cued take moves on by the clock: the owed note's miss ends the hint.
+    expect(nextLastWrong(wrong, { type: 'miss', eventId: 'b', noteId: 'n1' })).toBeNull();
+    // The cursor left the note: any event naming another owed event clears it.
+    expect(nextLastWrong(wrong, { type: 'partial', eventId: 'c', held: [60] })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'hit', eventId: 'c' })).toBeNull();
+    expect(nextLastWrong(null, { type: 'partial', eventId: 'b', held: [69] })).toBeNull();
+  });
+
+  it('replays the field take: the hint stays from the wrong key until the chord completes', async () => {
+    const { nextLastWrong } = await import('./ExerciseRun.jsx');
+    const take = [
+      [{ type: 'partial', eventId: 'e7', held: [69] }, null],
+      [{ type: 'wrong', eventId: 'e7', midi: 50 }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'partial', eventId: 'e7', held: [69, 50] }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'ignored', reason: 'held_released' }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'ignored', reason: 'held_released' }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'partial', eventId: 'e7', held: [57, 66, 69] }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'onset_complete', eventId: 'e7' }, null],
+    ];
+    let state = null;
+    for (const [event, expected] of take) {
+      state = nextLastWrong(state, event);
+      expect(state, `${event.type} ${event.reason ?? ''}`).toEqual(expected);
+    }
   });
 
   it('hands over only the armed chord and marks other down keys as baseline', async () => {
