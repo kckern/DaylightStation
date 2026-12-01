@@ -4,6 +4,7 @@ import { render, screen, act } from '@testing-library/react';
 import { CastTargetProvider, CAST_TARGET_KEY } from "./CastTargetProvider.jsx";
 import { useCastTarget } from "./useCastTarget.js";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
+import { usePlayDestination } from "../habits/usePlayDestination.js";
 
 vi.mock("../logging/mediaLog.js", () => {
   const stub = new Proxy({}, { get: (target, key) => (target[key] ??= vi.fn()) });
@@ -81,20 +82,28 @@ describe('CastTargetProvider', () => {
     expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toEqual({ mode: 'transfer', targetIds: ['a', 'b'], here: false });
   });
 
-  it('This device is an explicit, persisted choice distinct from nothing aimed', () => {
+  it('an old record that aimed nowhere is read as This device, once', () => {
     localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: [], here: false }));
     const { unmount } = render(<CastTargetProvider><Probe /></CastTargetProvider>);
+    expect(screen.getByTestId('here')).toHaveTextContent('here');
+    expect(mediaLogStub.aimRestored).toHaveBeenCalledWith(expect.objectContaining({ migrated: true }));
+    expect(JSON.parse(localStorage.getItem(CAST_TARGET_KEY))).toEqual({ mode: 'transfer', targetIds: [], here: true });
+    unmount();
+    mediaLogStub.aimRestored.mockClear();
+    render(<CastTargetProvider><Probe /></CastTargetProvider>);
+    expect(mediaLogStub.aimRestored).toHaveBeenCalledWith(expect.objectContaining({ migrated: false }));
+  });
+
+  it('This device is a persisted choice; aiming at a screen ends it; Start fresh returns to it', () => {
+    const { unmount } = render(<CastTargetProvider><Probe /></CastTargetProvider>);
+    act(() => { screen.getByTestId('set-two').click(); });
     expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
     act(() => { screen.getByTestId('set-here').click(); });
     expect(screen.getByTestId('here')).toHaveTextContent('here');
-    expect(screen.getByTestId('targets')).toHaveTextContent('');
     unmount();
-
     const second = render(<CastTargetProvider><Probe /></CastTargetProvider>);
     expect(screen.getByTestId('here')).toHaveTextContent('here');
-    // Aiming at a screen ends it; Start fresh returns to This device.
     act(() => { screen.getByTestId('set-two').click(); });
-    expect(screen.getByTestId('here')).toHaveTextContent('unaimed');
     act(() => { screen.getByTestId('clear').click(); });
     expect(screen.getByTestId('here')).toHaveTextContent('here');
     second.unmount();
@@ -122,15 +131,46 @@ describe('CastTargetProvider', () => {
 
   it('a restored aim at another app\'s screen is let go, and the destination is This device', () => {
     localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['piano-tablet'] }));
-    const fleet = { devices: [{ id: 'piano-tablet', name: 'Piano Tablet', appScreen: 'piano' }] };
+    // The roster has not arrived: the app-screen list alone decides.
+    const fleet = { devices: [], appScreens: new Map([['piano-tablet', 'piano']]), appScreensStatus: 'loaded' };
     render(<FleetContext.Provider value={fleet}><CastTargetProvider><Probe /></CastTargetProvider></FleetContext.Provider>);
     expect(screen.getByTestId('targets')).toHaveTextContent('');
     expect(screen.getByTestId('here')).toHaveTextContent('here');
     expect(mediaLogStub.aimAppScreenReleased).toHaveBeenCalledWith({ targetIds: ['piano-tablet'], kept: [] });
   });
 
+  it('until the app-screen list answers, a restored aim is unconfirmed and ▶ asks instead of sending', () => {
+    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['piano-tablet'] }));
+    const piano = { id: 'piano-tablet', name: 'Piano Tablet', type: 'android-tablet', content_control: { provider: 'fully-kiosk' } };
+    const FILM = { id: 'plex:1', type: 'movie' };
+    function Where() {
+      const { unconfirmed } = useCastTarget();
+      const { destinationFor } = usePlayDestination();
+      return <span data-testid="where">{`${unconfirmed ? 'unconfirmed' : 'confirmed'}:${destinationFor(FILM).source}`}</span>;
+    }
+    const tree = (fleet) => <FleetContext.Provider value={fleet}><CastTargetProvider><Where /><Probe /></CastTargetProvider></FleetContext.Provider>;
+    const view = render(tree({ devices: [piano], appScreens: new Map(), appScreensStatus: 'loading' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('unconfirmed:ask');
+    expect(screen.getByTestId('targets')).toHaveTextContent('piano-tablet');
+    view.rerender(tree({ devices: [piano], appScreens: new Map([['piano-tablet', 'piano']]), appScreensStatus: 'loaded' }));
+    expect(screen.getByTestId('targets')).toHaveTextContent('');
+    expect(screen.getByTestId('where')).toHaveTextContent('confirmed:here');
+  });
+
+  it('when the app-screen list cannot be read, a restored aim is kept (the config is unknowable)', () => {
+    localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['piano-tablet'] }));
+    const piano = { id: 'piano-tablet', name: 'Piano Tablet', type: 'android-tablet', content_control: { provider: 'fully-kiosk' } };
+    function Where() {
+      const { destinationFor } = usePlayDestination();
+      return <span data-testid="where">{destinationFor({ id: 'plex:1', type: 'movie' }).source}</span>;
+    }
+    render(<FleetContext.Provider value={{ devices: [piano], appScreens: new Map(), appScreensStatus: 'failed' }}><CastTargetProvider><Where /><Probe /></CastTargetProvider></FleetContext.Provider>);
+    expect(screen.getByTestId('targets')).toHaveTextContent('piano-tablet');
+    expect(screen.getByTestId('where')).toHaveTextContent('aim');
+  });
+
   it('another app\'s screen picked on this page stays the destination', () => {
-    const fleet = { devices: [{ id: 'piano-tablet', name: 'Piano Tablet', appScreen: 'piano' }] };
+    const fleet = { devices: [{ id: 'piano-tablet', name: 'Piano Tablet', appScreen: 'piano' }], appScreens: new Map([['piano-tablet', 'piano']]), appScreensStatus: 'loaded' };
     function PickPiano() {
       const { setTargets, targetIds } = useCastTarget();
       return <button data-testid="pick" onClick={() => setTargets(['piano-tablet'])}>{targetIds.join(',')}</button>;

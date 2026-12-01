@@ -277,7 +277,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   // where the ▶ only ever adds there).
   const rowLabelsWithChoice = useCallback((item) => {
     const labels = rowLabelsFor(item);
-    if (addTo || !labels || !labels.playIconOnly) return labels;
+    if (addTo || !labels || !labels.playChoice) return labels;
     return {
       ...labels,
       wrapPlay: (button) => (

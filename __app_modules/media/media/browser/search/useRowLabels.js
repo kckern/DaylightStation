@@ -92,6 +92,9 @@ export function useRowLabels() {
       playHere: elsewhere ? 'Play here' : null,
       playElsewhere: elsewhere,
       playIconOnly: true,
+      // The ▶ offers the destination list on a right-click or hold (the
+      // surface wraps it, search/PlayChoice.jsx), Continue rows included.
+      playChoice: true,
       playAsks: where.source === 'ask',
       queueWhere: elsewhere ? short : null,
       subtitle,

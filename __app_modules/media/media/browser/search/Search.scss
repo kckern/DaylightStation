@@ -286,15 +286,24 @@
   padding: 4px var(--mantine-spacing-xs);
 }
 
-// A row's ▶ names where it plays ("▶ Office Screen"). On a phone that name
-// costs the title its room — three Sonic films all read "Sonic the Hed…" —
-// and the title is how the right one is told apart. Below 480 px the ▶ is a
-// 44 px icon button; its spoken name and tooltip still say where it plays,
-// and the detail page (a tap away) spells it out.
+// A row's ▶ is an icon named for where it plays (the header says where once).
+// On a phone, in search and in Browse alike, it is a 44 px target both ways;
+// a labelled ▶ (Continue S2E7) keeps 44 px of height and shows its icon only,
+// since the title needs the room — its spoken name still says it all.
 @media (max-width: 479px) {
-  .search-mode .result-play-label {
+  .search-mode .result-play-icon,
+  .browse-row .result-play-icon {
     width: 44px;
     min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .search-mode .result-play-label:not(.result-play-icon),
+  .browse-row .result-play-label:not(.result-play-icon) {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
     padding-inline: 0;
     justify-content: center;
 

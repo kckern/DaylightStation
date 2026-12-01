@@ -13,8 +13,12 @@ function normalizeTargetIds(targetIds) {
 
 /**
  * Read the stored aim. A browser with nothing stored (or a record that cannot
- * be read) starts on This device: `here: true` with no screens.
- * @returns {{ state: {mode: 'transfer'|'fork', targetIds: string[], here: boolean}, restored: boolean }}
+ * be read) starts on This device: `here: true` with no screens. A record from
+ * before 2026-12-01 that aimed nowhere (`{targetIds: [], here: false}`, which
+ * let a film's ▶ follow a learned screen or ask) is read as This device too,
+ * so every browser on the build starts alike; the record written back then
+ * says so, which makes the migration happen once.
+ * @returns {{ state: {mode: 'transfer'|'fork', targetIds: string[], here: boolean}, restored: boolean, migrated: boolean }}
  */
 export function restoreAimState(raw) {
   let parsed = raw;
@@ -22,16 +26,18 @@ export function restoreAimState(raw) {
     try { parsed = JSON.parse(raw); } catch { parsed = null; }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { state: { mode: DEFAULT_MODE, targetIds: [], here: true }, restored: false };
+    return { state: { mode: DEFAULT_MODE, targetIds: [], here: true }, restored: false, migrated: false };
   }
   const targetIds = normalizeTargetIds(parsed.targetIds);
+  const unaimed = targetIds.length === 0 && parsed.here !== true;
   return {
     state: {
       mode: parsed.mode === 'fork' ? 'fork' : DEFAULT_MODE,
       targetIds,
-      here: parsed.here === true && targetIds.length === 0,
+      here: targetIds.length === 0,
     },
     restored: true,
+    migrated: unaimed,
   };
 }
 

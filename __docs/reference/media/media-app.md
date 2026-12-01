@@ -610,12 +610,19 @@ marked on fleet devices as `appScreen` (`fleet/appScreens.js`). Every list
 keeps them under More (shown on top only while one is the current choice),
 the learned destination never lands on one, and an aim at one restored from
 storage is let go on the next load (`aim.app-screen-released`), falling back
-to This device. Only a person picking one in this page aims at it.
+to This device. Until the app-screen list has answered, a restored aim is held
+as unconfirmed: a plain ▶ asks (the list opens) rather than sending, so the
+order things load in never decides where a play lands; if the list cannot be
+read the aim is kept, since the config is unknowable. Only a person picking
+one in this page aims at it.
 
 The choice is **sticky**: kept per browser in localStorage
 (`media-app.cast-target`, `cast/aimState.js`) with no expiry; This device is a
-choice of its own, apart from nothing being aimed. Start fresh returns an
-aimed browser to This device. No control aims at several screens (several:
+choice of its own. A record from before 2026-12-01 that aimed nowhere
+(`here: false`, which let a film's ▶ follow a learned screen or ask) is read
+once as This device and written back so, so every browser on the build starts
+alike (`aim.restored {migrated}`). Start fresh returns an aimed browser to This
+device. A one-off pick of the aimed screen itself plays with the aim's mode. No control aims at several screens (several:
 a one-off list › Choose several screens); a stored aim that names several is
 still read everywhere ("A + B", before the fleet answers "2 screens").
 
@@ -650,9 +657,10 @@ Browse rows, the phone's search) is an icon, the cast mark when it plays on a
 screen and the triangle when it plays here, named for screen readers "Play
 <title> on Office Screen" / "Play <title> here"; rows never repeat the
 destination in words (a collection under way still reads **Continue S2E7**:
-what, not where). A tile carries a small amber disc on its art with the same
+what, not where). On a phone a row ▶ is a 44 px target both ways, in search
+and Browse. A tile carries a small amber disc on its art with the same
 name. The detail page and Browse headers have one Play control (below). A
-right-click or a 500 ms press on any ▶ or disc opens the destination list for
+right-click or a 500 ms press on any ▶ or disc (Continue rows included) opens the destination list for
 that one play (`search/PlayChoice.jsx`, `usePressChoose`, built from the
 tile disc's gesture); a pick plays it there and the remembered destination
 stays. Not offered while the item is already on a screen (the ▶ is then that

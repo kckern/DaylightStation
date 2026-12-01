@@ -17,7 +17,7 @@ export const DISC_HOLD_MS = 500;
 
 /**
  * @param {{ enabled: boolean, onChoose: (gesture: 'long-press'|'context-menu') => void, holdMs?: number }} p
- * @returns {{ bind: object, guardClick: (fn: Function) => (event) => void }}
+ * @returns {{ bind: object, guardClick: (fn: Function) => (event) => void, reset: () => void }}
  *   `bind`: pointer and contextmenu handlers for the ▶; `guardClick(fn)`: the
  *   click handler, which ignores the release that ended a hold.
  */
@@ -51,9 +51,13 @@ export function usePressChoose({ enabled, onChoose, holdMs = DISC_HOLD_MS }) {
     }
     fn?.(event);
   };
+  // The list closed: the press that opened it is over, so the next click
+  // (Enter on the ▶ after Escape, say) is a play again.
+  const reset = useCallback(() => { cancelHold(); heldRef.current = false; }, [cancelHold]);
   return {
     bind: { onPointerDown, onPointerUp: cancelHold, onPointerLeave: cancelHold, onPointerCancel: cancelHold, onContextMenu },
     guardClick,
+    reset,
   };
 }
 
@@ -79,7 +83,7 @@ export function PlayChoice({ item, children, onPlayOn, onChooseSeveral = null, e
     setActive?.(next);
   }, [setActive]);
   const { destinationFor } = usePlayDestination();
-  const { bind, guardClick } = usePressChoose({ enabled, onChoose: () => setOpen(true) });
+  const { bind, guardClick, reset } = usePressChoose({ enabled, onChoose: () => setOpen(true) });
   const ownClick = children.props.onClick;
   const title = item?.title ? String(item.title) : null;
   // Focus comes back to the ▶ when the list closes.
@@ -112,6 +116,7 @@ export function PlayChoice({ item, children, onPlayOn, onChooseSeveral = null, e
       opened={open}
       onOpenChange={(next) => {
         if (!next && keepOpenRef.current) { keepOpenRef.current = false; return; }
+        if (!next) reset();
         setOpen(next);
       }}
       target={button}

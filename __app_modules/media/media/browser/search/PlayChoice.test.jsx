@@ -77,6 +77,18 @@ describe('PlayChoice (a row ▶)', () => {
     expect(mediaLog.destListOpened).toHaveBeenCalledWith(expect.objectContaining({ via: 'row', oneOff: true }));
   });
 
+  it('a right-click cancelled with Escape does not eat the next press: Enter on the ▶ plays', () => {
+    const onPlay = vi.fn();
+    render(tree({ onPlay, onPlayOn: vi.fn() }));
+    act(() => { fireEvent.contextMenu(play()); });
+    expect(list()).not.toBeNull();
+    act(() => { fireEvent.keyDown(document.activeElement, { key: 'Escape' }); });
+    expect(list()).toBeNull();
+    // Enter on a button arrives as its click.
+    act(() => { play().focus(); fireEvent.click(play()); });
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+
   it('a long press opens the list; the release is not a play', () => {
     vi.useFakeTimers();
     try {

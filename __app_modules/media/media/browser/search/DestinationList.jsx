@@ -197,6 +197,13 @@ export function DestinationMenu({
   }, [screens, checkedId]);
   const [expanded, setExpanded] = useState(false);
   const dropdownRef = useRef(null);
+  // A stable ref: React calls it when the dropdown mounts (once per opening)
+  // and unmounts, never on a re-render, so a fleet update while the list is
+  // open does not pull focus back to the ticked row.
+  const attachDropdown = useCallback((node) => {
+    dropdownRef.current = node;
+    if (node) focusCurrentRow(node);
+  }, []);
   const focusFirstMore = useRef(false);
   useEffect(() => { if (!opened) setExpanded(false); }, [opened]);
   useLayoutEffect(() => {
@@ -257,7 +264,7 @@ export function DestinationMenu({
       <Menu.Dropdown
         data-testid={testId}
         className={`media-dest-list${compact ? ' media-dest-list--compact' : ''}`}
-        ref={(node) => { dropdownRef.current = node; focusCurrentRow(node); }}
+        ref={attachDropdown}
         onKeyDownCapture={onDropdownKeys}
         // A press in the list is inside whatever surface opened it (an open search stays open).
         onMouseDown={(e) => e.stopPropagation()}

@@ -201,6 +201,17 @@ describe('DestinationMenu', () => {
     expect(mediaLog.destListPicked).not.toHaveBeenCalled();
   });
 
+  it('keyboard focus stays on the row it moved to when the fleet re-renders the list', () => {
+    const { rerender } = render(tree({ checkedId: 'bedroom-tv' }));
+    open();
+    expect(document.activeElement).toBe(screen.getByTestId('dest-list-row-bedroom-tv'));
+    const third = screen.getByTestId('dest-list-row-office-tv');
+    act(() => { third.focus(); });
+    // A fleet message: a new devices array and store, same screens.
+    rerender(tree({ checkedId: 'bedroom-tv' }, fleetValue({ devices: [...DEVICES], store: fakeStore() })));
+    expect(document.activeElement).toBe(screen.getByTestId('dest-list-row-office-tv'));
+  });
+
   it('Esc closes without a change', () => {
     const onPick = vi.fn();
     render(tree({ onPick, checkedId: 'bedroom-tv' }));

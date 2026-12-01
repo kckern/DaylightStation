@@ -10,7 +10,7 @@ const deviceStateSubscribers = [];
 const statusSubscribers = [];
 const observerSnapshot = { sessionId: 'observer-session', state: 'idle', currentItem: null };
 
-vi.mock("./useAppScreens.js", () => ({ useAppScreens: () => new Map() }));
+vi.mock("./useAppScreens.js", () => ({ useAppScreens: () => ({ appScreens: new Map(), status: 'loaded' }) }));
 vi.mock("./useDevices.js", () => ({
   // A configured (physical) device row for the liveness/re-render tests
   // below — round-0's browser test only ever asserted absence/shape of

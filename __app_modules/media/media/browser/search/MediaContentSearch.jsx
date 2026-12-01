@@ -201,7 +201,7 @@ export function MediaContentSearch({ inputRef: suppliedInputRef }) {
   const rowLabels = useCallback((item) => {
     if (isLinkItem(item)) return link.rowLabels;
     const labels = rowLabelsFor(item);
-    if (!labels || !labels.playIconOnly) return labels;
+    if (!labels || !labels.playChoice) return labels;
     return {
       ...labels,
       wrapPlay: (button) => (

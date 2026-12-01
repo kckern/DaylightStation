@@ -9,7 +9,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { browserPreference } from "../../../../../frontend/src/lib/browserPreference.js";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
-import { isAppScreen } from "../fleet/appScreens.js";
 import mediaLog from "../logging/mediaLog.js";
 import { restoreAimState, storedAim } from "./aimState.js";
 
@@ -17,11 +16,13 @@ export const CAST_TARGET_KEY = 'media-app.cast-target';
 export const CastTargetContext = createContext(null);
 
 const aimPreference = browserPreference(CAST_TARGET_KEY, null);
-const NO_DEVICES = Object.freeze([]);
+const NO_SCREENS = new Map();
 
 export function CastTargetProvider({ children }) {
   const fleet = useContext(FleetContext);
-  const devices = fleet?.devices ?? NO_DEVICES;
+  const appScreens = fleet?.appScreens ?? NO_SCREENS;
+  // Without a fleet that reads the list (tests, kiosk shells) nothing is pending.
+  const appScreensPending = fleet?.appScreensStatus === 'loading';
   // An initializer, not a mount effect: a blank first render would be written
   // over the stored aim before it could be read.
   const [initial] = useState(() => restoreAimState(aimPreference.read()));
@@ -29,22 +30,24 @@ export function CastTargetProvider({ children }) {
   const [aim, setAim] = useState(() => ({ ...initial.state, picked: false }));
 
   useEffect(() => {
-    if (initial.restored) mediaLog.aimRestored({ targetIds: initial.state.targetIds, here: initial.state.here });
+    if (initial.restored) mediaLog.aimRestored({ targetIds: initial.state.targetIds, here: initial.state.here, migrated: initial.migrated });
   // Mounts once: restoration itself is synchronous.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => { aimPreference.write(JSON.stringify(storedAim(aim))); }, [aim]);
 
-  // A restored aim at another app's screen is let go (never a pick).
+  // A restored aim at another app's screen is let go (never a pick). Read from
+  // the app-screen list itself, so it does not wait on the device roster.
   useEffect(() => {
-    if (aim.picked || aim.targetIds.length === 0) return;
-    const appIds = aim.targetIds.filter((id) => devices.some((d) => d.id === id && isAppScreen(d)));
+    if (aim.picked || aim.targetIds.length === 0 || appScreensPending) return;
+    const appIds = aim.targetIds.filter((id) => appScreens.has(id));
     if (appIds.length === 0) return;
     const rest = aim.targetIds.filter((id) => !appIds.includes(id));
     mediaLog.aimAppScreenReleased({ targetIds: appIds, kept: rest });
     setAim((previous) => ({ ...previous, targetIds: rest, here: rest.length === 0 }));
-  }, [aim.picked, aim.targetIds, devices]);
+  }, [aim.picked, aim.targetIds, appScreens, appScreensPending]);
+  const unconfirmed = !aim.picked && aim.targetIds.length > 0 && appScreensPending;
 
   const setMode = useCallback((m) => {
     if (m !== 'transfer' && m !== 'fork') return;
@@ -76,8 +79,8 @@ export function CastTargetProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ mode: aim.mode, targetIds: aim.targetIds, here: aim.here === true, setMode, toggleTarget, setTargets, clearTargets }),
-    [aim.mode, aim.targetIds, aim.here, setMode, toggleTarget, setTargets, clearTargets]
+    () => ({ mode: aim.mode, targetIds: aim.targetIds, here: aim.here === true, unconfirmed, setMode, toggleTarget, setTargets, clearTargets }),
+    [aim.mode, aim.targetIds, aim.here, unconfirmed, setMode, toggleTarget, setTargets, clearTargets]
   );
 
   return <CastTargetContext.Provider value={value}>{children}</CastTargetContext.Provider>;

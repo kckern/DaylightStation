@@ -6,7 +6,7 @@ import React, { useRef } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
-import { CastTargetProvider, CAST_TARGET_KEY } from "../cast/CastTargetProvider.jsx";
+import { CastTargetProvider, CastTargetContext, CAST_TARGET_KEY } from "../cast/CastTargetProvider.jsx";
 import { useCastTarget } from "../cast/useCastTarget.js";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { habitsStore, resetHabitsStoreForTests } from "../habits/mediaHabits.js";
@@ -137,17 +137,28 @@ describe('DestinationControl', () => {
     expect(list()).toBeNull();
   });
 
+  // Nothing chosen is no longer stored (an old record reads as This device),
+  // but the state still exists in memory: it reads as what ▶ would do.
+  const unaimedTree = (compact = false) => (
+    <MantineProvider>
+      <FleetContext.Provider value={fleetValue()}>
+        <CastTargetContext.Provider value={{ targetIds: [], here: false, mode: 'transfer', setTargets: vi.fn() }}>
+          <DestinationControl compact={compact} />
+          <FilmPlayProbe />
+        </CastTargetContext.Provider>
+      </FleetContext.Provider>
+    </MantineProvider>
+  );
+
   it('nothing chosen, nothing learned: it asks, and a film ▶ asks too', () => {
-    aimAt([], { here: false });
-    render(tree());
+    render(unaimedTree());
     expect(control()).toHaveTextContent('Choose where to play');
     expect(screen.getByTestId('film-source')).toHaveTextContent('ask');
   });
 
   it('nothing chosen, a learned film screen: it names it, and that is where a film ▶ goes', () => {
-    aimAt([], { here: false });
     habitsStore().recordScreen('video', ['office-tv']);
-    render(tree());
+    render(unaimedTree());
     expect(control()).toHaveTextContent('Plays on Office Screen');
     expect(screen.getByTestId('film-source')).toHaveTextContent('learned');
     expect(screen.getByTestId('film-label')).toHaveTextContent('Office Screen');
@@ -180,8 +191,7 @@ describe('DestinationControl', () => {
   });
 
   it('compact (the phone): the name only, and the ask reads short', () => {
-    aimAt([], { here: false });
-    render(tree(fleetValue(), { compact: true }));
+    render(unaimedTree(true));
     expect(control().textContent).toBe('Choose');
     expect(control()).toHaveAccessibleName('Choose where to play. Choose where things play');
   });

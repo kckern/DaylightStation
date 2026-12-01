@@ -35,14 +35,18 @@ export function usePlayDestination({ aimIds: aimOverride, here: hereOverride } =
   const devices = fleet?.devices ?? NO_AIM;
   const localId = fleet?.identity?.deviceId ?? null;
 
+  // A restored aim not yet confirmed (CastTargetProvider: the app-screen list
+  // has not answered) is never sent to: ▶ asks. Only for the context's own aim.
+  const aimUnconfirmed = aim?.unconfirmed === true && aimIds === aim?.targetIds;
   const destinationFor = useCallback((item) => {
     const kind = itemKind(item);
+    if (aimUnconfirmed) return { targetIds: [], source: 'ask', devices: [] };
     return resolvePlayDestination({
       aimIds, here, learnedIds: kind ? store.screenFor(kind) : null, devices, localId, kind,
     });
   // snapshot: re-resolve when something new is learned.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aimIds, here, devices, localId, store, snapshot]);
+  }, [aimIds, aimUnconfirmed, here, devices, localId, store, snapshot]);
 
   const labelsFor = useCallback((item, opts) => destinationLabels(destinationFor(item), opts), [destinationFor]);
 

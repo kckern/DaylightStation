@@ -55,7 +55,7 @@ export function FleetProvider({ children }) {
   const { devices, loading, error, refresh } = useDevices();
   // Screens that belong to another app (a piano or Fitness kiosk): marked
   // `appScreen` so destination lists keep them under More.
-  const appScreens = useAppScreens();
+  const { appScreens, status: appScreensStatus } = useAppScreens();
   const [connected, setConnected] = useState(true);
   const { clientId, displayName, room, markPlaying, registered } = useClientIdentity();
   const storeRef = useRef(null);
@@ -222,8 +222,8 @@ export function FleetProvider({ children }) {
   }, [clientId, fleetDevices, registry.byId, refreshRegistry]);
 
   const value = useMemo(
-    () => ({ devices: fleetDevices, store, loading, error, refresh, connected, identity: { clientId, deviceId: browserDeviceId(clientId) }, registry, quiet }),
-    [fleetDevices, store, loading, error, refresh, connected, clientId, registry, quiet]
+    () => ({ devices: fleetDevices, store, loading, error, refresh, connected, identity: { clientId, deviceId: browserDeviceId(clientId) }, registry, quiet, appScreens, appScreensStatus }),
+    [fleetDevices, store, loading, error, refresh, connected, clientId, registry, quiet, appScreens, appScreensStatus]
   );
 
   return <FleetContext.Provider value={value}>{children}</FleetContext.Provider>;

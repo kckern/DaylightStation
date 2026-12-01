@@ -81,17 +81,11 @@ vi.mock("../../../../../__capabilities/content-catalog/browser/picker.mjs", () =
         <Button bare data-testid="more-add" onClick={() => props.onMore?.('add', leaf)}>add</Button>
         <Button bare data-testid="more-detail" onClick={() => { globalThis.__lastMoreReturn = props.onMore?.('detail', leaf); }}>open detail</Button>
         <Button bare data-testid="close-search" onClick={() => props.onClose?.('escape')}>close</Button>
-        {/* Mirrors ContentCombobox's opt-in Tab contract: the input's own
-            keydown asks onTabKey first; unhandled, Tab closes the search. */}
+        {/* The combobox's own Tab: it closes the search and focus moves on. */}
         <input
           data-testid="mock-search-input"
-          onKeyDown={(e) => {
-            if (e.key !== 'Tab') return;
-            if (props.onTabKey?.(e.shiftKey ? -1 : 1)) { e.preventDefault(); return; }
-            props.onClose?.('tab');
-          }}
+          onKeyDown={(e) => { if (e.key === 'Tab') props.onClose?.('tab'); }}
         />
-        <div data-testid="mock-input-accessory">{props.inputAccessory}</div>
         <div role="menu" data-testid="mock-more-menu"><Button bare role="menuitem" data-testid="mock-menu-item">Play next</Button></div>
       </>
     );
@@ -336,11 +330,9 @@ describe('MediaContentSearch', () => {
       localStorage.setItem(CAST_TARGET_KEY, JSON.stringify({ mode: 'transfer', targetIds: ['office-tv'] }));
     });
 
-    it('the box carries no destination control and does not take Tab', () => {
+    it('the box carries no destination control', () => {
       render(withAim(<MediaContentSearch />));
       expect(screen.queryByTestId('search-destination-chip')).toBeNull();
-      expect(comboboxProps.inputAccessory).toBeUndefined();
-      expect(comboboxProps.onTabKey).toBeUndefined();
     });
 
     it('Tab moves focus out of the search box (not captured, nothing changes)', () => {
