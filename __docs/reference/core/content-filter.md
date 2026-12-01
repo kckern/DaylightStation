@@ -1097,7 +1097,7 @@ quietly every 10 s.
   audio only, a second or so a clip. Logs: `content-filter.clips.worker.peaks` `{ ratingKey, name, bins, ms }`
   and `content-filter.clips.worker.peaks-failed` `{ ratingKey, name, error }`. A failure never counts the
   clip as failed; the worker names it in `done` (`peaksFailed: [names]`) and the app keeps those in memory
-  and leaves them out of `peaks` (so out of `want()`'s queueing) for 6 h, so a film with no sound is not
+  and leaves them out of `peaks` (so out of `want()`'s queueing) for `CLIP_RECHECK_MS` (6 h), so a film whose peaks cannot be cut (no sound) is skipped, not
   retried on every visit. An app without the peaks route (404) is tolerated quietly.
 - **Worker**: the film's first part (the copy the list is timed on), read through
   `CONTENT_FILTER_PATH_MAP` when local, else from Plex. Picture: the cached 480p copy

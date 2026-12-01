@@ -198,7 +198,7 @@ nothing ever moves:
    Every control has a word and nothing is filled. The full row is drawn first; when it overflows
    (`scrollWidth > clientWidth`, checked after each layout and on resize) it collapses before paint:
    the effects become one **Effect** ▾ menu and the ways back read **Undo timing** and **Measured**;
-   if that still overflows, **Undo timing** becomes **Undo**. It widens again once the row is as wide
+   if that still overflows, **Undo timing** becomes **Undo**. The row never scrolls. It widens again once the row is as wide
    as the looser form needed. `NARROW_PX` (600) is only the fallback without a ResizeObserver. Under
    600 px the key hints go and the edges tighten (`@container`, on the review column).
 5. **Actions**: the film's own controls are not on the card: they sit under the picture (see **Filtered | Original**
@@ -379,7 +379,7 @@ seeks the film there. While a handle has keyboard focus the station's `←` `→
 handle dragged with the pointer takes no focus. Every dragged span is a draft for 0.5 s, then the autosave writes each changed part (`nudge: { in, out }` to `PUT /:rk/cues/:id` or `/scenes/:id`), as
 one action; a run locks the strip with the rest of the timing.
 
-**Waveform** (`Waveform.jsx`, `reviewPeaks.js`): the audio under the strip's window, drawn in the band body (below the
+**Waveform** (`Waveform.jsx`, `reviewPeaks.js`; the filter worker cuts the peaks at `nice 19`, see Review clips): the audio under the strip's window, drawn in the band body (below the
 ruler and the band label row) as a mirrored `<canvas class="cf-strip__wave" data-wave="on">` in `--ds-text-mid`, over the bands
 and under the playhead and handles, `pointer-events: none` and out of the accessibility tree. The data is the review clips'
 peaks (`peaksUrl` on a clip in `GET /:rk/clips`; one byte per 5 ms, see Review clips): `usePeaks(from, to)` fetches the peaks
