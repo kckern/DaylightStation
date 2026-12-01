@@ -146,7 +146,13 @@ export class RecordPlaybackProgress {
     let itemFacts = null;
     const compoundId = assetId.includes(':') ? assetId : `${type}:${assetId}`;
 
-    const resolved = this.contentCatalog.resolveSource(type, compoundId);
+    // Some reporters send the item's kind as `type` when the item carries no
+    // source (FitnessPlayer's `source || plex || currentItem.type`, the keyboard
+    // skip in useMediaKeyboardHandler): a `files:` video reported as `video`.
+    // A type that names no source falls back to the compound id's own prefix.
+    const resolved = this.contentCatalog.resolveSource(type, compoundId)
+      ?? this.contentCatalog.resolve?.(compoundId)
+      ?? null;
     if (resolved) {
       try {
         progressNamespace = await this.contentCatalog.progressNamespace(resolved, compoundId);
