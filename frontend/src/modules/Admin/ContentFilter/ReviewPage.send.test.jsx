@@ -13,6 +13,8 @@ const row = (id, label, members, o = {}) => ({ id, peekId: members[0] || id, mem
 vi.mock('../../../lib/hooks/useApiResource.js', () => ({ useApiResource: () => ({ data: payload, loading: false, error: null, reload: () => { reloads.n++; } }) }));
 // The player's review clips ask the app on their own; these tests count the page's own requests.
 vi.mock('./useReviewClips.js', () => ({ useReviewClips: () => {} }));
+// The review's playback decision asks Plex for metadata on its own; these tests count the page's own requests.
+vi.mock('./useReviewPlayback.js', () => ({ useReviewPlayback: () => ({ mode: 'transcode', reason: 'server-no-direct', startSeconds: null, fallBack: () => {} }) }));
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); return {}; } }));
 vi.mock('../../../../../__app_modules/media/media/browser/playback.mjs', () => ({ default: () => <div /> }));
 const { ContentFilterReview } = await import('./ContentFilterAdmin.jsx');
