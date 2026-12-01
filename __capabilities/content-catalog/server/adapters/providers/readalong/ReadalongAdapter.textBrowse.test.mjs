@@ -141,3 +141,17 @@ describe('ReadalongAdapter collection thumbnails', () => {
     expect(spy).toHaveBeenCalledWith('scripture', 'bom');
   });
 });
+
+describe('ReadalongAdapter presence checks', () => {
+  it('a series has videos when any conference folder holds an mp4', async () => {
+    expect(await adapter.talkVideosPresent('ldsgc')).toBe(true);
+    expect(await adapter.talkVideosPresent('ldswc')).toBe(false);
+    expect(await adapter.talkVideosPresent('..')).toBe(false);
+  });
+
+  it('says whether a collection folder is there', () => {
+    expect(adapter.hasCollection('poetry')).toBe(true);
+    expect(adapter.hasCollection('hymns')).toBe(false);
+    expect(adapter.hasCollection('../x')).toBe(false);
+  });
+});

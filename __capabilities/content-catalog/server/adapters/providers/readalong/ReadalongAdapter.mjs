@@ -786,6 +786,38 @@ export class ReadalongAdapter {
   }
 
   /**
+   * Whether any conference of a talk series has a video (an mp4) on the media mount.
+   * False with the mount away; read asynchronously, stopping at the first video.
+   * @param {string} series - e.g. "ldsgc"
+   * @returns {Promise<boolean>}
+   */
+  async talkVideosPresent(series) {
+    const clean = String(series || '');
+    if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return false;
+    const seriesVideo = path.join(this._getMediaBasePath('talks'), 'talks', clean);
+    let folders;
+    try { folders = await readDirectoryAsync(seriesVideo); } catch { return false; }
+    for (const folder of folders) {
+      if (folder.startsWith('.')) continue;
+      let files;
+      try { files = await readDirectoryAsync(path.join(seriesVideo, folder)); } catch { continue; }
+      if (files.some(f => f.endsWith('.mp4'))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether a collection folder (scripture, talks, poetry) is in the data tree.
+   * @param {string} name
+   * @returns {boolean}
+   */
+  hasCollection(name) {
+    const clean = String(name || '');
+    if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return false;
+    return dirExists(path.join(this.dataPath, clean));
+  }
+
+  /**
    * The dated conference folders of a talk series, newest first.
    * @param {string} series - e.g. "ldsgc"
    * @returns {string[]}

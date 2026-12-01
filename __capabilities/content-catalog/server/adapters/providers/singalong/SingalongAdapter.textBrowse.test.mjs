@@ -55,11 +55,22 @@ describe('SingalongAdapter song lengths', () => {
     });
     expect(a.songDuration('hymn', 5)).toBeNull();
     const read = await a.songDurations('hymn');
-    expect([...read.entries()].sort()).toEqual([['hymn/10', 0], ['hymn/5', 236]]);
+    // A probe that read nothing (0) is not kept: the next warm-up reads it again.
+    expect([...read.entries()]).toEqual([['hymn/5', 236]]);
+    expect(a.songDuration('hymn', 10)).toBeNull();
     expect(a.songDuration('hymn', 5)).toBe(236);
     expect(a.songDuration('hymn', '0005')).toBe(236);
     expect(a.songDuration('hymn', 2)).toBeNull(); // no audio: not read
     await a.songDurations('hymn');
-    expect(probed.sort()).toEqual(['0005-high-on-the-mountain-top.mp3', '0010-come-we-that-love.mp3']);
+    expect(probed.sort()).toEqual(['0005-high-on-the-mountain-top.mp3', '0010-come-we-that-love.mp3', '0010-come-we-that-love.mp3']);
+  });
+});
+
+describe('SingalongAdapter.hasCollection', () => {
+  it('says whether a collection folder is there', () => {
+    const a = new SingalongAdapter({ dataPath: path.join(root, 'singalong'), mediaPath: path.join(root, 'media') });
+    expect(a.hasCollection('hymn')).toBe(true);
+    expect(a.hasCollection('sacred')).toBe(false);
+    expect(a.hasCollection('..')).toBe(false);
   });
 });

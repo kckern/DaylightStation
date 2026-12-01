@@ -3,6 +3,9 @@ import { sequenceQueue } from '../domain/utils/stationSequence.mjs';
 /** What an audio library may hold (play_on_demand.library_kinds). */
 const AUDIO_LIBRARY_KINDS = new Set(['music', 'books', 'talks']);
 
+/** How often one text collection's failure is logged. */
+const TEXT_FAILURE_LOG_MS = 60 * 1000;
+
 /** The Read along rows when play_on_demand.text_collections names none (spec 8.1). */
 const DEFAULT_TEXT_COLLECTIONS = Object.freeze([
   { id: 'text:scripture', title: 'Scripture' },
@@ -13,6 +16,9 @@ const DEFAULT_TEXT_COLLECTIONS = Object.freeze([
 
 /** Semantic content resolution facade for display, info, and queue queries. */
 export class ContentAccessService {
+  /** Text collection id → when its failure was last logged. */
+  #textFailureLoggedAt = new Map();
+
   /**
    * @param {Object} deps
    * @param {Object} [deps.sequenceStore] - ISequenceStore; station sequences apply only when present
@@ -132,7 +138,13 @@ export class ContentAccessService {
         const items = Array.isArray(list) ? list : list?.items ?? [];
         return items.length ? { ...row, kind: 'collection', count: items.length } : null;
       } catch (error) {
-        this.logger?.warn?.('queue.catalog.text_collection_failed', { id: row.id, error: error?.message });
+        // Once a minute per collection: the phone asks this on every library open.
+        const now = Date.now();
+        const last = this.#textFailureLoggedAt.get(row.id);
+        if (last == null || now - last >= TEXT_FAILURE_LOG_MS) {
+          this.#textFailureLoggedAt.set(row.id, now);
+          this.logger?.warn?.('queue.catalog.text_collection_failed', { id: row.id, error: error?.message });
+        }
         return null;
       }
     }));

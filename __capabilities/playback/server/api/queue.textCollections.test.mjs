@@ -4,14 +4,15 @@
  */
 import express from 'express';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ContentAccessService } from '../../../content-catalog/server/application/ContentAccessService.mjs';
 import { QueuePresentationService } from '../application/QueuePresentationService.mjs';
 import { createQueueRouter } from './queue.mjs';
 
-function makeApp({ config = {}, lists = {}, failing = new Set() } = {}) {
+function makeApp({ config = {}, lists = {}, failing = new Set(), logger = null } = {}) {
   const asked = [];
   const service = new ContentAccessService({
+    logger,
     contentIdResolver: {
       resolve: (id) => (id.startsWith('text:') ? { source: 'text', localId: id.slice(5) } : null),
     },
@@ -83,5 +84,15 @@ describe('text collections catalog', () => {
     const { app } = makeApp({ lists: ALL });
     await app.get('/api/v1/queue/catalog/text-collections').expect(400);
     await app.get('/api/v1/queue/catalog/text-collections?profile=video').expect(400);
+  });
+});
+
+describe('a failing text collection', () => {
+  it('is logged once a minute per id, not on every catalog request', async () => {
+    const logger = { warn: vi.fn() };
+    const { app } = makeApp({ lists: ALL, failing: new Set(['text:hymn']), logger });
+    for (let i = 0; i < 4; i += 1) await app.get('/api/v1/queue/catalog/text-collections?profile=audio-only').expect(200);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith('queue.catalog.text_collection_failed', { id: 'text:hymn', error: 'disk gone' });
   });
 });

@@ -405,18 +405,13 @@ export class TextCollectionAdapter {
         const n = (await this.#talkEntries(readalong, `${series}/${name}`)).length;
         if (n) rows.push(container(`text:talk/${series}/${name}`, conferenceLabel(name) || name, plural(n, 'talk', 'talks'), 'series'));
       }
-      // Conferences with no talk at all: their videos are not there (a mount away).
-      if (!rows.length) throw new EmptyLevel(seriesLevel.id);
+      if (!rows.length) return this.#noTalks(readalong, series, seriesLevel.id);
       return { ...seriesLevel, kind: 'collection', parents: [], rows };
     }
 
     const id = `text:talk/${series}/${conf}`;
     const entries = await this.#talkEntries(readalong, `${series}/${conf}`);
-    if (!entries.length) {
-      // A conference that is there with no talk to play: its videos are away.
-      if ((readalong.talkConferences?.(series) || []).includes(conf)) throw new EmptyLevel(id);
-      return null;
-    }
+    if (!entries.length) return this.#noTalks(readalong, series, id);
     const items = await mapBounded(entries, e => readalong.getItem(`talks/${e.localId}`).catch(() => null), { limit: CHILD_READS });
     const rows = [];
     const children = [];
@@ -439,8 +434,20 @@ export class TextCollectionAdapter {
       }));
       children.push({ adapter: 'readalong', localId: `talks/${entry.localId}` });
     });
-    if (!rows.length) throw new EmptyLevel(id);
+    if (!rows.length) return this.#noTalks(readalong, series, id);
     return { id, title: conferenceLabel(conf) || conf, kind: 'series', parents: [seriesLevel], rows, children };
+  }
+
+  /**
+   * A series or conference with no talk to play. With no video anywhere under the
+   * series the media mount is away: a failed build (EmptyLevel). Otherwise the
+   * videos are not downloaded yet, or it holds only non-talks: no level (404).
+   */
+  async #noTalks(readalong, series, id) {
+    let present = true;
+    try { present = (await readalong.talkVideosPresent?.(series)) ?? true; } catch { present = true; }
+    if (!present) throw new EmptyLevel(id);
+    return null;
   }
 
   // ----- hymns ---------------------------------------------------------------
@@ -449,7 +456,11 @@ export class TextCollectionAdapter {
     const singalong = this.#singalong();
     if (typeof singalong?.songEntries !== 'function') return null;
     const songs = await singalong.songEntries('hymn');
-    if (!songs.length) throw new EmptyLevel('text:hymn');
+    if (!songs.length) {
+      // A household with no hymn folder has no hymns: absent, not failed.
+      if (singalong.hasCollection?.('hymn') === false) return null;
+      throw new EmptyLevel('text:hymn');
+    }
     // A hymn's length is read from its audio by the boot warm-up (songDurations), never
     // here; until then a row shows no minutes (the phone then shows none).
     const rows = songs.map((song) => {
@@ -472,7 +483,11 @@ export class TextCollectionAdapter {
       const rows = readalong.poemCollections()
         .filter(c => c.count > 0)
         .map(c => container(`text:poem/${c.collection}`, titleCase(c.collection), plural(c.count, 'poem', 'poems'), 'series'));
-      if (!rows.length) throw new EmptyLevel(root.id);
+      if (!rows.length) {
+        // A household with no poetry folder has no poems: absent, not failed.
+        if (readalong.hasCollection?.('poetry') === false) return null;
+        throw new EmptyLevel(root.id);
+      }
       return { ...root, kind: 'collection', parents: [], rows };
     }
     const [collection] = rest;

@@ -306,7 +306,8 @@ describe('failed and empty builds', () => {
     const log = quiet();
     const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
     const good = await a.getList('text:talk/ldsgc/ldsgc202510');
-    f.readalong.talkEntries = async () => []; // the videos went away
+    f.readalong.talkEntries = async () => []; // the videos went away: the mount is gone
+    f.readalong.talkVideosPresent = async () => false;
     clock += 11 * MIN;
     expect((await a.getList('text:talk/ldsgc/ldsgc202510')).items).toEqual(good.items);
     await new Promise(r => setTimeout(r, 0));
@@ -396,5 +397,58 @@ describe('scripture progress in the older progress files', () => {
     f.progress.set('readalong|readalong:scripture/bom/sebom/34584', { percent: 100 });
     const list = await adapter.getList('text:scripture/bom/alma');
     expect(list.items.map(r => r.progress)).toEqual([undefined, 0.6, 1]);
+  });
+});
+
+describe('absent is not failed', () => {
+  const quiet = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
+
+  it('a conference with no playable talk while the series has videos is not a level (404), not a failure', async () => {
+    const log = quiet();
+    f.readalong.talkVideosPresent = async () => true;
+    const realEntries = f.readalong.talkEntries;
+    f.readalong.talkEntries = (folder) => (folder === CONF ? [{ localId: `${CONF}/11`, number: 11, title: 'Introduction' }] : realEntries(folder));
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
+    expect(await a.getList('text:talk/ldsgc/ldsgc202510')).toBeNull();
+    expect(await a.getList('text:talk/ldsgc/ldsgc209912')).toBeNull();
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('a series with no video at all is the mount away: a failed build', async () => {
+    const log = quiet();
+    f.readalong.talkEntries = async () => [];
+    f.readalong.talkVideosPresent = async () => false;
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
+    await expect(a.getList('text:talk/ldsgc')).rejects.toThrow(/empty level/);
+    await expect(a.getList('text:talk/ldsgc/ldsgc202504')).rejects.toThrow(/empty level/);
+    expect(log.warn).toHaveBeenCalledWith('text.browse.empty-level', { id: 'text:talk/ldsgc' });
+  });
+
+  it('a series whose conferences hold only non-talks while videos exist is not a level', async () => {
+    f.readalong.talkEntries = async () => [{ localId: 'x/y/1', number: 1, title: 'Sustaining of Officers' }];
+    f.readalong.talkVideosPresent = async () => true;
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: quiet(), now: () => clock });
+    expect(await a.getList('text:talk/ldsgc')).toBeNull();
+  });
+
+  it('a household with no hymn or poetry folder has no such level, and nothing is logged', async () => {
+    const log = quiet();
+    const singalong = f.registry.get('singalong');
+    singalong.songEntries = async () => [];
+    singalong.hasCollection = () => false;
+    f.readalong.poemCollections = () => [];
+    f.readalong.hasCollection = (name) => name !== 'poetry';
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: log, now: () => clock });
+    expect(await a.getList('text:hymn')).toBeNull();
+    expect(await a.getList('text:poem')).toBeNull();
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('a hymn folder with no hymn in it is still a failed build', async () => {
+    const singalong = f.registry.get('singalong');
+    singalong.songEntries = async () => [];
+    singalong.hasCollection = () => true;
+    const a = new TextCollectionAdapter({ registry: f.registry, logger: quiet(), now: () => clock });
+    await expect(a.getList('text:hymn')).rejects.toThrow(/empty level/);
   });
 });

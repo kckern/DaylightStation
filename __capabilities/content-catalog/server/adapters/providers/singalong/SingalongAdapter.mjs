@@ -408,7 +408,8 @@ export class SingalongAdapter {
   /**
    * Reads the length of every song of a collection from its audio, four at a time and
    * yielding between songs, and keeps it (the text: source's boot warm-up; never on a
-   * request). A song whose audio is not found is left unread, so a later call reads it.
+   * request). A song whose audio is not found, or whose length could not be read, is
+   * left unread, so a later call reads it.
    * @param {string} collection - e.g. "hymn"
    * @param {{limit?: number}} [options]
    * @returns {Promise<Map<string, number>>} `<collection>/<number>` → seconds, for the songs read
@@ -426,10 +427,23 @@ export class SingalongAdapter {
       const file = this._findPreferredMedia(collection, manifest, song.number);
       if (!file) return;
       const seconds = await this.probeDuration(file);
+      // A probe that read nothing is not kept: the next warm-up reads it again.
+      if (!(seconds > 0)) return;
       this._songDurations.set(key, seconds);
       read.set(key, seconds);
     }, { limit });
     return read;
+  }
+
+  /**
+   * Whether a collection folder (hymn, primary) is in the data tree.
+   * @param {string} collection
+   * @returns {boolean}
+   */
+  hasCollection(collection) {
+    const clean = String(collection || '');
+    if (!clean || clean.startsWith('.') || clean.includes('/')) return false;
+    return dirExists(path.join(this.dataPath, clean));
   }
 
   /**
