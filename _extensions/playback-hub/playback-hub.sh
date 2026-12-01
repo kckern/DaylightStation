@@ -594,42 +594,67 @@ selfcheck_loop() {
         done
 
         # 3) Expired overrides, and arms that never landed.
-        #
-        # An override ends when its clock runs out — NOT because mpv happens to
-        # be down when this loop looks. A flapping headset takes mpv with it
-        # every few seconds; the old rule ("armed >5 min && no mpv → disarm")
-        # read that as a stuck flag and reverted the slot to its scheduled
-        # queue, so a 30-second flap silently cancelled an explicit request.
-        # Once an override has actually played, only expiry clears it.
-        for slot in $(configured_slots); do
-            path=$(slot_dir "$slot")/.armed.json
-            [[ -f "$path" ]] || continue
-            age=$((now_epoch - $(stat -c %Y "$path" 2>/dev/null || echo "$now_epoch")))
+        self_check_overrides_once "$now_epoch"
+    done
+}
 
-            if armed_expired "$slot"; then
-                logev "$slot" override.expired age_min="$((age/60))"
+# One pass of selfcheck_loop step 3: expired overrides, and arms that never
+# landed. Split out of the loop so a test can drive it.
+#   args: now_epoch
+#
+# An override ends when its clock runs out — NOT because mpv happens to
+# be down when this loop looks. A flapping headset takes mpv with it
+# every few seconds; the old rule ("armed >5 min && no mpv → disarm")
+# read that as a stuck flag and reverted the slot to its scheduled
+# queue, so a 30-second flap silently cancelled an explicit request.
+# Once an override has actually played, only expiry clears it.
+#
+# A public slot's expiry also ends the cast: mpv loops its playlist forever,
+# so without this a shared speaker (and the light that powers it) played on
+# until Bluetooth dropped. end_session stops mpv, disarms, and turns the light
+# off when the cast switched it on. Private slots only disarm, as before.
+self_check_overrides_once() {
+    local now_epoch="${1:-$(date +%s)}"
+    local slot path age
+    for slot in $(configured_slots); do
+        path=$(slot_dir "$slot")/.armed.json
+        [[ -f "$path" ]] || continue
+        age=$((now_epoch - $(stat -c %Y "$path" 2>/dev/null || echo "$now_epoch")))
+
+        if armed_expired "$slot"; then
+            logev "$slot" override.expired age_min="$((age/60))"
+            local dev_json
+            dev_json=$(jq -c --arg s "$slot" \
+                '[.devices[] | select((.slot|tostring) == $s)][0] // empty' "$CONFIG_FILE" 2>/dev/null)
+            if [[ -n "$dev_json" && "$(device_class "$dev_json")" == "public" ]]; then
+                local etag
+                etag=$(device_tag "$slot" "$(jq -r '.mac // empty' <<< "$dev_json")" \
+                    "$(jq -r '.name // "device"' <<< "$dev_json")")
+                logev "$etag" cast.expired age_min="$((age/60))"
+                end_session "$slot" "$etag"
+            else
                 disarm_slot "$slot"
-                continue
             fi
+            continue
+        fi
 
-            # Not expired. The only other reason to clear is an arm that never
-            # reached mpv at all — a failed wake, not a live override.
-            [[ "$(armed_field "$slot" "played")" == "true" ]] && continue
-            (( age <= 300 )) && continue  # younger than 5 min, give it time
+        # Not expired. The only other reason to clear is an arm that never
+        # reached mpv at all — a failed wake, not a live override.
+        [[ "$(armed_field "$slot" "played")" == "true" ]] && continue
+        (( age <= 300 )) && continue  # younger than 5 min, give it time
 
-            # Never played. If the headset is connected, playback is still
-            # plausibly coming — leave it alone and let the watchdog work.
-            local mac
-            mac=$(jq -r --argjson s "$slot" '.devices[] | select(.slot == $s) | .mac // empty' \
-                    "$CONFIG_FILE" 2>/dev/null)
-            if [[ -n "$mac" ]] && bt_connected "$mac"; then
-                continue
-            fi
+        # Never played. If the headset is connected, playback is still
+        # plausibly coming — leave it alone and let the watchdog work.
+        local mac
+        mac=$(jq -r --argjson s "$slot" '.devices[] | select(.slot == $s) | .mac // empty' \
+                "$CONFIG_FILE" 2>/dev/null)
+        if [[ -n "$mac" ]] && bt_connected "$mac"; then
+            continue
+        fi
 
-            dispatch_alert warning scheduled_fail \
-                "slot $slot armed for $((age/60)) min, never played, headset not connected — clearing failed wake"
-            disarm_slot "$slot"
-        done
+        dispatch_alert warning scheduled_fail \
+            "slot $slot armed for $((age/60)) min, never played, headset not connected — clearing failed wake"
+        disarm_slot "$slot"
     done
 }
 
@@ -3482,7 +3507,27 @@ handle_cmd() {
                     echo "play requires content_id" >&2
                     skipped=$((skipped+1)); continue
                 fi
-                log "cmd" "play target=$color slot=$slot queue=$content_id volume=$volume duration=$duration_min"
+                # Per-target copies: a multi-target play must not carry one
+                # speaker's cast defaults onto the next device.
+                local play_volume="$volume" play_duration="$duration_min"
+                # Public slot: a cast with no --duration ends at the speaker's
+                # cast_max_min (else OVERRIDE_TTL_MIN), and one with no --volume
+                # starts at its cast_volume (else volume.default). Private slots
+                # take neither.
+                if [[ "$cls" == "public" ]]; then
+                    local cast_max cast_vol
+                    if [[ -z "$play_duration" ]]; then
+                        cast_max=$(jq -r '.cast_max_min // empty' <<< "$device_json")
+                        if [[ "$cast_max" =~ ^[0-9]+$ ]] && (( cast_max > 0 )); then
+                            play_duration="$cast_max"
+                        fi
+                    fi
+                    if [[ -z "$play_volume" ]]; then
+                        cast_vol=$(jq -r '.cast_volume // empty' <<< "$device_json")
+                        [[ "$cast_vol" =~ ^[0-9]+$ ]] && play_volume="$cast_vol"
+                    fi
+                fi
+                log "cmd" "play target=$color slot=$slot queue=$content_id volume=$play_volume duration=$play_duration"
                 rm -f "$(slot_dir "$slot")/.released"
                 # Public slot: its light powers the speaker. Turn it on when it
                 # is off and remember that this play did it (lit_by_play), so
@@ -3498,7 +3543,7 @@ handle_cmd() {
                     [[ "$conn_state" == "true" ]] || conn_state=false
                     lit=$(cast_light_before_play "$slot" "$ha_entity_id" "$conn_state" "$tag")
                 fi
-                arm_slot "$slot" "$content_id" "$volume" "$duration_min" "api" "$lit"
+                arm_slot "$slot" "$content_id" "$play_volume" "$play_duration" "api" "$lit"
                 # If currently playing, send loadlist override via mpv IPC.
                 # No saved-state-restore in v1 — the new content replaces
                 # the old in place. Watchdog handles fresh start otherwise.
@@ -3512,8 +3557,8 @@ handle_cmd() {
                         fetch_and_cache "$slot" "$tag" "$queue_url" "false" || true
                         echo "{\"command\":[\"loadlist\",\"$(slot_dir "$slot")/playlist.m3u\",\"replace\"]}" \
                             | socat - "$sock" >/dev/null 2>&1
-                        if [[ -n "$volume" ]]; then
-                            echo "{\"command\":[\"set_property\",\"volume\",$volume]}" \
+                        if [[ -n "$play_volume" ]]; then
+                            echo "{\"command\":[\"set_property\",\"volume\",$play_volume]}" \
                                 | socat - "$sock" >/dev/null 2>&1
                         fi
                         # Stream the remainder of the override queue in the
