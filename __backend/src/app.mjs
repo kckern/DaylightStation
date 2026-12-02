@@ -2940,6 +2940,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
       contentRegistry,
       rootLogger,
       env: process.env,
+      // The household's Libby account (built earlier in createApp); null when Libby is not configured.
+      libbyClient: libbyRuntime?.client ?? null,
       screens: createShareScreens({ wakeAndLoadService, sessionControlService }),
       notify: (username, { title, body }) => notificationStack.notificationService.send({
         title, body, category: 'household_alert', urgency: 'normal', metadata: { username },

@@ -20,6 +20,7 @@ import { HttpClient } from '#system/services/HttpClient.mjs';
 import { YouTubeAdapter } from '#adapters/content/media/youtube/YouTubeAdapter.mjs';
 import { YtDlpAdapter } from '../adapters/YtDlpAdapter.mjs';
 import { YouTubeSharedVideoSource, YOUTUBE_PROVIDER } from '#adapters/content/media/youtube/YouTubeSharedVideoSource.mjs';
+import { LibbySharedMediaSource } from '#adapters/content/media/libby/LibbySharedMediaSource.mjs';
 import { ShareFileIndex } from '#adapters/video/ShareFileIndex.mjs';
 import { shareQuery } from '../../../../../shared/contracts/media/shareRef.mjs';
 import { fetchYouTubeOEmbed } from '#adapters/content/media/youtube/YouTubeOEmbed.mjs';
@@ -87,9 +88,12 @@ function fetchServiceUrl(configService, env) {
  * @param {{ load(deviceId, query): Promise<object>, stop(deviceId): Promise, current(deviceId): string|null|Promise }} deps.screens
  * @param {(username: string, message: { title: string, body: string }) => Promise} [deps.notify]
  * @param {object} [deps.env] - process environment (YTDLP_FETCH_URL, SHARE_LOCAL_DIR)
+ * @param {{ sync(options?: { signal?: AbortSignal }): Promise<object> }|null} [deps.libbyClient] - the household's
+ *   Libby client (the Libby runtime's `client`); when given, a shared Libby link plays the household's loan. null
+ *   (Libby not configured): Libby links are not media's, and the router sends them on.
  * @returns {{ handler: PlaySharedMedia, fetchService: YtDlpFetchServiceAdapter|null, stop(): void }}
  */
-export function createMediaShare({ configService, contentRegistry, screens, notify, rootLogger, env = {} }) {
+export function createMediaShare({ configService, contentRegistry, screens, notify, rootLogger, env = {}, libbyClient = null }) {
   const logger = rootLogger.child({ module: 'share-video' });
 
   const serviceUrl = fetchServiceUrl(configService, env);
@@ -155,6 +159,10 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     metadata: { oembed: { get: fetchYouTubeOEmbed }, piped, ytdlp }, logger,
   });
   sources.push(youtube);
+  // A Libby link names a title: played as the household's own loan (direct, nothing fetched). Its cover host
+  // joins the thumbnail allow-list through imageHosts() above.
+  if (libbyClient) sources.push(new LibbySharedMediaSource({ client: libbyClient, logger: logger.child?.({ module: 'share-libby' }) || logger }));
+  logger.info('share.sources', { sources: sources.map((s) => s.label ?? s.constructor?.name ?? 'source') });
 
   // `share/config.yml` `quickstart.minDurationSec`: a video at least this long starts from the stream.
   const shareConfig = configService.getHouseholdAppConfig?.(null, 'share') ?? null;

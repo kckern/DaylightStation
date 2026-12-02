@@ -36,6 +36,35 @@ describe('createMediaShare', () => {
     } finally { wired.stop(); }
   });
 
+  it('a Libby link is recognised and previewed through the household\'s Libby client, and only when one is given', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
+    dirs.push(dir);
+    const deps = () => ({
+      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}) },
+      contentRegistry: { register: () => {}, resolve: () => null },
+      screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}) },
+      rootLogger: quiet(),
+      env: { SHARE_LOCAL_DIR: dir },
+    });
+    const libbyClient = {
+      sync: vi.fn(async () => ({
+        loans: [{ id: '1', cardId: '7', websiteId: 42, type: { id: 'audiobook' }, title: 'A Book', firstCreatorName: 'An Author' }],
+      })),
+    };
+    const withLibby = createMediaShare({ ...deps(), libbyClient });
+    const without = createMediaShare(deps());
+    try {
+      expect(withLibby.handler.matches('https://share.libbyapp.com/title/1')).toBe(true);
+      expect(withLibby.handler.matches('https://youtu.be/dQw4w9WgXcQ')).toBe(true);
+      const preview = await withLibby.handler.preview('https://share.libbyapp.com/title/1');
+      expect(preview).toMatchObject({ kind: 'audio', provider: 'libby', title: 'A Book', channel: 'An Author' });
+      expect(libbyClient.sync).toHaveBeenCalledTimes(1);
+      // Libby not configured: the link is not media's, so the router sends it on (to the Journal).
+      expect(without.handler.matches('https://share.libbyapp.com/title/1')).toBe(false);
+      expect(await without.handler.preview('https://share.libbyapp.com/title/1')).toBeNull();
+    } finally { withLibby.stop(); without.stop(); }
+  });
+
   it('a direct share\'s parts keep their place under their own source (the registry\'s adapter, by compound id)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
     dirs.push(dir);
