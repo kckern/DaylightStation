@@ -19,7 +19,8 @@ const seg = (id, a, b) => ({ id, label: `Passage ${id}`, barLabel: `Bars ${a + 1
 const planOf = (segments, certification = {}) => createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: { testOutFirst: false, ...OLD_SILVER_POLICY, ...certification } });
 const clean = (id) => ({ assessmentId: id, status: 'completed', diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 0, missed_notes: 0 }, criteria: { completeness: 1, cleanliness: 1 } });
 const messy = (id) => ({ ...clean(id), diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 8, missed_notes: 0 }, criteria: { completeness: 1, cleanliness: 0.5 } });
-const button = (name) => screen.getByRole('button', { name });
+// The status line's button first (the ladder's coin of the same name sits after it, on the rail).
+const button = (name) => screen.getAllByRole('button', { name })[0];
 const mount = (segments = [seg('a', 0, 3), seg('b', 4, 7)], legacy = {}) => {
   const plan = planOf(segments); const onPassageChange = vi.fn(); const onBack = vi.fn();
   render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} legacy={legacy} segment={plan.segments[0]} onBack={onBack} onPassageChange={onPassageChange} />);
@@ -115,11 +116,11 @@ describe('Silver in LearnCoach', () => {
     expect(ceremony().querySelector('.gate-ceremony__behind').textContent).toMatch(/^Next/);
   });
 
-  it('offers the manual door as "Practice Silver" on a certified unit\'s Gold step, and "Back to Gold" while replaying', async () => {
+  it('offers the manual door as "Practice Bronze" on a certified passage\'s Gold step, and "Back to Gold" while replaying', async () => {
     mount(undefined, { learn: { passages: { a: { complete: true } } } });
     expect(screen.queryByRole('button', { name: 'Silver again' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Without the beat' })).toBeNull();
-    await act(async () => { fireEvent.click(button('Practice Silver')); });
+    await act(async () => { fireEvent.click(button('Practice Bronze')); });
     expect(button('Back to Gold')).toBeInTheDocument();
   });
 
@@ -130,7 +131,7 @@ describe('Silver in LearnCoach', () => {
     await finish(lost('l1'));
     await finish(lost('l2'));
     expect(screen.getAllByRole('button', { name: /without the beat/i })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Practice Silver' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Practice Bronze' })).toBeNull();
   });
 
   it('opens a Silver passage on its next Gold step', () => {
@@ -370,7 +371,7 @@ describe('Silver in LearnCoach', () => {
     expect(h.lab.coachingTask).toMatchObject({ track: 'silver', skill: 'together' });
     await act(async () => { fireEvent.click(button('Back to Gold')); });
     expect(h.lab.coachingTask).toMatchObject({ skill: 'rhythm', mode: 'cued' });
-    expect(button('Practice Silver')).toBeInTheDocument();
+    expect(button('Practice Bronze')).toBeInTheDocument();
   });
 
   describe('the evening a piece earns Silver: a passage held on its clean check opens Gold through it', () => {

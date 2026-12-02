@@ -613,9 +613,10 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   sends a child to the glass. Until 2026-11-29 the result card's buttons logged nothing of their own.
 - **Coins and board.** The coach rail's left zone is the piece's passages as coins
   (the path's tokens, without its caption, bars, practice mark, ladder, Listen or All), this unit
-  ringed; a coin opens its unit (`piano.learn.path.open`). On the tablet the ladder at
-  the right end is a button that opens the board between the rails, and a card opens
-  its unit.
+  ringed; a coin opens its unit (`piano.learn.path.open`). On the tablet a tap on the ladder at
+  the right end opens the board between the rails, and a card opens its unit. On a unit that holds
+  its first certificate the ladder also swipes back and forward a level, and the unit's coin on it
+  goes back (see [Practice Bronze / Practice Silver](#practice-bronze--practice-silver-manual-door-and-the-ladders-swipe)).
 
 **Verdict marks** (◂ ▸ ○ ×) hang off the noteheads, on the side away from
 the stem: under a stem-up note, above a stem-down one (`verdictAnchor` in
@@ -2503,14 +2504,39 @@ hand's staff has no notes anywhere in the piece, the resolver falls back to
 whichever hand(s) actually have content rather than landing the player on a
 silent, undeadlockable staff.
 
-### Practice Silver (manual door)
+### Practice Bronze / Practice Silver (manual door) and the ladder's swipe
 
-A unit that already has Silver hands over Gold only (the lap flips once the piece has Silver). A child who
-wants Silver back gets **Practice Silver** on the drill (touch: beside Later; office: menu key C5, after Leave so
-no other choice moves). It starts the hands-together Silver step (never the Silver check, never a step the
-skipping policy locks) and holds the Silver lap for that unit until **Back to Gold**; picking another Silver
-step keeps it. It is practice: the unit is already certified, so a replay never re-celebrates. Logged as
-`piano.learn.coach.silver-again` (`on: true|false`; the event name is unchanged). Leaving the passage resets it to the coach's choice.
+A unit that already holds its first certificate (a passage's Bronze, a join's Silver; stored `certification.silver`)
+hands over Gold, or its held clean check (`reason: 'silver-bar'`) while it waits on today's bar. Neither forces the
+child on (owner, 2026-12-02: "they should be able to go back and do the stuff that they've already done"). From either,
+the drill offers the unit's earlier practice: **Practice Bronze** on a passage, **Practice Silver** on a join (touch:
+beside Later; office: menu key C5, after Leave so no other choice moves). It starts the hands-together step
+(`silverReplayStart`: never the check, never a step the skipping policy locks) and holds that lap for the unit until the
+way forward: **Back to Gold** from Gold work, **Back to the check** while the unit waits on its bar. Picking another
+early step keeps the replay. It is practice: the unit is already certified, so a replay never re-celebrates. Logged as
+`piano.learn.coach.silver-again` (`on: true|false`; the event name is unchanged). Leaving the passage resets it to the
+coach's choice. A warm-up (R4's, R5's hands warm-up) offers neither.
+
+**The ladder goes back too.** On the tablet the same two moves are on the coach rail's level ladder:
+
+- **A sideways swipe** (`desk/useCardSwipe.js`, the home strip's gesture: 12px before it counts, mostly sideways, 40px
+  commits, the click after a swipe is swallowed). Finger right = back to the earlier practice; finger left = forward to
+  the coach's task. At either end nothing moves. Ignored during a take, on the result card, in a ceremony, and on a unit
+  without its first certificate.
+- **The unit's coins.** The rungs are read by *this unit's* certificates, not by the piece ladder's state (the piece may
+  still be on its Bronze lap, so the passage's Bronze rung is the ringed one). At the coach's task the unit's first coin
+  (Bronze for a passage, Silver for a join) is a button that goes back; while replaying, that coin and every rung above
+  it go forward. Each has an `aria-label` (`Practice Bronze`, `Back to the check`, …) and a 44px hit area.
+- **A tap anywhere else** on the ladder (another rung, the word) opens the passage board, as before.
+- While replaying, the ladder's word reads the replayed level (`Bronze` / `Silver`) with a small chevron at its right
+  pointing forward; at the coach's task a chevron at its left points back. Chevrons only where a swipe goes somewhere,
+  solid `--piano-muted` ink.
+- **Said once:** on the coach's task's first ready in the sitting the prompt slot's second line reads
+  `or tap Bronze to practise it again` (`… Silver …` on a join). Not after a take of it, not while replaying, not on the
+  office screen. No banner.
+
+Every move is logged `piano.learn.ladder.swipe` (info) `{ scoreId, passageId, direction: 'back'|'forward',
+via: 'swipe'|'tap', from, to, atEnd }`: `from`/`to` are task skills, `to` is null and `atEnd` true at either end.
 
 This is the child's own door into the Silver lane, a neighbour of the no-beat step R1 enters automatically (see
 [Regression (R1) and the loop guard (R3)](#regression-r1-and-the-loop-guard-r3)). The two are not the same
@@ -2600,7 +2626,7 @@ curl -s {env.log_store_url}/select/logsql/query \
   -d 'query=context.app:piano AND "piano.learn.coach.step" AND data.reason:no-beat AND _time:24h' -d 'limit=50'
 ```
 
-The child's own door into the Silver lane is [Practice Silver (manual door)](#practice-silver-manual-door).
+The child's own door into the Silver lane is [Practice Bronze / Practice Silver](#practice-bronze--practice-silver-manual-door-and-the-ladders-swipe).
 Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `LearnCoach.journey.test.jsx`.
 
 ### Consolidation: Gold the day after piece Silver, and the warm-up (R4)

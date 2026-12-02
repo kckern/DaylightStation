@@ -13,6 +13,7 @@ import PassagePath from './PassagePath.jsx';
 import PassageBoard from './PassageBoard.jsx';
 import PassageCoin, { PassageTurn } from './PassageCoin.jsx';
 import LevelLadder from './LevelLadder.jsx';
+import useCardSwipe from '../../desk/useCardSwipe.js';
 import { createPortal } from 'react-dom';
 import { playPassageChime } from './passageChime.js';
 import GateCeremony, { hostVerdictAt as verdictAt } from '../Games/GateCeremony.jsx';
@@ -348,9 +349,12 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     }
     setRunNumber((number) => number + 1);
   };
+  // The steps a take has begun on in this sitting: the ladder's "tap Bronze" hint is said on a step's first ready only.
+  const takenKeys = useRef(new Set());
   const started = () => {
     const playing = taskRef.current;
     if (!playing) return;
+    takenKeys.current.add(playing.key);
     setRun(playing); setResult(null); setOffer(null);
     // A new take began under a held pass (Listen, a restart): the hold is over, and its pending advance is stale.
     if (holdingRef.current) { setHolding(false); setHoldWords(null); setMoment(null); }
@@ -564,18 +568,40 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     coach.skipRhythm?.(task);
     setSelected(null); setRun(null); setResult(null); setMoment(null); setChoice(null); setLane('gold'); setRunNumber((number) => number + 1);
   };
-  // Practice Silver (was "Silver again") / back to Gold, for a unit that has Silver. Offered while Gold is what the coach hands over,
-  // and while Silver is being replayed (the way back); a unit without Silver has no replay to offer. Hidden while the result card
-  // offers the coach's own "Without the beat" step-back (R1): that name belongs to it alone.
+  // THE WAY BACK A LEVEL (was "Silver again", then "Practice Silver"; 2026-12-02): on a unit that holds its first certificate, the
+  // coach's task (Gold work, or the held clean check, `reason: 'silver-bar'`) offers the unit's earlier practice ("Practice Bronze"
+  // on a passage, "Practice Silver" on a join), and that replay offers the way forward again ("Back to Gold", or "Back to the
+  // check" while the unit waits on its bar). A warm-up is neither. Hidden while the result card offers the coach's own "Without
+  // the beat" step-back (R1): that name belongs to it alone. The same two moves are the ladder's swipe and its coins.
   const reviewing = Boolean(task && isFreshnessReview(task) && (task.depth ?? 0) === 0 && !isGoldWork(task));
+  const firstWord = isJoin ? 'Silver' : 'Bronze';
+  const firstLevel = isJoin ? 'silver' : 'bronze';
+  const checkTask = projected?.silverGated ? projected.skills.find((skill) => skill.reason === 'silver-bar') ?? null : null;
+  const atCoachTask = Boolean(certification.silver && task && !isWarmUp(task) && (isGoldWork(task) || task.reason === 'silver-bar'));
+  const replaying = Boolean(certification.silver && replayTask && task && !atCoachTask && !isWarmUp(task) && rootOf(task).key === replayTask.key);
+  // Where forward goes: the held check while the unit waits on its bar, else its Gold step (the Gold lane, as "Back to Gold" always did).
+  const goldTarget = goldDrill ?? coach.projection.gold?.[segment.id] ?? coach.projection.goldOnChoice?.[segment.id] ?? null;
+  const backMove = replayStart && atCoachTask && recovery?.reason !== 'no-beat'
+    ? { label: `Practice ${firstWord}`, to: replayStart, go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: true, skill: replayStart.skill });
+      begin(replayStart); } } : null;
+  const forwardMove = !replaying ? null : checkTask
+    ? { label: 'Back to the check', to: checkTask, go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: false, to: 'check' });
+      setReplayKey(null); begin(checkTask); } }
+    : { label: 'Back to Gold', to: goldTarget, go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: false });
+      setReplayKey(null); setLane('gold'); begin(null); setLane('gold'); } };
   const silverToggle = !certification.silver ? null
     // On a review of a unit whose Gold lap is open, the child may go to Gold instead; the review stays queued.
     : reviewing && goldFirst && !run ? { label: 'Go for Gold', go: () => { logger.info('piano.learn.review.to-gold', { scoreId: score.id, passageId: segment.id });
       setReplayKey(null); begin(null); setLane('gold'); } }
-    : replayTask ? { label: 'Back to Gold', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: false });
-      setReplayKey(null); setLane('gold'); begin(null); setLane('gold'); } }
-    : replayStart && task && isGoldWork(task) && recovery?.reason !== 'no-beat' ? { label: 'Practice Silver', go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: true, skill: replayStart.skill });
-      begin(replayStart); } } : null;
+    : forwardMove ?? backMove;
+  // The ladder's swipe and coin taps (owner, 2026-12-02): finger right = back to the earlier practice, finger left = forward to the
+  // coach's task; at either end nothing moves and the log says so. Never during a take, on the result card, or in a ceremony.
+  const ladderMoves = Boolean(certification.silver && task && !isWarmUp(task) && !run && !result && !moment);
+  const moveLadder = (direction, via) => {
+    const move = direction === 'back' ? backMove : forwardMove;
+    logger.info('piano.learn.ladder.swipe', { scoreId: score.id, passageId: segment.id, direction, via, from: task?.skill ?? null, to: move ? move.to?.skill ?? null : null, atEnd: !move });
+    move?.go();
+  };
   const silverButton = silverToggle ? <button type="button" className="piano-learn-lab__action" aria-label={silverToggle.label} onClick={silverToggle.go}><span>{silverToggle.label}</span></button> : null;
   // A due review is skippable after one try (owner, 2026-12-01): only on the result card of a take of it (or of a drill under it)
   // played here today. The skip leaves it for today; nothing is earned or lost.
@@ -688,9 +714,28 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const notice = saveNotice || reviewBanner ? <>{saveNotice}{reviewBanner}</> : null;
   const coins = <PassagePath variant="rail" model={rail} flips={flips} flipDelayMs={verdictAt(ceremonyMs)} wave={Boolean(pieceDone)} boardOpen={Boolean(board)}
     onSelect={(passageId) => goToPassage(passageId, 'learn-rail')} onOpen={openFromPath} onOpenBoard={toggleBoard} />;
-  const ladder = keyOnly ? <LevelLadder ladder={rail.ladder} variant="word" />
-    : <button type="button" className="piano-learn-coach__ladder" aria-expanded={Boolean(board)} aria-label={`All passages, ${rail.count?.label ?? ''}`.trim()}
-      onClick={() => toggleBoard(null)}><LevelLadder ladder={rail.ladder} variant="word" /></button>;
+  // While a unit's earlier practice is replayed, the ladder's word is that level (a passage's Bronze, a join's Silver).
+  const shownLadder = useMemo(() => (replaying && rail.ladder ? { ...rail.ladder, word: firstWord } : rail.ladder), [replaying, rail.ladder, firstWord]);
+  const swipe = useCardSwipe({ enabled: !keyOnly && ladderMoves, onSwipe: (side) => moveLadder(side === 'right' ? 'back' : 'forward', 'swipe') });
+  // The unit's first coin goes back from the coach's task; while replaying, it and every rung above it go forward. Rungs are
+  // read by this unit's certificates, not by the piece ladder's state (controller ruling, 2026-12-02): the first coin may be
+  // the ringed rung of a piece still on its Bronze lap. Every other rung, the word and the count open the board.
+  const levelIndex = (level) => rail.ladder?.levels.findIndex((item) => item.level === level) ?? -1;
+  const rungLabel = (level) => {
+    if (!ladderMoves) return null;
+    if (backMove && level === firstLevel) return backMove.label;
+    if (forwardMove && levelIndex(level) >= levelIndex(firstLevel) && levelIndex(firstLevel) >= 0) return forwardMove.label;
+    return null;
+  };
+  const onRung = (level) => moveLadder(level === firstLevel && backMove ? 'back' : 'forward', 'tap');
+  // SAY IT ONCE, in the prompt slot (no banner, no new page space): the first ready of the coach's task on a certified unit.
+  const readyHint = !keyOnly && ladderMoves && backMove && !takenKeys.current.has(task.key) ? `or tap ${firstWord} to practise it again` : null;
+  const openBoardKey = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleBoard(null); } };
+  const ladder = keyOnly ? <LevelLadder ladder={shownLadder} variant="word" />
+    // A div, not a button: the unit's coins inside it are buttons of their own. A tap anywhere else on it opens the board.
+    : <div role="button" tabIndex={0} ref={swipe.ref} className="piano-learn-coach__ladder" aria-expanded={Boolean(board)} aria-label={`All passages, ${rail.count?.label ?? ''}`.trim()}
+      {...swipe.handlers} onClick={() => toggleBoard(null)} onKeyDown={openBoardKey}>
+      <LevelLadder ladder={shownLadder} variant="word" back={ladderMoves && Boolean(backMove)} forward={ladderMoves && Boolean(forwardMove)} onRung={onRung} rungLabel={rungLabel} /></div>;
   const map = <>
     {board && <PassageBoard title={title ?? barsOf(segment)} model={rail} focusId={board.focusId ?? segment.id} gemOffered={gemOffered} polish={polish}
       review={Boolean(coach.projection.review)}
@@ -730,7 +775,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   if (!task) return <section className="piano-learn-coach"><h2>No playable notes in this passage</h2>{!keyOnly && <button type="button" onClick={onBack}>Back to score</button>}{map}{menuMap}</section>;
   return <div className="piano-learn-coach piano-learn-coach--running" data-save={coach.saveStatus} data-level={certification.gold ? 'gold' : certification.silver ? 'silver' : undefined} data-input={keyOnly ? 'keyboard-only' : undefined}>
     {loaded && material ? <LearnLab key={`${runNumber}:${task.key}`} score={score} revision={plan.fingerprint} segment={material.segment} rung={material.rung}
-      coachingTask={task} assist={takeAssist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
+      coachingTask={task} readyHint={readyHint} assist={takeAssist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
       extraControls={keyOnly || result ? null : <>{offerButton}{memoryButton}{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
       onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} onHoldEnd={endHold} holdCaption={holdWords} player={player} {...railProps}

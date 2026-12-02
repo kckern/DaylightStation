@@ -7,6 +7,9 @@
     "check": {
       "solar": "check-circle-bold"
     },
+    "chevron-left": {
+      "solar": "alt-arrow-left-bold"
+    },
     "chevron-right": {
       "solar": "alt-arrow-right-bold"
     },

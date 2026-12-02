@@ -22,7 +22,9 @@
   // The board slides over the drill (the score's room: between the rails), above the lab's own layers.
   > .piano-passage-board { z-index: 40; top: var(--learn-status-h, 64px); bottom: var(--learn-rail-h, 72px); }
   // The ladder on the rail is the tablet's way to the board.
-  &__ladder { display: flex; align-items: center; height: 100%; padding: 0 0.25rem; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  // The level ladder: a tap opens the board, a sideways swipe goes back or forward a level (`touch-action: pan-y` keeps the
+  // sideways drag the drill's own, as on the home strip's cards).
+  &__ladder { display: flex; align-items: center; height: 100%; min-width: 44px; padding: 0 0.25rem; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; touch-action: pan-y; user-select: none; }
   &__ladder[aria-expanded='true'] { box-shadow: inset 0 -3px 0 var(--piano-fg); }
   // A step that cannot be started yet: its picture dimmed, a small lock at its corner.
   .piano-learn-coach__locked { position: relative; display: inline-flex; align-items: center; gap: 0.1rem; }

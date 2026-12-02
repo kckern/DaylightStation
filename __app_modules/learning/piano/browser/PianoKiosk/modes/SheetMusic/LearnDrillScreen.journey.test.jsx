@@ -132,7 +132,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
    await timedStep(page,timed[1]);
    const ready=await bands(page);for(const box of Object.values(ready))expect(box).not.toBeNull();
    // Before a take: Listen, never Start over; the tempo track and one click-volume button, no four-button row.
-   expect(await headerButtons(page)).toEqual(['Listen','Practice Silver']);
+   expect(await headerButtons(page)).toEqual(['Listen','Practice Bronze']);
    expect(await page.getByRole('button',{name:'Start over'}).count()).toBe(0);
    expect(await page.getByRole('button',{name:/^Speed/}).count()).toBe(1);
    expect(await page.getByRole('button',{name:/^Click volume/}).count()).toBe(1);
@@ -153,7 +153,7 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
    await expect.poll(()=>headerButtons(page)).toEqual(['Resume','Start over']);
    expect(await bands(page)).toEqual(ready);
    await shot(page,'3-gold-step-paused');
-   await click(page,'Start over');await armed(page);await expect.poll(()=>headerButtons(page)).toEqual(['Listen','Practice Silver']);
+   await click(page,'Start over');await armed(page);await expect.poll(()=>headerButtons(page)).toEqual(['Listen','Practice Bronze']);
    // A take with notes missing: the result takes the steps' zone of the coach rail and nothing moves.
    await playAt(page,await page.locator('.piano-learn-speed strong').evaluate(el=>parseInt(el.textContent,10)),{only:[0,1,2,3,4,5]});
    const result=page.locator('.piano-exercise-run__result.is-docked');await result.waitFor({timeout:20000});
@@ -256,13 +256,13 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
    const held=await cursorX();await page.waitForTimeout(900);expect(await cursorX()).toBe(held);
    await shot(page,'10-listening-paused');
    await click(page,'Stop');await page.locator('.piano-exercise-run:not([data-listening])').waitFor();
-   expect(await headerButtons(page)).toEqual(['Listen','Practice Silver']);
+   expect(await headerButtons(page)).toEqual(['Listen','Practice Bronze']);
    expect(await page.locator('.piano-exercise-run[data-phase="ready"]').count()).toBe(1);
    expect(await bands(page)).toEqual(ready);expect(f.attempts.size).toBe(saved);
    expect((await logged(page,'piano.exercise-countdown-started')).length).toBe(0);
    // Played to the end, it hands back a drill ready to play.
    await click(page,'Listen');await page.locator('.piano-exercise-run:not([data-listening])').waitFor({timeout:15000});
-   expect(await headerButtons(page)).toEqual(['Listen','Practice Silver']);
+   expect(await headerButtons(page)).toEqual(['Listen','Practice Bronze']);
    expect(errors).toEqual([]);
   }finally{await page.close();}
  },180000);

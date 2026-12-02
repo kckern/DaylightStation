@@ -2629,10 +2629,14 @@
   // THE BEAT LOOP BEFORE A TAKE (the lead-in, a metronome step): one prompt, not two. The key line and the
   // beat's pips share the slot; the loop's own sentence and "or a pedal" step aside, or the two ran into each
   // other and cut the heading's bars and piece name (owner, 2026-11-29). The loop still announces itself.
-  &__prompt:has(.piano-learn-countin[data-loop]) &__cue span { display: none; }
+  &__prompt:has(.piano-learn-countin[data-loop]) &__cue span:not(.piano-learn-lab__hint) { display: none; }
   &__prompt .piano-learn-countin[data-loop] .piano-learn-countin__cue { display: none; }
   &__cue strong { font-size: 1.25rem; font-weight: 800; color: var(--piano-accent-text, var(--piano-accent)); }
   &__cue span { color: var(--piano-muted); font-size: 1rem; }
+  // The coach's one way back a level (LearnCoach `readyHint`), said once: a second line under the cue, in the slot's own room.
+  // A grid, not a wrapping row: a wrapping row is as wide as both lines side by side, which cut the cue at the slot's edge.
+  &__cue:has(> .piano-learn-lab__hint) { display: grid; grid-auto-flow: column; justify-content: start; align-items: baseline; column-gap: 0.5rem; row-gap: 0.05rem; }
+  &__cue .piano-learn-lab__hint { grid-row: 2; grid-column: 1 / -1; font-size: 0.9rem; font-weight: 700; }
   &__slot { flex: 0 1 auto; display: flex; align-items: center; gap: 0.5rem; min-width: 0; overflow: hidden; }
   &__slot:empty { display: none; }
   // Paused, the slot is the way back (Resume, Start over): a count it was showing goes with the take.

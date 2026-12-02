@@ -16,9 +16,15 @@
     li[data-state='current'][data-level='diamond'] { color: var(--piano-diamond); }
     // The ring around the lap the child is on. The rungs' padding and margin hold it, so no row cuts it.
     li[data-state='current']::after {
-      content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 3px solid var(--piano-fg);
+      content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 3px solid var(--piano-fg); pointer-events: none;
     }
     li svg { width: 100%; height: 100%; }
+    .piano-level-ladder__coin { display: grid; width: 100%; height: 100%; }
+    // A rung that goes somewhere (the drill's coach rail): the coin itself, with a 44px hit area around it.
+    .piano-level-ladder__rung {
+      position: relative; display: grid; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer;
+      &::before { content: ''; position: absolute; inset: calc((var(--rung) - 44px) / 2); }
+    }
   }
   &__count {
     margin: 0; display: flex; align-items: baseline; gap: 0.5rem; white-space: nowrap;
@@ -30,5 +36,7 @@
 // The coach rail's ladder (variant="word", 2026-11-24): the rungs a size down and the level's word under them.
 .piano-level-ladder[data-variant='word'] {
   --rung: 1.6rem; gap: 0.15rem;
-  .piano-level-ladder__count { font-size: 1.05rem; }
+  .piano-level-ladder__count { font-size: 1.05rem; align-items: center; gap: 0.2rem; }
+  // Where a swipe goes somewhere: a small chevron at the word's left (back) or right (forward), in solid muted ink.
+  .piano-level-ladder__chevron { display: inline-grid; color: var(--piano-muted); font-size: 1.4rem; line-height: 1; }
 }
