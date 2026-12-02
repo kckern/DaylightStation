@@ -40,7 +40,7 @@ function listsStore() {
   };
 }
 
-function build({ records = [], nowPlaying = [], nowPlayingAvailable = true } = {}) {
+function build({ records = [], nowPlaying = [], nowPlayingAvailable = true, progressTimeZone } = {}) {
   let tick = 0;
   const deps = {
     progressMemory: { listAllProgress: vi.fn(async () => records) },
@@ -51,6 +51,7 @@ function build({ records = [], nowPlaying = [], nowPlayingAvailable = true } = {
     nowTimestamp: () => `2026-10-02 23:00:${String(tick++).padStart(2, '0')}`,
     clock: { now: () => 0 },
     logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+    ...(progressTimeZone ? { progressTimeZone } : {}),
   };
   return { service: new HouseholdMediaMemoryService(deps), deps };
 }
@@ -59,6 +60,26 @@ const tvSpot = { 'fleet:livingroom-tv': { playhead: 4800, duration: 7200, lastPl
 const kidSpot = { 'browser:kid': { playhead: 720, duration: 7200, lastPlayed: '2026-10-02 08:00:00' } };
 
 describe('recent (FIND.9a)', () => {
+  it('a row says when it was last played, ISO with the zone progress stamps are written in (readalong A16)', async () => {
+    const { service } = build({ progressTimeZone: 'America/Los_Angeles', records: [
+      P('plex:doc', { playhead: 720, duration: 7200, lastPlayed: '2026-11-26 21:15:00', lastDevice: 'browser:kid', spots: kidSpot }),
+      P('plex:film', { playhead: 4800, duration: 7200, lastPlayed: '2026-10-01T04:00:00.000Z', lastDevice: 'fleet:livingroom-tv', spots: tvSpot }),
+    ] });
+    const { items } = await service.recent({ limit: 10 });
+    const by = Object.fromEntries(items.map((i) => [i.contentId, i]));
+    expect(by['plex:doc'].lastPlayedAt).toBe('2026-11-26T21:15:00-08:00');
+    expect(by['plex:doc'].lastPlayed).toBe('2026-11-26 21:15:00');
+    expect(by['plex:film'].lastPlayedAt).toBe('2026-09-30T21:00:00-07:00');
+  });
+
+  it('with no zone given, a row has no lastPlayedAt (as before)', async () => {
+    const { service } = build({ records: [
+      P('plex:doc', { playhead: 720, duration: 7200, lastPlayed: '2026-11-26 21:15:00', lastDevice: 'browser:kid', spots: kidSpot }),
+    ] });
+    const { items } = await service.recent({ limit: 10 });
+    expect('lastPlayedAt' in items[0]).toBe(false);
+  });
+
   it('lists items from every screen, newest first, each with where it played and display fields', async () => {
     const { service } = build({ records: [
       P('plex:film', { playhead: 4800, duration: 7200, lastPlayed: '2026-10-01 21:00:00', lastDevice: 'fleet:livingroom-tv', spots: tvSpot }),

@@ -28,6 +28,7 @@
  * minutes and bounded by a per-lookup timeout: a slow Plex must degrade an
  * entry to its bare id, never hang the start page.
  */
+import { stampIso } from "../../../../../__capabilities/playback/server/public.mjs";
 import {
   addFavourite,
   removeFavourite,
@@ -162,6 +163,7 @@ export class HouseholdMediaMemoryService {
   #screenAliases;
   #householdMember;
   #timezone;
+  #progressTimeZone;
   /** @type {Map<string, {at:number, value:Array|null}>} a book's parts, by book id */
   #partsCache = new Map();
   /** @type {Map<string, {at:number, ttl:number, value:Object|null}>} */
@@ -220,6 +222,9 @@ export class HouseholdMediaMemoryService {
     householdMember = null,
     // () => the IANA timezone the ledger's `localTime` stamps are written in.
     timezone = null,
+    // The IANA zone progress records' bare `lastPlayed` stamps are written in (nowTimestamp's):
+    // recent rows then carry `lastPlayedAt`, ISO with its offset. Absent = no `lastPlayedAt`.
+    progressTimeZone = null,
   }) {
     if (typeof progressMemory?.listAllProgress !== 'function') throw new TypeError('HouseholdMediaMemoryService requires progressMemory.listAllProgress');
     if (!listsStore) throw new TypeError('HouseholdMediaMemoryService requires listsStore');
@@ -244,6 +249,7 @@ export class HouseholdMediaMemoryService {
     this.#screenAliases = typeof screenAliases === 'function' ? screenAliases : async (id) => [id];
     this.#householdMember = typeof householdMember === 'function' ? householdMember : () => null;
     this.#timezone = typeof timezone === 'function' ? timezone : () => null;
+    this.#progressTimeZone = typeof progressTimeZone === 'string' && progressTimeZone ? progressTimeZone : null;
   }
 
   /** Whether watched/unwatched marks are wired (the router answers 501 if not). */
@@ -284,7 +290,11 @@ export class HouseholdMediaMemoryService {
       this.#listsStore.loadRemoved(householdId),
       this.#ledgerPlays({ from: new Date(this.#clock.now() - RECENT_LEDGER_DAYS * DAY_MS).toISOString() }),
     ]);
-    const entries = buildHouseholdRecent(records, { removed, plays, limit: clampLimit(limit, 24) });
+    const zone = this.#progressTimeZone;
+    const entries = buildHouseholdRecent(records, {
+      removed, plays, limit: clampLimit(limit, 24),
+      lastPlayedAt: zone ? (stamp) => stampIso(stamp, zone) : null,
+    });
     const budget = this.#budget();
     const items = await this.#withDisplay(entries, budget);
     return { items, degraded: budget.degraded };

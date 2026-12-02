@@ -219,8 +219,9 @@ public class MediaServiceCapabilityTest {
     /** Home's place wins for a kept book: its time comes from home's recent row, when it says one. */
     @Test public void aKeptItemTakesHomesTimeWithHomesPlace() throws Exception {
         keptStartedBook();
+        // A household recent row as home writes it: the stored stamp and the same moment zoned.
         api.responses.put("recent 100", "{\"items\":[{\"contentId\":\"plex:501\",\"playhead\":900,"
-                + "\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"}]}");
+                + "\"lastPlayed\":\"2026-11-26 21:15:00\",\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"}]}");
         JSONObject body = cap.call(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("c:plex:50"))).body;
         assertEquals(900_000, body.getLong("startPositionMs"));
         assertEquals(java.time.OffsetDateTime.parse("2026-11-26T21:15:00-08:00").toInstant().toEpochMilli(),

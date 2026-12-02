@@ -71,6 +71,15 @@ public class ResumeStepBackTest {
         assertEquals(235_000, ResumeStepBack.start(r, new ResumeStepBack.Ledger(), NOW, 7_000));
     }
 
+    /** A kept book whose place home won (its recent row's lastPlayedAt, A16): the payload's answer steps back. */
+    @Test public void aKeptItemWithHomesPlaceStepsBackFromHomesRow() throws Exception {
+        long heard = java.time.OffsetDateTime.parse("2026-11-26T21:15:00-08:00").toInstant().toEpochMilli();
+        TrackAnswer r = TrackAnswer.parse("{\"ok\":true,\"startIndex\":0,\"startPositionMs\":900000,\"selectionResolved\":true,\"tracks\":["
+                + "{\"id\":\"plex:501\",\"url\":\"https://h/1\",\"longForm\":true,\"lastPlayedAtMs\":" + heard + "},"
+                + "{\"id\":\"plex:502\",\"url\":\"https://h/2\",\"longForm\":true}]}");
+        assertEquals("a day away: 30 s back", 870_000, ResumeStepBack.start(r, new ResumeStepBack.Ledger(), heard + 24 * HOUR, 7_000));
+    }
+
     @Test public void aStartAnswerWithoutATimeIsAsBefore() throws Exception {
         TrackAnswer r = TrackAnswer.parse("{\"ok\":true,\"startIndex\":0,\"startPositionMs\":240000,\"tracks\":["
                 + "{\"id\":\"plex:1\",\"url\":\"https://h/1\",\"longForm\":true}]}");

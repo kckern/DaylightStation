@@ -829,7 +829,12 @@ a `HouseholdEntry` plus `plays`: that item's ledger starts from the last 14
 days, newest first, up to 5, each `{deviceId, kind, screenId, startedAt, origin}`. `playedOn` is the
 screen that last reported progress, else the screen that last started it.
 Items the ledger saw but progress never stored are included. Removed items
-are hidden.
+are hidden. Each recent entry also carries `lastPlayedAt`: the same moment as
+`lastPlayed`, ISO 8601 with the household offset (`2026-11-26T21:15:00-08:00`),
+read in the zone progress stamps are written in (`progressTimeZone`, injected
+in `composition/api-runtime.mjs`); left out when `lastPlayed` is not a time.
+The phone uses it to step back on resuming a kept item at home's place
+(readalong spec 5.9); the web Media app does not read it.
 
 **Response:** `{ "items": [HouseholdEntry], "degraded": false }` — `degraded: true` when a
 catalog lookup ran out of time or failed, so some display fields are missing (not "not found");
