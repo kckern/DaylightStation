@@ -199,10 +199,13 @@
 // A screen's shuffle, repeat, session toggles, sleep timer and end-of-queue
 // choice asked but not yet reported (peek/intent.js): a dashed ring in a solid
 // colour while pending; Lost draws the control greyed, also solid. Sent (the
-// first 300 ms) has no ring.
+// first 300 ms) has no ring. The item asked for (Next, a jump) marks its queue
+// row and the Remote's title the same way.
 .queue-toolbar .mantine-Button-root,
 .session-controls-menu-item,
-.queue-end-options {
+.queue-end-options,
+.queue-item,
+.peek-item-title {
   &[data-intent='pending'],
   &[data-intent='catching-up'] {
     outline: 2px dashed var(--mantine-color-dark-2);
