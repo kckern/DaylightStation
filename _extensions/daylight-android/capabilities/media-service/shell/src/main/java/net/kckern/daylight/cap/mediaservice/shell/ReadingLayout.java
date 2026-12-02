@@ -141,23 +141,28 @@ final class ReadingLayout {
      * the touch slop holds; the scroll (drag and its fling) comes to rest on idle or when a finger
      * lands on the moving text; and only scroll changes made by that hand scroll are fed to
      * {@link FollowScroll#markInView}, so the reading catching up with someone who scrolled ahead
-     * never pulls them back.
+     * never pulls them back. A hand scroll that brings the mark back follows again without
+     * fighting the hand: the drag starts over (the next move past the slop holds again) and the
+     * view goes to the mark only once the scroll is at rest ({@link #idle} answers true).
      */
     static final class Hand {
         private final FollowScroll follow;
-        private boolean dragging, moving;
+        private boolean fingerDown, dragging, moving, placeOnRest;
         private long heldAt;
 
         Hand(FollowScroll follow) { this.follow = follow; }
 
         /** A finger landed. On a scroll still moving it ends that scroll (its tap is ignored). */
         void down(long now) {
-            if (moving && !dragging) follow.scrollEnded(now);
-            moving = false;
+            if (moving && !fingerDown) {
+                moving = false;
+                follow.scrollEnded(now);
+            }
+            fingerDown = true;
             dragging = false;
         }
 
-        /** The finger moved past the touch slop. True when this changed following to held. */
+        /** The finger moved past the touch slop (from the last origin). True when this changed following to held. */
         boolean dragged(long now) {
             if (dragging) return false;
             dragging = true;
@@ -166,37 +171,64 @@ final class ReadingLayout {
             follow.userScrolled(now);
             if (was && !follow.following(now)) {
                 heldAt = now;
+                placeOnRest = false;
                 return true;
             }
             return false;
         }
 
         /** The finger lifted; a fling may go on until {@link #idle} or the next {@link #down}. */
-        void up(long now) { dragging = false; }
+        void up(long now) {
+            fingerDown = false;
+            dragging = false;
+        }
 
-        /** The scroll stopped changing. */
-        void idle(long now) {
-            if (moving && !dragging) {
+        /**
+         * The scroll stopped changing. Ends a hand scroll that has come to rest; true when the view
+         * should now go to the mark (a hand scroll brought it back and nothing holds it).
+         */
+        boolean idle(long now) {
+            if (fingerDown) return false;
+            if (moving) {
                 moving = false;
                 follow.scrollEnded(now);
             }
+            boolean place = placeOnRest && follow.following(now);
+            placeOnRest = false;
+            return place;
         }
 
+        /** The finger is moving the text (past the slop since the last origin). */
         boolean dragging() { return dragging; }
 
         /**
          * The scroll position changed; {@code markTopInView} is {@link FollowScroll#topInView} for the
          * marked block. Returns how long the view was held when this hand scroll brought the mark
-         * back (following again), else -1. Changes the person did not make are ignored.
+         * back (following again; the caller takes the finger's position as the new slop origin),
+         * else -1. Changes the person did not make are ignored.
          */
         long scrolled(boolean markTopInView, long now) {
             if (!moving) return -1;
             if (!follow.markInView(markTopInView, now)) return -1;
-            moving = false;
+            dragging = false;
+            placeOnRest = true;
             return Math.max(0, now - heldAt);
         }
 
-        /** Following resumed some other way (chip, seek, new item). */
-        void resumed() { moving = false; }
+        /** Following resumed some other way (chip, seek, new item) and the caller placed the view. */
+        void resumed() { placeOnRest = false; }
+    }
+
+    /** Whether block {@code i} is in the marked range {@code first}..{@code last} (-1: nothing marked). */
+    static boolean marked(int i, int first, int last) {
+        return last >= 0 && i >= first && i <= last;
+    }
+
+    /** Whether a block's wrapped lines hang: poems, hymns, and scripture poetry (any line broken as a line). */
+    static boolean hangs(String kind, TextModel.Block b) {
+        if ("poem".equals(kind) || "hymn".equals(kind)) return true;
+        if (b == null) return false;
+        for (TextModel.Line l : b.lines) if ("line".equals(l.brk)) return true;
+        return false;
     }
 }

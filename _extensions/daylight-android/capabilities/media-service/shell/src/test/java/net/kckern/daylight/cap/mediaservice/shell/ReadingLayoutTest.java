@@ -171,4 +171,72 @@ public class ReadingLayoutTest {
         h.down(1_000);
         assertTrue(h.dragged(1_010));
     }
+
+    @Test public void resumedByHandWhileTheFingerKeepsDraggingHoldsAgain() {
+        FollowScroll f = new FollowScroll(FollowScroll.Hold.UNTIL_BACK);
+        ReadingLayout.Hand h = new ReadingLayout.Hand(f);
+        h.down(0); h.dragged(10);
+        h.scrolled(false, 20);
+        assertTrue(h.scrolled(true, 30) >= 0);       // following again, finger still down
+        assertTrue(f.following(31));
+        assertFalse(h.dragging());                   // a new slop origin
+        assertFalse(h.idle(200));                    // finger still down: no placement
+        assertTrue(h.dragged(250));                  // the same finger keeps moving: held again
+        assertFalse(f.following(251));
+        h.up(300);
+        assertFalse(h.idle(400));                    // held: nothing to place
+    }
+
+    @Test public void resumedByHandPlacesOnlyOnceTheScrollIsAtRest() {
+        FollowScroll f = new FollowScroll(FollowScroll.Hold.UNTIL_BACK);
+        ReadingLayout.Hand h = new ReadingLayout.Hand(f);
+        h.down(0); h.dragged(10); h.up(50);          // a fling goes on
+        h.scrolled(false, 60);
+        assertTrue(h.scrolled(true, 70) >= 0);       // the fling brings the mark back
+        assertEquals(-1, h.scrolled(true, 80));      // the fling goes on: no placement yet
+        assertTrue(h.idle(200));                     // at rest: place now
+        assertFalse(h.idle(300));                    // once
+        assertFalse(f.tapAllowed(450));              // the fling's end still quiets taps
+        assertTrue(f.tapAllowed(500));
+    }
+
+    @Test public void resumedByHandWithTheFingerStillDownPlacesAfterItLifts() {
+        FollowScroll f = new FollowScroll(FollowScroll.Hold.UNTIL_BACK);
+        ReadingLayout.Hand h = new ReadingLayout.Hand(f);
+        h.down(0); h.dragged(10);
+        h.scrolled(false, 20);
+        assertTrue(h.scrolled(true, 30) >= 0);
+        h.up(100);
+        assertTrue(h.idle(200));
+    }
+
+    @Test public void anotherResumeCancelsThePlacementOnRest() {
+        FollowScroll f = new FollowScroll(FollowScroll.Hold.UNTIL_BACK);
+        ReadingLayout.Hand h = new ReadingLayout.Hand(f);
+        h.down(0); h.dragged(10); h.up(50);
+        h.scrolled(false, 60);
+        h.scrolled(true, 70);
+        h.resumed();                                 // the caller placed already (chip, seek)
+        assertFalse(h.idle(200));
+        assertFalse(f.tapAllowed(300));              // the scroll still ended
+    }
+
+    @Test public void onlyThePaintedRangeIsMarked() {
+        assertTrue(ReadingLayout.marked(3, 2, 4));
+        assertTrue(ReadingLayout.marked(2, 2, 2));
+        assertFalse(ReadingLayout.marked(5, 2, 4));
+        assertFalse(ReadingLayout.marked(0, -1, -1));
+    }
+
+    @Test public void wrappedLinesHangForPoemsHymnsAndScripturePoetry() throws Exception {
+        TextModel m = TextModel.parse(new JSONObject("{\"kind\":\"scripture\",\"blocks\":["
+                + "{\"t\":\"verse\",\"n\":\"1\",\"lines\":[{\"text\":\"prose\",\"break\":\"para\"}]},"
+                + "{\"t\":\"verse\",\"n\":\"2\",\"lines\":[{\"text\":\"Hear, O heavens\",\"break\":\"para\"},"
+                + "{\"text\":\"and give ear\",\"break\":\"line\"}]}]}"));
+        assertFalse(ReadingLayout.hangs(m.kind, m.blocks.get(0)));
+        assertTrue(ReadingLayout.hangs(m.kind, m.blocks.get(1)));
+        assertTrue(ReadingLayout.hangs("poem", m.blocks.get(0)));
+        assertTrue(ReadingLayout.hangs("hymn", m.blocks.get(0)));
+        assertFalse(ReadingLayout.hangs("talk", m.blocks.get(0)));
+    }
 }

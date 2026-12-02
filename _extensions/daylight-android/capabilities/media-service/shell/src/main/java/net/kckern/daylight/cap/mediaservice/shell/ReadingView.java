@@ -63,7 +63,12 @@ final class ReadingView extends ScrollView {
     private final LinearLayout column;
     private final TextView chip;
     private final int slop;
-    private final Runnable idle = () -> hand.idle(SystemClock.elapsedRealtime());
+    private final Runnable idle = () -> {
+        if (hand.idle(SystemClock.elapsedRealtime())) {
+            place(true, true);   // a hand scroll brought the mark back and has come to rest
+            updateChip();
+        }
+    };
     private FrameLayout framed;
 
     private DaylightTheme theme;
@@ -84,7 +89,9 @@ final class ReadingView extends ScrollView {
     private Pending pending = Pending.NONE;
     private int keepBlock = -1, keepOffset;
     private ReadingLayout.Anchor restoreTo = ReadingLayout.Anchor.TOP;
-    private float downY;
+    private float downY, lastY;
+    /** The chip last shown, so a scroll tick that changes nothing touches no view. */
+    private FollowScroll.Chip shownChip = FollowScroll.Chip.NONE;
 
     ReadingView(Context context) {
         super(context);
@@ -262,6 +269,7 @@ final class ReadingView extends ScrollView {
         markFirst = markLast = -1;
         pending = Pending.NONE;
         column.removeAllViews();
+        shownChip = FollowScroll.Chip.NONE;
         chip.setVisibility(GONE);
     }
 
@@ -352,7 +360,6 @@ final class ReadingView extends ScrollView {
         float bodyPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, bodySp, getResources().getDisplayMetrics());
         int numberSp = ReadingLayout.numberSp(bodySp);
         Typeface face = ReadingLayout.serif(model.kind) ? Typeface.SERIF : theme.face(false);
-        boolean hangs = "poem".equals(model.kind) || model.hymn();
         String widest = ReadingLayout.widestNumber(model);
         int gutter = 0;
         TextView probe = new TextView(getContext());
@@ -377,10 +384,14 @@ final class ReadingView extends ScrollView {
                 body.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp);
                 body.setLineSpacing(0, TextPrefs.LINE_HEIGHT);
                 body.setTextColor(theme.ink);
-                body.setText(hangs ? hanging(joined[i], ReadingLayout.hangPx(bodyPx)) : joined[i].text);
+                body.setText(ReadingLayout.hangs(model.kind, b) ? hanging(joined[i], ReadingLayout.hangPx(bodyPx)) : joined[i].text);
                 int gap = "verse".equals(b.type) ? dp(4) : dp(10);
                 rows[i].setPadding(0, gap, 0, gap);
                 rows[i].setBackground(theme.pressable(null));
+                boolean on = ReadingLayout.marked(i, markFirst, markLast);
+                bars[i].setBackground(theme.round(accent, dp(2)));
+                bars[i].setVisibility(on ? VISIBLE : INVISIBLE);
+                number.setTextColor(on ? accent : theme.inkMuted);
             } else {
                 TextView words = (TextView) rows[i];
                 if (b.heading()) {
@@ -393,7 +404,6 @@ final class ReadingView extends ScrollView {
                 }
             }
         }
-        paint(markFirst, markLast, true);
     }
 
     /** Each line a paragraph whose wrapped continuation hangs {@code hangPx} in. */
@@ -463,6 +473,8 @@ final class ReadingView extends ScrollView {
         if (model != null && markLast >= 0 && getHeight() > 0) {
             c = FollowScroll.chip(following(), topOf(rows[markFirst]), getScrollY(), getHeight());
         }
+        if (c == shownChip) return;
+        shownChip = c;
         String words = TextWords.chip(c);
         if (words == null) {
             chip.setVisibility(GONE);
@@ -474,6 +486,7 @@ final class ReadingView extends ScrollView {
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         long now = SystemClock.elapsedRealtime();
+        lastY = e.getY();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downY = e.getY();
@@ -505,28 +518,37 @@ final class ReadingView extends ScrollView {
             long now = SystemClock.elapsedRealtime();
             long held = hand.scrolled(FollowScroll.topInView(topOf(rows[markFirst]), t, getHeight()), now);
             if (held >= 0) {
+                // following again; the drag starts over from here, and the view goes to the mark
+                // only when this scroll is at rest (the idle check), never against the finger or fling
+                downY = lastY;
                 if (listener != null) listener.onFollowChanged(true, "scrolled-back", held);
-                if (!hand.dragging()) {
-                    fling(0);               // stop the fling before gliding, so the two do not fight
-                    place(true, true);
-                }
             }
         }
         updateChip();
     }
 
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        // room below the last block so it can sit a third of the way down, set before measuring
+        int bottom = Math.max(dp(24), MeasureSpec.getSize(heightSpec) / 2);
+        if (column.getPaddingBottom() != bottom) {
+            column.setPadding(column.getPaddingLeft(), column.getPaddingTop(), column.getPaddingRight(), bottom);
+        }
+        super.onMeasure(widthSpec, heightSpec);
+    }
+
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
-        // room below the last block so it can sit a third of the way down
-        column.setPadding(0, column.getPaddingTop(), 0, Math.max(dp(24), h / 2));
         if (h != oldH && pending == Pending.NONE && markLast >= 0) pending = Pending.FOLLOW;
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
         Pending p = pending;
+        if (p == Pending.NONE) return;
+        if (model == null || rows.length == 0) { pending = Pending.NONE; return; }
+        // not measured yet: keep the work for a layout with a real height
+        if (getHeight() == 0 || getChildCount() == 0 || getChildAt(0).getHeight() == 0) return;
         pending = Pending.NONE;
-        if (model == null || rows.length == 0) return;
         switch (p) {
             case KEEP:
                 if (keepBlock >= 0 && keepBlock < rows.length) {
