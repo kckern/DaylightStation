@@ -2325,42 +2325,15 @@ public final class MediaServiceCapability implements Capability {
         }
         boolean textLate = false, plexLate = false;
         try {
-            // The text sources asked beside Plex (readalong P10), on their own threads, never waited on past TEXT_SEARCH_WAIT_MS.
-            long askedAt = System.nanoTime();
-            java.util.concurrent.CompletableFuture<JSONObject> textHalf = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-                try { return api.searchText(text, 60); }
-                catch (Exception failed) { throw new java.util.concurrent.CompletionException(failed); }
-            }, textSearchers);
-            JSONObject plexFound = null;
-            Exception plexFailed = null;
-            try {
-                plexFound = api.search(text, 60);
-            } catch (IllegalArgumentException bad) {
-                throw bad;
-            } catch (Exception failed) {
-                plexFailed = failed;
-            }
-            JSONObject textFound = null;
-            long leftMs = TEXT_SEARCH_WAIT_MS - (System.nanoTime() - askedAt) / 1_000_000;
-            try {
-                textFound = textHalf.get(Math.max(0, leftMs), java.util.concurrent.TimeUnit.MILLISECONDS);
-            } catch (Exception lateOrFailed) {
-                // Late or failed: the answer goes on without it; a late text answer is dropped (never read).
-                if (lateOrFailed instanceof InterruptedException) Thread.currentThread().interrupt();
-                textHalf.cancel(false);
-                textLate = true;
-                Throwable why = lateOrFailed.getCause() == null ? lateOrFailed : lateOrFailed.getCause();
-                String said = lateOrFailed instanceof java.util.concurrent.TimeoutException ? "late"
-                        : lateOrFailed instanceof InterruptedException ? "interrupted" : FailureReason.of(why);
-                if (core != null) core.shell().note("MEDIA", "search: the text sources did not answer (" + said + ")");
-            }
-            if (plexFailed != null) {
+            Halves halves = searchHalves(text, 60, 60);
+            textLate = halves.textLate;
+            if (halves.plexFailed != null) {
                 // Both halves failed: home is not answering (the offline answer below). Only Plex: the text half alone.
-                if (textFound == null) throw plexFailed;
+                if (halves.textFound == null) throw halves.plexFailed;
                 plexLate = true;
-                if (core != null) core.shell().note("MEDIA", "search: Plex did not answer (" + FailureReason.of(plexFailed) + "): the text sources only");
+                if (core != null) core.shell().note("MEDIA", "search: Plex did not answer (" + FailureReason.of(halves.plexFailed) + "): the text sources only");
             }
-            JSONObject found = mergeSearch(plexFound == null ? new JSONObject().put("items", new JSONArray()) : plexFound, textFound);
+            JSONObject found = halves.merged();
             branch = "kinds";
             LibraryKinds kinds = kinds();
             branch = "groups";
@@ -2410,6 +2383,58 @@ public final class MediaServiceCapability implements Capability {
         if (reason != null) out.put("reason", reason).put("branch", branch).put("failure", failure);
         for (java.util.Iterator<String> k = body.keys(); k.hasNext(); ) { String key = k.next(); out.put(key, body.get(key)); }
         return new Outcome(200, out);
+    }
+
+    /** Plex's half and the text sources' half of one search (readalong P10). */
+    private static final class Halves {
+        JSONObject plexFound, textFound;
+        Exception plexFailed;
+        /** The text half did not answer in time, or failed: the answer goes on without it. */
+        boolean textLate;
+
+        /** Plex's items, then the text sources' (mergeSearch). */
+        JSONObject merged() throws Exception {
+            return mergeSearch(plexFound == null ? new JSONObject().put("items", new JSONArray()) : plexFound, textFound);
+        }
+
+        int textItems() {
+            JSONArray items = textFound == null ? null : textFound.optJSONArray("items");
+            return items == null ? 0 : items.length();
+        }
+    }
+
+    /**
+     * Asks Plex and the text sources at once: the text half on its own threads (textSearchers),
+     * never waited on past TEXT_SEARCH_WAIT_MS; a late text answer is dropped (never read). Plex
+     * failing is said in {@code plexFailed}, for the caller to decide; a bad request is thrown.
+     */
+    private Halves searchHalves(String text, int plexTake, int textTake) throws Exception {
+        Halves h = new Halves();
+        long askedAt = System.nanoTime();
+        java.util.concurrent.CompletableFuture<JSONObject> textHalf = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try { return api.searchText(text, textTake); }
+            catch (Exception failed) { throw new java.util.concurrent.CompletionException(failed); }
+        }, textSearchers);
+        try {
+            h.plexFound = api.search(text, plexTake);
+        } catch (IllegalArgumentException bad) {
+            throw bad;
+        } catch (Exception failed) {
+            h.plexFailed = failed;
+        }
+        long leftMs = TEXT_SEARCH_WAIT_MS - (System.nanoTime() - askedAt) / 1_000_000;
+        try {
+            h.textFound = textHalf.get(Math.max(0, leftMs), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Exception lateOrFailed) {
+            if (lateOrFailed instanceof InterruptedException) Thread.currentThread().interrupt();
+            textHalf.cancel(false);
+            h.textLate = true;
+            Throwable why = lateOrFailed.getCause() == null ? lateOrFailed : lateOrFailed.getCause();
+            String said = lateOrFailed instanceof java.util.concurrent.TimeoutException ? "late"
+                    : lateOrFailed instanceof InterruptedException ? "interrupted" : FailureReason.of(why);
+            if (core != null) core.shell().note("MEDIA", "search: the text sources did not answer (" + said + ")");
+        }
+        return h;
     }
 
     /** Kept texts parsed for offline search, held while their files are unchanged (readalong B15). */
@@ -2922,7 +2947,20 @@ public final class MediaServiceCapability implements Capability {
         if (text.isEmpty()) {
             nodes = cache.get(MediaId.RECENT, clock.getAsLong(), () -> load(MediaId.parse(MediaId.RECENT), pageSize));
         } else {
-            nodes = cache.get("s|" + text, clock.getAsLong(), () -> BrowseTree.fromSearch(api.search(text, pageSize), backend, pageSize));
+            // The car's voice search asks the text sources beside Plex too (readalong spec 10.7): "play Alma 32",
+            // "play hymn 5". An answer missing a half is not held for the minute: the next ask tries both again.
+            final boolean[] partial = { false };
+            nodes = cache.get("s|" + text, clock.getAsLong(), () -> {
+                Halves halves = searchHalves(text, pageSize, pageSize);
+                if (halves.plexFailed != null) {
+                    // Plex failing with nothing from the text sources is the failure it always was (404, unreachable).
+                    if (halves.textItems() == 0) throw halves.plexFailed;
+                    if (core != null) core.shell().note("MEDIA", "search: Plex did not answer (" + FailureReason.of(halves.plexFailed) + "): the text sources only");
+                }
+                partial[0] = halves.textLate || halves.plexFailed != null;
+                return BrowseTree.fromSearch(halves.merged(), backend, pageSize);
+            });
+            if (partial[0]) cache.forget("s|" + text);
         }
         if (nodes.size() > pageSize) nodes = new ArrayList<>(nodes.subList(0, pageSize));
         JSONArray items = new JSONArray();

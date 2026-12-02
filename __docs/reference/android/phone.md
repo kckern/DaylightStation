@@ -1868,6 +1868,27 @@ admitted by `ControllerPolicy` (see "Who may connect").
   media type is not plainly something the player cannot play (video, image, photo,
   movie, episode, show, season, clip, a book). What plays is still the backend's
   answer to the play and queue routes for that id.
+- **Scripture, talks, hymns and poems** (readalong spec 7.4, 10.7). The payload's `search`
+  asks home twice at once, as the phone's `lookup` does: Plex (`source=plex`) and the text
+  sources (`MediaApi.searchText`: `source=readalong,singalong,local,text`, hymns only), the
+  text half on its own threads and never waited on past 2.5 s (`TEXT_SEARCH_WAIT_MS`); Plex's
+  items come first, then the text ones. Plex failing with text found answers the text alone;
+  Plex failing with no text found is the failure it was. An answer missing a half is not held
+  for the minute (`BrowseCache.forget`). `BrowseTree.fromSearch` admits a talk (a `video`
+  mediaType with `textKind`) and any text container (a scripture book, a speaker's talks),
+  leaves out rows found by their words (`match.kind` `phrase` or `words`: they are for reading),
+  and puts a reference match first, so "play Alma 32" plays the chapter. The car shows no text;
+  its now-playing card is title and byline.
+- **A talk in the car is its sound alone.** Every resolve a car starts (a tap, both halves of
+  a tap in a list, an add, a resumption, a play-from-search, Driving Radio) carries the
+  payload's `talkAudio` (`PayloadMedia.resolve(..., soundOnly)`), whatever the phone's
+  remembered talk stage, so a talk plays its `?stream=audio` rendition under the content id's
+  own cache key, and a kept talk offline plays the phone's copy. `CarPolicy` has nothing to
+  refuse: a talk is a spoken item with a picture, never `video`. Text levels open in the car
+  like any level (paged with a More entry; a conference's session headings are left out).
+  `LibraryKinds.visibleIn` lists the text kinds (`chapter`, `verse`, `lecture`, `hymn`,
+  `poem`, `scripture-book`) on every surface and keeps a film, show, season or episode out of
+  the car.
 - The query is never written to a log or a note: the installed service logs
   "search, <n> characters, <m> results" and "play from search, <n> characters".
   The payload keeps it in memory for a minute as the key of the cached answer.

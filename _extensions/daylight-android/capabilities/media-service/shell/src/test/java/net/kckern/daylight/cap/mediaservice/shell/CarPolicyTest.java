@@ -38,4 +38,14 @@ public class CarPolicyTest {
         }
         assertFalse("reading what plays is not a command it is refused", CarPolicy.refusesCommand(true, true, androidx.media3.common.Player.COMMAND_GET_CURRENT_MEDIA_ITEM));
     }
+
+    /** A conference talk is a spoken item with a picture, never a video: a car takes it (readalong spec 7.4) and its transport. */
+    @Test public void aCarTakesATalkWithItsPicture() {
+        TrackAnswer.Track talk = new TrackAnswer.Track("talk:ldsgc/ldsgc202510/12", "https://kiosk.example/s/talk/12?stream=audio", "T", "", "", null, "text:talk/ldsgc/ldsgc202510", 0);
+        talk.video = false;
+        talk.picture = true;
+        assertTrue(CarPolicy.accepts(true, Collections.singletonList(talk)));
+        assertTrue(CarPolicy.accepts(true, Arrays.asList(track(false), talk)));
+        assertFalse("a talk is not a video: the car is not paused", CarPolicy.pausesOnConnect(true, talk.video));
+    }
 }

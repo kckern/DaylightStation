@@ -96,6 +96,9 @@ final class BrowseCache {
         entries.keySet().removeIf(k -> k.startsWith(prefix));
     }
 
+    /** Drops one level's answer (one that was only partly answered: asked again next time). */
+    synchronized void forget(String key) { entries.remove(key); }
+
     /** Whether a list level is held under {@code key}, however old (without touching its place in the order). */
     synchronized boolean has(String key) {
         for (Map.Entry<String, Kept> e : entries.entrySet()) if (e.getKey().equals(key)) return e.getValue().nodes != null;

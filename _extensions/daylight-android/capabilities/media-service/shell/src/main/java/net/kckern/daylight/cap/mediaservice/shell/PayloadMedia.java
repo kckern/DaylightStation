@@ -52,7 +52,12 @@ final class PayloadMedia {
     }
 
     TrackAnswer resolveShortcut(String mediaId, boolean shuffle, long waitMs) throws Exception {
-        return TrackAnswer.parse(resolve(Collections.singletonList(mediaId), C.INDEX_UNSET, false, shuffle, waitMs));
+        return resolveShortcut(mediaId, shuffle, false, waitMs);
+    }
+
+    /** {@code soundOnly}: for a car (Driving Radio): a talk is its sound alone, as {@link #resolve} says. */
+    TrackAnswer resolveShortcut(String mediaId, boolean shuffle, boolean soundOnly, long waitMs) throws Exception {
+        return TrackAnswer.parse(resolve(Collections.singletonList(mediaId), C.INDEX_UNSET, false, shuffle, false, soundOnly, waitMs));
     }
 
     String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, long waitMs) throws Exception {
@@ -65,13 +70,24 @@ final class PayloadMedia {
 
     /** {@code video}: the caller says "play this as video" (a Movies or Shows page): the payload asks for the unfiltered queue directly. */
     String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, boolean shuffle, boolean video, long waitMs) throws Exception {
+        return resolve(mediaIds, startIndex, explicitPosition, shuffle, video, false, waitMs);
+    }
+
+    /**
+     * {@code soundOnly}: a car asked (readalong spec 7.4): every talk in the answer is its sound
+     * alone (the payload's {@code talkAudio}: the {@code ?stream=audio} rendition, kept under the
+     * content id's own cache key), whatever the phone's remembered talk stage. A car never shows
+     * a picture, so it never fetches one.
+     */
+    String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, boolean shuffle, boolean video,
+                   boolean soundOnly, long waitMs) throws Exception {
         JSONObject request = new JSONObject().put("op", "resolve").put("ids", new JSONArray(mediaIds));
         if (startIndex >= 0) request.put("startIndex", startIndex);
         if (explicitPosition) request.put("explicitPosition", true);
         if (shuffle) request.put("shuffle", true);
         if (video) request.put("video", true);
         if (meteredLink.getAsBoolean()) request.put("metered", true);
-        if (talkAudio.getAsBoolean()) request.put("talkAudio", true);
+        if (soundOnly || talkAudio.getAsBoolean()) request.put("talkAudio", true);
         return port.call(request.toString(), waitMs);
     }
 

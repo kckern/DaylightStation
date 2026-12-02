@@ -96,4 +96,18 @@ public class PayloadMediaTest {
         try { media.browse("root", 0, 50, 0); fail(); } catch (IllegalStateException expected) { }
         assertTrue(media.awaitReady(0));
     }
+
+    /** A car's start always asks a talk's sound alone (readalong spec 7.4): talkAudio, whatever the phone's remembered stage. */
+    @Test public void aCarsStartAsksATalksSoundAlone() throws Exception {
+        attach("{\"ok\":true,\"tracks\":[{\"id\":\"plex:1\",\"url\":\"https://kiosk.example/s/1\",\"title\":\"T\"}],\"startIndex\":0}");
+        PayloadMedia media = new PayloadMedia();
+        media.resolve(Arrays.asList("p:talk:ldsgc/ldsgc202510/12|text:talk/ldsgc/ldsgc202510"), -1, false, false, false, true, 0);
+        assertTrue(new JSONObject(seen.get(0)).optBoolean("talkAudio"));
+        media.resolve(Arrays.asList("p:talk:ldsgc/ldsgc202510/12"), -1, false, false, false, false, 0);
+        assertFalse("the phone keeps its remembered stage (none here: the picture)", new JSONObject(seen.get(1)).has("talkAudio"));
+        media.resolveShortcut("c:menu:drive", false, true, 0);
+        assertTrue("Driving Radio is the car's", new JSONObject(seen.get(2)).optBoolean("talkAudio"));
+        media.resolveShortcut("c:menu:drive", false, 0);
+        assertFalse(new JSONObject(seen.get(3)).has("talkAudio"));
+    }
 }
