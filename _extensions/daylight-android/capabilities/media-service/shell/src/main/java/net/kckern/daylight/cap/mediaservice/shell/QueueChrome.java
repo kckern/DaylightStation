@@ -17,6 +17,16 @@ final class QueueChrome {
     /** In two panes (NowPlayingPanes) the deck stays beside the open queue, so there is no strip. */
     static QueueChrome of(boolean queueOpen, boolean twoPane) { return twoPane ? of(false) : of(queueOpen); }
 
+    /**
+     * With the text stage up (spec 5.1, 5.2): in one column the text has the stage and its own
+     * compact transport (TextStage), so neither the deck nor the strip shows; in two panes the
+     * deck stays beside the text.
+     */
+    static QueueChrome of(boolean queueOpen, boolean textOpen, boolean twoPane) {
+        if (textOpen && !twoPane) return new QueueChrome(false, false);
+        return of(queueOpen, twoPane);
+    }
+
     /** The strip's two lines: what plays, then who by (a book: the book). */
     static final class Line {
         final CharSequence title, by;

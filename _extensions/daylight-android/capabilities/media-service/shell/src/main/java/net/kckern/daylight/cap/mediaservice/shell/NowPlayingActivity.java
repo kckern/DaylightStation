@@ -98,7 +98,7 @@ public class NowPlayingActivity extends Activity {
     private static final String PREFS = "daylight.nowplaying";
     private static final int WAVE_SAMPLES = TrackDetail.WAVE_SAMPLES;
 
-    private enum Stage { ART, LYRICS, QUEUE }
+    private enum Stage { ART, LYRICS, QUEUE, TEXT }
 
     private static final class Screen {
         final String id, name, type;
@@ -255,6 +255,14 @@ public class NowPlayingActivity extends Activity {
     private LinearLayout pick, transport, bottom;
     private WaveformBar wave;
     private LyricsView lyricsView;
+    /** The text stage of a text item (TextStage: header, the reading view, the compact transport). */
+    private TextStage textStage;
+    /** In lyrics' slot for a text item: opens the text stage (an open book). */
+    private ImageButton textButton;
+    /** Right of the top bar, on the text stage only: the text size sheet. */
+    private TextView aaButton;
+    /** The cover's badge says Text (a text item) rather than Lyrics. */
+    private boolean badgeIsText;
     private ScrollView queueScroll;
     private LinearLayout queueBox;
     private LinearLayout queueList;
@@ -310,8 +318,8 @@ public class NowPlayingActivity extends Activity {
         io = executor("Daylight-nowplaying");
         padIo = executor("Daylight-nowplaying-pad");
         artIo = executor("Daylight-nowplaying-art");
-        // The waveform, chapters and lyrics are asked at the same time, never in a row.
-        detailIo = Executors.newFixedThreadPool(3, r -> {
+        // The waveform, chapters, lyrics and a text item's text are asked at the same time, never in a row.
+        detailIo = Executors.newFixedThreadPool(4, r -> {
             Thread t = new Thread(r, "Daylight-nowplaying-detail");
             t.setDaemon(true);
             return t;
@@ -531,6 +539,7 @@ public class NowPlayingActivity extends Activity {
     @Override public void onBackPressed() {
         if (VideoLayout.backExitsFullscreen(layoutMode)) { toggleFullscreen(); return; }
         if (padShown) { showPad(false); return; }
+        if (stage == Stage.TEXT) { chooseStage(Stage.ART); return; }
         if (stage != Stage.ART) { setStage(Stage.ART); return; }
         note("player.dismiss", "how", "back");
         super.onBackPressed();
@@ -641,6 +650,7 @@ public class NowPlayingActivity extends Activity {
         boolean atTop;
         if (stage == Stage.LYRICS) atTop = !lyricsView.canScrollVertically(-1);
         else if (stage == Stage.QUEUE) atTop = chapterList() ? !queueScroll.canScrollVertically(-1) : queueStage.atTop();
+        else if (stage == Stage.TEXT) atTop = textStage.atTop();
         else atTop = true;
         return DismissGesture.mayStart(listStage, atTop, ownDrag, scrolledList);
     }
@@ -1150,11 +1160,13 @@ public class NowPlayingActivity extends Activity {
                 player.addView(strip, stripLp);
             }
             if (!layoutMode.hidesAllChrome()) {
-                QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, twoPane);
+                QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, stage == Stage.TEXT, twoPane);
                 deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
                 strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
             }
         }
+        // The text has the main pane in two panes (no header or compact transport of its own then).
+        textStage.setTwoPane(twoPane);
         if (twoPane) {
             // The supporting pane a column wide, the class's gutter between it and the stage.
             LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) side.getLayoutParams();
@@ -1258,7 +1270,7 @@ public class NowPlayingActivity extends Activity {
         topBar.setVisibility(m.hidesAllChrome() ? View.GONE : View.VISIBLE);
         if (m.hidesAllChrome()) { deck.setVisibility(View.GONE); strip.setVisibility(View.GONE); }
         else {
-            QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, twoPane);
+            QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, stage == Stage.TEXT, twoPane);
             deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
             strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
         }
@@ -1293,7 +1305,7 @@ public class NowPlayingActivity extends Activity {
         for (View v : new View[] { deck, topBar, fullscreenButton }) { v.animate().cancel(); v.setAlpha(1f); }
         // The deck's own height is not known in the new window until it has been laid out once (deckFit): no flash before.
         if (over) { deckFitted = false; deck.setAlpha(0f); }
-        if (!m.hidesAllChrome() && (twoPane || stage != Stage.QUEUE)) deck.setVisibility(View.VISIBLE);
+        if (!m.hidesAllChrome() && QueueChrome.of(stage == Stage.QUEUE, stage == Stage.TEXT, twoPane).deck) deck.setVisibility(View.VISIBLE);
         if (!over) main.removeCallbacks(hideOverlay);
         hidePosted = false;
         artFrame.setBackground(null);
@@ -1320,7 +1332,7 @@ public class NowPlayingActivity extends Activity {
                 t.setShadowLayer(dp(3), 0, dp(1), 0xcc000000);
             } else t.setShadowLayer(0, 0, 0, 0);
         }
-        ImageButton[] icons = { prev, next, leftEdge, rightEdge, queueButton, lyricsButton, shuffleButton, moreButton, repeatButton, outputButton, close, padToggle };
+        ImageButton[] icons = { prev, next, leftEdge, rightEdge, queueButton, lyricsButton, textButton, shuffleButton, moreButton, repeatButton, outputButton, close, padToggle };
         if (over) for (ImageButton b : icons) if (b != null) b.setImageTintList(ColorStateList.valueOf(ink));
         if (over && targetIcon != null) { targetIcon.setImageTintList(ColorStateList.valueOf(muted)); targetCaret.setImageTintList(ColorStateList.valueOf(muted)); }
         if (over && leftEdgeNumber != null) { leftEdgeNumber.setTextColor(ink); rightEdgeNumber.setTextColor(ink); }
@@ -2248,7 +2260,8 @@ public class NowPlayingActivity extends Activity {
             enable(playPause, playingOld);
             enable(prev, false);
             enable(next, false);
-            for (View v : new View[] { shuffleButton, repeatButton, queueButton, lyricsButton, speedButton, leftEdgeBox, rightEdgeBox }) enable(v, false);
+            for (View v : new View[] { shuffleButton, repeatButton, queueButton, lyricsButton, textButton, speedButton, leftEdgeBox, rightEdgeBox }) enable(v, false);
+            textButton.setVisibility(View.GONE);
             leftEdgeBox.setVisibility(sf.jumps ? View.VISIBLE : View.INVISIBLE);
             rightEdgeBox.setVisibility(sf.jumps ? View.VISIBLE : View.INVISIBLE);
             shuffleButton.setVisibility(sf.controls.shuffle ? View.VISIBLE : View.GONE);
@@ -2366,17 +2379,37 @@ public class NowPlayingActivity extends Activity {
                 lyrics.isEmpty() ? "No lyrics" : stage == Stage.LYRICS ? "Hide the lyrics" : "Lyrics");
         // Lyrics to be had read as ink, not the muted grey of a toggle that is off.
         if (stage != Stage.LYRICS && !lyrics.isEmpty()) lyricsButton.setImageTintList(ColorStateList.valueOf(theme.ink));
-        lyricsBadge.setText(lyrics.synced ? "Lyrics" : "Lyrics (text)");
-        lyricsBadge.setVisibility(hasItem && Chrome.showsLyrics(kind()) && !lyrics.isEmpty() && stage == Stage.ART && !jumps ? View.VISIBLE : View.GONE);
+        // A text item (home's textKind): the Text button in lyrics' slot and a Text badge on the cover (spec 5.1).
+        String textKind = hasItem ? NodeItems.textKind(c.getCurrentMediaItem()) : "";
+        boolean textItem = !textKind.isEmpty();
+        // The stage's state is this item's only once loadDetail (below, in this render) has opened it there.
+        boolean textHere = textItem && textStage.id().equals(c.getCurrentMediaItem().mediaId);
+        boolean textNone = textHere && textStage.phase() == TextStage.Phase.NONE;
+        toggle(textButton, stage == Stage.TEXT, hasItem && textItem && !textNone, TextWords.TEXT);
+        if (textNone) textButton.setAlpha(0.38f);
+        else if (stage != Stage.TEXT && textHere && textStage.hasText()) textButton.setImageTintList(ColorStateList.valueOf(theme.ink));
+        textButton.setVisibility(textItem ? View.VISIBLE : View.GONE);
+        if (textItem != badgeIsText) {
+            badgeIsText = textItem;
+            lyricsBadge.setCompoundDrawablesRelativeWithIntrinsicBounds(textItem ? R.drawable.daylight_np_text : R.drawable.daylight_np_lyrics, 0, 0, 0);
+            lyricsBadge.setContentDescription(textItem ? "Show the text" : "Show the lyrics");
+            UiTelemetry.tag(lyricsBadge, textItem ? "cover.text-badge" : "cover.lyrics-badge");
+        }
+        lyricsBadge.setText(textItem ? TextWords.TEXT : lyrics.synced ? "Lyrics" : "Lyrics (text)");
+        boolean lyricsBadgeShown = hasItem && !textItem && Chrome.showsLyrics(kind()) && !lyrics.isEmpty() && !jumps;
+        boolean textBadgeShown = textHere && textStage.hasText();
+        lyricsBadge.setVisibility((lyricsBadgeShown || textBadgeShown) && stage == Stage.ART ? View.VISIBLE : View.GONE);
         // A book, a talk, a course or a video: no repeat and no lyrics; speed, ±30 s and sleep stay.
         repeatButton.setVisibility(set.repeat ? View.VISIBLE : View.GONE);
-        lyricsButton.setVisibility(set.lyrics ? View.VISIBLE : View.GONE);
+        lyricsButton.setVisibility(set.lyrics && !textItem ? View.VISIBLE : View.GONE);
         toggle(outputButton, remote(), true, "Play on: " + targetName);
         // Tinted like the row's other icons when off (it has no on state); the drawable itself is black.
         moreButton.setImageTintList(ColorStateList.valueOf(theme.inkMuted));
         enable(moreButton, hasItem || (!remote() && SleepTimer.isSet()));
         // The lyrics stay up across a track change while the next track's are fetched; only "none" goes back to the cover.
         if (stage == Stage.LYRICS && ((lyrics.isEmpty() && !lyricsLoading) || !set.lyrics)) setStage(Stage.ART);
+        // A non-text item after a text item (a Plex track in a mixed playlist): the cover, no snackbar (spec 5.8).
+        if (stage == Stage.TEXT && !textItem) setStage(Stage.ART);
         if (!hasItem && stage != Stage.ART) setStage(Stage.ART);
 
         boolean pad = padHere();
@@ -2387,6 +2420,14 @@ public class NowPlayingActivity extends Activity {
         if (padShown && SystemClock.elapsedRealtime() >= padLineUntil) padStatus.setText(line);
 
         loadDetail(hasItem ? c.getCurrentMediaItem() : null);
+        // After loadDetail: the stage holds this item's state (a new item's header never shows the last text's title).
+        if (textItem) {
+            textStage.setHeader(meta.title != null ? meta.title : meta.displayTitle, meta.artist != null ? meta.artist : meta.albumTitle);
+            float sp = c.getPlaybackParameters().speed;
+            textStage.transport().update(playing, hasItem && can(Player.COMMAND_PLAY_PAUSE), hasItem && can(Player.COMMAND_SEEK_TO_PREVIOUS),
+                    canSkipNext() || chapterNext, jumps && can(Player.COMMAND_SEEK_BACK), jumps && can(Player.COMMAND_SEEK_FORWARD),
+                    speedOk, LongForm.speedLabel(sp), Math.abs(sp - 1f) > 0.001f);
+        }
         if (!posterGone) art.setAlpha(1f);
         renderArtwork(hasItem ? pickArt(meta) : null, hasItem);
         syncVideoSurface();
@@ -2858,9 +2899,13 @@ public class NowPlayingActivity extends Activity {
             else setTimes(position, duration, c.getPlaybackParameters().speed);
         }
         if (stage == Stage.LYRICS) lyricsView.setPosition(position);
+        // The text's mark from the same clock (it never waits for a player report); paused, it stays put.
+        textStage.tick(position, known ? duration : 0, c != null && c.isPlaying(), stage == Stage.TEXT, now);
+        if (stage == Stage.TEXT) textStage.transport().setProgress(position, known ? duration : 0, any ? clock(position) : "",
+                any && known ? timeDisplay.right(position, duration, c.getPlaybackParameters().speed) : "");
         renderChapters(position, known ? duration : 0, c == null ? 1f : c.getPlaybackParameters().speed);
         renderStrip(position, known ? duration : 0);
-        if (c != null && c.isPlaying()) main.postDelayed(ticker, stage == Stage.LYRICS ? 100 : 200);
+        if (c != null && c.isPlaying()) main.postDelayed(ticker, stage == Stage.LYRICS || stage == Stage.TEXT ? 100 : 200);
         else if (c != null) main.postDelayed(ticker, 1000);
     }
 
@@ -2877,6 +2922,9 @@ public class NowPlayingActivity extends Activity {
         String id = item == null ? "" : item.mediaId;
         if (id == null || id.indexOf(':') <= 0 || isRequest(id)) id = "";
         if (id.equals(detailFor)) return;
+        // The queue moved on (an item was here and no start was tapped: a start clears detailFor), or an item opened.
+        final boolean advance = !detailFor.isEmpty();
+        final String before = detailFor;
         detailFor = id;
         detailWant = id;
         wave.setSamples(null);
@@ -2892,6 +2940,12 @@ public class NowPlayingActivity extends Activity {
         else lyricsView.setLyrics(lyrics);
         chapters = Chapters.NONE;
         listedChapter = -1;
+        // A text item's stage and its text (spec 5.6 to 5.8): asked now, with the rest, only on an open or a change.
+        String textKind = id.isEmpty() ? "" : NodeItems.textKind(item);
+        final boolean fromTextStage = advance && stage == Stage.TEXT;
+        textStage.open(id, textKind, SystemClock.elapsedRealtime());
+        if (!id.isEmpty()) openTextStage(textKind, advance);
+        if (TextStage.Rules.asks(id, before, textKind)) askText(id, fromTextStage);
         if (id.isEmpty()) return;
         final String forId = id;
         final long started = SystemClock.elapsedRealtime();
@@ -2946,6 +3000,84 @@ public class NowPlayingActivity extends Activity {
         });
     }
 
+    /** The stage a text item opens on (TextStage.Rules.opening); only ever from the cover to the text, or back. */
+    private void openTextStage(String textKind, boolean advance) {
+        String saved = textKind.isEmpty() ? null : getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).getString(TextPrefs.stageKey(textKind), null);
+        switch (TextStage.Rules.opening(textKind, saved, advance)) {
+            case TEXT:
+                if (stage == Stage.ART) setStage(Stage.TEXT);
+                break;
+            case COVER:
+                if (stage == Stage.TEXT) setStage(Stage.ART);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** {@code fromTextStage}: the text stage was up from the previous item (none then says so once). */
+    private boolean textFromTextStage;
+
+    /** Asks for {@code forId}'s text (track-text); the answer is TextStage's. Never on a rotation or a stage switch. */
+    private void askText(String forId, boolean fromTextStage) {
+        textFromTextStage = fromTextStage;
+        final long opened = SystemClock.elapsedRealtime();
+        detail(forId, () -> {
+            TextStage.Answer answer;
+            long parseMs = 0;
+            try {
+                String reply = media.trackText(forId, 10_000);
+                long t0 = SystemClock.elapsedRealtime();
+                answer = TextStage.Rules.read(reply);
+                parseMs = SystemClock.elapsedRealtime() - t0;
+            } catch (Exception unavailable) {
+                answer = TextStage.Answer.failed(TextStage.Rules.failWhy(unavailable));
+            }
+            final TextStage.Answer a = answer;
+            final long parsed = parseMs;
+            main.post(() -> onTextAnswer(forId, a, parsed, opened));
+        });
+    }
+
+    private void onTextAnswer(String forId, TextStage.Answer a, long parseMs, long opened) {
+        if (!forId.equals(detailFor) || isFinishing()) return;
+        long now = SystemClock.elapsedRealtime();
+        TextStage.Show show = textStage.onAnswer(forId, a, textFromTextStage, parseMs, now);
+        if (show == null) return;
+        String word = textStage.detailWord();
+        Log.i(TAG, "now playing detail: text " + word);
+        note("player.detail", "text", word, "ms", now - opened);
+        if (show == TextStage.Show.COVER || show == TextStage.Show.COVER_WITH_SNACK) {
+            if (stage == Stage.TEXT) {
+                setStage(Stage.ART);
+                if (show == TextStage.Show.COVER_WITH_SNACK) snack(TextWords.NONE);
+            }
+        }
+        // A queued anchor home refused: the timing is home's again (this phone keeps no anchor of its own yet).
+        if (a.anchorRefused && show == TextStage.Show.TEXT) snack(TextWords.ANCHOR_REFUSED);
+        render();
+    }
+
+    /** A short line over the bottom of the screen (shell-kit Snack). */
+    private void snack(String words) {
+        View host = findViewById(android.R.id.content);
+        if (host instanceof FrameLayout && !isFinishing()) net.kckern.daylight.shellkit.Snack.show((FrameLayout) host, theme, words, null, null, 4000);
+    }
+
+    /**
+     * A stage the person chose (Text button, badge, cover corner, Back): for a text item a switch
+     * between the text and the cover is remembered for its kind (TextPrefs, stage.text.<kind>).
+     */
+    private void chooseStage(Stage s) {
+        MediaItem item = controller == null ? null : controller.getCurrentMediaItem();
+        String kind = NodeItems.textKind(item);
+        if (!kind.isEmpty() && (s == Stage.TEXT || (s == Stage.ART && stage == Stage.TEXT))) {
+            getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).edit()
+                    .putString(TextPrefs.stageKey(kind), TextStage.Rules.savedWord(kind, s == Stage.TEXT)).apply();
+        }
+        setStage(s);
+    }
+
     /** One detail question on its own thread, not sent at all when its track is no longer the one shown. */
     private void detail(String forId, Runnable work) {
         try {
@@ -2981,7 +3113,9 @@ public class NowPlayingActivity extends Activity {
      */
     private void renderArtwork(Uri uri, boolean hasItem) {
         boolean video = hasItem && isVideo();
-        String key = (uri == null ? "" : uri.toString()) + "|" + hasItem + "|" + target + "|" + video;
+        // A text item with no cover shows the open book (its glyph), not a music note.
+        boolean textItem = hasItem && !NodeItems.textKind(controller == null ? null : controller.getCurrentMediaItem()).isEmpty();
+        String key = (uri == null ? "" : uri.toString()) + "|" + hasItem + "|" + target + "|" + video + "|" + textItem;
         if (key.equals(shownArtwork)) return;
         shownArtwork = key;
         String url = uri == null ? "" : uri.toString();
@@ -2991,7 +3125,9 @@ public class NowPlayingActivity extends Activity {
         Bitmap seen = url.isEmpty() ? null : PlaylistArtwork.cachedAny(url, 900);
         if (seen != null) showArtwork(seen);
         else placeholder(!hasItem ? targetIcon(target)
-                : CoverFace.forItem(video, false) == CoverFace.Face.VIDEO_GLYPH ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_video : R.drawable.daylight_np_note);
+                : CoverFace.forItem(video, false) == CoverFace.Face.VIDEO_GLYPH ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_video
+                : textItem ? R.drawable.daylight_np_text
+                : R.drawable.daylight_np_note);
         if (uri == null) { setAccent(CoverColor.NONE, null); return; }
         if (seen != null && PlaylistArtwork.cached(url, 900) == seen) return;
         artIo.execute(() -> {
@@ -3024,10 +3160,12 @@ public class NowPlayingActivity extends Activity {
             artFrame.setRatio(remoteArtRatio);
         }
         art.setImageBitmap(bitmap);
+        textStage.transport().setCover(new android.graphics.drawable.BitmapDrawable(getResources(), bitmap));
         setAccent(accent, soft);
     }
 
     private void placeholder(int icon) {
+        textStage.transport().setCover(null);
         art.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         art.setImageResource(icon);
         art.setImageTintList(ColorStateList.valueOf(theme.inkMuted));
@@ -3085,9 +3223,11 @@ public class NowPlayingActivity extends Activity {
         crossfade(artFrame, s == Stage.ART);
         crossfade(lyricsView, s == Stage.LYRICS);
         crossfade(queueBox, s == Stage.QUEUE);
+        crossfade(textStage.view(), s == Stage.TEXT);
+        aaButton.setVisibility(s == Stage.TEXT ? View.VISIBLE : View.GONE);
         // The queue has the whole stage: the deck gives way to the strip, and comes back when it closes
-        // (in two panes the deck stays beside it).
-        QueueChrome chrome = QueueChrome.of(s == Stage.QUEUE, twoPane);
+        // (in two panes the deck stays beside it). The text in one column has its own compact transport.
+        QueueChrome chrome = QueueChrome.of(s == Stage.QUEUE, s == Stage.TEXT, twoPane);
         deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
         strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
         if (s == Stage.LYRICS) lyricsCover.setImageDrawable(art.getDrawable());
@@ -3596,6 +3736,7 @@ public class NowPlayingActivity extends Activity {
                 .item(cover, CoverFace.glyphKind(isVideo(), longForm() ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK),
                         name, remote() ? "On " + targetName : by, kept == null ? "" : net.kckern.daylight.shellkit.KeptIndex.describeNow(kept));
         if (!remote() && (any || SleepTimer.isSet())) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_timer, "Sleep timer", SleepTimer.isSet() ? SleepTimer.describeNow() : "", this::chooseSleep);
+        if (stage == Stage.TEXT) sheet.row(R.drawable.daylight_np_text, "Text size", "", () -> textStage.showSizes(null));
         if (!remote() && !chapters.isEmpty()) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_progress_bar, "Progress bar",
                 barMode() == BarScope.Mode.BOOK ? "Whole book" : "Chapter", this::chooseBarMode);
         // Keep on this phone: the collection now playing (its list, or the track's album).
@@ -4061,6 +4202,15 @@ public class NowPlayingActivity extends Activity {
         pick.setOnClickListener(v -> openTargets());
         pick.setContentDescription("Choose where to play");
         top.addView(pick, new LinearLayout.LayoutParams(0, -2, 1));
+        // Aa: the text size, on the text stage only (spec 5.5).
+        aaButton = new TextView(this);
+        aaButton.setText("Aa");
+        aaButton.setGravity(Gravity.CENTER);
+        aaButton.setContentDescription("Text size");
+        aaButton.setVisibility(View.GONE);
+        aaButton.setOnClickListener(v -> textStage.showSizes(v));
+        UiTelemetry.tag(aaButton, "text.aa");
+        top.addView(aaButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         padToggle = icon(R.drawable.daylight_np_dpad, "Remote control", 0, () -> showPad(!padShown));
         // The pad does not need the player: it may be the only way to reach the screen.
         padToggle.setOnClickListener(v -> showPad(!padShown));
@@ -4144,7 +4294,7 @@ public class NowPlayingActivity extends Activity {
         lyricsBadge.setCompoundDrawablePadding(dp(Space.S));
         lyricsBadge.setVisibility(View.GONE);
         lyricsBadge.setContentDescription("Show the lyrics");
-        lyricsBadge.setOnClickListener(v -> setStage(Stage.LYRICS));
+        lyricsBadge.setOnClickListener(v -> { if (badgeIsText) chooseStage(Stage.TEXT); else setStage(Stage.LYRICS); });
         UiTelemetry.tag(lyricsBadge, "cover.lyrics-badge");
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, dp(36), Gravity.BOTTOM | Gravity.END);
         badgeLp.setMargins(0, 0, dp(Space.M), dp(Space.M));
@@ -4193,6 +4343,13 @@ public class NowPlayingActivity extends Activity {
         queueBox.addView(queueStage.view(), new LinearLayout.LayoutParams(-1, 0, 1));
         queueBox.setVisibility(View.GONE);
         stageBox.addView(queueBox, intoMargin());
+        // The text stage of a text item: its header, the text and (one column) the compact transport.
+        textStage = new TextStage(this, new TextStage.Host() {
+            @Override public void askText(String id) { if (id.equals(detailFor)) NowPlayingActivity.this.askText(id, textFromTextStage); }
+            @Override public void note(String name, Object... kv) { NowPlayingActivity.this.note(name, kv); }
+        }, compactControls());
+        textStage.view().setVisibility(View.GONE);
+        stageBox.addView(textStage.view(), new FrameLayout.LayoutParams(-1, -1));
         startBox = new ScrollView(this);
         startBox.setVerticalScrollBarEnabled(false);
         startList = new LinearLayout(this);
@@ -4251,6 +4408,7 @@ public class NowPlayingActivity extends Activity {
                     if (!remote()) localSeek.ask(to);
                     c.seekTo(to);
                     clock.reset();
+                    textStage.follow("seek");
                 }
             }
             @Override public void onStep(int direction) {
@@ -4318,14 +4476,10 @@ public class NowPlayingActivity extends Activity {
         transport.setGravity(Gravity.CENTER);
         leftEdgeBox = edgeBox(true);
         rightEdgeBox = edgeBox(false);
-        prev = icon(R.drawable.daylight_np_previous, "Previous", 0, () -> { if (!chapterSkip(false)) controller.seekToPrevious(); clock.reset(); });
-        playPause = icon(R.drawable.daylight_np_play, "Play", 0, () -> {
-            if (starting != null) { if (active(controller)) controller.pause(); return; }
-            if (active(controller)) controller.pause();
-            else { if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare(); controller.play(); }
-        });
+        prev = icon(R.drawable.daylight_np_previous, "Previous", 0, this::previousTapped);
+        playPause = icon(R.drawable.daylight_np_play, "Play", 0, this::playPauseTapped);
         playPause.setPadding(dp(Space.XL), dp(Space.XL), dp(Space.XL), dp(Space.XL));
-        next = icon(R.drawable.daylight_np_next, "Next", 0, () -> { skipNext(); clock.reset(); });
+        next = icon(R.drawable.daylight_np_next, "Next", 0, this::nextTapped);
         prev.setPadding(dp(Space.L), dp(Space.L), dp(Space.L), dp(Space.L));
         next.setPadding(dp(Space.L), dp(Space.L), dp(Space.L), dp(Space.L));
         // Only the play disc is a fixed size; the others share what is left, so the row fits
@@ -4347,6 +4501,9 @@ public class NowPlayingActivity extends Activity {
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         queueButton = icon(R.drawable.daylight_np_queue, "Queue", 0, () -> setStage(stage == Stage.QUEUE ? Stage.ART : Stage.QUEUE));
         lyricsButton = icon(R.drawable.daylight_np_lyrics, "Lyrics", 0, () -> setStage(stage == Stage.LYRICS ? Stage.ART : Stage.LYRICS));
+        textButton = icon(R.drawable.daylight_np_text, TextWords.TEXT, 0, () -> chooseStage(stage == Stage.TEXT ? Stage.ART : Stage.TEXT));
+        textButton.setVisibility(View.GONE);
+        UiTelemetry.tag(textButton, "player.text");
         shuffleButton = icon(R.drawable.daylight_np_shuffle, "Shuffle", 0, () -> controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled()));
         moreButton = icon(R.drawable.daylight_np_more, "More", 0, this::openMore);
         speedButton = new TextView(this);
@@ -4363,6 +4520,7 @@ public class NowPlayingActivity extends Activity {
             FrameLayout slot = new FrameLayout(this);
             slot.addView(b, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
             if (b == shuffleButton) slot.addView(speedButton, new FrameLayout.LayoutParams(dp(64), dp(48), Gravity.CENTER));
+            if (b == lyricsButton) slot.addView(textButton, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
             bottom.addView(slot, new LinearLayout.LayoutParams(0, dp(52), 1));
         }
         LinearLayout.LayoutParams bottomLp = new LinearLayout.LayoutParams(-1, -2);
@@ -4389,14 +4547,63 @@ public class NowPlayingActivity extends Activity {
         return lp;
     }
 
+    // The transport's handlers: the deck's row and the text stage's compact transport run the same ones.
+
+    private void playPauseTapped() {
+        if (starting != null) { if (active(controller)) controller.pause(); return; }
+        if (active(controller)) controller.pause();
+        else { if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare(); controller.play(); }
+    }
+
+    private void previousTapped() {
+        if (!chapterSkip(false)) controller.seekToPrevious();
+        clock.reset();
+    }
+
+    private void nextTapped() {
+        skipNext();
+        clock.reset();
+    }
+
+    /** ±10 s; the text follows the reading again (spec 5.3). */
+    private void jump(boolean forward) {
+        if (forward) controller.seekForward(); else controller.seekBack();
+        clock.reset();
+        textStage.follow("seek");
+    }
+
+    /** The compact transport's buttons: the deck's handlers, behind the same guard as the deck's icons. */
+    private CompactTransport.Host compactControls() {
+        return new CompactTransport.Host() {
+            @Override public void playPause() { guarded(NowPlayingActivity.this::playPauseTapped); }
+            @Override public void back10() { if (can(Player.COMMAND_SEEK_BACK)) guarded(() -> jump(false)); }
+            @Override public void forward10() { if (can(Player.COMMAND_SEEK_FORWARD)) guarded(() -> jump(true)); }
+            @Override public void previous() { guarded(NowPlayingActivity.this::previousTapped); }
+            @Override public void next() { guarded(NowPlayingActivity.this::nextTapped); }
+            @Override public void speed(View anchor) { if (controller != null) chooseSpeed(); }
+            @Override public void cover() { chooseStage(Stage.ART); }
+            @Override public void seekTo(long ms) {
+                MediaController c = controller;
+                if (c == null || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return;
+                if (!remote()) localSeek.ask(ms);
+                c.seekTo(ms);
+                clock.reset();
+                note("player.scrub", "from", "text");
+                textStage.follow("seek");
+            }
+        };
+    }
+
+    private void guarded(Runnable action) {
+        if (controller == null) return;
+        try { action.run(); } catch (RuntimeException e) { Log.w(TAG, "now playing: " + e.getClass().getSimpleName()); }
+    }
+
     /** Back and forward 10 s for long items: the icon with "10" over it. */
     private FrameLayout edgeBox(boolean left) {
         FrameLayout box = new FrameLayout(this);
         ImageButton b = icon(left ? R.drawable.daylight_np_replay : R.drawable.daylight_np_forward,
-                left ? "Back 10 seconds" : "Forward 10 seconds", 0, () -> {
-                    if (left) controller.seekBack(); else controller.seekForward();
-                    clock.reset();
-                });
+                left ? "Back 10 seconds" : "Forward 10 seconds", 0, () -> jump(!left));
         box.addView(b, new FrameLayout.LayoutParams(-1, -1));
         TextView number = new TextView(this);
         number.setText("10");
@@ -4566,6 +4773,10 @@ public class NowPlayingActivity extends Activity {
         qualityLine.setLetterSpacing(0.04f);
         // Status lines are muted (rule 4: the accent is not a text colour); a failure keeps attention.
         t.style(status, Type.LABEL, t.inkMuted, false);
+        // The text stage: the page's surface (paper by day, night by night), the cover's accent for the mark.
+        textStage.setTheme(base, t, coverAccent);
+        t.style(aaButton, Type.LABEL, t.ink, true);
+        aaButton.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
         // The big button: a disc of the cover's color, the glyph readable on it.
         int disc = ThemeColors.mix(t.background, t.primary, t.dark ? 0.55 : 0.85);
         playPause.setBackground(DaylightTheme.round(disc, dp(42)));
@@ -4588,7 +4799,7 @@ public class NowPlayingActivity extends Activity {
         for (TextView n : new TextView[] { leftEdgeNumber, rightEdgeNumber }) {
             t.style(n, Type.CAPTION, t.ink, true);
         }
-        for (ImageButton b : new ImageButton[] { queueButton, lyricsButton, shuffleButton, moreButton, repeatButton, outputButton, padToggle, close }) {
+        for (ImageButton b : new ImageButton[] { queueButton, lyricsButton, textButton, shuffleButton, moreButton, repeatButton, outputButton, padToggle, close }) {
             b.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
         }
         // The row's icons that render() does not tint through toggle(): their vector is black.
