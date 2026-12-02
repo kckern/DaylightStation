@@ -1035,11 +1035,13 @@ function smallerStep(plan, task, result) {
     // An unfinished take has every unreached bar fully missed, so the place it stopped is the first gap.
     const unfinished = task.mode === 'free' && (result.criteria?.completeness ?? 1) < 1;
     const spans = Object.entries(result.spans ?? {}).map(([id, span]) => ({
-      measure: Number(id.replace(/^measure:/, '')), count: span.diagnostics?.expected_notes, missed: span.diagnostics?.missed_notes ?? 0,
+      measure: Number(id.replace(/^measure:/, '')), count: span.diagnostics?.expected_notes, missed: span.diagnostics?.missed_notes ?? 0, wrong: span.diagnostics?.wrong_notes ?? 0,
       burden: ((span.diagnostics?.missed_notes ?? 0) + (span.diagnostics?.wrong_notes ?? 0)) / (span.diagnostics?.expected_notes || 1),
     })).filter((span) => Number.isInteger(span.measure) && span.measure >= range.start && span.measure <= range.end && span.count > 0)
       .filter((span) => !unfinished || span.missed > 0)
-      .sort((a, b) => (unfinished ? 0 : b.burden - a.burden) || a.measure - b.measure);
+      // The bar with the most missed + wrong notes is the one worth drilling; a short chord bar with a high share is not.
+      // Ties fall to the higher burden, then the lower bar.
+      .sort((a, b) => (unfinished ? 0 : (b.missed + b.wrong) - (a.missed + a.wrong) || b.burden - a.burden) || a.measure - b.measure);
     if (spans.length) {
       const hard = spans[0].measure;
       const linked = { start: Math.max(range.start, hard - 1), end: hard };

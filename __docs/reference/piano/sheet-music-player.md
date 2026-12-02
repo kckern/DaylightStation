@@ -1388,8 +1388,9 @@ failures have their own explanation, and metronome results never claim to have
 graded timing.
 
 After two equivalent valid failures, offer a smaller task deliberately. Prioritize
-missing/extra notes in the measure with the greatest normalized burden, breaking
-ties by earlier score order; a take that stopped early (the stall timer, or the
+missing/extra notes in the bar with the most missed and wrong notes (a count, not a
+share: a long run beats a short chord bar with a higher share), breaking ties by the
+higher normalized burden, then by earlier score order; a take that stopped early (the stall timer, or the
 learner) targets the first bar it did not finish. The drill is that bar **with the
 bar before it**, so it practises the way into the hard spot; when that pair is
 already the task, the bar alone. Without spans use the first half. Continued
