@@ -69,6 +69,12 @@ describe('SingalongAdapter.search: hymns, once each', () => {
     expect(await all('mountain')).toEqual(['singalong:hymn/5', 'singalong:sacred/5']);
   });
 
+  it('unnarrowed, "hymn 5" is the hymn and a bare "5" is number 5 in every collection', async () => {
+    const all = async (text) => (await adapter.search({ text })).items.map(i => i.id);
+    expect(await all('hymn 5')).toEqual(['singalong:hymn/5']);
+    expect(await all('5')).toEqual(['singalong:hymn/5', 'singalong:primary/5', 'singalong:sacred/5']);
+  });
+
   it('an explicit collection still narrows to it', async () => {
     expect(await adapter.search({ text: 'child', collection: 'primary' }).then(r => r.items.map(i => i.id)))
       .toEqual(['singalong:primary/5']);

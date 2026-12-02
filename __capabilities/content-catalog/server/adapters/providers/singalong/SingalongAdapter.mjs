@@ -396,10 +396,11 @@ export class SingalongAdapter {
    */
   async search(query) {
     const { text, take = 50 } = query;
-    const collection = query['singalong.collection'] || query.collection || null;
+    const numberQuery = /^(hymn\s+)?(\d+)$/i.exec(String(text || '').trim());
+    // "hymn 5" names the hymn collection; a bare "5" is number 5 wherever it is.
+    const collection = query['singalong.collection'] || query.collection || (numberQuery?.[1] ? 'hymn' : null);
     const folded = foldText(text);
-    const numberQuery = /^(?:hymn\s+)?(\d+)$/i.exec(String(text || '').trim());
-    const wanted = numberQuery ? String(Number(numberQuery[1])) : null;
+    const wanted = numberQuery ? String(Number(numberQuery[2])) : null;
     const items = [];
 
     const index = await this._searchIndex();
