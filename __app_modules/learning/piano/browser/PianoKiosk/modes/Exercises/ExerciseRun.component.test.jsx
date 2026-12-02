@@ -1020,7 +1020,9 @@ describe('ExerciseRun tier-driven presentation', () => {
     }
 
     pressKey(view, props, 60); // arms the run and grades event one
-    pressKey(view, props, 61); // a semitone below the expected 62
+    // Held: the keyboard's red key follows the wrong key while it is down
+    // (Stage 7, 2026-12-01); the hint it revealed outlives it, the red does not.
+    act(() => { h.activeNotes = new Map([[61, { velocity: 1 }]]); view.rerender(<ExerciseRun {...props} />); }); // a semitone below the expected 62
     await waitFor(() => expect(screen.getByTestId(stage)).toHaveAttribute('data-wrong', wrong));
   });
 

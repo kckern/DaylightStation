@@ -14,7 +14,7 @@ import { timecode } from './ReviewList.jsx';
  * its effect, its verdict, refine, and its in and out points. The page takes the part in hand first,
  * so every item acts on that part through the same handlers as the keys.
  *
- * `onAction(action, value)`: play | unfiltered | jump | effect (value = letter) | settings |
+ * `onAction(action, value)`: play | original | jump | effect (value = letter) | settings |
  * verdict (value = approve | remove | redo) | refine | in | out | bleep-level (opens the card's
  * cue bleep volume) | details | remove-part (a part added by hand: its card's Details and Remove part).
  */
@@ -26,9 +26,9 @@ const singleCue = (r) => !isSceneRow(r) && membersOf(r).length === 1;
 export function partMenuItems(row) {
   const playing = plays(row);
   const scene = isSceneRow(row);
-  const play = [['↵', 'Play filtered', 'play'], ['W', 'Play unfiltered', 'unfiltered'], [null, 'Jump to it', 'jump']];
-  const effects = effectOptions(row).map(([k, label, v]) => [k, label === 'Off' ? 'No effect' : label, 'effect', k.toLowerCase(), v]);
-  const verdicts = playing ? [] : [['A', 'Approve', 'verdict', 'approve'], ['X', 'Let it play', 'verdict', 'remove'], ['D', 'Redo', 'verdict', 'redo']];
+  const play = [['↵', 'Play filtered', 'play'], ['W', 'Play original', 'original'], [null, 'Jump to it', 'jump']];
+  const effects = effectOptions(row).map(([k, label, v]) => [v === 'off' ? null : k, label === 'Off' ? 'No effect' : label, 'effect', k.toLowerCase(), v]);
+  const verdicts = playing ? [] : [['F', 'Keep it filtered', 'verdict', 'approve'], ['L', 'Let it play', 'verdict', 'remove'], ['D', 'Redo', 'verdict', 'redo']];
   // A part added by hand keeps its timing (never refined); its card edits and removes it.
   const refine = playing || scene || row.hand ? [] : [['R', 'Refine', 'refine']];
   const hand = row.hand ? [[null, 'Details…', 'details'], [null, 'Remove part', 'remove-part']] : [];

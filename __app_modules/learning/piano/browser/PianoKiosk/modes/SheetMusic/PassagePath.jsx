@@ -77,7 +77,7 @@ export default function PassagePath({ model, variant = 'path', flips = {}, flipD
             {compact ? <span className="piano-passage-path__pill">{token.letter}</span> : <>
               <span className="piano-passage-path__disc">
                 {flip ? <PassageTurn from={before(token, flip)} to={token.state} letter={token.letter} ring={token.ring} tomato={tomatoes} size="100%" />
-                  : <PassageCoin state={token.state} letter={token.letter} ring={token.ring} tomato={tomatoes} size="100%" />}
+                  : <PassageCoin state={token.state} letter={token.letter} ring={token.ring} tomato={tomatoes} dull={token.dull} size="100%" />}
                 {token.isTarget && !onRail && <i className="piano-passage-path__play" aria-hidden="true"><Icon name="mode-learn" /></i>}
               </span>
               {!onRail && <span className="piano-passage-path__bars" aria-hidden="true">{token.isTarget || token.isNext ? lowerBars(token.bars) : ''}</span>}

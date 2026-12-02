@@ -4,14 +4,14 @@ import { Sheet } from '../../../lib/ui/Sheet.jsx';
 
 const REDO_REASONS = [['1', 'edges'], ['2', 'category'], ['3', 'action'], ['4', 'timing']];
 const KEYMAP = [
-  ['Space', 'Play / pause the film'], ['Enter', 'Play this part with its effect (from 4 s before)'], ['W', 'Play this part unfiltered (the effect off)'], ['E', 'Open the effect menu'],
-  ['← / →', 'Seek 1 s (Shift 5 s)'], ['Page Down / Page Up', 'Next / previous part'], ['A', 'Approve (fine as it is)'], ['X', 'Let it play (take the filter off)'],
+  ['Space', 'Play / pause the film'], ['Enter', 'Play this part with its effect (from 4 s before)'], ['W', 'Play the original (the filter off where the film is)'], ['E', 'Fix it (opens the fix row)'], ['F', 'Keep it filtered (approve; not while Original plays)'], ['L', 'Let it play (take the filter off)'],
+  ['← / →', 'Seek the film 1 s (Shift 5 s)'], [', / .', 'Nudge the active handle 50 ms earlier / later (Shift 250 ms)'], ['Page Down / Page Up', 'Next / previous part'],
   ['D', 'Redo, then 1 edges, 2 category, 3 action, 4 timing, Enter no reason'], ['U', 'Undo the last verdict'],
   ['R', 'Refine this part (measure its timing)'], ['Shift+R', 'Refine every filtered part still on rough timing; confirms if any has hand-fixed timing'],
-  ['M / P', 'Words: mute / bleep'], ['B / H / K', 'Picture: blur / hide picture / skip. Scenes: B hides the picture, K skips'], ['F', 'Filter off (the part plays)'], ['I / O', 'In / out point at the playhead (saves itself)'], ['/', 'Add a part at the playhead'], ['S / Esc', 'Save / cancel the part being added'],
-  ['', 'An effect key applies the effect and replays the part; A approves it'],
+  ['M / P', 'Words: mute / bleep'], ['B / H / K', 'Picture: blur / hide picture / skip. Scenes: B hides the picture, K skips'], ['I / O', 'This part\'s edges near it, a new part elsewhere'], ['/', 'Add a part at the playhead'], ['S / Esc', 'Save / cancel the part being added'],
+  ['', 'An effect key applies the effect and replays the part; F keeps it filtered'],
   ['[ / ]', 'Bleep quieter / louder'], ['Shift+D', 'Re-refine every part marked Redo'],
-  ['Tab', 'To a timing handle; then ← → move it 0.1 s (Shift 0.5 s), Home / End set it at the playhead'],
+  ['Tab', 'To a timing handle; then ← → move it 50 ms (Shift 250 ms), Home / End set it at the playhead'],
   ['Esc', 'Drop an unsaved timing change; leave a handle; close'], ['?', 'This list'],
 ];
 

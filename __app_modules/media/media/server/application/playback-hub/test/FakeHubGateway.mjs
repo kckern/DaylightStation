@@ -25,6 +25,7 @@ export class FakeHubGateway extends IPlaybackHubGateway {
   #commandError = null;
   #verifyResult = null;
   #verifyError = null;
+  #features = [];
 
   /** @type {Array<{ color: string }>} */
   verifyCalls = [];
@@ -52,6 +53,15 @@ export class FakeHubGateway extends IPlaybackHubGateway {
     }
     this.#statusFixture = slots;
     this.#statusError = null;
+  }
+
+  /** Seed what the hub says it supports. */
+  setFeatures(list) {
+    this.#features = [...list];
+  }
+
+  get features() {
+    return [...this.#features];
   }
 
   /**

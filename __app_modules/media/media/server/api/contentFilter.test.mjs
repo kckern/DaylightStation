@@ -119,6 +119,21 @@ describe('PUT /:rk/cues/:id { bleepLevel }: a bleep level for one cue', () => {
 });
 
 // The worker's build lands in the log store and the run state: it is kept to a version-like charset.
+describe('POST /:rk/jobs/:runId/usage: a stopped run hands back its spend', () => {
+  it('passes the owner and rows to the jobs; a refusal is 409', async () => {
+    const jobs = { ...jobsStub(), reportUsage: vi.fn(async () => ({ recorded: 2 })) };
+    const { app } = appWith({ review: null, jobs });
+    const rows = [{ provider: 'jev' }, { provider: 'jev' }];
+    const res = await request(app).post('/cf/5/jobs/r1/usage').send({ owner: 'w1', aiUsage: rows });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ recorded: 2 });
+    expect(jobs.reportUsage).toHaveBeenCalledWith({ ratingKey: '5', runId: 'r1', owner: 'w1', aiUsage: rows });
+    jobs.reportUsage.mockRejectedValueOnce(Object.assign(new Error('This run is no longer yours.'), { status: 409 }));
+    expect((await request(app).post('/cf/5/jobs/r1/usage').send({ owner: 'w2', aiUsage: rows })).status).toBe(409);
+    expect((await request(app).post('/cf/5/jobs/r1/usage').send({ aiUsage: rows })).status).toBe(400);
+  });
+});
+
 describe('POST /jobs/claim keeps the worker build to a safe charset', () => {
   const claim = async (build) => {
     const jobs = { ...jobsStub(), claimRemote: vi.fn(async () => null) };
@@ -165,11 +180,110 @@ describe('review clip routes', () => {
       expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4').set('X-Clip-Owner', 'other').set('Content-Type', 'video/mp4').send(file)).status).toBe(409);
       expect((await request(app).post('/cf/42/clips/done').send({ owner: 'w', cut: 1 })).body).toEqual({ ok: true });
       const list = await request(app).get('/cf/42/clips');
-      expect(list.body).toEqual({ pending: false, clips: [{ name: '5-9_85-116.mp4', start: 85, end: 116, bytes: 1000, url: '/cf/42/clips/5-9_85-116.mp4' }] });
+      expect(list.body).toEqual({ pending: false, peaksPending: false, clips: [{ name: '5-9_85-116.mp4', start: 85, end: 116, bytes: 1000, url: '/cf/42/clips/5-9_85-116.mp4' }] });
       const ranged = await request(app).get('/cf/42/clips/5-9_85-116.mp4').set('Range', 'bytes=0-99');
       expect(ranged.status).toBe(206);
       expect(ranged.headers['content-type']).toMatch(/video\/mp4/);
       expect((await request(app).get('/cf/42/clips/nope.mp4')).status).toBe(404);
+      // Peaks: none yet, no link; saved by the claimer, linked and served as cached JSON.
+      expect((await request(app).get('/cf/42/clips/5-9_85-116.mp4/peaks')).status).toBe(404);
+      expect((await request(app).post('/cf/42/clips/want')).body).toMatchObject({ queued: true, windows: [] });
+      await request(app).post('/cf/clips/claim').send({ owner: 'w' });
+      const pk = { v: 1, start: 85, end: 116, rate: 200, peaks: Buffer.from([1, 2, 3]).toString('base64') };
+      expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4/peaks').set('X-Clip-Owner', 'other').send(pk)).status).toBe(409);
+      expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4/peaks').set('X-Clip-Owner', 'w').send({ ...pk, v: 2 })).status).toBe(400);
+      expect((await request(app).put('/cf/42/clips/5-9_85-116.mp4/peaks').set('X-Clip-Owner', 'w').send(pk)).body).toEqual({ ok: true });
+      const withPeaks = await request(app).get('/cf/42/clips');
+      expect(withPeaks.body.clips[0].peaksUrl).toBe('/cf/42/clips/5-9_85-116.mp4/peaks');
+      const got = await request(app).get('/cf/42/clips/5-9_85-116.mp4/peaks');
+      expect(got.status).toBe(200);
+      expect(got.body).toEqual(pk);
+      expect(got.headers['cache-control']).toMatch(/max-age=604800.*immutable/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('start a filter from its subtitles', () => {
+  const build = ({ library = {}, review = {}, jobs = {} } = {}) => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    const app = express();
+    app.use(express.json());
+    const contentFilterLibrary = {
+      matchOf: async (rk) => ({ ratingKey: rk, title: 'Film A', year: 1990, match: 'verified', unmatched: null }),
+      invalidate: vi.fn(),
+      startFilm: vi.fn(async () => ({})),
+      startFromSubtitles: vi.fn(async ({ ratingKey }) => ({ ratingKey, title: 'Film A', year: 1990, run: { id: 'r1', kind: 'subtitles', status: 'queued' } })),
+      ...library,
+    };
+    const contentFilterReview = {
+      get: async () => { throw Object.assign(new Error('no filter'), { status: 404 }); },
+      pendingSubtitles: vi.fn(async () => null),
+      ...review,
+    };
+    const j = { ...jobsStub(), enqueue: vi.fn(async () => ({ id: 'r1' })), ...jobs };
+    app.use('/cf', createContentFilterRouter({ getContentFilter: { execute: async () => null }, contentFilterReview, contentFilterLibrary, jobs: j, logger }));
+    return { app, contentFilterLibrary, contentFilterReview, jobs: j };
+  };
+
+  it('POST /:rk/start {from:subtitles} gives 202 with the run', async () => {
+    const { app, contentFilterLibrary } = build();
+    const res = await request(app).post('/cf/5/start').send({ from: 'subtitles', by: 'parent' });
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({ ratingKey: '5', title: 'Film A', year: 1990, run: { id: 'r1', kind: 'subtitles', status: 'queued' } });
+    expect(contentFilterLibrary.startFromSubtitles).toHaveBeenCalledWith({ ratingKey: '5', by: 'parent' });
+    expect(contentFilterLibrary.startFilm).not.toHaveBeenCalled();
+  });
+
+  it('a refusal passes through with its message', async () => {
+    const { app } = build({ library: { startFromSubtitles: async () => { throw Object.assign(new Error('This film has only picture subtitles; add its parts by hand.'), { status: 409 }); } } });
+    const res = await request(app).post('/cf/5/start').send({ from: 'subtitles' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'This film has only picture subtitles; add its parts by hand.' });
+  });
+
+  it('POST /:rk/start with no `from` still starts an empty filter (200) and audits it', async () => {
+    const { app, contentFilterLibrary, jobs } = build();
+    const res = await request(app).post('/cf/5/start').send({});
+    expect(res.status).toBe(200);
+    expect(contentFilterLibrary.startFilm).toHaveBeenCalled();
+    expect(jobs.audit).toHaveBeenCalledWith('5');
+  });
+
+  it('a subtitles start asks for no audit (the film has no list yet)', async () => {
+    const { app, jobs } = build();
+    expect((await request(app).post('/cf/5/start').send({ from: 'subtitles' })).status).toBe(202);
+    expect(jobs.audit).not.toHaveBeenCalled();
+  });
+
+  it('POST /:rk/start while the subtitles are read answers with the library\'s own copy', async () => {
+    const { app } = build({
+      library: { startFilm: async () => { throw Object.assign(new Error('Its subtitles are being read. Wait for that, or stop it.'), { status: 409 }); } },
+      jobs: { busyWriting: async () => true },
+    });
+    const res = await request(app).post('/cf/5/start').send({});
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'Its subtitles are being read. Wait for that, or stop it.' });
+  });
+
+  it('GET /:rk/review for a pending film gives 200 with pending: subtitles', async () => {
+    const job = { id: 'r1', kind: 'subtitles', status: 'running', step: 'subtitles', steps: [], error: null };
+    const { app, jobs } = build({ review: { pendingSubtitles: async () => ({ job }) } });
+    const res = await request(app).get('/cf/5/review');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ title: 'Film A', year: 1990, pending: 'subtitles', job, rows: [] });
+    expect(jobs.audit).not.toHaveBeenCalled();
+  });
+
+  it('GET /:rk/review for a film with nothing pending is still a 404', async () => {
+    const { app } = build();
+    expect((await request(app).get('/cf/5/review')).status).toBe(404);
+  });
+
+  it('POST /:rk/jobs {kind:subtitles} gives 400', async () => {
+    const { app, jobs } = build();
+    const res = await request(app).post('/cf/5/jobs').send({ kind: 'subtitles' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'Start a film from its subtitles with Start a filter.' });
+    expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 });

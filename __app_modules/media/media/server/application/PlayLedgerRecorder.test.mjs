@@ -28,6 +28,17 @@ describe('PlayLedgerRecorder', () => {
     expect(hints.take).toHaveBeenCalledTimes(1);
   });
 
+  it('takeHint: false opens the row without taking the pending hint (a caller that takes hints itself)', async () => {
+    const rows = [];
+    const store = { append: vi.fn(async (row) => { rows.push(row); }), list: vi.fn(async () => rows) };
+    const hints = { take: vi.fn(() => ({ kind: 'routine', id: 'r1', name: 'Morning' })) };
+    const recorder = new PlayLedgerRecorder({ store, originHints: hints, logger: { info: vi.fn(), warn: vi.fn() } });
+    await recorder.observe({ deviceId: 'fleet:speaker-a', contentId: 'plex:1', takeHint: false, ...at(0) });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].origin).toBeNull();
+    expect(hints.take).not.toHaveBeenCalled();
+  });
+
   it('writes a row when a screen starts an item, not on every heartbeat', async () => {
     const { recorder, rows } = build();
     await recorder.observe({ deviceId: 'fleet:tv', contentId: 'plex:1', ...at(0) });

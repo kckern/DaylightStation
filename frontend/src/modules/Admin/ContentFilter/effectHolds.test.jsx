@@ -160,11 +160,12 @@ describe('useEffectHolds: settling and timeouts', () => {
     expect(result.current.notes).toEqual([]);
   });
 
-  it('Skip that resolves to off reads "plays unfiltered"', () => {
+  it('Skip that resolves to off reads "plays without the filter"', () => {
     let served = film([row('a', { label: 'alpha' })]); let gen = 0;
     const { result, rerender } = renderHook(() => useEffectHolds(served, { rk: '7', logger, gen: () => gen }));
     act(() => { const a = result.current.hold('a', 'skip', 'Skip'); result.current.saved('a', a); });
     gen = 1; served = film([row('a', { acts: false, label: 'alpha' })]); rerender();
-    expect(result.current.note.text).toBe('Skip plays unfiltered on "alpha".');
+    expect(result.current.note.text).toBe('Skip plays without the filter on "alpha".');
+    expect(result.current.note.text).not.toMatch(/unfiltered/i);
   });
 });

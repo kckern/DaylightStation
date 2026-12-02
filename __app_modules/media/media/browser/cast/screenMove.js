@@ -16,6 +16,7 @@ import { createLocalMoveDestination } from './localMoveDestination.js';
 import { createRemoteMoveDestination } from "./remoteMoveDestination.js";
 import { reportedSpot } from "./reportedSpot.js";
 import mediaLog from "../logging/mediaLog.js";
+import { isHubSpeaker, SPEAKER_CONNECT_TIMEOUT_MS } from "./speakerStart.js";
 
 const ACTIVE = new Set(['playing', 'paused', 'buffering']);
 
@@ -43,14 +44,18 @@ export function createLoadAdoptDestination({ deviceId, fleetStore, http = Daylig
   return {
     async adopt(request) {
       const contentId = request.snapshot?.currentItem?.contentId;
+      // A hub speaker reports the container it was cast (the album or
+      // playlist), not the song, so the moved item's container counts too.
+      const containerId = request.snapshot?.currentItem?.containerContentId ?? null;
+      const matches = (id) => !!id && (id === contentId || id === containerId);
       const before = fleetStore?.getEntry?.(deviceId)?.snapshot ?? null;
       const adopted = (entry) => {
         const snap = entry?.snapshot;
         return !!snap && !entry.offline && !entry.isStale
-          && snap.currentItem?.contentId === contentId
+          && matches(snap.currentItem?.contentId)
           && ['playing', 'paused', 'buffering'].includes(snap.state)
           && (before?.sessionId == null || snap.sessionId !== before.sessionId
-            || before.currentItem?.contentId !== contentId);
+            || !matches(before.currentItem?.contentId));
       };
       let response;
       try {
@@ -80,12 +85,25 @@ export function createLoadAdoptDestination({ deviceId, fleetStore, http = Daylig
   };
 }
 
-/** A screen: the typed hand-off when it has an owner to capture, else the adopt load. */
+/**
+ * A screen: the typed hand-off when it has an owner to capture, else the adopt
+ * load. A hub speaker has no owner to capture (the hand-off only times out,
+ * ~5 s, then fails), so it goes straight to the adopt load, which plays the
+ * session's container from its current item, and is given the speaker's own
+ * connect window to report playing.
+ */
 export function createScreenMoveDestination({ deviceId, fleetStore, http = DaylightAPI }) {
+  const speaker = isHubSpeaker(deviceId);
   const handoff = createRemoteMoveDestination({ deviceId, http });
-  const viaLoad = createLoadAdoptDestination({ deviceId, fleetStore, http });
+  const viaLoad = createLoadAdoptDestination({
+    deviceId, fleetStore, http, ...(speaker ? { observeMs: SPEAKER_CONNECT_TIMEOUT_MS } : {}),
+  });
   return {
     async adopt(request) {
+      if (speaker) {
+        mediaLog.screenMoveInitiated({ destinationId: deviceId, operationId: request.operationId, path: 'adopt-load' });
+        return viaLoad.adopt(request);
+      }
       const result = await handoff.adopt(request);
       // An explicit refusal (an idle screen answers INVALID_CAPTURE: there is
       // no owner to hand over to) or a capture that never confirmed started

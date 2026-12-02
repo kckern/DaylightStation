@@ -170,6 +170,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
         invalidateState();
         // Not the previous screen's line: say what is happening until this one answers.
         shownLine = null;
+        shownLocked = lockedWords();
         String line = seeded ? "Checking " + this.name + "…" : "Connecting to " + this.name + "…";
         status.changed(line);
         shownLine = line;
@@ -306,14 +307,28 @@ final class ScreenPlayer extends SimpleBasePlayer {
     /** What the screen is doing now (idle, off, …): the player shows a different stage for each. */
     ScreenSnapshot.Reach reach() { return snap.reach; }
 
+    /** The controls the target refuses (config.locked), as a comma list for the session extras; "" for none. */
+    String lockedWords() { return lockedWords(snap.locked); }
+
+    static String lockedWords(java.util.Set<String> locked) {
+        java.util.List<String> sorted = new java.util.ArrayList<>(locked);
+        java.util.Collections.sort(sorted);
+        return String.join(",", sorted);
+    }
+
+    /** The locked list last published with the line: a change is published even when the line is the same. */
+    private String shownLocked;
+
     private void publishStatus() {
         String line = unconfirmed ? "Checking " + name + "…"
                 : misses > 0 && !missLine.isEmpty() ? missLine
                 : !intentLine().isEmpty() ? intentLine()
                 : !commandLine.isEmpty() && SystemClock.elapsedRealtime() - commandLineAt < COMMAND_LINE_MS
                 ? commandLine : snap.statusLine(name, startedHere());
-        if (line.equals(shownLine)) return;
+        String locked = lockedWords();
+        if (line.equals(shownLine) && locked.equals(shownLocked)) return;
         shownLine = line;
+        shownLocked = locked;
         status.changed(line);
     }
 
@@ -420,26 +435,43 @@ final class ScreenPlayer extends SimpleBasePlayer {
 
     /** What the screen can be asked now: the declared capabilities of this target. */
     private Commands commands() {
-        Commands.Builder c = new Commands.Builder().addAll(
-                COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_TIMELINE, COMMAND_GET_METADATA, COMMAND_GET_DEVICE_VOLUME);
         // While reads are failing, the last answer is shown but nothing is offered to send.
-        if (device == null || !snap.online() || misses > 0 || unconfirmed) return c.build();
+        Commands.Builder c = new Commands.Builder();
+        for (int command : commandsFor(snap, device != null && misses == 0 && !unconfirmed)) c.add(command);
+        return c.build();
+    }
+
+    /**
+     * What the screen can be asked now, as Player.COMMAND_ values (plain ints: Media3's Commands is backed by an
+     * Android class a JVM test cannot read). {@code sendable}: a target is set and its reads are good.
+     */
+    static java.util.Set<Integer> commandsFor(ScreenSnapshot snap, boolean sendable) {
+        java.util.Set<Integer> c = new java.util.LinkedHashSet<>(java.util.Arrays.asList(
+                COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_TIMELINE, COMMAND_GET_METADATA, COMMAND_GET_DEVICE_VOLUME));
+        if (!sendable || !snap.online()) return c;
         // A volume the screen did not report is not guessed: a key press would set it from 0.
         if (snap.volume >= 0) {
-            c.addAll(COMMAND_SET_DEVICE_VOLUME, COMMAND_ADJUST_DEVICE_VOLUME,
-                    COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS);
+            c.addAll(java.util.Arrays.asList(COMMAND_SET_DEVICE_VOLUME, COMMAND_ADJUST_DEVICE_VOLUME,
+                    COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS));
         }
-        if (snap.entries.isEmpty()) return c.build();
+        if (snap.entries.isEmpty()) return c;
         // Speed only when the screen reports its rate: a control that cannot show the real value is not offered.
-        if (snap.rate > 0 && !snap.rateLocked) c.addAll(COMMAND_SET_SPEED_AND_PITCH, COMMAND_GET_CURRENT_MEDIA_ITEM);
-        c.addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_BACK,
-                COMMAND_SEEK_FORWARD, COMMAND_SEEK_TO_MEDIA_ITEM, COMMAND_SEEK_TO_DEFAULT_POSITION,
-                COMMAND_CHANGE_MEDIA_ITEMS, COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE);
+        if (snap.rate > 0 && !snap.rateLocked && !snap.locks("rate")) c.add(COMMAND_SET_SPEED_AND_PITCH);
+        c.addAll(java.util.Arrays.asList(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                COMMAND_SEEK_BACK, COMMAND_SEEK_FORWARD, COMMAND_SEEK_TO_MEDIA_ITEM, COMMAND_SEEK_TO_DEFAULT_POSITION));
+        // A control the target says it cannot take (a hub speaker's config.locked) is not offered; a tap on a
+        // queue entry still jumps (COMMAND_SEEK_TO_MEDIA_ITEM above), only editing the queue is gone.
+        if (!snap.locks("queueEdit")) c.add(COMMAND_CHANGE_MEDIA_ITEMS);
+        if (!snap.locks("shuffle")) c.add(COMMAND_SET_SHUFFLE_MODE);
+        if (!snap.locks("repeat")) c.add(COMMAND_SET_REPEAT_MODE);
         ScreenSnapshot.Entry current = snap.currentEntry();
         // Next only when something follows the current item (a share is a one-item queue): never a live button that does nothing.
-        if (TransportRow.hasNext(snap.current, snap.entries.size(), snap.repeat)) c.addAll(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM);
+        if (TransportRow.hasNext(snap.current, snap.entries.size(), snap.repeat)) {
+            c.add(COMMAND_SEEK_TO_NEXT);
+            c.add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM);
+        }
         if (current != null && current.durationMs > 0) c.add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM);
-        return c.build();
+        return c;
     }
 
     // ── what Media3 asks of it ───────────────────────────────────────────────
@@ -650,24 +682,52 @@ final class ScreenPlayer extends SimpleBasePlayer {
     /** What the status line says about one command's answer; empty when it was done. */
     static String commandLine(JSONObject reply, String screen) {
         if (reply == null || "unreachable".equals(reply.optString("error"))) return "Can't reach home";
-        String rateCode = reply.optString("code", "");
+        String code = reply.optString("code", "");
         // Speed: a live stream or an embedded page cannot change; a screen with nothing playing says so.
-        if ("RATE_UNSUPPORTED".equals(rateCode)) {
+        if ("RATE_UNSUPPORTED".equals(code)) {
             String why = reply.optString("message", "");
             return why.isEmpty() ? "Playback speed cannot change on this item" : why;
         }
-        if ("PLAYBACK_OWNER_UNAVAILABLE".equals(rateCode)) return screen + " isn\u2019t playing anything";
-        if (!reply.optBoolean("ok", false)) return "Could not send that to " + screen;
+        if ("PLAYBACK_OWNER_UNAVAILABLE".equals(code)) return screen + " isn\u2019t playing anything";
+        // The backend's own sentence for a person (sentence(): a message, or a hub speaker's refusal), when it gave one.
+        String said = sentence(reply);
+        if (!reply.optBoolean("ok", false)) return said.isEmpty() ? "Could not send that to " + screen : said;
         if (reply.optBoolean("accepted", false)) return "";
-        if ("no_answer".equals(reply.optString("code"))) return screen + " did not answer in time; it may still happen";
+        if ("no_answer".equals(code)) return screen + " did not answer in time; it may still happen";
         int status = reply.optInt("status", 0);
-        String code = reply.optString("code", "");
         if (status == 409 && "IDEMPOTENCY_CONFLICT".equals(code)) return "";
-        if (status == 409 && "IDEMPOTENCY_CONFLICT".equals(code)) return "";
-        if (status == 409) return screen + " is off";
+        if (status == 409 && "DEVICE_OFFLINE".equals(code)) return screen + " is off";
         // DEVICE_NOT_FOUND is a screen not heard from; any other 404 is a route this
         // backend does not have yet (a newer phone than server).
         if (status == 404) return "DEVICE_NOT_FOUND".equals(code) ? screen + " is not on" : "Home needs an update for this";
+        if (!said.isEmpty()) return said;
+        if (status == 409) return screen + " is off";
         return "Not confirmed by " + screen;
+    }
+
+    /** Longest server sentence shown on the status line. */
+    static final int SENTENCE_MAX = 200;
+
+    /**
+     * The reply's sentence for a person, or "". Only words written for a person count: the
+     * reply's {@code message} (any status), or its {@code error} when the code is UNSUPPORTED (a hub
+     * speaker's 422 says why in a sentence) or a load carries a {@code refusal} (a speaker's refused
+     * load explains itself). Any other {@code error} is a technical string ("Timeout waiting for ack",
+     * "publish failed", a raw exception message) and is never shown.
+     */
+    static String sentence(JSONObject reply) {
+        if (reply == null) return "";
+        String message = clean(reply.optString("message", ""));
+        if (!message.isEmpty()) return message;
+        boolean human = "UNSUPPORTED".equals(reply.optString("code", "")) || !clean(reply.optString("refusal", "")).isEmpty();
+        String error = human ? clean(reply.optString("error", "")) : "";
+        // A code standing in for words ("UNSUPPORTED") is not a sentence.
+        return error.matches("[A-Z0-9_]*") ? "" : error;
+    }
+
+    private static String clean(String s) {
+        String t = s == null ? "" : s.trim();
+        if ("null".equals(t)) return "";
+        return t.length() > SENTENCE_MAX ? t.substring(0, SENTENCE_MAX) : t;
     }
 }

@@ -355,6 +355,48 @@ def logev(base, device, evt, ledger=True, **fields):
             fh.write(json.dumps(rec) + "\n")
     except OSError:
         pass
+    spool(base, device, evt, fields)
+
+
+# Same event the daemon's logev spools for the log store (telemetry_ship.py
+# sends it on): only ledger-worthy events get here, so a speaker that stays
+# away costs attempt 1, every 30th and the results — not one line per page.
+SPOOL_VALUE_MAX = 500
+
+
+def spool(base, device, evt, fields):
+    try:
+        data = {}
+        for k, v in fields.items():
+            if v is None:
+                continue
+            v = str(v)
+            data[str(k)] = v[:SPOOL_VALUE_MAX] + "..." if len(v) > SPOOL_VALUE_MAX else v
+        slot = str(device["slot"])
+        data["slot"] = slot
+        context = {"app": "playback-hub", "component": "link-keeper", "slot": slot}
+        if device.get("color"):
+            context["color"] = str(device["color"])
+        label = device.get("label") or device.get("name")
+        if label:
+            context["label"] = str(label)
+        failed = any(w in evt for w in ("fail", "error", "unpaired")) or data.get("result") == "fail"
+        line = json.dumps({
+            "event": f"playback-hub.{evt}",
+            "level": "warn" if failed else "info",
+            "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "data": data,
+            "context": context,
+        }, separators=(",", ":"), ensure_ascii=False)
+        tdir = Path(base) / "telemetry"
+        tdir.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(tdir / "spool.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -633,7 +675,13 @@ class Keeper:
         return read_json(slot_dir(self.base, slot) / ".link.json", {}) or {}
 
     def _save(self, slot, link):
-        write_json(slot_dir(self.base, slot) / ".link.json", link)
+        """Write the keeper's state, keeping a hold someone else put on the slot
+        (Fix, or the hub's cast re-pair) since this keeper last read it."""
+        path = slot_dir(self.base, slot) / ".link.json"
+        hold = (read_json(path, {}) or {}).get("hold_until") or 0
+        if hold > self.clock() and "hold_until" not in link:
+            link = dict(link, hold_until=hold)
+        write_json(path, link)
 
     def tick(self):
         """One pass over every configured slot. Returns {slot: action} so tests
@@ -647,6 +695,10 @@ class Keeper:
             slot = device["slot"]
             ctx = slot_context(self.base, device, now)
             link = ctx["link"]
+            if now < (link.get("hold_until") or 0):
+                # Fix or a cast re-pair owns the link: never page, never rewrite.
+                actions[slot] = "held"
+                continue
             rec = slot_record(records, device["mac"])
             want, reason = wants_link(device, armed=ctx["armed"], released=ctx["released"],
                                       session=ctx["session"], now=now)

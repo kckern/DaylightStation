@@ -5,6 +5,7 @@ import { plays, rowAction } from './reviewScope.js';
 import { timecode } from './ReviewList.jsx';
 import { Button } from '../../../lib/ui/Button.jsx';
 import { Playhead } from './Playhead.jsx';
+import { PendingMark } from './PendingMark.jsx';
 import { stripView, useStripView } from './stripView.js';
 
 /**
@@ -105,6 +106,7 @@ function Lane({ name, label, title, rows, from, span, selectedId, onSelect, onPa
               onContextMenu={onPartMenu ? (e) => { e.preventDefault(); onPartMenu(r, { x: e.clientX, y: e.clientY }); } : undefined} />
           );
         })}
+        <PendingMark from={from} span={span} className="cf-timeline__pending" />
         <Playhead from={from} span={span} className="cf-timeline__playhead" />
         {hover ? <span className="cf-timeline__hover" style={{ left: hover.left }} aria-hidden="true"><span className="cf-timeline__hovertime">{timecode(hover.t)}</span></span> : null}
       </div>

@@ -38,3 +38,21 @@ describe('suggestions API', () => {
     expect((await request(app).get('/api/v1/media/suggestions')).status).toBe(501);
   });
 });
+
+describe('picks API', () => {
+  it('returns today\'s picks for the household', async () => {
+    const picks = { picks: vi.fn(async () => ({ date: '2026-12-01', items: [{ id: 'plex:1', reason: { code: 'unwatched', text: 'Not watched yet' } }] })) };
+    const app = express();
+    app.use('/api/v1/media', createMediaHouseRouter({ picks }));
+    const res = await request(app).get('/api/v1/media/picks?household=h2');
+    expect(res.status).toBe(200);
+    expect(res.body.items[0].reason.text).toBe('Not watched yet');
+    expect(picks.picks).toHaveBeenCalledWith({ householdId: 'h2' });
+  });
+
+  it('501 when not wired', async () => {
+    const app = express();
+    app.use('/api/v1/media', createMediaHouseRouter({}));
+    expect((await request(app).get('/api/v1/media/picks')).status).toBe(501);
+  });
+});

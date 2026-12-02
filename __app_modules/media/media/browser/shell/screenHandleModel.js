@@ -1,4 +1,5 @@
 // frontend/src/modules/Media/shell/screenHandleModel.js
+import { isHubSpeaker } from "../cast/speakerStart.js";
 // STEER.1a/AC4 (RQ-STEER-01): besides this device's own playback, the handle
 // covers the screen the person most recently sent to or steered — so pausing
 // the TV when the phone rings is one tap. This picks which screen that is.
@@ -60,6 +61,9 @@ export function pickHandlePlay(records) {
 function preemptedBy(record, snapshot) {
   const item = snapshot?.currentItem;
   if (!item) return null;
+  // A playback-hub speaker reports the track it plays, not the playlist that
+  // was sent, and has no session ids: it cannot be told apart, so never say so.
+  if (isHubSpeaker(record.targetId ?? record.deviceId)) return null;
   const ours = record.item?.contentId ?? record.contentId ?? null;
   const ourSession = record.outcomeIdentity?.sessionId ?? null;
   if (ourSession && typeof snapshot.sessionId === 'string' && snapshot.sessionId) {

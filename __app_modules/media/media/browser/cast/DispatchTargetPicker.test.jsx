@@ -496,13 +496,15 @@ describe('DispatchTargetPicker — only the screens that can take it, the usual 
   const offered = () => screen.getAllByTestId(/^picker-device-[^s]/).map((el) => el.dataset.testid.replace('picker-device-', ''))
     .filter((id) => !id.startsWith('status-') && !id.endsWith('-usual'));
 
-  it('a film never lists a headset, and a display that takes no content is never listed', () => {
+  it('a film never lists a headset among the screens, and a display that takes no content is never listed', () => {
     render(<DispatchTargetPicker source={{ play: film.contentId, title: film.title, itemAction: { kind: 'playNow', item: film } }} />);
     expect(offered()).toEqual(['livingroom-tv', 'office-tv']);
+    expect(screen.queryByTestId('picker-device-garage-tv')).toBeNull();
   });
 
-  it('a song lists the headsets too', () => {
+  it('a song lists the headsets too, in their own section', () => {
     render(<DispatchTargetPicker source={{ play: song.contentId, title: song.title, itemAction: { kind: 'playNow', item: song } }} />);
+    fireEvent.click(screen.getByTestId('picker-speakers-toggle'));
     expect(screen.getByTestId('picker-device-speaker-red')).toBeInTheDocument();
     expect(screen.queryByTestId('picker-device-garage-tv')).toBeNull();
   });

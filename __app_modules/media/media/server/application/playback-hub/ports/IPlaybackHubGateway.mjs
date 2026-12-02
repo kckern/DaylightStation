@@ -18,7 +18,21 @@
  *   Returns CommandResult with `applied: string[]` (colors that took effect)
  *   and `skipped: [{color, reason}]`. 409 contention from the hub MUST map to
  *   skipped[{reason:'contention'}] rather than throwing — callers can retry
- *   safely.
+ *   safely. A skip may carry the hub's `message`; a transport failure throws
+ *   InfrastructureError with code HUB_TIMEOUT or HUB_NETWORK_ERROR.
+ *
+ * playback(slot, action, body?): Promise<{ok:true, body} | {ok:false, reason, message}>
+ *   One remote-control press (`POST /api/playback/<slot>/<action>`): toggle,
+ *   play, pause, next, prev, seek {seconds}, jump {index}, volume {volume},
+ *   stop. `reason` is not_playing (409) | unknown_slot (404) | rejected (400).
+ *   Transport failures throw like sendCommand.
+ *
+ * getQueue(slot): Promise<{ok:true, current, items:[{index, plexId, title}]} | {ok:false, reason, message}>
+ *   What the slot's player has queued (`GET /api/queue/<slot>`).
+ *
+ * features: string[]
+ *   What the hub last said it supports (`shuffle`, `start`, `skip_reasons`,
+ *   `fast_play`). Empty until seen; the base class always answers empty.
  */
 
 /**
@@ -26,6 +40,11 @@
  * implementations early in tests and adapters.
  */
 export class IPlaybackHubGateway {
+  /** @returns {string[]} what the hub last said it supports; empty until seen */
+  get features() {
+    return [];
+  }
+
   /**
    * @returns {Promise<import('../../../2_domains/playback-hub/value-objects/SlotStatus.mjs').SlotStatus[]>}
    */
@@ -40,6 +59,16 @@ export class IPlaybackHubGateway {
    */
   async sendCommand(playCommand, targets) {
     throw new Error('IPlaybackHubGateway.sendCommand must be implemented');
+  }
+
+  /** @returns {Promise<object>} see the contract above */
+  async playback(slot, action, body) {
+    throw new Error('IPlaybackHubGateway.playback must be implemented');
+  }
+
+  /** @returns {Promise<object>} see the contract above */
+  async getQueue(slot) {
+    throw new Error('IPlaybackHubGateway.getQueue must be implemented');
   }
 
   /**

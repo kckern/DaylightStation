@@ -31,6 +31,9 @@
  *     reporting gap, not an observed stall.
  *   - a content change, which restarts the window rather than carrying the
  *     previous item's frozen time into the new one.
+ *   - a playback-hub speaker (`speaker-*`). Nobody waits in front of it, a
+ *     Bluetooth drop or a cache wait freezes its position for a minute as a
+ *     matter of course, and the hub owns its own reconnect ladder and alerts.
  *
  * Ordering and skew are handled with the SERVER clock, never the device's:
  * elapsed time comes from the injected clock at receipt, so a tablet with a wrong
@@ -41,6 +44,7 @@
  * @module applications/devices/services
  */
 
+import { HUB_SPEAKER_ID_PREFIX } from '#shared-contracts/media/hubSpeaker.mjs';
 import {
   POSITION_EPSILON_SEC,
   STALL_THRESHOLD_MS,
@@ -193,6 +197,9 @@ export class PlaybackStallDetector {
     // treating them as fresh observations would age a window that nobody is
     // actually reporting into.
     if (payload.reason === 'offline') return;
+
+    // A hub speaker is never "a screen that is stuck" (see the module header).
+    if (deviceId.startsWith(HUB_SPEAKER_ID_PREFIX)) return;
 
     const snapshot = payload.snapshot;
     if (!snapshot || typeof snapshot !== 'object') return;

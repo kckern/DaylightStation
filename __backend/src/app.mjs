@@ -117,7 +117,7 @@ import { initializeIntegrations, loadHouseholdIntegrations, loadSystemBots, getM
 import { bootstrapLifeplan } from "../../__app_modules/personal/life/server/composition.mjs";
 import { createPushSender, createNotifyServiceRecipientResolver, bootstrapNotifications } from '#composition/modules/notifications.mjs';
 import { createPlaybackStallDetector } from '#composition/modules/playbackStall.mjs';
-import { createHubFleetBridge } from "../../__app_modules/media/media/server/composition/hubFleetBridge.mjs";
+import { createHubFleetBridge, getHubFleetBridge } from "../../__app_modules/media/media/server/composition/hubFleetBridge.mjs";
 import { createPlexHubSessions } from "../../__app_modules/media/media/server/composition/plexHubSessions.mjs";
 import { createArcadeBluetoothRuntime } from "../../__app_modules/games/arcade/server/composition/arcadeBluetooth.mjs";
 import { createArcadeGameSessionTracking } from "../../__app_modules/games/arcade/server/composition/arcadeGameSessions.mjs";
@@ -1266,7 +1266,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     })
     : null;
 
-  const {playLedger,loadOriginHints}=await createMediaPlayLedger({configService,householdId,rootLogger});
+  const {playLedger,loadOriginHints}=await createMediaPlayLedger({configService,householdId,rootLogger,eventBus});
 
   const agendaResourceAliases=agendaOwnership.aliases;
   // Playback risk memory: start rungs the client quality ladder learned, keyed
@@ -1724,8 +1724,10 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     logger: rootLogger.child({ module: 'display-api' })
   });
 
-  const { householdMediaMemory, mediaHouse } = await createMediaApiRuntime({
-    configService, mediaProgressMemory, contentServices, deviceLivenessService, playLedger, rootLogger, v1Routers, mediaServices, eventBus, loadOriginHints, contentRegistry, notificationStack, contentProxyService
+  const { householdMediaMemory, mediaHouse, occasions: mediaOccasions } = await createMediaApiRuntime({
+    configService, mediaProgressMemory, contentServices, deviceLivenessService, playLedger, rootLogger, v1Routers, mediaServices, eventBus, loadOriginHints, contentRegistry, notificationStack, contentProxyService,
+    // Occasions (job 3): one typed decision per candidate, nightly only.
+    decisionGateway: scopedGateway(decisionGateway, { app: 'media', feature: 'occasions' }),
   });
 
   // Livestream engine — concrete adapters composed here, injected as factories
@@ -2025,6 +2027,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   const contentFilterRuntime = await createContentFilterRuntime({
     configService, rootLogger, contentRegistry,
     aiGateway: scopedGateway(sharedAiGateway, { app: 'media', feature: 'content-filter-cards' }),
+    // A filter worker's subtitles run hands back its Jev usage rows; the app records them.
+    aiUsageLedger,
   });
   v1Routers['content-filter'] = contentFilterRuntime.router;
 
@@ -2680,6 +2684,9 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     if (playbackHubServices) {
       playbackHubContainer = playbackHubServices.container;
       v1Routers['playback-hub'] = playbackHubServices.router;
+      // The fleet bridge started before the hub existed: give it the hub's
+      // queue so a speaker's session lists its tracks.
+      getHubFleetBridge()?.attachQueueSource(playbackHubContainer.gateway);
     }
   } catch (err) {
     rootLogger.error('playback-hub.bootstrap_failed', {
@@ -2862,6 +2869,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     sessionControlService,
     commandHandlerLivenessService,
     deviceLivenessService,
+    // Media-app plays to a `speaker-*` device go to the hub's play command.
+    sendHubCommand: playbackHubContainer?.sendHubCommand ?? null,
     // "TV didn't turn on" — to the device's own HA target, through NotificationService.
     sendPush: createPushSender({
       notificationService: notificationStack.notificationService,
@@ -3038,6 +3047,11 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     deviceServices,
     wakeAndLoadService: mediaHouse.wrapWakeAndLoad(wakeAndLoadService),
     sessionControlService,
+    // speaker-* remote presses go to the playback hub (RoutingSessionControl).
+    speakerSessionControl: playbackHubContainer?.createSessionControl({
+      livenessService: deviceLivenessService,
+      logger: rootLogger.child({ module: 'playback-hub-session' }),
+    }) ?? null,
     dispatchIdempotencyService,
     configService,
     loadFile,
@@ -4452,10 +4466,19 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     costReader: aiUsageLedger,
   });
 
+  // Media occasions (job 3): rebuilt nightly, and once after boot when the
+  // stored file is a day old. Production (or ENABLE_CRON) only: the rebuild
+  // calls the decision gateway, and a dev backend must not.
+  let occasionsJob = null;
+  if (mediaOccasions && enableScheduler && (process.env.NODE_ENV === 'production' || process.env.ENABLE_CRON === 'true')) {
+    const { registerOccasionsJob } = await import("../../__app_modules/media/media/server/composition/occasions-job.mjs");
+    occasionsJob = registerOccasionsJob({ occasions: mediaOccasions, mediaExecutor, householdId, logger: rootLogger.child({ module: 'media-occasions' }) });
+  }
+
   // Compose the canonical jobs.yml store with the newsreporter store. Order is
   // [yaml, newsreporter] so jobs.yml ids win on collision.
   const compositeJobStore = new CompositeJobDatastore({
-    stores: [schedulingJobStore, newsReporter.jobDatastore],
+    stores: [schedulingJobStore, newsReporter.jobDatastore, ...(occasionsJob ? [occasionsJob.jobStore] : [])],
     logger: rootLogger.child({ module: 'scheduling-jobs' }),
   });
 

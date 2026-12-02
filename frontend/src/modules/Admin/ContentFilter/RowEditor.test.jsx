@@ -21,44 +21,82 @@ const skippedWord = { id: 'cue:l1', peekId: 'l1', members: ['l1'], kind: 'scenes
 beforeEach(() => { calls.length = 0; fail = null; hold = null; });
 const btn = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 // The effects live in a menu on the effect button (Fable design 2026-11-22).
+// Refine and Redo live in the decision bar's More menu.
+const openMore = async () => { fireEvent.click(screen.getByRole('button', { name: /^More for this part/ })); return screen.findByRole('menu'); };
 const openEffects = async () => { fireEvent.click(screen.getByRole('button', { name: /^Effect:/ })); return screen.findByRole('menu'); };
 // An effect item reads "Mute M"; the word rulings below it read "Mute this word", so match the key too.
 const item = (name) => screen.getByRole('menuitem', { name: new RegExp(`^${name}( [A-Z])?$`) });
 
 describe('RowEditor (the part card)', () => {
   beforeEach(() => { calls.length = 0; fail = null; vi.restoreAllMocks(); });
-  it('the timing chip is neutral text with a coloured icon', () => {
-    show({ ...word, timing: 'refined', unsure: [] });
-    const chip = screen.getByText('Refined').closest('.cf-card-part__chip');
-    expect(chip.querySelector('.cf-ico--timing.is-refined')).toBeTruthy();
-    expect(screen.getByText('Refined').className).toContain('cf-card-part__chiptext');
+  it('lays its parts out on the page grid: a head panel beside the picture, then caption, strip, fix, decide, status', () => {
+    const { container } = render(<MantineProvider><RowEditor ratingKey="77" row={word} onChanged={vi.fn()} status={<span>bar</span>} /></MantineProvider>);
+    const card = container.querySelector('.cf-card-part');
+    expect(card.getAttribute('aria-label')).toBe('Part under review');
+    expect(card.classList.contains('cf-card-part--spread')).toBe(true);
+    const head = card.querySelector(':scope > .cf-card-part__head');
+    expect(head.querySelector('.cf-card-part__identity')).toBeTruthy();
+    expect(head.querySelector('.cf-card-part__why')).toBeTruthy();
+    // Direct children, in grid order: the head, the empty caption, the strip, the fix row, the decision bar, the status line.
+    expect([...card.children].map((n) => n.className.split(' ')[0])).toEqual(['cf-card-part__head', 'cf-strip-caption', 'cf-card-part__timing', 'cf-fix', 'cf-card-part__actions', 'cf-card-part__status']);
+    // The caption's left says what I / O will do (Task 10), but not before there is a playhead; with
+    // nothing saving there is no status either.
+    expect(card.querySelector('.cf-strip-caption').textContent).toBe('');
+    expect(card.querySelector('.cf-strip-caption [role="status"]')).toBeNull();
   });
-  it('a word refine did not find is never a green "Safe window": amber, in words, with a quiet Refine again', () => {
+  it('shows the subtitle lines of a row with evidence', () => {
+    show({ ...word, unsure: ['subtitles-innocent'], timing: 'rough', evidence: [{ at: 70.1, text: 'Oh damn, the bus.' }, { at: 3725.5, text: 'Damn it all.' }] });
+    const list = screen.getByRole('list', { name: 'From the subtitles' });
+    const lines = [...list.querySelectorAll('li')].map((li) => li.textContent);
+    expect(lines).toEqual(['1:10Oh damn, the bus.', '1:02:05Damn it all.']);
+    // One line each (ellipsis when narrow): the full line is the tooltip, so every timestamp shows.
+    expect([...list.querySelectorAll('li')].map((li) => li.getAttribute('title'))).toEqual(['1:10 Oh damn, the bus.', '1:02:05 Damn it all.']);
+    expect(list.querySelector('li .cf-card-part__evidence-text')).toBeTruthy();
+    expect(screen.getByText('From the subtitles')).toBeTruthy();
+    // No new control: the list is text only.
+    expect(list.querySelector('button, a, input')).toBeNull();
+  });
+  it('a row with no evidence has no subtitle list', () => {
+    show(word);
+    expect(screen.queryByRole('list', { name: 'From the subtitles' })).toBeNull();
+  });
+  it('the part state is said once: one state chip, no timing chip, no "Refined" pill', () => {
+    const { container } = render(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, timing: 'refined', unsure: [] }} onChanged={vi.fn()} /></MantineProvider>);
+    const states = container.querySelectorAll('.cf-state');
+    expect(states).toHaveLength(1);
+    expect(states[0].textContent).toBe('Not reviewed');
+    expect(container.querySelector('.cf-card-part__chip')).toBeNull();
+    expect(screen.queryByText('Refined')).toBeNull();
+  });
+  it('a word refine did not find is never a green "Safe window": amber, in words, with Refine again in More', async () => {
     show({ ...word, timing: 'safe-window', unsure: ['refine-giveup', 'safe-window'] });
     expect(screen.queryByText('Safe window')).toBeNull();
-    const chip = screen.getByText('Word not found').closest('[data-timing]');
-    expect(chip.getAttribute('data-timing')).toBe('unsure');
-    expect(chip.querySelector('.cf-ico--timing.is-unsure')).toBeTruthy();
+    const chip = screen.getByText('Not reviewed · Word not found').closest('.cf-state');
+    expect(chip.getAttribute('data-state')).toBe('open');
+    expect(chip.className).toContain('is-warn');
     expect(screen.getByText(/Refine could not find this word/)).toBeTruthy();
-    expect(btn('Refine again').getAttribute('data-variant')).toBe('subtle');
+    await openMore();
+    expect(screen.getByRole('menuitem', { name: /^Refine again/ })).toBeTruthy();
   });
-  it('a rough part refine already tried offers a quiet "Refine again", not a filled Refine', () => {
+  it('a rough part refine already tried offers "Refine again" in More, not Refine', async () => {
     show({ ...shown, timing: 'rough', unsure: ['refine-coarse-edges'] });
     expect(screen.getByText(/Refine couldn't pin this; drag the handles to fit it by eye/)).toBeTruthy();
-    expect(btn('Refine again').getAttribute('data-variant')).toBe('subtle');
+    await openMore();
+    expect(screen.getByRole('menuitem', { name: /^Refine again/ })).toBeTruthy();
   });
-  it('a rough part not refined yet gets the light Refine', () => {
+  it('a rough part not refined yet offers Refine, in More', async () => {
     show({ ...shown, timing: 'rough', unsure: [] });
-    expect(btn('Refine R').getAttribute('data-variant')).toBe('light');
+    await openMore();
+    expect(screen.getByRole('menuitem', { name: /^Refine( R)?$/ })).toBeTruthy();
   });
   it('the timing row carries no timecode readout (it changed width and shook the strip)', () => {
     show(word, { position: { index: 0, total: 3 } });
     expect(screen.queryByText(/1:10\.20–1:10\.60/)).toBeNull();
-    expect(screen.getByLabelText('Part 1 of 3').textContent).toBe('1/3');
+    expect(screen.getByLabelText('Part 1 of 3').textContent).toBe('1 of 3');
   });
   it('on the Refine tab the card has no verdict buttons', () => {
     show(word, { stage: 'refine' });
-    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Keep it filtered/ })).toBeNull();
     expect(screen.getByText(/Verdicts are given on the Review tab/)).toBeTruthy();
   });
   it('a shown row offers no Mute or Bleep in its effect menu', async () => {
@@ -68,26 +106,24 @@ describe('RowEditor (the part card)', () => {
     expect(screen.queryByRole('menuitem', { name: /^Bleep/ })).toBeNull();
     expect(item('Blur')).toBeTruthy();
   });
-  it('says where the part sits; ‹ › step through the handlers', () => {
+  it('says where the part sits; Previous and Next step through the handlers', () => {
     const handlers = { prev: vi.fn(), next: vi.fn() };
     show(word, { position: { index: 4, total: 17 }, handlers });
-    expect(screen.getByLabelText('Part 5 of 17').textContent).toBe('5/17');
-    fireEvent.click(screen.getByRole('button', { name: 'Next part' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Previous part' }));
+    expect(screen.getByLabelText('Part 5 of 17').textContent).toBe('5 of 17');
+    fireEvent.click(btn('Next'));
+    fireEvent.click(btn('Previous'));
     expect(handlers.next).toHaveBeenCalled(); expect(handlers.prev).toHaveBeenCalled();
   });
-  it('every button carries its key; verdicts, effects and the three ways to play go through the station', async () => {
+  it('every button carries its key; verdicts and effects go through the station', async () => {
     const handlers = { verdict: vi.fn(), effect: vi.fn(), refine: vi.fn(), togglePlay: vi.fn(), replay: vi.fn(), playWithout: vi.fn() };
     show(word, { handlers });
-    fireEvent.click(btn('Approve')); fireEvent.click(btn('Let it play')); fireEvent.click(btn('Redo'));
-    expect(handlers.verdict.mock.calls.map((c) => c[0])).toEqual(['approve', 'remove', 'redo']);
-    fireEvent.click(btn('Play or pause')); fireEvent.click(btn('Filtered')); fireEvent.click(btn('Unfiltered'));
-    expect(handlers.togglePlay).toHaveBeenCalled(); expect(handlers.replay).toHaveBeenCalled(); expect(handlers.playWithout).toHaveBeenCalled();
+    fireEvent.click(btn('Keep it filtered')); fireEvent.click(btn('Let it play'));
+    expect(handlers.verdict.mock.calls.map((c) => c[0])).toEqual(['approve', 'remove']);
     const kbds = [...document.querySelectorAll('.cf-card-part button kbd')].map((n) => n.textContent);
-    expect(kbds).toEqual(expect.arrayContaining(['E', 'A', 'X', 'D', 'W', 'Space', 'R']));
+    expect(kbds).toEqual(expect.arrayContaining(['E', 'F', 'L']));
     await openEffects();
     const menuKeys = [...document.querySelectorAll('[role="menu"] kbd')].map((n) => n.textContent);
-    expect(menuKeys).toEqual(expect.arrayContaining(['M', 'P', 'K', 'F']));
+    expect(menuKeys).toEqual(expect.arrayContaining(['M', 'P', 'K']));
     fireEvent.click(item('Bleep'));
     expect(handlers.effect).toHaveBeenCalledWith('p');
   });
@@ -116,12 +152,14 @@ describe('RowEditor (the part card)', () => {
     await openEffects();
     expect(item('Blur · whole picture \\(not tracked\\)')).toBeTruthy();
   });
-  it('a word skipped for being long on rough timing says why, and Refine is the primary action', async () => {
+  it('a word skipped for being long on rough timing says why, and Refine is offered in More', async () => {
     const handlers = { refine: vi.fn() };
     show(skippedWord, { handlers });
     expect(screen.getByText(/Rough timing makes this a 6.0 s part, too long to bleep/)).toBeTruthy();
-    fireEvent.click(btn('Refine R'));
+    await openMore();
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Refine/ }));
     expect(handlers.refine).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     await openEffects();
     expect(item('Mute')).toBeTruthy(); expect(item('Bleep')).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /^Hide picture/ })).toBeNull();
@@ -160,7 +198,8 @@ describe('RowEditor (the part card)', () => {
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
     expect(calls[0].body).toEqual({ nudge: { in: 70.1, out: 70.75 } });
     rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...hand, in: 70.1, core: [70.1, 70.75] }} onChanged={() => {}} /></MantineProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo the last timing change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Undo timing change/ }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1].body).toEqual({ nudge: { in: 70, out: 70.75 } });
   });
@@ -227,13 +266,13 @@ describe('RowEditor (the part card)', () => {
     expect(screen.getByText(/A run holds this film/)).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Effect:/ }).disabled).toBe(true);
     expect(screen.queryByRole('button', { name: /^Save timing/ })).toBeNull();
-    expect(btn('Approve').disabled).toBe(false);
+    expect(btn('Keep it filtered').disabled).toBe(false);
   });
   it('a part that plays under the settings reads Plays, offers no Refine, no verdicts and no timing', () => {
     show({ ...word, acts: false, why: 'settings', effect: 'off' });
     expect(screen.getByRole('button', { name: /^Effect: Plays/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Refine/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Approve/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Keep it filtered/ })).toBeNull();
     expect(screen.queryByRole('slider', { name: 'Start' })).toBeNull();
     expect(screen.getByText(/your settings let this kind of part play/)).toBeTruthy();
   });
@@ -270,7 +309,7 @@ describe('the effect menu stays short (review 2026-11-22)', () => {
     show(word);
     await openEffects();
     const items = [...document.querySelectorAll('[role="menuitem"]')].map((n) => n.textContent.trim());
-    expect(items).toEqual(['MuteM', 'BleepP', 'SkipK', 'Let it play (off)F', 'Use household settings', 'More for this word…']);
+    expect(items).toEqual(['MuteM', 'BleepP', 'SkipK', 'Let it play (off)', 'Use household settings', 'More for this word…']);
   });
   it('a letter in the open menu picks that effect and closes it', async () => {
     const handlers = { effect: vi.fn() };
@@ -282,35 +321,35 @@ describe('the effect menu stays short (review 2026-11-22)', () => {
   });
 });
 
-describe('button hierarchy on the part card (2026-11-22)', () => {
-  const variant = (n) => btn(n).getAttribute('data-variant');
-  it('only Approve is filled; Let it play and Redo are outlined', () => {
-    show(word);
-    expect(variant('Approve')).toBe('filled');
-    expect(variant('Let it play')).toBe('outline');
-    expect(variant('Redo')).toBe('outline');
+describe('the decision bar on the part card (2026-12-01)', () => {
+  it('the card renders one decision bar and no element says Approve', () => {
+    show(word, { position: { index: 16, total: 22 } });
+    expect(document.querySelectorAll('.cf-card-part .cf-decide')).toHaveLength(1);
+    expect(screen.queryByText('Approve')).toBeNull();
+    expect(btn('Keep it filtered').className).toContain('is-primary');
+    expect(document.querySelectorAll('.cf-card-part .is-primary')).toHaveLength(1);
   });
-  it('a chosen verdict shows a check and a ring, and Approve is no longer filled', () => {
-    show({ ...word, verdict: { verdict: 'remove' } });
-    const chosen = btn('Let it play');
-    expect(chosen.className).toContain('is-chosen');
-    expect(chosen.querySelector('svg')).toBeTruthy();
-    expect(variant('Approve')).toBe('outline');
-    expect(btn('Redo').className).not.toContain('is-chosen');
-  });
-  it('Refine is a quiet tool, light only when refining is the fix', () => {
-    show(skippedWord);
-    expect(variant('Refine')).toBe('light');
-    cleanup();
-    show({ ...skippedWord, timing: 'refined' });
-    expect(variant('Refine again')).toBe('subtle');
+  it('no button is only an icon: each has text outside its key', () => {
+    show({ ...word, handFixed: true }, { canUndo: true, position: { index: 1, total: 3 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
+    for (const b of document.querySelectorAll('.cf-card-part button')) {
+      if (b.getAttribute('role') === 'slider' || b.closest('[class*="cf-strip"], .cf-timing-strip')) continue;
+      const clone = b.cloneNode(true);
+      clone.querySelectorAll('kbd').forEach((k) => k.remove());
+      const text = (clone.textContent || '').trim();
+      // The fix row's 50 ms steps carry their word in the label, beside the edge's chip.
+      if (!text && b.closest('.cf-fix__edge') && /50 ms/.test(b.getAttribute('aria-label') || '')) continue;
+      expect(text, `icon-only: ${b.getAttribute('aria-label') || b.outerHTML.slice(0, 100)}`).not.toBe('');
+    }
   });
   it('a draft shows Saving… and writes itself after a pause; there is no Save button', async () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.0);
     const ports = { current: {} };
     show(word, { ports });
     act(() => ports.current.markIn());
-    expect(screen.getByRole('status', { name: '' }).textContent).toMatch(/Saving/);
+    const saving = screen.getByText(/Saving/);
+    expect(saving.closest('.cf-strip-caption')).toBeTruthy();
+    expect(screen.getAllByText(/Saving/)).toHaveLength(1); // the fix row no longer repeats it
     expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull();
     expect(calls).toHaveLength(0);
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
@@ -340,20 +379,52 @@ describe('button hierarchy on the part card (2026-11-22)', () => {
     await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
     // the film refreshes the row to the saved timing
     rerender(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, in: 70.1, handFixed: true }} onChanged={() => {}} /></MantineProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo the last timing change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it E' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Undo timing change/ }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1]).toEqual({ path: 'api/v1/content-filter/77/cues/w1', body: { nudge: null }, method: 'PUT' });
   });
-  it('Reset is an icon button shown only on a hand-fixed part with no draft', () => {
-    show({ ...word, handFixed: true });
-    expect(screen.getByRole('button', { name: 'Drop the hand fix' })).toBeTruthy();
+  it('Back to measured timing is shown in the fix row only on a hand-fixed part with no draft', () => {
+    const ports = { current: {} };
+    show({ ...word, handFixed: true }, { ports });
+    act(() => ports.current.fix());
+    expect(screen.getByRole('button', { name: /Back to measured timing/ })).toBeTruthy();
     cleanup();
-    show(word);
-    expect(screen.queryByRole('button', { name: 'Drop the hand fix' })).toBeNull();
+    const ports2 = { current: {} };
+    show(word, { ports: ports2 });
+    act(() => ports2.current.fix());
+    expect(screen.queryByRole('button', { name: /Back to measured timing/ })).toBeNull();
   });
-});
-
-describe('I and O set the in and out points at the playhead (owner, 2026-11-22)', () => {
+  it('fix() opens the fix row, a second call makes Out the active chip; closeFix() closes it once', () => {
+    const ports = { current: {} };
+    show(word, { ports });
+    expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('false');
+    act(() => ports.current.fix());
+    expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('true');
+    expect(screen.getByRole('button', { name: /^In \d+:/ }).getAttribute('aria-pressed')).toBe('true');
+    act(() => ports.current.fix());
+    expect(screen.getByRole('button', { name: /^Out \d+:/ }).getAttribute('aria-pressed')).toBe('true');
+    let r; act(() => { r = ports.current.closeFix(); });
+    expect(r).toBe(true);
+    act(() => { r = ports.current.closeFix(); });
+    expect(r).toBe(false);
+    expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('false');
+  });
+  it('a part with no strip has dead edge steps disabled and nothing nudges', () => {
+    const ports = { current: {} };
+    show({ ...word, members: ['w1', 'w2'], id: 'group:g1' }, { ports });
+    act(() => ports.current.fix());
+    for (const n of ['In 50 ms earlier', 'In 50 ms later', 'Out 50 ms earlier', 'Out 50 ms later']) {
+      expect(screen.getByRole('button', { name: n }).disabled, n).toBe(true);
+    }
+    expect(document.querySelector('.cf-strip')).toBeNull();
+  });
+  it('a drag on a handle opens the fix row', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 0, width: 400, height: 34, right: 500, bottom: 34, x: 100, y: 0, toJSON: () => ({}) });
+    show(word);
+    fireEvent.pointerDown(screen.getByRole('slider', { name: 'End' }), { clientX: 320, button: 0, pointerId: 1 });
+    expect(document.querySelector('.cf-fix').getAttribute('data-open')).toBe('true');
+  });
   it('mark the start and end of the part in hand as a draft that saves itself', async () => {
     vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.0);
     const ports = { current: {} };
@@ -486,6 +557,21 @@ describe('the editing loop (owner, 2026-11-30)', () => {
     const [from, to] = play.mock.calls.at(-1);
     expect(from).toBeCloseTo(69.2, 3); expect(to).toBeCloseTo(71.9, 3);
   });
+  it('nudge moves the active edge, autosaves it, and plays the whole part', async () => {
+    const play = vi.spyOn(previewStore, 'playSpan').mockImplementation(() => {});
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.6);
+    const ports = { current: {} };
+    show(word, { ports }); // 70.2-70.6
+    act(() => ports.current.markOut());
+    expect(ports.current.activeEdge()).toBe(1);
+    act(() => { ports.current.nudge(-0.05); });
+    expect(screen.getByRole('slider', { name: 'End' }).getAttribute('aria-valuenow')).toBe('70.55');
+    await waitFor(() => expect(calls).toHaveLength(1), { timeout: 3000 });
+    expect(calls[0].body).toEqual({ nudge: { in: 70.2, out: 70.55 } });
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    const [from, to] = play.mock.calls.at(-1);
+    expect(from).toBeCloseTo(69.2, 3); expect(to).toBeCloseTo(71.55, 3);
+  });
   it('dragging an edge loops around that edge; letting go plays the whole part', async () => {
     const play = vi.spyOn(previewStore, 'playSpan').mockImplementation(() => {});
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 0, width: 400, height: 34, right: 500, bottom: 34, x: 100, y: 0, toJSON: () => ({}) });
@@ -503,3 +589,25 @@ describe('the editing loop (owner, 2026-11-30)', () => {
   });
 });
 
+describe('the strip caption says why I / O are off (Task 10 review)', () => {
+  beforeEach(() => { cleanup(); vi.restoreAllMocks(); });
+  it('a part that plays: "this part plays as it is"', () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.4);
+    show({ ...word, acts: false });
+    const label = document.querySelector('.cf-markmode');
+    expect(label.getAttribute('data-mode')).toBe('none');
+    expect(label.textContent).toBe('I/O off: this part plays as it is');
+  });
+  it('a run holds the film: "a run holds this film", never "Part N edges"', () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.4);
+    show(word, { busyText: 'A run holds this film: effects and timing can change when it finishes.' });
+    const label = document.querySelector('.cf-markmode');
+    expect(label.getAttribute('data-mode')).toBe('none');
+    expect(label.textContent).toBe('I/O off: a run holds this film');
+  });
+  it('several parts together: "several parts together"', () => {
+    vi.spyOn(previewStore, 'currentTime').mockReturnValue(70.4);
+    show({ ...word, id: 'subject:g', members: ['w1', 'w2'] });
+    expect(document.querySelector('.cf-markmode').textContent).toBe('I/O off: several parts together');
+  });
+});

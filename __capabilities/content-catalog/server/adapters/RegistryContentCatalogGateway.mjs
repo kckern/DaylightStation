@@ -313,7 +313,16 @@ export class RegistryContentCatalogGateway extends IContentCatalogGateway {
     const source = this.registry.get(sourceName);
     return this.isSearchable ? this.isSearchable(source) : typeof source?.search === 'function';
   }
-  async search(sourceName, query) { return this.registry.get(sourceName).search(query); }
+  /**
+   * @param {string} sourceName
+   * @param {Object} query
+   * @param {{ signal?: AbortSignal, onPartial?: (result: {items: Array}) => void }} [options]
+   *   Passed through only when given; an adapter that ignores it still works.
+   */
+  async search(sourceName, query, options) {
+    const source = this.registry.get(sourceName);
+    return options === undefined ? source.search(query) : source.search(query, options);
+  }
   /** Sources that can build their search index ahead of the first search. */
   searchPreparableSources() {
     return this.sourceNames().filter((name) => typeof this.registry.get(name)?.prepareSearch === 'function');

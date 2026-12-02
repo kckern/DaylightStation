@@ -120,6 +120,8 @@ text and draw no coin.
 - `color` (a hex) is the escape hatch shared with `TicketIcon` and `GemIcon`. It
   rebuilds the five roles as a tint ladder around that one colour and wins over
   `metal`.
+- `palette` (all five roles as hexes) draws exactly those fills and wins over both;
+  a partial one is ignored. The piano draws a due passage's dulled coin with it.
 - Gems are `GemIcon`, a separate component with the same conventions.
 - Piano passage states reuse the coin: a passage certified Silver or Gold is drawn
   as the silver or gold `CoinIcon` (no coin is paid for it). Before that it is a

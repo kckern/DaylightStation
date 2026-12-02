@@ -10,7 +10,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import path from 'path';
 import yaml from 'js-yaml';
-import { refinedEdlName } from '../../server/domain/content-filter/refine/refinedEdl.mjs';
+import { refinedEdlNameOf } from '../../server/domain/content-filter/refine/refinedEdl.mjs';
 
 import { foldProgress, parseRefineLine } from '../../server/domain/content-filter/refine/refineProgress.mjs';
 
@@ -18,14 +18,26 @@ export const WORKER_POLL_MS = 5000;
 export const WORKER_HEARTBEAT_MS = 20000;
 /** Refine's measured-count reports go at most this often (plus the first and last cue, and each phase change). */
 export const PROGRESS_MIN_MS = 2000;
-export const STEP_TIMEOUT_MS = { preflight: 60e3, export: 5 * 60e3, refine: 6 * 3600e3, scenes: 2 * 3600e3 };
+export const STEP_TIMEOUT_MS = { preflight: 60e3, export: 5 * 60e3, refine: 6 * 3600e3, scenes: 2 * 3600e3, subtitles: 30 * 60e3 };
 const TAIL = 500;
 const writeYaml = (p, v) => { mkdirSync(path.dirname(p), { recursive: true }); writeFileSync(p, yaml.dump(v, { lineWidth: 140 })); };
 const readYaml = (p) => (existsSync(p) ? yaml.load(readFileSync(p, 'utf8')) : null);
+/** Where a subtitles run's Jev usage rows land in the stage (`contentfilter subtitles --usage-out`). */
+const usagePath = (mediaDir, rk) => path.join(mediaDir, 'content-filter', 'refine', String(rk), 'ai-usage.jsonl');
+/** One ledger row per JSON line; a blank or torn line is skipped. */
+function readJsonl(p) {
+  if (!existsSync(p)) return [];
+  const rows = [];
+  for (const line of readFileSync(p, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try { rows.push(JSON.parse(line)); } catch { /* a torn last line (killed step) */ }
+  }
+  return rows;
+}
 
 /**
  * Lay a claimed run's inputs out the way the CLI reads them, in `root/<rk>-<runId>`.
- * @returns {{ dir, dataDir, mediaDir, overridePath, collect: ({ exported }) => object }}
+ * @returns {{ dir, dataDir, mediaDir, overridePath, collect: ({ exported }) => object, usage: () => object|null }}
  */
 export function stageRun(claimed, { root, realDataDir = null }) {
   const { ratingKey: rk, run, inputs } = claimed;
@@ -51,14 +63,20 @@ export function stageRun(claimed, { root, realDataDir = null }) {
   for (const [name, profile] of Object.entries(inputs.profiles || {})) if (profile) writeYaml(path.join(cfData, 'profiles', `${name}.yml`), profile);
   if (inputs.refineReview) writeYaml(path.join(cfData, 'review', `${rk}.refine.yml`), inputs.refineReview);
   if (inputs.edl) writeYaml(path.join(cfMedia, 'edl', `${rk}.edl.yml`), inputs.edl);
-  if (inputs.edl && inputs.refined) writeYaml(path.join(cfMedia, 'refined', refinedEdlName(inputs.edl)), inputs.refined);
+  // A subtitles run reads the household's word list and pass knobs from the content-filter folder.
+  if (inputs.wordList) writeYaml(path.join(cfData, 'bad-words.yml'), inputs.wordList);
+  if (inputs.subtitlePass) writeYaml(path.join(cfData, 'subtitle-pass.yml'), inputs.subtitlePass);
+  const refinedOf = (edl) => { const name = refinedEdlNameOf(edl); return name ? path.join(cfMedia, 'refined', name) : null; };
+  if (inputs.edl && inputs.refined && refinedOf(inputs.edl)) writeYaml(refinedOf(inputs.edl), inputs.refined);
   for (const [part, words] of Object.entries(inputs.transcripts || {})) {
     mkdirSync(path.join(cfMedia, 'refine', rk), { recursive: true });
     writeFileSync(path.join(cfMedia, 'refine', rk, `words-${part}.json`), JSON.stringify(words));
   }
   const collect = ({ exported }) => {
     const edl = readYaml(path.join(cfMedia, 'edl', `${rk}.edl.yml`));
-    const refined = edl ? readYaml(path.join(cfMedia, 'refined', refinedEdlName(edl))) : null;
+    // A household EDL has no refined name: nothing refined to hand back.
+    const refinedPath = edl ? refinedOf(edl) : null;
+    const refined = refinedPath ? readYaml(refinedPath) : null;
     const transcripts = {};
     const wordsDir = path.join(cfMedia, 'refine', rk);
     for (const name of existsSync(wordsDir) ? readdirSync(wordsDir) : []) {
@@ -71,9 +89,12 @@ export function stageRun(claimed, { root, realDataDir = null }) {
       override: readYaml(overridePath),
       ...(readYaml(path.join(cfData, 'review', `${rk}.refine.yml`)) ? { refineReview: readYaml(path.join(cfData, 'review', `${rk}.refine.yml`)) } : {}),
       transcripts,
+      ...(run.kind === 'subtitles' ? { aiUsage: readJsonl(usagePath(mediaDir, rk)), subtitles: true } : {}),
     };
   };
-  return { dir, dataDir, mediaDir, overridePath, collect };
+  // A subtitles run's Jev spend, handed back even when the run fails (it was billed all the same).
+  const usage = () => (run.kind === 'subtitles' ? { aiUsage: readJsonl(usagePath(mediaDir, rk)), subtitles: true } : null);
+  return { dir, dataDir, mediaDir, overridePath, collect, usage };
 }
 
 /** The CLI arguments for one step of a claimed run. */
@@ -83,6 +104,7 @@ export function stepArgs(name, claimed) {
   if (name === 'export') return claimed.exportArgs ? [...claimed.exportArgs.slice(0, -1), path.join('__STAGE_MEDIA__', 'content-filter', 'edl', `${rk}.edl.yml`)] : [rk];
   if (name === 'refine') return run.kind === 'send-back' ? [rk, '--cues', run.cues.join(','), '--write'] : [rk, '--write'];
   if (name === 'scenes') return [rk, '--write'];
+  if (name === 'subtitles') return [rk, '--streams', run.subtitle.streamIds.join(','), '--write', '--usage-out', usagePath('__STAGE_MEDIA__', rk)];
   throw new Error(`Unknown worker step: ${name}`);
 }
 
@@ -97,7 +119,7 @@ function clearStagedNudges(overridePath, ids) {
 }
 
 /**
- * @param {{ api: { claim, progress, complete }, owner: string, runStep: (name, ctx) => Promise<{ code, stderrTail? }>,
+ * @param {{ api: { claim, progress, complete, usage? }, owner: string, runStep: (name, ctx) => Promise<{ code, stderrTail? }>,
  *   stageRoot: string, realDataDir?: string|null, pollMs?: number, sleep?: Function, schedule?: Function,
  *   log?: (event: string, data?: object) => void, ticks?: number }} p
  */
@@ -116,9 +138,11 @@ export async function runWorker({ api, owner, runStep, stageRoot, realDataDir = 
     const refused = (e) => { if (/no longer yours/i.test(String(e?.message))) { stopped = true; abort?.abort(); } };
     const beat = () => { if (!beating) return; api.progress(rk, run.id, { owner }).catch(refused).finally(() => { if (beating) schedule(beat, WORKER_HEARTBEAT_MS); }); };
     schedule(beat, WORKER_HEARTBEAT_MS);
-    let failure = null; let exported = false;
+    let failure = null; let exported = false; let stage = null;
+    // The spend a failed run carries back; a usage file that cannot be read sends none.
+    const spent = () => { try { return stage?.usage?.() || null; } catch { return null; } };
     try {
-      const stage = stageRun(claimed, { root: stageRoot, realDataDir });
+      stage = stageRun(claimed, { root: stageRoot, realDataDir });
       // Transcripts outlive the run: a failed run's is kept here and given to the next run of the
       // film (2026-11-12: a retry after a scenes failure spent another hour transcribing).
       const wordsDir = path.join(stage.mediaDir, 'content-filter', 'refine', rk);
@@ -135,7 +159,7 @@ export async function runWorker({ api, owner, runStep, stageRoot, realDataDir = 
           const phaseChanged = parsed.phase !== prog?.phase;
           prog = foldProgress(prog, parsed, new Date(now()).toISOString());
           // Transcribe lines come at most once a minute from the Python side: never held back by the throttle.
-          const edge = (parsed.phase === 'measure' && (parsed.done === 1 || parsed.done === parsed.total)) || (parsed.phase === 'transcribe' && parsed.total != null);
+          const edge = ((parsed.phase === 'measure' || parsed.phase === 'read') && (parsed.done === 1 || parsed.done === parsed.total)) || (parsed.phase === 'transcribe' && parsed.total != null);
           if (!phaseChanged && !edge && now() - sentAt < PROGRESS_MIN_MS) return;
           sentAt = now();
           api.progress(rk, run.id, { owner, step: { name, status: 'running', progress: prog } }).catch(refused);
@@ -145,24 +169,35 @@ export async function runWorker({ api, owner, runStep, stageRoot, realDataDir = 
         const r = await runStep(name, { ...stage, claimed, onLine, signal: abort.signal, args: stepArgs(name, claimed).map((a) => a.replace('__STAGE_MEDIA__', stage.mediaDir)) });
         if (stopped) break;
         if (r.code !== 0) { failure = { step: name, error: String(r.stderrTail || `exit ${r.code}`).slice(-TAIL) }; break; }
-        if (name === 'export') exported = true;
+        // A subtitles run writes the film's (first) EDL: it goes back with the results like an export's.
+        if (name === 'export' || name === 'subtitles') exported = true;
         await api.progress(rk, run.id, { owner, step: { name, status: 'done' } });
       }
       beating = false;
       keepWords();
       if (stopped) {
         log('content-filter.worker.cancelled', { owner, ratingKey: rk, runId: run.id });
+        // The Jev calls made before the stop were billed: hand them to the app before the stage goes.
+        const rows = spent()?.aiUsage || [];
+        if (rows.length && typeof api.usage === 'function') {
+          await api.usage(rk, run.id, { owner, aiUsage: rows })
+            .catch((e) => log('content-filter.worker.usage-unsent', { owner, ratingKey: rk, runId: run.id, rows: rows.length, error: e.message }));
+        }
         rmSync(stage.dir, { recursive: true, force: true });
         continue;
       }
-      if (failure) await api.complete(rk, run.id, { owner, status: 'failed', ...failure });
+      if (failure) {
+        const results = spent();
+        await api.complete(rk, run.id, { owner, status: 'failed', ...failure, ...(results ? { results } : {}) });
+      }
       else await api.complete(rk, run.id, { owner, status: 'done', results: stage.collect({ exported }) });
       log(failure ? 'content-filter.worker.failed' : 'content-filter.worker.done', { owner, ratingKey: rk, runId: run.id, ...(failure || {}) });
       rmSync(stage.dir, { recursive: true, force: true });
     } catch (e) {
       beating = false;
       log('content-filter.worker.error', { owner, ratingKey: rk, runId: run.id, error: e.message });
-      await api.complete(rk, run.id, { owner, status: 'failed', step: failure?.step || 'worker', error: e.message }).catch(() => {});
+      const results = spent();
+      await api.complete(rk, run.id, { owner, status: 'failed', step: failure?.step || 'worker', error: e.message, ...(results ? { results } : {}) }).catch(() => {});
     }
   }
 }
@@ -181,6 +216,7 @@ export function httpWorkerApi(appUrl, { fetchImpl = fetch } = {}) {
     claim: (owner, build = null) => post(`${base}/jobs/claim`, { owner, ...(build ? { build } : {}) }),
     progress: (rk, runId, body) => post(`${base}/${rk}/jobs/${encodeURIComponent(runId)}/progress`, body),
     complete: (rk, runId, body) => post(`${base}/${rk}/jobs/${encodeURIComponent(runId)}/complete`, body),
+    usage: (rk, runId, body) => post(`${base}/${rk}/jobs/${encodeURIComponent(runId)}/usage`, body),
   };
 }
 

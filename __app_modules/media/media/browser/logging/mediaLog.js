@@ -85,6 +85,9 @@ export const mediaLog = {
   outcomeRecorded:        info('outcome.recorded'),
   outcomeResolved:        info('outcome.resolved'),
   outcomeCleared:         info('outcome.cleared'),
+  // A start on a playback-hub speaker resolved from its fleet snapshot:
+  // { attemptId, targetId, outcome: 'confirmed'|'timeout', waitedMs }.
+  speakerStartResolved:   info('outcome.speaker-resolved'),
   outcomeRetried:         info('outcome.retried'),
   outcomeSentElsewhere:   info('outcome.sent-elsewhere'),
   outcomeDismissed:       debug('outcome.dismissed'),
@@ -95,16 +98,16 @@ export const mediaLog = {
   outcomeUndoFailed:      warn('outcome.undo-failed'),
   outcomeUndone:          info('outcome.undone'),
   destinationChanged:     info('dispatch.destination_changed'),
-  // The search box's destination chip: one step of its cycle (Tab, Shift+Tab
-  // or a click), and an aimed screen that left the fleet being let go.
-  searchDestinationCycled: info('search.destination-cycled'),
+  // The destination list (header "Plays on", a Play control's ▾, a row ▶'s
+  // right-click or long press): opened, and every change of destination
+  // picked from it, once, as `{from, to, via, oneOff}`. An aimed screen that
+  // left the fleet being let go; a restored aim at another app's screen let go.
   searchDestinationStale: info('search.destination-stale'),
   destListOpened:         info('dest.list-opened'),
   destListPicked:         info('dest.list-picked'),
   aimRestored:            info('aim.restored'),
+  aimAppScreenReleased:   info('aim.app-screen-released'),
   aimActivity:            sampled('aim.activity', { maxPerMinute: 30, aggregate: true }),
-  aimExpired:             info('aim.expired'),
-  aimExemption:           info('aim.exemption'),
   castSheetOpened:        info('cast.sheet_opened'),
   peekEntered:            info('peek.entered'),
   peekExited:             info('peek.exited'),
@@ -161,9 +164,25 @@ export const mediaLog = {
   // Household media memory on the start page and item menus (batch A:
   // FIND.7a/9a/10a/11a/12a/13a, PLAY.4a).
   homeShown:              info('home.shown'),
-  // Visual redesign (2026-10): a row stepped with its ‹ › buttons, a tile's editions opened.
-  rowStepped:             debug('home.row-stepped'),
+  // A tile's editions opened.
   tileEditionOpened:      info('home.tile-edition-opened'),
+  // Start page by job (2026-12-01): a line's See all, the line's fit when it
+  // changes, a Find area, Surprise me, the History link, a Playing now control.
+  homeSeeAll:             info('home.see-all'),
+  homeLineFit:            debug('home.line-fit'),
+  homeFindOpened:         info('home.find-opened'),
+  homeSurprise:           info('home.surprise'),
+  homeHistoryOpened:      info('home.history-opened'),
+  homePlayingNowCommand:  info('home.playing-now-command'),
+  homePicksFailed:        warn('home.picks-failed'),
+  // Occasions (job 3): the section drawn, a Start or a Pick pressed, a list
+  // that did not resolve (its tile is left out), the read failing (the
+  // section is left out).
+  homeOccasionsShown:     info('home.occasions-shown'),
+  homeOccasionStarted:    info('home.occasion-started'),
+  homeOccasionPicked:     info('home.occasion-picked'),
+  homeOccasionUnresolved: warn('home.occasion-unresolved'),
+  homeOccasionsFailed:    warn('home.occasions-failed'),
   // The tile's play disc right-clicked or held: the screen picker for this one play.
   tileScreenPickerOpened: info('home.tile-screen-picker-opened'),
   householdLoadFailed:    warn('household.load-failed'),
@@ -182,6 +201,9 @@ export const mediaLog = {
   moveHereSucceeded:      info('move-here.succeeded'),
   moveHereFailed:         warn('move-here.failed'),
   playedEarlierShown:     debug('played-earlier.shown'),
+  // History (job 6): the page read, and a sitting opened to its items.
+  historyShown:           info('history.shown'),
+  historySittingOpened:   info('history.sitting-opened'),
   householdDegradedReload: info('household.degraded-reload'),
   moveHereIgnored:        debug('move-here.ignored'),
   // P0 features (Phase 2a)
@@ -201,6 +223,8 @@ export const mediaLog = {
   // Browse headers and navigation (2026-11-27).
   parentOpened:           info('browse.parent-opened'),
   browseHeaderShown:      info('browse.header-shown'),
+  // A container page's Shuffle switch (browse/containerShuffle.js).
+  browseShuffleToggled:   info('browse.shuffle-toggled'),
   browseSoleSeason:       info('browse.sole-season'),
   browseSummaryExpanded:  info('browse.summary-expanded'),
   browsePrefetched:       debug('browse.prefetched'),
@@ -217,6 +241,7 @@ export const mediaLog = {
   screenHandlePlayHere:   info('screen-handle.play-here'),
   // Addendum item 2: the Play on… row's inline volume steps.
   pickerVolumeStep:       info('picker.volume-step'),
+  pickerSpeakersToggled:  debug('picker.speakers-toggled'),
   pickerVolumeFailed:     warn('picker.volume-failed'),
   // Addendum item 5: an item already on a screen — Pause / Open / Start over there.
   playingOnCommand:       info('playing-on.command'),

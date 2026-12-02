@@ -243,3 +243,16 @@ describe('refinedEdlNameOf edge cases (final review 2026-11-30)', () => {
   });
 });
 
+
+describe('refinedEdlNameOf: a subtitles cue list', () => {
+  it('is named by its Plex rating key', () => {
+    expect(refinedEdlNameOf({ source: 'subtitles', sourceRef: { ratingKey: '123' } })).toBe('subtitles-123.edl.yml');
+    expect(refinedEdlNameOf({ source: 'subtitles', sourceRef: { ratingKey: 123 } })).toBe('subtitles-123.edl.yml');
+    expect(refinedEdlName({ source: 'subtitles', sourceRef: { ratingKey: '123' } })).toBe('subtitles-123.edl.yml');
+  });
+  it('has no name for an unsafe or missing key', () => {
+    expect(refinedEdlNameOf({ source: 'subtitles', sourceRef: { ratingKey: '../x' } })).toBeNull();
+    expect(refinedEdlNameOf({ source: 'subtitles', sourceRef: {} })).toBeNull();
+    expect(() => refinedEdlName({ source: 'subtitles', sourceRef: {} })).toThrow(/subtitles ratingKey/);
+  });
+});

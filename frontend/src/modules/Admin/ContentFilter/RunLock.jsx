@@ -9,7 +9,12 @@ const logger = createAppLogger('admin').child('content-filter');
 const API = 'api/v1/content-filter';
 const TICK_MS = 15000;
 
-const WHAT = { make: 'Making this film’s filter', 'send-back': 'Re-measuring parts you sent back', stage: 'Running a filter step' };
+// What the run holds back. A subtitles read runs before the film has a list: there is no card or strip to lock yet.
+const LOCKED = {
+  subtitles: 'Its parts appear here when the read finishes. Stopping it keeps nothing, and the film goes back to Start a filter.',
+  other: 'Effects, timing and the card are locked until it finishes, so its results cannot overwrite your changes. Play, step and listen still work.',
+};
+const WHAT = { make: 'Making this film’s filter', 'send-back': 'Re-measuring parts you sent back', stage: 'Running a filter step', subtitles: 'Reading this film’s subtitles' };
 
 /**
  * What a run on this film is doing, at the controls it locks (owner, 2026-11-30: a greyed strip with
@@ -52,7 +57,8 @@ export function RunLock({ ratingKey, job, onChanged = () => {} }) {
       </div>
       {now ? <Text size="sm">{now.count ? `${now.label} — ${now.count.done} of ${now.count.total}` : `${now.label}…`}{eta ? ` · ${eta} left` : ''}</Text> : null}
       {now?.count ? <Progress value={(100 * now.count.done) / now.count.total} size="sm" aria-label="Measured" /> : <Progress value={100} size="sm" striped animated aria-label="Working" />}
-      <Text size="sm">Effects, timing and the card are locked until it finishes, so its results cannot overwrite your changes. Play, step and listen still work.</Text>
+      {/* Only while the subtitles are being read is there no card yet; a later step (the check) locks as any run does. */}
+      <Text size="sm">{now?.key === 'subtitles' ? LOCKED.subtitles : LOCKED.other}</Text>
       <div className="cf-runlock__actions">
         {confirm ? (
           <>

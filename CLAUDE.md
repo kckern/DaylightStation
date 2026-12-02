@@ -298,8 +298,8 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | NewsReporter framework (scheduled reports; edition reporters = the office paper: compose with a per-story Jev pick, 576-dot newspaper PNG, deliver once on HA arrival, newsstand API) | `__docs/reference/newsreporter/newsreporter-framework.md` |
 | Provenance scene (streaming-service logo before a film or show: rules in `media/provenance.yml` (overrides by content filter/collection/studio, priority groups over Watchmode offers, fallbacks by year/length/library/studio), per-play connecting motion, long-absence resume, restart replay, logos in `content/providers/`, 2,500-credit allowance) | `__docs/reference/media/provenance.md` |
 | Plex live TV channels (`plex-live:<slug>`: the free watch.plex.tv/live-tv channels from plex.tv, playlist token rewrite in the `plex-live` proxy, path gate, lineup cache, menu entries, no progress for live) | `__docs/reference/media/plex-live-tv.md` |
-| Content filter Admin workshop (library, Make filter runs + filter worker, review list, nudges, review marks, parent sign-off) | `__docs/reference/core/content-filter.md` (Admin workshop) |
-| Content filter review page (one film: stage rail, part card, effect and right-click part menus, timing strip with drafts + I / O, timeline, bleep volume household / film / cue, review keys, review clips: worker-cut 480p clips around each part played instead of the live transcode) | `__docs/reference/core/content-filter-review-page.md` |
+| Content filter Admin workshop (library, Make filter runs + filter worker, review list, nudges, review marks, parent sign-off, films started from their subtitles: Read its subtitles, Jev word + situation passes, `subtitle-pass.yml`, `subtitles` run kind) | `__docs/reference/core/content-filter.md` (Admin workshop) |
+| Content filter review page (one film: stage rail, part card with three verbs Keep it filtered `F` / Let it play `L` / Fix it `E`, the Filtered \| Original pill `W`, effect and right-click part menus, timing strip with drafts + waveform from worker-cut peaks, I / O that edit the part in hand near it and mark a new part away from it, timeline, bleep volume household / film / cue, review keys, review clips: worker-cut 480p clips around each part played instead of the live transcode) | `__docs/reference/core/content-filter-review-page.md` |
 | Participant launches (agenda activities on a screen: screens never sign in, identified from devices.yml; admin edits require sign-in; names and photos from the household directory; engaged-game resume rule; no launch UI on auto-start) | `__capabilities/content-catalog/docs/participant-launch.md` |
 | Webapp design system (tokens, primitives, packs) | `__docs/reference/frontend/design-system.md` |
 | DaylightStation Android (one codebase, per-device APKs: device YAML, capabilities, shell + payload, control API and error codes, every setting, helper capabilities, lifeline, fleet CLI `cli/daylight-device.cli.mjs`) | `__docs/reference/android/README.md` |
@@ -509,7 +509,7 @@ If the hostname is unreachable (off-network), go in over SSH instead:
 
 | Key | Meaning |
 |-----|---------|
-| `context.source` | `backend` \| `frontend` \| `cron` \| `webhook` |
+| `context.source` | `backend` \| `frontend` \| `cron` \| `webhook`; HTTP clients: `android` \| `piano-bridge` \| `satellite` \| `playback-hub` |
 | `context.app` | Subsystem — `piano`, `fitness`, `api`, … |
 | `context.module` / `context.component` | Finer unit within the app |
 | `context.deviceId` | Frontend only: which screen (`?device=` on the kiosk URL) |
@@ -532,6 +532,7 @@ it is `ops:docs/_wip/audits/2026-11-28-log-quality-audit.md`):
 | A backend restart or deploy | `server.stopping {signal, uptimeSec}` then `server.started {bootMs}`. The gap between them is how long the house had no backend. A `server.started` with no `server.stopping` before it was a crash or a kill. |
 | Browser events that arrived late, after the page's socket died | `context.redelivered:true`, behind one `logging.transport.redelivered {count}` per resend. The backend drops repeats by `eid`. |
 | A kiosk that stopped answering | `fullykiosk.device.stillUnreachable` / `fullykiosk.device.reachable`, `adb.device.stillUnreachable` / `adb.device.reachable` — not one line per poll. |
+| Playback hub (speakers) | `context.source:playback-hub`; events `playback-hub.*` (casts, light decisions, reconnect steps, remote commands); `playback-hub.window` once a minute per slot; a gap means the hub or its link home was down (events spooled during a link outage arrive late with their own timestamps). See `_extensions/playback-hub/README.md` (Observability). |
 
 Useful LogsQL: `_time:5m`, `AND`/`OR`/`NOT`, `field:value`, `"exact phrase"`,
 `| stats by ("context.app") count()` for aggregation, `| limit N`.

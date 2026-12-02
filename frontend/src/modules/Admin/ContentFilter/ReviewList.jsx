@@ -11,7 +11,7 @@ import { ChannelIcon, EffectIcon, LEGEND, RefiningIcon, StatusIcon, TimingIcon, 
  * `stage`): the parts refine still has to pin, the filtered parts (the review), or the ones that
  * play (browse only). A part is one line (owner, 2026-11-22: "more compact, better icon usage"):
  * where it stands, its time, its effect and channel as icons (partVisuals.jsx), its label on one
- * line, and its timing as a small mark. A verdict keeps its word in view (Approved, Let play, Redo);
+ * line, and its timing as a small mark. A verdict keeps its word in view (Kept filtered, Lets play, Redo);
  * every icon carries its word as a tooltip, and the "?" in the header opens the icon key. The part in
  * hand opens to its whole label and the same facts in words, with its reasons and card.
  */
@@ -26,6 +26,15 @@ const GROUP_LABELS = {
 };
 /** A group key in words: the known ones by name, the rest with spaces. */
 export const groupLabel = (g) => GROUP_LABELS[g] || String(g || '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+/** m:ss, or h:mm:ss from an hour on; seconds floored (a moment named in words: a subtitle line, unread minutes). */
+export function clock(t) {
+  if (!Number.isFinite(t)) return '';
+  const s = Math.max(0, Math.floor(t + 1e-6));
+  const m = Math.floor(s / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
 
 /** m:ss.s, or h:mm:ss.s from an hour on; tenths floored (a time code, not a rounded duration). */
 export function timecode(t) {
@@ -45,8 +54,8 @@ export function timecode(t) {
  */
 export function rowStatus(r) {
   const v = r?.verdict?.verdict || (r?.reviewed ? 'approve' : null);
-  if (v === 'approve') return { glyph: '✓', word: 'Approved', tone: 'done' };
-  if (v === 'remove' || r?.why === 'removed') return { glyph: '×', word: 'Let play', tone: 'done' };
+  if (v === 'approve') return { glyph: '✓', word: 'Kept filtered', tone: 'done' };
+  if (v === 'remove' || r?.why === 'removed') return { glyph: '×', word: 'Lets play', tone: 'done' };
   if (v === 'ignore') return { glyph: '–', word: 'Ignored', tone: 'done' };
   if (v === 'redo') return { glyph: '↻', word: 'Redo', tone: 'redo' };
   if (plays(r)) return { glyph: '', word: 'Plays', tone: 'quiet' };

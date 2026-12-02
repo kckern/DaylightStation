@@ -211,4 +211,19 @@ describe('NavProvider area and browser-history contract', () => {
     expect(location.pathname).toBe('/media');
     expect(location.search).toBe('');
   });
+
+  it('History has a stable URL of its own, under Home, with Back to Home', () => {
+    window.history.replaceState(null, '', '/media?view=history');
+    render(<NavProvider><Probe /></NavProvider>);
+    expect(probe()).toHaveAttribute('data-view', 'history');
+    expect(probe()).toHaveAttribute('data-area', 'home');
+    expect(location.search).toBe('?view=history');
+  });
+
+  it('pushing History from Home writes ?view=history and Back names Home', () => {
+    render(<NavProvider><Probe /></NavProvider>);
+    act(() => nav().push('history'));
+    expect(location.search).toBe('?view=history');
+    expect(probe()).toHaveAttribute('data-back-destination', 'Home');
+  });
 });

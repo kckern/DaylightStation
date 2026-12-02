@@ -338,6 +338,25 @@ class KeeperLoop(unittest.TestCase):
         self.assertEqual(self.keeper(bz).tick()[1], "idle:released")
         self.assertEqual(bz.calls, [])
 
+    def test_a_hold_is_respected_and_survives_the_keepers_writes(self):
+        # The hub's cast re-pair holds the keeper off a slot while it removes and
+        # re-pairs the bond: no Connect, and no write may drop the hold.
+        link = self.base / "slots/1/.link.json"
+        hold = self.clock.t + 120
+        link.write_text(json.dumps({"misses": 3, "next_at": 0, "hold_until": hold}))
+        bz = FakeBlueZ([rec(RED, "hci1", paired=False)])
+        k = self.keeper(bz)
+        self.assertEqual(k.tick()[1], "held")
+        self.assertEqual(json.loads(link.read_text())["hold_until"], hold)
+        # A save from an attempt that started before the hold keeps it too.
+        k._save(1, {"misses": 4, "next_at": 0})
+        self.assertEqual(json.loads(link.read_text())["hold_until"], hold)
+        self.assertNotIn("connect", bz.kinds())
+        # Once it lapses the keeper takes the slot back.
+        self.clock.sleep(121)
+        bz.records = [rec(RED, "hci1")]
+        self.assertEqual(k.tick()[1], "attempt")
+
     def test_unreadable_bluez_does_nothing(self):
         bz = FakeBlueZ([rec(RED)])
         bz.fail_reads = True
@@ -496,6 +515,55 @@ class Fix(unittest.TestCase):
         records = [rec(BLUE, "hci0"), rec(RED, "hci1"), rec("AA:BB:CC:DD:EE:FF", "hci2", paired=False)]
         self.assertEqual(sl.choose_pair_adapter(records, RED, {RED, BLUE}), "hci1")
         self.assertEqual(sl.choose_pair_adapter(records, YOTO, {RED, BLUE, YOTO}), "hci2")
+
+
+class Telemetry(unittest.TestCase):
+    """Ledger-worthy link-keeper events reach the log-store spool."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = self.tmp.name
+        self.dev = {"slot": 5, "color": "grey", "label": "Bedroom Bulb Speaker",
+                    "mac": "AA:BB:CC:00:00:05", "name": "10-SYNC"}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def lines(self):
+        p = Path(self.base) / "telemetry" / "spool.jsonl"
+        return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+    def test_ledger_event_is_spooled_in_client_log_shape(self):
+        import contextlib, io
+        with contextlib.redirect_stderr(io.StringIO()):
+            sl.logev(self.base, self.dev, "bt.reconnect", result="fail", attempt=1,
+                     error="speaker didn't answer \"quoted\"\nline")
+        (ev,) = self.lines()
+        self.assertEqual(ev["event"], "playback-hub.bt.reconnect")
+        self.assertEqual(ev["level"], "warn")
+        self.assertEqual(ev["data"]["slot"], "5")
+        self.assertEqual(ev["data"]["attempt"], "1")
+        self.assertIn("quoted", ev["data"]["error"])
+        self.assertEqual(ev["context"], {"app": "playback-hub", "component": "link-keeper",
+                                         "slot": "5", "color": "grey", "label": "Bedroom Bulb Speaker"})
+        self.assertRegex(ev["ts"], r"[+-]\d\d:\d\d$")
+
+    def test_journal_only_event_is_not_spooled(self):
+        import contextlib, io
+        with contextlib.redirect_stderr(io.StringIO()):
+            sl.logev(self.base, self.dev, "bt.reconnect", ledger=False, result="fail", attempt=2)
+        self.assertEqual(self.lines(), [])
+
+    def test_success_is_info_and_unwritable_spool_never_raises(self):
+        import contextlib, io
+        with contextlib.redirect_stderr(io.StringIO()):
+            sl.logev(self.base, self.dev, "bt.reconnect", result="ok", attempt=1)
+        self.assertEqual(self.lines()[0]["level"], "info")
+        blocker = Path(self.base) / "not-a-dir"
+        blocker.write_text("")
+        with contextlib.redirect_stderr(io.StringIO()):
+            sl.spool(str(blocker), self.dev, "bt.reconnect", {"result": "ok"})  # must not raise
 
 
 if __name__ == "__main__":

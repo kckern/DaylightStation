@@ -95,6 +95,9 @@ function mapCommand(result, res) {
     return res.status(409).json(body);
   }
   if (code === ERROR_CODES.IDEMPOTENCY_CONFLICT) return res.status(409).json(buildErrorBody({ error, code }));
+  // The device cannot do this at all (a playback-hub speaker asked to shuffle,
+  // change speed, take a D-pad press, …): retrying will not help.
+  if (code === 'UNSUPPORTED') return res.status(422).json(buildErrorBody({ error, code }));
   return res.status(502).json(buildErrorBody({ error, code }));
 }
 

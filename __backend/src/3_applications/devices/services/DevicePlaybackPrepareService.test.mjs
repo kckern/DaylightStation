@@ -14,6 +14,13 @@ describe('DevicePlaybackPrepareService', () => {
     expect(result).toEqual({ kind: 'prepared', status: 'ok', contentId: 'plex:2', ms: 250 });
   });
 
+  it('a playback-hub speaker is skipped: its play never uses a prepared decision', async () => {
+    const prewarm = { prewarm: vi.fn() };
+    const service = new DevicePlaybackPrepareService({ prewarm, configuration: { device: () => ({ type: 'speaker' }) } });
+    expect(await service.prepare('speaker-grey', 'plex:1')).toEqual({ kind: 'prepared', status: 'skipped', contentId: null, ms: 0 });
+    expect(prewarm.prewarm).not.toHaveBeenCalled();
+  });
+
   it('an unknown screen is not found and nothing is prepared', async () => {
     const prewarm = { prewarm: vi.fn() };
     const service = new DevicePlaybackPrepareService({ prewarm, configuration: { device: () => null } });

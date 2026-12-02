@@ -260,3 +260,21 @@ describe('bumper timing around the provenance intro', () => {
     expect(result.current).toBe(false);
   });
 });
+
+describe('previewStore.streamElement binding', () => {
+  for (const [mode, src] of [['direct', 'http://x/film.mp4'], ['stream (MSE)', 'blob:http://x/mse']]) {
+    it(`binds streamEl to the ${mode} stream element, not the clip facade`, async () => {
+      const { useMediaVideoPresentation } = await import('./videoPresentation.jsx');
+      const { previewStore } = await import('./preview/previewStore.js');
+      window.history.replaceState({}, '', '/?filter=1');
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ edl: { cues: [] }, profile: { categories: {} }, override: {} })));
+      const streamVideo = document.createElement('video');
+      streamVideo.setAttribute('src', src);
+      const { unmount } = renderHook(() => useMediaVideoPresentation({ media: { assetId: 'plex:71' }, isPlex: true, getMediaEl: () => streamVideo }));
+      try {
+        act(() => { previewStore.publish({ clipActive: true }); });
+        expect(previewStore.streamElement()).toBe(streamVideo);
+      } finally { unmount(); previewStore.reset(); }
+    });
+  }
+});

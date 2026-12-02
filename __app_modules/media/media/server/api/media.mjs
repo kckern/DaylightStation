@@ -15,7 +15,9 @@
  * Household media memory (__docs/reference/media/media-app-technical.md §2.4):
  * - GET    /household/recent       — Played on any screen, newest first
  * - GET    /household/carry-on     — Unfinished + next episodes; nowOn (long audio is
- *                                     Continue listening's rows, the answer below)
+ *                                     Continue listening's rows, the answer below); only
+ *                                     plays someone would resume, one per series, ranked
+ *                                     (?deviceId= or X-Daylight-Device ranks that screen's spots higher)
  * - GET    /household/continue     — Continue listening (lookup spec §13): long audio heard
  *                                     for ≥ continue.minListenedMin, one row per book
  *                                     or series; {items, reviewCount, minListenedMin}
@@ -35,9 +37,19 @@
  * - DELETE /household/continue/hide/:contentId — Undo of the hide
  * - POST   /household/watched      — Mark {contentId, watched: boolean}
  * - GET    /household/plays        — Play ledger (?deviceId=&from=&to=&limit=)
+ * - GET    /household/history      — Plays grouped into named sittings (?days=&limit=)
+ *
+ * Occasions (job 3; tech doc "Occasions"):
+ * - GET    /occasions              — The household's occasions for now, likeliest first, at
+ *                                     most six (?deviceId= the asking screen, else the
+ *                                     X-Daylight-Device header; ?target= the screen it plays to).
+ *                                     Reads the nightly file only; {builtAt, occasions}
  */
 import express from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
+
+// A screen id as the ledger and the screen registry write it (mediaHouse.mjs has the same).
+const CARRY_ON_SCREEN_ID = /^(fleet|browser|screen):[A-Za-z0-9._-]{1,96}$/;
 
 function serializeMediaQueue(queue) {
   return {
@@ -69,6 +81,7 @@ export function createMediaRouter(config) {
     mediaQueueEvents,
     createMediaQueue,
     householdMediaMemory = null,
+    occasions = null,
     logger = console,
   } = config;
   if (typeof createMediaQueue !== 'function') throw new Error('createMediaRouter requires createMediaQueue');
@@ -258,6 +271,21 @@ export function createMediaRouter(config) {
     return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
   }
 
+  // ── Occasions (job 3) ──────────────────────────────────────────
+  router.get('/occasions', asyncHandler(async (req, res) => {
+    if (!occasions) return res.status(501).json({ error: 'Occasions not configured' });
+    const named = (field) => (typeof req.query[field] === 'string' && req.query[field].trim() ? req.query[field].trim() : null);
+    for (const field of ['deviceId', 'target']) {
+      if (named(field) && !CARRY_ON_SCREEN_ID.test(named(field))) {
+        return res.status(400).json({ error: `${field} must be a screen id (fleet:|browser:|screen:)`, code: 'INVALID_SCREEN_ID' });
+      }
+    }
+    const header = String(req.get('X-Daylight-Device') ?? '').trim();
+    const deviceId = named('deviceId') ?? (CARRY_ON_SCREEN_ID.test(header) ? header : null);
+    res.vary('X-Daylight-Device');
+    res.json(await occasions.list({ householdId: resolveHid(req), deviceId, target: named('target') }));
+  }));
+
   router.get('/household/recent', asyncHandler(async (req, res) => {
     if (!requireHouseholdMemory(res)) return;
     res.json(await householdMediaMemory.recent({ householdId: resolveHid(req), limit: req.query.limit }));
@@ -265,7 +293,19 @@ export function createMediaRouter(config) {
 
   router.get('/household/carry-on', asyncHandler(async (req, res) => {
     if (!requireHouseholdMemory(res)) return;
-    res.json(await householdMediaMemory.carryOn({ householdId: resolveHid(req), limit: req.query.limit }));
+    // The asking screen (its own spots rank a little higher): ?deviceId=, else the
+    // X-Daylight-Device header every site request carries, the id suggestions use.
+    // A named id that is not a screen id is refused; a header one (an ephemeral
+    // tab) is ignored.
+    const named = typeof req.query.deviceId === 'string' && req.query.deviceId.trim() ? req.query.deviceId.trim() : null;
+    if (named && !CARRY_ON_SCREEN_ID.test(named)) {
+      return res.status(400).json({ error: 'deviceId must be a screen id (fleet:|browser:|screen:)', code: 'INVALID_SCREEN_ID' });
+    }
+    const header = String(req.get('X-Daylight-Device') ?? '').trim();
+    const deviceId = named ?? (CARRY_ON_SCREEN_ID.test(header) ? header : null);
+    // The answer depends on the asking screen's header, so a cache must key on it.
+    res.vary('X-Daylight-Device');
+    res.json(await householdMediaMemory.carryOn({ householdId: resolveHid(req), limit: req.query.limit, deviceId }));
   }));
 
   router.get('/household/continue', asyncHandler(async (req, res) => {
@@ -290,6 +330,11 @@ export function createMediaRouter(config) {
     });
     logger.info?.('media.continue.review', { decision, all: all === true, count: result.decided.length, householdId: resolveHid(req) ?? null });
     res.json(result);
+  }));
+
+  router.get('/household/history', asyncHandler(async (req, res) => {
+    if (!requireHouseholdMemory(res)) return;
+    res.json(await householdMediaMemory.history({ householdId: resolveHid(req), days: req.query.days, limit: req.query.limit }));
   }));
 
   router.get('/household/plays', asyncHandler(async (req, res) => {

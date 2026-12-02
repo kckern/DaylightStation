@@ -1,15 +1,19 @@
 import { createMediaRouter } from "../api/media.mjs";
+import { householdPersonName } from "./mediaHouse.mjs";
 import { MediaSurfaceConfigService } from "../application/MediaSurfaceConfigService.mjs";
 import { MediaQueueEvents } from "#apps/events/RealtimePublications.mjs";
 import { MediaQueue } from "../domain/entities/MediaQueue.mjs";
 import path from "path";
 
-export async function createMediaApiRuntime({ configService, mediaProgressMemory, contentServices, deviceLivenessService, playLedger, rootLogger, v1Routers, mediaServices, eventBus, loadOriginHints, contentRegistry, notificationStack, contentProxyService }) {
+export async function createMediaApiRuntime({ configService, mediaProgressMemory, contentServices, deviceLivenessService, playLedger, rootLogger, v1Routers, mediaServices, eventBus, loadOriginHints, contentRegistry, notificationStack, contentProxyService, decisionGateway = null }) {
   // Household media memory — recent across screens, carry on with per-screen
   // spots, favourites, removal, watched marks (Media app P1). Reads progress
   // from the same media memory play/log writes; lists live beside the
   // household media queue. See __docs/reference/media/media-app-technical.md §2.4.
   let householdMediaMemory = null;
+  // The screen registry is built with the media house module below; carry on
+  // reaches it late, for the asking screen's merged duplicates.
+  let screenRegistry = null;
   {
     const { HouseholdMediaMemoryService } = await import("../application/HouseholdMediaMemoryService.mjs");
     const { LivenessNowPlayingReader } = await import("../application/LivenessNowPlayingReader.mjs");
@@ -38,7 +42,61 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       // The text: source: a scripture chapter, talk or poem in Continue is its book,
       // conference or poem collection (spec 8.4, B9). Looked up per answer.
       textCollections: () => contentRegistry?.get?.('text') ?? null,
+      // Screens that belong to an app (play_reading.app_screens), for reading
+      // plays recorded before play contexts existed.
+      playReadingConfig: () => configService.getHouseholdAppConfig?.(null, 'media') ?? null,
+      screenAliases: async (id, householdId) => (screenRegistry ? screenRegistry.aliasesOf(id, householdId) : [id]),
+      // History names the people a play recorded (context.audience user ids),
+      // only when the profile belongs to the asking household.
+      // One rule for household names, shared with started-by (mediaHouse.mjs).
+      householdMember: (userId, householdId) => {
+        const name = householdPersonName(configService)(userId, householdId);
+        return name ? { name } : null;
+      },
+      // The household's zone (system.timezone), which History's day headings
+      // and clock times are read in.
+      timezone: () => configService.getTimezone?.() ?? null,
       logger: rootLogger.child({ module: 'household-media-memory' }),
+    });
+  }
+
+  // Occasions (job 3): worked out once a day from the household's lists and
+  // play history with one typed decision per candidate (decisionGateway, scoped
+  // to {app: 'media', feature: 'occasions'} by the caller), stored in
+  // history/media-occasions.yml; GET /media/occasions only reads the file.
+  // The rebuild is scheduled by the caller (registerOccasionsJob).
+  // See __docs/reference/media/media-app-technical.md (Occasions).
+  let occasions = null;
+  {
+    const { OccasionsService } = await import("../application/OccasionsService.mjs");
+    const { ContentListsOccasionSource } = await import("../adapters/occasions/ContentListsOccasionSource.mjs");
+    const { YamlOccasionsStore } = await import("../adapters/persistence/YamlOccasionsStore.mjs");
+    const { nowTs24 } = await import("#system/utils/index.mjs");
+    const occasionsLogger = rootLogger.child({ module: 'media-occasions' });
+    occasions = new OccasionsService({
+      // The content registry is complete only after boot (Agenda registers
+      // later): the source reaches both adapters when a rebuild runs.
+      lists: new ContentListsOccasionSource({
+        listAdapter: () => contentRegistry?.get?.('list') ?? null,
+        agendaAdapter: () => contentRegistry?.get?.('agenda') ?? null,
+        householdId: () => configService.getDefaultHouseholdId?.() ?? null,
+        logger: occasionsLogger,
+      }),
+      playLedger,
+      store: new YamlOccasionsStore({ configService }),
+      decisions: decisionGateway,
+      appScreens: () => householdMediaMemory?.appScreens?.() ?? {},
+      screens: {
+        nameOf: async (id, householdId) => (screenRegistry ? screenRegistry.nameOf(id, householdId) : null),
+        resolve: async (id, householdId) => (screenRegistry ? screenRegistry.resolve(id, householdId) : id),
+        // The device's devices.yml `type`: a phone or a speaker is never a Start screen.
+        typeOf: (id, householdId) => {
+          const key = /^(fleet|screen):/.test(id) ? id.replace(/^(fleet|screen):/, '') : null;
+          return key ? configService.getDeviceConfig?.(key, householdId)?.type ?? null : null;
+        },
+      },
+      nowLocal: nowTs24,
+      logger: occasionsLogger,
     });
   }
 
@@ -52,6 +110,7 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
     mediaQueueEvents: new MediaQueueEvents({ publish: (topic, payload) => eventBus.broadcast(topic, payload) }),
     createMediaQueue: (props) => new MediaQueue(props),
     householdMediaMemory,
+    occasions,
     logger: rootLogger.child({ module: 'media-api' }),
   });
 
@@ -73,6 +132,7 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       logger: rootLogger,
     });
   })();
+  screenRegistry = mediaHouse.screenRegistry ?? null;
   v1Routers.media.use(mediaHouse.router);
 
   // Media source healing — when Plex refuses a file (the NAS zeroing modes,
@@ -171,7 +231,7 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
     v1Routers.track = createTrackRouter({ trackExtras, trackChapters, logger: trackLogger });
   }
 
-  return { householdMediaMemory, mediaHouse };
+  return { householdMediaMemory, mediaHouse, occasions };
 }
 
 /**

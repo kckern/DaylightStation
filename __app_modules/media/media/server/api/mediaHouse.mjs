@@ -23,6 +23,7 @@
  *
  * Suggestions (RQ-FIND-16):
  * - GET    /suggestions                 — start-page rows (?deviceId=, else the X-Daylight-Device header)
+ * - GET    /picks                       — "Something for now": today's picks, each with its reason
  *
  * Routines (RQ-AUTO-02, RQ-AUTO-05):
  * - GET    /routines                    — { routines, sources }
@@ -67,12 +68,13 @@ function sendDomainError(res, error) {
  * @param {Object} [config.routineHistory] - RoutineHistoryService
  * @param {Object} [config.screenPlayback] - ScreenPlaybackService
  * @param {Object} [config.suggestions] - MediaSuggestionsService
+ * @param {Object} [config.picks] - MediaPicksService
  * @param {(householdId: string) => boolean} [config.householdExists] - unknown `?household=` → 404
  * @param {Object} [config.logger]
  * @returns {express.Router}
  */
 export function createMediaHouseRouter({ screenRegistry = null, routineCatalog = null, routineHistory = null,
-  screenPlayback = null, suggestions = null, householdExists = null, logger = console } = {}) {
+  screenPlayback = null, suggestions = null, picks = null, householdExists = null, logger = console } = {}) {
   const router = express.Router();
 
   // `?household=` must name a household: 404 before any service touches paths.
@@ -215,6 +217,11 @@ export function createMediaHouseRouter({ screenRegistry = null, routineCatalog =
       return res.status(400).json({ error: 'deviceId must be a screen id (fleet:|browser:|screen:)', code: 'INVALID_SCREEN_ID' });
     }
     res.json(await suggestions.suggest({ householdId: hid(req), deviceId }));
+  }));
+
+  // ── Something for now ────────────────────────────────────────────────────
+  router.get('/picks', requireService(picks, 'Picks'), guarded(async (req, res) => {
+    res.json(await picks.picks({ householdId: hid(req) }));
   }));
 
   // ── Routines ─────────────────────────────────────────────────────────────

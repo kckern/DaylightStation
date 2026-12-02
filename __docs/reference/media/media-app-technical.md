@@ -57,7 +57,16 @@ never on a random part (`play.shuffle.ignored_ordered_work`).
 #### `GET /api/v1/queue/:source/*`
 Resolves a container ID to an ordered list of `PlayableItem`s.
 
-**Query:** `shuffle` (bool), `limit` (int), `skip` (int).
+**Query:** `shuffle` (bool), `limit` (int), `skip` (int), `start` (content id).
+
+`start=<contentId>` begins the queue at that item: in order, the order is kept
+and `startIndex` points at it (the same field an ordered work, a book, answers
+with); with `shuffle`, it is placed first and the rest follow shuffled
+(`startIndex` 0). A book is never reordered; only its start moves. An id not in
+the queue is ignored (log `queue.start.unknown`). Known limit: a station-sequence
+playlist (pinned head, station IDs between songs; `__docs/reference/player/surround/sequences.md`)
+is ordered before `start` is applied, so a shuffled `start` goes first, ahead
+of the pinned head, rather than after it.
 
 **Response (200):**
 ```json
@@ -303,6 +312,20 @@ lower-scored copy of the same id. A miss or 404 is silent (no warning); real
 lookup errors surface as warnings. Logged as `content-query.direct-id.matched`,
 `.hit` and `.miss`.
 
+**Cancellation and cost.** Every keystroke opens a stream and abandons the
+last one, so the route gives each search an abort signal and aborts it when
+the client disconnects or the 30 s stream deadline fires. The signal reaches
+each source's search (`ContentCatalog.search(source, query, { signal, onPartial })`)
+and, for Plex, every HTTP request the search makes; a source past its own
+budget (`adapterTimeoutMs` / `sourceTimeoutsMs`) is aborted too, not only
+abandoned. Cancelled requests log at debug, never as errors. A source may send
+an early batch through `onPartial`: it streams as a `results` event with the
+source still listed in `pending`, and the final batch leaves out what was
+already sent (Plex sends matching playlists before its hub search answers).
+`content-query.searchStream.complete` is logged once per search, in a
+`finally`, with `sourceTimings`; a search that did not finish adds
+`aborted: true` and `pending: [sources]`.
+
 **App behavior requirement:** the app MUST use `/stream` for live search.
 
 #### `GET /api/v1/media/config`
@@ -348,10 +371,11 @@ WS-fallback path, a device with no content control that never acks, or any
 receiver that answers `ok:false` with a `code`, now fails the load step
 immediately instead of reporting it delivered.
 
-Playback-hub speaker lanes publish their known current track and playback
-state. Their native playlist cursor does not index the fleet queue: until the
-hub supplies queue entries, that queue stays empty with `currentIndex: -1`,
-so both playing and paused publications satisfy the session contract.
+Playback-hub speaker lanes publish their current track, playback seconds,
+track length, volume and queue (§4.9). The queue is the hub's own playlist
+(`GET /api/queue/<slot>`), each entry `hub:<slot>:<index>`, with
+`currentIndex` the hub's playlist position; it is empty with
+`currentIndex: -1` while nothing plays or before the first read.
 
 #### `GET /api/v1/device/config`
 Returns the fleet.
@@ -401,6 +425,70 @@ as `deviceFactory.screenPath.fuzzy` (info) or `deviceFactory.screenPath.default`
 (warn). A default means the device will run the living-room screen, with that
 screen's widgets and guardrails, so give such a device its own screen or an
 explicit `screen_path`.
+
+**A playback-hub speaker loads through the hub.** A `speaker-<colour>` device
+with `type: speaker` has no screen, socket or power to wake: WakeAndLoad hands
+its load to `HubSpeakerLoad` (`__backend/src/3_applications/devices/services/`),
+which sends it as the hub's play command (`SendHubCommand`, the use case behind
+`POST /api/v1/playback-hub/command` `{action:'play', target:<colour>, contentId,
+volume?, shuffle?, start?}`). It is built even when no hub is configured, so a speaker never
+falls back to the screen path.
+
+- **Shuffle and start.** A `shuffle` item action, or `shuffle=1` on the load
+  query, adds `shuffle: true` to the command; `start=<content id>` adds
+  `start`. `SendHubCommand` destructures its input, so today it takes both
+  without complaint and does not pass them on: the hub path (PlayCommand, the
+  hub adapter) gains optional `shuffle` and `start` in a separate change
+  (BULBCAST task B9). Until then the container plays from its start, in order.
+- **A move onto a speaker** goes straight to the adopt load: the Media app
+  skips the typed hand-off for a `speaker-*` destination (a speaker has no
+  owner to capture; the hand-off only timed out after ~5 s), and counts the
+  move once the speaker reports playing the moved item or its container,
+  within the speaker's 60 s connect window (`cast/screenMove.js`). The adopt
+  load (an `adopt` dispatch with the session snapshot) is
+  a hub play of the session's queue: the current item's container
+  (its `containerContentId`, stamped when a whole container was played; never
+  `launchedFrom`, which songs added one by one from a page also carry) as
+  `contentId`, the current item as `start`, and
+  `shuffle` when `config.shuffle` is on. It is gated on the hub honouring
+  `start` (`sendHubCommand.supports?.start === true`, exposed with BULBCAST
+  B9); until then it is refused as `no-handoff`. With support, it is refused
+  as `handoff-unsupported` unless every queue item carries the current item's
+  container and there is more than one item (a search-built queue, a mixed
+  queue and a single song launched from an album page all refuse), or when
+  the container is not a Plex rating key.
+- **What it plays.** The item action's `item.contentId` (Play Now, Shuffle),
+  else `play`, `queue`, `contentId` or `plex`. The hub resolves a queue under
+  its Plex queue base, so only a Plex rating key (`plex:<n>` or `<n>`) can play
+  (`hubPlayableContentId`, `shared/contracts/media/hubSpeaker.mjs`).
+- **Answered as sent** (`ok: true`, `delivery: "playback-hub"`): `hubAck:
+  "applied"` when the colour is in the command's `applied`; `hubAck:
+  "timeout"` when the use case reports it `unreachable` with `cause:
+  "timeout"` or no cause (an older hub can hold `/api/play` past its request
+  timeout for a speaker that is off and still play). Neither waits for sound:
+  the Media app's 60 s rule on the speaker's own state decides. An
+  `unreachable` with `cause: "network"` means the hub never got the request,
+  so it is refused as `unreachable` ("Couldn't reach the playback hub").
+- **Refused** (`ok: false`, `failedStep: "load"`, `refusal: <code>`, `error:
+  <plain words>`): `not-set-up` (no hub), `unsupported-source`, `no-queue` (an
+  add, Play Next or Play First, or a play of several items as one queue, such
+  as History's replay: an `itemAction` with more than one `collectionItems`
+  entry), `handoff-unsupported`, `nothing-to-play`,
+  `invalid-request`, `unknown_target` (a colour the hub config lacks), and
+  every hub skip reason other than `unreachable` (`unknown_target`,
+  `session_ended`, `not_allowed`, `not_playing`, `released`, `failed`, and
+  older hubs' `contention`, `not-found`, `invalid-target`). A skip's own
+  `message` is the `error`; else the plain words for its code
+  (`speakerRefusalText`). A reason code is never the `error`.
+
+Progress events are the screen ones: `power`, `verify`, `prepare`, `prewarm`
+(and `volume` when none was asked) are published as `skipped` with `reason:
+"not-applicable"`, then `load` running → done (with `hubAck`) or failed (with
+`refusal`). Nothing is retried, and no `playback` watchdog step follows.
+`POST /device/:id/prepare` skips a speaker. The item action's `playContext` is
+not carried: the hub command has no field for it. Logs:
+`wake-and-load.hub-speaker.start`, `.sent`, `.unacknowledged` (warn),
+`.refused` (warn).
 
 **Response (200):**
 ```json
@@ -482,7 +570,7 @@ under the video's own id (`youtube:<id>`), which is recorded like any play of th
 | Data | Written by | Stored |
 |---|---|---|
 | Per-screen spots | `POST /api/v1/play/log` with a device | `spots` / `lastDevice` on the progress record (household `media/memory/**`) |
-| Play ledger | `POST /api/v1/play/log` with a device, on each playback **start** | `history/media-plays/<local YYYY-MM-DD>.yml`, 90-day retention |
+| Play ledger | `POST /api/v1/play/log` with a device, on each playback **start**; for playback-hub speakers, their lane status (below) | `history/media-plays/<local YYYY-MM-DD>.yml`, 90-day retention |
 | Favourites | `POST/DELETE /household/favourites` | `media/favourites.yml` (`items: [...]`) |
 | Removed ids | `POST/DELETE /household/removed`, `POST/DELETE /household/continue/hide` (the phone) | `media/removed.yml` (`items: {<id>: {removedAt}}`) |
 | Listened time | `POST /api/v1/play/log` (every player) | `listenedSec`, `listenRun`, `listenLegacy` on the progress record |
@@ -502,12 +590,34 @@ or `name`; anything else is dropped to null) or legacy free text (≤ 64).
 When a start reports none, the ledger takes the origin a load noted for that
 screen within the last 3 min (routine or remote send, §2.6).
 
+**Speakers.** A playback-hub speaker (`speaker-<colour>`) has no Player and
+sends no `play/log`. Its starts come from the hub's lane status on the event
+bus (`playback-hub:status`, every ~3 s), read through `mapLaneToSnapshot` by
+`composition/hubPlayLedger.mjs`, under `fleet:speaker-<colour>`, so the
+speaker's name comes from `devices.yml` like a screen's. Only `plex:` content
+is recorded. A lane's content is the cast's container today (one cast, one
+row); when a lane names its current track (`trackId`) each new track is a row
+(`kind: track`), as phone music is. Starts follow a change of content id,
+never position. The first start of a cast takes what its load noted
+(LoadOriginHints, 3 min): the asking device or routine, and the play context
+of the load's `itemAction` (`playContext`); later tracks of the same cast
+carry that context with `initiation: "queue"` and no origin. Only a new cast
+takes a hint: the bridge passes `takeHint: false` to `observe` on every other
+report, so the old cast's next track cannot use up a new load's hint (screens
+keep the recorder taking it). A lane active with no queue ref (`playing: true`
+while `now_playing` is null) stays in the cast already playing. A context with no surface gets
+`surface: "speaker"`. A paused lane is never a start (it only keeps the open
+item live); an idle lane ends the speaker's session (`playLedger.end`). The
+ledger failing is logged (`media.hub-play-ledger.record_failed`) and never
+reaches the hub; starts log `media.hub-play-ledger.cast` / `.track`.
+
 `play/log` also accepts an optional `context`: how the play started, as the
 surface that started it recorded it (spec: `media-app.md`, "The context of a
 play"; shape in `domain/playContext.mjs`):
 
 - `surface`: `media`, `screen-menu`, `fitness`, `piano`, `school`, `routine`,
-  `share`, `phone`, `car`, `external`
+  `share`, `phone`, `car`, `speaker`, `external` (`speaker` is written by
+  the backend for a playback-hub speaker; a client never sends it)
 - `initiation`: `picked`, `resumed`, `queue`, `scheduled`, `sent`, `app`
 - `entry`: `{point, section, position}`; `point` is `search`, `browse`,
   `home`, `details`, `queue`, `history` or `link`
@@ -621,7 +731,11 @@ id'd sessions as an old run: they leave "now playing" at once and the
 carry-over no longer matches them, so replaying their item later is a new
 start. An old run that reports again (it was still playing alongside) carries
 on in its own session with no new row. Sessions without an id are never
-retired. The media-server session reporter (`ReportPlaybackSession`) keys by
+retired. (One phone install never has two ids live at once: one process,
+one player. The two seen on 2026-11-28 were the owner's phone and an Android
+emulator that also sent `fleet:phone`; from phone shell 298 an emulator posts
+no progress unless a test opts in, and then as `fleet:phone-emulator` with
+`phone-emulator-` session ids. See `__docs/reference/android/phone.md`.) The media-server session reporter (`ReportPlaybackSession`) keys by
 the same player session, so two playbacks on one phone each keep their own
 Plex client session instead of closing and reopening each other. "Now
 playing" lists every live session, the most recently started first on each
@@ -762,7 +876,10 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
 - **Leaves** when finished (every part finished, or the book id marked finished after
   its parts were last played), removed from Continue (the book or any of its parts,
   until played again after the removal), or unplayed for `continue.unplayedDays`
-  (default 90). Progress is read fresh on every call, so a finish or a hide shows at
+  (default 90), or when the current part's newest play-ledger row (45 days) reads as
+  an `app` or `not-household` play (`kindOfPlay`, `CONTINUE_DROPPED_KINDS`). Ambient,
+  scheduled (a routine's bedtime story) and occasion (a talk from a household list)
+  plays keep it. Progress is read fresh on every call, so a finish or a hide shows at
   once.
 - **Text collections** (read-along spec 8.4, B9): a scripture chapter, a conference
   talk and a poem are long audio whatever their length and collapse into their `text:`
@@ -803,7 +920,7 @@ continue:
 A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
 `media.continue.review` (route), `media.continue.review_decided` (service).
 
-#### `GET /household/carry-on?limit=20`
+#### `GET /household/carry-on?limit=20&deviceId=`
 
 ```json
 { "items": [HouseholdEntry & { "reason": "unfinished" | "next-episode" }],
@@ -818,13 +935,30 @@ A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
   `afterPlayedAt`, and empty `spots`. At most one per show and 8 in all,
   scanning up to 40 recently finished items (24 lookups) so finished songs
   cannot hide an episode.
-- Both kinds are ranked together by recency (when the spot was left / the
-  previous episode finished), then cut to `limit`.
+- Up to 40 candidates of both kinds (newest first) are qualified and ranked by
+  `domain/carryOnRules.mjs` (`rankCarryOn`): only media plays someone would
+  resume (the newest ledger row's `kindOfPlay`, 45 days, with
+  `play_reading.app_screens`; no ledger row = kept), not songs, finished,
+  under 5 min, barely started, in the credits or stale; scored on recency, time
+  put in, momentum, fit and this screen; one entry per series; then cut to
+  `limit`. Each kept entry carries `score`. The asking screen is `deviceId`
+  (a screen id, else 400 `INVALID_SCREEN_ID`), else the `X-Daylight-Device`
+  header when it is a screen id (the web start page sends it; an `ephemeral:`
+  tab ranks for no screen); its spots and its merged duplicates'
+  (`ScreenRegistryService.aliasesOf`) rank higher. Rules and weights:
+  media-app.md, "Carry on (job 2)". The service splits into `carryOnBuild`
+  (catalog lookups, ledger reading; screen-independent) and
+  `rankCarryOnBuild(build, {deviceId})` (cheap). Log event:
+  `media.carry-on.ranked {candidates, kept, dropped: {reason: count}, ledgerRows}`,
+  info when something was dropped, otherwise sampled.
 - Songs (`type: "track"`) are never carry on.
 - Long audio (books, talks, audiobooks, podcasts) is not judged by open spots: carry on
   takes Continue listening's rows (`GET /household/continue`, above: listened, one row
   per book, legacy rows included) as `reason: "unfinished"` entries keyed by the book id,
-  with `playContentId`, and leaves out a row whose part is on a screen now.
+  with `playContentId` and `continueListening: true`, and leaves out a row whose part is on
+  a screen now. Such a row was already judged by Continue listening, the kind of its
+  newest play included; the ranking applies only that same set (`app`, `not-household`),
+  never carry on's own rules (audio plays read as ambient).
 - `nowOn`: items on a screen right now — online, with `state` in
   `playing | paused | buffering | loading | stalled` — are moved here instead
   of `items` ("Now on <screen> · Remote · Move here"). Two sources, fleet
@@ -837,11 +971,94 @@ A bad decision, a missing id, or `all` with `keep` answers 400. Log events:
 
 The play ledger: starts by screen and/or ISO time window (inclusive),
 newest first, `limit` ≤ 1000, default window the 90-day retention. Basis for
-Played earlier (RQ-FIND-17), how it started (RQ-HOUSE-07) and time-of-day
-suggestions. **400** on an unparseable `from`/`to`.
+Played earlier (RQ-FIND-17), how it started (RQ-HOUSE-07) and the picks'
+"not played lately" checks. **400** on an unparseable `from`/`to`.
 
 **Response:** `{ "items": [PlayLedgerRow], "ledger": true }` (`ledger: false`
 with no ledger wired).
+
+#### `GET /household/history?days=14&limit=60`
+
+History (media-app.md, "History (job 6)"): the play ledger over the last
+`days` (default 14, at most 90, the ledger's retention), grouped into
+sittings and named on the server. `limit` caps the sittings (default 60, at
+most 200), newest first.
+
+- Rows are grouped by `groupSittings` in
+  `__app_modules/media/media/server/domain/playReading.mjs`: one screen, one
+  kind of play, one surface and one launched-from, with no gap over 45 min
+  between starts, no start more than 4 h after the first, and one local date.
+- A play that is not household use (a `development` or `test` tag) is left
+  out. Removal is applied after grouping: an item removed from the household
+  list at or after its first play in a sitting (`isHiddenByRemoval` against
+  that play's `localTime`) leaves the sitting, `count` drops by one, and a
+  sitting left with no items goes. A removal never splits a sitting.
+- Rows from before play contexts read by `play_reading.app_screens`: a
+  context-less play on a configured app screen is an app play, and its
+  sitting's `surface` is that screen's app.
+- Songs on a speaker are ambient: a track row (`kind: track`) reads as
+  ambient on any surface, whatever its `initiation`, so a playlist sent to a
+  speaker from the Media app (`surface: media`, `initiation: sent`, then
+  `queue`) reads as one "Music · N songs" sitting, like phone music.
+- `label` is `sittingLabel(sitting, { appScreens, nameOf })`: an occasion by
+  its list name ("A household list" without one), a routine by its name
+  ("Routine" without one), an app by its activity ("Piano lesson", "Workout",
+  "School", else "In an app"), ambient listening as "In the car" (surface
+  `car`) or "Music", a media sitting by its first item's series (episodes) or
+  title, else "Something played". The audience's names follow:
+  "Piano lesson · Name A", "Workout · Name A & Name B".
+- The first three items of each sitting are described from the catalog under
+  one request budget, newest sittings first and each content id once, so when
+  the budget runs out it is the oldest rows that lack pictures (`degraded:
+  true`; the page reads once more ten seconds later). Later items keep the
+  ledger's title and kind, with no picture.
+- `audience` keeps only members of the asking household: a user id whose
+  profile exists, whose `household_id` is this household (the default one
+  without `?household=`), and which has a `display_name` or `name`. Anyone
+  else is dropped from `audience` and from `label`; no name is made from an
+  id. Photos are `/static/img/users/<id>`.
+- `tz` is the household's IANA zone (`configService.getTimezone()`, the
+  system `timezone`). The page groups days by each sitting's `localTime` date
+  and formats clock times in `tz`.
+
+**Response:**
+
+```
+{ "sittings": [{
+    "id": "<deviceId>|<startedAt>", "deviceId", "screenId" (devices.yml key, null for a browser),
+    "kind": "media|app|occasion|ambient|scheduled", "surface": string|null,
+    "launchedFrom": {kind, id, name}|null, "origin": object|string|null,
+    "startedAt", "lastStartedAt" (ISO: the first start and the LAST PLAY'S START, not an end; the ledger has starts only),
+    "localTime" (the first start, household-local),
+    "count" (distinct items), "label",
+    "audience": [{ "id", "name" }],
+    "items": [{ "contentId", "title", "thumbnail", "type", "startedAt", "localTime", "parentId", "grandparentId",
+                "grandparentTitle"?, "parentTitle"? }]
+  }],
+  "tz": "<IANA zone>"|null,
+  "degraded": false }
+```
+
+`items` keeps up to 50 per sitting, in play order; `count` counts them all.
+Without a ledger wired the answer is `{ sittings: [], tz, degraded: false }`.
+The read logs `media.history.read {days, rows, sittings, described, degraded}`
+at debug.
+
+The page's ▶ on a sitting never sends a list id: a show or season carries on
+from its newest item through the usual play (its saved spot), and anything
+else plays the sitting's own item ids as one queue (one item action with
+`collectionItems`, at most 50). See media-app.md, "History (job 6)".
+
+**On the wire.** A play on a screen carries its `itemAction` as JSON in the
+load URL's query, so such a list is compacted (`compactCollection` in
+`shared/contracts/media/item-action.mjs`): each entry is `{ contentId, title? }`
+(what a queue entry needs; the Player reads the rest), titles are cut to 48
+characters and kept in play order only while the encoded entries stay within
+4,000 characters, and the play context is sent once as
+`collectionPlayContext`. Every decoder (`decodeItemAction`, and Play here
+through `collectionItemsOf`) gives each entry that context back, known fields
+only. Fifty History items build a URL of about 5 KB (25 KB before), under the
+8 KB a proxy accepts. A speaker refuses such a play with `no-queue`.
 
 #### Favourites
 
@@ -1024,7 +1241,7 @@ null when unknown (browsers, or no heartbeat since the backend started).
 | `GET /screens/:id/routines` | — | `{ items: [{ id, name, kind, source }] }` |
 
 **Merge** (confirmed) folds a duplicate into its earlier self: the
-duplicate's id becomes an alias (plays, started-by, time-of-day and history
+duplicate's id becomes an alias (plays, started-by and history
 follow it; chains are flattened, each re-pointed duplicate remembering the
 hop in `via`), the earliest `firstSeen` and latest `lastSeen` are kept, and
 the folded entry is kept on the alias (`aliases[id].was`). Its per-screen
@@ -1191,19 +1408,32 @@ when the tab's current item is the one playing, its `origin` answers as
 { "deviceId": "fleet:livingroom-tv",
   "playing": { "contentId": "plex:3", "title": "Third" },
   "startedBy": { "kind": "routine", "id": "automation:kitchen_button_1", "name": "Kitchen Button 1: Morning Program" },
-  "at": "2026-10-03T14:02:31.000Z", "source": "ledger", "runStartedAt": "2026-10-03T14:02:31.000Z" }
+  "at": "2026-10-03T14:02:31.000Z", "source": "ledger", "runStartedAt": "2026-10-03T14:02:31.000Z",
+  "audience": ["test-learner"], "audiencePeople": [{ "id": "test-learner", "name": "Learner" }],
+  "surface": "media" }
 ```
 
 `playing` is null when nothing reports playing now; `startedBy`/`at`/`source`
 are null when the run has no known origin (a person at the screen itself, or a
 start before origins were recorded). `kind` may be `unknown` for legacy text.
+`audience` is the current play's recorded `context.audience` (household user
+ids); `audiencePeople` is the ones this household's directory names, each with
+its name: a user profile that exists and whose `household_id` is the asking
+household (the default household when none is asked), named by its
+`display_name`, else `name` (`composition/mediaHouse.mjs`
+`householdPersonName`, the same rule as History's `householdMember`). Anyone
+else is left out; there is no fallback to an id or a group label. `surface` is the current play's recorded
+`context.surface` (`media`, `piano`, `fitness`, `school`, …), or null for a
+play recorded without one; the start page names a play from an app surface as
+that app's activity.
 
 | Route | Response |
 |---|---|
 | `GET /screens/:id/started-by` | the object above |
 | `GET /started-by` | `{ items: [ … ] }` for every screen playing now |
 
-**Client.** The house view reads `GET /started-by` when it opens, whenever what
+**Client.** The start page's Playing now rows (§2.10) read `GET /started-by`
+the same way. The house view reads `GET /started-by` when it opens, whenever what
 plays on any row changes, and every 60 s, and shows
 `houseCopy.startedByText` — "Started by <name>, <h:mm>" (weekday added when not
 today) — on rows that are active. In the screen controls header, `StartedByLine`
@@ -1246,10 +1476,13 @@ the ledger title and a null picture. Merged duplicates are included
 
 ### 2.9 Suggestions
 
-**Exists.** The start page's suggestions, built server-side (RQ-FIND-16,
-FIND.7a; owner-adopted definition of O3). Service:
-`__backend/src/3_applications/media/MediaSuggestionsService.mjs`; rules:
-`__backend/src/2_domains/media/mediaSuggestions.mjs`.
+**Exists.** The start page's Favourites and Carry on, built server-side
+(RQ-FIND-16, FIND.7a). Service:
+`__app_modules/media/media/server/application/MediaSuggestionsService.mjs`; rules:
+`__app_modules/media/media/server/domain/mediaSuggestions.mjs`. The rows
+"Usually (here) at this time" and "New" were removed on 2026-12-01 (they
+answered questions the household does not ask; see media-app.md, "Jobs to be
+done"); being new is now one reason a pick is offered (§2.9a).
 
 `GET /suggestions?deviceId=` (`deviceId` defaults to `X-Daylight-Device`;
 anything but a screen id `^(fleet|browser|screen):[A-Za-z0-9._-]{1,96}$` is
@@ -1258,47 +1491,233 @@ anything but a screen id `^(fleet|browser|screen):[A-Za-z0-9._-]{1,96}$` is
 ```json
 { "deviceId": "fleet:livingroom-tv", "generatedAt": "2026-10-03T08:29:34.859Z", "empty": false,
   "rows": [
-    { "id": "favourites", "title": "Favourites", "items": [ { "id": "plex:10005", "kind": "collection", "type": "show", "title": "Bluey", "thumbnail": "…", "continue": { "contentId": "plex:10006", "title": "Bingo" } } ] },
     { "id": "carry-on", "title": "Carry on", "items": [ { "id": "plex:10007", "kind": "item", "type": "movie", "title": "…", "thumbnail": "…", "reason": "unfinished", "percent": 40, "playhead": 720, "duration": 1800, "playedOn": "fleet:livingroom-tv", "parentId": null, "grandparentId": null } ] },
-    { "id": "time-of-day", "title": "Usually here at this time", "items": [ { "id": "plex:10005", "kind": "collection", "type": "show", "title": "Bluey (2018)", "thumbnail": "…", "days": 3, "lastPlayedAt": "2026-10-02 00:50:00", "continue": { "contentId": "plex:10003", "title": "Bike" } } ] },
-    { "id": "new", "title": "New", "items": [ { "id": "plex:10008", "kind": "item", "type": "movie", "title": "The Terminators", "thumbnail": "…", "addedAt": "2026-10-01T…", "latest": null } ] } ] }
+    { "id": "favourites", "title": "Favourites", "items": [ { "id": "plex:10005", "kind": "collection", "type": "show", "title": "Bluey", "thumbnail": "…" } ] } ] }
 ```
 
 Rows, in order, empty rows hidden:
 
 | Row | From |
 |---|---|
+| Carry on | `GET /household/carry-on` items, ranked for the asking screen |
 | Favourites | `GET /household/favourites` (read on every request) |
-| Carry on | `GET /household/carry-on` items |
-| Usually here at this time | ledger starts **on this screen** (and its merged duplicates) whose local start time is within **±90 min** of now (wrapping midnight), last **30 days**; grouped by collection (episode → show, track → album, else the item) and ranked by **distinct days**, not play count; at least **3** days; `continue` = the group's newest item. A screen with none falls back to the whole household, titled **"Usually at this time"**. |
-| New | catalog additions in the last **14 days** (Plex `/library/recentlyAdded`), episodes/seasons collapsed to their show and tracks to their album; `latest` = the newest item added to it (null when it is the item itself). Plex items now carry `metadata.addedAt` (ISO). |
 
-Rules: **≤ 6 per row, ≤ 20 in all**; duplicates removed with precedence
-favourites > carry on > time of day > new, matching through show/album ids (a
-dropped carry-on episode of a favourite show becomes that favourite's
-`continue`); anything **playing on any screen now** (and its show/album) and
-anything **removed from the household list** is left out. Nothing at all →
-`{ rows: [], empty: true }`: lead into Browse. The build (carry on, ledger
-scan, catalog lookups, recently added) is cached per household + screen for
-**5 min** — but only **10 s** when the build's carry on was `degraded`, and the response then says
-`degraded: true` — and is dropped on any household-list change (§2.4); favourites, now-playing and
-removals are applied on every request.
-A failing section is logged and left empty. The household-wide parts (carry
-on, New, the ledger scan) are cached once per household; only "Usually here
-at this time" is cached per screen, in a map capped at 200 screens.
+Rules: **≤ 12 per row, ≤ 24 in all** (the page shows the whole tiles that fit
+on one line and offers the rest under See all); duplicates removed with
+precedence **carry on > favourites**, matching through show/album ids, so a
+favourite the household is partway through stays in Carry on (with its spot or
+next part) and is not repeated under Favourites;
+anything **playing on any screen now** (and its show/album) and anything
+**removed from the household list** is left out. Nothing at all →
+`{ rows: [], empty: true }`. The build (carry on's candidates and catalog
+lookups, the ledger scan for parents) is cached once per household for
+**5 min** — but only **10 s** when the build's carry on was `degraded`, and the
+response then says `degraded: true` — and is dropped on any household-list
+change (§2.4); favourites, now-playing and removals are applied on every
+request, and carry on is ranked on every request for the asking screen
+(`rankCarryOnBuild`, no catalog lookups). A failing section is logged and left
+empty.
 
 Log events: `media.suggestions.built` (info: household build, counts, ms);
 `media.suggestions.section_failed`, `.ledger_read_failed`,
-`.now_playing_failed`, `.removed_read_failed`, `plex.recently_added.failed` (warn).
+`.now_playing_failed`, `.removed_read_failed` (warn).
+
+### 2.9a Picks: something for now
+
+**Exists** (2026-12-01). The start page's "Something for now" (job 5): at
+most **5** things the household already holds, each with **one** stated
+reason, the same all day. Service:
+`__app_modules/media/media/server/application/MediaPicksService.mjs`; rules:
+`__app_modules/media/media/server/domain/mediaPicks.mjs`. No gateway call.
+
+`GET /picks` (`?household=` as elsewhere; **501** when not wired) →
+
+```json
+{ "date": "2026-12-01",
+  "items": [
+    { "id": "plex:10011", "kind": "item", "type": "episode", "title": "Bingo", "thumbnail": "…",
+      "parentId": "plex:10004", "grandparentId": "plex:10005", "seriesTitle": "Bluey",
+      "reason": { "code": "next", "text": "Next in Bluey" } },
+    { "id": "plex:10020", "kind": "item", "type": "movie", "title": "…", "thumbnail": "…", "quietDays": 64,
+      "reason": { "code": "favourite", "text": "A favourite, last played 64 days ago" } },
+    { "id": "plex:10030", "kind": "collection", "type": "show", "title": "…", "thumbnail": "…",
+      "reason": { "code": "added", "text": "Added this week" } },
+    { "id": "plex:10040", "kind": "item", "type": "movie", "title": "…", "thumbnail": "…",
+      "reason": { "code": "unwatched", "text": "Not watched yet" } } ] }
+```
+
+| Reason | Candidates |
+|---|---|
+| `next` | carry on's next-episode candidates (§2.4 carry-on build) whose series carry on does not show itself, never one carry on left out for its kind (`kind:app`, a routine, a test: a Fitness programme's next workout is not media); a stale series is still offered |
+| `favourite` | household favourites with no play-ledger start (the item, or one of its parts) in the last **60 days**; `quietDays` when the ledger (120 days read) knows the last play, else "not played for a while" |
+| `added` | Plex `/library/recentlyAdded` within **7 days**, collapsed to show/album, that nobody has started (ledger) |
+| `unwatched` | `PlexAdapter.getUnwatched`: films nobody has started and shows with no watched episode, newest additions first, from the Plex sections the household's search scopes name (`plex.libraryId` in `searchScopes`, §2.2 `GET /media/config`); anything in the ledger is left out |
+
+Choosing: each reason's candidates are shuffled with a seed of
+`<local date>|<household>` and the reasons are taken in turn (next, favourite,
+added, unwatched, then round again) until five are chosen, one entry per
+show/album. **The day is chosen once** per household per local date and
+stored, in memory and in `household[-{id}]/media/picks-today.yml`
+(`YamlMediaPicksDayDatastore`: `{date, items, watched}`), so a restart the
+same day reads the same picks; it is chosen again only when the local date
+changes. A day whose **library source failed** (Plex `recentlyAdded` read
+with `strict: true`, or `getUnwatched` answering `failed: [sectionIds]`), or
+where every source failed, is neither stored nor held: the next read chooses
+again. Nothing during the day reshuffles; it only filters. On every read,
+anything **playing now** (and the season and show of a playing episode,
+through `describeMany`), anything **removed from the household list** and
+anything **marked watched** since the day was chosen drops out. A watched
+mark (`reason: 'watched'`, now with `watched: true|false`, on the
+household-list change) is added to (or taken from) the stored day's
+`watched` list (`MediaPicksService.noteWatched`). The line may then hold fewer
+than five; nothing is drawn in its place that day. Any other failing source is
+logged and left empty.
+
+Log events: `media.picks.built` (info: date, candidates per reason, the
+reasons picked, ms); `media.picks.source_failed`, `.ledger_read_failed`,
+`.now_playing_failed`, `.removed_read_failed`, `.day_not_kept` (a library
+source failed), `.day_read_failed`, `.day_write_failed`, `plex.unwatched.failed`,
+`plex.recently_added.failed` (warn).
 
 **Verified by (§2.5–2.9):**
 `__backend/src/2_domains/media/{screenRegistry,routineCatalog,routineHistory,mediaSuggestions,playLedger}.test.mjs`,
 `__backend/src/3_applications/media/{ScreenRegistryService,ScreenSignalsReader,RoutineCatalogService,RoutineHistoryService,RoutineLoadRecorder,LoadOriginHints,ScreenPlaybackService,MediaSuggestionsService,PlayLedgerRecorder,HouseholdMediaMemoryService}.test.mjs`,
+`__app_modules/media/media/server/{domain/mediaPicks,application/MediaPicksService,composition/mediaHouse.invalidation}.test.mjs`,
+`__capabilities/content-catalog/server/adapters/providers/plex/PlexAdapter.unwatched.test.mjs`,
 `__backend/src/4_api/v1/routers/mediaHouse.{screens,routines,playback,suggestions}.test.mjs`,
 `__backend/src/1_adapters/{devices/ConfigMediaScreenCatalog,eventbus/EventBusScreenPresence,home-automation/HomeAssistantRoutineFileSource,content/media/plex/PlexAdapter.recentlyAdded}.test.mjs`,
 `__backend/src/0_system/http/middleware/requestContext.test.mjs`,
 `tests/isolated/adapter/persistence/{YamlScreenRegistryDatastore,YamlRoutineStores}.test.mjs`,
 composition contract `media.routine-loads-reach-history-and-ledger-origin`.
+
+### 2.9b Occasions (job 3)
+
+**Exists** (2026-12-01). The start page's Occasions: the household's own
+lists and play patterns, classed once a day with one typed decision each, at
+most **6** shown. Rules (pure):
+`__app_modules/media/media/server/domain/occasions.mjs`; service:
+`server/application/OccasionsService.mjs`; lists:
+`server/adapters/occasions/ContentListsOccasionSource.mjs`; store:
+`server/adapters/persistence/YamlOccasionsStore.mjs`; schedule:
+`server/composition/occasions-job.mjs` (wired in `composition/api-runtime.mjs`
+and `__backend/src/app.mjs`).
+
+**Candidates.** Every programme, menu and watchlist the `list` content adapter
+serves (`content/lists/{programs,menus,watchlists}`, the same registry the
+screen menus read) with at least one active playable entry. A menu whose
+active entries mostly open other lists, apps or devices (a screen's own home
+menu) is skipped. Each active **Agenda series** (`agenda:<series>`, e.g.
+Family Home Evening, one list per week; `acceptance-*` test series left out)
+is **one** candidate over its defaults and every week's plan; because a
+week's hymn or clip id changes, its path entries also match their collection
+(`singalong:hymn/`, `files:clips/`). Queries are not candidates (no entries).
+Then **history patterns**: sittings (`groupSittings`, 60 days) that no list
+matches, grouped by screen and what they are mostly made of (a series, an
+album, songs, or `<source>:<kind>`), seen on at least **5** days; items of
+unknown kind are ignored. A sitting matches a list when it was launched from
+it or holds an item whose own, season or series id the list names. Lists that
+match exactly the same sittings are one candidate (Agenda, then programme,
+watchlist, menu).
+
+**Evidence** per candidate (`occasionEvidence`): `days`, `sittings`,
+`weekdays` (days per weekday), `hours {min, median, max}` (local),
+`screens {deviceId: days}`, `medianItems`, `medianMinutes` (first to last
+start), `burstDays` (days with five or more of its plays each replaced within
+two minutes, songs, hymns and chapters excepted), `kinds` (sittings per
+reading), `firstDay`, `lastDay`.
+
+**Verdict.** Hard rules first, no call: no days → `dormant`; every day a
+burst → `one_off`; fewer than **3** days with the last play more than **14**
+days before today → `dormant` (one or two days in the last fortnight go to the
+gateway, which can say `seasonal` or `one_off`: Christmas music early in
+December); every sitting
+`scheduled` or `app` → `automatic`; a history pattern with nothing to open
+(songs, "films on this screen") → `unclassified`. Every other candidate gets
+**one** `evaluate` call on the decision gateway, scoped
+`{app: 'media', feature: 'occasions'}` in the AI usage ledger:
+state `{thing, evidence}` (`candidateText`, `evidenceText`: plain words,
+numbers only from the evidence), one `choice` question "What best describes
+`thing`, given `evidence`?" over `living`, `automatic`, `ambient`, `seasonal`,
+`dormant`, `one_off`. Under **0.6** confidence, or an answer that is not one
+of the six (`Object.hasOwn`), the verdict is `uncertain`.
+The gateway is typed (Jev), so the wire layer (`ai-structured-wire-layer.md`)
+does not apply. **Cost:** one call per open candidate per night; on the
+household's data on 2026-12-01 that is **15** calls (45 candidates, 30
+decided by rule).
+
+**When.** Nightly as job `media-occasions` at **03:20** (a one-job store
+composed beside `jobs.yml`; a `jobs.yml` entry with the same id wins), and
+once two minutes after boot when the stored file is missing or more than a day
+old. Both only where scheduled work runs (`NODE_ENV=production` or
+`ENABLE_CRON=true`, with the scheduler enabled): a dev backend never calls the
+gateway. One rebuild at a time. Any failed call ends the rebuild and the
+stored file stays as it was; no gateway configured skips it.
+
+**Store:** `household[-{id}]/history/media-occasions.yml`:
+
+```yaml
+builtAt: '2026-12-02T10:20:04.000Z'
+model: jev-…
+occasions:
+  - id: agenda:<series>
+    name: Family Home Evening
+    source: list            # or history
+    listKind: agenda        # program | menu | watchlist | agenda | null
+    target: agenda:<series> # what Start plays or Pick opens; null = nothing to open
+    verdict: living         # + uncertain, unclassified
+    confidence: 0.92        # null when a rule decided
+    decidedBy: gateway      # or rule
+    mode: pick              # start: programme or watchlist with a usual screen; pick: the rest
+    usualScreen: fleet:<screen>   # most days among fleet screens (fleet:/screen:, merged duplicates
+                                  # folded in); never a browser:, an app screen, or a device whose
+                                  # devices.yml type is not a screen (phone, speaker); null → pick
+    usualWeekdays: [Sun]    # weekdays with ≥ max(2, 20% of days)
+    usualHour: 16.6         # median local start hour
+    evidence: { days: 8, sittings: 21, weekdays: { Sun: 8 }, … }
+```
+
+`GET /media/occasions?deviceId=&target=` (`?household=` as elsewhere; the
+asking screen is `deviceId`, else the `X-Daylight-Device` header; `target` is
+the screen this browser plays to; a value that is not a screen id is **400**
+`INVALID_SCREEN_ID`; **501** when not wired) reads the file only, never the
+gateway, and answers
+`{builtAt, occasions: [{id, name, target, kind, mode, verdict, usualScreen, usualWeekdays, usualHour, days, fit}]}`:
+`living`, and `seasonal` last played within 21 days, that have a target (and,
+for Start, a usual screen); ordered by fit to now (usual weekday +2, local
+hour within 90 minutes of the usual hour +2, usual screen is the asking or
+target screen +1), then by days; at most 6. Before the first rebuild it is
+`{builtAt: null, occasions: []}`. The store keeps the parsed file per
+household and reads it again only when its modification time changes.
+
+**Client** (`browse/OccasionTiles.jsx`, read by `HomeView`): each tile resolves
+its list first, Start through `GET /api/v1/queue/<source>/<id>`
+("Next: <first title> · N items · M min"), Pick through
+`GET /api/v1/list/<source>/<id>` ("Pick from N"; an Agenda series reads
+"This week's list"; a week that is not published, answering a `notice` and
+only the link to the published weeks, has nothing to pick); a list that fails
+or holds nothing has no tile, and the
+section is drawn once every list has answered, the first tile larger. **Start**
+is `run('playNow', {id: target, type: kind, itemType: 'container'},
+{targetIds: [usual fleet screen] (a `browser:` id is refused), launchedFrom: {kind, id: target, name},
+entryPoint: {point: 'home', section: 'occasions', position}})`; **Pick** is
+`run('open', …)`. An empty or failed read draws nothing.
+
+Log events: backend `media.occasions.rebuilt` (info: `candidates, living,
+seasonal, dormant, uncertain, calls, ms, model`), `media.occasions.decided`
+(debug, per call), `media.occasions.rebuild-failed` (warn: the candidate, the
+calls made, the error), `.rebuild-skipped` (no gateway), `.fresh` (debug),
+`.boot-rebuild-failed`, `.read-failed`, `.lists-unavailable`,
+`.agenda-read-failed` (warn). Browser (`mediaLog`): `home.occasions-shown
+{offered, shown, ids}`, `home.occasion-started {id, target, screen, position}`,
+`home.occasion-picked`, `home.occasion-unresolved` (warn), `home.occasions-failed`
+(warn).
+
+**Verified by:** `server/domain/occasions.test.mjs`,
+`server/application/OccasionsService.test.mjs`,
+`server/adapters/persistence/YamlOccasionsStore.test.mjs`,
+`server/adapters/occasions/ContentListsOccasionSource.test.mjs`,
+`server/composition/occasions-job.test.mjs`, `server/api/media.occasions.test.mjs`,
+`browser/browse/OccasionTiles.test.jsx`, `browser/browse/HomeView.test.jsx`.
 
 ### 2.10 Client use — start page, item verbs, Played earlier
 
@@ -1306,13 +1725,16 @@ How the Media frontend consumes §2.4–2.9 (`frontend/src/modules/Media/househo
 
 - **Reads** go through `useApiResource` with `swr: true`: `suggestions?deviceId=<getDeviceId()>`
   (read on every render, since the app may adopt its browser id after first paint),
-  `household/carry-on?limit=12` (12, not 20: each entry costs a catalog lookup on a cold start),
-  `household/recent?limit=24`, `household/favourites`, `screens`,
+  `household/carry-on?limit=12` (12, not 20: each entry costs a catalog lookup on a cold start;
+  its `nowOn` feeds Playing now), `picks`, `media/config` (search scopes → Find's areas),
+  `started-by` (Playing now: who or what started each play, the audience and the app surface),
+  `household/favourites`, `screens`,
   `screens/<id>/played-earlier?limit=20` (Show more raises `limit` by 20, ≤ 200; refreshed when
   that screen moves on to another item, at most once a minute). A local queue panel asks for this
   device's id; a remote one for its bare devices.yml key. The client applies no removed-filtering
-  of its own. When any of suggestions / carry on / recent answers `degraded: true`, the start page
-  reloads those once, ~10 s later.
+  of its own. When suggestions or carry on answers `degraded: true`, the start page
+  reloads it once, ~10 s later. The start page no longer reads `household/recent` (History is its
+  own page).
 - **Writes** (`POST`/`DELETE household/favourites`, `POST household/removed`, `POST
   household/watched`) each record one local outcome (`kind`: `favourite` | `unfavourite` | `hide`
   | `watched` | `unwatched`), then invalidate every `media/household/*`, `media/suggestions*` and
@@ -1335,9 +1757,14 @@ How the Media frontend consumes §2.4–2.9 (`frontend/src/modules/Media/househo
   outcome; on another screen it calls that screen's `transport.restartCurrent()` and records a
   `startOver` confirmation naming that screen. Household writes and Move here keep their running
   row until they resolve (a failure is never dropped unseen).
-- **Now on** cards offer Remote and Move here only when the fleet store holds that screen's live
-  session with `meta.playbackOwner` (keyed by its fleet/peek id); otherwise "Now on <screen>" with
-  the ⋯ verbs only. Browsers are keyed in fleet by `browser:<clientId>` while their requests (and
+- **Playing now** rows (`browse/PlayingNow.jsx`) offer Pause/Resume and Stop while that screen's
+  live snapshot is on the item (through its SessionController transport, `usePlayingOn`; Stop asks
+  "Keep the music?" for a slideshow with music behind), Remote when the fleet store holds that
+  screen's live session, and Move here only with `meta.playbackOwner` (keyed by its fleet/peek id);
+  otherwise the row and its ⋯ verbs only. A screen that is another app's (`appScreen`) or whose
+  started-by `surface` is `piano`, `fitness` or `school` is named as that activity ("Piano lesson",
+  "Workout", "School lesson") with no controls. A screen a start is still on its way to reads
+  "Starting on <screen>…" (`useStartingOn().startingList`, the dispatch records) until it reports. Browsers are keyed in fleet by `browser:<clientId>` while their requests (and
   so `nowOn`) carried the separate `ds_device_id` token until the app adopts its clientId as the
   request id; such a card shows no steering verbs rather than ones that cannot work.
 - **Move here** (one at a time per screen) adopts the fleet `device-state` snapshot of that screen through
@@ -1350,7 +1777,11 @@ How the Media frontend consumes §2.4–2.9 (`frontend/src/modules/Media/househo
   and `play/log` sends it as `origin` (`session/playOrigin.js`); this device's own default origin is
   never sent.
 
-Log events (frontend, `mediaLog`): `home.shown`, `household.load-failed`,
+Log events (frontend, `mediaLog`): `home.shown` (`sections`, counts), `home.see-all`
+(`section`, `shown`, `hidden`), `home.line-fit` (debug), `home.find-opened` (`area`, `kind`),
+`home.surprise` (`contentId`, `reason`), `home.history-opened`, `home.playing-now-command`
+(`deviceId`, `action`), `home.picks-failed` (and the section shows "Couldn't load picks for
+now." with Try again), `household.load-failed`,
 `household.favourite-toggled`, `household.removed`, `household.restored`,
 `household.watched-marked`, `household.action-failed`, `play.spot-choice-shown`,
 `play.spot-chosen`, `outcome.start-over`, `outcome.start-over-failed`, `move-here.initiated`,
@@ -1594,6 +2025,84 @@ failure, server MUST restore the remote's prior state and return 502
 - `__backend/tests/unit/suite/4_api/v1/routers/device.session-claim.integration.test.mjs` — happy + refused paths; liveness cache unchanged on refusal
 - `__backend/tests/unit/suite/3_applications/devices/SessionControlService.test.mjs` — claim algorithm (snapshot-then-stop)
 
+### 4.9 Playback-hub speakers as session targets
+
+A `speaker-<colour>` device (a Bluetooth speaker on the playback hub) is a
+target of the same session API as a screen. It has no screen to ack a
+command, so `RoutingSessionControl` sends a speaker's commands to
+`HubSessionControl`, which drives the hub's remote routes
+(`POST /api/playback/<slot>/<action>`); screens keep `SessionControlService`.
+Snapshots (`GET …/session`) come from the same liveness cache for both. With
+no playback hub configured, speakers answer as before (502, no ack).
+
+| Request | Hub action |
+|---|---|
+| transport `play` / `pause` | `play` / `pause` |
+| transport `skipNext` / `skipPrev` | `next` / `prev` |
+| transport `seekAbs` v | `seek {seconds: v}` (≥ 0) |
+| transport `seekRel` v | `seek` to the last published position (carried forward while playing) + v, clamped to 0 … length − 1 |
+| transport `stop` | `stop` (ends the cast; the hub restores the light) |
+| queue `jump {queueItemId: "hub:<slot>:<index>"}` | `jump {index}`; an id for another speaker's slot is a 400 |
+| `PUT …/session/volume` | `volume {volume}`; the answer carries `volume`, the value the hub set inside the slot's limits |
+
+Everything else (shuffle, repeat, rate, shader, queue add/remove/reorder/clear,
+`input`, `session`, claim, handoff) answers **422** `UNSUPPORTED` with one plain
+sentence in `error`. Other outcomes: hub unreachable or the speaker's fleet
+state offline → 409 `DEVICE_OFFLINE`; nothing playing → 502
+`PLAYBACK_OWNER_UNAVAILABLE` ("Bedroom Bulb Speaker isn't playing anything.",
+the code a screen with no player answers); a value the hub refuses (a jump past
+the end) → 400; unknown speaker → 404; any other hub error → 502
+`DEVICE_REFUSED`. The same `commandId` within 60 s replays its first answer.
+
+**What a remote offers.** Neither the phone (`ScreenPlayer.commands()`) nor
+the Media app remote (`RemoteSessionController.capabilities`) reads a
+capability list from the snapshot; both derive controls from it. A speaker's
+snapshot therefore carries: `config.volume` (the phone offers volume only when
+it is reported), no `config.playbackRate` (the phone offers speed only when a
+rate is reported), `currentItem.duration` when known (both offer seeking only
+with a length), and the hub queue (the phone offers transport, next and jump
+only with queue entries). The phone also offers shuffle, repeat and queue edits
+whenever there is a queue, and the Media app offers speed for any audio item;
+those answer 422 for a speaker until the clients read `config.locked`.
+
+**`config.locked`** (optional, `LOCKABLE_CONTROLS` in
+`shared/contracts/media/shapes.mjs`): the controls a target refuses outright,
+from the fixed set `shuffle`, `repeat`, `queueEdit` (add, play next, remove,
+reorder, clear; jump is not a queue edit), `rate`, `subtitles`, `input` (the
+D-pad). A remote hides or disables a locked control. Absent or empty means
+nothing is locked, so screens, which do not publish it, are unchanged. A
+speaker publishes all six. Neither the Media app remote nor the phone reads it
+yet.
+
+**Claim.** Take Over (`…/session/claim`) is refused for a speaker (422). It
+could later be a stop that answers the captured snapshot, like a screen's.
+
+**No stall alert.** `PlaybackStallDetector` ignores `speaker-*` devices: a
+Bluetooth drop or a cache wait freezes a speaker's position as a matter of
+course, nobody waits in front of it, and the hub has its own reconnect ladder
+and alerts.
+
+**Refresh.** After a press lands the backend reads the hub status at once
+(`HubStatusBroadcaster.refreshNow`) and republishes `device-state:speaker-<colour>`,
+so a remote settles without waiting for the 3 s status tick (a read older than
+one already published is dropped). The bridge publishes a speaker on a change
+of state, track, length, volume or queue, on a seek (the position moved more
+than 5 s from where playback would have taken it), and on the 10 s heartbeat,
+which carries a fresh position; a playhead moving as expected is not a change,
+since both remotes carry it forward from `meta.updatedAt`, the time that
+position was read. The queue is read at most every 15 s and again whenever the
+playlist position changes; the track id comes from the hub status
+(`track_id`, the playing cache file's name) without waiting for it.
+
+**Log events:** `playback-hub.session.command` (info on success, warn on
+failure with `error` and the hub's `cause`): `deviceId`, `kind`, `action`, `ok`,
+`code`, `ms`.
+
+**Verified by:**
+- `tests/applications/playback-hub/HubSessionControl.test.mjs`, `HubFleetBridge.remote.test.mjs`
+- `__backend/src/3_applications/devices/services/RoutingSessionControl.test.mjs`
+- `__backend/src/4_api/v1/routers/device.speaker-session.test.mjs` — 422 mapping and the router → hub round trip
+
 ### 4.7 `POST /api/v1/device/:id/load` (amended)
 
 **Request (existing, supported):** query params as documented in §2.3.
@@ -1719,6 +2228,15 @@ The remote controller exposes these as `controller.sessionControls.{setSleepTime
 cancelSleepTimer, resumeSleep, putBack, cancelCountdown, startNextNow,
 setAddOnly, setEndOfQueue, setStopAfterCurrent}` and sends its optional
 `origin` on every command (`peek/RemoteSessionController.js`).
+
+**Locked controls.** A session snapshot may carry `config.locked`, a list from
+`shuffle`, `repeat`, `queueEdit`, `rate`, `subtitles`, `input`; absent means
+nothing is locked, so screens are unchanged. A playback-hub speaker publishes
+all six. The Media app does not offer a locked control
+(`controller/lockedControls.js`): the queue panel hides Shuffle, Repeat,
+Clear and the row edits (move, remove; Play now stays), the remote reports
+speed unavailable ("This speaker plays at normal speed"), and the track menu
+offers no subtitles.
 
 **Origin on every session route.** `transport`, `queue/:op`, the config PUTs,
 `claim` and the routes above accept `origin`. A fleet device naming itself in
@@ -3110,9 +3628,10 @@ dot-delimited namespaces. Every event SHOULD include `clientId`,
 | `media-app.mounted` | info | App mounts. | `clientId`, `displayName`, `viewport{width,height}`, `orientation`, `devicePixelRatio` |
 | `media-app.unmounted` | info | App unmounts. | — |
 | `item.opened` | info | A tap opened a playable item's detail page (a look — nothing played). | `contentId`, `via` (`tap`, `tile`, `open`, `played-earlier`) |
-| `search.destination-cycled` | info | Tab, Shift+Tab or a click moved the search box's destination chip. | `from`, `to`, `via` (`tab`\|`click`) |
-| `dest.list-opened` | info | The destination chip's ▾ list opened (▾, Alt+↓ or ↓ on the chip). Opening contacts nothing. | `current` (row id or null), `screens` |
-| `dest.list-picked` | info | A destination was picked from that list (sticky, like a cycle step). | `from`, `to` (`local` = This device), `rank` |
+| `dest.list-opened` | info | The destination list opened: the header's "Plays on" control (a press, ↓, or Alt+↓ in the search box), a Play control's ▾, or a right-click / long press on a ▶ or tile disc. Opening contacts nothing. | `current` (row id, `local`, or null when ▶ asks), `screens`, `via` (`header`\|`play-control`\|`row`\|`tile`), `oneOff` |
+| `dest.list-picked` | info | A destination was picked from that list, once per change: the header's sticky choice (`oneOff: false`) or one play somewhere else (`oneOff: true`). Replaced `search.destination-cycled` (2026-12-01). | `from`, `to` (`local` = This device), `via`, `rank`, `oneOff`, `contentId` |
+| `aim.app-screen-released` | info | A destination restored from storage named another app's screen (`play_reading.app_screens`) and was let go. | `targetIds`, `kept` |
+| `browse.shuffle-toggled` | info | A container page's Shuffle switch was turned on or off (remembered per container in this browser). | `contentId`, `on` |
 | `search.returned` | info | Back or Esc from a search-opened info view restored the search. | `contentId`, `surface` (`dock`\|`sheet`) |
 | `play.prepared` | info | The look-time prepare answered (never started anything). | `contentId`, `targetIds`, `ms` |
 | `play.prepare-unavailable` | warn | The server has no prepare route; logged once. | — |

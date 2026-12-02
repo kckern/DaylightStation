@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { createLearnCoachClient, coachScopeKey } from './learnCoachClient.js';
+import { createLearnCoachClient, coachScopeKey, reviewedElsewhereOn } from './learnCoachClient.js';
 import { PianoLearnCoachService } from '../../../../server/application/PianoLearnCoachService.mjs';
 import { pianoCoachFixture } from '../../../../../../../tests/_lib/pianoCoachFixture.mjs';
 import { createCoachPlan, projectCoach } from '../../../../../../../shared/music/learnCoach.mjs';
@@ -245,5 +245,51 @@ describe('serializeCoachPlan carries the Gold ladder', () => {
     const again = createCoachPlan(serialize(plan));
     expect(again.goldTempos).toEqual([60, 80, 100]);
     expect(again.tasks.map((task) => task.key)).toEqual(plan.tasks.map((task) => task.key));
+  });
+});
+
+describe('serializeCoachPlan carries the freshness policy', () => {
+  it('posts the rollout day, so the server reads the same due days', async () => {
+    const { createCoachPlan } = await import('../../../../../../../shared/music/learnCoach.mjs');
+    const { serializeCoachPlan: serialize } = await import('./learnCoachClient.js');
+    const plan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'f', freshness: { rolloutDay: '2027-01-04' },
+      segments: [{ id: 'a', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
+    expect(createCoachPlan(serialize(plan)).freshness).toEqual({ rolloutDay: '2027-01-04' });
+  });
+});
+
+describe('a queued review skip', () => {
+  it('is kept across a reload like the other events, and saved once online', async () => {
+    let offline = true; const h = setup({ intercept: async (path, options) => { if (offline && path.endsWith('/coach') && options.method === 'POST') throw new Error('offline'); } });
+    await h.client.load(scope, h.f.plan);
+    const review = { ...h.f.plan.tasks.find((task) => task.assist === 'none'), review: true, reason: 'freshness' };
+    await h.client.enqueue(scope, { id: 'skip-one', type: 'review-skip', profileId: scope.profileId, task: review }, h.f.plan);
+    expect(h.client.get(scope)).toMatchObject({ saveStatus: 'error', pendingCount: 1 });
+    h.client.dispose(); offline = false;
+    const next = createLearnCoachClient({ request: h.request, storage: h.storage, dayKey: () => '2026-10-26' });
+    await next.load(scope, h.f.plan);
+    expect(next.get(scope)).toMatchObject({ saveStatus: 'saved', pendingCount: 0 });
+    expect(next.recoveryData(scope).quarantined ?? []).toHaveLength(0);
+    expect((await h.service.get('learner4', scope.scoreKey)).state.reviewSkipped).toEqual({ opening: '2026-10-26' });
+    next.dispose();
+  });
+});
+
+describe('reviews played today in other pieces (Stage 5)', () => {
+  it('the load carries the count, and a saved take keeps it', async () => {
+    const h = setup();
+    h.f.records.set('learner4/another-piece', { learnCoach: { retention: { a: { level: 1, lapses: 0, lastDay: '2026-10-26', dueDay: '2026-10-29' } } } });
+    await h.client.load(scope, h.f.plan);
+    expect(h.client.get(scope).reviewsToday).toEqual({ dayKey: '2026-10-26', elsewhere: 1 });
+    await h.client.enqueue(scope, h.event(), h.f.plan);
+    expect(h.client.get(scope).reviewsToday).toEqual({ dayKey: '2026-10-26', elsewhere: 1 });
+  });
+
+  it('counts only on the household day it was read for', () => {
+    expect(reviewedElsewhereOn({ dayKey: '2026-10-26', elsewhere: 2 }, '2026-10-26')).toBe(2);
+    // Past midnight the count is yesterday's: today starts at none.
+    expect(reviewedElsewhereOn({ dayKey: '2026-10-26', elsewhere: 2 }, '2026-10-27')).toBe(0);
+    expect(reviewedElsewhereOn(null, '2026-10-26')).toBe(0);
+    expect(reviewedElsewhereOn({ dayKey: '2026-10-26', elsewhere: -1 }, '2026-10-26')).toBe(0);
   });
 });

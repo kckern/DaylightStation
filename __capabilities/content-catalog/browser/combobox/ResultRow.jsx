@@ -53,7 +53,7 @@ function CatalogMoreMenu({ trigger, dropdownProps, children, ...menuProps }) {
  */
 export function ResultRowActions({
   item, isContainerItem, onPlayAll, onDetails, detailsTestId, onMore, onAction, testId, extraActions = null,
-  playLabel = null, playTitle = null, playElsewhere = false, playOnLabel = null, playNowLabel = null, playHereLabel = null,
+  playLabel = null, playTitle = null, playElsewhere = false, playIconOnly = false, wrapPlay = null, playOnLabel = null, playNowLabel = null, playHereLabel = null,
   queueWhere = null, playBusy = false, playingOn = null, menuEntries = null, onMenuMore = null,
   MoreMenu = CatalogMoreMenu, moreTriggerRef: suppliedMoreTriggerRef,
   onMoreMenuPointerDown, onMoreMenuChange, onMoreMenuAction, onMoreMenuTriggerFocus, onMoreBoundaryBlur,
@@ -84,7 +84,29 @@ export function ResultRowActions({
       {playingOn.text}
     </Button>
   ) : null;
-  const playAll = (extra = {}) => (onScreen ?? (playLabel ? (
+  // `playIconOnly`: the ▶ is an icon, named by `playTitle` for screen readers
+  // (a caller that states the destination once elsewhere, Media's header).
+  // `wrapPlay(button)`: the caller may wrap the ▶ (Media hangs its destination
+  // list from it, opened by a right-click or a long press).
+  const playMark = playElsewhere ? <IconCast size={14} aria-hidden /> : <IconPlayerPlay size={14} aria-hidden />;
+  const playButton = (extra) => (playIconOnly ? (
+    <ActionIcon
+      size={30}
+      variant="default"
+      className="result-play-label result-play-icon"
+      data-testid={`result-play-all-${idPart}`}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); onPlayAll(); }}
+      data-plays-elsewhere={playElsewhere ? 'true' : undefined}
+      title={playTitle ?? undefined}
+      aria-label={playTitle ?? playLabel ?? undefined}
+      loading={playBusy}
+      data-busy={playBusy || undefined}
+      {...extra}
+    >
+      {playElsewhere ? <IconCast size={16} aria-hidden /> : <IconPlayerPlay size={16} aria-hidden />}
+    </ActionIcon>
+  ) : (
     <Button
       size="compact-sm"
       variant="default"
@@ -94,7 +116,7 @@ export function ResultRowActions({
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); onPlayAll(); }}
       // A play that leaves this device shows the cast mark, so even an
       // icon-only ▶ (phones) says "to a screen" vs "here".
-      leftSection={playElsewhere ? <IconCast size={14} aria-hidden /> : <IconPlayerPlay size={14} aria-hidden />}
+      leftSection={playMark}
       data-plays-elsewhere={playElsewhere ? 'true' : undefined}
       title={playTitle ?? undefined}
       aria-label={playTitle ?? undefined}
@@ -105,7 +127,13 @@ export function ResultRowActions({
     >
       {playLabel}
     </Button>
-  ) : null));
+  ));
+  const playAll = (extra = {}) => {
+    if (onScreen) return onScreen;
+    if (!playLabel) return null;
+    const button = playButton(extra);
+    return typeof wrapPlay === 'function' ? wrapPlay(button) : button;
+  };
 
   if (container && !onAction) {
     if (!onPlayAll) return null;
@@ -336,6 +364,7 @@ export function ResultRow({ item, title, subtitle, thumbnail, leading = null, on
           item={item} isContainerItem={container} onPlayAll={onPlayAll} onDetails={onDetails} detailsTestId={detailsTestId}
           onMore={onMore} onAction={onAction} testId={idPart} extraActions={extraActions}
           playLabel={rowLabels?.play ?? null} playTitle={rowLabels?.playTitle ?? null} playElsewhere={!!rowLabels?.playElsewhere} playOnLabel={rowLabels?.playOn ?? null}
+          playIconOnly={!!rowLabels?.playIconOnly} wrapPlay={rowLabels?.wrapPlay ?? null}
           playNowLabel={rowLabels?.playNow ?? null} playHereLabel={rowLabels?.playHere ?? null} queueWhere={rowLabels?.queueWhere ?? null}
           playBusy={!!rowLabels?.playBusy} playingOn={rowLabels?.playingOn ?? null} menuEntries={rowLabels?.menu ?? null} onMenuMore={rowLabels?.onMenuMore ?? null}
           MoreMenu={MoreMenu} moreTriggerRef={moreTriggerRef} onMoreMenuChange={onMenuOpenChange}

@@ -454,6 +454,30 @@ describe('useStreamingSearch', () => {
     expect(result.current.results.map((item) => item.id)).toEqual(['plex:arrival', 'abs:arrival']);
   });
 
+  it('a source retry stays pending through a partial batch that lists it as pending', () => {
+    // The server now streams a source's early batch (Plex playlists) with the
+    // source still in `pending`. A retry that took that batch as its end lost
+    // track of the source: a later timeout blamed nobody.
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useStreamingSearch('/api/search/stream', '', { streamDeadlineMs: 30 }));
+    act(() => { result.current.search('gentle'); });
+    const first = MockEventSource.instances[0];
+    act(() => {
+      first.simulateMessage({ event: 'pending', sources: ['plex'] });
+      first.simulateMessage({ event: 'source_error', source: 'plex', error: 'offline', pending: [] });
+      first.simulateMessage({ event: 'complete' });
+      result.current.retry('plex');
+    });
+    const retry = MockEventSource.instances[1];
+    act(() => {
+      retry.simulateMessage({ event: 'pending', sources: ['plex'] });
+      retry.simulateMessage({ event: 'results', source: 'plex', items: [{ id: 'plex:900', title: 'Gentle Christmas' }], pending: ['plex'] });
+      vi.advanceTimersByTime(30);
+    });
+    expect(result.current.results.map((item) => item.id)).toEqual(['plex:900']);
+    expect(result.current.sourceErrors).toEqual([{ source: 'plex', error: 'Search stream timed out.' }]);
+  });
+
   it('keeps an ongoing primary source alive while its failed sibling retries', () => {
     // Break caught: implementing source retry by calling search() retires the
     // still-pending primary stream, losing its later valid batch.

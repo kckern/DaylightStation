@@ -157,7 +157,7 @@ export function useClipStage({ ratingKey, getMediaEl }) {
       preload="auto"
       onClick={toggle}
       // Over the stream, under the filter's overlay (z-index 50), so blurs and cards cover the clip too.
-      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000', zIndex: 49, display: active ? 'block' : 'none' }}
+      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: 'var(--mantine-color-black)', zIndex: 49, display: active ? 'block' : 'none' }}
     />
   ) : null), [clips.length > 0, active, toggle]); // eslint-disable-line react-hooks/exhaustive-deps
 

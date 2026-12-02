@@ -25,6 +25,21 @@ describe('RunLock', () => {
     expect(screen.getByText(/Syncing the film's clock…/)).toBeTruthy();
     expect(screen.getByText(/Effects, timing and the card are locked until it finishes/)).toBeTruthy();
   });
+  it('names a subtitles run', () => {
+    const sub = { id: 'r2', kind: 'subtitles', status: 'running', step: 'subtitles', steps: [{ name: 'subtitles', status: 'running', startedAt: started, progress: { phase: 'read', done: 4, total: 12 } }, { name: 'audit', status: 'queued' }] };
+    wrap(<RunLock ratingKey="77" job={sub} />);
+    expect(screen.getByRole('status').textContent).toMatch(/Reading this film’s subtitles/);
+    expect(screen.getByText(/Reading the subtitles — 4 of 12/)).toBeTruthy();
+    // No card or strip exists yet: the lock says when the parts come, not what is locked.
+    expect(screen.getByText(/Its parts appear here when the read finishes/)).toBeTruthy();
+    expect(screen.queryByText(/Effects, timing and the card are locked/)).toBeNull();
+  });
+  it('a subtitles run past its read (checking the result) says what is locked, as any run does', () => {
+    const audit = { id: 'r3', kind: 'subtitles', status: 'running', step: 'audit', steps: [{ name: 'subtitles', status: 'done', startedAt: started }, { name: 'audit', status: 'running' }] };
+    wrap(<RunLock ratingKey="77" job={audit} />);
+    expect(screen.getByText(/Effects, timing and the card are locked until it finishes/)).toBeTruthy();
+    expect(screen.queryByText(/Its parts appear here/)).toBeNull();
+  });
   it('Stop asks first, then cancels the run', async () => {
     const onChanged = vi.fn();
     wrap(<RunLock ratingKey="77" job={job} onChanged={onChanged} />);
@@ -46,7 +61,9 @@ describe('the part card while a run works on the film', () => {
   it('leads with the run notice, and the strip says it is locked', () => {
     wrap(<RowEditor ratingKey="77" row={word} busyText={RUN_BUSY_TEXT} run={job} />);
     const card = screen.getByLabelText('Part under review');
-    expect(card.firstElementChild.className).toContain('cf-runlock');
+    // The notice leads the head panel beside the picture (2026-12-01 layout).
+    expect(card.firstElementChild.className).toContain('cf-card-part__head');
+    expect(card.firstElementChild.firstElementChild.className).toContain('cf-runlock');
     expect(screen.getByLabelText('Timing').className).toContain('is-run-locked');
     expect(screen.getByRole('note').textContent).toBe('Locked while the run works');
   });

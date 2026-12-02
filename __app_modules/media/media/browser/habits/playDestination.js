@@ -3,7 +3,8 @@
 //
 //   1. something is aimed (the header destination)   → there
 //   2. this browser last played this kind of thing on a screen that can still
-//      take it                                       → that screen ("learned")
+//      take it and that is not another app's screen (fleet/appScreens.js)
+//                                                    → that screen ("learned")
 //   3. a film or episode nobody has chosen a screen for yet → ASK: the ▶
 //      reads "Play on…" and opens the screen list (This device included).
 //      One tap the first time; the choice is learned. A video never plays
@@ -15,6 +16,7 @@
 // (a tap only ever opens the item).
 import { deviceKind } from "../cast/castCopy.js";
 import { deviceName } from "../fleet/deviceDisplay.js";
+import { isAppScreen } from "../fleet/appScreens.js";
 
 /**
  * Can `device` play a `kind` item? A speaker plays sound only; a screen that
@@ -32,6 +34,18 @@ export function canPlayOn(device, kind) {
   // content: a send there is acknowledged by nobody and fails 90 s later.
   if (device.fleet === true && !device.content_control) return false;
   return true;
+}
+
+/**
+ * Does `device` play sound only (a speaker, headphones, the phone app)? The
+ * Play on picker lists these in their own section, apart from the screens.
+ * This is not "can it play": `canPlayOn` stays that rule.
+ */
+export function isAudioOnlyDevice(device) {
+  if (!device?.id) return false;
+  if (device.type === 'browser' || String(device.id).startsWith('browser:')) return false;
+  const k = deviceKind(device);
+  return k === 'speaker' || k === 'phone';
 }
 
 /**
@@ -55,7 +69,9 @@ export function resolvePlayDestination({ aimIds = [], here = false, learnedIds =
     const found = learned.map(id => devices.find(d => d.id === id));
     // Every learned screen must still exist and be able to take this kind of
     // thing; a half-valid set is not what the person chose, so fall back whole.
-    if (found.every(device => device && canPlayOn(device, kind))) {
+    // Another app's screen (a piano or Fitness kiosk) is never where a play
+    // lands by habit: it is only ever picked.
+    if (found.every(device => device && canPlayOn(device, kind) && !isAppScreen(device))) {
       return { targetIds: learned, source: 'learned', devices: found };
     }
   }

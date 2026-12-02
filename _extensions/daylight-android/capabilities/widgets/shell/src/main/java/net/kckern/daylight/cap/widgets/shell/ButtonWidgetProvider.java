@@ -47,6 +47,10 @@ public class ButtonWidgetProvider extends AppWidgetProvider {
             for (int id : manager.getAppWidgetIds(provider)) {
                 String choice = chosen(context, id);
                 if (!choice.startsWith("c:")) continue;
+                // A speaker widget does not show this phone's playback of the same list.
+                boolean speaker = WidgetTarget.remote(WidgetTarget.target(
+                        context.getSharedPreferences(PlacementStore.PREFS, Context.MODE_PRIVATE), id));
+                if (progressOnly && speaker) continue;
                 if (progressOnly) {
                     PlaylistWidgetState.Progress progress = PlaylistWidgetState.progress(choice);
                     if (progress == null) continue;
@@ -137,7 +141,7 @@ public class ButtonWidgetProvider extends AppWidgetProvider {
         SharedPreferences prefs = context.getSharedPreferences(PlacementStore.PREFS, Context.MODE_PRIVATE);
         if (prefs == null) return;
         SharedPreferences.Editor edit = prefs.edit();
-        for (int id : widgetIds) edit.remove(ButtonFace.storeKey(id)).remove(ButtonFace.storeKey(id) + ".label");
+        for (int id : widgetIds) WidgetTarget.forget(edit, id);
         edit.apply();
     }
 
@@ -183,11 +187,52 @@ public class ButtonWidgetProvider extends AppWidgetProvider {
         return android.text.format.DateUtils.formatElapsedTime(seconds);
     }
 
+    /**
+     * A playlist widget that plays on a hub speaker: its cover with a small speaker badge
+     * ("Bedroom"), no phone progress, and a tap that opens Now playing on the speaker and
+     * starts the list there (WidgetTarget.handOver). The local widget's drawing is untouched.
+     */
+    private static RemoteViews renderOnSpeaker(Context context, int widgetId, String actionId, String label,
+                                               String target, String targetName) {
+        RemoteViews playlist = new RemoteViews(context.getPackageName(), R.layout.widget_playlist);
+        int side = coverSide(context, widgetId);
+        sizePlaylistCover(playlist, side);
+        drawProgress(context, playlist, side, null);
+        Bitmap cover = PlaylistWidgetArtwork.read(context, actionId);
+        if (cover != null) playlist.setImageViewBitmap(R.id.playlist_cover, cover);
+        playlist.setViewVisibility(R.id.playlist_motion, View.GONE);
+        playlist.setViewVisibility(R.id.playlist_loading, View.GONE);
+        playlist.setViewVisibility(R.id.playlist_action, View.VISIBLE);
+        playlist.setImageViewResource(R.id.playlist_action, android.R.drawable.ic_media_play);
+        WidgetTarget.Face face = WidgetTarget.face(target, targetName, label, actionDescription(Phase.READY));
+        playlist.setViewVisibility(R.id.playlist_target_badge, face.badge ? View.VISIBLE : View.GONE);
+        playlist.setTextViewText(R.id.playlist_target_name, face.badgeWord);
+        playlist.setContentDescription(R.id.playlist_widget, face.description);
+        String contentId = actionId.substring(2);
+        Intent open = new Intent(WidgetTarget.SPEAKER_ACTION, android.net.Uri.parse(WidgetTarget.speakerData(widgetId)))
+                .setClassName(context, WidgetTarget.NOW_PLAYING)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        for (java.util.Map.Entry<String, Object> e : WidgetTarget.handOver(target, targetName, contentId,
+                "Playlist".equals(label) ? "" : label, new PlacementStore(context).shuffle(contentId),
+                new net.kckern.daylight.shellkit.DrivingRadioSettings(context).art(contentId)).entrySet()) {
+            if (e.getValue() instanceof Boolean) open.putExtra(e.getKey(), (Boolean) e.getValue());
+            else open.putExtra(e.getKey(), String.valueOf(e.getValue()));
+        }
+        // Immutable, one per widget (the request code is the widget's id), refreshed with each draw.
+        playlist.setOnClickPendingIntent(R.id.playlist_widget, PendingIntent.getActivity(context, widgetId, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        Log.i("Daylight-Widget", "playlist widget " + widgetId + " drawn for a speaker");
+        return playlist;
+    }
+
     static RemoteViews render(Context context, int widgetId) {
         String actionId = chosen(context, widgetId);
         if (actionId.startsWith("c:")) {
-            String label = context.getSharedPreferences(PlacementStore.PREFS, Context.MODE_PRIVATE)
-                    .getString(ButtonFace.storeKey(widgetId) + ".label", "Playlist");
+            SharedPreferences prefs = context.getSharedPreferences(PlacementStore.PREFS, Context.MODE_PRIVATE);
+            String label = prefs.getString(ButtonFace.storeKey(widgetId) + ".label", "Playlist");
+            String target = WidgetTarget.target(prefs, widgetId);
+            if (WidgetTarget.remote(target)) return renderOnSpeaker(context, widgetId, actionId, label, target,
+                    WidgetTarget.targetName(prefs, widgetId));
             PlaylistWidgetState state = PlaylistWidgetState.get(actionId);
             RemoteViews playlist = new RemoteViews(context.getPackageName(), R.layout.widget_playlist);
             int side = coverSide(context, widgetId);

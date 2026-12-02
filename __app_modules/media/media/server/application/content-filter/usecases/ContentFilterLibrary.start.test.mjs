@@ -34,10 +34,10 @@ describe('ContentFilterLibrary: start a filter', () => {
   it('searches the Plex movie snapshot by title', async () => {
     const { lib } = setup();
     expect((await lib.plexMovies({ q: 'hei' })).movies).toEqual([
-      { ratingKey: '5', title: 'Heidi', year: 1937, hasFilter: false },
-      { ratingKey: '6', title: 'The Heiress', year: 1949, hasFilter: false },
+      { ratingKey: '5', title: 'Heidi', year: 1937, hasFilter: false, reading: false },
+      { ratingKey: '6', title: 'The Heiress', year: 1949, hasFilter: false, reading: false },
     ]);
-    expect((await lib.plexMovies({ q: 'ANNIE' })).movies).toEqual([{ ratingKey: '7', title: 'Annie', year: 1982, hasFilter: true }]);
+    expect((await lib.plexMovies({ q: 'ANNIE' })).movies).toEqual([{ ratingKey: '7', title: 'Annie', year: 1982, hasFilter: true, reading: false }]);
     expect((await lib.plexMovies({ q: 'h' })).movies).toEqual([]);
   });
 

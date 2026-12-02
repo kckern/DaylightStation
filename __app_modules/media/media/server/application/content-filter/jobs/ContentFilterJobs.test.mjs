@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ContentFilterJobs, JobConflict } from './ContentFilterJobs.mjs';
+import { GAINED_EDL_TEXT } from '../../../domain/content-filter/subtitleCues.mjs';
 
 const memStore = (init = {}) => {
   const m = new Map(Object.entries(init));
@@ -30,6 +31,55 @@ describe('ContentFilterJobs', () => {
     expect(run.reasons).toEqual({ 'cue:a': 'edges' });
     expect((await jobs.record('1')).runs[0]).toMatchObject({ cues: ['a'], reasons: { 'cue:a': 'edges' } });
     await jobs.idle();
+  });
+
+  it('a subtitles run reads the subtitles then audits', async () => {
+    const cli = fakeCli(); const jobs = make({ cli, film: async () => ({ hasEdl: false }) });
+    const run = await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5, 2] }, by: 'owner' });
+    expect(run.subtitle).toEqual({ streamIds: [5, 2] });
+    await jobs.idle();
+    expect(cli.calls.map((c) => c[0])).toEqual(['subtitles', 'audit']);
+    const args = cli.calls[0];
+    expect(args).toContain('--streams');
+    expect(args).toContain('5,2');
+    expect(args).toEqual(['subtitles', '1', '--streams', '5,2', '--write']);
+    expect((await jobs.record('1')).runs[0].status).toBe('done');
+  });
+
+  it('a subtitles run on a film that now has an EDL fails without calling the CLI', async () => {
+    const cli = fakeCli(); const jobs = make({ cli, film: async () => ({ hasEdl: true }) });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    await jobs.idle();
+    const run = (await jobs.record('1')).runs[0];
+    expect(run).toMatchObject({ status: 'failed', step: 'subtitles' });
+    expect(run.steps.find((s) => s.name === 'subtitles').error).toBe(GAINED_EDL_TEXT);
+    expect(cli.calls.filter((c) => c[0] === 'subtitles')).toEqual([]);
+  });
+
+  it('enqueue refuses a subtitles run without stream ids', async () => {
+    const jobs = make();
+    await expect(jobs.enqueue({ ratingKey: '1', kind: 'subtitles' })).rejects.toMatchObject({ status: 400, message: 'subtitles needs stream ids' });
+    await expect(jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [] } })).rejects.toMatchObject({ status: 400 });
+    await expect(jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: ['x'] } })).rejects.toMatchObject({ status: 400 });
+    await expect(jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5, null] } })).rejects.toMatchObject({ status: 400 });
+    expect(await jobs.record('1')).toBeNull();
+  });
+
+  it('subtitleFilms lists a film whose latest run is an open or failed subtitles run, not a cancelled one', async () => {
+    const sub = (id, status) => ({ id, kind: 'subtitles', subtitle: { streamIds: [5] }, status, step: null, steps: [] });
+    const store = memStore({
+      1: { ratingKey: '1', runs: [sub('a', 'failed')] },
+      2: { ratingKey: '2', runs: [sub('b', 'cancelled')] },
+      3: { ratingKey: '3', runs: [sub('c', 'failed'), { id: 'd', kind: 'make', status: 'done', steps: [] }] },
+      4: { ratingKey: '4', runs: [sub('e', 'interrupted')] },
+      5: { ratingKey: '5', runs: [sub('f', 'done')] },
+      6: { ratingKey: '6', runs: [sub('g', 'queued')] },
+      7: { ratingKey: '7', runs: [sub('h', 'running')] },
+    });
+    const jobs = make({ store });
+    const out = await jobs.subtitleFilms();
+    expect(out.map((x) => x.ratingKey).sort()).toEqual(['1', '4', '6', '7']);
+    expect(out.find((x) => x.ratingKey === '1').run).toMatchObject({ id: 'a', status: 'failed' });
   });
 
   it('a make run walks the steps in order and skips export when the EDL exists', async () => {

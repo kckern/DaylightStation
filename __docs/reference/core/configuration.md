@@ -195,6 +195,11 @@ on the provider's integration config. Written by
 `__backend/src/1_adapters/ai/AiUsageLedger.mjs`; recording never breaks the call
 it observes.
 
+The content filter's two `media` features: `content-filter-cards` (card text drafts) and
+`content-filter-subtitles` (reading a film's subtitles, Films from their subtitles in
+`content-filter.md`). The subtitles rows come from the filter worker, which cannot write the data
+volume: it returns them with its results and the app records them (`origin: worker:content-filter`).
+
 Audio is priced too. Whisper asks for `verbose_json` and bills the returned
 `duration` (`audioSeconds` on the row) at the per-minute rate; callers still get
 plain text. Text-to-speech (`1_adapters/ai/OpenAITTSAdapter.mjs`, moved out of
@@ -579,6 +584,33 @@ never the `media` DOMAIN config (`household/media/config.yml`), which holds
 the Plex host and protocol and has no admin editor of its own. The admin ID
 `shopping` resolves to the app name `harvest` — the admin calls it Shopping;
 the app is `harvest`. Every other admin ID matches its app name directly.
+
+**`play_reading.app_screens` (media DOMAIN config, `household/media/config.yml`).**
+Names the screens that belong to an app, so the Media app reads their plays as
+app plays (Fitness, piano, school) rather than household watching:
+
+```yaml
+play_reading:
+  app_screens:
+    browser:<id>: fitness      # the garage Fitness browser
+    fleet:<screen>: piano      # keys: fleet:, browser: or screen: ledger device ids
+```
+
+Values are `fitness`, `piano` or `school`; any other key or value is dropped,
+and a missing or malformed block reads as none. It only affects plays recorded
+before play contexts existed (2026-12-01): a ledger row that carries its own
+`context` is read by that context. Read per request by
+`readPlayReadingConfig` (`__app_modules/media/media/server/application/playReadingConfig.mjs`)
+through `HouseholdMediaMemoryService.appScreens()`, so `/system/reload` applies it.
+
+The same block decides where the Media app may send a play by itself. It is
+served to the browser as `appScreens` in `GET /api/v1/media/config`
+(`MediaSurfaceConfigService`), and a screen named there (`fleet:<devices.yml
+id>` for a configured screen, `browser:<id>` for a browser) is listed under
+More in every destination list, never becomes the learned destination, and is
+let go when a stored destination names it; only a person picking it aims at
+it (`__docs/reference/media/media-app.md`, "Looking and watching"). A kiosk
+screen needs its `fleet:` key here, not only its browser's.
 
 Configs that are NOT in the registry, deliberately:
 - `home/dashboard` and `player/config` are read directly via

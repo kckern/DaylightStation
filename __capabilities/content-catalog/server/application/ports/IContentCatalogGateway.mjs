@@ -16,6 +16,12 @@ export class IContentCatalogGateway {
   sourceNames() { throw new Error('sourceNames must be implemented'); }
   sourcesFor() { throw new Error('sourcesFor must be implemented'); }
   resolveQueryScope() { throw new Error('resolveQueryScope must be implemented'); }
+  /**
+   * search(sourceName, query, options?) — `options.signal` cancels the
+   * source's search (a client that moved on, a source past its deadline);
+   * `options.onPartial({ items })` lets a source hand over an early batch.
+   * Sources may ignore both.
+   */
   search() { throw new Error('search must be implemented'); }
   progressNamespace() { throw new Error('progressNamespace must be implemented'); }
   describeItem() { throw new Error('describeItem must be implemented'); }

@@ -26,6 +26,11 @@ DEVICES_YAML = BASE / "devices.yml"
 DEVICES_JSON_LEGACY = BASE / "devices.json"
 SLOTS_DIR = BASE / "slots"
 DEFAULT_QUEUE_BASE = "https://daylightlocal.kckern.net/api/v1/queue/plex/"
+REMOTE_ACTIONS = ("seek", "jump", "volume", "stop")
+# Telemetry spool shared with the daemon; telemetry_ship.py sends it to the
+# household log store (see README "Observability").
+TELEMETRY_DIR = BASE / "telemetry"
+TELEMETRY_VALUE_MAX = 500
 TIME_RE = re.compile(r"^(?:[01]?\d|2[0-3]):[0-5]\d$")
 
 # ---------------------------------------------------------------------------
@@ -173,19 +178,71 @@ def mpv_command(sock_path, cmd):
         s.connect(str(sock_path))
         payload = json.dumps({"command": cmd}) + "\n"
         s.sendall(payload.encode())
+        # mpv sends events (`{"event": ...}`) to every client, so the first
+        # line on a fresh connection can be an event rather than the reply.
+        # Reading that line as the answer made a property look unset at random
+        # (a slot reporting nothing playing while it played). The reply is the
+        # first line without an "event" key.
         data = b""
         while True:
+            while b"\n" in data:
+                line, data = data.split(b"\n", 1)
+                if not line.strip():
+                    continue
+                msg = json.loads(line)
+                if isinstance(msg, dict) and "event" in msg:
+                    continue
+                s.close()
+                return msg
             chunk = s.recv(4096)
             if not chunk:
                 break
             data += chunk
-            if b"\n" in data:
-                break
         s.close()
-        line = data.split(b"\n")[0]
-        return json.loads(line)
+        msg = json.loads(data) if data.strip() else None
+        return None if isinstance(msg, dict) and "event" in msg else msg
     except Exception:
         return None
+
+def plex_id_from_path(path):
+    """The Plex id of a cache file (`<plex_id>.mp3`), or None for any other path."""
+    if not isinstance(path, str) or not path:
+        return None
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem if stem.isdigit() else None
+
+
+def queue_from_mpv_playlist(entries):
+    """Turn mpv's `playlist` property into the remote's queue.
+
+    Returns (items, current) where items is a list of
+    {"index", "plex_id", "title"} and current is the index of the entry mpv
+    marks `current` (or `playing`), or None. Cache files are named
+    `<plex_id>.mp3`, so plex_id is the basename without its extension when
+    that is all digits, else None. Entries that are not dicts or have no
+    filename still keep their index."""
+    items = []
+    current = None
+    for i, entry in enumerate(entries if isinstance(entries, list) else []):
+        plex_id = None
+        title = None
+        if isinstance(entry, dict):
+            plex_id = plex_id_from_path(entry.get("filename"))
+            t = entry.get("title")
+            if isinstance(t, str) and t:
+                title = t
+            if current is None and (entry.get("current") is True or entry.get("playing") is True):
+                current = i
+        items.append({"index": i, "plex_id": plex_id, "title": title})
+    return items, current
+
+
+def _is_number(value):
+    """A real finite number: not bool, NaN, inf or a string."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return value == value and value not in (float("inf"), float("-inf"))
+
 
 def time_to_minutes(value):
     if not isinstance(value, str) or not TIME_RE.match(value):
@@ -419,6 +476,7 @@ def slot_status(device, bt_records=None, bt_ok=False):
     volume = None
     playlist_count = None
     paused = False
+    track_id = None       # the playing file's Plex id (cache files are <id>.mp3)
 
     if playing and sock_path.exists():
         r = mpv_command(sock_path, ["get_property", "media-title"])
@@ -445,6 +503,9 @@ def slot_status(device, bt_records=None, bt_ok=False):
         r = mpv_command(sock_path, ["get_property", "pause"])
         if r and "data" in r:
             paused = bool(r["data"])
+        r = mpv_command(sock_path, ["get_property", "path"])
+        if r and isinstance(r.get("data"), str):
+            track_id = plex_id_from_path(r["data"])
 
     # Armed state — set by scheduled fires + /api/play. Drives the
     # public-class auto-play gate.
@@ -468,12 +529,16 @@ def slot_status(device, bt_records=None, bt_ok=False):
     if session is not None:
         current_queue_id = (device["wind_down"]["fallback_queue"] if session.get("phase") == "fallback"
                             else device.get("queue"))
+    # A loaded file is enough: mpv's `media-title` is unset between files and
+    # while one loads, and requiring it made a playing slot read as idle for
+    # those moments. `title` rides along only when mpv has one.
     now_playing = None
-    if playing and title and current_queue_id:
-        now_playing = {
-            "queue": {"source": "plex", "id": str(current_queue_id)},
-            "title": title,
-        }
+    loaded = bool(title) or (isinstance(playlist_pos, int) and not isinstance(playlist_pos, bool)
+                             and playlist_pos >= 0)
+    if playing and loaded and current_queue_id:
+        now_playing = {"queue": {"source": "plex", "id": str(current_queue_id)}}
+        if title:
+            now_playing["title"] = title
 
     # ── Postmortem observability fields (Unit G). All defensive: missing
     # files yield 0 / None, never an exception. ──
@@ -495,6 +560,11 @@ def slot_status(device, bt_records=None, bt_ok=False):
         "slot": slot,
         "session": session,
         "name": device.get("name", ""),
+        # What a person calls the speaker (device `label`, else its name),
+        # and a public speaker's cast defaults (None when not configured).
+        "label": device.get("label") or device.get("name", ""),
+        "cast_volume": device.get("cast_volume"),
+        "cast_max_min": device.get("cast_max_min"),
         "mac": device.get("mac", ""),
         "connected": connected,
         "playing": playing,
@@ -511,6 +581,7 @@ def slot_status(device, bt_records=None, bt_ok=False):
         "now_playing": now_playing,
         "volume": volume,
         "playlist_count": playlist_count,
+        "track_id": track_id,
         "armed_source": armed_source,
         # ── Postmortem observability (Unit G) ──
         "file_playlist_count": file_count,
@@ -1455,6 +1526,77 @@ refreshDashboard();
 </html>"""
 
 # ---------------------------------------------------------------------------
+# Telemetry
+# ---------------------------------------------------------------------------
+
+def spool_event(evt, level="info", data=None, slot=None, color=None, label=None):
+    """Append one `playback-hub.<evt>` client-log event to the telemetry spool
+    (same shape the daemon's logev writes). One os.write of one line, so it
+    never interleaves with the daemon's appends. Never raises."""
+    try:
+        flat = {}
+        for k, v in (data or {}).items():
+            if v is None:
+                continue
+            v = v if isinstance(v, str) else json.dumps(v) if isinstance(v, (dict, list, bool)) else str(v)
+            if len(v) > TELEMETRY_VALUE_MAX:
+                v = v[:TELEMETRY_VALUE_MAX] + "..."
+            flat[str(k)] = v
+        context = {"app": "playback-hub", "component": "web"}
+        if slot is not None:
+            flat["slot"] = context["slot"] = str(slot)
+        if color:
+            context["color"] = str(color)
+        if label:
+            context["label"] = str(label)
+        line = json.dumps({
+            "event": f"playback-hub.{evt}",
+            "level": level,
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "data": flat,
+            "context": context,
+        }, separators=(",", ":"), ensure_ascii=False)
+        # %z is +hhmm; ISO-8601 with a colon matches the daemon's lines.
+        line = re.sub(r'("ts":"[^"]*[+-]\d\d)(\d\d)"', r'\1:\2"', line, count=1)
+        TELEMETRY_DIR.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(TELEMETRY_DIR / "spool.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
+
+# What this hub's API can do, for a caller that deploys separately (the
+# backend reads it before sending a field an older hub would ignore). Served by
+# GET /api/features; /api/status stays the bare per-slot list it always was.
+HUB_FEATURES = ("shuffle", "start", "skip_reasons", "fast_play")
+
+
+def play_status(payload):
+    """HTTP status for a `cmd` answer: 200 when anything applied, 404 when
+    every target was unknown, 409 otherwise (the body says why)."""
+    applied = payload.get("applied")
+    skipped = payload.get("skipped")
+    if not isinstance(applied, list) or not isinstance(skipped, list):
+        return None
+    if applied:
+        return 200
+    if skipped and all(isinstance(s, dict) and s.get("reason") == "unknown_target" for s in skipped):
+        return 404
+    return 409
+
+
+def _level_for_status(status):
+    if status >= 500:
+        return "error"
+    if status >= 400:
+        return "warn"
+    return "info"
+
+
+# ---------------------------------------------------------------------------
 # Request handler
 # ---------------------------------------------------------------------------
 
@@ -1492,12 +1634,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._html(HTML_PAGE)
         if path == "/api/status":
             return self._get_status()
+        if path == "/api/features":
+            return self._json({"features": list(HUB_FEATURES)})
         if path == "/api/devices":
             return self._get_devices()
         if path == "/api/bt/scan":
             return self._bt_scan()
         if path == "/api/bt/paired":
             return self._bt_paired()
+        if path.startswith("/api/queue/"):
+            return self._get_queue(path[len("/api/queue/"):].strip("/"))
         if path.startswith("/api/verify/"):
             color = path[len("/api/verify/"):]
             return self._verify_audio(color)
@@ -1551,6 +1697,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _fix(self, target):
         """POST /api/fix/<color|slot> — reconnect, restart the slot's player
         if needed, confirm it plays. One plain line back in `result`."""
+        return self._observed("web.fix", lambda: self._fix_inner(target), {"target": target})
+
+    def _fix_inner(self, target):
         devices = read_devices()
         device = next((d for d in devices if d.get("color") == target or str(d["slot"]) == target), None)
         if device is None:
@@ -1667,7 +1816,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
         write_devices(devices)
         self._json({"ok": True})
 
+    # ---- telemetry ----
+
+    def _observed(self, evt, fn, data=None, slot=None):
+        """Run a route, then spool one `playback-hub.<evt>` event with its
+        status code, ok, ms, error and the answer's applied/skipped counts.
+        The answer is captured by wrapping self._json for this request only
+        (one handler instance per request). Telemetry never breaks a route."""
+        seen = {}
+        orig = self._json
+
+        def spy(payload, status=200):
+            seen["payload"], seen["status"] = payload, status
+            return orig(payload, status)
+
+        self._json = spy
+        t0 = time.monotonic()
+        try:
+            return fn()
+        except Exception as e:
+            seen.setdefault("status", 500)
+            seen["exception"] = f"{type(e).__name__}: {e}"
+            raise
+        finally:
+            self._json = orig
+            try:
+                payload = seen.get("payload") if isinstance(seen.get("payload"), dict) else {}
+                status = int(seen.get("status", 0) or 0)
+                out = dict(data or {})
+                out.update(status=status, ms=int((time.monotonic() - t0) * 1000))
+                for k in ("ok", "applied", "skipped", "seconds", "index", "volume", "code", "result"):
+                    if k in payload and payload[k] is not None:
+                        out[k] = payload[k]
+                err = seen.get("exception") or payload.get("error")
+                if err:
+                    out["error"] = err
+                color = label = None
+                if slot is not None:
+                    try:
+                        dev = next((d for d in read_devices() if d.get("slot") == slot), None) or {}
+                        color, label = dev.get("color"), dev.get("label") or dev.get("name")
+                    except Exception:
+                        pass
+                spool_event(evt, _level_for_status(status), out, slot=slot, color=color, label=label)
+            except Exception:
+                pass
+
     def _playback(self, slot, action):
+        if action in REMOTE_ACTIONS:
+            return self._observed(f"web.{action}", lambda: self._remote_action(slot, action),
+                                  {"action": action}, slot=slot)
         sock_path = SLOTS_DIR / str(slot) / "mpv-socket"
         cmd_map = {
             "toggle": ["cycle", "pause"],
@@ -1708,6 +1906,92 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         r = mpv_command(sock_path, cmd)
         self._json({"ok": r is not None, "response": r})
+
+    # ---- remote control (phone remote) ----
+
+    def _mpv_alive(self, sock_path):
+        """True when the slot's mpv socket exists and mpv answers."""
+        if not Path(sock_path).exists():
+            return False
+        return mpv_command(sock_path, ["get_property", "pause"]) is not None
+
+    def _remote_action(self, slot, action):
+        """POST /api/playback/<slot>/seek|jump|volume|stop."""
+        sock_path = SLOTS_DIR / str(slot) / "mpv-socket"
+
+        if action == "stop":
+            device = next((d for d in read_devices() if d.get("slot") == slot), None)
+            if not device or not device.get("color"):
+                return self._json({"ok": False, "error": "slot not found"}, 404)
+            # The daemon owns session state, so ending one goes through it.
+            cmd = [str(BASE / "playback-hub.sh"), "cmd", "stop", str(device["color"])]
+            return self._run_hub_cmd(cmd, timeout=30)
+
+        try:
+            body = self._read_body()
+        except Exception:
+            return self._json({"ok": False, "error": "invalid JSON body"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"ok": False, "error": "body must be an object"}, 400)
+
+        if action == "seek":
+            seconds = body.get("seconds")
+            if not _is_number(seconds) or seconds < 0:
+                return self._json({"ok": False, "error": "seconds must be a number >= 0"}, 400)
+            if not self._mpv_alive(sock_path):
+                return self._json({"ok": False, "error": "not playing"}, 409)
+            r = mpv_command(sock_path, ["seek", seconds, "absolute"])
+            return self._json({"ok": r is not None, "seconds": seconds, "response": r})
+
+        if action == "jump":
+            index = body.get("index")
+            if isinstance(index, bool) or not isinstance(index, int):
+                return self._json({"ok": False, "error": "index must be an integer"}, 400)
+            if not self._mpv_alive(sock_path):
+                return self._json({"ok": False, "error": "not playing"}, 409)
+            rc = mpv_command(sock_path, ["get_property", "playlist-count"])
+            count = rc.get("data") if isinstance(rc, dict) else None
+            if isinstance(count, bool) or not isinstance(count, int):
+                return self._json({"ok": False, "error": "not playing"}, 409)
+            if index < 0 or index >= count:
+                return self._json({"ok": False, "error": f"index out of range (0..{count - 1})"}, 400)
+            r = mpv_command(sock_path, ["playlist-play-index", index])
+            return self._json({"ok": r is not None, "index": index, "response": r})
+
+        # volume
+        volume = body.get("volume")
+        if not _is_number(volume):
+            return self._json({"ok": False, "error": "volume must be a number"}, 400)
+        device = next((d for d in read_devices() if d.get("slot") == slot), None)
+        if not device:
+            return self._json({"ok": False, "error": "slot not found"}, 404)
+        limits = device.get("volume") if isinstance(device.get("volume"), dict) else {}
+        vmin = limits.get("min", 0)
+        vmax = limits.get("max", 100)
+        vmin = vmin if _is_number(vmin) else 0
+        vmax = vmax if _is_number(vmax) else 100
+        v = int(round(min(max(volume, vmin), vmax)))
+        if not self._mpv_alive(sock_path):
+            return self._json({"ok": False, "error": "not playing"}, 409)
+        r = mpv_command(sock_path, ["set_property", "volume", v])
+        return self._json({"ok": r is not None, "volume": v})
+
+    def _get_queue(self, slot_text):
+        """GET /api/queue/<slot> — what mpv has queued, and which is playing."""
+        try:
+            slot = int(slot_text)
+        except (TypeError, ValueError):
+            return self._json({"ok": False, "error": "slot must be an integer"}, 400)
+        if not any(d.get("slot") == slot for d in read_devices()):
+            return self._json({"ok": False, "error": "slot not found"}, 404)
+        sock_path = SLOTS_DIR / str(slot) / "mpv-socket"
+        if not Path(sock_path).exists():
+            return self._json({"ok": False, "error": "not playing"}, 409)
+        r = mpv_command(sock_path, ["get_property", "playlist"])
+        if not isinstance(r, dict) or r.get("error") not in (None, "success"):
+            return self._json({"ok": False, "error": "not playing"}, 409)
+        items, current = queue_from_mpv_playlist(r.get("data") or [])
+        return self._json({"ok": True, "slot": slot, "current": current, "items": items})
 
     def _bt_scan(self):
         # Run a scan, then list discovered devices (default controller) plus
@@ -1794,17 +2078,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
           "content_id": "670208",        # required for play
           "volume": 50,                  # optional for play; required for volume action
           "duration_min": 30,            # optional for play
-          "resume_previous": true        # optional for play (v1: not yet implemented)
+          "resume_previous": true,       # optional for play (v1: not yet implemented)
+          "shuffle": true,               # optional for play: the backend shuffled
+                                         # (true adds shuffle=true to the queue URL);
+                                         # present either way, the hub never reshuffles
+          "start": "plex:582033"         # optional for play: put this item first
         }
+
+        Answers {ok, action, applied: [colors], skipped: [{color, reason,
+        message}], applied_count, skipped_count}: 200 when anything applied,
+        404 when every target is unknown, 409 otherwise, 504 on timeout, 500
+        only when the command crashed or answered with no JSON.
 
         Shells out to `playback-hub.sh cmd <action> <target> ...` which
         contains all the orchestration (arm slot, HA wake, mpv IPC, etc).
         That keeps a single source of truth for playback state and
         avoids duplicating the daemon's logic in this web process.
         """
-        body = self._read_body()
+        info = {}
+        return self._observed("web.play", lambda: self._post_play_inner(info), info)
+
+    def _post_play_inner(self, info):
+        try:
+            body = self._read_body()
+        except Exception:
+            return self._json({"ok": False, "error": "invalid JSON body"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"ok": False, "error": "body must be an object"}, 400)
         action = body.get("action", "")
         target = body.get("target", "")
+        info.update({k: body.get(k) for k in ("action", "target", "content_id", "volume", "duration_min",
+                                              "shuffle", "start")
+                     if body.get(k) is not None})
         if not action or not target:
             return self._json({"ok": False, "error": "action and target required"}, 400)
 
@@ -1829,8 +2134,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if resume is not None:
             cmd += ["--resume", "yes" if resume else "no"]
 
+        shuffle = body.get("shuffle")
+        if shuffle is not None:
+            if not isinstance(shuffle, bool):
+                return self._json({"ok": False, "error": "shuffle must be true or false"}, 400)
+            cmd += ["--shuffle", "yes" if shuffle else "no"]
+
+        start = body.get("start")
+        if start is not None:
+            if not isinstance(start, str) or not start.strip():
+                return self._json({"ok": False, "error": "start must be a content id"}, 400)
+            cmd += ["--start", start.strip()]
+
+        return self._run_hub_cmd(cmd, timeout=70, info=info)
+
+    def _run_hub_cmd(self, cmd, timeout=70, info=None):
+        """Run `playback-hub.sh cmd ...` and answer with its JSON result.
+
+        A current hub answers with lists (play_status maps them to 200 / 404 /
+        409). A run that printed no JSON, or exited non-zero without the list
+        shape, is a crash: 500."""
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=70)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return self._json({"ok": False, "error": "command timed out"}, 504)
         except Exception as e:
@@ -1845,6 +2170,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             payload = {"ok": result.returncode == 0, "stdout": stdout}
 
+        status = play_status(payload) if isinstance(payload, dict) else None
+        if info is not None and status is not None:
+            info["applied_colors"] = ",".join(str(c) for c in payload["applied"])
+            info["skip_reasons"] = ",".join(
+                f"{s.get('color')}:{s.get('reason')}" for s in payload["skipped"] if isinstance(s, dict))
+        if status is not None:
+            return self._json(payload, status)
         if result.returncode != 0:
             payload.setdefault("ok", False)
             payload.setdefault("error", result.stderr.strip() or "command failed")

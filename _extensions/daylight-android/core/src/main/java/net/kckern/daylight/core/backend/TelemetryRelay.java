@@ -31,6 +31,31 @@ public final class TelemetryRelay {
 
     public void detach() { port.detach(onCall); }
 
+    /**
+     * One event in the shape the installed screens' telemetry keeps (UiTelemetry): for a line
+     * the payload itself has to say, such as which identity this install speaks as.
+     */
+    public static JSONObject event(String name, String level, String component, JSONObject data, long nowMs) throws Exception {
+        return new JSONObject()
+                .put("id", java.util.UUID.randomUUID().toString())
+                .put("event", name)
+                .put("level", level)
+                .put("ts", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", java.util.Locale.US).format(new java.util.Date(nowMs)))
+                .put("data", data == null ? new JSONObject() : data)
+                .put("context", new JSONObject().put("app", "phone").put("component", component));
+    }
+
+    /** Posts events to client-log as the relay does; true when home took them (2xx). */
+    public static boolean send(Backend backend, Http http, JSONArray events) {
+        try {
+            Http.Reply r = http.postJson(backend.url("/api/v1/client-log"),
+                    new JSONObject().put("source", "android").put("events", events).toString());
+            return r.ok();
+        } catch (Exception notSent) {
+            return false;
+        }
+    }
+
     String handle(String request) throws Exception {
         JSONObject in = new JSONObject(request);
         JSONArray events = in.optJSONArray("events");

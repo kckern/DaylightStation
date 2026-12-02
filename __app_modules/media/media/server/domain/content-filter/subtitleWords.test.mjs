@@ -24,6 +24,11 @@ describe('parseSrt', () => {
     const text = 'junk\r\n\r\n1\r\n00:01:02.250 --> 00:01:03.000\r\nHi\r\n';
     expect(parseSrt(text)).toEqual([{ start: 62.25, end: 63, text: 'hi' }]);
   });
+  it('keeps the original case only when asked; the default still lowercases', () => {
+    expect(parseSrt(SRT, { keepCase: true }).map((l) => l.text)).toEqual(['What the HELL is going on?', 'Doc!']);
+    expect(parseSrt(SRT, {}).map((l) => l.text)).toEqual(['what the hell is going on?', 'doc!']);
+    expect(parseSrt(SRT).map((l) => l.text)).toEqual(['what the hell is going on?', 'doc!']);
+  });
 });
 
 describe('compileWordList', () => {

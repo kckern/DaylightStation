@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { reviewRows } from './reviewRows.mjs';
+import { reviewRows, REVIEW_ROWS_VERSION } from './reviewRows.mjs';
 
 const piece = (o) => ({ precision: 'ms', ...o });
 const cues = [
@@ -160,5 +160,54 @@ describe('reviewRows core: the edges a hand fix sets, inside the pads the row sh
     expect(row.core).toEqual([10, 10.5]);
     expect(row.in).toBeCloseTo(10, 3);
     expect(row.out).toBeCloseTo(10.5, 3);
+  });
+});
+
+describe('reviewRows: subtitle cues', () => {
+  const sub = (o) => piece({
+    source: 'subtitles', precision: 'srt-line', category: 'language/profanity/damn', label: 'damn', type: 'mute', effect: 'mute',
+    in: 10, out: 12, confidence: 0.9, evidence: [{ at: 10, text: 'Well, damn.' }], subtitles: { pass: 'words', judged: 'agree' }, ...o,
+  });
+  const rowOf = (c) => reviewRows({ cues: [c], source: [c] }).find((r) => r.id === `cue:${c.id}`);
+  it('a subtitle word Jev called innocent is unsure first', () => {
+    const rows = reviewRows({ cues: [piece({ id: 'a', category: 'language/profanity/x', label: 'x', type: 'mute', effect: 'mute', in: 1, out: 2 }), sub({ id: 's1', in: 50, out: 51, subtitles: { pass: 'words', judged: 'innocent' } })], source: [] });
+    expect(rows[0].id).toBe('cue:s1');
+    expect(rows[0].unsure).toContain('subtitles-innocent');
+  });
+  it('an unjudged word is unsure', () => {
+    expect(rowOf(sub({ id: 's2', subtitles: { pass: 'words', judged: 'unjudged' } })).unsure).toContain('subtitles-unjudged');
+  });
+  it('a 0.65 situation is unsure, a 0.9 one is not', () => {
+    const sit = { pass: 'situations', judged: 'agree' };
+    expect(rowOf(sub({ id: 's3', confidence: 0.65, subtitles: sit })).unsure).toContain('subtitles-unsure');
+    expect(rowOf(sub({ id: 's4', confidence: 0.9, subtitles: sit })).unsure).toEqual([]);
+  });
+  it('subtitle rows carry their evidence; VidAngel rows carry none', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ at: i, text: `l${i}` })).concat([{ at: 0, text: 'dup' }]);
+    expect(rowOf(sub({ id: 's5', evidence: many })).evidence).toEqual(many.slice(0, 6));
+    expect(rowOf(sub({ id: 's6' })).evidence).toEqual([{ at: 10, text: 'Well, damn.' }]);
+    const plain = reviewRows({ cues, refined, override, refineReview }).find((r) => r.id === 'cue:w1');
+    expect('evidence' in plain).toBe(false);
+  });
+  it('REVIEW_ROWS_VERSION is 8', () => { expect(REVIEW_ROWS_VERSION).toBe(8); });
+  it('a listed word Jev calls childish still resolves to the list\'s group, stays muted, and its row is unsure', async () => {
+    const { resolveEffectiveCues } = await import('../../browser/content-filter/contentFilter.js');
+    const { wordCue } = await import('../../server/domain/content-filter/subtitleCues.mjs');
+    const hit = { cueId: 'srt10000_0', token: 'damn', leaf: 'damn', group: 'profanity', category: 'language/profanity/damn', severity: 'medium', in: 10, out: 10.4 };
+    const cue = wordCue(hit, { start: 10, end: 12, text: 'Well, damn.' }, { category: 'childish', categoryConfidence: 0.95, severity: 'low' }, { minConfidence: 0.75 });
+    const edl = { source: 'subtitles', cues: [cue] };
+    // The family profile lets childish words play and mutes profanity.
+    const profile = { categories: { 'language/profanity': { effect: 'mute' }, 'language/childish': { effect: 'off' } } };
+    const resolved = resolveEffectiveCues({ edl, profile, override: {} });
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]).toMatchObject({ category: 'language/profanity/damn', effect: 'mute' });
+    const [row] = reviewRows({ cues: resolved, source: edl.cues });
+    expect(row).toMatchObject({ group: 'profanity', acts: true, jevGroup: 'childish' });
+    expect(row.unsure).toContain('subtitles-differs');
+  });
+  it('the unsure line follows the household minConfidence', () => {
+    const c = sub({ id: 's7', confidence: 0.8, subtitles: { pass: 'situations' } });
+    expect(rowOf(c).unsure).toEqual([]);
+    expect(reviewRows({ cues: [c], source: [c], minConfidence: 0.85 }).find((r) => r.id === 'cue:s7').unsure).toContain('subtitles-unsure');
   });
 });

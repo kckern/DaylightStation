@@ -65,6 +65,7 @@ export class ScreenPlaybackService {
   #clock;
   #logger;
   #runGapMs;
+  #personName;
 
   /**
    * @param {Object} deps
@@ -72,8 +73,9 @@ export class ScreenPlaybackService {
    * @param {Object} [deps.livenessService] - DeviceLivenessService (getLastSnapshot)
    * @param {Object} [deps.memory] - HouseholdMediaMemoryService (describeMany, nowPlaying)
    * @param {Object} [deps.screens] - ScreenRegistryService (aliasesOf, nameOf, resolve)
+   * @param {(userId: string, householdId?: string) => string|null} [deps.personName] - a household member's name (audience)
    */
-  constructor({ playLedger, livenessService = null, memory = null, screens = null, browserPlayback = null, clock = Date, logger = console, runGapMs = DEFAULT_RUN_GAP_MS }) {
+  constructor({ playLedger, livenessService = null, memory = null, screens = null, browserPlayback = null, clock = Date, logger = console, runGapMs = DEFAULT_RUN_GAP_MS, personName = null }) {
     if (typeof playLedger?.plays !== 'function') throw new TypeError('ScreenPlaybackService requires playLedger.plays');
     this.#ledger = playLedger;
     this.#liveness = livenessService;
@@ -83,6 +85,18 @@ export class ScreenPlaybackService {
     this.#clock = clock;
     this.#logger = logger;
     this.#runGapMs = runGapMs;
+    this.#personName = typeof personName === 'function' ? personName : null;
+  }
+
+  /** Audience ids this household's directory names; anyone it does not know is left out. */
+  #people(ids, householdId) {
+    const out = [];
+    for (const id of ids) {
+      let name = null;
+      try { name = this.#personName?.(id, householdId) ?? null; } catch { name = null; }
+      if (typeof name === 'string' && name) out.push({ id, name });
+    }
+    return out;
   }
 
   async #ids(deviceId, householdId) {
@@ -152,9 +166,12 @@ export class ScreenPlaybackService {
    * How the screen's current playback started.
    * Never carries an origin across a change of player; null when the current
    * play's origin is unknown. `audience` is the current play's recorded
-   * `context.audience` (household user ids), or [].
+   * `context.audience` (household user ids), or []; `audiencePeople` the ones
+   * this household's directory names, with their names (others left out). `surface` is the app that started the current play
+   * (its recorded `context.surface`: media, piano, fitness, school, ...), or null.
    * @returns {Promise<{deviceId, playing:{contentId,title}|null, startedBy:{kind,id,name}|null, at:string|null,
-   *   source:'snapshot'|'ledger'|null, runStartedAt:string|null, audience:string[]}>}
+   *   source:'snapshot'|'ledger'|null, runStartedAt:string|null, audience:string[],
+   *   audiencePeople:Array<{id,name}>, surface:string|null}>}
    */
   async startedBy({ householdId, deviceId } = {}) {
     const { screenId, aliases } = await this.#ids(deviceId, householdId);
@@ -209,6 +226,9 @@ export class ScreenPlaybackService {
       source = 'ledger';
     }
     const playingTitle = currentRow?.title ?? snapshot?.currentItem?.title ?? null;
+    const audience = Array.isArray(currentRow?.context?.audience)
+      ? currentRow.context.audience.filter((id) => typeof id === 'string' && id)
+      : [];
     return {
       deviceId: screenId,
       playing: currentId ? { contentId: currentId, title: playingTitle } : null,
@@ -216,7 +236,9 @@ export class ScreenPlaybackService {
       at,
       source,
       runStartedAt: run.length ? run[run.length - 1].startedAt : null,
-      audience: Array.isArray(currentRow?.context?.audience) ? [...currentRow.context.audience] : [],
+      audience,
+      audiencePeople: this.#people(audience, householdId),
+      surface: typeof currentRow?.context?.surface === 'string' ? currentRow.context.surface : null,
     };
   }
 

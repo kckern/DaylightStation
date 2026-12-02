@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { kindOfPlay, groupSittings, SITTING_MAX_SPAN_MS } from './playReading.mjs';
+import { kindOfPlay, groupSittings, sittingLabel, SITTING_MAX_SPAN_MS } from './playReading.mjs';
 
 const row = (extra) => ({ deviceId: 'fleet:livingroom-tv', contentId: 'plex:1', kind: 'movie', origin: null, context: null, ...extra });
 
@@ -129,9 +129,60 @@ describe('groupSittings', () => {
     expect(sittings).toHaveLength(1);
     expect(sittings[0].count).toBe(1);
   });
+  it('an item keeps its first play\'s local time, for rules that compare household-local stamps', () => {
+    expect(groupSittings([at(0)])[0].items[0]).toMatchObject({ startedAt: at(0).startedAt, localTime: '2026-12-01 08:00:00' });
+  });
   it('rows with equal start times keep ledger order', () => {
     const same = '2026-12-01T16:00:00.000Z';
     const sitting = groupSittings([at(0, { contentId: 'plex:b', startedAt: same }), at(0, { contentId: 'plex:a', startedAt: same })])[0];
     expect(sitting.items.map((i) => i.contentId)).toEqual(['plex:b', 'plex:a']);
+  });
+});
+
+describe('sittingLabel', () => {
+  const sitting = (extra) => ({ deviceId: 'fleet:livingroom-tv', kind: 'media', surface: null, launchedFrom: null, origin: null,
+    audience: [], items: [], ...extra });
+  it('an occasion reads as its list', () => {
+    expect(sittingLabel(sitting({ kind: 'occasion', launchedFrom: { kind: 'list', id: 'menu:fhe', name: 'Family Home Evening' } })))
+      .toBe('Family Home Evening');
+  });
+  it('a scheduled sitting reads as its routine', () => {
+    expect(sittingLabel(sitting({ kind: 'scheduled', origin: { kind: 'routine', id: 'automation:m', name: 'Morning program' } })))
+      .toBe('Morning program');
+    expect(sittingLabel(sitting({ kind: 'scheduled', origin: 'office-tv' }))).toBe('Routine');
+  });
+  it('an app sitting reads by its surface', () => {
+    expect(sittingLabel(sitting({ kind: 'app', surface: 'piano' }))).toBe('Piano lesson');
+    expect(sittingLabel(sitting({ kind: 'app', surface: 'fitness' }))).toBe('Workout');
+    expect(sittingLabel(sitting({ kind: 'app', surface: 'school' }))).toBe('School');
+  });
+  it('an app sitting from before contexts reads by its configured app screen', () => {
+    expect(sittingLabel(sitting({ kind: 'app', deviceId: 'browser:test-garage' }), { appScreens: { 'browser:test-garage': 'fitness' } }))
+      .toBe('Workout');
+    expect(sittingLabel(sitting({ kind: 'app' }))).toBe('In an app');
+  });
+  it('ambient listening is "In the car" in the car, else "Music"', () => {
+    expect(sittingLabel(sitting({ kind: 'ambient', surface: 'car' }))).toBe('In the car');
+    expect(sittingLabel(sitting({ kind: 'ambient', surface: 'phone' }))).toBe('Music');
+    expect(sittingLabel(sitting({ kind: 'ambient' }))).toBe('Music');
+  });
+  it('a media sitting reads as its first item\'s series, else its title', () => {
+    expect(sittingLabel(sitting({ items: [{ title: 'S1E2', type: 'episode', grandparentTitle: 'Show A' }] }))).toBe('Show A');
+    expect(sittingLabel(sitting({ items: [{ title: 'Film A', type: 'movie' }] }))).toBe('Film A');
+  });
+  it('a row from before contexts with no kind, title or items still reads as words', () => {
+    expect(sittingLabel(sitting({ kind: null, items: [] }))).toBe('Something played');
+    expect(sittingLabel(sitting({ items: [{ title: null, kind: null }] }))).toBe('Something played');
+    expect(sittingLabel(null)).toBe('Something played');
+    expect(sittingLabel(sitting({ kind: 'occasion', launchedFrom: { kind: 'list', id: 'menu:x', name: null } }))).toBe('A household list');
+  });
+  it('names the people who were there', () => {
+    const nameOf = (id) => ({ 'user-a': 'Person A', 'user-b': 'Person B', 'user-c': 'Person C' }[id] ?? null);
+    expect(sittingLabel(sitting({ kind: 'app', surface: 'piano', audience: ['user-a'] }), { nameOf })).toBe('Piano lesson · Person A');
+    expect(sittingLabel(sitting({ kind: 'app', surface: 'fitness', audience: ['user-a', 'user-b'] }), { nameOf })).toBe('Workout · Person A & Person B');
+    expect(sittingLabel(sitting({ kind: 'app', surface: 'fitness', audience: ['user-a', 'user-b', 'user-c'] }), { nameOf }))
+      .toBe('Workout · Person A, Person B & Person C');
+    expect(sittingLabel(sitting({ kind: 'app', surface: 'piano', audience: ['user-x'] }), { nameOf })).toBe('Piano lesson');
+    expect(sittingLabel(sitting({ kind: 'app', surface: 'piano', audience: ['user-a'] }))).toBe('Piano lesson');
   });
 });

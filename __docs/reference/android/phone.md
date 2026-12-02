@@ -173,7 +173,8 @@ None of these is in the repo. All go in the private tokens file.
 The phone needs no top-level entry and no control token in that file. Two more
 settings exist with defaults that normally fit, and are set under `defaults:` in
 `devices/phone.yml` only when they do not: `identity.device` (sent as
-`X-Daylight-Device`; default `fleet:phone`) and `backend.baseUrl` (the backend's
+`X-Daylight-Device`; default `fleet:phone`; on an Android emulator either becomes
+`fleet:phone-emulator`, see **Testing without touching the household**) and `backend.baseUrl` (the backend's
 origin; default: the origin of the start URL). Giving the phone its own progress
 spot on the backend also needs a `phone` entry in the household's `devices.yml`,
 which is a data change and not part of the build.
@@ -553,6 +554,47 @@ A playlist tap uses the native play service and keeps the launcher visible.
 The widget provider validates widget ownership before recording an assignment.
 It preserves an existing assignment when a late placement callback arrives.
 
+**Destination: this phone or a hub speaker** (`WidgetTarget`). Almost every widget plays
+on the phone, so the chooser stays a playlist picker: when the cached target list
+(`daylight.home` `screens`) holds at least one `type: speaker` target, the count row gets
+a quiet **On this phone ▾** chip after **Sort ▾**. Its list is **This phone** (checked by
+default), then each speaker by name; a speaker whose session read answers 503 or 404 is
+marked **Off** (still listed); the speakers are read in parallel within 3 s and an open
+list is redrawn once, after every read is done, only if a speaker turned out off. A new placement starts on This phone; reconfiguring a
+speaker widget starts on its stored speaker (This phone if that speaker is no longer
+listed). With no speaker in the list the chip is not drawn and the row is as before.
+
+- **Storage.** `button.<widgetId>.target` (the device id; absent or `local` is this phone)
+  and `button.<widgetId>.targetName` (for drawing), written in the same edit as the
+  assignment (`PlacementStore.assignStaged`) and removed in `onDeleted`. A widget placed
+  from a page, or assigned before destinations existed, is local.
+- **Drawing.** A speaker widget draws its cover with a small badge in the top corner: a
+  speaker icon and the first word of the speaker's name ("Bedroom"), white on a dark
+  scrim so it reads on any cover in light or dark. It shows no phone progress or playing
+  animation (those are this phone's playback of the list). Its content description is
+  "<playlist>, on <speaker>. Opens Now playing there". A local widget draws exactly as
+  before (the badge is `gone`).
+- **Tap.** A speaker widget opens Now playing on the speaker with the same hand-over
+  Browse's Play on uses (`target`, `targetName`, `starting.play`, `starting.shuffle` =
+  the playlist's saved shuffle, `starting.id` = `c:<id>`, title and art), plus
+  `starting.askIfBusy`. Its intent has its own action (`net.kckern.daylight.action.SPEAKER_WIDGET`)
+  and data (`daylight-widget://speaker/<widgetId>`), so its PendingIntent never matches the
+  media notifications' (request codes 0 and 1, same component, no action or data). A local
+  widget keeps the play service path, unchanged.
+- **Checking the speaker first** (`SpeakerBusy`). Now playing shows the list starting
+  with "Checking <speaker>…" while it reads the speaker's session (at most 5 s), then:
+  idle, ended, stopped, error (an allow-list), or a 204, off or not on answer: the start is
+  sent. Any other state, including a missing or unknown one: nothing is sent; the speaker keeps playing and a bar offers
+  "<speaker> is already playing · **Play <playlist> here**" (30 s). The read timed out or
+  failed: nothing is sent; "Couldn't check <speaker> · **Play <playlist> there**". Home
+  unreachable: "Can't reach home". The wording is neutral because the hub's snapshot
+  names a track, not the list it came from. Nothing is sent when Now playing closed,
+  stopped or changed target while reading. A second tap of the same widget while it is
+  being checked does nothing more; while its offer is up it brings the offer back to the
+  front (its 30 s restarted). Once the offer is taken or expires, the next tap is a new start. The read and the load are
+  two requests, so a start from elsewhere in between is replaced like any Play on.
+- **Placing one.** See "Playlist widgets on Apex" in the phone experience guide.
+
 The [phone experience guide](../../../_extensions/daylight-android/PHONE-EXPERIENCE.md)
 covers the playlist visual states, the Apex chooser, and the distinction between
 staging and placement.
@@ -698,11 +740,56 @@ queue-add event's `kind` follows the same rule. What it changes:
   id (`VideoStage.onPlaying`, `onReady`, `onTransition`). Every sheet header built from an item (the
   more sheet, queue row, mini player, browse row, Continue row) takes its glyph from `CoverFace`
   (`isVideo(flag, kind)`), as does `CoverGlyph.of` for a video kind.
-- **Testing without touching the household (debug builds only).** An emulator reaches the real
-  backend, and playback progress posts `/api/v1/play/log` for any id after 10 s. In a debuggable
-  build only, `ProgressGuard` makes the phone post none: set `noProgress` true in the
-  `daylight.player` prefs, or create the file `files/noprogress` in the app's data dir
-  (`adb shell run-as <package> touch files/noprogress`). A release build ignores both.
+- **Testing without touching the household.** An emulator reaches the real backend, and
+  playback progress posts `/api/v1/play/log` for any id after 10 s. So an install on an Android
+  emulator (`InboxIdentity.emulator`, from `Build`) writes nothing of the household's by default
+  (`EmulatorProgress`, in the payload; `MediaServiceCapability.writesHousehold()`):
+  - progress reports: the place is kept on the emulator only, as when home is not reached, and
+    nothing is queued to go out later. At start the payload drops any progress it had queued (an
+    older build queued it under the phone's session ids);
+  - watched marks (Mark finished on a row or a book, and its undo, which puts a place back through
+    `play/log`): applied on the emulator only;
+  - Continue hides: applied on the emulator and left waiting, sent only if the emulator is later
+    opted in;
+  - Continue review decisions, Save as playlist and commands to a screen (the screen remote):
+    refused with `403 emulator_read_only`.
+
+  `GET /media/status` says which (`writesHousehold`), and once per process start the media service
+  logs the identity in use as `app.identity` (`context.app: phone`, `component: media-service`;
+  `data: {device, emulator, writesHousehold}`; `warn` on an emulator, `info` on a device), posted to
+  `/api/v1/client-log` as the telemetry relay posts and tried again for about ten minutes while
+  home is not reached, so a real device taken for an emulator shows in the log store
+  (`"app.identity" AND data.emulator:true`). A test that needs these opts in by creating
+  `files/emulatorprogress` in the app's data dir
+  (`adb shell run-as <package> touch files/emulatorprogress`; read on every write, no restart
+  needed). Opted in or not, every request the app makes from an emulator carries its own device,
+  never the phone's: core `Backend.deviceHeader()` answers `fleet:<device id>-emulator` (or
+  `<identity.device>-emulator` when that is set) on an install that `core.Emulator` finds to be an
+  emulator (from `Build`; the rules the media inbox used, now in core), for every capability. Its
+  progress reports carry session ids `phone-emulator-<8 hex>`. Home knows no
+  device of that id, so a report keeps no per-screen spot and no play-ledger row
+  (`play.log.spot_device_unknown`), its Plex session is the shared "DaylightStation Web" one under
+  its own surface id, and a screen command it sends is attributed to it; the household's place for
+  the item does move, which is what the test opted in to. No `devices.yml` entry is needed. A real
+  device is unchanged. What the other capabilities' routes do with `fleet:phone-emulator`, which no
+  household device file declares:
+  - quick input (Journalist, Nutribot): `403 device_not_allowed` before the body is read (the
+    device is bound to no user). The queue keeps the input and tries again with backoff, saying
+    the phone is not bound; nothing is written for anyone, so its sends need no opt-in;
+  - shares (`/api/v1/share/...`): the same, the device must be bound for shares;
+  - the telemetry relay (`/api/v1/client-log`): accepted; the emulator's lines carry
+    `context.device: fleet:phone-emulator`, so they are told apart from the phone's;
+  - one-tap actions: `/api/v1/emulator/library`, `/handheld` and presentation files are served
+    to anyone; a ROM (`/api/v1/emulator/rom/...`) needs an admitted caller (signed in or a
+    declared screen), so on an emulator a game download is refused `401 admission_required`
+    unless a `phone-emulator` (or `gametab-emulator`) entry is added to `devices.yml`. The
+    phone configures no `api:` action; one would reach its route as the emulator;
+  - bookmarks, notifications and car actions call no backend route of their own.
+  Why: from 2026-11-27 an emulator on a laptop sent `fleet:phone` and `phone-` session ids, so its
+  plays (the owner's book among them) read as a second engine playing beside the owner's phone.
+  `ProgressGuard` is the other switch, and stops more: in a debuggable build only it keeps the
+  player from handing the payload any position at all (`noProgress` true in the `daylight.player`
+  prefs, or the file `files/noprogress`); a release build ignores both.
 - **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
   in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
 - **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`
@@ -1084,6 +1171,27 @@ and the screen remote.
   in time says "… did not answer in time; it may still happen" and is never re-sent.
   Queue jumps, removes and moves name the entry the person saw, by `queueItemId`.
 - **Volume** is offered only when the screen reports one.
+- **Locked controls.** A target may list the controls it refuses in `config.locked`
+  (`shuffle`, `repeat`, `queueEdit`, `rate`, `subtitles`, `input`); a hub speaker lists
+  them all, a screen sends nothing and behaves as before. `ScreenPlayer.commandsFor`
+  then leaves out shuffle, repeat, `COMMAND_CHANGE_MEDIA_ITEMS` and speed, so Now playing
+  hides those buttons; a tap on a queue row still jumps (`COMMAND_SEEK_TO_MEDIA_ITEM`
+  stays), while swipe-to-remove and a row's **Remove** go. `input` hides the D-pad
+  button and the idle **Browse on <screen>** row; a target whose registry type is
+  `speaker`, or whose id starts with `speaker-`, has no D-pad either, before its session
+  or the target list has answered. The list reaches Now
+  playing as the session extra `locked`.
+- **The server's own words.** A refused command's reply carries the backend's `message`
+  and `error` (and a load's `refusal`), each capped at 200 characters. Only words written
+  for a person are shown: a `message` (any status), or the `error` when the code is
+  `UNSUPPORTED` (a hub speaker's 422, "Speakers cannot shuffle") or the load carries a
+  `refusal`. Every other `error` is technical ("Timeout waiting for ack", "Command
+  failed", "publish failed", "superseded by a newer load", a raw exception message) and
+  is never shown: the fixed lines ("Not confirmed by …", "… could not start it") stay. These lines stay as they
+  were: unreachable ("Can't reach home"), `IDEMPOTENCY_CONFLICT` (nothing), 409
+  `DEVICE_OFFLINE` ("… is off"), 404, `PLAYBACK_OWNER_UNAVAILABLE` ("… isn't playing
+  anything") and `RATE_UNSUPPORTED`. A refused start on a screen shows the load's
+  sentence when it has one, else "… could not start it".
 - **Now playing** reconnects on its own (1 s, doubling to 15 s) when it loses the
   player, retries a failed screen list when opened or when the picker opens, and keeps
   the chosen target across a rotation.
@@ -1523,7 +1631,7 @@ Read from the backend's code; the app has never called them.
 | `GET /api/v1/play/<source>/<localId>` | One item | `id` or `assetId`, `mediaUrl`, `mediaType`, `title`, `duration`, `thumbnail`, `parentTitle`, `grandparentTitle`, `metadata.artist`, `metadata.album`, `resume_position` (seconds, only for a resumable item in progress). A container answers with its first playable item; the id in the answer then differs and the container is queued |
 | `GET /api/v1/media/household/recent?limit=` | The `recent` tab | `items[]`: `contentId`, `title`, `thumbnail`, `parentTitle`, `grandparentTitle`; an entry with no title is left out |
 | `GET /api/v1/content/query/search?text=&take=` | Voice search from a car | `items[]`: `id` (a content id, `<source>:<localId>`), `title`, `itemType` (`container` on a listable item), `mediaType`, `mediaUrl` (on a playable item), `metadata.type`, `subtitle`, `thumbnail`; `metadata.artist` is read when present (unverified that a source sets it). A 400 (validation), 501 (no query service) or 500 is a failure |
-| `POST /api/v1/play/log` | Progress | Sends `type` (the content's source), `assetId` (the content id), `seconds`, `percent`, `title`, `listId` (null when none): the web player's fields. Sent with `X-Daylight-Device` |
+| `POST /api/v1/play/log` | Progress | Sends `type` (the content's source), `assetId` (the content id), `seconds`, `percent`, `title`, `listId` (null when none): the web player's fields, plus `sessionId` (`phone-<8 hex>`, one per payload run) and `rate`. Sent with `X-Daylight-Device`. An emulator sends none unless opted in; every media-service request from an emulator carries `fleet:<id>-emulator`, and its reports `phone-emulator-<8 hex>` (see **Testing without touching the household**) |
 
 Not confirmed from code, and handled so that being wrong plays nothing or reports
 nothing more than intended: that `resumePosition` on a queue item is seconds;
@@ -3811,7 +3919,7 @@ reports no network; a network coming up wakes the queue.
 ```
 POST <the destination's route>?user=<identity.user>
 Content-Type: audio/ogg | audio/mp4 | text/plain; charset=utf-8 | image/jpeg
-X-Daylight-Device: fleet:<key>     (identity.device; default fleet:phone)
+X-Daylight-Device: fleet:<key>     (identity.device; default fleet:phone; fleet:<key>-emulator on an emulator)
 X-Daylight-Input-Id: <id>
 X-Daylight-Recorded-At: <epoch ms the input was captured>
 <the file, as it is>
@@ -4232,8 +4340,13 @@ From screenshot review of build 150 and the design sweep
   car's title read the installed app's label. Code identifiers, `X-Daylight-*` headers, log
   tags and theme names keep the name.
 - **Listened time.** Each progress report carries the speed played (`rate`, when not 1) and
-  this payload run's `sessionId`, so home measures listened time between consecutive
-  reports of one session at the real speed (lookup spec §13; the backend side is in
+  this payload run's `sessionId` (`phone-<8 hex>`, `phone-emulator-<8 hex>` from an emulator), so
+  home measures listened time between consecutive reports of one session at the real speed. A new
+  id is a new payload run, not a second player: the phone starts its service on demand, so
+  Android ends the process between listens and the next play loads the payload again and
+  restores the queue. One process has one player and one payload serving it (`PayloadPort`
+  holds one handler; a stopped payload detaches its own), so two ids from one install never
+  report at once. Two at once means two installs (lookup spec §13; the backend side is in
   `__docs/reference/media/media-app-technical.md`).
 
 ## Continue offline, one-track queue adds, and a contained Media3 failure (shell 213)

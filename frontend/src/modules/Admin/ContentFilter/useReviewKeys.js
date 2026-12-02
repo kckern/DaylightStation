@@ -7,15 +7,17 @@ import { useHotkey } from '../../../lib/hooks/useHotkey.js';
  * preventDefault stops the video reacting to it as well. Text entry is left alone, like useHotkey
  * (frontend/src/lib/hooks/useHotkey.js, whose single-key/no-shift grammar cannot say Shift+Tab or ?).
  *
- * handlers: next, prev, togglePlay, replay, playWithout, verdict(verdict, reason), undo, effect(key),
+ * handlers: fix(), nudge(bySec), moved(oldKey, newKey, verb), next, prev, togglePlay, replay, playWithout, verdict(verdict, reason), undo, effect(key),
  * refine(), refineAll(), rework(), help(), escape() -> true when it closed something, bleepLevel(delta),
  * retryPreview(), addPart(), save().
  *
  * Keymap (owner, 2026-11-21; ops design cf-journey): Space play/pause (always, even on a focused
  * button), Enter play the part with its effect, W without it, ← → seek 1 s (Shift 5 s), Page Up /
- * Page Down step parts (owner, 2026-11-30), A approve, X let it play,
+ * Page Down step parts (owner, 2026-11-30), F keep it filtered (approve), L let it play, E fix it
+ * (A and X are retired and name their replacement via moved()), , . nudge the active handle 50 ms
+ * (Shift 250 ms),
  * D redo (then 1-4 / Enter), U undo, R refine this part, Shift+R refine every rough filtered part,
- * M P B H K O effect, [ ] bleep level, Shift+D rework flagged, ? keys, / add a part at the playhead,
+ * M P B H K effect, [ ] bleep level, Shift+D rework flagged, ? keys, / add a part at the playhead,
  * S save the part being added (Esc cancels it). Bulk refine confirms first
  * when any target has hand-fixed timing.
  *
@@ -23,11 +25,22 @@ import { useHotkey } from '../../../lib/hooks/useHotkey.js';
  */
 const NON_TEXT_INPUT = new Set(['radio', 'checkbox', 'button', 'range', 'submit', 'reset', 'image', 'file', 'color']);
 const REASONS = { 1: 'edges', 2: 'category', 3: 'action', 4: 'timing' };
-const EFFECT_KEYS = new Set(['m', 'p', 'b', 'h', 'k', 'f']);
+const EFFECT_KEYS = new Set(['m', 'p', 'b', 'h', 'k']);
 const REPEATABLE = new Set(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown']);
 /** ← → seek this many seconds; with Shift, SEEK_BIG_SEC. */
 export const SEEK_SEC = 1;
 export const SEEK_BIG_SEC = 5;
+/** , and . nudge the active timing handle this many seconds; with Shift, NUDGE_BIG_SEC. */
+export const NUDGE_SEC = 0.05;
+export const NUDGE_BIG_SEC = 0.25;
+/** -1 for , / <, 1 for . / >, else 0: the physical key (code) first, so Shift does not hide it. */
+const nudgeDirOf = (e) => {
+  if (e.code === 'Comma') return -1;
+  if (e.code === 'Period') return 1;
+  if (e.key === ',' || e.key === '<') return -1;
+  if (e.key === '.' || e.key === '>') return 1;
+  return 0;
+};
 /** Hook point for the per-film bleep level (Task 6): `[` lowers, `]` raises by this much. */
 export const BLEEP_LEVEL_STEP = 0.05;
 
@@ -68,7 +81,10 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     const h = ref.current;
     const { key } = e;
-    const lower = key.length === 1 ? key.toLowerCase() : key;
+    // Single-letter keys match by physical key (KeyF) first, so they work under a non-Latin layout
+    // (a Korean layout makes e.key ㄹ); the current e.key is the fallback (tests, synthetic events).
+    const codeLetter = /^Key[A-Z]$/.test(e.code || '') ? e.code.slice(3).toLowerCase() : null;
+    const lower = codeLetter || (key.length === 1 ? key.toLowerCase() : key);
     const active = document.activeElement;
     // An open dropdown (a Select listing its options) owns every key, Esc included: Esc closes it,
     // never the part being added behind it (review 2026-11-30).
@@ -105,7 +121,8 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
     }
     // A focused button or link keeps Enter to press itself.
     if (key === 'Enter' && (active?.tagName === 'BUTTON' || active?.tagName === 'A' || active?.getAttribute?.('role') === 'button')) return;
-    if (e.repeat && !REPEATABLE.has(key)) { if (redoRef.current || key === ' ' || /^[a-z0-9?[\]]$/.test(lower)) take(); return; }
+    const nudgeDir = nudgeDirOf(e);
+    if (e.repeat && !REPEATABLE.has(key) && !nudgeDir) { if (redoRef.current || key === ' ' || /^[a-z0-9?[\]]$/.test(lower)) take(); return; }
 
     if (redoRef.current) {
       if (key === 'Escape') return take(() => openRedo(false));
@@ -124,20 +141,25 @@ export function useReviewKeys(handlers, { enabled = true, partKeys = true, redoO
       return take(() => h.seekBy?.(by));
     }
     if (key === 'Enter') return take(h.replay);
+    if (nudgeDir) return take(() => h.nudge?.(nudgeDir * (e.shiftKey ? NUDGE_BIG_SEC : NUDGE_SEC)));
     if (key === '[') return take(() => h.bleepLevel?.(-BLEEP_LEVEL_STEP));
     if (key === ']') return take(() => h.bleepLevel?.(BLEEP_LEVEL_STEP));
     // / adds a part at the playhead; S saves the part being added (hand-added parts, owner 2026-11-30).
     if (key === '/') return take(h.addPart);
     if (lower === 's' && !e.shiftKey) return take(h.save);
-    if (lower === 'a') return take(() => h.verdict?.('approve', undefined));
-    if (lower === 'x') return take(() => h.verdict?.('remove', undefined));
+    // F keeps it filtered, L lets it play, E fixes it (review UX redesign, spec decision 7). A and X
+    // are retired: they only say where their verb went.
+    if (lower === 'f' && !e.shiftKey) return take(() => h.verdict?.('approve', undefined));
+    if (lower === 'l' && !e.shiftKey) return take(() => h.verdict?.('remove', undefined));
+    if (lower === 'a') return take(() => h.moved?.('A', 'F', 'Keep it filtered'));
+    if (lower === 'x') return take(() => h.moved?.('X', 'L', 'Let it play'));
     if (lower === 'r' && e.shiftKey) return take(h.refineAll);
     if (lower === 'r') return take(h.refine);
     if (lower === 'd' && e.shiftKey) return take(h.rework);
     if (lower === 'd') return take(() => openRedo(true));
     if (lower === 'u') return take(h.undo);
     if (lower === 'w') return take(h.playWithout);
-    if (lower === 'e') return take(h.openEffect);
+    if (lower === 'e') return take(h.fix);
     // I and O: the part's in and out points at the playhead, as drafts (owner, 2026-11-22).
     if (lower === 'i') return take(h.markIn);
     if (lower === 'o') return take(h.markOut);

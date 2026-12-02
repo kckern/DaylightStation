@@ -39,7 +39,7 @@ describe('screen playback API', () => {
     expect(one.status).toBe(200);
     expect(one.body).toEqual({
       deviceId: 'fleet:livingroom-tv', playing: { contentId: 'plex:2', title: 'Two' },
-      startedBy: { kind: 'routine', id: 'automation:b1', name: 'Button 1' }, at: at(20), source: 'ledger', runStartedAt: at(20), audience: [],
+      startedBy: { kind: 'routine', id: 'automation:b1', name: 'Button 1' }, at: at(20), source: 'ledger', runStartedAt: at(20), audience: [], audiencePeople: [], surface: null,
     });
     const all = await request(app).get('/api/v1/media/started-by');
     expect(all.body.items.map((i) => i.deviceId)).toEqual(['fleet:livingroom-tv']);

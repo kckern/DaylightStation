@@ -69,7 +69,7 @@ export function nextKind(kind) {
 
 /** Contextual action keys for a kind: [key, label, effect value to apply]. Widen applies to every kind. */
 const ACTION_KEYS = {
-  // F = filter off; O is the out point (owner, 2026-11-22: I and O for in and out).
+  // F keeps it filtered; O is the out point (owner, 2026-11-22: I and O for in and out).
   words: [['M', 'Mute', 'mute'], ['P', 'Bleep', 'bleep'], ['K', 'Skip', 'skip'], ['F', 'Off', 'off']],
   picture: [['B', 'Blur', 'blur'], ['H', 'Hide picture', 'blackout'], ['K', 'Skip', 'skip'], ['F', 'Off', 'off']],
   scenes: [['K', 'Skip', 'skip'], ['B', 'Hide picture', 'blackout'], ['F', 'Off', 'off']],

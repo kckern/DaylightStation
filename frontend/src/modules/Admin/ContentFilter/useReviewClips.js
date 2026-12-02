@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { DaylightAPI } from '../../../lib/api.mjs';
 import getLogger from '../../../lib/logging/Logger.js';
+import { reviewPeaks } from './reviewPeaks.js';
 import { previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 
 /** While the worker is still cutting, look for new clips this often; afterwards, now and then. */
@@ -28,9 +29,10 @@ export function useReviewClips(ratingKey, { api = DaylightAPI, pendingMs = CLIPS
         if (stopped) return;
         const clips = Array.isArray(res?.clips) ? res.clips : [];
         previewStore.setClips(rk, clips);
+        reviewPeaks.setClips(rk, clips);
         if (clips.length !== count) logger().info('content-filter.review-clips.loaded', { ratingKey: rk, clips: clips.length, pending: !!res?.pending });
         count = clips.length;
-        if (res?.pending) next = pendingMs;
+        if (res?.pending || res?.peaksPending) next = pendingMs; // peaks still being cut: look again soon so the wave appears
       } catch (error) {
         if (stopped) return;
         logger().warn('content-filter.review-clips.load-failed', { ratingKey: rk, error: error?.message });
@@ -41,6 +43,6 @@ export function useReviewClips(ratingKey, { api = DaylightAPI, pendingMs = CLIPS
       .then((r) => { if (r?.queued) logger().info('content-filter.review-clips.wanted', { ratingKey: rk, windows: r.windows?.length ?? 0 }); })
       .catch((error) => logger().warn('content-filter.review-clips.want-failed', { ratingKey: rk, error: error?.message }))
       .finally(() => { if (!stopped) load(); });
-    return () => { stopped = true; clearTimeout(timer); previewStore.setClips(null, []); };
+    return () => { stopped = true; clearTimeout(timer); previewStore.setClips(null, []); reviewPeaks.setClips(null, []); };
   }, [ratingKey, api, pendingMs, idleMs]);
 }

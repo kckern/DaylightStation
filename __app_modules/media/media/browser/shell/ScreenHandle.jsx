@@ -35,6 +35,7 @@ import { UndoAction } from "../cast/DispatchProgressTray.jsx";
 import { useNav } from "./NavProvider.jsx";
 import { presentTitle } from "../browse/tilePresentation.js";
 import { pickHandleScreen, pickHandlePlay, handlePlayView } from "./screenHandleModel.js";
+import { isHubSpeaker, SPEAKER_DID_NOT_CONNECT } from "../cast/speakerStart.js";
 import { playbackStateLabel } from "./stateCopy.js";
 import { handleStops, handleSuppressed, useHandleStops } from "./handleStop.js";
 import mediaLog from "../logging/mediaLog.js";
@@ -173,9 +174,12 @@ function PlayBar({ record }) {
   const retry = () => { mediaLog.screenHandleRetry({ attemptId, deviceId, status: view.status }); outcomes?.retry?.(attemptId); };
   const dismiss = () => outcomes?.removeDispatch?.(attemptId);
 
+  // A playback-hub speaker has no wake steps worth naming: it reads
+  // "Starting on <name>…" until it plays, or "Didn't connect" (speakerStart.js).
+  const hubSpeaker = isHubSpeaker(deviceId, device);
   if (view.status === 'starting') {
     const last = record.steps?.[record.steps.length - 1];
-    const step = last ? friendlyStepLabel(last.step, deviceKind(device)) : null;
+    const step = last && !hubSpeaker ? friendlyStepLabel(last.step, deviceKind(device)) : null;
     return (
       <Bar deviceId={deviceId} status="starting" title={title} name={name} onOpen={open}
         stateLine={`Starting on ${name}…${step ? ` ${step}` : ''}`}
@@ -190,10 +194,12 @@ function PlayBar({ record }) {
   }
 
   if (view.status === 'failed' || view.status === 'preempted') {
+    const didNotConnect = hubSpeaker && view.phase === 'unconfirmed' && record.reason === SPEAKER_DID_NOT_CONNECT;
     const headline = view.status === 'preempted'
       ? `${name} is now playing ${presentTitle(view.other) ?? view.other?.title ?? 'something else'}`
-      : view.phase === 'unconfirmed' ? `${name} may not have started` : `${name} didn't start`;
-    const why = view.status === 'failed' ? failureReason(record, view.phase, deviceKind(device)) : null;
+      : didNotConnect ? "Didn't connect"
+        : view.phase === 'unconfirmed' ? `${name} may not have started` : `${name} didn't start`;
+    const why = view.status === 'failed' && !didNotConnect ? failureReason(record, view.phase, deviceKind(device)) : null;
     return (
       <Bar deviceId={deviceId} status={view.status} title={title} name={name} onOpen={open}
         stateLine={why ? `${headline} · ${why}` : headline}

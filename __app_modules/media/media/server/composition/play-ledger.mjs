@@ -1,6 +1,8 @@
-export async function createMediaPlayLedger({configService,householdId,rootLogger}) {
+export async function createMediaPlayLedger({configService,householdId,rootLogger,eventBus=null}) {
   // Per-screen play ledger — one row per playback start per screen, fed by
-  // play/log (RecordPlaybackProgress) and read by the household media memory.
+  // play/log (RecordPlaybackProgress) and, for the headless playback-hub
+  // speakers, by their lane status (hubPlayLedger); read by the household
+  // media memory.
   // Day files under history/media-plays, 90-day retention.
   // See __docs/reference/media/media-app-technical.md §2.4.
   let playLedger = null;
@@ -23,6 +25,21 @@ export async function createMediaPlayLedger({configService,householdId,rootLogge
       }),
       originHints: loadOriginHints,
       logger: playLedgerLogger,
+    });
+  }
+
+  // The playback-hub speakers send no play/log: their lane status on the event
+  // bus feeds the same ledger, with the load's origin and context from the hints.
+  if (eventBus?.subscribe) {
+    const { createHubPlayLedger } = await import('./hubPlayLedger.mjs');
+    const { formatLocalTimestamp } = await import('#system/utils/index.mjs');
+    createHubPlayLedger({
+      eventBus,
+      playLedger,
+      originHints: loadOriginHints,
+      // The tick's own instant, in the household zone (as nowTs24 formats now).
+      localTime: (ms) => formatLocalTimestamp(new Date(ms)),
+      logger: rootLogger.child({ module: 'hub-play-ledger' }),
     });
   }
 

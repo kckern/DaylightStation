@@ -3,7 +3,7 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
-import { clipArgs, planCuts, selectedAudioIndex, runClipWorker, resolveClipFilm } from './clipWorker.mjs';
+import { clipArgs, peakArgs, planCuts, selectedAudioIndex, runClipWorker, resolveClipFilm } from './clipWorker.mjs';
 
 describe('clipArgs', () => {
   it('seeks both inputs alike and takes picture from the copy, sound from the film', () => {
@@ -47,12 +47,12 @@ describe('runClipWorker', () => {
     try {
       const api = {
         claimClips: vi.fn().mockResolvedValueOnce({ ratingKey: '42', windows: [{ start: 85, end: 116 }, { start: 885, end: 916 }], full: [], sources: [] }).mockResolvedValue(null),
-        putClip: vi.fn(async () => ({ bytes: 3 })),
+        putClip: vi.fn(async () => ({ bytes: 3 })), putPeaks: vi.fn(async () => ({ ok: true })),
         clipsDone: vi.fn(async () => ({ ok: true })),
       };
       const run = vi.fn(async (args) => { writeFileSync(args.at(-1), 'abc'); });
       const log = vi.fn();
-      await runClipWorker({ api, owner: 'w', scratch, run, log, sleep: async () => {}, ticks: 2,
+      await runClipWorker({ api, owner: 'w', scratch, run, runPcm: async () => Buffer.alloc(16000), log, sleep: async () => {}, ticks: 2,
         resolveFilm: async () => ({ src: '/f.mkv', proxy: null, audio: 1, source: '7-100' }) });
       expect(api.putClip.mock.calls.map((c) => c[1])).toEqual(['7-100_85-116.mp4', '7-100_885-916.mp4']);
       expect(api.putClip.mock.calls[0][3]).toBe('w');
@@ -71,6 +71,60 @@ describe('runClipWorker', () => {
       resolveFilm: async () => ({ src: '/f.mkv', source: '7-100' }) });
     expect(api.putClip).not.toHaveBeenCalled();
     expect(api.clipsDone).toHaveBeenCalledWith('42', expect.objectContaining({ cut: 0, failed: 1, error: 'ffmpeg broke' }));
+  });
+});
+
+describe('peakArgs', () => {
+  it('seeks before the input and maps the given sound track, mono 8 kHz s16le to stdout', () => {
+    const a = peakArgs({ src: '/f.mkv', start: 85, end: 116, audio: 2 }).join(' ');
+    expect(a).toBe('-hide_banner -nostdin -v error -ss 85 -t 31 -i /f.mkv -map 0:2? -ac 1 -ar 8000 -f s16le -threads 2 -');
+    expect(peakArgs({ src: '/f.mkv', start: 0, end: 4 }).join(' ')).toContain('-map 0:a:0?');
+  });
+});
+
+describe('runClipWorker peaks', () => {
+  const pcm = (start, end) => Buffer.alloc((end - start) * 8000 * 2, 1);
+  const film = async () => ({ src: '/f.mkv', source: '7-100', audio: 1 });
+  const mk = (claim, extra = {}) => ({
+    api: { claimClips: vi.fn().mockResolvedValueOnce(claim).mockResolvedValue(null), putClip: vi.fn(async () => ({})), putPeaks: vi.fn(async () => ({ ok: true })), clipsDone: vi.fn(async () => ({})) },
+    run: vi.fn(async (args) => { writeFileSync(args.at(-1), 'abc'); }),
+    runPcm: vi.fn(async (args) => pcm(Number(args[args.indexOf('-ss') + 1]), Number(args[args.indexOf('-ss') + 1]) + Number(args[args.indexOf('-t') + 1]))),
+    log: vi.fn(), ...extra,
+  });
+  const go = (m) => runClipWorker({ ...m, owner: 'w', scratch: os.tmpdir(), sleep: async () => {}, ticks: 1, resolveFilm: film });
+
+  it('puts a clip, then its peaks: 200 bins a second', async () => {
+    const m = mk({ ratingKey: '42', windows: [{ start: 85, end: 116 }], sources: [], peaks: [] });
+    await go(m);
+    expect(m.api.putPeaks).toHaveBeenCalledTimes(1);
+    const [rk, name, body, owner] = m.api.putPeaks.mock.calls[0];
+    expect([rk, name, owner]).toEqual(['42', '7-100_85-116.mp4', 'w']);
+    expect(body).toMatchObject({ v: 1, start: 85, end: 116, rate: 200 });
+    expect(Buffer.from(body.peaks, 'base64').length).toBe(200 * 31);
+    expect(m.api.putClip.mock.invocationCallOrder[0]).toBeLessThan(m.api.putPeaks.mock.invocationCallOrder[0]);
+    expect(m.log).toHaveBeenCalledWith('content-filter.clips.worker.peaks', expect.objectContaining({ ratingKey: '42', name: '7-100_85-116.mp4', bins: 6200 }));
+    expect(m.api.clipsDone).toHaveBeenCalledWith('42', { owner: 'w', cut: 1, failed: 0, error: null });
+  });
+
+  it('a failed peaks cut is logged, never counted as a failed clip, and its name is reported', async () => {
+    const m = mk({ ratingKey: '42', windows: [{ start: 85, end: 116 }], sources: [], peaks: [] }, { runPcm: vi.fn(async () => { throw new Error('no audio'); }) });
+    await go(m);
+    expect(m.api.putPeaks).not.toHaveBeenCalled();
+    expect(m.log).toHaveBeenCalledWith('content-filter.clips.worker.peaks-failed', expect.objectContaining({ ratingKey: '42', name: '7-100_85-116.mp4', error: 'no audio' }));
+    expect(m.api.clipsDone).toHaveBeenCalledWith('42', expect.objectContaining({ cut: 1, failed: 0, peaksFailed: ['7-100_85-116.mp4'] }));
+  });
+
+  it('makes the peaks the claim lists without cutting a clip', async () => {
+    const m = mk({ ratingKey: '42', windows: [], sources: ['7-100'], peaks: [{ name: '7-100_100-140.mp4', start: 100, end: 140 }] });
+    await go(m);
+    expect(m.api.putClip).not.toHaveBeenCalled();
+    expect(m.api.putPeaks.mock.calls.map((c) => c[1])).toEqual(['7-100_100-140.mp4']);
+  });
+
+  it('skips the claim\'s peaks when the film was replaced', async () => {
+    const m = mk({ ratingKey: '42', windows: [], full: [{ start: 1, end: 5 }], sources: ['8-200'], peaks: [{ name: '8-200_100-140.mp4', start: 100, end: 140 }] });
+    await go(m);
+    expect(m.api.putPeaks.mock.calls.map((c) => c[1])).toEqual(['7-100_1-5.mp4']);
   });
 });
 

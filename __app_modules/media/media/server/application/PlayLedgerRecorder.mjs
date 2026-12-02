@@ -63,10 +63,15 @@ export class PlayLedgerRecorder {
    * one (every browser and kiosk today) the device has one session, as before.
    * A player that comes back under a new id on an item already live on the
    * device continues that session rather than starting the item again.
-   * @param {{deviceId:string, sessionId?:string|null, contentId:string, atEpoch:number, startedAt:string, localTime:string, metadata?:Object, origin?:string|null, context?:Object|null}} report
+   *
+   * `takeHint: false` keeps the recorder from taking a load's origin hint for
+   * a row it opens: a caller that takes hints itself (the playback-hub bridge,
+   * only at a new cast) passes it on queue and heartbeat reports, so the old
+   * cast's next track cannot use up a new load's hint. Screens leave it on.
+   * @param {{deviceId:string, sessionId?:string|null, contentId:string, atEpoch:number, startedAt:string, localTime:string, metadata?:Object, origin?:string|null, context?:Object|null, takeHint?:boolean}} report
    * @returns {Promise<{opened:boolean, written:boolean}>}
    */
-  async observe({ deviceId, sessionId = null, contentId, atEpoch, startedAt, localTime, metadata = null, origin = null, context = null }) {
+  async observe({ deviceId, sessionId = null, contentId, atEpoch, startedAt, localTime, metadata = null, origin = null, context = null, takeHint = true }) {
     if (!deviceId || !contentId) return { opened: false, written: false };
     sessionId = typeof sessionId === 'string' && sessionId ? sessionId : null;
     // A shared video is played once and kept nowhere: never a start in the ledger. But
@@ -94,7 +99,7 @@ export class PlayLedgerRecorder {
     if (resumed && context && typeof context === 'object' && !Array.isArray(context)) {
       context = { ...context, initiation: 'resumed' };
     }
-    if (!origin && this.#originHints) origin = this.#originHints.take(deviceId, atEpoch);
+    if (!origin && takeHint !== false && this.#originHints) origin = this.#originHints.take(deviceId, atEpoch);
     try {
       await this.#store.append(buildPlayLedgerRow({ deviceId, contentId, startedAt, localTime, metadata, origin, context }));
       this.#logger.info?.('media.play-ledger.started', { deviceId, sessionId, contentId, origin: origin ?? null, surface: context?.surface ?? null });

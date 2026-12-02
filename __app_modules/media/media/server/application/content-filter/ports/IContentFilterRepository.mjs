@@ -38,6 +38,12 @@ export class IContentFilterRepository {
     throw new Error('IContentFilterRepository.getProfile not implemented');
   }
 
+  /** The household word list (`bad-words.yml` document), or null. Fail-soft. */
+  async getWordList() { return null; }
+
+  /** The household's subtitle-pass knobs (`subtitle-pass.yml` document), or null. Fail-soft. */
+  async getSubtitlePassConfig() { return null; }
+
   /** Write a household profile back (settings rewrites). */
   async saveProfile(_profileName, _profile) {
     throw new Error('IContentFilterRepository.saveProfile not implemented');

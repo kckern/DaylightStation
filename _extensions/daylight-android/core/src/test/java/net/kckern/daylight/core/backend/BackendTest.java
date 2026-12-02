@@ -86,6 +86,40 @@ public class BackendTest {
         assertEquals("browser:abc123", b.deviceHeader());
     }
 
+    /** An emulator never speaks as the device whose build it runs (2026-12-01). */
+    @Test public void anEmulatorsHeaderIsItsOwnForTheDefaultAndASetIdentity() throws Exception {
+        Backend b = Backend.from(settings, "phone", true);
+        assertTrue(b.onEmulator());
+        assertEquals("fleet:phone-emulator", b.deviceHeader());
+        settings.set(Backend.DEVICE, "fleet:phone");
+        assertEquals("a set identity is renamed too", "fleet:phone-emulator", b.deviceHeader());
+        settings.set(Backend.DEVICE, "browser:abc123");
+        assertEquals("browser:abc123-emulator", b.deviceHeader());
+        settings.set(Backend.DEVICE, "fleet:phone-emulator");
+        assertEquals("never twice", "fleet:phone-emulator", b.deviceHeader());
+    }
+
+    @Test public void anEmulatorsHeaderStaysWithinWhatTheBackendAccepts() throws Exception {
+        String longId = new String(new char[96]).replace('\0', 'a');
+        Backend b = Backend.from(settings, longId, true);
+        String header = b.deviceHeader();
+        assertTrue(header, header.matches("fleet:[A-Za-z0-9._-]{1,96}") && header.endsWith("-emulator"));
+    }
+
+    @Test public void aDeviceIsNotAnEmulator() {
+        Backend b = Backend.from(settings, "phone", false);
+        assertFalse(b.onEmulator());
+        assertEquals("fleet:phone", b.deviceHeader());
+    }
+
+    @Test public void theEmulatorRulesReadBuildFields() {
+        assertTrue(net.kckern.daylight.core.Emulator.is("google/sdk_gphone64_arm64/emu64a:13/TE1A", "ranchu", "sdk_gphone64_arm64", "sdk_gphone64_arm64"));
+        assertTrue(net.kckern.daylight.core.Emulator.is("generic/x", "", "", ""));
+        assertFalse("the owner's phone", net.kckern.daylight.core.Emulator.is("samsung/e1quew/e1q:17/CP2A.260605.016", "qcom", "e1quew", "SM-S921U"));
+        assertFalse(net.kckern.daylight.core.Emulator.is(null, null, null, null));
+        assertFalse("a JVM test is not an emulator unless forced", net.kckern.daylight.core.Emulator.running());
+    }
+
     @Test public void aDeviceHeaderTheBackendWouldRefuseIsRefusedWhenItIsSet() {
         backend();
         for (String bad : new String[] { "phone", "fleet:", "other:x", "fleet:a b", "browser:a\nb" }) {

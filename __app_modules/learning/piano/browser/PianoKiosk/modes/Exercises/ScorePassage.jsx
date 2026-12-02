@@ -151,13 +151,16 @@ export function passageCursorBounds({ noteBounds = [], staffBoxes = [], activeSt
  * @param {{flagged:{id:string,count:number}[], clean:string[], passed:boolean}|null} [props.troubleSpots] The end of a
  *   free (Bronze or Silver) run (`scoreTroubleSpots.js`): a flagged note is red with a circled count above its notehead
  *   (one badge per onset event, over the chord's top note); on a passed take the clean notes are green.
+ * @param {boolean} [props.hideNotation] The Learn coach's From memory step: the passage is engraved (its expectation is
+ *   published as ever) but hidden, with a "From memory" panel in its place. The ExerciseRun `stage === 'recall'` path
+ *   cannot serve a score passage: there the ask comes from a bank instance, here from this engraving.
  * @param {boolean} [props.windowOpen] Timed runs: the cursor is lit while the
  *   current event's window is open and dimmed between windows.
  */
 export default function ScorePassage({
   musicXml, sourceId, measures = null, onExpectation, onUnrunnable, cursorIndex = 0, wrongMidi = null, showCursor = false,
   verdicts = null, windowOpen = undefined, activeParts: requestedParts = null, rangeIndices = null, tempoPercent = 100,
-  keepWholePassage = false, wrongNoteGhosts = false, onNaturalHeight = null, troubleSpots = null,
+  keepWholePassage = false, wrongNoteGhosts = false, onNaturalHeight = null, troubleSpots = null, hideNotation = false,
 }) {
   const containerRef = useRef(null);
   const judged = verdicts instanceof Map;
@@ -602,7 +605,7 @@ export default function ScorePassage({
   // fitter cannot place (no staff boxes) is shown as engraved rather than never.
   const engravingReady = Boolean(layout) && (presentation != null || !(layout.staffBoxes?.length));
   return (
-    <div ref={containerRef} className="piano-score-passage" data-engraving-ready={engravingReady || undefined} data-system-count={systemCount || undefined} data-layout-mode={presentation?.mode} data-layout-compact={presentation?.compact || undefined} data-cursor-enabled={String(showCursor)}>
+    <div ref={containerRef} className="piano-score-passage" data-engraving-ready={engravingReady || undefined} data-system-count={systemCount || undefined} data-layout-mode={presentation?.mode} data-layout-compact={presentation?.compact || undefined} data-cursor-enabled={String(showCursor)} data-hide-notation={hideNotation ? 'true' : undefined}>
       {fitError && unfitXml === focused.musicXml ? (
         // A passage the stage cannot hold: said plainly where the music would be, not blank paper.
         <div className="musicxml-renderer musicxml-renderer--placeholder" role="status">
@@ -617,7 +620,9 @@ export default function ScorePassage({
           <p>Could not read this score.</p>
         </div>
       )}
-      {presentation?.mode === 'system' && presentation.systemCount > 1 && <div className="piano-score-passage__map" aria-live="polite">Line {presentation.activeSystem + 1} of {presentation.systemCount}</div>}
+      {/* FROM MEMORY (Learn, Stage 6): engraved for the take's expectation, drawn out of sight (Exercises.scss). */}
+      {hideNotation && <div className="piano-score-passage__memory" role="status"><strong>From memory</strong><p>Play it without the music.</p></div>}
+      {!hideNotation && presentation?.mode === 'system' && presentation.systemCount > 1 && <div className="piano-score-passage__map" aria-live="polite">Line {presentation.activeSystem + 1} of {presentation.systemCount}</div>}
     </div>
   );
 }

@@ -12,6 +12,9 @@ describe('parseRefineLine', () => {
     });
     expect(parseRefineLine('  [4/6] va4930062 visual refined 396.897–400.609')).toMatchObject({ status: 'refined', detail: '396.897–400.609' });
   });
+  it('reads "Read done/total stretches" as the subtitles read phase with counts', () => {
+    expect(parseRefineLine('Read 3/12 stretches')).toEqual({ phase: 'read', done: 3, total: 12 });
+  });
   it('ignores everything else', () => {
     for (const l of ['220 cues in 400 s: 5 refined', '', '✓ refined EDL (95 refined', '{"event":"content-filter.source.chosen"}']) expect(parseRefineLine(l)).toBeNull();
   });

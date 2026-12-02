@@ -5,10 +5,11 @@ import { createFilterJobs } from './content-filter-jobs.mjs';
 const DEFAULT_PROFILE = 'family';
 
 /**
- * @param {{ configService, rootLogger, aiGateway?: object }} deps - aiGateway: scoped view for title-card drafts
+ * @param {{ configService, rootLogger, aiGateway?: object, aiUsageLedger?: object }} deps - aiGateway: scoped view for title-card drafts;
+ *   aiUsageLedger: where a worker's subtitles-run Jev spend is recorded (the worker cannot write it)
  * @returns {Promise<{ router, filterStatus: { isActive(ratingKey:string): Promise<boolean> } }>}
  */
-export async function createContentFilterRuntime({ configService, rootLogger, aiGateway = null, contentRegistry = null }) {
+export async function createContentFilterRuntime({ configService, rootLogger, aiGateway = null, contentRegistry = null, aiUsageLedger = null }) {
   const { GetContentFilter } = await import("../application/content-filter/usecases/GetContentFilter.mjs");
   const { ContentFilterScenes } = await import("../application/content-filter/usecases/ContentFilterScenes.mjs");
   const { ContentFilterArt } = await import("../application/content-filter/usecases/ContentFilterArt.mjs");
@@ -29,7 +30,7 @@ export async function createContentFilterRuntime({ configService, rootLogger, ai
     householdDir: configService.getHouseholdPath(''), dataDir: configService.getDataDir(), mediaDir: configService.getMediaDir(),
     logger, executor: inline ? 'inline' : 'worker', schedule,
     draftCards: aiGateway ? (rk) => contentFilterScenes.draftCards({ ratingKey: rk }) : null,
-    titleQueue,
+    titleQueue, aiUsageLedger,
   });
   contentFilterScenes = new ContentFilterScenes({ contentFilterRepository, aiGateway, logger, titleQueue });
   const plexClient = contentRegistry?.get?.('plex')?.client || null;

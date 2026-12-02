@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { test } from 'vitest';
+import { describe, it, test } from 'vitest';
 import assert from 'node:assert/strict';
 import { GetPianoDesk, practiceKeyOfScore } from './GetPianoDesk.mjs';
-import { createCoachPlan } from '#shared/music/learnCoach.mjs';
+import { applyCoachEvent, createCoachPlan, projectCoach } from '#shared/music/learnCoach.mjs';
 import { createLearnSegmentsReader } from '../../composition/learnSegments.mjs';
 import { projectRecord } from '../coachRecordProjection.mjs';
 
@@ -47,6 +47,26 @@ test('counts Silver and Gold from the same rules as Learn', () => {
   assert.deepEqual({ total: piece.total, silver: piece.silver, gold: piece.gold }, { total: 3, silver: 1, gold: 1 });
   assert.equal(piece.passages[0].state, 'gold');
   assert.equal(piece.next.passageId, 'm5-8');
+});
+
+test('the next untouched passage opens where the learner\'s own testOutFirst says (Stage 6, Task 19)', () => {
+  const r = record({ learn: { segments, passages: { 'm0-4': { complete: true } } } });
+  const household = deskFor({ a: [{ scoreKey: KEY, record: r }] }).execute().players[0].piece;
+  assert.equal(household.next.passageId, 'm5-8');
+  assert.equal(household.next.skill, 'silver');
+  const theirs = deskFor({ a: [{ scoreKey: KEY, record: r }] }, { sheetmusic: { learners: { A: { testOutFirst: false } } } }).execute().players[0].piece;
+  assert.equal(theirs.next.skill, 'right');
+});
+
+test('a piece-level certification reaches the desk, deep-merged under the learner\'s own, as the kiosk layers it', () => {
+  const r = record({ learn: { segments, passages: { 'm0-4': { complete: true } } } });
+  const learn = { certification: { silver: { passage: { cleanliness: 1, checkPasses: 2 } } },
+    pieces: { [SCORE]: { certification: { testOutFirst: false, silver: { stallSeconds: 40 } } } } };
+  const viaPiece = deskFor({ a: [{ scoreKey: KEY, record: r }] }, { sheetmusic: { learn } }).execute().players[0].piece;
+  assert.equal(viaPiece.next.skill, 'right');
+  // The learner's own testOutFirst still wins over the piece's.
+  const learnerWins = deskFor({ a: [{ scoreKey: KEY, record: r }] }, { sheetmusic: { learn, learners: { A: { testOutFirst: true } } } }).execute().players[0].piece;
+  assert.equal(learnerWins.next.skill, 'silver');
 });
 
 test('skips records that have no passage plan or no known score', () => {
@@ -338,4 +358,136 @@ test("the office picker's first piece is always the strip's card", () => {
   assert.deepEqual(desk.forPlayer('reader').pieces.map((p) => p.scoreId), [CAROL, MIDDLE_C]);
   assert.deepEqual(desk.forPlayer('little').pieces.map((p) => p.scoreId), [MIDDLE_C, FUGUE]);
   assert.equal(desk.forPlayer('little').pieces[0].fresh, true);
+});
+
+test('on the day a piece got Silver the strip has no next step and says when Gold opens', async () => {
+  const { applyCoachEvent } = await import('#shared/music/learnCoach.mjs');
+  const plan = createCoachPlan({ scoreId: SCORE, fingerprint: 'c', segments: [{ id: 'm0-3', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }] });
+  const check = plan.tasks.find((t) => t.assist === 'none');
+  const clean = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1, placement: 1 },
+    diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 0, missed_notes: 0 }, spans: {} };
+  const on = (dayKey) => ['c1', 'c2'].reduce((state, id) => applyCoachEvent(state, { id, type: 'outcome', task: check, result: clean }, { plan, now: `${dayKey}T12:00:00Z`, dayKey }), undefined);
+  const recordOn = (dayKey) => ({ fingerprint: { contentSha256: 'c' }, updatedAt: `${dayKey}T12:00:00Z`,
+    learnCoach: { ...on(dayKey), summary: { passages: [{ id: 'm0-3', start: 0, end: 3, parts: ['rh', 'lh'] }] } } });
+  const today = learnDesk(recordOn('2026-11-18'), () => null);
+  assert.equal(today.pieceSilver, true);
+  assert.equal(today.next, null);
+  assert.equal(today.goldOpensOn, '2026-11-19');
+  const earlier = learnDesk(recordOn('2026-11-17'), () => null);
+  assert.equal(earlier.goldOpensOn, null);
+  assert.equal(earlier.next.passageId, 'm0-3');
+});
+
+// ── Freshness's rollout day is household-only (`sheetmusic.learn.freshness`), as the kiosk reads it ──
+test('reads the rollout day from the household layer only, never a piece override', () => {
+  // A legacy-complete passage has an undated certificate: due from the rollout day, so a past household day makes it a review.
+  const done = { scoreKey: KEY, record: record({ learn: { segments, passages: { ...PROGRESS, 'm0-4': { complete: true } } } }) };
+  const learn = (household, piece) => ({ learn: { freshness: { rolloutDay: household }, pieces: { [SCORE]: { freshness: { rolloutDay: piece } } } } });
+  const reviewed = deskFor({ a: [done] }, { sheetmusic: learn('2026-01-01', '2027-01-01') }).execute().players[0].piece;
+  assert.equal(reviewed.next.passageId, 'm0-4');
+  assert.equal(reviewed.next.skill, 'mastery');
+  const later = deskFor({ a: [done] }, { sheetmusic: learn('2027-01-01', '2026-01-01') }).execute().players[0].piece;
+  assert.notEqual(later.next.skill, 'mastery');
+});
+
+// ── Stage 5: due reviews across a child's pieces (one household cap of two) ──
+describe('the review line across pieces', () => {
+  const OLD = { silver: { passage: { cleanliness: 0.8, checkPasses: 1, allowance: null }, pair: { cleanliness: 0.8, checkPasses: 1, allowance: null }, wide: { cleanliness: 0.8, checkPasses: 1, allowance: null } } };
+  const sheetmusic = { learn: { certification: OLD, freshness: { rolloutDay: '2026-11-01' } } };
+  const TODAY = '2026-11-18';
+  const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 0.95, placement: 0.9 },
+    diagnostics: { expected_notes: 12, matched_notes: 12, wrong_notes: 0, missed_notes: 0 }, spans: {} };
+  const FIRST = 'files:docs/sheet-music/first.mxl';
+  const SECOND = 'files:docs/sheet-music/second.mxl';
+  const ids = ['a', 'b', 'c'];
+  const segs = ids.map((id, i) => ({ id, inMeasure: i * 4, outMeasure: i * 4 + 3, playableParts: ['rh', 'lh'] }));
+  const planFor = (scoreId) => createCoachPlan({ scoreId, fingerprint: 'c', segments: segs, certification: OLD, freshness: { rolloutDay: '2026-11-01' } });
+  let n = 0;
+  const play = (state, plan, task, dayKey) => applyCoachEvent(state, { id: `d${n += 1}`, type: 'outcome', task, result: good }, { plan, now: `${dayKey}T12:00:00Z`, dayKey });
+  const certify = (state, plan, id, dayKey) => ['right', 'left', 'together', 'silver']
+    .reduce((s, skill) => play(s, plan, plan.tasks.find((t) => t.passageId === id && t.skill === skill), dayKey), state);
+  // Each passage certified on its own day, so its first review falls due the day after.
+  const stateOf = (scoreId, days) => { const plan = planFor(scoreId); return days.reduce((s, day, i) => certify(s, plan, ids[i], day), undefined); };
+  const recordOf = (state) => ({ fingerprint: { contentSha256: 'c' }, updatedAt: '2026-11-01T00:00:00Z',
+    learnCoach: { ...state, summary: { passages: segs.map((s) => ({ id: s.id, start: s.inMeasure, end: s.outMeasure, parts: s.playableParts })) } } });
+  // The card is FIRST (its last take is the newest); SECOND's units fell due earlier.
+  const firstState = () => stateOf(FIRST, ['2026-11-12', '2026-11-14', '2026-11-16']);
+  const secondState = () => stateOf(SECOND, ['2026-11-10', '2026-11-11']);
+  const reviewOnce = (scoreId, state) => {
+    const plan = planFor(scoreId);
+    const task = projectCoach({ plan, state, dayKey: TODAY }).dueReviews[0];
+    return play(state, plan, task, TODAY);
+  };
+  const deskOf = (first, second) => deskFor({ kid: [
+    { scoreKey: practiceKeyOfScore(FIRST), record: recordOf(first) },
+    { scoreKey: practiceKeyOfScore(SECOND), record: recordOf(second) },
+  ] }, { ids: [FIRST, SECOND], sheetmusic });
+
+  it('lists the due reviews oldest first, one piece at a time, two in all', () => {
+    const player = deskOf(firstState(), secondState()).execute().players[0];
+    assert.equal(player.piece.scoreId, FIRST);
+    // SECOND's a (due 11-11) is oldest, then FIRST's a (11-13): round robin, not SECOND's b (11-12).
+    assert.deepEqual(player.reviews.map((r) => [r.scoreId, r.passageId, r.dueDay]), [[SECOND, 'a', '2026-11-11'], [FIRST, 'a', '2026-11-13']]);
+    assert.deepEqual(Object.keys(player.reviews[0]).sort(), ['dueDay', 'end', 'label', 'passageId', 'scoreId', 'scoreKey', 'skill', 'start']);
+  });
+
+  it('when the top review is in another piece, the desk sends that piece for the Quick check card', () => {
+    const player = deskOf(firstState(), secondState()).execute().players[0];
+    assert.equal(player.reviewPiece.scoreId, SECOND);
+    assert.equal(player.reviewPiece.review.passageId, 'a');
+    assert.equal(player.reviewPiece.passages.find((p) => p.id === 'a').due, true);
+    // The top review in the card's own piece needs no other card: its next step already is the review.
+    const sameFirst = deskFor({ kid: [{ scoreKey: practiceKeyOfScore(FIRST), record: recordOf(firstState()) }] }, { ids: [FIRST], sheetmusic }).execute().players[0];
+    assert.equal(sameFirst.reviewPiece, null);
+    assert.equal(sameFirst.piece.next.passageId, sameFirst.reviews[0].passageId);
+    // Its card says so: the desk marks a next step that is a review.
+    assert.equal(sameFirst.piece.next.review, true);
+  });
+
+  it('a piece in another learner\'s track never reaches this child\'s review line (I-C)', () => {
+    const TRACKED = 'files:docs/sheet-music/their-track/second.mxl';
+    const byUser = { kid: [{ scoreKey: practiceKeyOfScore(FIRST), record: recordOf(firstState()) },
+      { scoreKey: practiceKeyOfScore(TRACKED), record: recordOf(stateOf(TRACKED, ['2026-11-10', '2026-11-11'])) }], sibling: [] };
+    const withTracks = { ...sheetmusic, learners: { sibling: { collection: 'files:docs/sheet-music/their-track' } } };
+    const player = deskFor(byUser, { ids: [FIRST, TRACKED], sheetmusic: withTracks }).execute().players.find((p) => p.userId === 'kid');
+    assert.equal(player.piece.scoreId, FIRST);
+    assert.ok(player.reviews.length > 0);
+    assert.ok(player.reviews.every((r) => r.scoreId === FIRST));
+    assert.equal(player.reviewPiece, null);
+    // The sibling's own line may hold it: the track is theirs.
+    const own = deskFor({ ...byUser, sibling: byUser.kid, kid: [] }, { ids: [FIRST, TRACKED], sheetmusic: withTracks }).execute().players.find((p) => p.userId === 'sibling');
+    assert.ok(own.reviews.some((r) => r.scoreId === TRACKED));
+  });
+
+  it('carries each passage\'s due flag, for the dull coin', () => {
+    const { piece } = deskOf(firstState(), secondState()).execute().players[0];
+    // FIRST: a due 11-13, b due 11-15, c due 11-17: all due on 11-18.
+    assert.deepEqual(piece.passages.map((p) => p.due), [true, true, true]);
+    const fresh = deskFor({ kid: [{ scoreKey: practiceKeyOfScore(FIRST), record: recordOf(stateOf(FIRST, ['2026-11-18'])) }] }, { ids: [FIRST], sheetmusic }).execute().players[0].piece;
+    assert.deepEqual(fresh.passages.map((p) => p.due), [false, false, false]);
+  });
+
+  it('a review played in one piece today leaves one in all; two leave none, and no piece recommends a third', () => {
+    const one = deskOf(reviewOnce(FIRST, firstState()), secondState()).execute().players[0];
+    assert.deepEqual(one.reviews.map((r) => [r.scoreId, r.passageId]), [[SECOND, 'a']]);
+    const twice = reviewOnce(FIRST, reviewOnce(FIRST, firstState()));
+    const none = deskOf(twice, secondState());
+    const player = none.execute().players[0];
+    assert.deepEqual(player.reviews, []);
+    assert.equal(player.reviewPiece, null);
+    // SECOND still has due units, but the household day's two are used: its next step is new work (c), not a review of a.
+    const second = none.forPlayer('kid').pieces.find((p) => p.scoreId === SECOND);
+    assert.equal(second.passages.find((p) => p.id === 'a').due, true);
+    assert.equal(second.next.passageId, 'c');
+  });
+
+  it('the office picker lists both pieces; alone, a piece\'s next step is its due review (the control for the cap)', () => {
+    const twice = reviewOnce(FIRST, reviewOnce(FIRST, firstState()));
+    const pieces = deskOf(twice, secondState()).forPlayer('kid').pieces;
+    assert.deepEqual(pieces.map((p) => p.scoreId), [FIRST, SECOND]);
+    const lone = deskFor({ kid: [{ scoreKey: practiceKeyOfScore(SECOND), record: recordOf(secondState()) }] }, { ids: [SECOND], sheetmusic }).forPlayer('kid').pieces[0];
+    // Alone, SECOND's next step is its due review (its hints-off check).
+    assert.equal(lone.next.passageId, 'a');
+    assert.equal(lone.next.skill, 'silver');
+  });
 });

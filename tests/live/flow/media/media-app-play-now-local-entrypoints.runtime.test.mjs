@@ -38,22 +38,22 @@ const entries = [
     await page.getByTestId('browse-open-plex:55854').click();
     const content = page.getByTestId('detail-view');
     await expect(content).toBeVisible({ timeout: 30000 });
-    // On a screen already: PLAY is "Start over on <screen>"; Play here plays it here.
-    return { content, action: page.getByTestId('detail-play-here') };
+    // On a screen already: PLAY is "Start over on <screen>"; its ▾ list's This
+    // device plays it here (the action opens the list; the row is the play).
+    return { content, action: page.getByTestId('detail-play-choose'), then: page.getByTestId('detail-play-choose-list-row-local') };
   }],
-  ['Home Recents', async (page, nav) => {
-    // Home's Recent is the household's list (GET /api/v1/media/household/recent),
-    // answered by the seeded household backend of the acceptance server
-    // (Arrival is in the seed); the tap, aim and playback below stay real.
+  ['Home Playing now', async (page, nav) => {
+    // Arrival is on the receiver, so Home lists it as that screen's Playing
+    // now row (carry-on's nowOn, answered by the seeded household backend of
+    // the acceptance server); the tap, aim and playback below stay real.
     // Leave and re-enter Home so it reads the list afresh.
     await page.getByTestId(nav('browse')).click();
     await page.getByTestId(nav('home')).click();
-    const content = page.getByTestId('home-tile-recent-plex:55854');
-    await expect(content).toBeVisible({ timeout: 10000 });
-    // Arrival is on the receiver, so the tile's disc pauses it there; a fresh
-    // start is the tile's ⋯ Play Now (a tap on its picture opens the info view).
+    const content = page.getByTestId('home-now-acceptance-media');
+    await expect(content).toContainText('Arrival', { timeout: 10000 });
+    // A fresh start here is the row's ⋯ Play Now (its Pause steers the receiver).
     await content.getByRole('button', { name: /More actions for/ }).click();
-    return { content, action: page.getByTestId('home-tile-recent-plex:55854-verb-playNow') };
+    return { content, action: page.getByTestId('home-now-acceptance-media-verb-playNow') };
   }],
 ];
 
@@ -184,7 +184,7 @@ for (const [name, viewport, phone] of viewports) {
       try {
         // This device first: an entry may leave its ⋯ menu open on the verb.
         await setLocalAim(sender, phone);
-        const { action, content } = await open(sender, area => `${phone ? 'app-tab' : 'app-nav'}-${area}`);
+        const { action, content, then } = await open(sender, area => `${phone ? 'app-tab' : 'app-nav'}-${area}`);
         await expect(content).toBeVisible();
         const route = sender.url();
         const before = receiverSnapshot(await receiverState(sender));
@@ -200,6 +200,7 @@ for (const [name, viewport, phone] of viewports) {
         expect(transports).toHaveLength(transportCount);
 
         await action.click();
+        if (then) await then.click();
         await answerSpotChooser(sender);
         await expect.poll(() => localPlays.length, { timeout: 30000 }).toBe(localPlayCount + 1);
         const newLocalPlay = localPlays.at(-1);

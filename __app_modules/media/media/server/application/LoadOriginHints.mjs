@@ -10,6 +10,10 @@
  * wake plus load is ~30-60 s). A hint is used once; later items of the same
  * queue are attributed at read time (see ScreenPlaybackService.startedBy).
  *
+ * A hint can also carry the load's play context (the `playContext` of its
+ * `itemAction`): a screen's Player reports its own, but a playback-hub speaker
+ * has no Player, so its ledger start takes the context from here (takeHint).
+ *
  * In memory only: a restart between load and start loses the hint, and the
  * row is written with origin null — never a wrong origin.
  */
@@ -17,7 +21,7 @@ const DEFAULT_WINDOW_MS = 3 * 60 * 1000;
 
 export class LoadOriginHints {
   #windowMs;
-  /** @type {Map<string, {origin:Object, at:number}>} */
+  /** @type {Map<string, {origin:Object|null, context:Object|null, at:number}>} */
   #hints = new Map();
 
   constructor({ windowMs = DEFAULT_WINDOW_MS } = {}) {
@@ -26,13 +30,15 @@ export class LoadOriginHints {
 
   /**
    * @param {string} deviceId - ledger device id
-   * @param {Object|null} origin - null clears any pending hint
+   * @param {Object|null} origin - null with no context clears any pending hint
    * @param {number} atEpoch
+   * @param {{context?: Object|null}} [opts] - the load's play context
    */
-  note(deviceId, origin, atEpoch) {
+  note(deviceId, origin, atEpoch, { context = null } = {}) {
     if (!deviceId) return;
-    if (!origin) { this.#hints.delete(deviceId); return; }
-    this.#hints.set(deviceId, { origin, at: atEpoch });
+    const ctx = context && typeof context === 'object' && !Array.isArray(context) ? context : null;
+    if (!origin && !ctx) { this.#hints.delete(deviceId); return; }
+    this.#hints.set(deviceId, { origin: origin || null, context: ctx, at: atEpoch });
   }
 
   /**
@@ -42,10 +48,22 @@ export class LoadOriginHints {
    * @param {number} atEpoch
    */
   take(deviceId, atEpoch) {
+    return this.takeHint(deviceId, atEpoch)?.origin ?? null;
+  }
+
+  /**
+   * The whole pending hint (origin and play context), consumed; null when
+   * none or too old.
+   * @param {string} deviceId
+   * @param {number} atEpoch
+   * @returns {{origin:Object|null, context:Object|null}|null}
+   */
+  takeHint(deviceId, atEpoch) {
     const hint = this.#hints.get(deviceId);
     if (!hint) return null;
     this.#hints.delete(deviceId);
-    return atEpoch - hint.at <= this.#windowMs ? hint.origin : null;
+    if (atEpoch - hint.at > this.#windowMs) return null;
+    return { origin: hint.origin, context: hint.context };
   }
 }
 

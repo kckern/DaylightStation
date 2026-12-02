@@ -1,5 +1,6 @@
 // deskModel.js — pure view rules for the progress strip above the home menu.
 import { polishStone } from '../modes/SheetMusic/polishAwards.js';
+import { GOLD_OPENS_TOMORROW } from '../modes/SheetMusic/passageRail.js';
 
 export const passageBars = (passage) => (passage ? `Bars ${passage.start + 1}–${passage.end + 1}` : '');
 
@@ -31,8 +32,16 @@ export function relativeTime(iso, now = Date.now()) {
 // Polish is the whole piece in time: open once every passage and every join below the top join is Gold.
 export const piecePolishing = (piece) => piece?.total > 0 && piece.polishReady === true;
 
+/**
+ * The passage a review rings on the map: its own, or for a join (the desk's passages are passages only) the passage it starts
+ * on. The card still opens the reviewed unit itself (`card.opens`).
+ */
+const reviewFocus = (piece, review) => piece.passages?.find((passage) => passage.id === review.passageId)
+  ?? piece.passages?.find((passage) => passage.start === review.start) ?? null;
+
 export function pieceFocus(piece) {
   const byId = (id) => piece.passages.find((passage) => passage.id === id) ?? null;
+  if (piece.next?.review) return reviewFocus(piece, piece.next) ?? byId(piece.nextPassageId) ?? piece.passages[0] ?? null;
   return byId(piece.next?.passageId) ?? byId(piece.nextPassageId) ?? piece.passages[0] ?? null;
 }
 
@@ -50,9 +59,23 @@ export function stripCards({ pieces, courses }) {
     const piece = deskPlayer?.piece ?? null;
     const course = coursePlayer?.courses?.[0] ?? null;
     const name = deskPlayer?.name ?? coursePlayer?.name ?? userId;
+    // A due review queued first in another piece is its own Quick check card (Stage 5), beside the child's piece card, which is
+    // unchanged (an assigned "Start here" piece included). Reached by the tabs and the swipe like the others; shown first.
+    const check = deskPlayer?.reviewPiece?.review ? deskPlayer.reviewPiece : null;
     const cards = [];
-    if (piece) cards.push({ key: `${userId}:piece`, userId, name, kind: 'piece', at: piece.practicedAt ?? '', piece, focus: piecePolishing(piece) ? null : pieceFocus(piece) });
+    if (piece) {
+      const focus = piecePolishing(piece) ? null : pieceFocus(piece);
+      // A piece whose own next step is a review opens that unit (a join included); otherwise the ringed passage.
+      cards.push({ key: `${userId}:piece`, userId, name, kind: 'piece', at: piece.practicedAt ?? '', piece, focus,
+        opens: piece.next?.review ? piece.next.passageId : focus?.id });
+    }
     if (course) cards.push({ key: `${userId}:course`, userId, name, kind: 'course', at: course.lastPlayedAt ?? coursePlayer?.lastPlayedAt ?? '', course });
+    if (check) {
+      // Its time is the child's latest card's, and it leads the list, so it is the card shown until the child picks another.
+      const at = [check.practicedAt ?? '', ...cards.map((card) => card.at)].map(String).sort().at(-1) ?? '';
+      cards.unshift({ key: `${userId}:review`, userId, name, kind: 'review', at, piece: check, review: check.review, quickCheck: true,
+        focus: reviewFocus(check, check.review), opens: check.review.passageId });
+    }
     return { latest: cards.map((card) => String(card.at)).sort().at(-1) ?? '', cards };
   }).filter((child) => child.cards.length)
     .sort((x, y) => y.latest.localeCompare(x.latest))
@@ -99,6 +122,7 @@ export const lessonTitle = (title) => {
  * episode's still says which lesson is next.
  */
 export function cardBadge(card) {
+  if (card.quickCheck || card.piece?.next?.review) return { level: 'silver', label: 'Quick check' };
   const { silver, total, polish, pieceSilver } = card.piece;
   if (piecePolishing(card.piece)) {
     if (polish?.diamond === true) return { level: 'diamond', label: 'Diamond' };
@@ -128,6 +152,9 @@ export function lessonNumber(course) {
 export function nextStep(card) {
   // An assigned piece (or a track's first score) not practised yet: the server sends it with no passages.
   if (card.kind === 'piece' && card.piece?.fresh === true) return 'Start here';
+  // A review names its own bars: a join's span is no passage on the desk.
+  if (card.kind === 'review') return passageBars(card.review);
+  if (card.kind === 'piece' && card.piece?.next?.review) return passageBars(card.piece.next);
   if (card.kind === 'piece') return piecePolishing(card.piece) ? 'Whole piece' : passageBars(card.focus);
   const number = lessonNumber(card.course);
   return number ? `Lesson ${number}` : '';
@@ -135,9 +162,16 @@ export function nextStep(card) {
 
 /**
  * What to do in those bars: the coach's next skill ("Settle into a beat"), from
- * the desk's `piece.next`. Nothing while polishing: the card opens Polish, not that skill.
+ * the desk's `piece.next`, or "Gold opens tomorrow" on the day the piece got Silver (`piece.goldOpensOn`).
+ * Nothing while polishing: the card opens Polish, not that skill.
  */
-export const nextSkill = (card) => (card.kind === 'piece' && !piecePolishing(card.piece) ? String(card.piece?.next?.label ?? '').trim() : '');
+export const nextSkill = (card) => {
+  if (card.kind === 'review') return String(card.review?.label ?? '').trim();
+  if (card.kind !== 'piece' || piecePolishing(card.piece)) return '';
+  const label = String(card.piece?.next?.label ?? '').trim();
+  // On the day the piece got Silver nothing is next until its Gold steps open: the same words as the Learn rail.
+  return label || (card.piece?.goldOpensOn ? GOLD_OPENS_TOMORROW : '');
+};
 
 /**
  * The card a swipe brings in: a swipe left shows the next card, right the one
@@ -210,6 +244,9 @@ export const coinSize = (count, extra = 0) => coinLayout(count, extra).size;
 
 // A passage's first certificate is Bronze; Silver is the piece played through (its joins).
 export const pieceCount = (piece) => `${piece.silver} of ${piece.total} Bronze`;
+
+/** A Quick check card's name for a screen reader: a due review in a piece other than the child's own. */
+export const quickCheckLabel = (name, title) => `${name}: Quick check: ${title}`;
 
 /** A piece card's name for a screen reader: the Silver count, and the Polish stone when it holds one. */
 export const pieceLabel = (name, piece) => {

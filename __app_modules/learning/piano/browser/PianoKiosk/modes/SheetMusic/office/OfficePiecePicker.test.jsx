@@ -57,6 +57,14 @@ describe('OfficePiecePicker', () => {
     expect(title.tagName).toBe('STRONG'); // the two-line clamp is the stylesheet's (.office-piece-key__title)
   });
 
+  it('a passage due for review draws its coin dull, as on the home strip and the Learn rail', () => {
+    const due = piece(1, 3, { bronze: 2 });
+    due.passages[0].due = true;
+    const { container } = draw([due]);
+    const coins = [...container.querySelectorAll('.office-piece-key__progress[data-coins] i svg')];
+    expect(coins.map((coin) => coin.classList.contains('is-dull'))).toEqual([true, false, false]);
+  });
+
   it('a passage map over 6 coins collapses to a count ("4 of 12 Bronze")', () => {
     const { container } = draw([piece(1, 6), piece(2, 12, { bronze: 4 })]);
     const [short, long] = container.querySelectorAll('.office-piece-key__progress');

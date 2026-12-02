@@ -13,6 +13,8 @@ const row = (id, label, members, o = {}) => ({ id, peekId: members[0] || id, mem
 vi.mock('../../../lib/hooks/useApiResource.js', () => ({ useApiResource: () => ({ data: payload, loading: false, error: null, reload: () => { reloads.n++; } }) }));
 // The player's review clips ask the app on their own; these tests count the page's own requests.
 vi.mock('./useReviewClips.js', () => ({ useReviewClips: () => {} }));
+// The review's playback decision asks Plex for metadata on its own; these tests count the page's own requests.
+vi.mock('./useReviewPlayback.js', () => ({ useReviewPlayback: () => ({ mode: 'transcode', reason: 'browser-cannot-play', startSeconds: null, fallBack: () => {} }) }));
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => { calls.push({ path, body, method }); return {}; } }));
 vi.mock('../../../../../__app_modules/media/media/browser/playback.mjs', () => ({ default: () => <div /> }));
 const { ContentFilterReview } = await import('./ContentFilterAdmin.jsx');
@@ -43,6 +45,7 @@ describe('refine from the review page', () => {
     payload = base(rows);
     render(ui());
     fireEvent.click(screen.getByRole('button', { name: 'L*rd' }));
+    // This film opens on the Refine tab: the bar there is one Refine button.
     fireEvent.click(within(document.querySelector('.cf-card-part')).getByRole('button', { name: /^Refine/ }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ kind: 'send-back', cues: ['l'] });
@@ -155,7 +158,7 @@ describe('refine from the review page', () => {
   it('a part being refined takes no verdict: A says to wait for the new timing', async () => {
     payload = base(rows, { job: { id: 'r1', kind: 'send-back', status: 'running', step: 'refine', cues: ['a'] } });
     render(ui());
-    key('a');
+    key('f');
     expect(await screen.findByText(/This part is being refined/)).toBeTruthy();
     expect(calls).toHaveLength(0);
   });

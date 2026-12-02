@@ -11,6 +11,8 @@
   // A join not yet played through: a socket ringed in the metal it is reaching for.
   &[data-state='socket'] &__disc { fill: var(--piano-bg); stroke: var(--piano-silver); stroke-width: 3; }
   &[data-ring='gold'] &__disc { stroke: var(--piano-gold); }
+  // A due unit (freshness): the same coin, its metal dulled in its own fills (LetterCoin `dull`), and no shine.
+  &.is-dull, &.is-dull * { animation: none; }
 }
 
 // One passage changing state: the old mark turns edge-on and the new one lands.

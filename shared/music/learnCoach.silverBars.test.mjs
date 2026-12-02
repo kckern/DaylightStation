@@ -137,7 +137,8 @@ describe('Silver bars: a certificate earned under the old bar keeps its coin but
   const oldPlan = planOf(1, OLD_SILVER_POLICY);
   // State as an old household has it: the achievement and counts, and no bar state (it did not exist).
   const oldState = (state) => { const { silverBar: _bar, silverFails: _fails, ...kept } = state; return kept; };
-  const earnedOld = () => oldState(play(undefined, oldPlan, check(oldPlan, 'p1'), take(0.85)));
+  // Silver earned under the old bar on an earlier day (an old household), so today's Gold is not held for it.
+  const earnedOld = () => oldState(play(undefined, oldPlan, check(oldPlan, 'p1'), take(0.85), '2026-11-30'));
   it('is the same task key under both policies, so the achievement is kept', () => {
     expect(check(plan, 'p1').key).toBe(check(oldPlan, 'p1').key);
     expect(check(plan, 'p1').key).toBe(JSON.stringify(['silver-check', 'files:t.mxl', 'c', 0, 3, ['rh', 'lh']]));

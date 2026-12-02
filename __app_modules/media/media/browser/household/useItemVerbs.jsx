@@ -32,7 +32,7 @@ export function isCollection(item) {
 }
 
 export function useItemVerbs() {
-  const { dispatch, dispatchLeafVerb, playContainerAsQueue, addContainerToQueue } = useContentDispatch();
+  const { dispatch, dispatchLeafVerb, playContainerAsQueue, playItemsAsQueue, addContainerToQueue } = useContentDispatch();
   const { push } = useNav();
   const household = useHouseholdActions();
   const nameFor = useScreenNamer();
@@ -77,9 +77,20 @@ export function useItemVerbs() {
         push('detail', { contentId: item.id });
         return 'detail';
       case 'playNow': {
-        const route = collection ? playContainerAsQueue(item.id, item, from) : playLeaf(item, ctx.entry, from);
+        // `ctx.targetIds`: one play somewhere else, picked from the
+        // destination list (the remembered destination stays).
+        const at = Array.isArray(ctx.targetIds) ? { ...from, targetIds: ctx.targetIds } : from;
+        const route = collection ? playContainerAsQueue(item.id, item, at) : playLeaf(item, ctx.entry, at);
         // A film nobody has chosen a screen for: ask where (Play on…).
         if (route === 'ask') { setOneShot({ kind: 'playOn', item, ...from }); return 'picker'; }
+        return route;
+      }
+      // `ctx.items`: several leaf items played as one queue, in order (History's ▶).
+      case 'playItems': {
+        const items = Array.isArray(ctx.items) && ctx.items.length ? ctx.items : [item];
+        const at = Array.isArray(ctx.targetIds) ? { ...from, targetIds: ctx.targetIds } : from;
+        const route = playItemsAsQueue?.(items, at);
+        if (route === 'ask') { setOneShot({ kind: 'playOn', item, items, ...from }); return 'picker'; }
         return route;
       }
       case 'playHere':
@@ -110,7 +121,7 @@ export function useItemVerbs() {
       default:
         return undefined;
     }
-  }, [dispatch, playLeaf, push, playContainerAsQueue, addContainerToQueue, dispatchLeafVerb, household, phoneKeeps]);
+  }, [dispatch, playLeaf, push, playContainerAsQueue, playItemsAsQueue, addContainerToQueue, dispatchLeafVerb, household, phoneKeeps]);
 
   const choose = useCallback((startAt, spot) => {
     const current = choice;

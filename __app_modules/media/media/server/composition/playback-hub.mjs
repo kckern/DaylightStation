@@ -23,9 +23,14 @@ export async function createPlaybackHubServices(config) {
     ? hubServiceCfg.request_timeout_sec
     : 2;
 
+  const commandTimeoutSec = typeof hubServiceCfg.command_timeout_sec === 'number'
+    ? hubServiceCfg.command_timeout_sec
+    : undefined;
+
   const gateway = new HttpPlaybackHubAdapter({
     baseUrl,
     requestTimeoutSec,
+    ...(commandTimeoutSec !== undefined && { commandTimeoutSec }),
     // The broadcaster owns outage reporting and recovery.  Keep the generic
     // transport's per-probe network error out of the production error stream;
     // otherwise a physically offline hub emits two alarming records every

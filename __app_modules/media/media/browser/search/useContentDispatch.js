@@ -64,9 +64,11 @@ import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { isShowItem } from "./showOn.js";
 import { usePlaybackQuality } from "../quality/PlaybackQualityProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
+import { aimKey } from "../habits/aimKey.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import { isContainerInput } from "../session/containerExpansion.js";
 import { mediaPlayContext, containerLaunch } from "../lib/mediaPlayContext.js";
+import { compactCollection } from '@shared-contracts/media/item-action.mjs';
 
 // Screens that apply an item action's start position: Media sessions (named
 // browsers, and screens commanded over the websocket). Others load by URL and
@@ -95,6 +97,9 @@ function withPlayContext(input, id, item, opts, { remote = false, resumed = fals
 // plays that START something teach where things are watched.
 const PLAY_KINDS = new Set(['playNow', 'shuffle']);
 
+// History's ▶ replays at most this many of a sitting's items (the server keeps 50).
+export const MAX_QUEUE_ITEMS = 50;
+
 const LOCAL_KIND = { playNow: 'play', shuffle: 'shuffle', add: 'add', playNext: 'playNext', playFirst: 'playFirst' };
 
 export function useContentDispatch() {
@@ -106,6 +111,13 @@ export function useContentDispatch() {
   const peek = useContext(PeekContext);
   const fleetDevices = useContext(FleetContext)?.devices ?? null;
   const { destinationFor, recordPlay } = usePlayDestination({ aimIds: targetIds });
+
+  // The aim's mode for a play on the aimed screens — a one-off pick of the
+  // aimed screen itself included; any other destination forks.
+  const aimedKey = aimKey(targetIds);
+  const modeFor = useCallback((dest) => (
+    dest.source === 'aim' || (dest.targetIds.length > 0 && aimKey(dest.targetIds) === aimedKey) ? mode : 'fork'
+  ), [mode, aimedKey]);
 
   // A local action's outcome: one quiet record naming the item "here".
   const confirmLocal = useCallback((kind, input) => recordLocal?.({
@@ -163,6 +175,14 @@ export function useContentDispatch() {
     const honoured = actionTargets.every(target => honoursStartPosition(target, fleetDevices));
     const resume = resumedFrom != null && honoured ? { startOver: true, resumedFrom } : {};
     input = withPlayContext(input, id, item, opts, { remote, resumed: resumedFrom != null });
+    // `opts.collectionItems`: several leaf items played as one queue, in order
+    // (playItemsAsQueue). The owner applies them as one item action.
+    const collectionItems = Array.isArray(opts.collectionItems) && opts.collectionItems.length
+      ? opts.collectionItems.map(entry => withPlayContext(
+        { ...(resultToQueueInput({ ...entry, id: entry.id }) ?? { contentId: entry.id, title: entry.title ?? null }), ...quality?.getOverrides(entry.id) },
+        entry.id, entry, opts, { remote, resumed: false, container: false },
+      ))
+      : undefined;
     if (PLAY_KINDS.has(kind)) {
       // Only choices teach: a screen picked (Play on…, Play here), the aim,
       // or the learned screen's own named ▶. A play that went here because
@@ -181,7 +201,8 @@ export function useContentDispatch() {
       execute: command => {
         castTo(actionTargets, oneOff ? 'fork' : mode, id, item?.title, {
           verb: ['add', 'playNext', 'playFirst'].includes(kind) ? 'queue' : 'play',
-          shuffle: kind === 'shuffle', itemAction: command, ...resume,
+          // Several items ride a GET query: each cut to its id and title, one shared context.
+          shuffle: kind === 'shuffle', itemAction: collectionItems ? compactCollection(command) : command, ...resume,
         });
         return { ok: true, pending: true, operationId: command.operationId };
       },
@@ -194,7 +215,12 @@ export function useContentDispatch() {
     // Older embedders expose just the queue facade. Keep their additive API
     // working while full Media owners always use the common operation seam.
     if (!destination) {
-      if (kind === 'playNow' || kind === 'shuffle') {
+      if ((kind === 'playNow' || kind === 'shuffle') && collectionItems) {
+        // As the owner does for a collection: played in its order, shuffle off.
+        config?.setShuffle?.(false);
+        queue.playNow(collectionItems[0], { clearRest: true });
+        for (const entry of collectionItems.slice(1)) queue.add(entry);
+      } else if (kind === 'playNow' || kind === 'shuffle') {
         if (kind === 'shuffle') config?.setShuffle?.(true);
         queue.playNow(input, { clearRest: !!opts.collection || kind === 'shuffle' });
       } else if (kind === 'playNext') queue.addUpNext?.(input);
@@ -204,7 +230,7 @@ export function useContentDispatch() {
       return 'local';
     }
     let attemptId = null;
-    executeItemAction({ kind, item: input, destination, operationId, options: {
+    executeItemAction({ kind, item: input, collectionItems, destination, operationId, options: {
       onStarted: () => {
         if (remote) return;
         // Undo is offered at tap time, on the outcome itself (RELY.4a).
@@ -293,7 +319,7 @@ export function useContentDispatch() {
     const dest = Array.isArray(opts.targetIds) ? { targetIds: opts.targetIds, source: 'chosen' } : destinationFor(item);
     if (dest.source === 'ask' && kind === 'playNow') return 'ask';
     if (dest.targetIds.length > 0) {
-      castTo(dest.targetIds, dest.source === 'aim' ? mode : 'fork', id, title, { verb: verb === 'add' ? 'queue' : 'play' });
+      castTo(dest.targetIds, modeFor(dest), id, title, { verb: verb === 'add' ? 'queue' : 'play' });
       return 'cast';
     }
     const input = withPlayContext((item && resultToQueueInput({ ...item, id: item.id ?? id }))
@@ -302,7 +328,7 @@ export function useContentDispatch() {
     else queue.add(input);
     confirmLocal(verb === 'playNow' ? 'playNow' : 'add', input);
     return 'local';
-  }, [mode, queue, castTo, controller, runAction, confirmLocal, quality, destinationFor]);
+  }, [modeFor, queue, castTo, controller, runAction, confirmLocal, quality, destinationFor]);
 
   // The ▶ verb on a container row: explicitly send the WHOLE container to
   // the current destination, replacing the queue. Same destination
@@ -315,10 +341,12 @@ export function useContentDispatch() {
     const { shuffle = false } = opts;
     if (controller || Object.keys(quality?.getOverrides(id) ?? {}).length) return runAction(shuffle ? 'shuffle' : 'playNow', id, { ...item, itemType: 'container' }, { collection: true, entry: opts.entry });
     const title = item?.title ?? null;
-    const dest = destinationFor(item);
+    // `opts.targetIds`: a one-off destination picked for this play (the
+    // destination list from a Play control's ▾ or a ▶'s right-click).
+    const dest = Array.isArray(opts.targetIds) ? { targetIds: opts.targetIds, source: 'chosen' } : destinationFor(item);
     if (dest.source === 'ask') return 'ask';
     if (dest.targetIds.length > 0) {
-      castTo(dest.targetIds, dest.source === 'aim' ? mode : 'fork', id, title, { shuffle });
+      castTo(dest.targetIds, modeFor(dest), id, title, { shuffle });
       return 'cast';
     }
     const input = withPlayContext((item && resultToQueueInput({ ...item, id: item.id ?? id }))
@@ -331,7 +359,18 @@ export function useContentDispatch() {
     queue.playNow(input, { clearRest: true });
     confirmLocal(shuffle ? 'shuffle' : 'playNow', input);
     return 'local';
-  }, [mode, queue, config, castTo, controller, runAction, confirmLocal, quality, destinationFor]);
+  }, [modeFor, queue, config, castTo, controller, runAction, confirmLocal, quality, destinationFor]);
+
+  // Several leaf items as one queue, in the order given (History's ▶ on a
+  // sitting): one item action whose `collectionItems` the owner applies with
+  // playNowMany, here or on a screen, the same seam a screen's batch add and
+  // Play on… use. The first item names the action; at most 50 are sent.
+  const playItemsAsQueue = useCallback((items, opts = {}) => {
+    const list = (Array.isArray(items) ? items : []).filter(entry => entry?.id).slice(0, MAX_QUEUE_ITEMS);
+    if (!list.length) return undefined;
+    if (list.length === 1) return runAction('playNow', list[0].id, list[0], opts);
+    return runAction('playNow', list[0].id, list[0], { ...opts, collectionItems: list });
+  }, [runAction]);
 
   // The + verb on a container row (Task 15): append the WHOLE container to
   // the current destination's queue instead of replacing it. Same
@@ -343,7 +382,7 @@ export function useContentDispatch() {
     const title = item?.title ?? null;
     const dest = destinationFor(item);
     if (dest.targetIds.length > 0) {
-      castTo(dest.targetIds, dest.source === 'aim' ? mode : 'fork', id, title, { verb: 'queue' });
+      castTo(dest.targetIds, modeFor(dest), id, title, { verb: 'queue' });
       return 'cast';
     }
     const input = withPlayContext((item && resultToQueueInput({ ...item, id: item.id ?? id }))
@@ -351,7 +390,7 @@ export function useContentDispatch() {
     queue.add(input);
     confirmLocal('add', input);
     return 'local';
-  }, [mode, queue, castTo, controller, runAction, confirmLocal, quality, destinationFor]);
+  }, [modeFor, queue, castTo, controller, runAction, confirmLocal, quality, destinationFor]);
 
   // Add to this queue (STEER.1b/AC7, RQ-STEER-22): one addition to one
   // screen's queue — a leaf or a whole container — without touching the aim.
@@ -363,8 +402,8 @@ export function useContentDispatch() {
   }, [runAction]);
 
   return useMemo(
-    () => ({ dispatch, dispatchLeafVerb, playContainerAsQueue, addContainerToQueue, addToScreen }),
-    [dispatch, dispatchLeafVerb, playContainerAsQueue, addContainerToQueue, addToScreen]
+    () => ({ dispatch, dispatchLeafVerb, playContainerAsQueue, playItemsAsQueue, addContainerToQueue, addToScreen }),
+    [dispatch, dispatchLeafVerb, playContainerAsQueue, playItemsAsQueue, addContainerToQueue, addToScreen]
   );
 }
 

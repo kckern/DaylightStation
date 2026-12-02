@@ -105,11 +105,31 @@
 .cf-approve[data-state='approved'], .cf-approve[data-state='ready'] { border-color: var(--ds-success); }
 .cf-review { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 30vw, 520px); gap: var(--ds-space-lg); align-items: stretch; }
 @media (max-width: 1000px) { .cf-review { grid-template-columns: minmax(0, 1fr); } }
-.cf-review__side { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--ds-space-sm); min-width: 0; min-height: 0; overflow: hidden; }
-// The film keeps a height that leaves room for the card below it at 900 px.
-.cf-review__player { aspect-ratio: 16 / 9; height: 100%; max-width: 100%; min-height: 0; justify-self: center; background: var(--ds-background); border-radius: var(--admin-radius-md); overflow: hidden; position: relative; }
-.cf-review__unfiltered { position: absolute; top: 10px; left: 10px; z-index: 5; padding: 3px 10px; border-radius: var(--admin-radius-sm); background: var(--ds-warning); color: #111; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; pointer-events: none; }
-.cf-review__player[data-unfiltered] { box-shadow: inset 0 0 0 2px var(--ds-warning); }
+// The review column (owner design 2026-12-01): the picture at 38 % of the height with the part's head
+// panel beside it, then the transport, the lanes, and the part in hand across the full width, where the
+// timing strip takes whatever height is left. The column is a size container: the picture is sized from
+// its height (cqh) and the fix row and decision bar narrow by its width.
+.cf-review__side { --cf-head-min: 180px; display: grid; container-type: size; gap: var(--ds-space-sm); min-width: 0; min-height: 0; overflow: hidden;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(160px, auto) 36px auto 20px minmax(96px, 1fr) 40px 48px 28px;
+  grid-template-areas: "video head" "transport transport" "lanes lanes" "caption caption" "strip strip" "fix fix" "decide decide" "status status"; }
+// 16:9 at 38 % of the column's height; a narrow column (1280 wide windows) keeps the head panel
+// readable, so there the picture is as wide as the column allows less the head's minimum. Row 1 is the
+// picture's height (the head is size-contained, so it stretches without growing the row).
+.cf-review__player { grid-area: video; align-self: start; aspect-ratio: 16 / 9; height: auto; min-height: 0;
+  width: max(284px, min(calc(38cqh * 16 / 9), calc(100cqw - var(--cf-head-min) - var(--ds-space-sm))));
+  background: var(--ds-background); border-radius: var(--admin-radius-md); overflow: hidden; position: relative; }
+.cf-review__side > .cf-transport { grid-area: transport; }
+.cf-review__side > .cf-timeline { grid-area: lanes; min-width: 0; }
+.cf-review__side > .cf-keybar { grid-area: status; min-width: 0; }
+.cf-review__side > .cf-review__empty { grid-column: 1 / -1; grid-row: caption / strip; }
+// A subtitles film with stretches Jev did not read: one line above the review, never in the grid.
+.cf-review__unread { flex: none; color: var(--ds-warning); }
+// Approve: the sign-off panel and the key bar take the part's rows, both columns.
+.cf-review__approve { grid-column: 1 / -1; grid-row: caption / status; min-height: 0; display: flex; flex-direction: column; gap: var(--ds-space-sm); overflow: hidden; }
+.cf-review__approve > .cf-approve { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; }
+.cf-review__original { position: absolute; top: 10px; left: 10px; z-index: 5; padding: 3px 10px; border-radius: var(--admin-radius-sm); background: var(--ds-warning); color: #111; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; pointer-events: none; }
+.cf-review__player[data-original] { box-shadow: inset 0 0 0 2px var(--ds-warning); }
 // The review player only: a paused film is the frame under review, so nothing dims it. The Player's
 // pause overlay becomes a small "paused" badge in the corner (other players keep their scrim).
 .cf-review__player .loading-overlay.paused { inset: auto auto 10px 10px; top: auto; left: 10px; width: auto; height: auto; padding: 0; background: none; }
@@ -117,7 +137,9 @@
 .cf-review__player .loading-overlay.paused .loading-spinner { width: 28px; height: 28px; padding: 5px; box-sizing: border-box; border-radius: 6px; background: #111; /* data-color: media-chrome scrim over video */ cursor: default; pointer-events: none; }
 .cf-review__list { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .cf-review__list > * { flex-shrink: 0; }
-.cf-review__list > .cf-review__rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+// Positioned, so a row's absolutely placed parts (visually hidden text) scroll with it: without it they
+// hung below the window and the page itself scrolled at 1440 and 1280.
+.cf-review__list > .cf-review__rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; position: relative; }
 .cf-review__rows { display: flex; flex-direction: column; border-bottom: 1px solid var(--ds-border); }
 .cf-review__row { border-top: 1px solid var(--ds-border); border-left: 3px solid transparent; }
 .cf-review__row:hover { background: var(--ds-surface); }
@@ -177,13 +199,45 @@
 .cf-legend__group { display: flex; flex-direction: column; gap: 3px; }
 .cf-legend__item { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ds-text-high); }
 
-// The part in hand (Fable design 2026-11-22): one 280px panel of five fixed lines. Nothing in it
-// changes its height, so the page never scrolls and nothing below it moves.
-.cf-card-part { height: 280px; box-sizing: border-box; padding: 12px; display: grid; grid-template-rows: 44px 24px 72px 44px 40px; gap: 8px; min-width: 0; container-type: inline-size;
+// A boxed part panel (the new part, the sign-off panel): fixed rows, so nothing in it moves the page.
+.cf-card-part { box-sizing: border-box; padding: 12px; display: grid; gap: 8px; min-width: 0; min-height: 0;
   background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); border-left: 3px solid var(--ds-border); }
-.cf-card-part[data-family="audio"] { border-left-color: var(--cf-fx-audio); }
-.cf-card-part[data-family="picture"] { border-left-color: var(--cf-fx-picture); }
-.cf-card-part[data-family="skip"] { border-left-color: var(--cf-fx-skip); }
+// The part in hand (RowEditor) has no box of its own: its children sit on the review column's grid.
+// The head panel beside the picture carries the family colour; every row below has a fixed height
+// except the strip, so the page never scrolls and nothing moves.
+.cf-card-part--spread { display: contents; }
+.cf-card-part--spread > .cf-card-part__head { grid-area: head; contain: size; min-width: 0; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); border-left: 3px solid var(--ds-border); }
+.cf-card-part--spread > .cf-strip-caption { grid-area: caption; min-width: 0; }
+.cf-strip-caption { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-sm); min-width: 0; font-size: 12px; line-height: 20px; color: var(--ds-text-mid); }
+.cf-strip-caption__left { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-strip-caption__saving { flex: none; margin-left: auto; white-space: nowrap; }
+// What I / O will do (MarkMode.jsx, Task 10). Two colours carry the two meanings everywhere on the page:
+// the part in hand's blue (its band is --ds-accent) for "this part's edges", green for a new part (the
+// pending band on the lanes and the strip is the same green). Neither is an effect family's colour.
+.cf-review-page { --cf-mark-new: var(--ds-success); }
+.cf-markmode { display: inline-block; max-width: 100%; box-sizing: border-box; height: 20px; padding: 0 8px; vertical-align: top;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 18px;
+  border: 1px solid var(--ds-border); border-radius: 10px; color: var(--ds-text-mid); }
+.cf-markmode[data-mode="edges"] { border-color: var(--ds-accent); color: var(--ds-text-high); background: color-mix(in srgb, var(--ds-accent) 22%, transparent); }
+.cf-markmode[data-mode="new"] { border-color: var(--cf-mark-new); border-style: dashed; color: var(--cf-mark-new); }
+.cf-markmode[data-mode="pending"] { border-color: var(--cf-mark-new); background: var(--cf-mark-new); color: var(--ds-background); }
+.cf-markmode[data-mode="none"] { color: var(--ds-text-low); }
+.cf-card-part--spread > .cf-card-part__timing { grid-area: strip; min-height: 0; }
+.cf-card-part--spread > .cf-fix { grid-area: fix; }
+.cf-card-part--spread > .cf-card-part__actions { grid-area: decide; flex-wrap: nowrap; overflow: hidden; }
+.cf-card-part--spread > .cf-card-part__status { grid-area: status; }
+.cf-card-part[data-family="audio"], .cf-card-part[data-family="audio"] > .cf-card-part__head { border-left-color: var(--cf-fx-audio); }
+.cf-card-part[data-family="picture"], .cf-card-part[data-family="picture"] > .cf-card-part__head { border-left-color: var(--cf-fx-picture); }
+.cf-card-part[data-family="skip"], .cf-card-part[data-family="skip"] > .cf-card-part__head { border-left-color: var(--cf-fx-skip); }
+// In the head the identity wraps (effect, word, state) and the why line takes up to three lines.
+.cf-card-part__head .cf-card-part__identity { flex-wrap: wrap; row-gap: 8px; }
+.cf-card-part__head .cf-card-part__title { flex: 1 1 120px; }
+.cf-card-part__head .cf-card-part__facts { max-width: 100%; }
+.cf-card-part__head .cf-state { height: auto; min-height: 22px; padding: 3px 8px; white-space: normal; line-height: 16px; }
+.cf-card-part__head .cf-state__text { overflow: visible; text-overflow: clip; }
+.cf-card-part__head .cf-card-part__whytext { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .cf-card-part__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cf-card-part__fx { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--admin-radius-sm);
   border: 1px solid currentColor; font-size: 13px; font-weight: 700; color: var(--ds-text-mid); background: var(--ds-background); }
@@ -193,50 +247,129 @@
 .cf-card-part__fx:hover:not(:disabled) { background: var(--ds-surface-alt); }
 .cf-card-part__fx .cf-keybar__key { color: var(--ds-text-mid); }
 .cf-card-part__title { flex: 1 1 auto; min-width: 0; font-size: 15px; font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.cf-card-part__facts { flex: none; display: inline-flex; align-items: center; gap: 8px; }
-.cf-card-part__chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap;
-  color: var(--ds-text-mid); background: var(--ds-surface-alt); }
-// Neutral text; only the icon carries the timing colour (.cf-ico--timing).
-.cf-card-part__where { flex: none; width: 56px; text-align: right; font-size: 12px; color: var(--ds-text-mid); font-variant-numeric: tabular-nums; }
-.cf-card-part__step { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--admin-radius-sm); border: 1px solid var(--ds-border); color: var(--ds-text-high); }
-.cf-card-part__step:hover:not(:disabled) { background: var(--ds-surface-alt); }
-.cf-card-part__step:disabled { opacity: 0.35; cursor: default; }
+.cf-card-part__facts { flex: 0 1 auto; min-width: 0; max-width: 55%; display: inline-flex; align-items: center; gap: 8px; }
+// The part's state, once (PartState.jsx): one chip of fixed height whose word ellipsizes. Done and
+// warning colour the text; the rest are text tokens.
+.cf-state { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 22px; padding: 0 8px; box-sizing: border-box; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 22px; white-space: nowrap; color: var(--ds-text-mid); background: var(--ds-surface-alt); }
+.cf-state .cf-ico { flex: none; color: inherit; }
+.cf-state__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cf-state.is-busy { color: var(--ds-text-high); }
+.cf-state.is-neutral { color: var(--ds-text-high); }
+.cf-state.is-quiet { color: var(--ds-text-low); }
+.cf-state.is-done { color: var(--ds-success); }
+.cf-state.is-warn { color: var(--ds-warning); }
 .cf-card-part__why { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.cf-card-part__why > button { flex: none; } // Refine keeps its whole label and key; the sentence ellipsizes
+// The subtitle lines a part was read from (Task 8): small, quiet, in the head panel under the why line.
+// The head scrolls when they do not fit, so nothing else moves.
+.cf-card-part__evidence { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cf-card-part__evidence-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 16px; color: var(--ds-text-mid); }
+// One line each, so every timestamp shows; the full line is the item's tooltip.
+.cf-card-part__evidence-lines li { display: flex; gap: 8px; min-width: 0; white-space: nowrap; }
+.cf-card-part__evidence-at { flex: none; font-variant-numeric: tabular-nums; color: var(--ds-text-low); }
+.cf-card-part__evidence-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+// A narrow review column (the head is near its 180 px minimum): the why line gives way to the evidence.
+// It also packs closer (padding, gaps, line height), so three subtitle lines fit under it at 1280x800.
+@container (max-width: 780px) {
+  .cf-card-part--spread > .cf-card-part__head { padding: 8px 10px; gap: 4px; }
+  .cf-card-part__head .cf-card-part__identity { row-gap: 4px; }
+  .cf-card-part__head .cf-card-part__whytext { -webkit-line-clamp: 2; font-size: 13px; line-height: 18px; }
+  .cf-card-part__evidence, .cf-card-part__evidence-lines { gap: 0; }
+}
 .cf-part-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
 .cf-card-part__whytext { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ds-text-mid); }
-.cf-card-part__timing { display: grid; grid-template-columns: minmax(0, 1fr) 132px; gap: 10px; align-items: stretch; min-width: 0; }
+.cf-card-part__timing { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; min-width: 0; }
 .cf-card-part__nostrip { align-self: center; }
-.cf-card-part__save { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 6px; min-width: 0; }
-.cf-card-part__save .mantine-Button-root { min-width: 0; max-width: 100%; }
-.cf-card-part__save .mantine-Button-label, .cf-card-part__save .cf-card__btn { overflow: hidden; white-space: nowrap; }
-// In the narrow save column the label may ellipsize; the key hint never does.
-.cf-card-part__save .cf-card__btn { min-width: 0; max-width: 100%; }
+// The fix row (FixRow.jsx): one 40 px line that is always there. Closed, a quiet hint; open, the
+// two edges (time with - and +), one button per effect, the ways back. Nothing here is filled.
+.cf-fix { display: flex; align-items: center; gap: 6px; height: 40px; min-width: 0; overflow: hidden; box-sizing: border-box; }
+// The controls give way before the saving note does: the note never leaves the row.
+.cf-fix__controls { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: inherit; }
+.cf-fix__hint { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--ds-text-low); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cf-fix__hint .cf-keybar__key { margin-right: 4px; }
+.cf-fix__edge { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.cf-fix__chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; box-sizing: border-box; cursor: pointer;
+  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-sm); color: var(--ds-text-high); font: inherit; font-size: 13px; }
+.cf-fix__chip[aria-pressed="true"] { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
+.cf-fix__chip-name { font-weight: 600; color: var(--ds-text-mid); }
+.cf-fix__time { display: inline-block; min-width: 68px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cf-fix__step { flex: none; width: 32px; height: 32px; padding: 0; }
+.cf-fix__divider { flex: none; align-self: stretch; width: 1px; margin: 6px 4px; background: var(--ds-border); }
+.cf-fix .mantine-Button-root { flex: none; height: 32px; }
+.cf-fix__fx[aria-pressed="true"] { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
+.cf-fix__fx-in { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 13px; }
+.cf-fix__fx-in .cf-keybar__key { min-width: 16px; font-size: 10px; opacity: 0.55; background: transparent; border-color: currentColor; }
+// A narrow card keeps the row on one line: key hints go (titles keep them), then the edge's
+// buttons and chips tighten. The effects collapse into one Effect menu and the ways back shorten
+// (FixRow.jsx measures the row, NARROW_PX), so the row never needs to scroll.
+@container (max-width: 1100px) {
+  .cf-fix__fx-in .cf-keybar__key { display: none; }
+  .cf-fix { gap: 4px; }
+}
+@container (max-width: 600px) {
+  .cf-fix__step { width: 26px; }
+  .cf-fix__chip { padding: 0 6px; gap: 4px; }
+  .cf-fix__time { min-width: 62px; }
+  .cf-fix__divider { margin: 6px 2px; }
+  .cf-fix__back svg { display: none; }
+  .cf-fix .mantine-Button-root:not(.cf-fix__step) { padding: 0 7px; }
+}
 .cf-card__btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cf-card__btn .cf-keybar__key { flex: none; }
 .cf-card-part__btn .cf-keybar__key { opacity: 0.55; background: transparent; border-color: currentColor; }
 .cf-card-part__btn.is-secondary.is-gray { border-color: var(--ds-border); }
-.cf-card-part__btn.is-chosen { box-shadow: 0 0 0 2px currentColor; }
-.cf-card-part__actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
-.cf-card-part__play, .cf-card-part__verdicts { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
+.cf-card-part__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-width: 0; }
 .cf-card-part__btn { height: 40px; padding: 0 9px; font-size: 13px; }
 .cf-card-part__btn .cf-keybar__key { min-width: 16px; font-size: 10px; }
 .cf-card-part__btn.is-icon { padding: 0 8px; }
-.cf-card-part__verdicts .is-approve { min-width: 96px; }
+// The decision bar: Undo, More | the three verbs | Previous, "17 of 22", Next. Only Keep it filtered is filled.
+.cf-decide { flex: 1 1 560px; display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; }
+.cf-decide__spacer { flex: 1 1 auto; }
+.cf-decide__divider { flex: none; align-self: stretch; width: 1px; margin: 6px 8px; background: var(--ds-border); }
+.cf-decide__where { flex: none; padding: 0 4px; font-size: 13px; color: var(--ds-text-mid); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-decide .cf-card-part__btn { flex: none; white-space: nowrap; }
+.cf-decide .cf-card-part__btn.is-primary { background: var(--ds-accent); border-color: var(--ds-accent) }
+.cf-decide .cf-card-part__btn[aria-pressed="true"] { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
+.cf-decide .cf-card-part__btn.is-tool:disabled, .cf-decide .cf-card-part__btn.is-tool[data-disabled] { background: transparent; }
+.cf-card-part__btn.is-on { background: var(--ds-surface-alt); border-color: var(--ds-text-mid); }
+// With Undo showing the decision bar needs about 750 px with its key hints (measured at 1440, a 668 px
+// column, where Next was clipped), so below 780 px the hints go first (the titles keep the keys).
+@container (max-width: 780px) {
+  .cf-decide .cf-keybar__key { display: none; }
+}
 // A narrow card (1280 wide windows) keeps every button whole: the play buttons drop their key
 // labels (their tooltips still name the key) before anything is clipped.
 @container (max-width: 600px) {
-  .cf-card-part__play .cf-keybar__key { display: none; }
   .cf-card-part__btn { padding: 0 8px; }
+  // The decision bar takes its own line, keys hidden (titles keep them), and tightens to fit whole.
+  .cf-decide { flex: 1 1 100%; gap: 2px; }
+  .cf-decide .cf-keybar__key { display: none; }
+  .cf-decide .cf-card-part__btn { padding: 0 5px; }
+  .cf-decide__divider { margin: 6px 1px; }
+  .cf-decide__where { padding: 0 2px; }
+  // With Undo showing the bar is at its widest: Undo keeps its word, not its arrow, so Next stays whole.
+  .cf-decide__undo .cf-card__btn > svg { display: none; }
 }
 .cf-card-part__panel { display: flex; flex-direction: column; gap: 8px; }
-/* A part being added by hand (PartDraft.jsx): the part card's size, its fields on one line. */
-.cf-part-draft { grid-template-rows: 32px 56px 72px 44px 40px; }
+/* A part being added by hand (PartDraft.jsx): a boxed panel over the part's rows, its fields on one line. */
+.cf-review__side > .cf-part-draft { grid-column: 1 / -1; grid-row: caption / status; overflow: hidden; }
+.cf-part-draft { grid-template-rows: 32px 56px 20px minmax(72px, 1fr) 44px 40px; }
+.cf-part-draft__overlap { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--ds-warning); }
 .cf-part-draft .cf-card-part__identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cf-part-draft__fields { display: grid; grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 8px; align-items: end; min-width: 0; }
 .cf-part-draft__fields .mantine-SegmentedControl-root { align-self: end; }
 /* + Part under the film (not a slab): a small button with its key. */
-.cf-review__add { display: flex; align-items: center; gap: var(--ds-space-sm); min-height: 26px; }
+.cf-transport { display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; }
+.cf-transport__spacer { flex: 1 1 auto; }
+.cf-transport .cf-card-part__btn { flex: none; white-space: nowrap; height: 34px; }
+// Filtered | Original: green is the safe state, amber the one to watch (the filled amber keeps dark text).
+.cf-mode { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--ds-border); border-radius: var(--admin-radius-md); background: var(--ds-surface); flex: none; }
+.cf-mode .cf-keybar__key { margin: 0 4px 0 2px; opacity: 0.55; }
+.cf-mode__opt { height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--admin-radius-sm); background: transparent; color: var(--ds-text-mid); font: inherit; font-size: 13px; cursor: pointer; }
+.cf-mode__opt:disabled { cursor: default; opacity: 0.5; }
+.cf-mode__opt[aria-checked="true"][data-opt="filtered"] { color: var(--ds-success); border-color: var(--ds-success); background: var(--ds-surface); font-weight: 700; }
+.cf-mode__opt[aria-checked="true"][data-opt="original"] { color: #111; background: var(--ds-warning); border-color: var(--ds-warning); font-weight: 700; }
+.cf-mode[data-mode="original"] { border-color: var(--ds-warning); }
 .cf-card-part__status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--ds-border); padding-top: 6px; }
 .cf-card-part__status .cf-keybar { flex-direction: row; align-items: center; min-width: 0; }
 .cf-card-part__status .cf-keybar__message { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -247,28 +380,62 @@
 // in hand solid with white handles. A handle's hit is 20px and the full track height, biased outward
 // (Start reaches left, End right) so two close handles never cover each other.
 .cf-strip { min-width: 0; height: 100%; }
+.cf-strip { --cf-ruler-h: 26px; --cf-label-row-h: 18px; }
 .cf-strip__track { position: relative; height: 100%; box-sizing: border-box; background: var(--ds-background); border: 1px solid var(--ds-border); border-radius: var(--admin-radius-sm); cursor: pointer; touch-action: none; user-select: none; }
 .cf-strip__tick { position: absolute; top: 0; width: 1px; height: 5px; background: var(--ds-text-low); pointer-events: none; }
 .cf-strip__tick.is-major { height: 10px; background: var(--ds-text-mid); }
 .cf-strip__label { position: absolute; top: 11px; left: 3px; font-family: var(--ds-font-mono); font-size: 10px; line-height: 1; color: var(--ds-text-mid); white-space: nowrap; }
-.cf-strip__band { position: absolute; top: 30px; bottom: 8px; background: var(--ds-accent); border-radius: 3px; overflow: hidden; display: flex; align-items: center; box-sizing: border-box; padding: 0 6px; }
-.cf-strip__bandlabel { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 11px; font-weight: 600; line-height: 1; color: #fff; text-shadow: 0 0 2px rgba(0, 0, 0, 0.6); pointer-events: none; /* data-color: white label with dark halo on the band fill */ }
-.cf-card-part__autosave { text-align: center; }
+.cf-strip__band { position: absolute; top: var(--cf-ruler-h); bottom: 8px; background: var(--ds-accent); border-radius: 3px; overflow: hidden; display: flex; align-items: flex-start; box-sizing: border-box; padding: 0 6px; }
+.cf-strip__bandlabel { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 11px; font-weight: 600; line-height: var(--cf-label-row-h); color: #fff; text-shadow: 0 0 2px rgba(0, 0, 0, 0.6); pointer-events: none; /* data-color: white label with dark halo on the band fill */ }
 .cf-strip__band.is-neighbour { opacity: 0.6; background: var(--ds-text-low); }
 .cf-strip__band.is-neighbour.is-audio { background: var(--cf-fx-audio); }
 .cf-strip__band.is-neighbour.is-picture { background: var(--cf-fx-picture); }
 .cf-strip__band.is-neighbour.is-skip { background: var(--cf-fx-skip); }
+.cf-strip__band.is-overlap { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--ds-warning) 75%, transparent) 5px 8px); box-shadow: inset 0 0 0 1px var(--ds-warning); }
 .cf-strip__band.is-locked { background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(0, 0, 0, 0.35) 4px 8px); /* data-color: neutral hatch for a locked band */ }
 .cf-strip__saved { position: absolute; bottom: 2px; height: 3px; background: var(--ds-text-mid); pointer-events: none; }
 .cf-strip__saved.is-pending { background: var(--ds-warning); animation: ds-pending-pulse calc(var(--ds-motion-sweep) / 2) ease-in-out infinite alternate; }
 @media (prefers-reduced-motion: reduce) { .cf-strip__saved.is-pending { animation: none; } }
-.cf-strip__playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ds-warning); pointer-events: none; z-index: 1; }
+// A new part being marked (PendingMark.jsx): from its in point to the playhead, open at the live end
+// (no right edge; it fades into the playhead), with a flag at the in point. Alone (playhead not past
+// it yet) it is just the flag.
+.cf-strip__pending, .cf-timeline__pending { position: absolute; bottom: 0; pointer-events: none; z-index: 1; box-sizing: border-box;
+  border-left: 2px solid var(--cf-mark-new);
+  background: linear-gradient(to right, color-mix(in srgb, var(--cf-mark-new) 55%, transparent), color-mix(in srgb, var(--cf-mark-new) 8%, transparent)); }
+.cf-strip__pending { top: var(--cf-ruler-h); }
+.cf-timeline__pending { top: 0; }
+.cf-strip__pending::after, .cf-timeline__pending::after { content: ''; position: absolute; top: 0; left: 0; width: 9px; height: 8px; background: var(--cf-mark-new); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.cf-strip__pending[data-shape="flag"], .cf-timeline__pending[data-shape="flag"] { width: 0; margin-left: -1px; background: none; }
+.cf-strip__pending[data-clipped="true"], .cf-timeline__pending[data-clipped="true"] { border-left: 0; }
+.cf-strip__pending[data-clipped="true"]::after, .cf-timeline__pending[data-clipped="true"]::after { display: none; }
+// On the Film lane a pending mark is a line among dozens of teal ticks (review 2026-12-01: hard to find at
+// 1280): there it is a full-height text-high line with a large green flag outlined in text-high.
+.cf-timeline__lane[data-lane="film"] .cf-timeline__pending { border-left: 2px solid var(--ds-text-high); box-shadow: 2px 0 0 var(--cf-mark-new); z-index: 3; overflow: visible; }
+.cf-timeline__lane[data-lane="film"] .cf-timeline__pending::before { content: ''; position: absolute; top: 0; left: -1px; width: 15px; height: 14px; background: var(--ds-text-high); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.cf-timeline__lane[data-lane="film"] .cf-timeline__pending::after { top: 2px; left: 0; width: 11px; height: 10px; }
+.cf-timeline__lane[data-lane="film"] .cf-timeline__pending[data-clipped="true"]::before { display: none; }
+// The waveform (Task 13): in the band body (below the ruler and the band label row, above the 8 px floor), over the bands and under the
+// playhead and handles. The bands in it take their family colour mixed toward the page background, so the wave reads through them.
+.cf-strip__wave { position: absolute; left: 0; right: 0; top: calc(var(--cf-ruler-h) + var(--cf-label-row-h)); width: 100%; height: calc(100% - var(--cf-ruler-h) - var(--cf-label-row-h) - 8px); color: var(--ds-text-mid); pointer-events: none; }
+.cf-strip__track.has-wave .cf-strip__band { --band: var(--ds-accent); background-color: color-mix(in srgb, var(--band) 45%, var(--ds-background)); }
+.cf-strip__track.has-wave .cf-strip__band.is-neighbour { --band: var(--ds-text-low); opacity: 1; background-color: color-mix(in srgb, var(--band) 35%, var(--ds-background)); }
+.cf-strip__track.has-wave .cf-strip__band.is-neighbour.is-audio { --band: var(--cf-fx-audio); }
+.cf-strip__track.has-wave .cf-strip__band.is-neighbour.is-picture { --band: var(--cf-fx-picture); }
+.cf-strip__track.has-wave .cf-strip__band.is-neighbour.is-skip { --band: var(--cf-fx-skip); }
+.cf-strip.is-disabled .cf-strip__track.has-wave .cf-strip__band, .cf-strip.is-saving .cf-strip__track.has-wave .cf-strip__band { --band: var(--ds-text-low); }
+.cf-strip__playhead { position: absolute; top: var(--cf-ruler-h); bottom: 0; width: 2px; margin-left: -1px; background: var(--ds-warning); pointer-events: none; z-index: 1; }
+// The cap sits at the very top of the ruler (tick labels start 11 px down), so the line itself never crosses the ruler's text.
+.cf-strip__playhead::before { content: ''; position: absolute; top: calc(-1 * var(--cf-ruler-h)); left: -2.5px; width: 7px; height: 6px; border-radius: 0 0 3px 3px; background: var(--ds-warning); }
 .cf-strip__handle { position: absolute; top: 0; bottom: 0; width: 20px; cursor: ew-resize; touch-action: none; z-index: 2; }
 .cf-strip__handle.is-start { margin-left: -16px; }
 .cf-strip__handle.is-end { margin-left: -4px; }
-.cf-strip__handle::before { content: ''; position: absolute; top: 24px; bottom: 4px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); /* data-color: white drag handle with dark edge, readable on any band */ }
+.cf-strip__handle::before { content: ''; position: absolute; top: calc(var(--cf-ruler-h) + var(--cf-label-row-h)); bottom: 4px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); /* data-color: white drag handle with dark edge, readable on any band */ }
 .cf-strip__handle.is-start::before { left: 14px; }
 .cf-strip__handle.is-end::before { left: 2px; }
+.cf-strip__handle:not(.is-neighbour)::before { background: var(--ds-text-mid); }
+.cf-strip__handle.is-active::before { background: var(--ds-text-high); width: 6px; }
+.cf-strip__handle.is-active.is-start::before { left: 13px; }
+.cf-strip__handle.is-active.is-end::before { left: 1px; }
 .cf-strip__handle.is-neighbour::before { width: 2px; background: var(--ds-text-high); opacity: 0.8; }
 .cf-strip__handle:hover::before, .cf-strip__handle.is-dragging::before { background: var(--admin-accent-hover); }
 .cf-strip__handle:focus { outline: none; }
