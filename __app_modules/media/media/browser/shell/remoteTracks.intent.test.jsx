@@ -218,11 +218,18 @@ describe('Put it back (M25)', () => {
     render(<Providers><SessionControlsPanel target={{ deviceId: 'office' }} targetName="Office" /></Providers>);
     fireEvent.click(screen.getByTestId('remote-note-put-back'));
     await flush();
-    await refuse('cmd-1', 'PUT_BACK_UNAVAILABLE');
+    // As a screen refuses it (screenSessionControls putBack): its own error text plus the code.
+    await act(async () => {
+      ackRouter.resolve({ commandId: 'cmd-1', ok: false, error: 'Nothing to put back', code: 'PUT_BACK_UNAVAILABLE' });
+    });
     await flush();
     expect(screen.getByTestId('remote-note-put-back')).toBeInTheDocument();
-    expect(screen.getByTestId('screen-note-words-n1')).toHaveTextContent("Office didn't put it back");
-    expect(outcomes.recordLocal).toHaveBeenCalledWith(expect.objectContaining({ kind: 'control', phase: 'failed' }));
+    expect(screen.getByTestId('screen-note-words-n1')).toHaveTextContent(
+      "Can't put it back on Office: something newer is playing there, or it was too long ago",
+    );
+    expect(outcomes.recordLocal).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'control', phase: 'failed', reason: 'Something newer is playing there, or it was too long ago',
+    }));
   });
 
   it('the house row hides its Put it back at once too', async () => {

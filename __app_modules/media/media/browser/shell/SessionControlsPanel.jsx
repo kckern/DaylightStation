@@ -27,7 +27,7 @@ import mediaLog from "../logging/mediaLog.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 import { useIntent } from "../peek/useIntent.js";
 import { showsIntent, INTENT_SEND_DROPPED, INTENT_DROPPED_WORDS } from "../peek/intent.js";
-import { PUT_BACK_PREFIX } from "../peek/intentControls.js";
+import { PUT_BACK_PREFIX, PUT_BACK_REASONS } from "../peek/intentControls.js";
 import "./SessionControls.scss";
 
 export const SLEEP_MINUTE_CHOICES = [15, 30, 45, 60, 90];
@@ -178,7 +178,14 @@ export function SessionControlsPanel({ target, targetName = null }) {
   const notes = useMemo(() => (supports.notes ? (controls?.notes ?? []) : []), [controls?.notes, supports.notes]);
 
   const putBack = (note) => run('putBack', 'what was playing', async () => {
-    const result = await actions.putBack(note.id);
+    let result;
+    try {
+      result = await actions.putBack(note.id);
+    } catch (error) {
+      // The outcome says why in a person's words, not the screen's code.
+      if (PUT_BACK_REASONS[error?.code]) return { ok: false, code: error.code, error: PUT_BACK_REASONS[error.code] };
+      throw error;
+    }
     if (result?.ok !== false) {
       outcomes?.recordLocal?.({
         kind: 'undo', phase: 'confirmed', item: { title: 'what was playing' },

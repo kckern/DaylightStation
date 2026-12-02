@@ -10,6 +10,8 @@ import { deviceKind } from "../cast/castCopy.js";
 import { houseApi as defaultApi } from "./houseApi.js";
 import houseLog from "./houseLog.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
+// One source for why a Put it back was refused (also the intent's words).
+import { PUT_BACK_REASONS } from "../peek/intentControls.js";
 
 /**
  * Whether Stop may offer "and turn the screen off" (RQ-STEER-11, O4): only a
@@ -21,10 +23,6 @@ export function supportsScreenOff(device) {
   if (deviceKind(device) === 'speaker') return false;
   return !!(device.device_control || device.capabilities?.deviceControl);
 }
-
-const PUT_BACK_REASONS = {
-  PUT_BACK_UNAVAILABLE: 'Something newer is playing there, or it was too long ago',
-};
 
 function reasonOf(error) {
   const code = error?.code ?? error?.http?.code ?? null;

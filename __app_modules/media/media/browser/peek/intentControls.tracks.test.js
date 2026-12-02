@@ -54,6 +54,8 @@ describe('CONTROL_SPECS.tracks', () => {
   it('words name the screen; a refused track says why', () => {
     expect(say(spec.words.pending, { value: { subtitle: 's2' }, screen: 'Office' })).toBe("Changing Office's subtitles…");
     expect(say(spec.words.pending, { value: { audio: 'a2' }, screen: 'Office' })).toBe("Changing Office's audio…");
+    expect(say(spec.words.pending, { value: { subtitle: 's2', audio: 'a2' }, screen: 'Office' })).toBe("Changing Office's audio and subtitles…");
+    expect(say(spec.words.pending, { value: { subtitle: null }, screen: 'Office' })).toBe("Changing Office's subtitles…");
     expect(say(spec.words.contradicted, { screen: 'Office', code: 'UNKNOWN_TRACK' })).toBe("That track isn't available on Office");
     expect(say(spec.words.contradicted, { screen: 'Office' })).toBe("Office didn't take that change");
   });
@@ -101,7 +103,9 @@ describe('putBack:<noteId>', () => {
     const spec = controlSpec('putBack:n1');
     expect(spec.read(notesSnap([{ id: 'n1', putBack: offer }]))).toBe(true);
     expect(controlSpec('volume')).toBe(CONTROL_SPECS.volume);
-    expect(say(spec.words.pending, { screen: 'Office' })).toBe('Putting Office back…');
+    expect(say(spec.words.pending, { screen: 'Office' })).toBe('Putting it back on Office…');
     expect(say(spec.words.contradicted, { screen: 'Office' })).toBe("Office didn't put it back");
+    expect(say(spec.words.contradicted, { screen: 'Office', code: 'PUT_BACK_UNAVAILABLE' }))
+      .toBe("Can't put it back on Office: something newer is playing there, or it was too long ago");
   });
 });

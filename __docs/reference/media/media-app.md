@@ -364,6 +364,12 @@ send, words })`; adopting another control is that call plus its tolerance.
     isn't available on Office" under the bar (TransportBar), and any other
     "Office didn't take that change"; the panel variant shows the same words
     instead of its own copy. Reset with no words when the item changes.
+    Limit: the two kinds share one intent, so a subtitle pick the screen
+    refuses after a newer audio pick has superseded it loses its reason; the
+    newer intent then contradicts with the generic "Office didn't take that
+    change" once a report still lacks the subtitle. The pending cue names both
+    when both are asked ("Changing Office's audio and subtitles…"). This
+    device's own chips keep sending one microtask after the press.
   - **Quality…** (`quality`: the normalized quality asked for, read from the
     current item, whose quality fields playerSessionBridge spreads onto
     `currentItem`, with `qualityOverrides` once a change replaced them; met
@@ -380,9 +386,12 @@ send, words })`; adopting another control is that call plus its tolerance.
     `controlSpec`). The Remote's note (`SessionControlsPanel`) and the Devices
     row (`house/RowExtras.jsx` `RowNotes`) hide the button at once, so a second
     press is never offered, and keep it hidden past the ack until the screen's
-    report drops the offer. A refusal brings the button back with "Office
-    didn't put it back" on the Remote's note, and the outcome tray says why on
-    both. Single-shot: not serialized. The "Put back" outcome is still recorded
+    report drops the offer. Cue "Putting it back on Office…". A refusal brings
+    the button back with words on the Remote's note: for the screen's
+    `PUT_BACK_UNAVAILABLE` (its error text is "Nothing to put back") "Can't put
+    it back on Office: something newer is playing there, or it was too long
+    ago", else "Office didn't put it back"; the outcome tray gives the same
+    reason on both (`PUT_BACK_REASONS`, shared with `house/screenActions.js`). Single-shot: not serialized. The "Put back" outcome is still recorded
     on the ack.
   The session controls above send through Ser, one lane per control, so no
   session control waits for another: the session runner no longer has a

@@ -315,6 +315,16 @@ const QUALITY_REFUSALS = Object.freeze({
 export const PUT_BACK_PREFIX = 'putBack:';
 
 /**
+ * Why a screen refused a Put it back, by the ack's code (the screen's own
+ * error text is "Nothing to put back"): one source for the intent's words,
+ * the Remote's outcome and the house row's (house/screenActions.js).
+ */
+export const PUT_BACK_REASONS = Object.freeze({
+  PUT_BACK_UNAVAILABLE: 'Something newer is playing there, or it was too long ago',
+});
+const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/**
  * A note's Put it back, control `putBack:<noteId>`: `false` asked (the offer
  * gone), met once that note no longer offers it. A screen keeps the note
  * after putting it back and publishes its `putBack` as null
@@ -330,8 +340,10 @@ export function putBackSpec(noteId) {
     },
     matches: equal,
     words: Object.freeze({
-      pending: ({ screen }) => `Putting ${screen} back…`,
-      contradicted: ({ screen }) => `${screen} didn't put it back`,
+      pending: ({ screen }) => `Putting it back on ${screen}…`,
+      contradicted: ({ screen, code }) => (PUT_BACK_REASONS[code]
+        ? `Can't put it back on ${screen}: ${lowerFirst(PUT_BACK_REASONS[code])}`
+        : `${screen} didn't put it back`),
     }),
   });
 }
@@ -472,8 +484,12 @@ export const CONTROL_SPECS = Object.freeze({
     read: tracksOf,
     matches: tracksMatches,
     words: Object.freeze({
-      pending: ({ value, screen }) => (value && value.subtitle === undefined
-        ? `Changing ${screen}'s audio…` : `Changing ${screen}'s subtitles…`),
+      pending: ({ value, screen }) => {
+        const audio = value?.audio !== undefined;
+        const subtitle = value?.subtitle !== undefined;
+        if (audio && subtitle) return `Changing ${screen}'s audio and subtitles…`;
+        return audio ? `Changing ${screen}'s audio…` : `Changing ${screen}'s subtitles…`;
+      },
       contradicted: ({ screen, code }) => TRACK_REFUSALS[code]?.(screen) ?? `${screen} didn't take that change`,
     }),
   }),

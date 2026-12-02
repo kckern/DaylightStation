@@ -17,7 +17,7 @@ vi.mock("../../../../../__capabilities/content-catalog/browser/picker.mjs", () =
   ),
 }));
 
-import { PlayerFeatureControls, useSlideshowStopGuard } from "./PlayerFeatureControls.jsx";
+import { PlayerFeatureControls, TrackButtons, useSlideshowStopGuard } from "./PlayerFeatureControls.jsx";
 import { getLocalPlayerFeatures, __resetLocalPlayerFeatures } from "../session/localPlayerFeatures.js";
 
 const REMOTE = { deviceId: 'livingroom-tv' };
@@ -69,6 +69,21 @@ describe('subtitles and audio language (STEER.12a)', () => {
     fireEvent.click(screen.getByTestId('pf-audio'));
     fireEvent.click(await screen.findByTestId('pf-audio-9'));
     await waitFor(() => expect(setTracks).toHaveBeenCalledWith({ audio: '9' }));
+  });
+
+  it("the bar's chips on this device send one microtask after the press, as before (no intent here)", async () => {
+    const local = getLocalPlayerFeatures();
+    const setTracks = vi.fn(() => ({ ok: true }));
+    local.bindPlayer({ setTracks });
+    session.snapshot = { state: 'playing', currentItem: { contentId: 'plex:1', format: 'dash_video' } };
+    wrap(<TrackButtons target="local" />);
+    act(() => local.setTrackState({ ...tracks, contentId: 'plex:1' }));
+    fireEvent.click(screen.getByTestId('pf-subtitles'));
+    const option = await screen.findByTestId('pf-subtitle-1278358');
+    fireEvent.click(option);
+    expect(setTracks).not.toHaveBeenCalled();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(setTracks).toHaveBeenCalledWith({ subtitle: '1278358' });
   });
 
   it('ignores track state that belongs to a previous item', () => {

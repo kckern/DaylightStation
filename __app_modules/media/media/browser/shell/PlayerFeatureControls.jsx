@@ -218,9 +218,13 @@ export function TrackButtons({ target, snapshot: snapshotOverride = null }) {
   if (!showSubs && !showAudio) return null;
   const select = (sel) => {
     mediaLog.playerFeature({ feature: 'tracks', action: 'select', target: targetName });
-    // Sent in the press itself, so a screen's asked track shows at once.
+    // A screen's pick is sent in the press itself, so its asked track shows at
+    // once; this device's own (no intent) keeps its one-microtask deferral.
     let sending;
-    try { sending = f.setTracks(sel); } catch (error) { sending = Promise.reject(error); }
+    if (f.isLocal) sending = Promise.resolve().then(() => f.setTracks(sel));
+    else {
+      try { sending = f.setTracks(sel); } catch (error) { sending = Promise.reject(error); }
+    }
     settle(sending).then((result) => {
       if (result.ok === false) mediaLog.playerFeatureFailed({ feature: 'tracks', action: 'select', target: targetName, code: result.code ?? null });
     });
