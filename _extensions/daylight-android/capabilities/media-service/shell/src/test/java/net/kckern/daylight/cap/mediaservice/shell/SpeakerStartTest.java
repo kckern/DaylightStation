@@ -128,6 +128,18 @@ public class SpeakerStartTest {
         assertEquals("an answer resets the count", SpeakerStart.StandIn.Step.KEEP, t.read(null, 0));
     }
 
+    @Test public void aSpeakerStuckLoadingEndsTheStandInLikePaused() throws Exception {
+        SpeakerStart.StandIn s = new SpeakerStart.StandIn();
+        assertEquals(SpeakerStart.StandIn.Step.KEEP, s.read(state("loading"), 0));
+        assertEquals(SpeakerStart.StandIn.Step.KEEP, s.read(state("loading"), SpeakerStart.StandIn.PAUSED_MAX_MS - 1));
+        assertEquals("a hub stuck loading never keeps the notice for ever", SpeakerStart.StandIn.Step.END_PAUSED,
+                s.read(state("loading"), SpeakerStart.StandIn.PAUSED_MAX_MS));
+        SpeakerStart.StandIn p = new SpeakerStart.StandIn();
+        p.read(state("loading"), 0);
+        assertEquals("playing restarts the clock", SpeakerStart.StandIn.Step.KEEP, p.read(state("playing"), 1));
+        assertEquals(SpeakerStart.StandIn.Step.KEEP, p.read(state("loading"), SpeakerStart.StandIn.PAUSED_MAX_MS));
+    }
+
     @Test public void theStandInGoesWhenTheSpeakerStopsAndStaysWhilePaused() throws Exception {
         SpeakerStart.StandIn s = new SpeakerStart.StandIn();
         assertEquals(SpeakerStart.StandIn.Step.KEEP, s.read(state("ended"), 0));

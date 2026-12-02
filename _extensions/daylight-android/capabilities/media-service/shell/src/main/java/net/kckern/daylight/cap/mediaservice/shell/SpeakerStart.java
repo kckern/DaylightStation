@@ -44,7 +44,8 @@ final class SpeakerStart {
      * The stand-in notice's reads of the speaker (main thread). A read that finds it stopped
      * (SpeakerStart.stopped) counts towards STANDIN_MISSES; playing, paused or loading resets
      * that; a read with no answer counts towards STANDIN_UNANSWERED, so the notice never stays
-     * up for ever while home cannot be reached. Paused is kept (with a Play button), never ended.
+     * up for ever while home cannot be reached. Paused (with a Play button) or any other state that
+     * is not playing is kept up to PAUSED_MAX_MS, then the notice goes.
      */
     static final class StandIn {
         /** A speaker paused this long has been left: the notice goes, as the remote rests after ten idle minutes. */
@@ -66,7 +67,10 @@ final class SpeakerStart {
             }
             stopped = 0;
             paused = snap.reach == ScreenSnapshot.Reach.PLAYING_OR_PAUSED && "paused".equals(snap.state);
-            if (!paused) { pausedSince = -1; return Step.KEEP; }
+            // Only playing keeps the notice without limit: paused, and any other answered state
+            // (loading, buffering, stalled, none) a hub could stay stuck in, runs the same clock.
+            boolean playing = snap.reach == ScreenSnapshot.Reach.PLAYING_OR_PAUSED && "playing".equals(snap.state);
+            if (playing) { pausedSince = -1; return Step.KEEP; }
             if (pausedSince < 0) pausedSince = now;
             return now - pausedSince >= PAUSED_MAX_MS ? Step.END_PAUSED : Step.KEEP;
         }
