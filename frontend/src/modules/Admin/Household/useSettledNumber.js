@@ -28,6 +28,7 @@ export function useSettledNumber({ field, tolerance = 0, wordsFor }) {
   if (!settleRef.current) settleRef.current = createSettle({});
   const editedRef = useRef(false);
   const actualRef = useRef(null);
+  const adoptedTokenRef = useRef(null);
   const [value, setValue] = useState('');
   const [words, setWords] = useState('');
   const [active, setActive] = useState(false);
@@ -36,13 +37,18 @@ export function useSettledNumber({ field, tolerance = 0, wordsFor }) {
     const view = settleRef.current.view();
     if (view.phase === 'contradicted') {
       setWords(view.words || '');
-      if (isNumber(view.actual)) { editedRef.current = false; setValue(Number(view.actual)); }
+      // Adopt the actual once per contradiction, and never over an edit typed meanwhile.
+      if (adoptedTokenRef.current !== view.token) {
+        adoptedTokenRef.current = view.token;
+        logger().info('settled-number.contradicted', { field, target: view.target, actual: view.actual, reason: view.reason });
+        if (!editedRef.current && isNumber(view.actual)) setValue(Number(view.actual));
+      }
     } else {
       setWords('');
       if (view.phase === 'idle' && !editedRef.current && isNumber(actualRef.current)) setValue(Number(actualRef.current));
     }
     setActive(view.phase !== 'idle');
-  }, []);
+  }, [field]);
 
   useEffect(() => {
     if (!active) return undefined;

@@ -143,6 +143,21 @@ describe('FullyKioskConsole', () => {
     await waitFor(() => expect(input().value).toBe('41'));
   });
 
+  it('an edit typed during the "didn\'t change" window is not overwritten', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderConsole();
+    await ready();
+    const input = () => screen.getByLabelText('Brightness');
+    fireEvent.change(input(), { target: { value: '40' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Apply' })[0]);
+    await waitFor(() => expect(api.action).toHaveBeenCalledWith('tablet', 'set-brightness', { level: 40 }));
+    await act(async () => { vi.advanceTimersByTime(16000); });
+    expect(await screen.findByText(/brightness didn't change/)).toBeTruthy();
+    fireEvent.change(input(), { target: { value: '77' } });
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(input().value).toBe('77');
+  });
+
   it('a status read never overwrites an unsaved brightness edit', async () => {
     renderConsole();
     await ready();

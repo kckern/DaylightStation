@@ -185,8 +185,8 @@ function DeviceConsole({ deviceId }) {
   const [actionError, setActionError] = useState('');
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
   const deviceLabel = status?.device?.name || deviceId;
-  const brightnessWords = useCallback((target) => `${deviceLabel}'s brightness didn't change`, [deviceLabel]);
-  const volumeWords = useCallback((target) => `${deviceLabel}'s volume didn't change`, [deviceLabel]);
+  const brightnessWords = useCallback(() => `${deviceLabel}'s brightness didn't change`, [deviceLabel]);
+  const volumeWords = useCallback(() => `${deviceLabel}'s volume didn't change`, [deviceLabel]);
   const brightness = useSettledNumber({ field: 'brightness', tolerance: 2, wordsFor: brightnessWords });
   const volume = useSettledNumber({ field: 'volume', tolerance: 2, wordsFor: volumeWords });
   const { read: readBrightness } = brightness;
