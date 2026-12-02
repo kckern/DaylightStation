@@ -26,4 +26,21 @@ describe('item-declared library kind', () => {
     const items = [{ metadata: { libraryKind: 'books' } }, { metadata: { librarySectionTitle: 'Music' } }];
     expect(isOrderedWork(items, kinds)).toBe(false);
   });
+  it('a declared kind is trimmed and case-folded', () => {
+    expect(libraryKindOf({ metadata: { libraryKind: ' Books ' } }, kinds)).toBe('books');
+  });
+  it('a non-string declared kind is ignored: the library decides', () => {
+    expect(libraryKindOf({ metadata: { libraryKind: 7, librarySectionTitle: 'Music' } }, kinds)).toBe('music');
+    expect(libraryKindOf({ metadata: { libraryKind: { a: 1 } } }, kinds)).toBe(null);
+  });
+  it('no metadata, or no item: no kind', () => {
+    expect(libraryKindOf({ metadata: null }, kinds)).toBe(null);
+    expect(libraryKindOf(undefined, kinds)).toBe(null);
+  });
+  it('a declared kind wins over the configured library', () => {
+    expect(libraryKindOf({ metadata: { libraryKind: 'books', librarySectionTitle: 'Music' } }, kinds)).toBe('books');
+  });
+  it('declared music is not an ordered work', () => {
+    expect(isOrderedWork([{ metadata: { libraryKind: 'music' } }], new Map())).toBe(false);
+  });
 });

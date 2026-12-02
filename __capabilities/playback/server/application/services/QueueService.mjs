@@ -16,7 +16,8 @@ export class QueueService extends QueuePolicy {
    * @param {Object} deps
    * @param {() => Object|null} [deps.libraryKinds] - the household media config's
    *   `play_on_demand.library_kinds` (library title or section id → music|books|talks),
-   *   read on every queue so a config reload applies. Without it nothing is an ordered work.
+   *   read on every queue so a config reload applies. Without it only items that declare
+   *   `metadata.libraryKind` (books|talks) are ordered works.
    */
   constructor({ mediaProgressMemory, classifier, random, libraryKinds = null } = {}) {
     super();

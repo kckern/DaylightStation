@@ -71,10 +71,10 @@ export function libraryKindOf(item, kinds) {
  */
 export function isOrderedWork(items, kinds) {
   if (!Array.isArray(items) || items.length === 0) return false;
-  const known = kinds ?? new Map();
+  const kindMap = kinds ?? new Map();
   let ordered = 0;
   for (const item of items) {
-    const kind = libraryKindOf(item, known);
+    const kind = libraryKindOf(item, kindMap);
     if (kind == null) continue;
     if (!ORDERED_LIBRARY_KINDS.has(kind)) return false;
     ordered += 1;
