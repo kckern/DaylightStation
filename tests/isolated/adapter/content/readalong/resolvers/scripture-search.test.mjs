@@ -132,3 +132,25 @@ describe('ScriptureResolver.search — the Bible still works, and the version ap
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });
+
+// The reference parser is asked only about text shaped like a reference, and every dash
+// between a word and a number reads as a space (2026-12-01 review: an em dash slipped
+// past the hyphen-only rule).
+describe('ScriptureResolver.search — only reference-shaped text reaches the parser', () => {
+  it('text with words after the number answers fast', () => {
+    for (const q of ['abraham 1—heading', 'x—1 y', 'abraham–1 heading', 'foo-1 bar baz', 'a b c d e f 1 g']) {
+      const started = Date.now();
+      search(q);
+      expect(Date.now() - started, q).toBeLessThan(200);
+    }
+  });
+
+  it('references in every form still parse', () => {
+    expect(ids(search('John 3:16–18'))).toEqual(['scripture/nt/nirv/26122']);
+    expect(ids(search('1-nephi-2'))).toEqual(['scripture/bom/sebom/31123']);
+    expect(ids(search('alma-32'))).toEqual(['scripture/bom/sebom/34541']);
+    expect(ids(search('d&c-4'))).toEqual(['scripture/dc/readers/37769']);
+    expect(ids(search('1 ne 2 7'))).toEqual(['scripture/bom/sebom/31123']);
+    expect(ids(search('alma—32'))).toEqual(['scripture/bom/sebom/34541']);
+  });
+});

@@ -227,6 +227,22 @@ function slugify(text) {
     .replace(/^-+|-+$/g, '');
 }
 
+/** Longest text sent to the reference parser. */
+const REFERENCE_MAX_CHARS = 40;
+
+/**
+ * A reference's shape: an optional book number, up to five book words, a chapter, an
+ * optional verse (":", "." or a space before it) and an optional range ("1 ne 3 7",
+ * "john 3:16–18", "doctrine and covenants 4", "genesis 1-3").
+ */
+const REFERENCE_SHAPE = /^(?:[1-4]\s*)?[\p{L}&][\p{L}&.'’\p{Pd}]*(?:\s+[\p{L}&][\p{L}&.'’\p{Pd}]*){0,4}\s*\d{1,3}(?:\s*[:.\s]\s*\d{1,3})?(?:\s*\p{Pd}\s*\d{1,3}(?:\s*:\s*\d{1,3})?)?$/u;
+
+/** Whether text may be a scripture reference (the parser is asked about nothing else). */
+function looksLikeReference(text) {
+  const t = String(text || '').trim();
+  return t.length > 0 && t.length <= REFERENCE_MAX_CHARS && REFERENCE_SHAPE.test(t);
+}
+
 /** Short forms people type for a book whose slug spells it out. */
 const BOOK_ALIASES = {
   'd-and-c': 'doctrine-and-covenants',
@@ -564,11 +580,14 @@ export const ScriptureResolver = {
 
     // 1. A full reference (scripture-guide only answers when a chapter is given).
     let ref = null;
-    // A hyphen between a word and a number is read as a space: scripture-guide's parser
-    // backtracks for seconds on "abraham-1 heading" (6.6 s, the event loop held), and
-    // "1-nephi-3" reads the same either way. Ranges ("3:16-18") are digit-digit, untouched.
-    const refText = text.replace(/(\p{L})-(\d)/gu, '$1 $2').replace(/(\d)-(\p{L})/gu, '$1 $2');
-    try { ref = lookupReference(refText); } catch { ref = null; }
+    // Any dash between a word and a number is read as a space ("alma-32", "1-nephi-3",
+    // "d&c—4"); ranges ("3:16–18") are digit-dash-digit and stay. Then the parser is
+    // asked only about text shaped like a reference: scripture-guide backtracks for
+    // seconds on other text ("abraham-1 heading" took 6.6 s, the event loop held).
+    const refText = text.replace(/(\p{L})\p{Pd}(\d)/gu, '$1 $2').replace(/(\d)\p{Pd}(\p{L})/gu, '$1 $2');
+    if (looksLikeReference(refText)) {
+      try { ref = lookupReference(refText); } catch { ref = null; }
+    }
     if (ref?.verse_ids?.length > 0) {
       // A reference that names a verse ("John 3:16", "1 Nephi 3:7"): scripture-guide's
       // canonical form carries a colon only then. The first chapter carries the verse id
