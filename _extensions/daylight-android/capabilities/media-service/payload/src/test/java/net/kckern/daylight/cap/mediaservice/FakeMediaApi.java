@@ -75,7 +75,12 @@ class FakeMediaApi implements MediaApi {
         savedPlaylist = new JSONObject().put("title", title).put("items", items);
         return new JSONObject().put("ok", true).put("id", "menu:queue").put("title", title).put("count", items.length());
     }
-    @Override public JSONObject search(String text, int take) throws Exception { return answer("search", "search " + text + " " + take); }
+    /** Plex's half of a search fails as unreachable while the rest of home answers. */
+    volatile boolean plexDown;
+    @Override public JSONObject search(String text, int take) throws Exception {
+        if (plexDown) { calls.add("search " + text + " " + take); throw new IOException("plex unreachable"); }
+        return answer("search", "search " + text + " " + take);
+    }
     @Override public JSONObject audioLibraries() throws Exception { return answer("audio libraries", "audioLibraries"); }
     final List<String> hides = Collections.synchronizedList(new ArrayList<String>());
     volatile int hideStatus = 200;
@@ -171,6 +176,12 @@ class FakeMediaApi implements MediaApi {
     /** What the anchor route answers: 200 (the response for "text-anchor <id>", or {timing:{}}), 409, 5xx. */
     volatile int anchorStatus = 200;
     volatile String anchorWhy = "order";
+    /** Thrown by the anchor route when set (a send that never went out, or a timeout after sending). */
+    volatile IOException anchorThrows;
+    /** The threads the text searches ran on, and the most that ran at once. */
+    final List<String> textSearchThreads = Collections.synchronizedList(new ArrayList<String>());
+    private final java.util.concurrent.atomic.AtomicInteger textSearchesRunning = new java.util.concurrent.atomic.AtomicInteger();
+    final java.util.concurrent.atomic.AtomicInteger textSearchesAtOnce = new java.util.concurrent.atomic.AtomicInteger();
     final List<JSONObject> anchorBodies = Collections.synchronizedList(new ArrayList<JSONObject>());
 
     private void delay(String call) throws InterruptedException {
@@ -197,6 +208,7 @@ class FakeMediaApi implements MediaApi {
         String call = "text-anchor " + contentId;
         calls.add(call);
         if (down) throw new IOException("no route to host");
+        if (anchorThrows != null) throw anchorThrows;
         if (anchorStatus == 409) throw new Refused("text-anchor", 409, false, anchorWhy);
         if (anchorStatus != 200) throw new Refused("text-anchor", anchorStatus);
         anchorBodies.add(body);
@@ -212,7 +224,10 @@ class FakeMediaApi implements MediaApi {
     @Override public JSONObject searchText(String text, int take) throws Exception {
         String call = "search-text " + text;
         calls.add(call);
-        delay(call);
+        textSearchThreads.add(Thread.currentThread().getName());
+        int running = textSearchesRunning.incrementAndGet();
+        textSearchesAtOnce.accumulateAndGet(running, Math::max);
+        try { delay(call); } finally { textSearchesRunning.decrementAndGet(); }
         if (down) throw new IOException("no route to host");
         String body = responses.get(call);
         return new JSONObject(body == null ? "{\"items\":[]}" : body);

@@ -21,6 +21,8 @@ import java.util.List;
 final class PendingAnchors {
     static final int MAX = 200;
     private final File file;
+    /** How many wait, as last read or written; -1 until the file is first read. */
+    private int count = -1;
 
     PendingAnchors(File file) { this.file = file; }
 
@@ -62,9 +64,13 @@ final class PendingAnchors {
         return out;
     }
 
+    /** Whether none waits: from memory once the file has been read (asked on every flushSoon). */
     synchronized boolean isEmpty() {
-        JSONObject all = read();
-        return all == null || all.length() == 0;
+        if (count < 0) {
+            JSONObject all = read();
+            count = all == null ? 0 : all.length();
+        }
+        return count == 0;
     }
 
     private static String oldest(JSONObject all) {
@@ -81,13 +87,18 @@ final class PendingAnchors {
 
     /** The anchors, or null when the file exists, cannot be read and could not be set aside. */
     private JSONObject read() {
-        if (!file.isFile()) return new JSONObject();
-        try {
-            return new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-        } catch (Exception unreadable) {
-            File aside = new File(file.getParentFile(), file.getName() + ".unreadable-" + System.currentTimeMillis());
-            return file.renameTo(aside) ? new JSONObject() : null;
+        JSONObject all;
+        if (!file.isFile()) all = new JSONObject();
+        else {
+            try {
+                all = new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+            } catch (Exception unreadable) {
+                File aside = new File(file.getParentFile(), file.getName() + ".unreadable-" + System.currentTimeMillis());
+                all = file.renameTo(aside) ? new JSONObject() : null;
+            }
         }
+        count = all == null ? 0 : all.length();
+        return all;
     }
 
     private void write(JSONObject all) throws Exception {
@@ -100,5 +111,6 @@ final class PendingAnchors {
             out.getFD().sync();
         }
         if (!tmp.renameTo(file)) throw new java.io.IOException("could not replace " + file.getName());
+        count = all.length();
     }
 }

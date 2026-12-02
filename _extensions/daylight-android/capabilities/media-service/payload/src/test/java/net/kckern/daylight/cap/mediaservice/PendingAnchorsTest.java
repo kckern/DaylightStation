@@ -65,4 +65,19 @@ public class PendingAnchorsTest {
         assertNotNull(aside);
         assertEquals(1, aside.length);
     }
+
+    @Test public void whetherAnyWaitIsHeldInMemory() throws Exception {
+        File file = new File(tmp.getRoot(), "a.json");
+        PendingAnchors p = new PendingAnchors(file);
+        assertTrue(p.isEmpty());
+        p.keep(anchor("talk:x", 1, 1, 1));
+        assertFalse(p.isEmpty());
+        assertTrue("read from the file once", new PendingAnchors(file).isEmpty() == false);
+        assertTrue(file.delete());
+        assertFalse("from memory, not the file", p.isEmpty());
+        p.keep(anchor("talk:x", 2, 1, 2));
+        p.sent("talk:x", 1);
+        p.sent("talk:x", 2);
+        assertTrue(p.isEmpty());
+    }
 }

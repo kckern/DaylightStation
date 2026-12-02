@@ -314,4 +314,126 @@ public class TextOpsTest {
         assertTrue(r.getBoolean("textLate"));
         assertNotNull(group(r, "albums"));
     }
+
+    // ── follow-up: own threads, Plex failing alone, warm revalidation, anchors not sent vs maybe sent ──
+
+    @Test public void theTextHalfRunsOnItsOwnBoundedThreadsAndNeverHoldsUpTheAuthors() throws Exception {
+        List<Thread> slow = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            String q = "slow" + i;
+            api.responses.put("search " + q + " 60", PLEX);
+            api.delayMs.put("search-text " + q, 2_000L);
+            Thread t = new Thread(() -> call(lookupOf(q)));
+            slow.add(t);
+            t.start();
+        }
+        Thread.sleep(100);
+        api.responses.put("search tolkien 60", "{\"items\":[{\"id\":\"plex:50\",\"title\":\"J. R. R. Tolkien\",\"itemType\":\"container\","
+                + "\"metadata\":{\"type\":\"artist\",\"librarySectionTitle\":\"Audiobooks\"}}]}");
+        api.responses.put("list plex:50 8 0", "{\"items\":[{\"id\":\"plex:51\",\"title\":\"The Hobbit\",\"itemType\":\"container\"}]}");
+        long started = System.nanoTime();
+        JSONObject r = call(lookupOf("tolkien"));
+        long tookMs = (System.nanoTime() - started) / 1_000_000;
+        assertTrue("the author's books still come: " + r, group(r, "books").toString().contains("The Hobbit"));
+        assertTrue("never past the text wait and the author fan-out: " + tookMs, tookMs < 4_000);
+        for (Thread t : slow) t.join(10_000);
+        assertTrue("at most two text searches at once: " + api.textSearchesAtOnce.get(), api.textSearchesAtOnce.get() <= 2);
+        synchronized (api.textSearchThreads) {
+            for (String name : api.textSearchThreads) assertEquals(MediaServiceCapability.TEXT_SEARCH_THREAD, name);
+        }
+    }
+
+    private static JSONObject lookupOf(String q) {
+        try { return new JSONObject().put("op", "lookup").put("query", q); } catch (Exception e) { throw new IllegalStateException(e); }
+    }
+
+    @Test public void plexFailingAloneLeavesTheTextHalfAndHomeIsNotOffline() throws Exception {
+        api.plexDown = true;
+        api.responses.put("search-text faith seed", scriptureHit());
+        JSONObject r = call(lookupOf("faith seed"));
+        assertTrue(r.getBoolean("plexLate"));
+        assertFalse(r.getBoolean("offline"));
+        assertFalse(r.has("reason"));
+        assertNotNull(group(r, "scripture"));
+        assertFalse("home answered: not marked down", cap.health.down(now));
+        // Not remembered: the next ask tries Plex again.
+        api.plexDown = false;
+        api.responses.put("search faith seed 60", PLEX);
+        assertNotNull(group(call(lookupOf("faith seed")), "albums"));
+    }
+
+    @Test public void bothHalvesFailingIsOffline() throws Exception {
+        api.plexDown = true;
+        api.delayMs.put("search-text faith seed", 3_000L);
+        JSONObject r = call(lookupOf("faith seed"));
+        assertTrue(r.getBoolean("offline"));
+        assertEquals("unreachable", r.getString("reason"));
+        assertTrue(cap.health.down(now));
+    }
+
+    @Test public void aWarmTextIsCheckedWithItsEtagAMinuteLaterAndTheNewerOneShowsAtTheNextOpen() throws Exception {
+        cap.start();
+        api.responses.put("text " + TALK, TEXT);
+        api.textEtags.put(TALK, "\"e1\"");
+        assertEquals("network", trackText(TALK).getString("from"));
+        now = 30_000;
+        assertEquals("warm", trackText(TALK).getString("from"));
+        Thread.sleep(50);
+        assertEquals("not within the minute", 1, count("text " + TALK));
+        api.responses.put("text " + TALK, TEXT.replace("\"r1\"", "\"r2\""));
+        api.textEtags.put(TALK, "\"e2\"");
+        now = 61_000;
+        JSONObject shown = trackText(TALK);
+        assertEquals("the reader keeps what it has", "r1", shown.getJSONObject("text").getString("rev"));
+        waitFor(() -> count("text " + TALK) == 2);
+        assertEquals("\"e1\"", api.textIfNoneMatch.get(1));
+        waitFor(() -> {
+            try { return "r2".equals(trackText(TALK).getJSONObject("text").getString("rev")); } catch (Exception e) { return false; }
+        });
+        assertEquals("\"e2\"", trackText(TALK).getString("etag"));
+    }
+
+    @Test public void afterTheWarmTextExpiresTheFetchSendsTheEtagAnd304ReusesIt() throws Exception {
+        api.responses.put("text " + TALK, TEXT);
+        api.textEtags.put(TALK, "\"e1\"");
+        trackText(TALK);
+        now = DetailCache.TTL_MS + 120_000;
+        JSONObject r = trackText(TALK);
+        assertEquals("network", r.getString("from"));
+        assertEquals(2, count("text " + TALK));
+        assertEquals("\"e1\"", api.textIfNoneMatch.get(1));
+        assertEquals("r1", r.getJSONObject("text").getString("rev"));
+        assertEquals("\"e1\"", r.getString("etag"));
+    }
+
+    @Test public void aFailedBackgroundCheckMarksHomeDown() throws Exception {
+        cap.start();
+        keep(TALK, "\"k1\"", TEXT);
+        api.down = true;
+        assertEquals("kept", trackText(TALK).getString("from"));
+        waitFor(() -> cap.health.down(now));
+    }
+
+    @Test public void theChecksRememberedAreOnlyTheLastMinutes() throws Exception {
+        api.responses.put("text talk:a/1", TEXT);
+        api.responses.put("text talk:a/2", TEXT);
+        trackText("talk:a/1");
+        trackText("talk:a/2");
+        assertEquals(2, cap.textCheckedSize());
+        now = 120_000;
+        cap.call(new JSONObject().put("op", "track-text").put("id", "talk:a/3"));
+        assertEquals(1, cap.textCheckedSize());
+    }
+
+    @Test public void anAnchorThatNeverWentOutIsQueuedAndOneThatTimedOutAfterSendingSaysItMayHaveGone() throws Exception {
+        api.anchorThrows = new net.kckern.daylight.core.backend.Http.NotSentException(new java.io.IOException("no route"));
+        JSONObject notSent = anchor(3, 4000);
+        assertEquals("queued", notSent.getString("sent"));
+        assertFalse(notSent.has("maybeSent"));
+        api.anchorThrows = new java.net.SocketTimeoutException("read timed out");
+        JSONObject maybe = anchor(4, 5000);
+        assertEquals("queued", maybe.getString("sent"));
+        assertTrue(maybe.getBoolean("maybeSent"));
+        assertEquals(2, cap.anchors().waiting().size());
+    }
 }
