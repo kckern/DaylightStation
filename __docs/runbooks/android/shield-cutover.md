@@ -15,6 +15,20 @@ can only block and recall. The microphone is the design's named risk: it goes
 first, and the sitting stops if it fails. Check that ADB reconnects after each
 reboot (`adb connect {device-address}:5555`); the rollback needs it.
 
+## The Shield as of 2026-12-01
+
+What the device is before the sitting starts. Step 1 records each of these; if
+any differs on the day, stop and find out why before going on.
+
+| What | State |
+|---|---|
+| Fully | The website build `1.61.4`, not the Play Store build. It was installed in place over the Play build with the same signing key, so its settings and grants were kept |
+| Tasker | Disabled (`pm disable-user`). It stays disabled through the sitting and through a rollback |
+| Accessibility | Button Mapper's service is off. Fully's `de.ozerov.fully/.MyAccessibilityService` is the only enabled accessibility service |
+| HOME | Projectivy, `com.spocky.projengmenu/.ui.home.MainActivity`, set with `cmd package set-home-activity`. Fully is not the home app on this device |
+| HOME watchdog | The backend keeps the default HOME on the component in the Shield's `devices.yml` entry, `device_control.home: {component, watch}`, today Projectivy. It repairs HOME over ADB every 5 minutes, and `devices.yml` is read once at backend start. See "Default home watchdog" in the [kiosk reference](../../reference/android/kiosk.md) |
+| Kocowa | `com.kocowa.android.tv` declares a HOME activity. An update to it can clear the default home and leave a chooser at the next Home press; the watchdog puts the configured HOME back |
+
 ## Placeholders
 
 | Placeholder | Meaning |
@@ -49,6 +63,8 @@ below means restarting the prod container, as in a deploy.
       Shield's configured kiosk start URL.
 - [ ] The private tokens file has the `shield` entry and an alias entry under
       `{backend-id}` (`shield: &shield ...`, `{backend-id}: *shield`).
+      TODO(tokens): device tokens are moving to Infisical from the Dropbox YAML;
+      this line changes once that is decided.
 - [ ] `./gradlew build --rerun-tasks`; `node tools/verify-build.mjs shield --legacy`.
 - [ ] The owner has decided: keep the overlay anchor if the mic needs it; provision
       `lease-gate` now or leave it idle; accept updates that need the remote.
@@ -57,16 +73,16 @@ below means restarting the prod container, as in a deploy.
 
 | # | Do | Go when | No-go: rollback |
 |---|---|---|---|
-| 1 | Backups: audio-bridge state and its working launch method (launcher activity or service, exact component and command) in the private sitting notes, supervision-guard provisioning if any, `fkb get`, `fkb get kioskAppWhitelist`, HOME resolution, the accessibility list; `adb -s <serial> shell pm list features` (confirm no `device_admin`) | saved, including the command to bring audio-bridge back | nothing changed |
-| 2 | Install (stage 2), home-candidate check; grants (stage 3) including `SYSTEM_ALERT_WINDOW` and `ACCESS_FINE_LOCATION` | unchanged HOME | `adb -s <serial> uninstall net.kckern.daylight.shield` |
+| 1 | Backups: audio-bridge state and its working launch method (launcher activity or service, exact component and command) in the private sitting notes, supervision-guard provisioning if any, `fkb get`, `fkb get kioskAppWhitelist`, HOME resolution (`adb -s <serial> shell cmd package resolve-activity --brief -c android.intent.category.HOME -a android.intent.action.MAIN`), the accessibility list (`adb -s <serial> shell settings get secure enabled_accessibility_services`, saved verbatim for the rollback), Fully's version (`adb -s <serial> shell dumpsys package de.ozerov.fully \| grep versionName`), Tasker's state (`adb -s <serial> shell pm list packages -d \| grep tasker`), the Shield's `device_control.home` block from the backend's `devices.yml`; `adb -s <serial> shell pm list features` (confirm no `device_admin`) | saved, including the command to bring audio-bridge back; each matches [the Shield as of 2026-12-01](#the-shield-as-of-2026-12-01) | nothing changed |
+| 2 | Install (stage 2), home-candidate check; grants (stage 3) including `SYSTEM_ALERT_WINDOW` and `ACCESS_FINE_LOCATION` | HOME still resolves to Projectivy | `adb -s <serial> uninstall net.kckern.daylight.shield` |
 | 3 | Whitelist this app in Fully (stage 4); start the Activity | page shows | restore the whitelist |
 | 4 | **Microphone first.** Follow the [handover](#microphone-handover) | `dd get /mic/status` shows `running: true`, `port: 8765` and no error. `acc --only mic.capture` gives the manual capture gate for step 5 | follow [microphone rollback](#microphone-rollback) and stop the sitting |
 | 5 | Run both [consumer checks](#microphone-capture-at-handover-and-after-each-cold-boot) with audio-bridge stopped | a five-minute Home Line call with audible speech both ways and a playable Weekly Review recording, each with PCM evidence | as step 4 |
 | 6 | `acc --active --launch com.retroarch.aarch64` (after the call; opens the emulator and returns) | no FAIL; `launch.app` sees the emulator in front and the kiosk returns | `dd foreground` |
-| 7 | Stage 8 proofs: `dd update <apk-url> <sha256>` twice (confirm on the TV each time); `acc --only reboot --reboot --reboot-wait 600` three times, power-cycling by hand when it says so (ADB check after each); `acc --only payload.bad,crash --restart --kill --serve-bad-payload {laptop-address}:{port}` | `reboot.survives` PASS 3 of 3; complete the [capture proof](#microphone-capture-at-handover-and-after-each-cold-boot) before proceeding after each reboot | stop the sitting and follow [microphone rollback](#microphone-rollback). Fully is still HOME |
+| 7 | Stage 8 proofs: `dd update <apk-url> <sha256>` twice (confirm on the TV each time); `acc --only reboot --reboot --reboot-wait 600` three times, power-cycling by hand when it says so (ADB check after each); `acc --only payload.bad,crash --restart --kill --serve-bad-payload {laptop-address}:{port}` | `reboot.survives` PASS 3 of 3; complete the [capture proof](#microphone-capture-at-handover-and-after-each-cold-boot) before proceeding after each reboot | stop the sitting and follow [microphone rollback](#microphone-rollback). Projectivy is still HOME |
 | 8 | Save the current control and volume blocks. Under `{backend-id}.content_control`, keep the host and set `provider: daylight-android`, `port: 8780`, `auth_ref: daylight-android`; set `volume.provider: daylight-android`; **restart the backend** | the admin console and a play from the menu reach the app; `prepareForContent` logs no mic restart loop | restore the saved control and volume blocks including the Fully port and auth reference, and restart the backend. If ending the sitting, use [rollback to Fully](#rollback-to-fully) |
-| 9 | Home and lockdown: `launcher.allowed` and `lockdown.allowedApps` from step 1; `dd lockdown home on`; `adb -s <serial> shell cmd package set-home-activity net.kckern.daylight.shield/net.kckern.daylight.cap.lockdown.shell.KioskHome`; force-stop Fully; `dd settings set lockdown.enabled true` | `locked: true`, `mode: app`, `homeIsKiosk: true` | [rollback to Fully](#rollback-to-fully) |
-| 10 | `acc --active --launch com.retroarch.aarch64`; then the MANUAL lines: Home, Recents, the assistant button, the remote's D-pad, select, back and play/pause against the `fkb.keyCapture` audit, controller pairing from the Controllers screen | no FAIL; each escape recalled | [rollback to Fully](#rollback-to-fully) |
+| 9 | Home, accessibility and lockdown. **First the watchdog:** in the backend's `devices.yml` set the Shield's `device_control.home.component` to `net.kckern.daylight.shield/net.kckern.daylight.cap.lockdown.shell.KioskHome` and **restart the backend**; without this the watchdog puts Projectivy back within 5 minutes. Then `launcher.allowed` and `lockdown.allowedApps` from step 1; `dd lockdown home on`; `adb -s <serial> shell cmd package set-home-activity net.kckern.daylight.shield/net.kckern.daylight.cap.lockdown.shell.KioskHome`; force-stop Fully; hand the accessibility slot to this app and take Fully's out: `adb -s <serial> shell settings put secure enabled_accessibility_services net.kckern.daylight.shield/net.kckern.daylight.cap.accessibility.shell.DaylightAccessibilityService` (the whole value: Fully's service is the only one in it, step 1); `dd settings set lockdown.enabled true`. Press Home on the remote once | `locked: true`, `mode: app`, `homeIsKiosk: true`, `a11yBound: true` in `dd get /lockdown`; `settings get secure enabled_accessibility_services` names this app's service only; the Home press reloads the start page and the log store has `kiosk.home-pressed` with `action: reload` (`webview.homeButton` is `reload` in `devices/shield.yml`); five minutes later HOME still resolves to the alias | [rollback to Fully](#rollback-to-fully) |
+| 10 | `acc --active --launch com.retroarch.aarch64`; then the MANUAL lines: Home (reloads the start page; two quick presses reload once), Recents, the assistant button, the remote's D-pad, select, back and play/pause against the `fkb.keyCapture` audit, controller pairing from the Controllers screen | no FAIL; each escape recalled | [rollback to Fully](#rollback-to-fully) |
 | 11 | Only with the lease provisioned: `dd settings set lease.endpoint …`, `lease.packageName …`, `lease.credential …`, then `lease.enabled true` | `acc --only lease` reads `configured true, ready true`; no lease: the game is recalled; with a lease: it runs | `dd settings set lease.enabled false` |
 | 12 | `acc --only reboot --reboot --reboot-wait 600` with lockdown on (power-cycle by hand); `acc --only logstore --log-store {log-store-url}` | `reboot.survives` PASS; complete the [capture proof](#microphone-capture-at-handover-and-after-each-cold-boot) with lockdown on | [rollback to Fully](#rollback-to-fully) |
 | 13 | The next day: make it permanent (stage 10 step 12). In `devices/shield.yml`: `cutover: done`, `lockdown.enabled` and `lockdown.required` `true`, `mic.enabled` `true`, and `lease.enabled` `true` only if the lease was provisioned at step 11. Complete the [permanent build qualification](kiosk-cutover.md#permanent-build-qualification). | Exact installed bytes pass the post-install workflow and cold-boot checks. Record approval and results. | Hold the soak and use the documented reversible recovery. |
@@ -96,11 +112,28 @@ below means restarting the prod container, as in a deploy.
 
 ### Rollback to Fully
 
-Follow [stage 11](kiosk-cutover.md#stage-11-rollback-to-fully) for a full rollback.
-Use step 1 of [microphone rollback](#microphone-rollback) at stage 11 step 3 to
-release the shared port. Use step 2 at stage 11 step 7 to restore audio-bridge.
-If the control API is unavailable, use the ADB recovery path and restore Fully's
-HOME as described in the [kiosk recovery instructions](kiosk-cutover.md#if-the-kiosk-is-dark-or-unreachable).
+Follow [stage 11](kiosk-cutover.md#stage-11-rollback-to-fully) for a full rollback,
+with these Shield differences:
+
+- **Before stage 11 step 4,** set the Shield's `device_control.home.component` in
+  the backend's `devices.yml` back to `com.spocky.projengmenu/.ui.home.MainActivity` (or set
+  `watch: false`) and **restart the backend**. While it still names the alias, the
+  watchdog puts this app back as HOME within 5 minutes.
+- **At stage 11 step 4,** the home app to restore is Projectivy, not Fully:
+  `dd lockdown home off`, then
+  `adb -s <serial> shell cmd package set-home-activity com.spocky.projengmenu/.ui.home.MainActivity`,
+  and resolve HOME to confirm it names Projectivy.
+- **At stage 11 step 6,** put back the accessibility list saved at step 1, which is
+  Fully's service alone:
+  `adb -s <serial> shell settings put secure enabled_accessibility_services de.ozerov.fully/.MyAccessibilityService`.
+  Read it back. Button Mapper's service stays off.
+- Tasker stays disabled; it was disabled before the sitting.
+- Use step 1 of [microphone rollback](#microphone-rollback) at stage 11 step 3 to
+  release the shared port. Use step 2 at stage 11 step 7 to restore audio-bridge.
+
+If the control API is unavailable, use the ADB recovery path in the
+[kiosk recovery instructions](kiosk-cutover.md#if-the-kiosk-is-dark-or-unreachable),
+and restore Projectivy as HOME and Fully's accessibility service as above.
 
 ### Microphone capture at handover and after each cold boot
 
@@ -144,6 +177,8 @@ Watched daily, read-only:
 - The log store under `daylight-shield`: no `capture_denied`, no mic restart loop
   in the backend (`daylightandroid.prepareForContent.micRestarted`).
 - Calls, the media menu, the arcade (launch, the countdown overlay, return).
+- `homeIsKiosk: true` in `dd get /lockdown`. After a Kocowa update, also confirm
+  HOME still resolves to the alias and the watchdog did not log a repair loop.
 
 The soak restarts on any rollback or any recovery that needed the lifeline or
 ADB. When all three devices have had fourteen clean days, phase 8 starts; its
