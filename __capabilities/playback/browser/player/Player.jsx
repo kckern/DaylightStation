@@ -714,7 +714,9 @@ const Player = forwardRef(function Player(props, ref) {
   }, []);
 
   // The operation whose wait was last logged: a refusal is logged once per
-  // operation, not on every registration that retries it.
+  // operation, not on every registration that retries it. Reasons:
+  // no-observer (one is required, none named), observer-gone (a named id is
+  // no longer subscribed), observer-not-ready (subscribed, has not acked).
   const loggedWaitingOperationRef = useRef(null);
   const logOperationWaiting = useCallback((pending, reason) => {
     if (loggedWaitingOperationRef.current === pending.operationId) return;
@@ -752,7 +754,8 @@ const Player = forwardRef(function Player(props, ref) {
     });
     for (const observerId of pending.requiredObserverIds) {
       const observer = mountedOperationObserversRef.current.get(observerId);
-      if (typeof observer !== 'function') { logOperationWaiting(pending, 'observer-not-ready'); return false; }
+      // The id is no longer subscribed: the observer went away.
+      if (typeof observer !== 'function') { logOperationWaiting(pending, 'observer-gone'); return false; }
       let ack = null;
       try { ack = observer(binding); } catch { logOperationWaiting(pending, 'observer-not-ready'); return false; }
       if (!ack || ack.ready !== true
@@ -769,6 +772,10 @@ const Player = forwardRef(function Player(props, ref) {
 
     pending.started = true;
     pending.rendererToken = registration.rendererToken;
+    // Close the waiting line: an operation logged as waiting says when it started.
+    if (loggedWaitingOperationRef.current === pending.operationId) {
+      playbackLog('renderer-operation-started', { operationId: pending.operationId, waited: true }, { level: 'info' });
+    }
     try {
       const result = access.beginMountedPlaybackOperation(registration.rendererToken);
       if (result && typeof result.catch === 'function') {

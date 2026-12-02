@@ -393,21 +393,55 @@ describe('the logs say where a quality change takes its place', () => {
     expect(mounts[1].begin).not.toHaveBeenCalled();
   });
 
-  it('logs an observer that has not acked, once', async () => {
+  it('logs a live observer that has not acked once, and the start once it does', async () => {
     const ref = createRef();
     await lowerQualityFrom(1743.6, { ref });
-    const subscription = ref.current.subscribeMountedMediaOperations(() => ({ ready: false }));
+    let ready = false;
+    const subscription = ref.current.subscribeMountedMediaOperations(
+      (binding) => (ready ? { ready: true, ...binding } : { ready: false }));
     act(() => { overlay.onLowerQuality('480'); });
     await waitFor(() => expect(mounts).toHaveLength(2));
-    act(() => {
+    const reRegister = () => act(() => {
       mounts[1].props.onRegisterMediaAccess?.({
         getMediaEl: () => mounts[1].node, beginMountedPlaybackOperation: mounts[1].begin, cancelMountedPlaybackOperation: vi.fn(),
       });
     });
+    reRegister();
     const entries = logged('renderer-operation-waiting');
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ reason: 'observer-not-ready', source: 'legacy-adoption' });
-    expect(entries[0].operationId).toEqual(expect.any(String));
+    const { operationId } = entries[0];
+    expect(operationId).toEqual(expect.any(String));
+    expect(logged('renderer-operation-started')).toEqual([]);
+
+    ready = true;
+    reRegister();
+    await waitFor(() => expect(mounts[1].begin).toHaveBeenCalledTimes(1));
+    expect(logged('renderer-operation-started')).toEqual([{ operationId, waited: true }]);
     subscription.unsubscribe();
+  });
+
+  it('logs an observer that is no longer subscribed as gone', async () => {
+    const ref = createRef();
+    await lowerQualityFrom(1743.6, { ref });
+    const subscription = ref.current.subscribeMountedMediaOperations((binding) => ({ ready: true, ...binding }));
+    subscription.unsubscribe();
+    act(() => {
+      ref.current.adoptSessionSnapshot(adoptSnapshot('g1', 300),
+        { operationId: 'gone-1', requiredObserverIds: [subscription.observerId] });
+    });
+    await waitFor(() => expect(mounts).toHaveLength(2));
+    expect(logged('renderer-operation-waiting'))
+      .toEqual([{ reason: 'observer-gone', operationId: 'gone-1', source: 'legacy-adoption' }]);
+    expect(mounts[1].begin).not.toHaveBeenCalled();
+  });
+
+  it('an operation that never waited logs no started line', async () => {
+    await lowerQualityFrom(1743.6);
+    act(() => { overlay.onLowerQuality('480'); });
+    await waitFor(() => expect(mounts).toHaveLength(2));
+    await waitFor(() => expect(mounts[1].begin).toHaveBeenCalledTimes(1));
+    expect(logged('renderer-operation-waiting')).toEqual([]);
+    expect(logged('renderer-operation-started')).toEqual([]);
   });
 });
