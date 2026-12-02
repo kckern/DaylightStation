@@ -116,8 +116,11 @@ library_kinds:        # library title or Plex section id -> books | talks | musi
 
 A library not named is music. A list that mixes a book with songs is not an
 ordered work. A Plex album's tracks take the album's library
-(`PlexAdapter.getList` carries it to the children). Without `library_kinds`
-nothing is an ordered work and every container keeps the order above.
+(`PlexAdapter.getList` carries it to the children). An item may also declare
+its kind itself in `metadata.libraryKind` (`books`, `talks` or `music`), as a
+source with no library does (Libby audiobook parts are `books`); a declared kind
+wins over the library's. Without `library_kinds` only declared items make an
+ordered work, and every other container keeps the order above.
 
 `startIndex` is where to start, an index into `items`; that item's
 `resumePosition` is its place:
