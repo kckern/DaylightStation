@@ -6,6 +6,9 @@ import React, { useContext, useEffect, useMemo, useRef, useCallback, useState } 
 import { PeekContext } from "./PeekContext.js";
 import { createAckRouter } from "./ackRouter.js";
 import { createRemoteSessionController } from "./RemoteSessionController.js";
+import { logIntentEvent } from "./intentLog.js";
+import { createIntentStore } from "./intent.js";
+import { deviceName } from "../fleet/deviceDisplay.js";
 import { createBrowserSessionController } from "./BrowserSessionController.js";
 import { createClientControlCorrelator } from "../externalControl/clientControlCorrelator.js";
 import { subscribeTopicKind } from "../net/ws.js";
@@ -38,6 +41,21 @@ export function PeekProvider({ children }) {
   const ackRouterRef = useRef(null);
   if (!ackRouterRef.current) ackRouterRef.current = createAckRouter();
   const ackRouter = ackRouterRef.current;
+
+  // One intent store for every device (peek/intent.js): Peek, the screen
+  // handle, the fleet and the Home rows all read the same intent for a screen.
+  const devicesRef = useRef(fleet.devices ?? []);
+  devicesRef.current = fleet.devices ?? [];
+  const intentStoreRef = useRef(null);
+  if (!intentStoreRef.current) {
+    intentStoreRef.current = createIntentStore({
+      fleetStore,
+      nameOf: (id) => deviceName(devicesRef.current.find((d) => d?.id === id), id),
+      log: logIntentEvent,
+    });
+  }
+  const intentStore = intentStoreRef.current;
+  useEffect(() => () => intentStore.destroy(), [intentStore]);
 
   const controllersRef = useRef(new Map()); // deviceId -> controller
   useEffect(() => {
@@ -113,13 +131,13 @@ export function PeekProvider({ children }) {
           fleetStore, correlator: registration.correlator,
         })
         : createRemoteSessionController({
-          deviceId, fleetStore, ackRouter, onSteeringActivity: recordSteeringActivity,
+          deviceId, fleetStore, ackRouter, onSteeringActivity: recordSteeringActivity, intentStore,
           origin: originRef.current.id ? commandOrigin : null,
         });
       controllersRef.current.set(deviceId, ctl);
     }
     return ctl;
-  }, [fleetStore, ackRouter, recordSteeringActivity, fleet.identity?.deviceId, commandOrigin, clientId, registration]);
+  }, [fleetStore, ackRouter, recordSteeringActivity, fleet.identity?.deviceId, commandOrigin, clientId, registration, intentStore]);
 
   const enterPeek = useCallback((deviceId) => {
     mediaLog.peekEntered({ deviceId });
@@ -136,8 +154,8 @@ export function PeekProvider({ children }) {
   );
 
   const value = useMemo(
-    () => ({ getController, enterPeek, exitPeek, getSteeringActivity, recordConfirmedDispatch, lastSteeredId }),
-    [getController, enterPeek, exitPeek, getSteeringActivity, recordConfirmedDispatch, lastSteeredId]
+    () => ({ getController, enterPeek, exitPeek, getSteeringActivity, recordConfirmedDispatch, lastSteeredId, intents: intentStore }),
+    [getController, enterPeek, exitPeek, getSteeringActivity, recordConfirmedDispatch, lastSteeredId, intentStore]
   );
 
   return <PeekContext.Provider value={value}>{children}</PeekContext.Provider>;

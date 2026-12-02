@@ -39,7 +39,9 @@ export function createAckRouter({ timing = TIMING, setTimeoutFn = setTimeout, cl
         elapsedMs: nowFn() - entry.startedAt,
       });
       if (entry.handoffCommand) entry.resolve({ ...ack });
-      else if (ok) entry.resolve({ ok: true });
+      // `appliedAt` (the screen's clock) stamps an intent: a report the screen
+      // published before it can neither close nor contradict it (peek/intent.js).
+      else if (ok) entry.resolve(ack?.appliedAt ? { ok: true, appliedAt: ack.appliedAt } : { ok: true });
       else entry.reject(new Error(error ?? 'ack-error'));
       return true;
     },

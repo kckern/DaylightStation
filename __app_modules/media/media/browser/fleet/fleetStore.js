@@ -81,6 +81,12 @@ export function createFleetStore({ timing = TIMING, setTimeoutFn = setTimeout, c
         reason: reason ?? 'change',
         lastSeenAt: heardAt,
         receivedAt,
+        // The screen's own stamp on this report (its clock), and whether it is
+        // a server replay of a cached one. An intent compares the stamp with
+        // its command's ack `appliedAt` (same clock) and never lets a replay
+        // decide it (peek/intent.js).
+        reportedAt: snapshot ? (ts ?? null) : (prev.reportedAt ?? null),
+        replayed: snapshot ? Number.isFinite(ageMs) : (prev.replayed ?? false),
         isStale: !offline && age >= staleAfter,
         offline,
       });

@@ -102,6 +102,14 @@ describe('fleetStore', () => {
     expect(store.getAll().size).toBe(0);
   });
 
+  it('keeps the screen\'s own stamp on each report and marks server replays', () => {
+    const store = createFleetStore();
+    store.receive({ deviceId: 'tv', snapshot: snap('playing'), ts: '2026-12-02T18:36:44.000Z' });
+    expect(store.getEntry('tv')).toMatchObject({ reportedAt: '2026-12-02T18:36:44.000Z', replayed: false });
+    store.receive({ deviceId: 'tv', snapshot: snap('playing'), ts: '2026-12-02T18:36:40.000Z', ageMs: 4000 });
+    expect(store.getEntry('tv')).toMatchObject({ reportedAt: '2026-12-02T18:36:40.000Z', replayed: true });
+  });
+
   it('arms the stale timer from receipt time, not from a skewed sender clock', () => {
     // A kiosk whose clock runs 20s behind stamps every heartbeat `ts` 20s in
     // the past. Staleness is about how long WE have gone without hearing

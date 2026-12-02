@@ -625,25 +625,136 @@ describe('RemoteSessionController', () => {
     await p;
   });
 
-  it('position tier seeds from broadcasts and extrapolates while playing', () => {
+  it('position tier seeds from broadcasts and counts on at the rate while playing', () => {
     vi.useFakeTimers();
     try {
       const { fleetStore, ctl } = setup();
       const seen = [];
       const unsub = ctl.position.subscribe((p) => seen.push(p.seconds));
-      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', position: 100 } });
-      vi.advanceTimersByTime(2100);
-      expect(seen).toEqual([100, 101, 102]);
+      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', position: 100, config: { playbackRate: 1.5 } } });
+      vi.advanceTimersByTime(2000);
+      expect(ctl.position.get().seconds).toBeCloseTo(103, 5);
+      expect(seen[0]).toBe(100);
+      for (let i = 1; i < seen.length; i += 1) expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1]);
       unsub();
 
+      const frozen = ctl.position.get().seconds;
       vi.advanceTimersByTime(2000);
-      expect(ctl.position.get().seconds).toBe(102);
+      expect(ctl.position.get().seconds).toBe(frozen); // nobody watching: no ticking
       fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'paused', position: 77 } });
-      expect(ctl.position.get().seconds).toBe(77);
-      expect(seen).toEqual([100, 101, 102]);
+      expect(ctl.position.get().seconds).toBe(77); // far off: snaps
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Owner report 2026-12-02: after a drag on a screen's Remote the thumb
+  // snapped back to the screen's old place, then jumped forward when the seek
+  // landed. A seek is an intent (peek/intent.js): the bar holds at the target
+  // until a report stamped after the screen applied it confirms it.
+  describe('seek intent (screen remote)', () => {
+    const item = { contentId: 'plex:1', duration: 3000 };
+    // The screen's clock runs 1 h ahead of ours; only screen stamps are compared.
+    const screenAt = (ms) => new Date(Date.now() + 3_600_000 + ms).toISOString();
+    const playing = (position, stampOffsetMs = 0) => ({
+      deviceId: 'tv', ts: screenAt(stampOffsetMs),
+      snapshot: { state: 'playing', position, currentItem: item, config: { playbackRate: 1 } },
+    });
+
+    it('a drag to 600 from 100 with reports 100, 101, 602 never draws below 600 and ends following 602', async () => {
+      vi.useFakeTimers();
+      try {
+        const { fleetStore, ackRouter, ctl } = setup();
+        const seen = [];
+        const unsub = ctl.position.subscribe((p) => seen.push(p));
+        fleetStore.receive(playing(100));
+        const p = ctl.transport.seekAbs(600);
+        const afterRelease = seen.length - 1;
+        expect(ctl.position.get()).toMatchObject({ seconds: 600, intent: { state: 'sent', showIntent: true, value: 600 } });
+        ackRouter.resolve({ commandId: 'cmd-1', ok: true, appliedAt: screenAt(0) });
+        await p;
+        vi.advanceTimersByTime(500);
+        fleetStore.receive(playing(100, -200)); // the heartbeat in flight when it landed: stamped before
+        expect(ctl.position.get().intent).toMatchObject({ state: 'pending', cue: 'Seeking to 10:00…' });
+        vi.advanceTimersByTime(500);
+        fleetStore.receive(playing(101)); // fresh, still the old place, too soon to judge
+        expect(ctl.position.get().intent.showIntent).toBe(true);
+        vi.advanceTimersByTime(1000);
+        fleetStore.receive(playing(602));
+        expect(ctl.position.get().intent ?? null).toBeNull();
+        vi.advanceTimersByTime(1000);
+        for (const s of seen.slice(afterRelease)) expect(s.seconds).toBeGreaterThanOrEqual(600);
+        expect(ctl.position.get().seconds).toBeCloseTo(603, 5);
+        unsub();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a refused seek snaps back to the screen with words, and still rejects for the failure copy', async () => {
+      vi.useFakeTimers();
+      try {
+        const { fleetStore, ackRouter, ctl } = setup();
+        const unsub = ctl.position.subscribe(() => {});
+        fleetStore.receive(playing(100));
+        const p = ctl.transport.seekAbs(600);
+        ackRouter.resolve({ commandId: 'cmd-1', ok: false, error: 'SEEK_REFUSED' });
+        await expect(p).rejects.toThrow();
+        expect(ctl.position.get().intent).toMatchObject({ state: 'contradicted', showIntent: false, cue: "tv didn't move to 10:00" });
+        expect(ctl.position.get().seconds).toBeLessThan(102);
+        vi.advanceTimersByTime(4000);
+        expect(ctl.position.get().intent ?? null).toBeNull();
+        unsub();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('seekRel +10 settles the same way, and a second step counts from the held target', async () => {
+      vi.useFakeTimers();
+      try {
+        const { fleetStore, ackRouter, http, ctl } = setup();
+        const unsub = ctl.position.subscribe(() => {});
+        fleetStore.receive({ ...playing(100), snapshot: { ...playing(100).snapshot, state: 'paused' } });
+        const p = ctl.transport.seekRel(10);
+        expect(http).toHaveBeenCalledWith('api/v1/device/tv/session/transport',
+          expect.objectContaining({ action: 'seekRel', value: 10 }), 'POST');
+        expect(ctl.position.get()).toMatchObject({ seconds: 110, intent: { showIntent: true } });
+        const p2 = ctl.transport.seekRel(10); // a second press before the screen reports: from 110, not 100
+        expect(ctl.position.get().seconds).toBe(120);
+        ackRouter.resolve({ commandId: 'cmd-1', ok: true, appliedAt: screenAt(0) });
+        ackRouter.resolve({ commandId: 'cmd-2', ok: true, appliedAt: screenAt(10) });
+        await Promise.all([p, p2]);
+        vi.advanceTimersByTime(1000);
+        fleetStore.receive({ ...playing(100, -50), snapshot: { ...playing(100).snapshot, state: 'paused' } }); // stale
+        expect(ctl.position.get().seconds).toBe(120);
+        fleetStore.receive({ ...playing(120, 900), snapshot: { ...playing(120).snapshot, state: 'paused' } });
+        expect(ctl.position.get().intent ?? null).toBeNull();
+        expect(ctl.position.get().seconds).toBe(120);
+        unsub();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('speed is an intent: the asked rate shows until a fresh report has it', async () => {
+      vi.useFakeTimers();
+      try {
+        const { fleetStore, ackRouter, ctl } = setup();
+        fleetStore.receive(playing(100));
+        const p = ctl.config.setPlaybackRate(1.25);
+        expect(ctl.intents.view('tv', 'rate')).toMatchObject({ value: 1.25, showIntent: true });
+        ackRouter.resolve({ commandId: 'cmd-1', ok: true, appliedAt: screenAt(0) });
+        await p;
+        vi.advanceTimersByTime(400);
+        ctl.intents.refresh('tv');
+        expect(ctl.intents.view('tv', 'rate')).toMatchObject({ state: 'pending', cue: 'Setting speed to 1.25×…' });
+        fleetStore.receive({ ...playing(101, 300), snapshot: { ...playing(101).snapshot, config: { playbackRate: 1.25 } } });
+        expect(ctl.intents.view('tv', 'rate')).toMatchObject({ state: 'idle', value: 1.25, showIntent: false });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('capabilities distinguish on-demand, live, and unavailable seeking with a reason', () => {

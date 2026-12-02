@@ -299,6 +299,37 @@ $np-amber-ink: $on-accent;
 
     &:hover .np-seek-thumb { background: $chalk; }
   }
+
+  // A screen's seek intent (peek/intent.js). The cue sits in the
+  // time-remaining slot on one line.
+  .np-seek-cue {
+    white-space: nowrap;
+    color: var(--media-text, var(--mantine-color-dark-0));
+  }
+
+  // While a seek is held the elapsed time pulses softly: a step between two
+  // solid colours, never an opacity fade.
+  &[data-intent='sent'],
+  &[data-intent='pending'],
+  &[data-intent='catching-up'] {
+    .np-seek-elapsed { animation: np-seek-held 1.6s steps(1, end) infinite; }
+  }
+
+  // Lost: the intent drawn greyed (solid grey, no translucency).
+  &[data-intent='lost'] {
+    .np-seek-track .np-seek-fill,
+    .np-seek-track .np-seek-thumb { background: var(--mantine-color-dark-3); }
+    .np-seek-elapsed { color: var(--mantine-color-dark-3); }
+  }
+}
+
+@keyframes np-seek-held {
+  0% { color: var(--mantine-color-dark-1); }
+  50% { color: var(--media-text, var(--mantine-color-dark-0)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-seekbar .np-seek-elapsed { animation: none !important; }
 }
 
 .np-live-badge {

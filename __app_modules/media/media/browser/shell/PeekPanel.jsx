@@ -89,7 +89,7 @@ export function PeekPanel({ deviceId }) {
     () => new Map([[deviceId, realSnap ?? {}]]),
     [deviceId, realSnap],
   );
-  const { statusView, predict, pending, pendingMatch } = useStatusOverlay(realMap);
+  const { statusView, predict, pending } = useStatusOverlay(realMap);
   const snap = statusView.get(deviceId);
 
   const itemTitle = snap?.currentItem?.title ?? snap?.currentItem?.contentId ?? null;
@@ -113,7 +113,7 @@ export function PeekPanel({ deviceId }) {
   // Return the actual ack promise to TransportBar. It displays a plain failure
   // when an optimistic remote command cannot be confirmed; swallowing it here
   // would make a rejected command look like success.
-  const handleCommand = useCallback((action, invoke, value = null) => {
+  const handleCommand = useCallback((action, invoke) => {
     if (action === 'play') predict(deviceId, { state: 'playing' });
     if (action === 'pause') predict(deviceId, { state: 'paused' });
     if (action === 'stop') {
@@ -123,13 +123,12 @@ export function PeekPanel({ deviceId }) {
       noteStop(result);
       return result;
     }
-    if (action === 'seekAbs') {
-      pendingMatch(deviceId, 'position', (position) => Number.isFinite(position)
-        && Number.isFinite(value) && Math.abs(position - value) <= 2);
-    }
+    // A seek, a ±10 s and a speed change are intents in the controller
+    // (peek/intent.js): the bar shows the target until the screen reports it,
+    // and a newer drag replaces the older one rather than waiting.
     if (action === 'skipNext' || action === 'skipPrev') pending(deviceId, ['currentItem']);
     return invoke();
-  }, [deviceId, noteStop, pending, pendingMatch, predict]);
+  }, [deviceId, noteStop, pending, predict]);
 
   const pendingActions = useMemo(() => ({
     play: statePending,
@@ -137,8 +136,7 @@ export function PeekPanel({ deviceId }) {
     stop: statePending,
     skipNext: currentItemPending,
     skipPrev: currentItemPending,
-    seekAbs: pendingFields?.has('position') === true,
-  }), [currentItemPending, pendingFields, statePending]);
+  }), [currentItemPending, statePending]);
 
   return (
     <Stack data-testid="peek-panel" className="peek-panel" gap="sm">

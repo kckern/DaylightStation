@@ -163,9 +163,53 @@ next), and at the end volume (a short slider on a pointer device, −/+ steps on
 touch, never both; the level is a tooltip and aria value), Subtitles / Audio
 chips, ⚙ (Speed, which cycles 1× → 1.25× → 1.5× → 2× → 0.75×, and Quality…),
 **Play on…** (a screen's Remote: Move to…) and **More ⋯** (Stop, then the
-session settings below). The bar shows speed only when it is not 1×. Speed works the same on a screen's Remote (peek): it is sent to the screen and its Player plays at it. Once the screen acks, Speed shows and steps from the asked-for rate until the screen's published snapshot reports it, or 4 s pass, so quick presses step 1.25× → 1.5× → 2× instead of resending 1.25×. A
+session settings below). The bar shows speed only when it is not 1×. Speed works the same on a screen's Remote (peek): it is sent to the screen and its Player plays at it; the label shows the asked rate until the screen reports it, so quick presses step 1.25× → 1.5× → 2× (see **Intent versus actual** below). A
 control a screen can't offer is shown unavailable with a short reason (inside
 its menu), never hidden. Targets are 40 px on a pointer device, 44 px on touch.
+
+### Intent versus actual (a screen's Remote)
+
+The shared contract is the phone app's: `__docs/reference/android/phone.md`, the
+bullet **Intent versus actual** (`Intent<T>`). The web counterpart is
+`peek/intent.js`: one machine per control, kept in **one store per
+PeekProvider** (`createIntentStore`), so every surface that shows a screen reads
+the same intent (`useIntent(deviceId, control)`, `store.view(deviceId, control)`).
+A control is used with `store.open(deviceId, control, { value, read, matches,
+send, words })`; adopting another control is that call plus its tolerance.
+
+- **States.** *Sent* (the first 300 ms: the intent, no cue), *Pending* (the
+  intent with a quiet cue: "Seeking to 8:56…", "Setting speed to 1.5×…"),
+  *Catching up* (the screen reports buffering), *Lost* (the screen is stale or
+  offline, or its ack never came while it was: the intent greyed, "Can't reach
+  Office · trying"; the timeout waits for contact), *Contradicted* (for 4 s: the
+  actual, with plain words: "Office didn't move to 8:56", "Office didn't change
+  speed"), *Changed elsewhere* ("Changed by …", for a later control with a note
+  naming its origin).
+- **Stamp.** The screen's ack carries `appliedAt` (`peek/ackRouter.js` keeps it)
+  and each report its own `ts` (the fleet store keeps it as `reportedAt`, with
+  `replayed` for a server replay); both are on the screen's clock. A report
+  stamped before `appliedAt`, one that arrives before the ack, or a replay can
+  neither close nor contradict the intent.
+- **Close / contradict.** The first fresh report within the control's tolerance
+  closes it (seek ±3 s, or past the target by no more than the play since;
+  speed equal). A fresh report that still differs 4 s after the ack, a refused
+  ack, or 15 s (30 s while buffering) contradicts it. The newest intent replaces
+  the older one silently; a late answer to the older command is ignored.
+- **Wired** for seek (drag and keyboard), the ±10 s steps (they step from the
+  held target, `intent.value ?? actual`) and speed. Play/pause, volume, queue
+  edits and the rest adopt the same store later.
+- **Seek bar.** While a seek is held the bar, thumb and elapsed time show the
+  target (counting on while the screen plays), the cue takes the time-remaining
+  slot, and the elapsed time pulses softly (a step between two solid colours,
+  none under reduced motion); *Lost* draws the fill and thumb solid grey. After
+  a contradiction the words show under the bar, unless a command failure
+  already says why.
+- **Between reports** (no gap open) the position glides (`peek/positionClock.js`,
+  the phone's PositionClock): it counts on at the reported rate, a report less
+  than a second off is absorbed over at least 400 ms, and a larger one snaps. A
+  held seek that closes hands back the same way.
+- **Logs:** `peek.intent.opened|closed|contradicted|timeout|superseded`
+  `{deviceId, control, target, actual, ms}` (`closed` adds `outcome`).
 
 - **Sleep timer** (More ⋯; its choices open in place). Stop in 15/30/45/60/90 minutes, or at the end of this
   item. The time left shows on the controls and on the handle (the mini

@@ -200,7 +200,10 @@ describe('PeekPanel shared target controls', () => {
     expect(screen.queryByText('Not sent')).toBeNull();
   });
 
-  it('keeps remote seek at receiver position until confirmation and shows a rejected seek', async () => {
+  // The held target is the controller's seek intent (RemoteSessionController
+  // tests); the panel no longer routes a seek through the status overlay, and
+  // a seek in flight does not disable the bar (a newer drag replaces it).
+  it('sends a remote seek as a controller intent and shows a rejected seek', async () => {
     transport.seekAbs.mockRejectedValueOnce(new Error('ack timeout'));
     renderPeekPanel();
     const seek = screen.getByTestId('np-seek');
@@ -210,11 +213,8 @@ describe('PeekPanel shared target controls', () => {
     fireSeekPointer(seek, 'pointerup', 150);
 
     expect(transport.seekAbs).toHaveBeenCalledWith(5400);
-    expect(pendingMatch).toHaveBeenCalledWith('tv-1', 'position', expect.any(Function));
-    expect(pendingMatch.mock.calls[0][2](5400)).toBe(true);
-    expect(pendingMatch.mock.calls[0][2](61)).toBe(false);
-    // The requested 1:30:00 must not become an optimistic remote position.
-    expect(seek).toHaveAttribute('aria-valuenow', '60');
+    expect(pendingMatch).not.toHaveBeenCalled();
+    expect(seek).not.toHaveAttribute('aria-disabled');
     expect(await screen.findByTestId('np-seek-command-feedback')).toHaveTextContent('Could not confirm change');
   });
 

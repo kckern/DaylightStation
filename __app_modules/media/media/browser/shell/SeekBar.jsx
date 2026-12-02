@@ -199,9 +199,17 @@ export function SeekBar({ target, availability = null, onCommand = null, pending
     commitSeek(next);
   };
 
+  // A screen's seek is an intent (peek/intent.js), riding on the position
+  // tier: while its gap is open the bar, thumb and time already show the
+  // target, the cue takes the time-remaining slot and the elapsed time pulses;
+  // when it closes unmet, the words say so below. This device has none.
+  const intent = scrub?.context === context ? null : (live.intent ?? null);
+  const intentCue = intent?.showIntent ? intent.cue : null;
+  const intentWords = intent && !intent.showIntent ? intent.cue : null;
+
   return (
-    <div className="np-seekbar">
-      <span className="np-seek-time" data-testid="np-seek-elapsed">{formatTime(clamped)}</span>
+    <div className="np-seekbar" data-intent={intent?.state ?? undefined}>
+      <span className="np-seek-time np-seek-elapsed" data-testid="np-seek-elapsed">{formatTime(clamped)}</span>
       <div
         data-testid="np-seek"
         ref={trackRef}
@@ -225,14 +233,17 @@ export function SeekBar({ target, availability = null, onCommand = null, pending
         <div className="np-seek-fill" style={{ width: pct }} />
         {duration > 0 && <div className="np-seek-thumb" style={{ left: pct }} />}
       </div>
-      <span className="np-seek-time" data-testid="np-seek-remaining">
-        {duration ? `-${formatTime(Math.max(0, duration - clamped))}` : '–:––'}
+      <span className={`np-seek-time${intentCue ? ' np-seek-cue' : ''}`} data-testid="np-seek-remaining" role={intentCue ? 'status' : undefined}>
+        {intentCue ?? (duration ? `-${formatTime(Math.max(0, duration - clamped))}` : '–:––')}
       </span>
       {!canSeek && capabilities.reason && (
         <div className="np-control-unavailable" role="status">{capabilities.reason}</div>
       )}
       {commandFeedback?.context === context && (
         <div className="np-command-feedback" data-testid="np-seek-command-feedback" role="status">{commandFeedback.message}</div>
+      )}
+      {intentWords && commandFeedback?.context !== context && (
+        <div className="np-command-feedback" data-testid="np-seek-intent-words" role="status">{intentWords}</div>
       )}
     </div>
   );

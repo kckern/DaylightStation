@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render as rtlRender, screen, fireEvent } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 
@@ -23,6 +23,7 @@ const transport = {
 };
 const config = { setShuffle: vi.fn(), setRepeat: vi.fn(), setVolume: vi.fn(), setPlaybackRate: vi.fn() };
 const state = {
+  controller: null,
   snapshot: null,
   capabilities: { seekable: true, live: false, reason: null, acked: false },
 };
@@ -30,7 +31,7 @@ vi.mock("../controller/useSessionController.js", () => ({
   useSessionController: () => ({
     snapshot: state.snapshot,
     transport,
-    config,
+    config: state.controller?.config ?? config,
     capabilities: state.capabilities,
   }),
 }));
@@ -39,6 +40,10 @@ vi.mock("../controller/useSessionController.js", () => ({
 vi.mock("./FlingButton.jsx", () => ({ FlingButton: () => <span data-testid="fling-stub" /> }));
 
 import { TransportBar } from "./TransportBar.jsx";
+import { PeekContext } from "../peek/PeekContext.js";
+import { createFleetStore } from "../fleet/fleetStore.js";
+import { createAckRouter } from "../peek/ackRouter.js";
+import { createRemoteSessionController } from "../peek/RemoteSessionController.js";
 
 function makeSnapshot({
   playerState = 'playing',
@@ -223,73 +228,119 @@ describe('TransportBar', () => {
   });
 
   // 2026-12-02: three Speed presses inside a second from the peek view all sent
-  // 1.25, because the screen's published snapshot still said 1×. After an ack
-  // the item shows and steps from the asked-for rate until the snapshot
-  // reports it, or 4 s pass.
+  // 1.25, because the screen's published snapshot still said 1×. A screen's
+  // speed is an intent (peek/intent.js) in the store PeekProvider owns: the
+  // asked rate shows, and the next press steps from it, until the screen
+  // reports it. These run on a real remote controller and store.
   describe('a screen (remote) Speed change', () => {
     const remote = { deviceId: 'tv-1' };
+    const screenAt = (ms) => new Date(Date.now() + 3_600_000 + ms).toISOString();
+    let rig;
+    function makeRig() {
+      const fleetStore = createFleetStore();
+      const ackRouter = createAckRouter();
+      let n = 0;
+      const http = vi.fn(async () => ({ ok: true }));
+      const ctl = createRemoteSessionController({ deviceId: 'tv-1', fleetStore, ackRouter, http, randomUuid: () => `cmd-${++n}` });
+      fleetStore.receive({ deviceId: 'tv-1', ts: screenAt(-1000), snapshot: makeSnapshot({ playbackRate: 1 }) });
+      const sent = () => http.mock.calls.filter(([, body]) => body.action === 'rate').map(([, body]) => body.value);
+      return { fleetStore, ackRouter, ctl, sent };
+    }
+    const renderRemote = (snap = makeSnapshot({ playbackRate: 1 })) => render(
+      <PeekContext.Provider value={{ intents: rig.ctl.intents }}>
+        <TransportBar target={remote} snapshot={snap} />
+      </PeekContext.Provider>,
+    );
     const pressSpeed = async () => {
       fireEvent.click(screen.getByTestId('np-rate'));
-      await act(async () => {}); // let the ack resolve
+      await act(async () => {});
     };
+    const label = () => screen.getByTestId('np-rate').getAttribute('aria-label');
 
-    it('steps from the acked rate while the snapshot still reports the old one', async () => {
-      config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));
-      render(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1 })} />);
+    beforeEach(() => {
+      rig = makeRig();
+      state.controller = rig.ctl;
+    });
+    afterEach(() => {
+      state.controller = null;
+      rig.ctl.destroy();
+    });
+
+    it('three fast presses send 1.25, 1.5, 2 and the label shows the asked rate', async () => {
+      renderRemote();
       openSettings();
       await pressSpeed();
       await pressSpeed();
       await pressSpeed();
-      expect(config.setPlaybackRate.mock.calls.map(([v]) => v)).toEqual([1.25, 1.5, 2]);
-      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 2×');
+      expect(rig.sent()).toEqual([1.25, 1.5, 2]);
+      expect(label()).toBe('Playback speed: 2×');
     });
 
-    it('a snapshot reporting the asked-for rate takes over again', async () => {
-      config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));
-      const { rerender } = render(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1 })} />);
+    it('a fresh report at the asked rate closes the intent; the snapshot rules again', async () => {
+      const { rerender } = renderRemote();
       openSettings();
       await pressSpeed();
       await pressSpeed();
-      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1.5×');
-      rerender(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1.5 })} />);
-      // The screen later changes speed itself (its own rate key): the snapshot rules.
-      rerender(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 0.75 })} />);
-      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 0.75×');
+      await act(async () => {
+        rig.ackRouter.resolve({ commandId: 'cmd-1', ok: true, appliedAt: screenAt(0) });
+        rig.ackRouter.resolve({ commandId: 'cmd-2', ok: true, appliedAt: screenAt(5) });
+      });
+      expect(label()).toBe('Playback speed: 1.5×');
+      act(() => { rig.fleetStore.receive({ deviceId: 'tv-1', ts: screenAt(600), snapshot: makeSnapshot({ playbackRate: 1.5 }) }); });
+      expect(rig.ctl.intents.view('tv-1', 'rate')).toMatchObject({ state: 'idle', showIntent: false });
+      // Later the screen changes speed itself: the snapshot rules.
+      rerender(
+        <PeekContext.Provider value={{ intents: rig.ctl.intents }}>
+          <TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 0.75 })} />
+        </PeekContext.Provider>,
+      );
+      expect(label()).toBe('Playback speed: 0.75×');
     });
 
-    it('falls back to the snapshot after 4 s without confirmation', async () => {
+    it('with no confirmation it times out at 15 s and says so for 4 s', async () => {
       vi.useFakeTimers();
       try {
-        config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));
-        render(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1 })} />);
+        rig.ctl.destroy();
+        rig = makeRig();
+        state.controller = rig.ctl;
+        renderRemote();
         openSettings();
         await pressSpeed();
-        expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1.25×');
-        act(() => { vi.advanceTimersByTime(3900); });
-        expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1.25×');
-        act(() => { vi.advanceTimersByTime(200); });
-        expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1×');
+        expect(label()).toBe('Playback speed: 1.25×');
+        // The screen keeps heartbeating at 1× and never acks the change.
+        const heartbeat = () => rig.fleetStore.receive({ deviceId: 'tv-1', ts: screenAt(0), snapshot: makeSnapshot({ playbackRate: 1 }) });
+        for (let i = 0; i < 2; i += 1) act(() => { vi.advanceTimersByTime(5000); heartbeat(); });
+        act(() => { vi.advanceTimersByTime(4_900); });
+        expect(label()).toBe('Playback speed: 1.25×');
+        act(() => { heartbeat(); vi.advanceTimersByTime(200); });
+        expect(label()).toBe('Playback speed: 1×');
+        expect(screen.getByTestId('np-rate-words')).toHaveTextContent("tv-1 didn't change speed");
+        act(() => { vi.advanceTimersByTime(4000); });
+        expect(screen.queryByTestId('np-rate-words')).toBeNull();
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it('a refused rate never shows', async () => {
-      config.setPlaybackRate = vi.fn(() => Promise.reject(new Error('RATE_UNSUPPORTED')));
-      render(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1 })} />);
+    it('a refused rate shows the actual and the failure copy, not both messages', async () => {
+      renderRemote();
       openSettings();
-      await pressSpeed();
-      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1×');
+      fireEvent.click(screen.getByTestId('np-rate'));
+      await act(async () => { rig.ackRouter.resolve({ commandId: 'cmd-1', ok: false, error: 'RATE_UNSUPPORTED' }); });
+      expect(label()).toBe('Playback speed: 1×');
+      expect(screen.getByTestId('np-command-feedback')).toBeInTheDocument();
+      expect(screen.queryByTestId('np-rate-words')).toBeNull();
     });
 
     it('this device keeps reading its own snapshot only', async () => {
+      state.controller = null;
       config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));
       render(<TransportBar target="local" />);
       openSettings();
       await pressSpeed();
       await pressSpeed();
       expect(config.setPlaybackRate.mock.calls.map(([v]) => v)).toEqual([1.25, 1.25]);
-      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1×');
+      expect(label()).toBe('Playback speed: 1×');
     });
   });
 

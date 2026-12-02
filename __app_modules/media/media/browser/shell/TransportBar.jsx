@@ -27,6 +27,7 @@ import {
 import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { useSessionController } from "../controller/useSessionController.js";
+import { useIntent } from "../peek/useIntent.js";
 import { commandFailureCopy, playbackRateLabel } from "./stateCopy.js";
 import { PlayerFeatureControls, TrackButtons, useSlideshowStopGuard } from "./PlayerFeatureControls.jsx";
 import mediaLog from "../logging/mediaLog.js";
@@ -37,8 +38,6 @@ const SKIP_STEP_S = 10;
 const VOLUME_STEP = 10;
 // 1× → 1.25× → 1.5× → 2× → 0.75× → 1×
 const RATE_CYCLE = [1, 1.25, 1.5, 2, 0.75];
-// How long an acked screen rate is shown before the snapshot rules again.
-const REQUESTED_RATE_HOLD_MS = 4000;
 
 function nextRate(rate) {
   const idx = RATE_CYCLE.indexOf(rate);
@@ -163,34 +162,12 @@ export function TransportBar({
   const isPlaying = PLAYING_STATES.has(snapshot?.state);
   const repeat = snapshot?.config?.repeat ?? 'off';
   const volume = snapshot?.config?.volume ?? 100;
-  const snapshotRate = snapshot?.config?.playbackRate ?? 1;
-  // A screen publishes its new rate a moment after it acks the change, so a
-  // fast second press read the old rate and sent the same step again
-  // (2026-12-02). Once a screen acks, show and step from the asked-for rate
-  // until its snapshot reports it or REQUESTED_RATE_HOLD_MS pass.
-  const [requestedRate, setRequestedRate] = useState(null);
-  const heldRate = requestedRate && requestedRate.targetKey === targetKey && requestedRate.value !== snapshotRate
-    ? requestedRate.value : null;
-  useEffect(() => {
-    if (!requestedRate) return undefined;
-    if (requestedRate.targetKey !== targetKey || requestedRate.value === snapshotRate) {
-      setRequestedRate(null);
-      return undefined;
-    }
-    const timer = setTimeout(() => setRequestedRate(null), REQUESTED_RATE_HOLD_MS);
-    return () => clearTimeout(timer);
-  }, [requestedRate, snapshotRate, targetKey]);
-  const rate = heldRate ?? snapshotRate;
-  const requestRate = (value) => {
-    const pending = config.setPlaybackRate?.(value);
-    if (target !== 'local' && pending && typeof pending.then === 'function') {
-      const forTarget = targetKey;
-      pending.then(() => {
-        if (activeTargetKey.current === forTarget) setRequestedRate({ value, targetKey: forTarget });
-      }, () => {});
-    }
-    return pending;
-  };
+  // A screen's speed is an intent (peek/intent.js): the asked rate shows, and
+  // the next press steps from it, until the screen reports it. Three fast
+  // presses all sent 1.25 when this read the snapshot alone (2026-12-02).
+  const rateIntent = useIntent(target === 'local' ? null : target?.deviceId, 'rate');
+  const rate = rateIntent?.showIntent ? rateIntent.value : (snapshot?.config?.playbackRate ?? 1);
+  const rateWords = rateIntent && rateIntent.state !== 'idle' && !rateIntent.showIntent ? rateIntent.cue : null;
   const speedCapability = capabilities?.speed;
   const canSetRate = typeof config.setPlaybackRate === 'function'
     && speedCapability?.available !== false;
@@ -333,7 +310,7 @@ export function TransportBar({
               closeMenuOnClick={false}
               disabled={!controlsAvailable || !canSetRate || isPending('setPlaybackRate')}
               rightSection={<span className="np-menu-aside">{playbackRateLabel(rate)}</span>}
-              onClick={() => runCommand('setPlaybackRate', () => requestRate(nextRate(rate)))}
+              onClick={() => runCommand('setPlaybackRate', () => config.setPlaybackRate?.(nextRate(rate)))}
             >
               <span className="np-more-label">Speed</span>
               {controlsAvailable && !canSetRate && (
@@ -388,6 +365,15 @@ export function TransportBar({
         <div className="np-control-unavailable" role="status">{unavailableReason}</div>
       )}
       {commandFeedback && <div className="np-command-feedback" data-testid="np-command-feedback" role="status">{commandFeedback}</div>}
+      {/* A screen's speed gap: the pending cue is announced (the label already
+          shows the asked rate); the words after a gap closes unmet show, unless
+          a command failure already says why. */}
+      {rateIntent?.showIntent && rateIntent.cue && (
+        <span className="media-sr-only" role="status" data-testid="np-rate-cue">{rateIntent.cue}</span>
+      )}
+      {!commandFeedback && rateWords && (
+        <div className="np-command-feedback" data-testid="np-rate-words" role="status">{rateWords}</div>
+      )}
       <PlayerFeatureControls target={target} snapshot={snapshotOverride} withTracks={false} />
       {stopGuardDialog}
     </div>

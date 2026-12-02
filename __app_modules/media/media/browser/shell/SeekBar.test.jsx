@@ -529,3 +529,35 @@ describe('SeekBar', () => {
     expect(screen.getByTestId('np-seek')).toHaveAttribute('aria-disabled', 'true');
   });
 });
+
+// A screen's seek intent rides on the position tier (RemoteSessionController).
+describe('SeekBar: a screen seek intent', () => {
+  it('draws the target with the cue in the time-remaining slot while held', () => {
+    state.position = { seconds: 180, ts: 0, intent: { state: 'pending', showIntent: true, value: 180, cue: 'Seeking to 3:00…' } };
+    const { container } = render(<SeekBar target={{ deviceId: 'tv' }} />);
+    expect(screen.getByTestId('np-seek-elapsed')).toHaveTextContent('3:00');
+    expect(screen.getByTestId('np-seek')).toHaveAttribute('aria-valuenow', '180');
+    expect(screen.getByTestId('np-seek-remaining')).toHaveTextContent('Seeking to 3:00…');
+    expect(container.querySelector('.np-seekbar')).toHaveAttribute('data-intent', 'pending');
+  });
+
+  it('shows no cue for the first 300 ms (sent), only the target', () => {
+    state.position = { seconds: 180, ts: 0, intent: { state: 'sent', showIntent: true, value: 180, cue: null } };
+    render(<SeekBar target={{ deviceId: 'tv' }} />);
+    expect(screen.getByTestId('np-seek-remaining')).toHaveTextContent('-1:00');
+  });
+
+  it('after an unmet seek: the actual with plain words below', () => {
+    state.position = { seconds: 61, ts: 0, intent: { state: 'contradicted', showIntent: false, value: 61, cue: "Office didn't move to 3:00" } };
+    render(<SeekBar target={{ deviceId: 'tv' }} />);
+    expect(screen.getByTestId('np-seek-elapsed')).toHaveTextContent('1:01');
+    expect(screen.getByTestId('np-seek-remaining')).toHaveTextContent('-2:59');
+    expect(screen.getByTestId('np-seek-intent-words')).toHaveTextContent("Office didn't move to 3:00");
+  });
+
+  it('this device shows no intent at all', () => {
+    render(<SeekBar target="local" />);
+    expect(screen.queryByTestId('np-seek-intent-words')).toBeNull();
+    expect(screen.getByTestId('np-seek-remaining')).toHaveTextContent('-3:00');
+  });
+});

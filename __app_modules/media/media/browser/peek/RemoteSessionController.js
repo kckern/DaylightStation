@@ -6,6 +6,11 @@
 // state of its own. Returned promises resolve on device ack.
 import { DaylightAPI } from "../../../../../frontend/src/lib/api.mjs";
 import { createPositionChannel } from "../session/positionChannel.js";
+import { createPositionClock, clockAt } from "./positionClock.js";
+import { createIntentStore, seekMatches, rateMatches } from "./intent.js";
+import { logIntentEvent } from "./intentLog.js";
+import { formatTime } from "../shell/formatTime.js";
+import { playbackRateLabel } from "../shell/stateCopy.js";
 import { addResultFromSnapshot } from "../session/queueOps.js";
 import mediaLog from "../logging/mediaLog.js";
 import { normalizePlaybackQuality, normalizePlaybackQualityChange } from '@shared-contracts/media/playbackQuality.mjs';
@@ -32,7 +37,11 @@ export function createRemoteSessionController({
   ackRouter,
   http = DaylightAPI,
   randomUuid = uuid,
-  tickerIntervalMs = 1000,
+  tickerIntervalMs = 100,
+  nowFn = () => Date.now(),
+  // The per-device intent store PeekProvider owns (peek/intent.js), so every
+  // surface reads the same intent. A controller made alone gets its own.
+  intentStore = null,
   setIntervalFn = setInterval,
   clearIntervalFn = clearInterval,
   onSteeringActivity = null,
@@ -41,29 +50,112 @@ export function createRemoteSessionController({
   origin = null,
 }) {
   const base = `api/v1/device/${deviceId}/session`;
-  const position = createPositionChannel();
+  const position = createPositionChannel({ nowFn });
 
   const snapshot = () => fleetStore.getEntry(deviceId)?.snapshot ?? null;
 
-  // Hot position tier for remote sessions: seeded from each broadcast,
-  // extrapolated at 1Hz while playing — but only while someone is actually
-  // watching (a seek bar is subscribed).
+  // Hot position tier for remote sessions. Between the screen's reports the
+  // position counts on at the rate and absorbs small corrections
+  // (positionClock). A seek or a ±10 s is an intent in the per-device intent
+  // store (peek/intent.js): its target is drawn, counting on the way the
+  // screen plays, until the screen reports it. Ticks only while a seek bar
+  // is watching.
   let posSubscribers = 0;
   let ticker = null;
   let pendingSteering = null;
   let steeringGeneration = 0;
-  const syncFromSnapshot = (snap) => {
-    if (snap && typeof snap.position === 'number') position.set(snap.position);
+  const clock = createPositionClock();
+  const store = intentStore ?? createIntentStore({
+    fleetStore, nowFn, setIntervalFn, clearIntervalFn, log: logIntentEvent,
+  });
+  // A held seek: its target, counting on the way the screen plays.
+  let held = null;
+  let heldShowing = false;
+  let lastItemKey;
+
+  const seekView = () => store.view(deviceId, 'seek');
+  const drawn = (at) => {
+    const view = seekView();
+    return view.showIntent && held ? Math.max(0, clockAt(held, at)) : clock.read(at);
   };
+  const publishPosition = (at = nowFn()) => {
+    const view = seekView();
+    const seconds = drawn(at);
+    const intent = view.state === 'idle' ? null : view;
+    const prev = position.get();
+    if (prev.seconds === seconds && (prev.intent ?? null) === intent) return;
+    position.set(seconds, at, intent ? { intent } : null);
+  };
+  // The seek intent changed: on closing, hand back to the screen's clock,
+  // gliding when it matched and snapping when it did not.
+  const onIntents = () => {
+    const at = nowFn();
+    const view = seekView();
+    if (heldShowing && !view.showIntent) {
+      clock.absorb(view.state === 'idle' && held ? clockAt(held, at) : NaN, at);
+      held = null;
+    }
+    heldShowing = view.showIntent;
+    publishPosition(at);
+  };
+  const detachIntents = store.subscribe(deviceId, onIntents);
+
+  const rateOf = (snap) => (Number.isFinite(snap?.config?.playbackRate) && snap.config.playbackRate > 0
+    ? snap.config.playbackRate : 1);
+  const syncFromSnapshot = (entry) => {
+    const snap = entry?.snapshot;
+    if (!snap || entry?.isStale || entry?.offline) return;
+    const at = nowFn();
+    const itemKey = snap.currentItem?.contentId ?? null;
+    if (lastItemKey !== undefined && itemKey !== lastItemKey) {
+      held = null;
+      store.reset(deviceId, 'seek');
+    }
+    lastItemKey = itemKey;
+    if (typeof snap.position !== 'number' || !Number.isFinite(snap.position)) return;
+    const rate = rateOf(snap);
+    const playing = snap.state === PLAYING;
+    if (held) held = { position: clockAt(held, at), at, rate, playing };
+    clock.report({ position: snap.position, at, rate, playing });
+    publishPosition(at);
+  };
+
   const startTicker = () => {
     if (ticker) return;
-    ticker = setIntervalFn(() => {
-      const snap = snapshot();
-      if (snap?.state === PLAYING) position.set(position.get().seconds + tickerIntervalMs / 1000);
-    }, tickerIntervalMs);
+    ticker = setIntervalFn(() => publishPosition(), tickerIntervalMs);
   };
   const stopTicker = () => {
     if (ticker) { clearIntervalFn(ticker); ticker = null; }
+  };
+
+  const seekWords = {
+    pending: ({ value }) => `Seeking to ${formatTime(value)}…`,
+    contradicted: ({ value, screen }) => `${screen} didn't move to ${formatTime(value)}`,
+  };
+  const rateWords = {
+    pending: ({ value }) => `Setting speed to ${playbackRateLabel(value)}…`,
+    contradicted: ({ screen }) => `${screen} didn't change speed`,
+  };
+
+  /** Hold the bar at `target` and send the seek; the intent follows the screen's answer. */
+  const seekTo = (target, send) => {
+    const at = nowFn();
+    const anchor = clock.anchor();
+    held = { position: target, at, rate: anchor?.rate ?? 1, playing: anchor?.playing === true };
+    heldShowing = true;
+    return store.open(deviceId, 'seek', {
+      value: target,
+      read: (snap) => (Number.isFinite(snap?.position) ? snap.position : undefined),
+      matches: seekMatches,
+      ctx: (snap) => ({ playing: snap?.state === PLAYING, rate: rateOf(snap) }),
+      send,
+      words: seekWords,
+    });
+  };
+  const clampToItem = (seconds) => {
+    const duration = snapshot()?.currentItem?.duration;
+    const upper = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
+    return Math.min(upper, Math.max(0, seconds));
   };
 
   const samePlayback = (left, right) => left?.sessionId === right?.sessionId
@@ -162,10 +254,10 @@ export function createRemoteSessionController({
   };
 
   const detachFleet = fleetStore.subscribeDevice(deviceId, (entry) => {
-    syncFromSnapshot(entry?.snapshot);
+    syncFromSnapshot(entry);
     reconcilePendingSteering(entry);
   });
-  syncFromSnapshot(snapshot());
+  syncFromSnapshot(fleetStore.getEntry(deviceId));
 
   const logCommand = (action, value) => {
     mediaLog.peekCommand({ deviceId, action, ...(value !== undefined ? { value } : {}) });
@@ -337,8 +429,13 @@ export function createRemoteSessionController({
       // `keepMusic` is the sender's explicit answer to "Keep the music?" for a
       // slideshow with music behind it; omitted, the screen infers from origin.
       stop: (opts) => transportPost('stop', undefined, typeof opts?.keepMusic === 'boolean' ? { keepMusic: opts.keepMusic } : null),
-      seekAbs: (seconds) => transportPost('seekAbs', seconds),
-      seekRel: (delta) => transportPost('seekRel', delta),
+      seekAbs: (seconds) => seekTo(clampToItem(Number(seconds) || 0), () => transportPost('seekAbs', seconds)),
+      // A relative step starts from what the bar shows: the held intent while
+      // one is open, else the screen's clock (intent.value ?? actual).
+      seekRel: (delta) => seekTo(
+        clampToItem(drawn(nowFn()) + (Number(delta) || 0)),
+        () => transportPost('seekRel', delta),
+      ),
       goLive: () => transportPost('goLive'),
       skipNext: () => transportPost('skipNext'),
       skipPrev: () => transportPost('skipPrev'),
@@ -395,7 +492,15 @@ export function createRemoteSessionController({
       // path, stays for other senders.)
       setPlaybackRate: (rate) => {
         const value = Math.round(Math.max(0.25, Math.min(4, Number(rate) || 1)) * 20) / 20;
-        return transportPost('rate', value);
+        // An intent: the asked rate shows (and the next step counts from it)
+        // until the screen reports it (peek/intent.js).
+        return store.open(deviceId, 'rate', {
+          value,
+          read: (snap) => snap?.config?.playbackRate,
+          matches: rateMatches,
+          send: () => transportPost('rate', value),
+          words: rateWords,
+        });
       },
     },
 
@@ -468,10 +573,16 @@ export function createRemoteSessionController({
       return { seekable: true, live: false, reason: null, acked: true, speed };
     },
 
+    // The intent store this controller opens its intents in (shared when
+    // PeekProvider made it).
+    intents: store,
+
     destroy() {
       clearPendingSteering();
       detachFleet();
+      detachIntents();
       stopTicker();
+      if (!intentStore) store.destroy();
     },
   };
 }

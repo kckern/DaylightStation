@@ -114,6 +114,15 @@ export const mediaLog = {
   peekSwitched:           info('peek.switched'),
   peekCommand:            debug('peek.command'),
   peekCommandAck:         sampled('peek.command-ack'),
+  // Intent versus actual on a screen's Remote (peek/intent.js), each
+  // {deviceId, control, target, actual, ms}: a control used, its gap closed
+  // (matched, failed, changed elsewhere), contradicted by a settled report,
+  // timed out, or replaced by a newer use.
+  peekIntentOpened:       debug('peek.intent.opened'),
+  peekIntentClosed:       info('peek.intent.closed'),
+  peekIntentContradicted: warn('peek.intent.contradicted'),
+  peekIntentTimeout:      warn('peek.intent.timeout'),
+  peekIntentSuperseded:   debug('peek.intent.superseded'),
   takeoverInitiated:      info('takeover.initiated'),
   takeoverSucceeded:      info('takeover.succeeded'),
   takeoverFailed:         warn('takeover.failed'),

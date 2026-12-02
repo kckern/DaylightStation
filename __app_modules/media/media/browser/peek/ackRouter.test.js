@@ -10,6 +10,13 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('ackRouter', () => {
+  it('keeps the screen\'s appliedAt on an ok ack (it stamps the intent)', async () => {
+    const router = createAckRouter();
+    const p = router.register('cmd-1', { action: 'rate', deviceId: 'tv' });
+    router.resolve({ commandId: 'cmd-1', ok: true, appliedAt: '2026-12-02T18:36:41.300Z' });
+    await expect(p).resolves.toEqual({ ok: true, appliedAt: '2026-12-02T18:36:41.300Z' });
+  });
+
   it('resolves a registered command on ok ack', async () => {
     const router = createAckRouter();
     const p = router.register('cmd-1', { action: 'play', deviceId: 'tv' });

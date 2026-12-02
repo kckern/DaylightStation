@@ -15,9 +15,11 @@ export function createPositionChannel({ nowFn = () => Date.now() } = {}) {
       subscribers.add(fn);
       return () => subscribers.delete(fn);
     },
-    set(seconds, ts = nowFn()) {
+    // `extra` (a screen's Remote only) rides along, e.g. `{ intent }`: the
+    // seek's intent versus actual view (peek/intent.js).
+    set(seconds, ts = nowFn(), extra = null) {
       if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return;
-      current = { seconds, ts };
+      current = extra ? { seconds, ts, ...extra } : { seconds, ts };
       for (const fn of subscribers) fn(current);
     },
   };
