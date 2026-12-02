@@ -140,3 +140,96 @@ describe('usePianoScreensaver server on-override hold', () => {
     expect(offCalls().length).toBeGreaterThan(0);
   });
 });
+
+// Ordering, queueing, seeding and backoff of the screensaver's own calls
+// (remote-controls audit R5, R6, R13). Page-internal automation: no cue, just
+// ordering.
+describe('usePianoScreensaver ordering, queue, seed and backoff', () => {
+  beforeEach(() => { vi.useFakeTimers(); DaylightAPI.mockReset(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const deferred = () => {
+    let resolve; let reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const wrap = (notes) => (
+    <PianoScreenControlProvider><Harness notes={notes} /></PianoScreenControlProvider>
+  );
+  const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+  it('touch release then a late poll answer keeps note-wake on', async () => {
+    const poll = deferred();
+    DaylightAPI.mockImplementation((path, _body, method) => {
+      if (path.endsWith('/screen/override') && method === 'DELETE') return Promise.resolve({});
+      if (path.endsWith('/screen/override')) return poll.promise;
+      if (path.endsWith('/screen/on')) return Promise.reject(new Error('down'));
+      return Promise.resolve({ ok: true });
+    });
+    const { getByText, rerender } = render(wrap(new Map()));
+    act(() => { getByText('off').click(); });                  // believed off, MIDI-wake muted
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); }); // a poll is issued, unanswered
+    await act(async () => { window.dispatchEvent(new Event('pointerdown')); }); // release: DELETE + wake (fails)
+    await act(async () => { poll.resolve({ override: { state: 'off' } }); await vi.advanceTimersByTimeAsync(1_100); });
+    DaylightAPI.mockClear();
+    rerender(wrap(new Map([[60, {}]])));
+    expect(wakeCalls()).toHaveLength(1);
+  });
+
+  it('a wake during an in-flight off is sent after it', async () => {
+    const off = deferred();
+    DaylightAPI.mockImplementation((path) => {
+      if (path.endsWith('/screen/off')) return off.promise;
+      if (path.endsWith('/screen/override')) return Promise.resolve({ override: null });
+      return Promise.resolve({ ok: true });
+    });
+    render(wrap(new Map()));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); }); // idle sleep: off in flight
+    expect(offCalls()).toHaveLength(1);
+    await act(async () => { window.dispatchEvent(new Event('pointerdown')); }); // wake while off in flight
+    expect(wakeCalls()).toHaveLength(0);
+    await act(async () => { off.resolve({ ok: true }); await vi.advanceTimersByTimeAsync(0); });
+    expect(wakeCalls()).toHaveLength(1);
+  });
+
+  it('skips a queued wake when the in-flight off failed and the screen is still on', async () => {
+    const off = deferred();
+    DaylightAPI.mockImplementation((path) => {
+      if (path.endsWith('/screen/off')) return off.promise;
+      if (path.endsWith('/screen/override')) return Promise.resolve({ override: null });
+      return Promise.resolve({ ok: true });
+    });
+    render(wrap(new Map()));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+    await act(async () => { window.dispatchEvent(new Event('pointerdown')); }); // queue on
+    await act(async () => { off.reject(new Error('down')); await vi.advanceTimersByTimeAsync(0); });
+    expect(wakeCalls()).toHaveLength(0); // already on: nothing to send
+  });
+
+  it('seeds the believed state from a device read on mount', async () => {
+    DaylightAPI.mockImplementation((path) => (
+      path === 'api/v1/device/dev1'
+        ? Promise.resolve({ ok: true, content: { screenOn: false } })
+        : Promise.resolve({ ok: true })
+    ));
+    const { rerender } = render(wrap(new Map()));
+    await flush();
+    DaylightAPI.mockClear();
+    rerender(wrap(new Map([[60, {}]])));
+    expect(wakeCalls()).toHaveLength(1);
+  });
+
+  it('five failed wakes in 1.4 s send two requests, not five', async () => {
+    DaylightAPI.mockImplementation((path) => (
+      path.endsWith('/screen/on') ? Promise.reject(new Error('down')) : Promise.resolve({ ok: true, override: null })
+    ));
+    const { getByText } = render(wrap(new Map()));
+    act(() => { getByText('off').click(); }); // believed off
+    DaylightAPI.mockClear();
+    for (let i = 0; i < 5; i += 1) {
+      await act(async () => { window.dispatchEvent(new Event('pointerdown')); await vi.advanceTimersByTimeAsync(0); });
+      if (i < 4) await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    }
+    expect(wakeCalls()).toHaveLength(2);
+  });
+});

@@ -142,25 +142,99 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
   // mid-window and the press would look like it had been undone.
   const serverOnRef = useRef(false);
 
-  // Send a screen on/off command, deduped against believed state + in-flight.
-  const setScreen = useCallback((on) => {
-    if (!deviceId || inFlightRef.current || screenOnRef.current === on) return;
+  // Local monotonic action sequence (R5). Every override write (the touch
+  // release DELETE) and every override read takes a number when it STARTS. A
+  // read's answer applies only if no write started after the read did, so a
+  // poll issued before a release can never resurrect the hold it released.
+  const actionSeqRef = useRef(0);
+  const lastOverrideWriteRef = useRef(0);
+  // Same idea for the screen itself: a device read that started before the
+  // newest on/off command began says nothing about the outcome of that command.
+  const lastScreenCmdRef = useRef(0);
+  const inFlightTargetRef = useRef(null);
+  const pendingRef = useRef(null); // newest queued target while one is in flight
+  const failCountRef = useRef(0);
+  const backoffUntilRef = useRef(0);
+
+  const sendScreen = useCallback((on) => {
     inFlightRef.current = true;
+    inFlightTargetRef.current = on;
+    lastScreenCmdRef.current = ++actionSeqRef.current;
     const state = on ? 'on' : 'off';
+    const fail = () => {
+      failCountRef.current += 1;
+      const delay = Math.min(8000, 1000 * 2 ** (failCountRef.current - 1)); // 1, 2, 4, 8, 8 s
+      backoffUntilRef.current = Date.now() + delay;
+      return delay;
+    };
     DaylightAPI(`api/v1/device/${deviceId}/screen/${state}`)
       .then((res) => {
         if (res?.ok === false) {
-          logger().warn('piano.screen-rejected', { deviceId, state, error: res.error });
+          const backoffMs = fail();
+          logger().warn('piano.screen-rejected', { deviceId, state, error: res.error, backoffMs });
           return;
         }
         screenOnRef.current = on;
+        failCountRef.current = 0;
+        backoffUntilRef.current = 0;
         logger().info('piano.screen', { deviceId, state });
       })
       .catch((err) => {
-        logger().warn('piano.screen-failed', { deviceId, state, error: err.message });
+        const backoffMs = fail();
+        logger().warn('piano.screen-failed', { deviceId, state, error: err.message, backoffMs });
       })
-      .finally(() => { inFlightRef.current = false; });
+      .finally(() => {
+        inFlightRef.current = false;
+        inFlightTargetRef.current = null;
+        const queued = pendingRef.current;
+        pendingRef.current = null;
+        if (queued === null) return;
+        if (queued === screenOnRef.current) {
+          logger().debug('piano.screen-queued-skipped', { deviceId, state: queued ? 'on' : 'off' });
+          return;
+        }
+        if (Date.now() < backoffUntilRef.current) return; // failed: the next note retries after the backoff
+        logger().debug('piano.screen-queued-sent', { deviceId, state: queued ? 'on' : 'off' });
+        sendScreen(queued);
+      });
   }, [deviceId]);
+
+  // Screen on/off is an intent. While a command is in flight the newest request
+  // is queued (one slot, newest wins) and sent when the first settles; a queued
+  // target equal to what was just confirmed is skipped. Failures back off.
+  const setScreen = useCallback((on) => {
+    if (!deviceId) return;
+    if (inFlightRef.current) {
+      pendingRef.current = on === inFlightTargetRef.current ? null : on;
+      return;
+    }
+    if (screenOnRef.current === on) return;
+    if (Date.now() < backoffUntilRef.current) return;
+    sendScreen(on);
+  }, [deviceId, sendScreen]);
+
+  // Read the device's actual screen state and correct the believed one. Applies
+  // only if no on/off command started after the read did.
+  const readActualScreen = useCallback((why) => {
+    if (!deviceId) return;
+    const seq = ++actionSeqRef.current;
+    DaylightAPI(`api/v1/device/${deviceId}`)
+      .then((r) => {
+        const actual = r?.content?.screenOn;
+        if (typeof actual !== 'boolean') return;
+        if (lastScreenCmdRef.current > seq || inFlightRef.current) return;
+        if (screenOnRef.current !== actual) {
+          logger().info('piano.screen-state-corrected', { deviceId, why, believed: screenOnRef.current, actual });
+          screenOnRef.current = actual;
+        }
+      })
+      .catch((err) => logger().debug('piano.screen-read-failed', { deviceId, why, error: err.message }));
+  }, [deviceId]);
+
+  // Seed the believed state from the device rather than assuming "on".
+  useEffect(() => {
+    if (enabled) readActualScreen('mount');
+  }, [enabled, readActualScreen]);
 
   // Who's-Playing "Turn off screen": the button already turned the backlight
   // off, so just record that + start muting MIDI-wake. Not fired on mount
@@ -205,6 +279,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
         serverOffRef.current = false;
         logger().info('piano.screen-off-cooldown.cleared', { via: 'touch', hold: via });
         if (deviceId) {
+          lastOverrideWriteRef.current = ++actionSeqRef.current;
           DaylightAPI(`api/v1/device/${deviceId}/screen/override`, {}, 'DELETE')
             .catch((err) => logger().warn('piano.screen-off-cooldown.release-failed', { deviceId, error: err.message }));
         }
@@ -228,8 +303,16 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
       // Fold the shared server override into the poll: an 'off' window mutes
       // MIDI-wake, an 'on' window holds the screen awake.
       if (deviceId) {
+        const seq = ++actionSeqRef.current;
+        readActualScreen('poll');
         DaylightAPI(`api/v1/device/${deviceId}/screen/override`)
           .then((r) => {
+            // A write (touch release) that started after this read did makes
+            // its answer stale: applying it would re-arm the hold just released.
+            if (lastOverrideWriteRef.current > seq) {
+              logger().debug('piano.screen-override-read-stale', { deviceId });
+              return;
+            }
             const state = r?.override?.state;
             serverOffRef.current = state === 'off';
             serverOnRef.current = state === 'on';
@@ -256,7 +339,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
       if (Date.now() - lastActivityRef.current >= thresholdMs) setScreen(false);
     }, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [enabled, timeoutMinutes, offCooldownMinutes, setScreen, deviceId]);
+  }, [enabled, timeoutMinutes, offCooldownMinutes, setScreen, deviceId, readActualScreen]);
 }
 
 

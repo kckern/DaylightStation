@@ -28,6 +28,15 @@ deadline, including after an offline release.
 
 **A touch on the panel releases an off hold.** The browser calls `DELETE` whenever a touch or keypress lands while either its local cooldown or a server off hold is live. Before this (fixed 2026-10-02), a touch cleared only the browser's cooldown. The server hold stayed, and the authority reconcile blacked the panel out every ~45s, mid-play, until the 30 minutes ran out.
 
+## How the browser screensaver orders its own calls
+
+The screensaver is page-internal automation with no visible control, so it uses ordering, queueing and backoff, not a pending cue.
+
+- **Override reads are ordered against writes.** Every override write (the touch-release `DELETE`) and every override `GET` poll takes a local monotonic sequence number when it starts. A poll's answer applies only if no write started after the poll did. A touch release followed by a late poll answer therefore cannot re-arm the hold it just released.
+- **On/off is an intent.** While a command is in flight, a newer request is queued (one slot, newest wins) and sent when the first settles. A queued target equal to the confirmed state is skipped. So a wake during an in-flight off is sent after it.
+- **The believed state is read, not assumed.** `screenOnRef` is seeded on mount from `GET /api/v1/device/:id` (`content.screenOn`, the live device status) and corrected by the same read on each 15s poll. A read that started before the latest on/off command never overrides it.
+- **Wake failures back off** 1, 2, 4, then 8 s (cap 8); a success resets. Requests inside the backoff are dropped, and the next note after it retries.
+
 ## Diagnosing "the screen keeps turning off"
 
 1. `curl -s localhost:3111/api/v1/device/yellow-room-tablet/screen/override`: a live `off` explains forced blackouts.
