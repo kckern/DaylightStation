@@ -31,7 +31,7 @@ import { useIntent } from "../peek/useIntent.js";
 import { PeekContext } from "../peek/PeekContext.js";
 import { shownQueueIndex } from "../peek/intentControls.js";
 import { commandFailureCopy, playbackRateLabel } from "./stateCopy.js";
-import { PlayerFeatureControls, TrackButtons, useSlideshowStopGuard } from "./PlayerFeatureControls.jsx";
+import { PlayerFeatureControls, TrackButtons, useSlideshowStopGuard, useTrackIntent } from "./PlayerFeatureControls.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import "./NowPlaying.scss";
 
@@ -290,6 +290,10 @@ export function TransportBar({
   const rateLost = rateIntent?.state === 'lost';
   const rateWords = rateIntent && rateIntent.state !== 'idle' && (rateLost || !rateIntent.showIntent) ? rateIntent.cue : null;
   const rateIntentAttr = rateLost ? 'lost' : undefined;
+  // A screen's track pick (the bar's Subtitles / Audio chips, M28): a refusal
+  // or an unmet change says why here, naming the screen; the chips show the
+  // asked track meanwhile (TrackButtons).
+  const trackWords = useTrackIntent(target).words;
   const speedCapability = capabilities?.speed;
   const canSetRate = typeof config.setPlaybackRate === 'function'
     && speedCapability?.available !== false;
@@ -531,6 +535,9 @@ export function TransportBar({
       )}
       {!commandFeedback && rateWords && (
         <div className="np-command-feedback" data-testid="np-rate-words" role="status">{rateWords}</div>
+      )}
+      {!commandFeedback && trackWords && (
+        <div className="np-command-feedback" data-testid="pf-track-words" role="status">{trackWords}</div>
       )}
       <PlayerFeatureControls target={target} snapshot={snapshotOverride} withTracks={false} />
       {stopGuardDialog}

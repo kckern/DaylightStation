@@ -27,6 +27,7 @@ import mediaLog from "../logging/mediaLog.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 import { useIntent } from "../peek/useIntent.js";
 import { showsIntent, INTENT_SEND_DROPPED, INTENT_DROPPED_WORDS } from "../peek/intent.js";
+import { PUT_BACK_PREFIX } from "../peek/intentControls.js";
 import "./SessionControls.scss";
 
 export const SLEEP_MINUTE_CHOICES = [15, 30, 45, 60, 90];
@@ -116,8 +117,46 @@ export function useSessionControlRun(target, targetName = null) {
   return { ...sessionControls, isLocal, targetId, outcomes, inFlight, run };
 }
 
+/**
+ * One screen note. On a screen its Put it back is an intent
+ * (`putBack:<noteId>`, peek/intentControls.js): the button goes at once and
+ * stays gone until the screen's note drops the offer; a refusal brings it
+ * back with words, and the outcome tray says why (M25).
+ */
+function NoteRow({ note, now, remoteId, onPutBack }) {
+  const intent = useIntent(remoteId, `${PUT_BACK_PREFIX}${note.id}`);
+  const until = Date.parse(note.putBack?.availableUntil ?? '');
+  const offered = Number.isFinite(until) && until > now;
+  const canPutBack = intent?.showIntent ? intent.value !== false : offered;
+  const cue = cueOf(intent);
+  const words = wordsOf(intent);
+  return (
+    <li className="session-controls-note" data-testid={`screen-note-${note.id}`} data-intent={intentAttr(intent)}>
+      <Text size="sm" className="session-controls-note-label">
+        <span data-testid="remote-note-label">{note.label}</span>
+        {note.count > 1 ? ` (${note.count}×)` : ''}
+        <span className="session-controls-note-age"> · {noteAge(note.at, now)}</span>
+      </Text>
+      {canPutBack && (
+        <Button
+          data-testid="remote-note-put-back"
+          className="session-controls-btn"
+          size="sm"
+          variant="light"
+          leftSection={<IconArrowBackUp size={16} />}
+          onClick={() => onPutBack(note)}
+        >
+          Put it back
+        </Button>
+      )}
+      {cue && <span className="media-sr-only" role="status" data-testid={`screen-note-cue-${note.id}`}>{cue}</span>}
+      {words && <Text size="xs" className="session-controls-words" role="status" data-testid={`screen-note-words-${note.id}`}>{words}</Text>}
+    </li>
+  );
+}
+
 export function SessionControlsPanel({ target, targetName = null }) {
-  const { controls, actions, available, reason, supports, isLocal, targetId, outcomes, inFlight, run } = useSessionControlRun(target, targetName);
+  const { controls, actions, available, reason, supports, isLocal, targetId, outcomes, run } = useSessionControlRun(target, targetName);
   const { snapshot, transport } = useSessionController(target);
   const ticking = !!controls?.countdown || controls?.sleepTimer?.mode === 'minutes'
     || (controls?.notes ?? []).some((note) => note.putBack);
@@ -226,32 +265,9 @@ export function SessionControlsPanel({ target, targetName = null }) {
 
       {notes.length > 0 && (
         <ul className="session-controls-notes" data-testid="screen-notes" aria-label="Changes made from other devices">
-          {notes.map((note) => {
-            const until = Date.parse(note.putBack?.availableUntil ?? '');
-            const canPutBack = Number.isFinite(until) && until > now;
-            return (
-              <li key={note.id} className="session-controls-note" data-testid={`screen-note-${note.id}`}>
-                <Text size="sm" className="session-controls-note-label">
-                  <span data-testid="remote-note-label">{note.label}</span>
-                  {note.count > 1 ? ` (${note.count}×)` : ''}
-                  <span className="session-controls-note-age"> · {noteAge(note.at, now)}</span>
-                </Text>
-                {canPutBack && (
-                  <Button
-                    data-testid="remote-note-put-back"
-                    className="session-controls-btn"
-                    size="sm"
-                    variant="light"
-                    leftSection={<IconArrowBackUp size={16} />}
-                    disabled={inFlight.has('putBack')}
-                    onClick={() => putBack(note)}
-                  >
-                    Put it back
-                  </Button>
-                )}
-              </li>
-            );
-          })}
+          {notes.map((note) => (
+            <NoteRow key={note.id} note={note} now={now} remoteId={remoteId} onPutBack={putBack} />
+          ))}
         </ul>
       )}
     </div>

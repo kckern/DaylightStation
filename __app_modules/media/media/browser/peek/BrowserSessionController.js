@@ -24,7 +24,17 @@ export function createBrowserSessionController({
   const snapshot = () => fleetStore.getEntry(deviceId)?.snapshot ?? null;
   const position = createPositionChannel();
   position.set(snapshot()?.position ?? 0);
-  const detach = fleetStore.subscribeDevice(deviceId, entry => position.set(entry?.snapshot?.position ?? 0));
+  // A new item ends the old item's quality intent with no words (as a screen's).
+  let lastItemKey;
+  const detach = fleetStore.subscribeDevice(deviceId, (entry) => {
+    position.set(entry?.snapshot?.position ?? 0);
+    const snap = entry?.snapshot;
+    if (!snap || entry?.isStale || entry?.offline) return;
+    const current = itemOf(snap);
+    const itemKey = current ? `${current.queueItemId ?? ''}|${current.contentId ?? ''}` : null;
+    if (lastItemKey !== undefined && itemKey !== lastItemKey) intentStore?.reset(deviceId, 'quality');
+    lastItemKey = itemKey;
+  });
 
   const send = (command, params) => correlator.send({
     targetControlClientId,
@@ -166,7 +176,19 @@ export function createBrowserSessionController({
       setShader: value => send('config', { setting: 'shader', value }),
       setVolume,
     },
-    quality: { setOverrides: request => send('session', { action: 'set-quality', ...normalizePlaybackQualityChange(request) }) },
+    // Quality, like a screen's: an intent (CONTROL_SPECS.quality) sent through
+    // Ser, and a reopened sheet starts from the asked quality (`asked()`).
+    quality: {
+      setOverrides: (request) => {
+        const change = normalizePlaybackQualityChange(request);
+        if (!intentStore) return send('session', { action: 'set-quality', ...change });
+        return intentStore.open(deviceId, 'quality', {
+          ...CONTROL_SPECS.quality, value: change.quality,
+          send: () => serialize(deviceId, 'quality', () => acked(send('session', { action: 'set-quality', ...change }))),
+        });
+      },
+      asked: () => intentStore?.valueOr(deviceId, 'quality', null) ?? null,
+    },
     lifecycle: { reset() {}, adoptSnapshot() {} },
     portability: { snapshotForHandoff: () => null, receiveClaim() {} },
     get capabilities() {

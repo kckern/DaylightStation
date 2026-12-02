@@ -31,6 +31,8 @@ import { trackLanguages, trackLanguageRank } from "./trackLanguages.js";
 import "./PlayerFeatureControls.scss";
 import { lockedControls } from "../controller/lockedControls.js";
 import { useIntent } from "../peek/useIntent.js";
+import { showsIntent } from "../peek/intent.js";
+import { shownTracks } from "../peek/intentControls.js";
 
 // Off, the current track and the three in the languages used last; the rest under More.
 const TRACKS_SHOWN = 3;
@@ -83,7 +85,7 @@ function Mark({ on }) {
   return on ? <IconCheck size={14} aria-label="Selected" /> : <span className="pf-mark-space" aria-hidden="true" />;
 }
 
-function TrackMenu({ kind, tracks, selected, onSelect, disabled, compact = false }) {
+function TrackMenu({ kind, tracks, selected, onSelect, disabled, compact = false, intentAttr }) {
   const isSubs = kind === 'subtitle';
   const list = isSubs ? tracks.subtitles : tracks.audio;
   const current = list.find((t) => t.id === selected) ?? null;
@@ -99,6 +101,7 @@ function TrackMenu({ kind, tracks, selected, onSelect, disabled, compact = false
           aria-label={label}
           title={label}
           data-testid={`pf-${isSubs ? 'subtitles' : 'audio'}`}
+          data-intent={intentAttr}
           className="pf-chip pf-chip--compact np-rate-btn"
         >
           {isSubs ? <IconBadgeCc size={18} aria-hidden /> : <IconLanguage size={18} aria-hidden />}
@@ -110,6 +113,7 @@ function TrackMenu({ kind, tracks, selected, onSelect, disabled, compact = false
           variant="default" size="sm" disabled={disabled}
           leftSection={isSubs ? <IconBadgeCc size={16} /> : <IconLanguage size={16} />}
           data-testid={`pf-${isSubs ? 'subtitles' : 'audio'}`}
+          data-intent={intentAttr}
           className="pf-chip"
         >
           {label}
@@ -169,37 +173,67 @@ function MusicPicker({ open, onClose, onPick }) {
   );
 }
 
-/** Which tracks an item offers right now: subtitles when it has any, audio when it has a choice. */
-function availableTracks(f) {
+/**
+ * Which tracks an item offers right now: subtitles when it has any, audio when
+ * it has a choice. `intent` (a screen's `tracks` intent) draws the asked ids
+ * over the published selection while it is open.
+ */
+function availableTracks(f, intent = null) {
   const currentItem = f.snapshot?.currentItem ?? null;
-  const tracks = f.tracks && (!f.tracks.contentId || !currentItem || f.tracks.contentId === currentItem.contentId) ? f.tracks : null;
+  const published = f.tracks && (!f.tracks.contentId || !currentItem || f.tracks.contentId === currentItem.contentId) ? f.tracks : null;
+  const tracks = shownTracks(published, intent);
   // A snapshot that locks subtitles (a playback-hub speaker) offers none.
   const subsLocked = lockedControls(f.snapshot).has('subtitles');
   return { tracks, showSubs: !!tracks && !subsLocked && tracks.subtitles.length > 0, showAudio: !!tracks && tracks.audio.length > 1 };
 }
 
 /**
+ * A screen's audio / subtitle tracks as an intent (peek/intentControls.js
+ * `tracks`, M28): the asked ids show on the chips at once, with a quiet cue
+ * while pending, and the words after a refusal or an unmet change say why
+ * and name the screen. Null for this device (no gap).
+ */
+export function useTrackIntent(target) {
+  const view = useIntent(target === 'local' ? null : target?.deviceId, 'tracks');
+  return {
+    view,
+    attr: showsIntent(view?.state) ? view.state : undefined,
+    cue: view?.showIntent && view.state !== 'lost' ? view.cue : null,
+    words: view && view.state !== 'idle' && (view.state === 'lost' || !view.showIntent) ? view.cue : null,
+  };
+}
+
+/**
  * Subtitles / Audio as compact buttons for the control bar (Now Playing
  * ruling 2026-11-27): Off, the current one and the three languages used last;
- * the rest under More. Nothing when the item has no choice to make.
+ * the rest under More. Nothing when the item has no choice to make. On a
+ * screen the chips show the asked track at once; the bar (TransportBar)
+ * shows the words after a refusal (`useTrackIntent(target).words`).
  */
 export function TrackButtons({ target, snapshot: snapshotOverride = null }) {
   const f = usePlayerFeatures(target, snapshotOverride);
+  const intent = useTrackIntent(target);
   const targetName = f.isLocal ? 'local' : target?.deviceId ?? 'unknown';
-  const { tracks, showSubs, showAudio } = availableTracks(f);
+  const { tracks, showSubs, showAudio } = availableTracks(f, intent.view);
   if (!showSubs && !showAudio) return null;
   const select = (sel) => {
     mediaLog.playerFeature({ feature: 'tracks', action: 'select', target: targetName });
-    settle(Promise.resolve().then(() => f.setTracks(sel))).then((result) => {
+    // Sent in the press itself, so a screen's asked track shows at once.
+    let sending;
+    try { sending = f.setTracks(sel); } catch (error) { sending = Promise.reject(error); }
+    settle(sending).then((result) => {
       if (result.ok === false) mediaLog.playerFeatureFailed({ feature: 'tracks', action: 'select', target: targetName, code: result.code ?? null });
     });
   };
+  // The chip the open ask changed carries the intent ring.
+  const asked = intent.view?.showIntent ? intent.view.value ?? {} : {};
   return (
     <>
       {showSubs && <TrackMenu compact kind="subtitle" tracks={tracks} selected={tracks.selected?.subtitle ?? null}
-        disabled={!f.setTracks} onSelect={select} />}
+        disabled={!f.setTracks} onSelect={select} intentAttr={asked.subtitle !== undefined ? intent.attr : undefined} />}
       {showAudio && <TrackMenu compact kind="audio" tracks={tracks} selected={tracks.selected?.audio ?? null}
-        disabled={!f.setTracks} onSelect={select} />}
+        disabled={!f.setTracks} onSelect={select} intentAttr={asked.audio !== undefined ? intent.attr : undefined} />}
+      {intent.cue && <span className="media-sr-only" role="status" data-testid="pf-track-cue">{intent.cue}</span>}
     </>
   );
 }
@@ -210,18 +244,24 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
   const [pickerOpen, setPickerOpen] = useState(false);
   const targetName = f.isLocal ? 'local' : target?.deviceId ?? 'unknown';
 
-  const run = useCallback(async (feature, action, operation) => {
+  // `quiet`: the failure is said by the control's intent words (they name the
+  // screen and why), so no second copy here.
+  const run = useCallback(async (feature, action, operation, { quiet = false } = {}) => {
     setFeedback(null);
     mediaLog.playerFeature({ feature, action, target: targetName });
     const result = await settle(operation());
     if (result.ok === false) {
       mediaLog.playerFeatureFailed({ feature, action, target: targetName, code: result.code ?? null });
-      setFeedback(failureCopy(result));
+      if (!quiet) setFeedback(failureCopy(result));
     }
   }, [targetName]);
 
   const currentItem = f.snapshot?.currentItem ?? null;
-  const available = availableTracks(f);
+  // A screen's tracks are an intent (`tracks`): the asked ids show at once.
+  const trackIntent = useTrackIntent(target);
+  // With an intent store (a screen), its words say a refusal; else the feedback here does.
+  const selectTracks = (sel) => run('tracks', 'select', () => f.setTracks(sel), { quiet: !f.isLocal && trackIntent.view != null });
+  const available = availableTracks(f, trackIntent.view);
   const tracks = available.tracks;
   const showSubs = withTracks && available.showSubs;
   const showAudio = withTracks && available.showAudio;
@@ -233,9 +273,13 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
   const musicIntent = useIntent(f.isLocal ? null : target?.deviceId, 'music');
   const musicPlaying = (musicIntent?.showIntent ? musicIntent.value : music?.state) === 'playing';
   // Next song is an intent of its own ('musicTrack'), met by any other song.
-  const trackIntent = useIntent(f.isLocal ? null : target?.deviceId, 'musicTrack');
+  const songIntent = useIntent(f.isLocal ? null : target?.deviceId, 'musicTrack');
   const said = (v) => (v && v.state !== 'idle' && v.state !== 'sent' ? v.cue : null);
-  const musicWords = said(trackIntent) ?? said(musicIntent);
+  const musicWords = said(songIntent) ?? said(musicIntent);
+  // Track words only where this panel draws the tracks (the bar says its own).
+  const trackWords = withTracks ? trackIntent.words : null;
+  const trackCue = withTracks ? trackIntent.cue : null;
+  const askedTracks = trackIntent.view?.showIntent ? trackIntent.view.value ?? {} : {};
 
   if (!showSubs && !showAudio && !slideshow && !music && !f.brief) return null;
 
@@ -253,11 +297,14 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
       {(showSubs || showAudio) && (
         <Group className="pf-row" gap="sm" justify="center">
           {showSubs && <TrackMenu kind="subtitle" tracks={tracks} selected={tracks.selected?.subtitle ?? null}
-            disabled={!f.setTracks} onSelect={(sel) => run('tracks', 'select', () => f.setTracks(sel))} />}
+            disabled={!f.setTracks} onSelect={selectTracks}
+            intentAttr={askedTracks.subtitle !== undefined ? trackIntent.attr : undefined} />}
           {showAudio && <TrackMenu kind="audio" tracks={tracks} selected={tracks.selected?.audio ?? null}
-            disabled={!f.setTracks} onSelect={(sel) => run('tracks', 'select', () => f.setTracks(sel))} />}
+            disabled={!f.setTracks} onSelect={selectTracks}
+            intentAttr={askedTracks.audio !== undefined ? trackIntent.attr : undefined} />}
         </Group>
       )}
+      {trackCue && <span className="media-sr-only" role="status" data-testid="pf-panel-track-cue">{trackCue}</span>}
       {music ? (
         <Group className="pf-row pf-music" gap="sm" justify="center" data-testid="pf-music" data-music-state={musicPlaying ? 'playing' : music.state}>
           <IconMusic size={16} aria-hidden="true" />
@@ -271,7 +318,7 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
             {musicPlaying ? <IconPlayerPauseFilled size={16} /> : <IconPlayerPlayFilled size={16} />}
           </Button>
           <Button size="sm" variant="default" data-testid="pf-music-next" aria-label="Next song"
-            data-intent={trackIntent?.showIntent ? trackIntent.state : undefined}
+            data-intent={songIntent?.showIntent ? songIntent.state : undefined}
             onClick={() => run('music-behind', 'next', () => f.musicBehindCommand('next'))}>
             <IconPlayerSkipForwardFilled size={16} />
           </Button>
@@ -296,6 +343,7 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
       />
       {feedback && <div className="pf-feedback" role="status" data-testid="pf-feedback">{feedback}</div>}
       {!feedback && musicWords && <div className="pf-feedback" role="status" data-testid="pf-music-words">{musicWords}</div>}
+      {!feedback && !musicWords && trackWords && <div className="pf-feedback" role="status" data-testid="pf-track-words">{trackWords}</div>}
     </div>
   );
 }

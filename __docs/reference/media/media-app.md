@@ -193,7 +193,8 @@ send, words })`; adopting another control is that call plus its tolerance.
 - **Close / contradict.** The first fresh report within the control's tolerance
   closes it (seek ±3 s, or past the target by no more than the play since;
   speed equal; volume ±2; shuffle, repeat, toggles and the
-  end-of-queue choice equal; sleep the same mode and minutes ±1; the item the
+  end-of-queue choice equal; tracks equal on the ids asked; quality equal; a
+  note's Put it back when its offer is gone; sleep the same mode and minutes ±1; the item the
   queue item asked for, or any other item when the next one cannot be known). A fresh report that still differs 4 s after the ack, a refused
   ack, or 15 s (30 s while buffering) contradicts it. The newest intent replaces
   the older one silently; a late answer to the older command is ignored.
@@ -347,10 +348,48 @@ send, words })`; adopting another control is that call plus its tolerance.
     "Now" is the screen's reported current row found in it, so a natural
     advance during the gap still shows. Another browser as the target opens
     the same intent.
+  - **Subtitles / Audio** (`tracks`: the ids asked for, `{ audio?, subtitle? }`
+    with subtitles off as `null`, read from `snapshot.controls.tracks.selected`;
+    met when the selection has each id the target names). The bar's chips
+    (`TrackButtons`, the only place the Remote shows tracks) and the panel
+    variant show the asked track at once (`shownTracks`), with `data-intent` (a
+    dashed ring while pending, grey while Lost) and an announced cue
+    ("Changing Office's subtitles…"). A pick during an open one merges into it
+    (`tracksAsked`), so a subtitle and then an audio pick both show. Sends go
+    through Ser with one lane per kind, so only the newest subtitle (or audio)
+    pick goes out and each body carries only the asked field. **A refusal says
+    why in the bar too** (M28): the screen's ack code now rides on the
+    rejection (`peek/ackRouter.js` puts `code` on the error, and the store
+    hands it to the words as `code`), so an `UNKNOWN_TRACK` reads "That track
+    isn't available on Office" under the bar (TransportBar), and any other
+    "Office didn't take that change"; the panel variant shows the same words
+    instead of its own copy. Reset with no words when the item changes.
+  - **Quality…** (`quality`: the normalized quality asked for, read from the
+    current item, whose quality fields playerSessionBridge spreads onto
+    `currentItem`, with `qualityOverrides` once a change replaced them; met
+    equal). The sheet still closes on the ack, but a sheet reopened before the
+    screen reports the change starts from the asked quality
+    (`controller.quality.asked()`, read in `PlaybackQualityProvider`'s
+    `openForPlayback`). Sent through Ser; words "Office's playback quality
+    didn't change" (or the screen's reason for `QUALITY_UNSUPPORTED` /
+    `PLAYBACK_CHANGED`). Reset with no words when the item changes. Another
+    browser as the target opens the same intent (and resets it on a new item).
+  - **Put it back** on a screen note (`putBack:<noteId>`, `false` asked; met
+    once that note no longer offers Put it back: a screen keeps the note and
+    publishes its `putBack` as null, or the note ages out; `putBackSpec`,
+    `controlSpec`). The Remote's note (`SessionControlsPanel`) and the Devices
+    row (`house/RowExtras.jsx` `RowNotes`) hide the button at once, so a second
+    press is never offered, and keep it hidden past the ack until the screen's
+    report drops the offer. A refusal brings the button back with "Office
+    didn't put it back" on the Remote's note, and the outcome tray says why on
+    both. Single-shot: not serialized. The "Put back" outcome is still recorded
+    on the ack.
   The session controls above send through Ser, one lane per control, so no
   session control waits for another: the session runner no longer has a
   single `busy` slot, and Cancel on the next-episode countdown goes out while
-  Play now is still in flight. Only Put it back keeps a per-action guard against a double send.
+  Play now is still in flight. Put it back keeps a per-action guard against a
+  double send only for a controller without an intent store (its intent hides
+  the button otherwise).
   A refusal still also records the failure through the outcome system. A
   queued press that a newer one replaced before it was sent logs
   `session-controls.superseded`, not `session-controls.result`. This device's

@@ -62,3 +62,16 @@
 .pf-track-menu .mantine-Menu-item {
   min-height: 44px;
 }
+
+// A screen's track pick asked but not yet reported (peek/intent.js `tracks`):
+// the chip shows the asked track with a dashed ring in a solid colour while
+// pending, like the play button's; Lost greys it, also solid. Sent (the first
+// 300 ms) has no ring.
+.pf-chip[data-intent='pending'],
+.pf-chip[data-intent='catching-up'] {
+  outline: 2px dashed var(--mantine-color-dark-2);
+  outline-offset: 2px;
+}
+.pf-chip[data-intent='lost'] {
+  color: var(--mantine-color-dark-3);
+}

@@ -93,11 +93,12 @@ export function createIntent({
     gap = null;
     changed();
   };
-  const contradict = (at, reason, value = actual) => {
+  const contradict = (at, reason, value = actual, code = null) => {
     emit(reason === 'timeout' ? 'timeout' : 'contradicted', {
       target: gap.target, actual: value, ms: at - gap.openedAt, reason, buffering: gap.buffering,
+      ...(code ? { code } : {}),
     });
-    showActual('contradicted', at, { reason });
+    showActual('contradicted', at, { reason, code });
   };
 
   const expire = (at) => {
@@ -147,9 +148,13 @@ export function createIntent({
       gap.appliedStamp = toMs(appliedAt);
     },
 
-    /** The screen refused the command (or it was never sent: `reason` 'dropped'). */
-    refused(at, token = null, reason = 'refused') {
-      if (owns(token)) contradict(at, reason);
+    /**
+     * The screen refused the command (or it was never sent: `reason`
+     * 'dropped'). `code` is the screen's reason (the ack's code, e.g.
+     * UNKNOWN_TRACK), handed to the control's words.
+     */
+    refused(at, token = null, reason = 'refused', code = null) {
+      if (owns(token)) contradict(at, reason, actual, code);
     },
 
     /** No ack came: lost while the screen cannot be reached, contradicted otherwise. */
@@ -218,7 +223,7 @@ export function createIntent({
         return { phase, target: gap.target, actual, openedAt: gap.openedAt, showIntent: true };
       }
       if (after) {
-        return { phase: after.phase, target: after.target, actual: after.actual, origin: after.origin ?? null, reason: after.reason ?? null, showIntent: false };
+        return { phase: after.phase, target: after.target, actual: after.actual, origin: after.origin ?? null, reason: after.reason ?? null, code: after.code ?? null, showIntent: false };
       }
       return { phase: 'idle', target: null, actual, showIntent: false };
     },
@@ -289,7 +294,7 @@ export function createIntentStore({
     const v = slot.machine.view(at);
     const screen = nameOf(deviceId) || 'The screen';
     const words = slot.spec.words ?? {};
-    const say = (fn) => (typeof fn === 'function' ? fn({ value: v.target, actual: v.actual, screen, origin: v.origin, reason: v.reason ?? null }) : (fn ?? null));
+    const say = (fn) => (typeof fn === 'function' ? fn({ value: v.target, actual: v.actual, screen, origin: v.origin, reason: v.reason ?? null, code: v.code ?? null }) : (fn ?? null));
     const cue = v.phase === 'pending' ? say(words.pending)
       : v.phase === 'catching-up' ? (say(words.catchingUp) ?? 'Catching up…')
         : v.phase === 'lost' ? (say(words.lost) ?? `Can't reach ${screen} · trying`)
@@ -408,7 +413,7 @@ export function createIntentStore({
           } else if (error?.code === INTENT_SEND_DROPPED) {
             slot.machine.refused(t, token, 'dropped');
           } else {
-            slot.machine.refused(t, token);
+            slot.machine.refused(t, token, 'refused', typeof error?.code === 'string' ? error.code : null);
           }
           refresh(deviceId, t);
         },

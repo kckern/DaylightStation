@@ -11,7 +11,7 @@ import { createIntentStore, seekMatches, rateMatches } from "./intent.js";
 import { logIntentEvent } from "./intentLog.js";
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
-  queueOf, queueEditTarget,
+  queueOf, queueEditTarget, tracksAsked, putBackSpec, PUT_BACK_PREFIX,
 } from "./intentControls.js";
 import { formatTime } from "../shell/formatTime.js";
 import { playbackRateLabel } from "../shell/stateCopy.js";
@@ -742,7 +742,15 @@ export function createRemoteSessionController({
       ),
       cancelSleepTimer: () => setIntent('sleep', null, () => send('POST', `${base}/sleep-timer/cancel`, {}, 'cancelSleepTimer')),
       resumeSleep: () => send('POST', `${base}/sleep-timer/resume`, {}, 'resumeSleep'),
-      putBack: (noteId) => send('POST', `${base}/put-back`, noteId ? { noteId } : {}, 'putBack'),
+      // A note's Put it back is an intent (`putBack:<noteId>`, false = the
+      // offer gone): every surface hides its button at once, until the
+      // screen's note drops the offer; a refusal brings it back with words.
+      // Single-shot (no Ser). Without a note id it is sent as before.
+      putBack: (noteId) => {
+        const post = () => send('POST', `${base}/put-back`, noteId ? { noteId } : {}, 'putBack');
+        if (!noteId) return post();
+        return store.open(deviceId, `${PUT_BACK_PREFIX}${noteId}`, { ...putBackSpec(noteId), value: false, send: post });
+      },
       // Cancel hides the banner at once (a `countdown` intent); Play now asks
       // for the countdown's next item (an `item` intent).
       cancelCountdown,
@@ -757,9 +765,20 @@ export function createRemoteSessionController({
         () => send('PUT', `${base}/stop-after-current`, { enabled: !!enabled }, 'setStopAfterCurrent')),
       // Player features (P2, tech doc §4.11). State arrives in
       // snapshot.controls.tracks / .brief / .musicBehind.
-      setTracks: ({ audio, subtitle } = {}) => send('POST', `${base}/tracks`, {
-        ...(audio !== undefined ? { audio } : {}), ...(subtitle !== undefined ? { subtitle } : {}),
-      }, 'setTracks'),
+      // Tracks are an intent (`tracks`, CONTROL_SPECS.tracks): the chip shows
+      // the asked ids at once, a pick merges into the open ask, and it closes
+      // when `controls.tracks.selected` has them. Sends go through Ser, one
+      // lane per kind, so only the newest subtitle (or audio) pick goes out.
+      setTracks: ({ audio, subtitle } = {}) => {
+        const body = { ...(audio !== undefined ? { audio } : {}), ...(subtitle !== undefined ? { subtitle } : {}) };
+        const lane = audio !== undefined && subtitle !== undefined ? 'tracks'
+          : audio !== undefined ? 'tracks:audio' : 'tracks:subtitle';
+        return store.open(deviceId, 'tracks', {
+          ...CONTROL_SPECS.tracks,
+          value: tracksAsked(store.valueOr(deviceId, 'tracks', null), { audio, subtitle }),
+          send: () => serialize(deviceId, lane, () => send('POST', `${base}/tracks`, body, 'setTracks')),
+        });
+      },
       closeBrief: () => send('POST', `${base}/brief/close`, {}, 'closeBrief'),
       musicBehind: (op, { contentId, title } = {}) => {
         const post = () => send('POST', `${base}/music-behind`, {
@@ -782,8 +801,19 @@ export function createRemoteSessionController({
       },
     },
 
+    // Playback quality is an intent (`quality`, CONTROL_SPECS.quality): a
+    // reopened sheet starts from the asked quality (`asked()`) until the
+    // screen's current item reports it. Sends go through Ser (newest only).
     quality: {
-      setOverrides: request => send('POST', `${base}/quality`, normalizePlaybackQualityChange(request), 'setQuality'),
+      setOverrides: (request) => {
+        const change = normalizePlaybackQualityChange(request);
+        return store.open(deviceId, 'quality', {
+          ...CONTROL_SPECS.quality,
+          value: change.quality,
+          send: () => serialize(deviceId, 'quality', () => send('POST', `${base}/quality`, change, 'setQuality')),
+        });
+      },
+      asked: () => store.valueOr(deviceId, 'quality', null),
     },
 
     lifecycle: {

@@ -19,6 +19,7 @@ import { useScreenActions, supportsScreenOff } from "./screenActions.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 import { useIntent } from "../peek/useIntent.js";
 import { showsIntent } from "../peek/intent.js";
+import { PUT_BACK_PREFIX } from "../peek/intentControls.js";
 import "./House.scss";
 
 const TONE_CLASS = { progress: 'house-line--progress', ok: 'house-line--ok', failed: 'house-line--failed' };
@@ -103,25 +104,46 @@ export function RowNotes({ deviceId, name, controls }) {
       {notes.map((note) => {
         const submissionKey = JSON.stringify([deviceId, note.id]);
         return (
-          <li key={note.id} className="house-note" data-testid={`house-note-${deviceId}-${note.id}`}>
-            <Text size="xs" className="house-note-text">{note.text}</Text>
-            {note.putBack && (
-              <Button
-                size="xs"
-                variant="light"
-                className="house-action"
-                leftSection={<IconArrowBackUp size={14} aria-hidden />}
-                data-testid={`house-put-back-${deviceId}-${note.id}`}
-                loading={pending.has(submissionKey)}
-                onClick={() => { void run(submissionKey, () => putBack({ deviceId, name, noteId: note.id })); }}
-              >
-                Put it back
-              </Button>
-            )}
-          </li>
+          <RowNote
+            key={note.id}
+            deviceId={deviceId}
+            note={note}
+            sending={pending.has(submissionKey)}
+            onPutBack={() => { void run(submissionKey, () => putBack({ deviceId, name, noteId: note.id })); }}
+          />
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * One house-row note. Its Put it back is the same `putBack:<noteId>` intent
+ * the Remote's notes read (peek/intentControls.js): the button goes at once,
+ * until the screen drops the offer; a refusal brings it back, and the outcome
+ * tray says why (useScreenActions). `sending` holds a controller without an
+ * intent store against a double send.
+ */
+function RowNote({ deviceId, note, sending, onPutBack }) {
+  const intent = useIntent(deviceId, `${PUT_BACK_PREFIX}${note.id}`);
+  const canPutBack = intent?.showIntent ? intent.value !== false : note.putBack;
+  return (
+    <li className="house-note" data-testid={`house-note-${deviceId}-${note.id}`} data-intent={showsIntent(intent?.state) ? intent.state : undefined}>
+      <Text size="xs" className="house-note-text">{note.text}</Text>
+      {canPutBack && (
+        <Button
+          size="xs"
+          variant="light"
+          className="house-action"
+          leftSection={<IconArrowBackUp size={14} aria-hidden />}
+          data-testid={`house-put-back-${deviceId}-${note.id}`}
+          loading={sending}
+          onClick={onPutBack}
+        >
+          Put it back
+        </Button>
+      )}
+    </li>
   );
 }
 

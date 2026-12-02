@@ -42,7 +42,9 @@ export function createAckRouter({ timing = TIMING, setTimeoutFn = setTimeout, cl
       // `appliedAt` (the screen's clock) stamps an intent: a report the screen
       // published before it can neither close nor contradict it (peek/intent.js).
       else if (ok) entry.resolve(ack?.appliedAt ? { ok: true, appliedAt: ack.appliedAt } : { ok: true });
-      else entry.reject(new Error(error ?? 'ack-error'));
+      // The screen's reason code (e.g. UNKNOWN_TRACK) rides on the error, so
+      // a control's words can say why it was refused.
+      else entry.reject(Object.assign(new Error(error ?? 'ack-error'), typeof ack?.code === 'string' && ack.code ? { code: ack.code } : {}));
       return true;
     },
 

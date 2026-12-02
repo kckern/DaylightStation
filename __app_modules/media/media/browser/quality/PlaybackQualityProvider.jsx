@@ -37,8 +37,12 @@ export function PlaybackQualityProvider({ children }) {
     const item = snapshot.currentItem;
     if (!item) return;
     mediaLog.qualityOpened({ scope: 'playing', contentId: item.contentId, target: controller.id });
+    // A screen's quality is an intent (peek/intentControls.js `quality`):
+    // reopened before the screen reports a change, the sheet starts from the
+    // quality asked for, not the old one (M30). This device has no gap.
+    const asked = controller.quality?.asked?.() ?? null;
     setRequest({ sequence: ++sequence, mode: 'playing', item, controller, targetLabel,
-      initial: normalizePlaybackQuality({ ...entry, ...item }),
+      initial: asked ?? normalizePlaybackQuality({ ...entry, ...item }),
       target: { contentId: item.contentId,
         ...(entry?.queueItemId ? { queueItemId: entry.queueItemId } : {}),
         ...(snapshot.sessionId ? { sessionId: snapshot.sessionId } : {}) },

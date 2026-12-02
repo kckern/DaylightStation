@@ -15,12 +15,14 @@
 // play/pause), musicTrack (its Next song), volume, shuffle, repeat, the
 // session toggles (toggle:stopAfterCurrent, toggle:addOnly), sleep,
 // endOfQueue, item (Next, Previous, a queue jump, the countdown's Play now)
-// and countdown (its Cancel), and queue (Move up / down, Remove, Clear).
-// Later controls add their entries here in the
-// same shape.
+// and countdown (its Cancel), queue (Move up / down, Remove, Clear), tracks
+// (audio / subtitles), quality, and a note's Put it back (`putBack:<noteId>`,
+// see `controlSpec`). Later controls add their entries here in the same shape.
 import { INTENT_SER_DROP_MS, INTENT_SEND_DROPPED } from "./intent.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 import { reorder as reorderQueue, remove as removeFromQueue, clear as clearQueue } from "../session/queueOps.js";
+import { SUBTITLES_OFF } from '@shared-contracts/media/playerFeatures.mjs';
+import { normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
 
 /** States a screen passes through on its way to playing. */
 const PLAYING_STATES = new Set(['playing', 'buffering', 'loading', 'stalled']);
@@ -233,6 +235,107 @@ export function queueEditTarget(snap, base, edit) {
   return { ...next.queue, edited: edit.kind === 'clear' ? null : (edit.queueItemId ?? edit.from ?? null) };
 }
 
+// ── Audio / subtitle tracks, playback quality, a note's Put it back ───────
+
+/**
+ * The selected tracks as the tracks intent compares them: `{ audio, subtitle }`
+ * from `controls.tracks.selected` (subtitles off is `subtitle: null`), null
+ * when the item has no tracks, undefined when there is nothing to compare
+ * (no controls, or tracks published for another item).
+ */
+export function tracksOf(snap) {
+  if (!snap?.controls) return undefined;
+  const tracks = snap.controls.tracks;
+  if (!tracks) return null;
+  const contentId = snap.currentItem?.contentId;
+  if (tracks.contentId && contentId && tracks.contentId !== contentId) return undefined;
+  const selected = tracks.selected ?? {};
+  return { audio: selected.audio ?? null, subtitle: selected.subtitle ?? null };
+}
+
+/** The tracks' tolerance: equal on each id the target names. */
+export function tracksMatches(actual, target) {
+  if (!actual || !target) return false;
+  return Object.keys(target).every((key) => (actual[key] ?? null) === target[key]);
+}
+
+/**
+ * The tracks intent's value after a press: the open ask (`asked`, else none)
+ * with this press's ids over it, so a subtitle pick and then an audio pick
+ * both show. Off is null, as the screen publishes it.
+ */
+export function tracksAsked(asked, { audio, subtitle } = {}) {
+  const next = { ...(asked ?? {}) };
+  if (audio !== undefined) next.audio = audio;
+  if (subtitle !== undefined) next.subtitle = subtitle === SUBTITLES_OFF ? null : subtitle;
+  return next;
+}
+
+/** `controls.tracks` as a surface draws it: the asked ids over the published selection while open. */
+export function shownTracks(tracks, intent) {
+  if (!tracks || !intent?.showIntent || !intent.value) return tracks ?? null;
+  return { ...tracks, selected: { ...(tracks.selected ?? {}), ...intent.value } };
+}
+
+const TRACK_REFUSALS = Object.freeze({
+  UNKNOWN_TRACK: (screen) => `That track isn't available on ${screen}`,
+  NO_PLAYBACK: (screen) => `Nothing is playing on ${screen}`,
+});
+
+/**
+ * The playing item's quality (`{ maxResolution?, maxVideoBitrate?, transcode?,
+ * adaptive? }`): playerSessionBridge's normalizePlayableItem spreads these
+ * onto `currentItem`, with `qualityOverrides` once a change replaced them.
+ * Null with nothing playing; undefined when there is nothing to compare.
+ */
+export function qualityOf(snap) {
+  if (!snap) return undefined;
+  const item = snap.currentItem;
+  if (!item) return null;
+  try {
+    return normalizePlaybackQuality(item.qualityOverrides ?? item);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Quality's tolerance: the same fields with the same values. */
+export function qualityMatches(actual, target) {
+  if (!actual || !target) return false;
+  const a = Object.keys(actual);
+  const t = Object.keys(target);
+  return a.length === t.length && t.every((key) => actual[key] === target[key]);
+}
+
+const QUALITY_REFUSALS = Object.freeze({
+  QUALITY_UNSUPPORTED: (screen) => `${screen} can't change the quality of this`,
+  PLAYBACK_CHANGED: (screen) => `${screen} has moved on to something else`,
+});
+
+export const PUT_BACK_PREFIX = 'putBack:';
+
+/**
+ * A note's Put it back, control `putBack:<noteId>`: `false` asked (the offer
+ * gone), met once that note no longer offers it. A screen keeps the note
+ * after putting it back and publishes its `putBack` as null
+ * (screenSessionControls), or drops the note when it ages out; either is
+ * "gone". Single-shot: no Ser.
+ */
+export function putBackSpec(noteId) {
+  return Object.freeze({
+    read: (snap) => {
+      if (!snap?.controls) return undefined;
+      const notes = Array.isArray(snap.controls.notes) ? snap.controls.notes : [];
+      return notes.some((note) => note?.id === noteId && !!note.putBack);
+    },
+    matches: equal,
+    words: Object.freeze({
+      pending: ({ screen }) => `Putting ${screen} back…`,
+      contradicted: ({ screen }) => `${screen} didn't put it back`,
+    }),
+  });
+}
+
 export const CONTROL_SPECS = Object.freeze({
   /** Play / pause: `'playing' | 'paused'`. */
   playState: Object.freeze({
@@ -359,7 +462,43 @@ export const CONTROL_SPECS = Object.freeze({
       contradicted: ({ screen }) => `${screen} didn't take that change`,
     }),
   }),
+  /**
+   * The audio and subtitle tracks: the ids asked for, `{ audio?, subtitle? }`
+   * (`tracksAsked`; subtitles off is null), met when `controls.tracks.selected`
+   * has each of them (`tracksMatches`). Reset when the item changes. A
+   * refusal says why (the ack's code, e.g. UNKNOWN_TRACK).
+   */
+  tracks: Object.freeze({
+    read: tracksOf,
+    matches: tracksMatches,
+    words: Object.freeze({
+      pending: ({ value, screen }) => (value && value.subtitle === undefined
+        ? `Changing ${screen}'s audio…` : `Changing ${screen}'s subtitles…`),
+      contradicted: ({ screen, code }) => TRACK_REFUSALS[code]?.(screen) ?? `${screen} didn't take that change`,
+    }),
+  }),
+  /**
+   * Playback quality: the normalized quality asked for, met when the current
+   * item reports the same (`qualityOf`, `qualityMatches`). Reset when the
+   * item changes.
+   */
+  quality: Object.freeze({
+    read: qualityOf,
+    matches: qualityMatches,
+    words: Object.freeze({
+      pending: ({ screen }) => `Changing ${screen}'s playback quality…`,
+      contradicted: ({ screen, code }) => QUALITY_REFUSALS[code]?.(screen) ?? `${screen}'s playback quality didn't change`,
+    }),
+  }),
 });
+
+/** The spec for a control name, including the per-note `putBack:<noteId>`. */
+export function controlSpec(control) {
+  if (typeof control === 'string' && control.startsWith(PUT_BACK_PREFIX)) {
+    return putBackSpec(control.slice(PUT_BACK_PREFIX.length));
+  }
+  return CONTROL_SPECS[control];
+}
 
 function droppedError() {
   const error = new Error('intent-send-dropped');

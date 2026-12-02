@@ -45,6 +45,8 @@ export function useScreenActions({ api = defaultApi } = {}) {
     });
   }, [outcomes]);
 
+  // The controller's putBack opens the note's `putBack:<noteId>` intent
+  // (peek/intentControls.js), which hides the button on every surface at once.
   const putBack = useCallback(async ({ deviceId, name, noteId }) => {
     try {
       const result = await peek?.getController?.(deviceId)?.sessionControls?.putBack?.(noteId);
