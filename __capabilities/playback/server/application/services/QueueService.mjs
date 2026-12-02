@@ -108,6 +108,19 @@ export class QueueService extends QueuePolicy {
   }
 
   /**
+   * Where an ordered work starts: the item `resolveQueue` would put at its
+   * `startIndex`, carrying `resumePosition` when it starts at a place (none when it
+   * starts from the top, as a finished book's part 1 does). The play route asks this
+   * so a play of a book starts where its queue would. Null for no playables.
+   * @returns {Promise<Object|null>}
+   */
+  async orderedStart(playables, source) {
+    if (!Array.isArray(playables) || !playables.length) return null;
+    const queue = await this.#ordered(playables, source);
+    return queue[queue.startIndex] ?? null;
+  }
+
+  /**
    * An ordered work keeps its own order; the answer says where to start.
    *
    * The start is where the listener is: the part heard last, at its place. When

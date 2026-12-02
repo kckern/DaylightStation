@@ -1142,15 +1142,21 @@ export class ContentQueryService extends IContentQueryPort {
    * @param {Date} [context.now] - Current date
    * @param {string} [context.containerType] - Container type hint
    * @param {Object} [overrides] - Selection strategy overrides
+   * @param {Object} [input]
+   * @param {Array} [input.playables] - The container's playables when the caller has
+   *   already resolved them, so they are not resolved twice (a Libby resolve issues a
+   *   stream lease per part).
    * @returns {Promise<{items: Array, strategy: Object}>}
    */
-  async resolve(source, localId, context = {}, overrides = {}) {
+  async resolve(source, localId, context = {}, overrides = {}, { playables = null } = {}) {
     const resolution = this.#contentCatalog.resolveSource(source, localId);
     if (!resolution) {
       throw new Error(`Unknown source: ${source}`);
     }
 
-    const items = await this.#contentCatalog.resolvePlayables(resolution, localId);
+    const items = Array.isArray(playables)
+      ? playables
+      : await this.#contentCatalog.resolvePlayables(resolution, localId);
     if (items === null) {
       throw new Error(`Adapter ${source} does not support resolvePlayables`);
     }

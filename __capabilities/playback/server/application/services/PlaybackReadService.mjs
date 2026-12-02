@@ -7,16 +7,21 @@ export class PlaybackReadService {
    * @param {(playables: Array) => boolean} [deps.isOrderedWork] - true for a book, a talk
    *   series or a course heard as audio (QueueService.isOrderedWork, library kinds). Such a
    *   work ignores shuffle here as it does in the queue. Absent = nothing is ordered.
+   * @param {(playables: Array, source: string) => Promise<Object|null>} [deps.pickOrderedStart] -
+   *   where an ordered work starts (QueueService.orderedStart): the part its queue starts
+   *   at, with `resumePosition` when it starts at a place. A play of a book starts there.
+   *   Absent = an ordered work is picked like any container.
    * @param {Object} [deps.riskMemory] - playback risk memory (start rung): `{ repository
    *   (IPlaybackRiskRepository, snapshot reads only), policy (normalizeQualityLadder),
    *   settings (normalizeRiskMemory), environmentVersion }`. Absent = never consulted.
    */
-  constructor({ contentIdResolver, contentCatalog, contentQueryService = null, playResponseService, isOrderedWork = null, riskMemory = null, random = Math.random, now = () => new Date(), nowMs = () => Date.now(), logger = console }) {
+  constructor({ contentIdResolver, contentCatalog, contentQueryService = null, playResponseService, isOrderedWork = null, pickOrderedStart = null, riskMemory = null, random = Math.random, now = () => new Date(), nowMs = () => Date.now(), logger = console }) {
     this.contentIdResolver = contentIdResolver;
     this.contentCatalog = contentCatalog;
     this.contentQueryService = contentQueryService;
     this.playResponseService = playResponseService;
     this.isOrderedWork = typeof isOrderedWork === 'function' ? isOrderedWork : null;
+    this.pickOrderedStart = typeof pickOrderedStart === 'function' ? pickOrderedStart : null;
     this.riskMemory = riskMemory?.repository && riskMemory?.environmentVersion ? riskMemory : null;
     this.random = random;
     this.now = now;
@@ -33,10 +38,16 @@ export class PlaybackReadService {
     if (!resolved) return { kind: 'unknown_source' };
     const { source, localId } = resolved;
 
+    // The container's playables, resolved at most once per play: a Libby resolve
+    // issues a stream lease per part, and the ordered-work check, the ordered start
+    // and the watchlist pick all read the same list.
+    let playablesOnce = null;
+    const playables = () => (playablesOnce ??= this.#resolvePlayables(resolved));
+
     // A book is never shuffled: a random part of it is not a place to start. The
     // queue route already plays an ordered work in order (QueueService); the play
     // route does the same, so Play with shuffle on starts where the listener is.
-    if (shuffle && await this.#orderedWork(resolved)) {
+    if (shuffle && await this.#orderedWork(await playables())) {
       this.logger.info?.('play.shuffle.ignored_ordered_work', { compoundId });
       shuffle = false;
     }
@@ -44,14 +55,14 @@ export class PlaybackReadService {
     if (shuffle) {
       let selectedItem;
       if (this.contentQueryService) {
-        const result = await this.contentQueryService.resolve(source, localId, { now: this.now() }, { pick: 'random', allowFallback: true });
+        const list = await playables();
+        const result = await this.contentQueryService.resolve(source, localId, { now: this.now() }, { pick: 'random', allowFallback: true }, Array.isArray(list) ? { playables: list } : {});
         if (!result.items.length) return { kind: 'no_playables' };
         selectedItem = result.items[0];
       } else {
-        const playables = await this.contentCatalog.resolvePlayables(resolved);
-        if (playables === null) return { kind: 'no_playables' };
-        if (!playables.length) return { kind: 'no_playables' };
-        selectedItem = playables[Math.floor(this.random() * playables.length)];
+        const list = await playables();
+        if (!Array.isArray(list) || !list.length) return { kind: 'no_playables' };
+        selectedItem = list[Math.floor(this.random() * list.length)];
       }
       return { kind: 'found', body: await this.#response(selectedItem, resolved, { resume, session, quality, reported }) };
     }
@@ -59,7 +70,26 @@ export class PlaybackReadService {
     const item = await this.contentCatalog.getItem(resolved);
     if (!item) return { kind: 'item_not_found', source, localId, adapterSource: source };
     if (item.isContainer?.() || item.itemType === 'container') {
-      let playables;
+      const containerId = `${source}:${localId}`;
+      // A book starts where its queue would: the part heard last at its place, and a
+      // finished book from part 1 at 0. The watchlist pick below would take the part
+      // furthest along and replay a finished book's part 1 at its old place.
+      const ordered = await this.#orderedStart(await playables(), source);
+      if (ordered) {
+        this.logger.debug?.('play.ordered_work.start', { compoundId, itemId: ordered.item.id, resumePosition: ordered.resumePosition });
+        return {
+          kind: 'found',
+          body: await this.#response(ordered.item, resolved, {
+            // From the top: the recorded place (a finished part's end) is not where it starts.
+            resume: ordered.resumePosition == null ? false : resume,
+            session,
+            quality,
+            reported,
+            containerId,
+          }),
+        };
+      }
+      let list;
       if (this.contentQueryService) {
         try {
           // `allowFallback`: PLAY a container, never refuse it. The selection
@@ -68,21 +98,22 @@ export class PlaybackReadService {
           // playable items in container" (2026-09-14, plex:696233, all three
           // Études at 100%). The fallback relaxes the filters only when they
           // leave nothing, so an unfinished container still resumes where it was.
-          const result = await this.contentQueryService.resolve(source, localId, { now: this.now() }, { allowFallback: true });
-          playables = result.items;
+          const resolvedList = await playables();
+          const result = await this.contentQueryService.resolve(source, localId, { now: this.now() }, { allowFallback: true }, Array.isArray(resolvedList) ? { playables: resolvedList } : {});
+          list = result.items;
         } catch {
-          playables = await this.contentCatalog.resolvePlayables(resolved) || [];
+          list = await playables() || [];
         }
-      } else playables = await this.contentCatalog.resolvePlayables(resolved) || [];
-      if (!playables.length) return { kind: 'empty_container' };
+      } else list = await playables() || [];
+      if (!list.length) return { kind: 'empty_container' };
       return {
         kind: 'found',
-        body: await this.#response(playables[0], resolved, {
+        body: await this.#response(list[0], resolved, {
           resume,
           session,
           quality,
           reported,
-          containerId: `${source}:${localId}`,
+          containerId,
         }),
       };
     }
@@ -139,14 +170,44 @@ export class PlaybackReadService {
     };
   }
 
-  async #orderedWork(resolved) {
-    if (!this.isOrderedWork || typeof this.contentCatalog.resolvePlayables !== 'function') return false;
+  /** The container's playables, or null when the catalog cannot resolve them. Never throws. */
+  async #resolvePlayables(resolved) {
+    if (typeof this.contentCatalog.resolvePlayables !== 'function') return null;
     try {
-      const playables = await this.contentCatalog.resolvePlayables(resolved);
-      return Array.isArray(playables) && playables.length > 0 && this.isOrderedWork(playables) === true;
+      const list = await this.contentCatalog.resolvePlayables(resolved);
+      return Array.isArray(list) ? list : null;
     } catch (error) {
-      this.logger.warn?.('play.shuffle.ordered_check_failed', { error: error?.message });
+      this.logger.warn?.('play.playables.resolve_failed', { error: error?.message });
+      return null;
+    }
+  }
+
+  #orderedWork(playables) {
+    if (!this.isOrderedWork || !Array.isArray(playables) || !playables.length) return false;
+    try {
+      return this.isOrderedWork(playables) === true;
+    } catch (error) {
+      this.logger.warn?.('play.ordered_check_failed', { error: error?.message });
       return false;
+    }
+  }
+
+  /**
+   * Where a play of an ordered work starts, or null when the container is not one
+   * (or the pick fails: the watchlist pick plays it then). `item` is the catalog's
+   * own playable (the queue's copy drops fields such as `fileVersion`);
+   * `resumePosition` is the queue's place, null when it starts from the top.
+   */
+  async #orderedStart(playables, source) {
+    if (!this.pickOrderedStart || !this.#orderedWork(playables)) return null;
+    try {
+      const start = await this.pickOrderedStart(playables, source);
+      if (!start) return null;
+      const item = playables.find((p) => p.id === start.id) ?? start;
+      return { item, resumePosition: start.resumePosition > 0 ? start.resumePosition : null };
+    } catch (error) {
+      this.logger.warn?.('play.ordered_work.start_failed', { error: error?.message });
+      return null;
     }
   }
 

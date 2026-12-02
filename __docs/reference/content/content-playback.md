@@ -140,6 +140,12 @@ the saved position, so a blanket `false` would restart every queued title.
 `?limit=N` on an ordered work starts its window at the start, so `?limit=1`
 answers the part to play and `startIndex` is 0 in that window.
 
+`/play` on an ordered work starts where `/queue` would: the part at
+`startIndex`, at its `resumePosition` (`QueueService.orderedStart`), so a
+finished book plays part 1 from 0 rather than at its old place. The parts are
+resolved once per play (a Libby resolve issues a stream lease per part). Other
+containers keep the watchlist pick.
+
 ```json
 GET /api/v1/queue/plex/727787
 { "count": 5, "startIndex": 2,

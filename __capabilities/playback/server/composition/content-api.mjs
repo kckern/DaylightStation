@@ -119,10 +119,12 @@ export function createPlaybackProgressOperations({ contentCatalog, mediaProgress
   return { updateContentProgress, recordPlaybackProgress, markContentWatched };
 }
 
-export function createPlaybackReadOperations({ contentCatalog, contentIdResolver, contentQueryService, playResponseService, configService = null, riskMemory = null, logger }) {
-  // Books ignore shuffle on the play route as they do in the queue: the same
-  // library-kinds rule (play_on_demand.library_kinds) decides what is a book.
+export function createPlaybackReadOperations({ contentCatalog, contentIdResolver, contentQueryService, playResponseService, mediaProgressMemory = null, configService = null, riskMemory = null, logger }) {
+  // A book plays on the play route as it does in the queue: the same library-kinds
+  // rule (play_on_demand.library_kinds) decides what is a book, it ignores shuffle,
+  // and a play starts where the queue would (QueueService.orderedStart).
   const orderedWorks = new QueueService({
+    mediaProgressMemory,
     libraryKinds: () => configService?.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds,
   });
   const playbackReadService = new PlaybackReadService({
@@ -131,6 +133,7 @@ export function createPlaybackReadOperations({ contentCatalog, contentIdResolver
     contentQueryService,
     playResponseService,
     isOrderedWork: (playables) => orderedWorks.isOrderedWork(playables),
+    pickOrderedStart: (playables, source) => orderedWorks.orderedStart(playables, source),
     riskMemory,
     logger,
   });
