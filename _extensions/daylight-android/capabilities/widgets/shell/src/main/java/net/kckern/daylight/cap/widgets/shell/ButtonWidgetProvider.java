@@ -22,6 +22,7 @@ import net.kckern.daylight.shellkit.DirectPlayIntents;
 import net.kckern.daylight.shellkit.SurfaceCache;
 import net.kckern.daylight.shellkit.PlaylistWidgetState;
 import net.kckern.daylight.shellkit.PlaylistWidgetState.Phase;
+import net.kckern.daylight.shellkit.SpeakerWidgetState;
 
 /**
  * A 1x1 home-screen button bound to one action. Which action is chosen when the
@@ -32,7 +33,8 @@ import net.kckern.daylight.shellkit.PlaylistWidgetState.Phase;
  * reads the surface cache and its own choice, and nothing else. It never calls the
  * payload and never starts a service while drawing. A tap launches the action's keyed
  * link through the link activity, or, for a media action, starts the play service
- * with the action's id (DirectPlay), which plays it with no window; the payload writes that link again, under the key in force, at
+ * with the action's id (DirectPlay), which plays it with no window (a playlist on a hub
+ * speaker: SpeakerStartService, also with no window); the payload writes that link again, under the key in force, at
  * each start and each time the actions are published, and asks for a redraw.
  */
 public class ButtonWidgetProvider extends AppWidgetProvider {
@@ -141,7 +143,10 @@ public class ButtonWidgetProvider extends AppWidgetProvider {
         SharedPreferences prefs = context.getSharedPreferences(PlacementStore.PREFS, Context.MODE_PRIVATE);
         if (prefs == null) return;
         SharedPreferences.Editor edit = prefs.edit();
-        for (int id : widgetIds) WidgetTarget.forget(edit, id);
+        for (int id : widgetIds) {
+            WidgetTarget.forget(edit, id);
+            SpeakerWidgetState.forget(context, id);
+        }
         edit.apply();
     }
 
@@ -189,8 +194,10 @@ public class ButtonWidgetProvider extends AppWidgetProvider {
 
     /**
      * A playlist widget that plays on a hub speaker: its cover with a small speaker badge
-     * ("Bedroom"), no phone progress, and a tap that opens Now playing on the speaker and
-     * starts the list there (WidgetTarget.handOver). The local widget's drawing is untouched.
+     * ("Bedroom"), no phone progress, and its start's state in words over the cover
+     * (WidgetTarget.card: "Starting…", "Playing on …", or why it did not start). A tap starts
+     * the list on the speaker with no window (media-service's SpeakerStartService). The local
+     * widget's drawing is untouched.
      */
     private static RemoteViews renderOnSpeaker(Context context, int widgetId, String actionId, String label,
                                                String target, String targetName) {
@@ -200,29 +207,59 @@ public class ButtonWidgetProvider extends AppWidgetProvider {
         drawProgress(context, playlist, side, null);
         Bitmap cover = PlaylistWidgetArtwork.read(context, actionId);
         if (cover != null) playlist.setImageViewBitmap(R.id.playlist_cover, cover);
-        playlist.setViewVisibility(R.id.playlist_motion, View.GONE);
-        playlist.setViewVisibility(R.id.playlist_loading, View.GONE);
-        playlist.setViewVisibility(R.id.playlist_action, View.VISIBLE);
-        playlist.setImageViewResource(R.id.playlist_action, android.R.drawable.ic_media_play);
-        WidgetTarget.Face face = WidgetTarget.face(target, targetName, label, actionDescription(Phase.READY));
+        // The name in the latest household list (a renamed speaker shows its new name).
+        String name = WidgetTarget.currentName(target, targetName, WidgetTarget.speakers(
+                context.getSharedPreferences("daylight.home", Context.MODE_PRIVATE).getString("screens", "")));
+        SpeakerWidgetState state = SpeakerWidgetState.get(context, widgetId);
+        SpeakerWidgetState.Phase shown = target.equals(state.device) || state.device.isEmpty()
+                ? SpeakerWidgetState.shown(state.phase, state.at, System.currentTimeMillis())
+                : SpeakerWidgetState.Phase.READY;   // a state left from before the widget was moved to another speaker
+        WidgetTarget.Card card = WidgetTarget.card(shown, label, name, state.sentence);
+        boolean animate = card.mark == WidgetTarget.Card.Mark.PLAYING && Settings.Global.getFloat(context.getContentResolver(),
+                Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f;
+        playlist.setViewVisibility(R.id.playlist_motion, animate ? View.VISIBLE : View.GONE);
+        playlist.setViewVisibility(R.id.playlist_loading, card.mark == WidgetTarget.Card.Mark.LOADING ? View.VISIBLE : View.GONE);
+        playlist.setViewVisibility(R.id.playlist_action,
+                card.mark == WidgetTarget.Card.Mark.LOADING || animate ? View.GONE : View.VISIBLE);
+        playlist.setImageViewResource(R.id.playlist_action, card.mark == WidgetTarget.Card.Mark.PROBLEM
+                ? android.R.drawable.ic_popup_sync : android.R.drawable.ic_media_play);
+        playlist.setViewVisibility(R.id.playlist_status, card.words.isEmpty() ? View.GONE : View.VISIBLE);
+        playlist.setTextViewText(R.id.playlist_status, card.words);
+        WidgetTarget.Face face = WidgetTarget.face(target, name, label, actionDescription(Phase.READY));
         playlist.setViewVisibility(R.id.playlist_target_badge, face.badge ? View.VISIBLE : View.GONE);
         playlist.setTextViewText(R.id.playlist_target_name, face.badgeWord);
-        playlist.setContentDescription(R.id.playlist_widget, face.description);
-        String contentId = actionId.substring(2);
-        Intent open = new Intent(WidgetTarget.SPEAKER_ACTION, android.net.Uri.parse(WidgetTarget.speakerData(widgetId)))
-                .setClassName(context, WidgetTarget.NOW_PLAYING)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        for (java.util.Map.Entry<String, Object> e : WidgetTarget.handOver(target, targetName, contentId,
-                "Playlist".equals(label) ? "" : label, new PlacementStore(context).shuffle(contentId),
-                new net.kckern.daylight.shellkit.DrivingRadioSettings(context).art(contentId)).entrySet()) {
-            if (e.getValue() instanceof Boolean) open.putExtra(e.getKey(), (Boolean) e.getValue());
-            else open.putExtra(e.getKey(), String.valueOf(e.getValue()));
-        }
-        // Immutable, one per widget (the request code is the widget's id), refreshed with each draw.
-        playlist.setOnClickPendingIntent(R.id.playlist_widget, PendingIntent.getActivity(context, widgetId, open,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-        Log.i("Daylight-Widget", "playlist widget " + widgetId + " drawn for a speaker");
+        playlist.setContentDescription(R.id.playlist_widget, card.description);
+        playlist.setOnClickPendingIntent(R.id.playlist_widget, speakerTap(context, widgetId, target, name,
+                actionId.substring(2), label));
+        Log.i("Daylight-Widget", "playlist widget " + widgetId + " drawn for a speaker, " + shown.name().toLowerCase(java.util.Locale.ROOT));
         return playlist;
+    }
+
+    /**
+     * A speaker widget's tap: a foreground-service start of media-service's SpeakerStartService
+     * (a widget tap may start one from the background), immutable, one per widget (request code
+     * and data are the widget's id; the action is the speaker widget's own), never an activity.
+     */
+    static PendingIntent speakerTap(Context context, int widgetId, String target, String name, String contentId, String label) {
+        Intent start = speakerIntent(context, widgetId, target, name, contentId, label,
+                new PlacementStore(context).shuffle(contentId),
+                new net.kckern.daylight.shellkit.DrivingRadioSettings(context).art(contentId));
+        return PendingIntent.getForegroundService(context, widgetId, start,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static Intent speakerIntent(Context context, int widgetId, String target, String name, String contentId, String label,
+                                boolean shuffle, String art) {
+        Intent start = new Intent(WidgetTarget.SPEAKER_ACTION, android.net.Uri.parse(WidgetTarget.speakerData(widgetId)))
+                .setClassName(context, WidgetTarget.SPEAKER_SERVICE);
+        for (java.util.Map.Entry<String, Object> e : WidgetTarget.startExtras(widgetId, target, name, contentId,
+                "Playlist".equals(label) ? "" : label, shuffle, art).entrySet()) {
+            Object v = e.getValue();
+            if (v instanceof Boolean) start.putExtra(e.getKey(), (Boolean) v);
+            else if (v instanceof Integer) start.putExtra(e.getKey(), (Integer) v);
+            else start.putExtra(e.getKey(), String.valueOf(v));
+        }
+        return start;
     }
 
     static RemoteViews render(Context context, int widgetId) {

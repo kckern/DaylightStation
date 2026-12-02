@@ -87,6 +87,7 @@ device is built; a build test fails a start URL that is not https.
 | `webview.bridgeOrigins` | empty | Comma-separated origins given the bridge, the microphone and the camera. Empty means the origin of the start URL |
 | `webview.allowedOrigins` | empty | Comma-separated origins the main frame may navigate to beyond the start URL's own. Empty (every device's default) means the start origin only |
 | `webview.backButton` | `reload` | `reload`, `page` (the page gets `daylight:back`), `ignore`, or `history` (step back through the page history, then put the app behind the previous one; the phone's value) |
+| `webview.homeButton` | `ignore` | What a Home press does once lockdown has made the kiosk the home app (see "The home app" under `lockdown`): `reload` (load the start URL), `page` (the page gets `daylight:home`), or `ignore` (the page comes forward unchanged). Read at each press. Presses within 2 s count as one. `devices/shield.yml` sets `reload`; every other device keeps `ignore` |
 | `webview.interceptKeys` | empty | Key names sent to the page as `daylight:key` and kept from the system, for example `VolumeUp,VolumeDown` |
 | `webview.loadTimeoutSec` | 20 | A load not finished by then is stopped and counted as failed |
 | `webview.allowMic`, `webview.allowCamera` | false | Grant a page request from an allowed origin, when the app holds the Android permission and the page was not opened by a link without the install key (the phone's rule; a kiosk has no link activity). The three kiosk device files set both to true |
@@ -190,6 +191,7 @@ Calls return at once; what they start happens afterwards. Events are DOM
 | `daylight:resume` | `{awayMs, from}` | The kiosk Activity came back to the front; `from` is the package that was there, or null |
 | `daylight:pause` | `{to}` | Another app took the front |
 | `daylight:back` | `{}` | Back was pressed, in back mode `page` only |
+| `daylight:home` | `{}` | Home was pressed, in home mode `page` only, and not within 2 s of the last press acted on |
 | `daylight:screen` | `{on}` | The display turned on or off |
 | `daylight:key` | `{code, action}` | A key in `webview.interceptKeys` |
 | `daylight:network` | `{connected}` | The network came or went |
@@ -315,6 +317,42 @@ is the only thing that does. Enabled, this app is a candidate; it becomes the ho
 app when chosen on the device (`cmd package set-home-activity` with the alias's
 name). `GET /lockdown` reports `homeAlias` (`enabled` or `disabled`) beside
 `homeIsKiosk`, which is what the system resolves HOME to, read every five seconds.
+
+**A Home press.** Once the alias is the home app, a Home press starts the kiosk
+Activity through it. The Activity is `singleTask`, so a running one gets the
+intent in `onNewIntent`, which the shell forwards to the payload
+(`KioskController.onHostNewIntent`). Without `webview.homeButton` that only brought
+the page forward. Now the payload looks at the intent:
+
+- Only an `ACTION_MAIN` intent with `CATEGORY_HOME` counts. The shell's own start,
+  a recall (`kioskIntent()`, an explicit intent with no category), a load asked for
+  over the API and a link all leave the page alone.
+- Lockdown's recall can fall back to pressing Home itself through the accessibility
+  service (when the start from the accessibility context failed and HOME is the
+  kiosk). It says so first (`KioskSurface.syntheticHomeAhead()`), and the one HOME
+  intent within 3 s after that is taken to be the recall's and is not acted on.
+  When the accessibility press is not sent after all, lockdown takes the
+  announcement back (`syntheticHomeCancelled()`), so a person's Home in those 3 s
+  still counts.
+- `webview.homeButton` decides the rest: `reload` loads the start URL (not the
+  current page, as Back's `reload` does), `page` sends `daylight:home`, `ignore` does
+  nothing. Presses within 2 s of the last one acted on are dropped, so a held or
+  repeated Home reloads once. A link that was waiting for the window and was opened
+  by the same intent stands, and nothing is reloaded over it.
+- A Home press while the kiosk Activity does not exist creates it, and a new
+  Activity loads the start URL anyway.
+- **Unverified on the Shield:** that a Home press reaches the one running kiosk
+  Activity. Android 10 and 11 can start a `singleTask` activity reached through a
+  HOME alias as a second instance in the home task, in which case the press
+  creates a new Activity (it still loads the start URL) instead of reaching
+  `onNewIntent`, and two kiosk windows exist. The Shield cutover checks for it
+  (`dumpsys activity activities | grep -c KioskActivity` must be 1, steps 9, 10
+  and 12) and treats a second instance as a no-go.
+
+Every press is noted in the shell log (`home pressed: <action>`) and sent to the log
+store as `kiosk.home-pressed` `{action, mode}`, where `action` is `reload`, `page`,
+`ignore`, `debounced`, `recall`, `link`, `no-window` or `failed`. The page's address
+is not logged.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
@@ -721,6 +759,113 @@ adb -s <serial> shell cmd package set-home-activity <package>/net.kckern.dayligh
 `GET /lockdown` (`a11yBound`, `adminActive`, `deviceOwner`, `overlayGranted`,
 `homeAlias`, `homeIsKiosk`) report what took.
 
+## Default home watchdog
+
+The backend keeps a kiosk's default HOME app set, over ADB. Unlike the rest of
+this page it does not depend on the Android kiosk app: it watches whatever
+component the device is told to have, Fully-era launcher or `KioskHome`.
+
+**Why.** Android clears the preferred HOME when the set of HOME candidates
+changes, and Android 11 does it on any install or update that adds or changes
+one. On 2026-12-01 a streaming app (Kocowa) that declares a HOME activity was
+updated on the living-room Shield; the default was cleared and the next Home
+press put Android's "Select a Home app" chooser over the kiosk. The kiosk cannot
+set its own default without device owner, which the Shield cannot have. The
+backend already reaches it over ADB, and `cmd package set-home-activity` was the
+fix by hand.
+
+**Config.** Per device in `devices.yml`, under `device_control`. Declared, never
+inferred: no block, or `watch` other than `true`, and the device is not read.
+
+```yaml
+{device-id}:
+  device_control:
+    home:
+      component: com.spocky.projengmenu/.ui.home.MainActivity  # the expected default HOME
+      watch: true
+  content_control:
+    fallback:          # the ADB target; the same block the content adapters use
+      provider: adb
+      host: {device-address}
+      port: 5555
+```
+
+After a device is switched to this app the component becomes
+`<package>/net.kckern.daylight.cap.lockdown.shell.KioskHome` (on the Shield,
+`net.kckern.daylight.shield/net.kckern.daylight.cap.lockdown.shell.KioskHome`).
+A device that declares `watch: true` with no `content_control.fallback` of
+`provider: adb`, or a `component` that is not `package/class`, is skipped with
+`device.home.not_watched {deviceId, reason}` at startup.
+
+**Changing the home app on purpose.** The watchdog enforces `component` and
+nothing else, so every deliberate change of the default HOME is a config change
+first:
+
+- **A cutover or a rollback** (`__docs/runbooks/android/kiosk-cutover.md` stage 10
+  step 6 and stage 11 step 4): switch on the device first (`dd lockdown home on`
+  or `off`, then `set-home-activity`), then at once set `component` to the new
+  home (or `watch: false`) and restart the backend. devices.yml is read once at
+  startup, and the restarted watchdog's first read, at boot, then finds HOME
+  already right. In the other order its first read would try to set a component
+  that is not yet a candidate (the alias is still disabled at a cutover) and use
+  up its repair budget. If the old watchdog reads in the minutes between, a
+  cutover loses one repair to the old launcher, which the restarted watchdog
+  undoes at boot; a rollback ends in `device.home.repair_failed` on the disabled
+  alias, which the restart clears.
+- **Someone picks another launcher with "Always"** on the device, or with
+  `set-home-activity` by hand: that is reverted at the next read, like any other
+  change (`device.home.repaired`). The way out is `watch: false` (or the new
+  `component`) and a backend restart.
+
+**Where it runs.** Only in the prod container with the scheduler on (`isDocker
+&& enableScheduler`, the piano-bridge supervisor's gate). A dev backend reads the
+same devices.yml and can reach the same devices over ADB; it logs
+`device.home.watchdog.skipped {reason, isDocker, enableScheduler}` and reads
+nothing.
+
+**What it does.** At boot and every 5 minutes, per device:
+
+1. `cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`, last line.
+2. The expected component (`pkg/.Cls` and `pkg/pkg.Cls` compare equal): nothing.
+3. `android/com.android.internal.app.ResolverActivity` (no default) or any other
+   component: `cmd package set-home-activity <expected>`, then read again. The
+   repair counts only if the re-read shows the expected component.
+
+A repair changes a preference only. It sends no key event, closes nothing and
+launches nothing. If the chooser is on screen at that moment it stays there
+(`device.home.chooser_visible`); the next Home press goes to the right app.
+
+There is no separate "came back" hook: the read is the reachability check, so a
+device that returns with HOME cleared is repaired by the first read that reaches
+it, within one interval.
+
+**Repair cap.** At most 3 repairs per device in any hour. A fourth needed within
+the hour means something keeps undoing it; the watchdog logs one error and stops
+repairing that device. It also stops after a repair that is refused or does not
+show on the re-read. It keeps reading quietly while stopped and resumes once HOME
+is right again (set by hand, or by whatever stopped undoing it).
+
+**Logs** (`module: device-home-watchdog`):
+
+| Event | Level | Meaning |
+|---|---|---|
+| `device.home.watch_started` | info | Once at boot: watched devices, expected components, interval |
+| `device.home.not_watched` | warn | A device declared `watch: true` but cannot be watched (`no-adb`, `bad-component`) |
+| `device.home.checked` | debug, sampled | Every read: `{deviceId, home, expected, ok}` |
+| `device.home.repaired` | info | `{deviceId, was, now, wasChooser, repairsInHour}` |
+| `device.home.chooser_visible` | info | The chooser was in front when a repair was needed |
+| `device.home.repair_failed` | error | `{deviceId, expected, reason, was, now?, cause}`; `reason` is `repair-cap`, `set-failed` or `verify-failed`. Repairs stop for the device |
+| `device.home.held` | debug | A read while stopped that is still wrong |
+| `device.home.resumed` | info | HOME is right again after a stop |
+| `device.home.watchdog.skipped` | info | Once at boot on any backend that is not the prod container |
+| `device.home.unreachable` | warn | First failed read, then once an hour while reads keep failing (`still: true`, `awayMs`, `failures`); the reads in between are `device.home.unreachable_repeat` at debug. Never one warning per poll. Any failed `adb shell` counts, so a command error from a device that did answer is also reported here; the ADB adapter logs that one itself as `adb.exec.error` with the device's message |
+| `device.home.reachable` | info | A read succeeds again |
+| `device.home.unreadable` | warn | ADB answered but the output named no component. Same rule: once, then once an hour (`device.home.unreadable_repeat` at debug), reset by a good read |
+
+Code: `__backend/src/3_applications/devices/services/HomeActivityWatchdog.mjs`,
+`__backend/src/1_adapters/devices/AndroidHomeActivityProbe.mjs`, wired by
+`__backend/src/5_composition/modules/homeActivityWatchdog.mjs`.
+
 ## Coexistence switches
 
 The app is installed beside the old helper apps before a device is switched over,
@@ -755,6 +900,7 @@ What an operator used to Fully will notice.
 |---|---|---|
 | Authentication | A password in every URL | A token in the `X-Daylight-Token` header; never in a URL or a log line |
 | Back button | Whatever an injected script made of it (a reload, on these kiosks) | `webview.backButton`: `reload` by default, `page` hands it to the page as `daylight:back`, `ignore` drops it. No script is injected |
+| Home button | Went to whatever the home app was (Projectivy on the Shield) | `webview.homeButton`: `reload` on the Shield, `ignore` (the page comes forward unchanged) elsewhere, `page` hands it to the page as `daylight:home`. Acts only once lockdown has made the app the home app |
 | Reload when the network returns | Every page was reloaded (`reloadOnWifiOn`, `reloadOnInternet`) | Only a page in a failed state. A healthy page keeps running and its own sockets reconnect |
 | A page that failed to load | Chrome's error page until a timed reload | A local error page naming the URL and the error, retried with doubling backoff |
 | Unlock and maintenance mode | Unlocked until someone locked again | An unlock always ends: an hour at most by the API, ten minutes by the PIN. Maintenance mode is an unlock with a duration |

@@ -182,6 +182,9 @@ final class ScreenPlayer extends SimpleBasePlayer {
 
     String device() { return device; }
 
+    /** The shown answer was read from the screen (not a remembered stand-in, not the placeholder before the first read). */
+    boolean answered() { return device != null && !unconfirmed && !snap.failed(); }
+
     String screenName() { return name; }
 
     ScreenSnapshot snapshot() { return snap; }

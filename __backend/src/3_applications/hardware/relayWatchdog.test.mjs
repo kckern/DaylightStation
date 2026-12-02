@@ -136,16 +136,48 @@ describe('createRelayWatchdog', () => {
     const boots = [];
     const wd = build({ onBoot: (evt) => boots.push(evt) });
 
-    const hello = { source: 'kitchen-relay', type: 'hello', id: 'kitchen-food-scale', boot_count: 48, last_reset: 'TASK_WDT' };
+    // The board came up 30 s ago, inside this backend's own lifetime.
+    clock.advance(10 * 60_000);
+    const hello = { source: 'kitchen-relay', type: 'hello', id: 'kitchen-food-scale', boot_count: 48, last_reset: 'TASK_WDT', uptime_s: 30 };
     bus.emit(hello);
     clock.advance(60_000);
     bus.emit(hello);
     clock.advance(60_000);
-    bus.emit({ ...hello, boot_count: 49, last_reset: 'BROWNOUT' });
+    bus.emit({ ...hello, boot_count: 49, last_reset: 'BROWNOUT', uptime_s: 5 });
 
     expect(boots).toHaveLength(2);
     expect(boots[0]).toMatchObject({ source: 'kitchen-relay', bootCount: 48, lastReset: 'TASK_WDT' });
     expect(boots[1]).toMatchObject({ bootCount: 49, lastReset: 'BROWNOUT' });
+  });
+
+  // 2026-12-02: after a deploy the backend's map of boot counts is empty, so
+  // the first hello from a board that has been up for days was logged as
+  // `relay_watchdog.boot` — and read in an incident review as "the relay
+  // rebooted when the backend went away". It had not (boot count unchanged).
+  it('does not call a long-running board a reboot just because the backend restarted', () => {
+    const boots = [];
+    const info = [];
+    const wd = build({
+      onBoot: (evt) => boots.push(evt),
+      logger: { ...NOOP_LOGGER, info: (event, data) => info.push([event, data]) },
+    });
+    clock.advance(3_000);
+    bus.emit({ source: 'kitchen-relay', type: 'hello', boot_count: 164, last_reset: 'POWERON', uptime_s: 86_400 });
+    expect(boots).toEqual([]);
+    expect(info.map(([e]) => e)).toContain('relay_watchdog.first_seen');
+    expect(info.map(([e]) => e)).not.toContain('relay_watchdog.boot');
+    // And the counter it learned there is the baseline for a real reboot.
+    clock.advance(60_000);
+    bus.emit({ source: 'kitchen-relay', type: 'hello', boot_count: 165, last_reset: 'TASK_WDT', uptime_s: 4 });
+    expect(boots).toHaveLength(1);
+    expect(boots[0]).toMatchObject({ bootCount: 165, lastReset: 'TASK_WDT' });
+  });
+
+  it('treats a first hello without an uptime as a first sighting, not a reboot', () => {
+    const boots = [];
+    build({ onBoot: (evt) => boots.push(evt) });
+    bus.emit({ source: 'kitchen-relay', type: 'hello', boot_count: 7, last_reset: 'SW' });
+    expect(boots).toEqual([]);
   });
 
   it('keeps watching after a failing alert handler', () => {

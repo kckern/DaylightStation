@@ -3,6 +3,7 @@ package net.kckern.daylight.cap.widgets.shell;
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.util.Log;
 import android.graphics.Bitmap;
@@ -50,6 +51,8 @@ public class ButtonWidgetConfigActivity extends Activity {
         super.onCreate(state);
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         net.kckern.daylight.shellkit.UiTelemetry.install(this);
+        // A cold process: the payload attaches now, so the speaker list read (and the playlists) find it.
+        net.kckern.daylight.shellkit.ShellStart.ensure(this);
         setResult(RESULT_CANCELED);
         widgetId = state == null
                 ? getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -111,34 +114,96 @@ public class ButtonWidgetConfigActivity extends Activity {
     }
 
     /**
-     * "On this phone ▾" after Sort, only when the household has a speaker (the phone home's
-     * cached target list): a quiet way to send this widget to a hub speaker instead. Null
-     * when there is no speaker, so the row is as it always was.
+     * "On this phone ▾" after Sort, only when the household has a speaker: a quiet way to send
+     * this widget to a hub speaker instead. Drawn at once from the phone home's cached target
+     * list, then the household's list is read from the payload (the same "screens" op Browse's
+     * Play on reads) and replaces it, here and in the cache: the cache is only a first paint,
+     * and an old one named speakers that were since renamed, removed or added. Hidden while
+     * there is no speaker, so the row is as it always was.
      */
     private View destinationChip(DaylightTheme t) {
+        SharedPreferences home = getSharedPreferences("daylight.home", MODE_PRIVATE);
+        String cached = home.getString("screens", "");
         speakers.clear();
-        speakers.addAll(WidgetTarget.speakers(getSharedPreferences("daylight.home", MODE_PRIVATE).getString("screens", "")));
-        if (!restored) {
-            // A new placement starts on this phone; a reconfigured widget on its own speaker.
-            String[] start = WidgetTarget.initial(getSharedPreferences(PlacementStore.PREFS, MODE_PRIVATE), widgetId,
-                    reconfiguring, speakers);
-            target = start[0];
-            targetName = start[1];
-        }
-        if (!WidgetTarget.chipShown(speakers)) { target = WidgetTarget.LOCAL; targetName = ""; return null; }
-        // A chosen speaker that left the list goes back to this phone.
-        boolean known = false;
-        for (WidgetTarget.Speaker s : speakers) known |= s.id.equals(target);
-        if (!known) { target = WidgetTarget.LOCAL; targetName = ""; }
+        speakers.addAll(WidgetTarget.speakers(cached));
         destinationChip = PlaylistPicker.text(this, "", DaylightTheme.Type.LABEL, t.inkMuted, false);
         destinationChip.setSingleLine(true);
         destinationChip.setEllipsize(android.text.TextUtils.TruncateAt.END);
         destinationChip.setMaxWidth(Space.px(this, 180));
         destinationChip.setPadding(Space.px(this, Space.L), Space.px(this, Space.M), 0, Space.px(this, Space.M));
         destinationChip.setOnClickListener(v -> chooseDestination());
-        drawChip();
-        readOff();
+        applySpeakers();
+        refreshSpeakers(home, cached);
         return destinationChip;
+    }
+
+    /** The person picked a destination on the chip: a later list keeps it while it is still listed. */
+    private boolean pickedByHand;
+
+    /** Places the chip for the current list: where it starts, a vanished speaker back to this phone, the Off marks read. */
+    private void applySpeakers() {
+        if (!restored && !pickedByHand) {
+            // A new placement starts on this phone; a reconfigured widget on its own speaker.
+            String[] start = WidgetTarget.initial(getSharedPreferences(PlacementStore.PREFS, MODE_PRIVATE), widgetId,
+                    reconfiguring, speakers);
+            target = start[0];
+            targetName = start[1];
+        }
+        // A chosen speaker that left the list goes back to this phone; one still listed takes its current name.
+        boolean known = false;
+        for (WidgetTarget.Speaker s : speakers) {
+            if (s.id.equals(target)) { known = true; targetName = s.name; }
+        }
+        if (!known) { target = WidgetTarget.LOCAL; targetName = ""; }
+        destinationChip.setVisibility(WidgetTarget.chipShown(speakers) ? View.VISIBLE : View.GONE);
+        drawChip();
+        if (offReader != null) offReader.cancel();
+        if (WidgetTarget.chipShown(speakers)) readOff();
+    }
+
+    /** The household's speaker list, read once off the main thread; the chooser and the cache take it. */
+    private void refreshSpeakers(SharedPreferences home, String cached) {
+        Thread read = new Thread(() -> {
+            String fresh = null;
+            try {
+                fresh = WidgetTarget.screensItems(net.kckern.daylight.api.PayloadPort.named("media")
+                        .call(new org.json.JSONObject().put("op", "screens").toString(), LIST_MS));
+            } catch (Exception unanswered) {
+                Log.i(TAG, "widget chooser: the household list did not answer, the cached one stays: "
+                        + unanswered.getClass().getSimpleName());
+            }
+            String list = fresh;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || list == null) return;
+                if (!list.equals(cached)) home.edit().putString("screens", list).apply();
+                java.util.List<WidgetTarget.Speaker> now = WidgetTarget.refreshed(new java.util.ArrayList<>(speakers), list);
+                boolean changed = !sameSpeakers(now, speakers);
+                Log.i(TAG, "widget chooser: household list read, " + now.size() + " speakers" + (changed ? ", changed" : ""));
+                if (!changed) return;
+                speakers.clear();
+                speakers.addAll(now);
+                listReplaced = true;
+                // An open destination list is left as it is under the finger: the next open shows the
+                // new list, and a pick from the old one is checked against it (pick).
+                applySpeakers();
+            });
+        }, "Daylight-widget-speakers");
+        read.setDaemon(true);
+        read.start();
+    }
+
+    /** The household's list replaced the cached one: an open destination list is no longer redrawn under the finger. */
+    private boolean listReplaced;
+
+    /** How long the household list read may take. */
+    static final long LIST_MS = 6_000;
+
+    private static boolean sameSpeakers(java.util.List<WidgetTarget.Speaker> a, java.util.List<WidgetTarget.Speaker> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            if (!a.get(i).id.equals(b.get(i).id) || !a.get(i).name.equals(b.get(i).name)) return false;
+        }
+        return true;
     }
 
     private void drawChip() {
@@ -167,7 +232,8 @@ public class ButtonWidgetConfigActivity extends Activity {
 
     /** The "Off" answers, all at once (OffReader): an open destination list is drawn again, once. */
     void offChanged() {
-        if (isFinishing() || destinationSheet == null || !destinationSheet.showing()) return;
+        // After the household's list replaced the cached one, an open list is never redrawn (the next open has the marks).
+        if (listReplaced || isFinishing() || destinationSheet == null || !destinationSheet.showing()) return;
         destinationSheet.dismiss();
         chooseDestination();
     }
@@ -179,6 +245,12 @@ public class ButtonWidgetConfigActivity extends Activity {
     }
 
     private void pick(String id, String name) {
+        // Picked from a list drawn before the household's list arrived: only a speaker still listed counts.
+        String[] checked = WidgetTarget.pickable(id, name, speakers);
+        if (!checked[0].equals(id)) Log.i(TAG, "widget chooser: the picked speaker left the list, this phone instead");
+        id = checked[0];
+        name = checked[1];
+        pickedByHand = true;
         target = id;
         targetName = name;
         Log.i(TAG, "widget chooser destination " + WidgetTarget.kind(id));
@@ -258,6 +330,8 @@ public class ButtonWidgetConfigActivity extends Activity {
             showMessage("This playlist is no longer available. Add the widget again to refresh the list.");
             return;
         }
+        // A new pick starts with the plain card, never the last start's words.
+        net.kckern.daylight.shellkit.SpeakerWidgetState.forget(this, widgetId);
         try {
             manager.updateAppWidget(widgetId, ButtonWidgetProvider.render(this, widgetId));
         } catch (RuntimeException e) {
