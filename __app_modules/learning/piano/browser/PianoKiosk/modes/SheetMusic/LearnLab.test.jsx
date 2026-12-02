@@ -216,6 +216,14 @@ describe('LearnLab', () => {
     expect(exercise.props.wrongNoteGhosts).toBe(false);
   });
 
+  it('plays the From memory step with the music hidden and no lit keys, ghosts or labels; the count-in and click still play', () => {
+    const memory = { key: 'mem', skill: 'memory', mode: 'cued', tempoPercent: 100, hideNotation: true, parts: ['rh'], range: { start: 0, end: 3 } };
+    // Even a learner set to always-lit keys and ghosts gets none on this step.
+    render(<LearnLab {...base} rung={{ ...rung, mode: 'cued', tempoPercent: 100 }} assist={{ keyboardHints: 'always', wrongNoteGhosts: true }} coachingTask={memory} />);
+    expect(exercise.props).toMatchObject({ hideNotation: true, keyboardHintPolicy: 'never', fullKeyboardHints: false, wrongNoteGhosts: false, practiceMode: 'cued' });
+    expect(exercise.props.ask).toMatch(/from memory/i);
+  });
+
   it('keeps ordinary coached practice hinted and without a stall', () => {
     render(<LearnLab {...base} coachingTask={{ tempoPercent: null, parts: ['rh'] }} />);
     expect(exercise.props.keyboardHintPolicy).toBe('after-wrong');

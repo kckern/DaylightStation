@@ -437,6 +437,26 @@
     visibility: hidden;
   }
 
+  // FROM MEMORY (Learn, Stage 6): the passage is engraved as ever (the take's expectation comes from it) but never shown;
+  // the From memory panel stands where the music would be. The cursor and highlights live inside the renderer, so they go too.
+  &[data-hide-notation] .musicxml-renderer {
+    visibility: hidden;
+  }
+
+  &__memory {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 0.5rem;
+    text-align: center;
+    font-family: 'Roboto Condensed', sans-serif;
+
+    strong { font-size: 3rem; line-height: 1; }
+    p { margin: 0; font-size: 1.4rem; opacity: 0.75; }
+  }
+
   // The exercise stage owns both dimensions. Give the engraver that complete
   // viewport and let the SVG's `xMidYMid meet` mapping choose the limiting
   // axis. That is the same contain operation for a short treble stave, a grand

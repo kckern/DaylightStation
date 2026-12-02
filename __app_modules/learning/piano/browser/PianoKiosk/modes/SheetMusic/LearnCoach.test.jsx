@@ -688,3 +688,57 @@ describe('due reviews', () => {
   view.unmount();
  });
 });
+
+describe('From memory (Stage 6, Task 18)', () => {
+ const DAY = '2026-11-20';
+ const take = (state, skill, i, result = passed) => applyCoachEvent(state, { id: `g${skill}${i}`, type: 'outcome', task: plan.tasks.find((t) => t.passageId === 'a' && t.skill === skill), result },
+  { plan, now: `${DAY}T12:00:00Z`, dayKey: DAY });
+ const silverState = () => ['right', 'left', 'together', 'silver', 'silver'].reduce((s, skill, i) => take(s, skill, i), null);
+ const goldState = () => ['mastery', 'mastery'].reduce((s, skill, i) => take(s, skill, 10 + i), silverState());
+ const coachFrom = (initial) => {
+  let state = initial;
+  const record = vi.fn((task, raw) => { state = applyCoachEvent(state, { id: raw.assessmentId, type: 'outcome', task, result: raw }, { plan, now: `${DAY}T13:00:00Z`, dayKey: DAY }); });
+  return { profileId: 'learner4', loaded: true, dayKey: DAY, get projection() { return projectCoach({ plan, state, dayKey: DAY }); }, get state() { return state; },
+   saveStatus: 'saved', selectTask: vi.fn(), record };
+ };
+ beforeEach(() => { h.log.info.mockClear(); });
+ it('a Gold unit offers From memory (touch); the take hides the music and has no tempo track', () => {
+  const coach = coachFrom(goldState());
+  expect(coach.projection.certifications.a.gold).not.toBeNull();
+  render(<LearnCoach {...props} coach={coach} />);
+  fireEvent.click(screen.getByRole('button', { name: 'From memory' }));
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'memory', hideNotation: true, tempoPercent: 100 });
+  expect(h.lab.tempoChoice).toBeNull();
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.memory.open', expect.objectContaining({ passageId: 'a' }));
+ });
+ it('a unit without Gold offers none, and the office screen draws none', () => {
+  render(<LearnCoach {...props} coach={coachFrom(silverState())} />);
+  expect(screen.queryByRole('button', { name: 'From memory' })).toBeNull();
+ });
+ it('a miss offers only Back and costs nothing', async () => {
+  const coach = coachFrom(goldState());
+  const before = coach.state;
+  render(<LearnCoach {...props} coach={coach} />);
+  fireEvent.click(screen.getByRole('button', { name: 'From memory' }));
+  const missed = { ...passed, assessmentId: 'mm1', verdict: { passed: false }, criteria: { completeness: 0.4, cleanliness: 0.7, placement: 0.3 } };
+  await outcome(missed);
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.memory', expect.objectContaining({ passed: false }));
+  expect(screen.getByText('Not from memory yet')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /slower|without the beat|^Practice /i })).toBeNull();
+  expect(coach.state).toBe(before);
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(h.lab.coachingTask.skill).not.toBe('memory');
+ });
+ it('a pass says so on the card, saves state.memory, and returns to the coach\'s step', async () => {
+  const coach = coachFrom(goldState());
+  const view = render(<LearnCoach {...props} coach={coach} />);
+  fireEvent.click(screen.getByRole('button', { name: 'From memory' }));
+  await outcome({ ...passed, assessmentId: 'mp1' });
+  view.rerender(<LearnCoach {...props} coach={coach} />);
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.memory', expect.objectContaining({ passed: true }));
+  expect(coach.state.memory.a).toMatchObject({ dayKey: DAY });
+  expect(h.lab.card.copy).toMatchObject({ headline: 'From memory!' });
+  expect(h.lab.coachingTask.skill).not.toBe('memory');
+ });
+});

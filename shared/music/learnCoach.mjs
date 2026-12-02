@@ -130,10 +130,12 @@ export function coachTaskKey(task) {
   const noBeatTag = task.reason === 'no-beat' ? [['no-beat']] : [];
   // The R4 warm-up has its own key too: a free play-through before Gold, it proves nothing.
   const warmUpTag = task.reason === 'warm-up' ? [['warm-up']] : [];
+  // The optional From memory step (Stage 6) has its own key too: it is the mastery step's take with the music hidden, never mastery.
+  const memoryTag = task.hideNotation === true ? [['memory']] : [];
   if (task.assist === 'none') return JSON.stringify(['silver-check', task.scoreId, task.fingerprint, task.range.start, task.range.end, partsOf(task.parts)]);
   return JSON.stringify([task.scoreId, task.fingerprint, task.range.start, task.range.end,
     partsOf(task.parts), task.mode, task.mode === 'free' ? null : task.tempoPercent, canonical(task.criteria),
-    ...(task.authoredStage != null ? [[task.authoredSeries, task.authoredStage]] : []), ...rhythmTag, ...stepDownTag, ...noBeatTag, ...warmUpTag]);
+    ...(task.authoredStage != null ? [[task.authoredSeries, task.authoredStage]] : []), ...rhythmTag, ...stepDownTag, ...noBeatTag, ...warmUpTag, ...memoryTag]);
 }
 
 export function makeCoachTask(plan, spec) {
@@ -154,6 +156,8 @@ export function makeCoachTask(plan, spec) {
     // The Silver check's unit size and allowance (`silverBarProgress`); never part of its key.
     ...(spec.unitKind ? { unitKind: spec.unitKind } : {}), ...(spec.allowance ? { allowance: { after: spec.allowance.after, cleanliness: spec.allowance.cleanliness } } : {}),
     ...(spec.stepDown ? { stepDown: String(spec.stepDown) } : {}), ...(spec.leadIn ? { leadIn: true } : {}),
+    // The From memory step (Stage 6): notation and lit keys hidden, optional (never needed for any certificate).
+    ...(spec.hideNotation === true ? { hideNotation: true, optional: true } : {}),
     // A take played at a tempo the child CHOSE: faster than its step asks, or (the rhythm step only, a
     // warm-up that must never wall a child) slower. The step's own tempo is kept beside the played one,
     // never in the key. See `chosenTempo` and the test-out in applyCoachEvent.
@@ -161,6 +165,21 @@ export function makeCoachTask(plan, spec) {
       && (spec.stepTempoPercent < spec.tempoPercent || (spec.rhythm && spec.stepTempoPercent > spec.tempoPercent)) ? { stepTempoPercent: spec.stepTempoPercent } : {}),
   };
   return { ...task, key: coachTaskKey(task) };
+}
+
+/** The optional From memory step (Stage 6, Task 18). */
+export const isMemoryTask = (task) => task?.hideNotation === true;
+
+/**
+ * FROM MEMORY (Stage 6, Task 18; the Melodics "remove the helpers" rung): one optional step after a unit's score-tempo Gold,
+ * the mastery step's take with the notation hidden and no lit keys (the count-in and click still play), judged as the mastery
+ * step is. It is NO plan step: not in `segment.tasks` or `plan.tasks`, so no ladder, certificate, Gold lap or payout sees it.
+ * A unit with no mastery step (the final join) has none.
+ */
+function memoryStep(plan, mastery) {
+  if (!mastery) return null;
+  return makeCoachTask(plan, { passageId: mastery.passageId, skill: 'memory', label: 'From memory', parts: mastery.parts, range: mastery.range,
+    mode: 'cued', tempoPercent: 100, criteria: mastery.criteria, track: 'gold', hideNotation: true, depth: 0 });
 }
 
 
@@ -257,7 +276,7 @@ export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredL
       passageId: segment.id, skill: 'optional-mastery', label: 'Play at score tempo', range, parts,
       mode: 'cued', tempoPercent: 100, criteria, mastery: true, source: 'demonstration',
     });
-    plan.segments.push({ ...segment, authoredLadder: authored, tasks, demonstration });
+    plan.segments.push({ ...segment, authoredLadder: authored, tasks, demonstration, memory: memoryStep(plan, tasks.find((task) => task.mastery)) });
     plan.tasks.push(...tasks, ...(tasks.includes(demonstration) ? [] : [demonstration]));
   }
   const joins = authoredLadder ? [] : buildJoinTree(plan.segments.filter((segment) => !segment.authoredLadder));
@@ -283,7 +302,7 @@ export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredL
     ];
     const tasks = specs.map((spec) => makeCoachTask(plan, { ...spec, criteria: { ...criteria, ...spec.criteria }, passageId: join.id, range }));
     plan.tasks.push(...tasks);
-    return { ...join, authoredLadder: false, tasks, demonstration: tasks.find((task) => task.mastery) ?? null };
+    return { ...join, authoredLadder: false, tasks, demonstration: tasks.find((task) => task.mastery) ?? null, memory: memoryStep(plan, tasks.find((task) => task.mastery)) };
   });
   const byId = new Map([...plan.segments, ...joinSegments].map((segment) => [segment.id, segment]));
   const order = playOrder(joinSegments.at(-1).id, byId);
@@ -334,7 +353,7 @@ function passedFor(result, task) {
  * (2026-11-29). Mastery (Gold) keeps the bar, so a green take never tests a Mastery step out.
  */
 function greenTakeWaives(result, task, criterion) {
-  if (criterion !== 'placement' || task.mode !== 'cued' || task.mastery) return false;
+  if (criterion !== 'placement' || task.mode !== 'cued' || task.mastery || isMemoryTask(task)) return false;
   const verdict = result?.verdict;
   return verdict?.passed === true && Array.isArray(verdict.failed_criteria) && !verdict.failed_criteria.includes('placement');
 }
@@ -748,6 +767,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
   return { segments, recommended, review, state: current, lap, lapProgress, baseBpm,
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
+    // FROM MEMORY (Stage 6): a Gold unit's optional memory step, else null. Offered by the kiosk, never recommended.
+    memory: by((segment) => (segment.certification.gold && segment.memory ? segment.memory : null)),
     // FRESHNESS: per certified unit `{ level, lapses, dueDay, due }`, else null. A due unit's coin is drawn dull.
     freshness,
     // The review queue (Stage 4): at most REVIEWS_PER_SITTING review tasks for today, the first one recommended.
@@ -1054,7 +1075,7 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   // Starting a take on a passage set aside today brings it back: the learner chose
   // it, so it is coached again (smaller steps, and "come back later" once more).
   // Choosing the R4 warm-up writes nothing: it is no step to resume, and it must not overwrite the saved one.
-  if (event.type === 'selection' && task.reason === 'warm-up') return current;
+  if (event.type === 'selection' && (task.reason === 'warm-up' || isMemoryTask(task))) return current;
   if (event.type === 'selection') {
     const { [task.passageId]: _returned, ...setAside } = current.setAside ?? {};
     return { ...current, revision: current.revision + 1, [slot]: task,
@@ -1085,6 +1106,7 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   if (task.reason === 'warm-up') return { ...current, revision: current.revision + 1, warmups: { ...current.warmups, [task.passageId]: dayKey ?? null },
     resume: current.resume?.key === task.key ? null : current.resume ?? null };
   const result = event.result;
+  if (isMemoryTask(task)) return applyMemory(plan, current, task, result, { now, dayKey, legacy });
   if (chosenTempo(task)) return applyChosenTempo(current, task, result, { plan, now, dayKey, id: event.id, slot });
   // A step down to a join's half, or the no-beat step, is practice: it proves none of the steps it resembles (no credit, no counts).
   const candidates = task.stepDown || noBeatLineage(task) ? [] : plan.tasks.filter((candidate) => {
@@ -1141,6 +1163,24 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
     }
   }
   else if (ready(next, task)) next[slot] = null;
+  return next;
+}
+
+/**
+ * A From memory take (Stage 6). A pass writes `state.memory[unit] = { at, dayKey }` and, when the unit is due, counts as its
+ * freshness proof (once per household day, `retention[unit].lastDay`, and only while the day's reviews in this piece are under
+ * REVIEWS_PER_SITTING). A miss writes nothing: no evidence, no count, no regression or step-back, no lapse. Neither ever
+ * writes an achievement, a count, evidence or a resume slot.
+ */
+function applyMemory(plan, current, task, result, { now, dayKey, legacy }) {
+  if (!passedFor(result, task)) return current;
+  const next = { ...current, revision: current.revision + 1, memory: { ...current.memory, [task.passageId]: { at: now, dayKey: dayKey ?? null } } };
+  const segment = plan.segments.find((item) => item.id === task.passageId);
+  const entry = current.retention?.[task.passageId] ?? null;
+  if (!dayKey || !segment || entry?.lastDay === dayKey || reviewsPlayedOn(current, dayKey) >= REVIEWS_PER_SITTING) return next;
+  const compatibleLegacy = !legacy?.fingerprint?.contentSha256 || legacy.fingerprint.contentSha256 === plan.fingerprint ? legacy : {};
+  const fresh = unitFreshness(plan, current, segmentProjection(plan, current, compatibleLegacy, segment, dayKey), dayKey);
+  if (fresh?.due) next.retention = { ...current.retention, [task.passageId]: refreshed(entry ?? fresh, dayKey) };
   return next;
 }
 

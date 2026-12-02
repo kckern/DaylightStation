@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { coachFeedback, coachTaskKey, entryShiftBeats, isGoldWork, passageProgress, silverBarTake } from '../../../../../../../shared/music/learnCoach.mjs';
+import { coachFeedback, coachTaskKey, entryShiftBeats, isGoldWork, isMemoryTask, passageProgress, silverBarTake } from '../../../../../../../shared/music/learnCoach.mjs';
 import { currentStep, passageAccess, resolveSkipMode } from '../../../../../../../shared/music/learnSkipping.mjs';
 import getLogger from '../../../../../../../frontend/src/lib/logging/Logger.js';
 import { roundScore } from '../../../performance/timedVerdicts.js';
@@ -130,7 +130,8 @@ export function passFills(task, skill, percent) {
  */
 // eslint-disable-next-line react-refresh/only-export-components -- pure projection is exported for focused contract tests
 export function coachTempoTrack(passage, task) {
-  if (!task || !['cued', 'metronome'].includes(task.mode) || !Number.isFinite(task.tempoPercent)) return null;
+  // The From memory step (Stage 6) is played at score tempo only: it has no track.
+  if (!task || isMemoryTask(task) || !['cued', 'metronome'].includes(task.mode) || !Number.isFinite(task.tempoPercent)) return null;
   const gold = (passage?.skills ?? []).filter((skill) => skill.track === 'gold' && skill.mode === 'cued' && Number.isFinite(skill.tempoPercent));
   const timed = gold.filter((skill) => !skill.rhythm);
   const ladder = [...new Set(timed.map((skill) => skill.tempoPercent))].sort((a, b) => a - b);
@@ -151,7 +152,7 @@ export const AUTO_STEP_CLEAN = 0.9;
  */
 // eslint-disable-next-line react-refresh/only-export-components -- pure rule is exported for focused contract tests
 export function nextRungOffer({ task, result, passage }) {
-  if (!task || task.mode !== 'cued' || !isGoldWork(task) || task.rhythm || task.reason || task.review || task.parent || (task.depth ?? 0) > 0) return null;
+  if (!task || isMemoryTask(task) || task.mode !== 'cued' || !isGoldWork(task) || task.rhythm || task.reason || task.review || task.parent || (task.depth ?? 0) > 0) return null;
   if (Number.isFinite(task.stepTempoPercent) || !Number.isFinite(task.tempoPercent)) return null;
   const cleanliness = result?.criteria?.cleanliness;
   if (!(Number.isFinite(cleanliness) && cleanliness >= AUTO_STEP_CLEAN)) return null;
@@ -382,6 +383,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       // A whole-beat shifted entry the run tested for: ±k, 0 none named, null not tested.
       entryShiftBeats: entryShiftBeats(raw) });
     if (incomingId) recordedTakes.current.add(incomingId);
+    if (isMemoryTask(played)) logger.info('piano.learn.coach.memory', { scoreId: score.id, passageId: segment.id, passed,
+      completeness: roundScore(raw.criteria?.completeness), cleanliness: roundScore(raw.criteria?.cleanliness), placement: roundScore(raw.criteria?.placement) });
     coach.record(played, raw);
     if (!live.current) return;
     setLane(inGoldLane(played) ? 'gold' : null);
@@ -396,7 +399,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     const rung = passed && !chosen ? nextRungOffer({ task: played, result: raw, passage: projected }) : null;
     setOffer(rung ? { id: raw.assessmentId, key: step.key, from: step.tempoPercent, to: rung.percent } : null);
     if (passed) { if (held) setHolding(true); setMoment({ id: raw.assessmentId, task: played, step, raw, was: { silver: Boolean(certification.silver), gold: Boolean(certification.gold), flower: Boolean(projected?.flower) } }); setResult(null); }
-    else if (raw.verdict?.passed === true) {
+    // A From memory miss (Stage 6) never re-runs on its own: its card offers only Back.
+    else if (raw.verdict?.passed === true && !isMemoryTask(played)) {
       // The run took this take as a pass (a "close" Silver take included) and showed no result card, so a "try again" card
       // set now has no screen to stand on: the office kiosk sat on the finished take (2026-11-29). The next take of the
       // same step follows instead, the way a pass that does not certify moves on. A held take (its badges on screen)
@@ -405,7 +409,9 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
         placement: roundScore(raw.criteria?.placement), tempoPercent: played.tempoPercent ?? 100 });
       const retake = () => { setSelected(step); setRun(null); setResult(null); setRunNumber((number) => number + 1); };
       if (held) { setHolding(true); setHoldWords(message.title); afterHold.current = retake; } else retake();
-    } else setResult({ task: step, played, raw, message: backTo != null ? { ...message, title: `Back to ${backTo}%` } : message, missed });
+    } else setResult({ task: step, played, raw, message: backTo != null ? { ...message, title: `Back to ${backTo}%` }
+      // A From memory miss costs nothing (the unit keeps its Gold): never the smaller-practice words.
+      : isMemoryTask(played) ? { ...message, title: 'Not from memory yet', detail: 'Your Gold stays. Try it another day.' } : message, missed });
   };
 
   // What the pass amounts to, read from the projection the take has just changed.
@@ -427,7 +433,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     setMoment({ ...moment, advanced: true });
     // A chosen step stays chosen until its set is clear, so its next rep follows.
     const played = moment.step ?? moment.task;
-    const cleared = (played.depth ?? 0) > 0 || played.reason === 'warm-up' || projected?.skills.find((skill) => skill.key === played.key)?.ready === true;
+    const cleared = (played.depth ?? 0) > 0 || played.reason === 'warm-up' || isMemoryTask(played) || projected?.skills.find((skill) => skill.key === played.key)?.ready === true;
     setSelected(cleared ? null : played); setRun(null); setRunNumber((number) => number + 1);
   }, [moment, celebrated, projected, holding]);
   const momentDone = () => {
@@ -466,6 +472,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       copy: { eyebrow: barsOf(segment), headline: `Passed at ${played.tempoPercent}%`,
         line: played.tempoPercent > played.stepTempoPercent ? `Everything up to ${played.tempoPercent}% done` : 'Rhythm done' } };
     const upNextTask = task && task.key !== played.key ? task : null;
+    // A From memory pass (Stage 6) says so, with no coin: it is optional and certifies nothing.
+    if (isMemoryTask(played)) return { id, score: raw.score ?? null, copy: { eyebrow: barsOf(segment), headline: 'From memory!', line: 'You played it without the music' } };
     // A passed review (Stage 4) is fresh again: said in words, with no coin and no ceremony.
     if (isFreshnessReview(played) && (played.depth ?? 0) === 0) return { id, score: raw.score ?? null,
       copy: { eyebrow: barsOf(segment), headline: 'Still sharp!', line: upNextTask ? `Next: ${nextName(upNextTask, segment, measures)}` : 'Fresh again' } };
@@ -521,7 +529,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   })();
 
   // After a miss the drill's own result panel offers the smaller practice and the way out.
-  const recovery = result && next && next.depth > 0 && next.key !== result.task.key ? next : null;
+  const recovery = result && !isMemoryTask(result.task) && next && next.depth > 0 && next.key !== result.task.key ? next : null;
   // One wording per recovery: the button, and the sentence the onward line
   // finishes ("play any key to try a little slower (75%)").
   const recoveryWords = recovery ? recoveryWording(recovery, rail.names, measures) : null;
@@ -566,7 +574,14 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     coach.skipReview?.(review);
     setSelected(null); setRun(null); setResult(null); setMoment(null); setChoice(null); setLane(null); setRunNumber((number) => number + 1);
   };
-  const resultActions = result ? <>
+  // FROM MEMORY (Stage 6): a Gold unit's optional step, one touch button on its drill; touch only (the office menu is full,
+  // officeMenu.js C4..C5). A miss offers only Back: no smaller step, no retry loop, nothing counted.
+  const memoryTask = certification.gold ? coach.projection.memory?.[segment.id] ?? null : null;
+  const memoryMissed = Boolean(result && isMemoryTask(result.task));
+  const leaveMemory = () => { logger.info('piano.learn.coach.memory.back', { scoreId: score.id, passageId: segment.id }); begin(null); };
+  const openMemory = () => { logger.info('piano.learn.coach.memory.open', { scoreId: score.id, passageId: segment.id }); begin(memoryTask); };
+  const memoryButton = memoryTask && task && !isMemoryTask(task) && !run ? <button type="button" className="piano-learn-lab__action" aria-label="From memory" onClick={openMemory}><span>From memory</span></button> : null;
+  const resultActions = memoryMissed ? <button type="button" className="is-primary" onClick={leaveMemory}>Back</button> : result ? <>
     {recovery && <button type="button" className="is-primary" onClick={() => begin(recovery)}>{recoveryAction}</button>}
     <button type="button" className={recovery ? '' : 'is-primary'} onClick={() => begin(result.task)}>Try again</button>
     {rhythmStep && result.missed >= 1 && <button type="button" aria-label="Skip rhythm" onClick={skipRhythm}>Skip</button>}
@@ -576,8 +591,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   </> : null;
   // Any key on the piano takes the primary button, so the help the card
   // recommends (a slower tempo, one hand) never needs a reach to the glass.
-  const resultContinue = !result ? null : recovery ? () => begin(recovery) : () => begin(result.task);
-  const resultContinueLabel = !result ? null : recovery ? recoveryWords.sentence : 'try again';
+  const resultContinue = !result ? null : memoryMissed ? leaveMemory : recovery ? () => begin(recovery) : () => begin(result.task);
+  const resultContinueLabel = !result ? null : memoryMissed ? 'go back' : recovery ? recoveryWords.sentence : 'try again';
 
   const pickStep = useCallback((step) => {
     const wanted = projected?.skills.find((skill) => skill.key === step.id);
@@ -705,7 +720,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     {loaded && material ? <LearnLab key={`${runNumber}:${task.key}`} score={score} revision={plan.fingerprint} segment={material.segment} rung={material.rung}
       coachingTask={task} assist={takeAssist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
-      extraControls={keyOnly || result ? null : <>{offerButton}{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
+      extraControls={keyOnly || result ? null : <>{offerButton}{memoryButton}{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
       onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} onHoldEnd={endHold} holdCaption={holdWords} player={player} {...railProps}
       onListen={() => onListen?.(task)}
       tempo={{ ...tempo, tempoMap: plan.tempoMap, adjustable: false }} feedback={feedback}

@@ -2737,6 +2737,38 @@ change a certification, so the piece log (`piano-piece`) and the household econo
 (a review take pays nothing; `review-skip` persists), `learnCoachClient.test.js`, `LearnCoach.test.jsx` (due reviews) and
 the journeys in `LearnCoach.journey.test.jsx` (a passage opened the day after its Silver opens on its review).
 
+### From memory (optional, after Gold)
+
+The "remove the helpers" rung (Stage 6). A unit with its score-tempo Gold may be played once more with the notation
+hidden and no lit keys, wrong-note ghosts or key labels, whatever the learner's assist settings; the count-in and the
+click still play. It is judged as the mastery step is (its criteria, the placement bar kept: no in-window waiver).
+
+- **The task** (`memoryStep` in `shared/music/learnCoach.mjs`): `{ skill: 'memory', track: 'gold', mode: 'cued',
+  tempoPercent: 100, hideNotation: true, optional: true }`, on every unit with a mastery step (`segment.memory`; the final
+  join has none). It has its own key (tagged `memory`) and is **no plan step**: not in `segment.tasks` or `plan.tasks`,
+  so no ladder pill, Gold lap stop, certificate, test-out or payout sees it, and every existing key is unchanged. A
+  mastery take never credits it; it never credits mastery. `projection.memory[unitId]` is the task while the unit has
+  Gold, else null; it is offered, never recommended.
+- **A pass** writes `state.memory[unitId] = { at, dayKey }` (additive; no `COACH_VERSION` change) and nothing else that
+  pays: no achievement, count, evidence or resume slot. When the unit's freshness is due it is that unit's proof: one
+  refresh per household day (`retention[unitId].lastDay`) and only while the reviews played today in this piece are under
+  `REVIEWS_PER_SITTING` (the coach event has no count of other pieces). The card says **From memory!** with no coin.
+- **A miss** writes nothing: no evidence, no step-back (R1), no R3 count, no lapse. The result card says **Not from memory
+  yet** and offers only **Back** (any key takes it), which returns to the coach's own step. Choosing the step (a
+  `selection`) writes nothing either, so it is never resumed.
+- **The kiosk** (`LearnCoach.jsx`): a **From memory** button on a Gold unit's drill, beside Practice Silver and Later.
+  `LearnLab` hands `hideNotation` to `ExerciseRun`, which passes it to `ScorePassage`: the passage is still engraved
+  (the take's expectation comes from the engraving) but drawn out of sight under a "From memory" panel
+  (`data-hide-notation`, `Exercises.scss`). The bank exercises' `stage === 'recall'` path could not be reused: there the
+  ask comes from a bank instance, here from the engraved score. No tempo track is drawn (score tempo only), and the
+  next-rung offer never applies. **Touch only:** the office keyboard-only menu has no free key (`office/officeMenu.js`
+  is full, C4 to C5), so the office screen does not draw it.
+- **Logs:** `piano.learn.coach.memory.open` on the tap, `piano.learn.coach.memory` `{ passed, completeness, cleanliness,
+  placement }` per take, `piano.learn.coach.memory.back` on Back.
+
+Tests: `shared/music/learnCoach.memory.test.mjs`, `LearnCoach.test.jsx` (From memory), `LearnLab.test.jsx`,
+`ScorePassage.test.jsx`.
+
 ### Per-learner assist (`sheetmusic.learners`)
 
 For a child who is just starting and does not yet know where a printed note lives on the

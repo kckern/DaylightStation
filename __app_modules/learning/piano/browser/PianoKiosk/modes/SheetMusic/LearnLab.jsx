@@ -157,6 +157,8 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   const projection = drill?.projection ?? ownProjection;
   // The rhythm recovery rung: any key, a percussive voice while it lasts (restored on leaving).
   const rhythm = coachingTask?.rhythm === true;
+  // THE FROM MEMORY STEP (Stage 6): the passage engraved out of sight, no lit keys, ghosts or labels; the count-in and click play.
+  const fromMemory = coachingTask?.hideNotation === true;
   const requirement = useMemo(() => learnPracticeRequirement(rung, tempoPercent, { rhythm }), [rung, tempoPercent, rhythm]);
   useRhythmVoice(rhythm);
   // Recorded with each take, so placement scores judged on the wider share can
@@ -422,14 +424,15 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       stepId={drill ? drill.stepId : projection.steps[stepIndex]?.id} drillProjection={projection}
       hideHeading scoreLayoutPolicy="whole-passage"
       framing={`${passageName} · ${rung.label}`}
-      ask={rhythm ? 'Tap the rhythm on any key.' : rung.mode === 'free' ? 'Play the passage accurately.' : 'Play the passage with the beat.'}
+      hideNotation={fromMemory}
+      ask={fromMemory ? 'Play the passage from memory, with the beat.' : rhythm ? 'Tap the rhythm on any key.' : rung.mode === 'free' ? 'Play the passage accurately.' : 'Play the passage with the beat.'}
       traceContext={{ runId: runIdRef.current, take, tempoPercent, tempoStage: stage.id, clickLevel: clickLevel.id, tempoSource: tempo.tempoSource ?? 'inferred', launchSource }} surface="learn-lab"
       exitHint={keyOnly ? 'Hold the lowest and highest keys for the menu.' : undefined}
       paused={paused} resumeDelayMs={effectiveBpm ? Math.round(120000 / effectiveBpm) : 1000} controlKey={take}
       startOnReady={startOnReady}
       persistInterrupted={false} persistAssessment={!coachingTask}
-      scoreCursorPolicy="always" keyboardHintPolicy={keyboardHintPolicyFor(assist, { rhythm, check: coachingTask?.assist === 'none', regression: assist?.regression ?? null })}
-      fullKeyboardHints={assist?.keyboardHints === 'always'} wrongNoteGhosts={wrongNoteGhostsFor(assist, { mode: rung.mode, rhythm, check: coachingTask?.assist === 'none' })}
+      scoreCursorPolicy="always" keyboardHintPolicy={fromMemory ? 'never' : keyboardHintPolicyFor(assist, { rhythm, check: coachingTask?.assist === 'none', regression: assist?.regression ?? null })}
+      fullKeyboardHints={!fromMemory && assist?.keyboardHints === 'always'} wrongNoteGhosts={!fromMemory && wrongNoteGhostsFor(assist, { mode: rung.mode, rhythm, check: coachingTask?.assist === 'none' })}
       incompleteAfterMs={coachingTask?.assist === 'none' && coachingTask.stallSeconds ? coachingTask.stallSeconds * 1000 : null}
       failurePresentation="local" resultPresentation="docked" resultLabel={resultLabel} resultActions={resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={onResultContinue} onPickStep={onPickStep} onStarted={takeStarted} onExit={onClose} onPassed={settle} onHoldEnd={coachingTask ? onHoldEnd ?? undefined : undefined} holdCaption={holdCaption}
       onFailed={failTake} onPhase={setRunPhase} slots={runSlots} keyboard={Boolean(keyOnly) || (!rhythm && assist?.keyboardHints !== 'never')}
