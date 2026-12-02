@@ -87,3 +87,67 @@ describe('ScriptureResolver.search cache', () => {
     }
   });
 });
+
+// Review fixes (2026-12-02): a folder whose signature changed is re-read in
+// the background while the headings already known keep answering, and the
+// boot read never has more than 16 chapter files open at once.
+describe('ScriptureResolver heading cache refresh', () => {
+  it('serves the known headings while a changed folder is re-read, then the new ones', async () => {
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'scripture-refresh-'));
+    const opts = { version: 'nirv', defaults: DEFAULTS, take: 20 };
+    try {
+      const dir = path.join(fresh, 'ot/kjvf');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, '00001-genesis-1.yml'), '- verse_id: 1\n  headings:\n    title: The Creation\n');
+      await ScriptureResolver.prepareSearch(fresh, opts);
+      expect(ScriptureResolver.search('creation', fresh, opts).map((r) => r.localId)).toEqual(['scripture/ot/kjvf/1']);
+
+      // An atomic rewrite: a new file renamed into place changes the folder.
+      const tmp = path.join(fresh, 'rewrite.yml');
+      fs.writeFileSync(tmp, '- verse_id: 1\n  headings:\n    title: In the Beginning\n');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      fs.renameSync(tmp, path.join(dir, '00001-genesis-1.yml'));
+
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+      const reads = vi.spyOn(fs, 'readFileSync');
+      // Old headings answer at once; no chapter file is read on the keystroke.
+      expect(ScriptureResolver.search('creation', fresh, opts).map((r) => r.localId)).toEqual(['scripture/ot/kjvf/1']);
+      expect(ScriptureResolver.search('beginning', fresh, opts)).toEqual([]);
+      expect(reads).not.toHaveBeenCalled();
+
+      await ScriptureResolver.prepareSearch(fresh, opts);
+      expect(ScriptureResolver.search('beginning', fresh, opts).map((r) => r.localId)).toEqual(['scripture/ot/kjvf/1']);
+      expect(ScriptureResolver.search('creation', fresh, opts)).toEqual([]);
+    } finally {
+      fs.rmSync(fresh, { recursive: true, force: true });
+    }
+  });
+
+  it('prepareSearch reads at most 16 chapter files at once', async () => {
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'scripture-limit-'));
+    try {
+      const dir = path.join(fresh, 'ot/kjvf');
+      fs.mkdirSync(dir, { recursive: true });
+      for (let i = 0; i < 60; i++) {
+        const id = 1 + i * 30;
+        fs.writeFileSync(path.join(dir, `${String(id).padStart(5, '0')}-genesis-${i + 1}.yml`), `- verse_id: ${id}\n  headings:\n    title: Chapter ${i + 1}\n`);
+      }
+      const realRead = fs.promises.readFile.bind(fs.promises);
+      let open = 0;
+      let peak = 0;
+      vi.spyOn(fs.promises, 'readFile').mockImplementation(async (...args) => {
+        open += 1;
+        peak = Math.max(peak, open);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        try { return await realRead(...args); } finally { open -= 1; }
+      });
+      const { chapters } = await ScriptureResolver.prepareSearch(fresh, { version: 'nirv', defaults: DEFAULTS });
+      expect(chapters).toBe(60);
+      expect(peak).toBeGreaterThan(1);
+      expect(peak).toBeLessThanOrEqual(16);
+    } finally {
+      fs.rmSync(fresh, { recursive: true, force: true });
+    }
+  });
+});

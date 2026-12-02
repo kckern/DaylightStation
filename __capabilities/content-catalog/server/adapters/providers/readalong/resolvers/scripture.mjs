@@ -372,19 +372,59 @@ function cachedChapterIndex(dataPath, version, defaults) {
  * chapter files on the data mount costs seconds. The directory's signature
  * says whether the cache is current (an atomic rewrite renames a file into
  * place, which changes the directory's mtime); it is checked once per
- * SEARCH_CACHE_TTL_MS per directory, not once per chapter.
+ * SEARCH_CACHE_TTL_MS per directory, not once per chapter. When it changed,
+ * the directory is re-read in the background (asynchronously, at most
+ * HEADING_READ_LIMIT files at once) while the headings already known keep
+ * answering; the new map replaces them when it is complete.
  */
 const headingCache = new Map();
+const HEADING_READ_LIMIT = 16;
+
+/** Run `fn` over `items`, at most `limit` at a time. */
+async function eachLimited(items, limit, fn) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next];
+      next += 1;
+      await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+async function readHeadingAsync(versionDir, file) {
+  // Index names carry no extension (listYamlFiles).
+  const base = path.join(versionDir, file.replace(/\.ya?ml$/, ''));
+  const data = (await loadYamlFromPathAsync(`${base}.yml`)) ?? (await loadYamlFromPathAsync(`${base}.yaml`));
+  return headingEntry(data);
+}
+
+/** Re-read a changed directory's headings, then swap them in. */
+function refreshHeadingDir(versionDir, dirCache, signature) {
+  const files = listYamlFiles(versionDir).filter((file) => file !== 'manifest');
+  const fresh = new Map();
+  dirCache.refreshing = eachLimited(files, HEADING_READ_LIMIT, async (file) => {
+    fresh.set(file, await readHeadingAsync(versionDir, file));
+  }).then(() => {
+    headingCache.set(versionDir, { signature, files: fresh, checkedAt: Date.now(), refreshing: null });
+  }, () => {
+    dirCache.refreshing = null;
+  });
+}
 
 function headingDirCache(versionDir) {
   let dirCache = headingCache.get(versionDir);
   if (dirCache && Date.now() - dirCache.checkedAt < SEARCH_CACHE_TTL_MS) return dirCache;
   const signature = fileSignature(versionDir);
-  if (!dirCache || !signature || dirCache.signature !== signature) {
-    dirCache = { signature, files: new Map(), checkedAt: Date.now() };
+  if (!dirCache || !signature) {
+    dirCache = { signature, files: new Map(), checkedAt: Date.now(), refreshing: null };
     if (signature) headingCache.set(versionDir, dirCache);
-  } else {
-    dirCache.checkedAt = Date.now();
+    return dirCache;
+  }
+  dirCache.checkedAt = Date.now();
+  if (dirCache.signature !== signature && !dirCache.refreshing) {
+    try { refreshHeadingDir(versionDir, dirCache, signature); } catch { /* unreadable now: keep what is known */ }
   }
   return dirCache;
 }
@@ -636,15 +676,16 @@ export const ScriptureResolver = {
     const { version, defaults = {} } = options;
     const index = cachedChapterIndex(dataPath, version, defaults);
     const dirCaches = new Map();
-    await Promise.all(index.map(async (chapter) => {
+    for (const chapter of index) {
       if (!dirCaches.has(chapter.versionDir)) dirCaches.set(chapter.versionDir, headingDirCache(chapter.versionDir));
-      const dirCache = dirCaches.get(chapter.versionDir);
-      if (dirCache.files.has(chapter.file)) return;
-      // The index holds names without their extension (listYamlFiles).
-      const base = path.join(chapter.versionDir, chapter.file.replace(/\.ya?ml$/, ''));
-      const data = (await loadYamlFromPathAsync(`${base}.yml`)) ?? (await loadYamlFromPathAsync(`${base}.yaml`));
-      dirCache.files.set(chapter.file, headingEntry(data));
-    }));
+    }
+    // A directory being re-read finishes first; then what is still unknown.
+    await Promise.all([...dirCaches.values()].map((dirCache) => dirCache.refreshing));
+    const missing = index.filter((chapter) => !headingCache.get(chapter.versionDir)?.files.has(chapter.file));
+    await eachLimited(missing, HEADING_READ_LIMIT, async (chapter) => {
+      const entry = await readHeadingAsync(chapter.versionDir, chapter.file);
+      (headingCache.get(chapter.versionDir) ?? dirCaches.get(chapter.versionDir)).files.set(chapter.file, entry);
+    });
     return { chapters: index.length };
   },
 
