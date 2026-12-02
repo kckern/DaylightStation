@@ -147,13 +147,18 @@ describe('SearchMode streaming lifecycle', () => {
     });
 
     expect(await screen.findByTestId('search-mode-scope-empty')).toHaveTextContent('Nothing for “nephi” in Family');
-    expect(MockEventSource.instances).toHaveLength(1);
+    // 2026-12-02: the only other stream is the background lookup, shown apart
+    // under its own heading; the scope's list is not widened.
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    const background = MockEventSource.instances[1];
+    expect(background.url).toContain('scope=kids');
     expect(screen.queryByTestId('search-mode-widening-notice')).toBeNull();
 
     fireEvent.click(screen.getByTestId('search-mode-widen'));
-    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
-    expect(MockEventSource.instances[1].url).toContain('scope=kids');
-    expect(MockEventSource.instances[1].url).not.toContain('scope=family');
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(3));
+    expect(background.readyState).toBe(2);
+    expect(MockEventSource.instances[2].url).toContain('scope=kids');
+    expect(MockEventSource.instances[2].url).not.toContain('scope=family');
   });
 
   it('does not tell phone users a failed widened search found nothing anywhere', async () => {
@@ -168,9 +173,10 @@ describe('SearchMode streaming lifecycle', () => {
       MockEventSource.instances[0].simulateMessage({ event: 'complete' });
     });
     // A picked scope never widens on its own (2026-11-27): the person asks.
+    // The background lookup (2026-12-02) is instances[1]; the widen is next.
     fireEvent.click(await screen.findByTestId('search-mode-widen'));
-    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
-    act(() => MockEventSource.instances[1].simulateError());
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(3));
+    act(() => MockEventSource.instances[2].simulateError());
 
     expect(screen.getByTestId('search-mode-stream-error')).toBeInTheDocument();
     expect(screen.queryByTestId('search-mode-widening-notice')).toBeNull();
@@ -190,17 +196,18 @@ describe('SearchMode streaming lifecycle', () => {
       MockEventSource.instances[0].simulateMessage({ event: 'complete' });
     });
     // A picked scope never widens on its own (2026-11-27): the person asks.
+    // The background lookup (2026-12-02) is instances[1]; the widen is next.
     fireEvent.click(await screen.findByTestId('search-mode-widen'));
-    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
-    act(() => {
-      MockEventSource.instances[1].simulateMessage({ event: 'source_error', source: 'plex', error: 'offline', pending: [] });
-      MockEventSource.instances[1].simulateMessage({ event: 'complete' });
-    });
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(3));
-    expect(MockEventSource.instances[2].url).toContain('source=plex');
     act(() => {
       MockEventSource.instances[2].simulateMessage({ event: 'source_error', source: 'plex', error: 'offline', pending: [] });
       MockEventSource.instances[2].simulateMessage({ event: 'complete' });
+    });
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(4));
+    expect(MockEventSource.instances[3].url).toContain('source=plex');
+    act(() => {
+      MockEventSource.instances[3].simulateMessage({ event: 'source_error', source: 'plex', error: 'offline', pending: [] });
+      MockEventSource.instances[3].simulateMessage({ event: 'complete' });
     });
 
     expect(await screen.findByTestId('search-failure-note-retry')).toBeInTheDocument();

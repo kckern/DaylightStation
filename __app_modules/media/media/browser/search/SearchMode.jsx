@@ -62,6 +62,7 @@ import { SEARCH_RESULTS_SHOWN } from "./searchLimits.js";
 import { isContainer } from "../../../../../__capabilities/content-catalog/browser/combobox-state.mjs";
 import { useSearchRecents } from "./useSearchRecents.js";
 import { useLinkResult } from "./link/useLinkResult.js";
+import { crossScopeGroups, crossScopeHeading } from "./crossScope.js";
 import "./Search.scss";
 import "../shell/SessionControls.scss";
 
@@ -117,7 +118,7 @@ function rememberSearchText(text) {
 
 export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScope = false }) {
   const [oneShotAction, setOneShotAction] = useState(null);
-  const { scopes, currentScopeKey, currentScope, resetScope, setScopeKey } = useSearchContext();
+  const { scopes, currentScopeKey, currentScope, resetScope, setScopeKey, noteSearchWords } = useSearchContext();
   const { dispatch, dispatchLeafVerb, playContainerAsQueue, addToScreen } = useContentDispatch();
   const { rowLabelsFor, continueFor, screenFor } = useRowLabels();
   const { extraActions, runHousehold } = useHouseholdResultActions();
@@ -328,10 +329,18 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     if (action === 'detail' || action === 'details') closeSurface('dispatch', { navigated: true });
   }, [queue, pushOverSurface, log, closeSurface, dispatchLeafVerb, addTo, addOnce, runHousehold, recordPick, screenFor, rememberWords, searchFrom]);
 
+  // A scope that finds nothing or very little looks everywhere else in the
+  // background; its matches are named by the scope they belong to.
+  const describeCrossScope = useCallback(
+    (items) => crossScopeGroups(items, scopes, { exclude: [currentScopeKey] }),
+    [scopes, currentScopeKey],
+  );
   const combo = useContentCombobox({
     value: '',
     onChange: handleChange,
     searchParams: currentScope?.params ?? '',
+    crossScopeOnEmpty: true,
+    describeCrossScope,
     // D5: scopes[0] is the catalog-wide ("All") scope by convention. A picked
     // scope is honoured: empty reads "Nothing for … in ‹scope›" and offers
     // Search everything (2026-11-27), it never widens on its own.
@@ -347,10 +356,12 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   const {
     state, searchState, handleInput, isSearching, pendingSources, sourceErrors,
     streamError, retrySource = () => {}, fellBackToAll, searchSettled,
-    scopeEmpty = false, widenSearch = () => {},
+    scopeEmpty = false, widenSearch = () => {}, crossScope = null,
   } = combo;
   const searchText = state.search ?? '';
   searchTextRef.current = searchText;
+  // The scope belongs to these words: emptying the box returns it to All.
+  useEffect(() => { noteSearchWords?.(searchText); }, [searchText, noteSearchWords]);
   // A pasted YouTube link or video id: one result for it, above the rest.
   const link = useLinkResult(addTo ? '' : searchText);
   // Written only once the open has restored the last words (below), so the
@@ -463,6 +474,13 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     if (streamError) mediaLog.loadFailed({ surface: 'search-mode', kind: streamError.kind, error: streamError.message });
   }, [streamError]);
   const showWideningNotice = fellBackToAll && !isSearching && !streamError;
+  const crossItems = useMemo(
+    () => (crossScope?.active ? collapseResultEditions(crossScope.items ?? []).slice(0, SEARCH_RESULTS_SHOWN) : []),
+    [crossScope],
+  );
+  const crossPending = crossScope?.active && crossScope.searching ? (crossScope.pending ?? []) : [];
+  // The box says which scope it searches while one other than All is on.
+  const placeholder = wholeCatalog || !currentScope?.label ? 'Search media…' : `Search ${currentScope.label}…`;
 
   return (
     <div ref={dialogRef} onKeyDown={handleDialogKeys} className="search-mode" data-testid="search-mode" role="dialog" aria-modal="true" aria-label="Search media">
@@ -482,7 +500,7 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
           type="search"
           className="search-mode-input"
           data-testid="search-mode-input"
-          placeholder="Search media…"
+          placeholder={placeholder}
           aria-label="Search media"
           value={searchText}
           onChange={(e) => handleInput(e.target.value)}
@@ -687,6 +705,36 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
           </li>
           )}
         />
+        {crossItems.length > 0 && (
+          <li className="search-mode-cross-scope" data-testid="search-mode-cross-scope">
+            <div className="search-mode-recents-head" role="heading" aria-level={2} data-testid="search-mode-cross-scope-heading">
+              {crossScopeHeading({ from: currentScope?.label, groups: crossScope.groups ?? [], scopedCount: results.length })}
+            </div>
+            <ul className="search-mode-recents-list">
+              {crossItems.map((item) => (
+                <li key={item.id} className="result-row">
+                  <SearchResultRow
+                    item={item}
+                    title={displayTitle(item)}
+                    subtitle={rowLabelsFor(item)?.subtitle ?? resultSubtitle(item)}
+                    thumbnail={item.thumbnail}
+                    onTap={() => handleChange(item.id, item)}
+                    onPlayAll={() => handlePlayAll(item)}
+                    rowLabels={rowLabelsWithChoice(item)}
+                    onAction={handleMore}
+                    extraActions={extraActions}
+                    testId={`search-mode-cross-${item.id}`}
+                  />
+                </li>
+              ))}
+            </ul>
+          </li>
+        )}
+        {crossPending.length > 0 && (
+          <li className="search-mode-hint search-mode-cross-scope-pending" data-testid="search-mode-cross-scope-pending" aria-live="polite">
+            Still looking in {crossPending.length} source{crossPending.length === 1 ? '' : 's'}…
+          </li>
+        )}
         {/* Everything-search failures: one quiet line after the results,
             never a row per source above them (failurePlacement). */}
         {!isSearching && sourceErrors.length > 0 && (

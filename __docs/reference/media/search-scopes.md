@@ -77,6 +77,33 @@ filters them out. For Plex scopes, omit `capability=playable` and rely on
   their selected state.
 - Selecting any scope (parent-with-params or leaf) applies its `params` to
   every subsequent search request.
+- **A scope belongs to the words it was picked for.** Emptying the search box
+  (the ✕, or deleting the words) returns the scope to the first one (`all`), so
+  a new query starts catalog-wide; logged as `search.scope-released`
+  `{scopeKey, reason: 'box-emptied'}`. A scope picked while the box is empty (a
+  chip, a recent search) holds for the words typed next; a Find tile
+  (`setScopeKey(key, { forNextWords: true })`) holds through clearing words
+  already in the box. The search surfaces report the box's words to
+  `SearchProvider.noteSearchWords(text)` (the desktop box through
+  `ContentCombobox`'s `onSearchTextChange`). While a scope other than All is on,
+  the box's placeholder names it ("Search Music…") and the chosen chip is
+  scrolled into view. Why: the desktop box lives as long as the page; on
+  2026-12-02 a Music scope picked at 00:10 was still on at 04:09 and a film
+  search ran in Music and found nothing.
+- **A scope that finds nothing, or very little, looks elsewhere.** When a picked
+  scope's search settles with 2 results or fewer, the same words run catalog-wide
+  in the background on a second stream (`useContentCombobox`
+  `crossScopeOnEmpty`). Its matches are shown after the scope's own rows (and
+  after "Nothing for … in Music" and **Search everything**, which stay) under a
+  heading naming where they were found, "Not in Music — found in Movies" (or
+  "Also found outside Music — in Movies" when the scope found a few). Each match
+  is named by the most specific configured scope that holds it (source, Plex
+  library, media type), else its Plex library title, else its source
+  (`search/crossScope.js`). While sources are still answering, a quiet "Still
+  looking in N sources…" line shows. New words or **Search everything** close
+  the background stream. Logged as `search.cross-scope-started`, then once
+  `search.cross-scope-found` `{scopeKey, total, scopes: [{key, label, count}],
+  failedSources, ms}` (or `search.cross-scope-none`).
 - Scope is **session-only**: every provider mount starts catalog-wide, at the
   first scope in the config (`all`). Nothing is persisted to localStorage, so
   a scope chosen earlier — in this tab or a previous one — never silently

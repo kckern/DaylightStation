@@ -326,6 +326,15 @@ already sent (Plex sends matching playlists before its hub search answers).
 `finally`, with `sourceTimings`; a search that did not finish adds
 `aborted: true` and `pending: [sources]`.
 
+**A scope that finds little.** A picked scope (Media's scope chips) whose
+search settles with 2 results or fewer opens a second, catalog-wide stream in
+the background; its matches render under their own heading ("Not in Music —
+found in Movies") and never mix into the scope's results. See
+`search-scopes.md`. A `sourceTimings` entry is the time until the stream saw
+that source answer: when every source of an everything search reads about the
+same (as on 2026-12-02, 6.4–8.9 s including `retroarch` and `query`), the event
+loop was blocked (`system.event-loop.lag`), not each source slow.
+
 **App behavior requirement:** the app MUST use `/stream` for live search.
 
 #### `GET /api/v1/media/config`

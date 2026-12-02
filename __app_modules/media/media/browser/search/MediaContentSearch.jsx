@@ -45,6 +45,7 @@ import { PlayChoice } from "./PlayChoice.jsx";
 import { useReturnFromSearchDetail } from "./useReturnFromSearchDetail.js";
 import { useSearchRecents } from "./useSearchRecents.js";
 import { useLinkResult, isLinkItem } from "./link/useLinkResult.js";
+import { crossScopeGroups, crossScopeHeading } from "./crossScope.js";
 import "./Search.scss";
 
 // Where ▶ plays is not part of the box: the dock shows it beside the box
@@ -56,7 +57,7 @@ export function MediaContentSearch({ inputRef: suppliedInputRef }) {
   // How the last pick was made, for the log: Enter in the box, else a tap.
   const viaRef = useRef('tap');
   const [oneShotAction, setOneShotAction] = useState(null);
-  const { scopes, currentScopeKey, currentScope, setScopeKey, resetScope } = useSearchContext();
+  const { scopes, currentScopeKey, currentScope, setScopeKey, resetScope, noteSearchWords } = useSearchContext();
   const { dispatch, dispatchLeafVerb, playContainerAsQueue } = useContentDispatch();
   const { rowLabelsFor, continueFor, screenFor } = useRowLabels();
   const { extraActions, runHousehold } = useHouseholdResultActions();
@@ -103,6 +104,15 @@ export function MediaContentSearch({ inputRef: suppliedInputRef }) {
   // was kept of it) in the catalog-wide scope only — a narrowed scope shows
   // only what the search returns for it.
   const wholeCatalog = currentScopeKey == null || currentScopeKey === scopes[0]?.key;
+  // A scope that finds nothing or very little looks everywhere else in the
+  // background (2026-12-02); its matches are named by the scope they belong
+  // to, under "Not in Music — found in Movies".
+  const describeCrossScope = useCallback(
+    (items) => crossScopeGroups(items, scopes, { exclude: [currentScopeKey] }),
+    [scopes, currentScopeKey],
+  );
+  // The words in the box: emptying it returns the scope to All (SearchProvider).
+  const onSearchTextChange = useCallback((text) => { noteSearchWords?.(text); }, [noteSearchWords]);
   // A pasted YouTube link or video id (link/useLinkResult.js): the box's words as
   // typed or pasted, and one result for that video above the rest.
   const [boxText, setBoxText] = useState('');
@@ -283,7 +293,8 @@ export function MediaContentSearch({ inputRef: suppliedInputRef }) {
             onShowAll={(counts) => mediaLog.listMoreExpanded({ surface: 'search', ...counts })}
             resultExtraActions={extraActions}
             resultRowLabels={rowLabels}
-            placeholder="Search media…"
+            // The box names the scope it searches while one other than All is on.
+            placeholder={wholeCatalog || !currentScope?.label ? 'Search media…' : `Search ${currentScope.label}…`}
             selectContainers
             quietErrors
             searchParams={currentScope?.params ?? ''}
@@ -295,6 +306,10 @@ export function MediaContentSearch({ inputRef: suppliedInputRef }) {
             // are for observability and for naming the scope.
             fallbackSearchParams={scopes[0]?.params ?? ''}
             widenOnEmpty="offer"
+            crossScopeOnEmpty
+            describeCrossScope={describeCrossScope}
+            crossScopeTitle={crossScopeHeading}
+            onSearchTextChange={onSearchTextChange}
             idle={idle}
             scopeKey={currentScopeKey}
             scopeLabel={currentScope?.label ?? null}
