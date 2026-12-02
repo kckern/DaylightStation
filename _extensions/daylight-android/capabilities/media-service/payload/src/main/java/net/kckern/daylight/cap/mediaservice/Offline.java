@@ -69,7 +69,8 @@ final class Offline {
             out.add(new Track(t.optString("id"), t.optString("url"), t.optString("title", "Untitled"),
                     t.optString("artist", ""), t.optString("album", ""), t.has("artUrl") ? t.optString("artUrl") : null,
                     t.optString("listId", ""), t.optLong("durationMs", 0), t.optString("fileVersion", ""))
-                    .longForm(t.optBoolean("longForm", false)));
+                    .longForm(t.optBoolean("longForm", false)).text(t.optString("textKind", "")));
+            if (t.optBoolean("picture", false)) out.get(out.size() - 1).picture();
         }
         return out;
     }

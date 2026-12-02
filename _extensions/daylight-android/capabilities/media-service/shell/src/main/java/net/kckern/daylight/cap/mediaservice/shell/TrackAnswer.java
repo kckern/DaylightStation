@@ -28,8 +28,12 @@ final class TrackAnswer {
         boolean longForm;
         /** A film, an episode or a clip (the payload's "video"): never music or spoken. */
         boolean video;
-        /** The MIME type the player needs when the URL does not say (HLS), or null. */
+        /** The MIME type the player needs when the URL does not say (HLS, a talk's mp4), or null. */
         String mime;
+        /** Home's text kind ("scripture", "talk", "poem", "hymn"), or "": the item has words to read. */
+        String textKind = "";
+        /** A spoken item with a picture (a talk): never {@link #video}; its stream is an mp4. */
+        boolean picture;
 
         Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
             this.id = id;
@@ -73,8 +77,10 @@ final class TrackAnswer {
                     Math.max(0, t.optLong("durationMs", 0)));
             track.longForm = t.optBoolean("longForm", false);
             track.video = t.optBoolean("video", false);
+            track.textKind = TextFields.kind(t.optString("textKind", ""));
+            track.picture = !track.video && t.optBoolean("picture", false);
             String mime = t.optString("mime", "");
-            track.mime = track.video && !mime.isEmpty() ? mime : null;
+            track.mime = (track.video || track.picture) && !mime.isEmpty() ? mime : null;
             out.add(track);
         }
         if (out.isEmpty()) throw new BrowseAnswer.Failed("nothing to play");

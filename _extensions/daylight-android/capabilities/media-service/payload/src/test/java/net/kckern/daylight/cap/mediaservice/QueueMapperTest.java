@@ -6,6 +6,7 @@ import net.kckern.daylight.core.CoreRuntime;
 import net.kckern.daylight.core.backend.Backend;
 import net.kckern.daylight.core.testing.TestCore;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Rule;
@@ -145,5 +146,83 @@ public class QueueMapperTest {
         List<Track> audio = QueueMapper.fromAudioQueue(response, backend, "s");
         assertEquals("a kept collection and the car never get a video", 1, audio.size());
         assertEquals("plex:1", audio.get(0).id);
+    }
+
+    @Test public void aTextItemCarriesItsKind() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"mediaType\":\"audio\","
+                + "\"mediaUrl\":\"/api/v1/stream/readalong/scripture/bom/rex/34541\",\"duration\":635,\"metadata\":{\"textKind\":\"scripture\"}}");
+        Track t = QueueMapper.fromItem(item, backend, "daylight-phone");
+        assertEquals("scripture", t.textKind);
+        assertFalse(t.picture);
+        assertTrue("a chapter keeps its place and its order, whatever its length", t.longForm);
+        assertEquals("scripture", t.toJson().getString("textKind"));
+        assertFalse(t.toJson().has("picture"));
+    }
+
+    @Test public void aTalkIsSpokenWithAPictureNotAVideo() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"talk:ldsgc/ldsgc202510/12\",\"title\":\"Blessed Are the Peacemakers\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/api/v1/proxy/local-content/stream/talk/ldsgc/ldsgc202510/12\",\"duration\":796,"
+                + "\"metadata\":{\"textKind\":\"talk\",\"picture\":true,\"speaker\":\"Elder Gary E. Stevenson\"}}");
+        Track t = QueueMapper.fromItem(item, backend, "daylight-phone");
+        assertNotNull(t);
+        assertFalse(t.video);
+        assertTrue(t.picture);
+        assertTrue(t.longForm);
+        assertEquals("talk", t.textKind);
+        assertEquals("video/mp4", t.mime);
+        assertEquals("", t.format);
+        assertEquals("Elder Gary E. Stevenson", t.artist);
+        JSONObject j = t.toJson();
+        assertTrue(j.getBoolean("picture"));
+        assertEquals("talk", j.getString("textKind"));
+        assertFalse(j.has("video"));
+    }
+
+    @Test public void aHymnIsTextButNotLongFormByItsKind() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"mediaType\":\"audio\","
+                + "\"mediaUrl\":\"/api/v1/stream/singalong/hymn/5\",\"duration\":140,\"metadata\":{\"textKind\":\"hymn\"}}");
+        Track t = QueueMapper.fromItem(item, backend, "daylight-phone");
+        assertEquals("hymn", t.textKind);
+        assertFalse(t.longForm);
+    }
+
+    @Test public void anUnknownTextKindIsNotCarriedAndNothingIsInferred() throws Exception {
+        JSONObject odd = new JSONObject("{\"contentId\":\"readalong:x/1\",\"title\":\"X\",\"mediaType\":\"audio\","
+                + "\"mediaUrl\":\"/x.mp3\",\"duration\":60,\"metadata\":{\"textKind\":\"comic\"}}");
+        assertEquals("", QueueMapper.fromItem(odd, backend, "s").textKind);
+        JSONObject plain = new JSONObject("{\"contentId\":\"talk:ldsgc/ldsgc202510/12\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/x.mp4\",\"duration\":60}");
+        Track t = QueueMapper.fromItem(plain, backend, "s");
+        assertEquals("no kind from an id prefix", "", t.textKind);
+        assertTrue("without picture:true it is a video", t.video);
+        assertFalse(t.picture);
+    }
+
+    @Test public void anAudioOnlyQueueKeepsATalk() throws Exception {
+        JSONObject q = new JSONObject().put("items", new JSONArray().put(new JSONObject("{\"contentId\":\"talk:a/b/1\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/x.mp4\",\"duration\":60,\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}")));
+        List<Track> kept = QueueMapper.fromAudioQueue(q, backend, "daylight-phone");
+        assertEquals(1, kept.size());
+        assertTrue(kept.get(0).picture);
+    }
+
+    @Test public void anotherIdKeepsTheTextKindAndThePicture() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"talk:a/b/1\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/x.mp4\",\"duration\":60,\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}");
+        Track t = QueueMapper.fromItem(item, backend, "s").withId("talk:a/b/2");
+        assertEquals("talk", t.textKind);
+        assertTrue(t.picture);
+        assertFalse(t.video);
+        assertEquals("video/mp4", t.mime);
+    }
+
+    @Test public void aKeptTrackReadBackKeepsItsTextKindAndPicture() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"talk:a/b/1\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/x.mp4\",\"duration\":60,\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}");
+        Track back = Offline.tracks(new JSONArray().put(QueueMapper.fromItem(item, backend, "s").toJson())).get(0);
+        assertEquals("talk", back.textKind);
+        assertTrue(back.picture);
+        assertTrue(back.longForm);
+        assertFalse(back.video);
     }
 }

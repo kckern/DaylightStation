@@ -49,4 +49,14 @@ public class CarControlsTest {
         assertFalse(CarControls.longForm(true, "plex:700", 23 * 60_000L));
         assertTrue("its mp3 copy of the same minutes would be", CarControls.longForm(false, "", 23 * 60_000L));
     }
+
+    @Test public void aShortPoemIsLongFormByItsTextKind() {
+        assertTrue(CarControls.longForm(false, "poem", null, 63_000));
+        assertTrue(CarControls.longForm(false, "talk", null, 63_000));
+        assertTrue(CarControls.longForm(false, "scripture", "", 63_000));
+        assertFalse("a hymn is music, even from a list", CarControls.longForm(false, "hymn", "text:hymn", 240_000));
+        assertFalse(CarControls.longForm(true, "", null, 7_200_000));
+        assertTrue("no text kind: the list and length rule", CarControls.longForm(false, "", "plex:700", 60_000));
+        assertTrue(CarControls.longForm(false, null, null, 23 * 60_000L));
+    }
 }

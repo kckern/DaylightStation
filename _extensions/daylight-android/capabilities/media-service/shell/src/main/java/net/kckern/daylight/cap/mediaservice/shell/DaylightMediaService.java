@@ -832,7 +832,8 @@ public class DaylightMediaService extends MediaLibraryService {
     /** Whether what is playing is long-form audio (talks, scripture, courses). See CarControls. */
     private boolean longForm() {
         MediaItem item = player.getCurrentMediaItem();
-        return item != null && CarControls.longForm(NodeItems.isVideo(item), NodeItems.listId(item), NodeItems.durationMs(item, player.getDuration()));
+        return item != null && CarControls.longForm(NodeItems.isVideo(item), NodeItems.textKind(item), NodeItems.listId(item),
+                NodeItems.durationMs(item, player.getDuration()));
     }
 
     /** Whether the item playing shows a picture: no fade on a skip, and a skip is a real next item. */

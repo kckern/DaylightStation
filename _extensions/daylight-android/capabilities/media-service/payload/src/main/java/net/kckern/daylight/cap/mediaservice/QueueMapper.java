@@ -39,8 +39,11 @@ final class QueueMapper {
     static Track fromItem(JSONObject item, Backend backend, String session) {
         if (item == null) return null;
         String kind = Json.str(item, "mediaType");
-        boolean video = "video".equals(kind) || "hls_video".equals(kind);
-        if (!video && !"audio".equals(kind)) return null;
+        JSONObject meta = item.optJSONObject("metadata");
+        // A spoken item with a picture (a talk): its mp4 is played, but it is not a video.
+        boolean picture = meta != null && meta.optBoolean("picture", false) && "video".equals(kind);
+        boolean video = !picture && ("video".equals(kind) || "hls_video".equals(kind));
+        if (!picture && !video && !"audio".equals(kind)) return null;
         String id = id(item);
         String url;
         String raw = mediaUrl(item);
@@ -54,15 +57,18 @@ final class QueueMapper {
         if (url.contains(PLEX_STREAM) && !hasParam(url, "session")) {
             url += (url.indexOf('?') >= 0 ? "&" : "?") + "session=" + ContentPath.encode(session);
         }
-        JSONObject meta = item.optJSONObject("metadata");
         Track t = new Track(id, url, Json.first(Json.str(item, "title"), "Untitled"),
-                Json.first(Json.str(item, "artist"), Json.str(meta, "artist"), Json.str(item, "grandparentTitle")),
+                Json.first(Json.str(item, "artist"), Json.str(meta, "artist"), Json.str(item, "grandparentTitle"),
+                        Json.str(meta, "speaker")),
                 Json.first(Json.str(item, "album"), Json.str(meta, "album"), Json.str(item, "parentTitle")),
                 BrowseTree.art(backend, Json.str(item, "thumbnail")), Json.str(item, "listId"),
                 Json.seconds(item, "duration"), fileVersion(item)).longForm(item.optBoolean("resumable", false));
         // The item's own format, else its media type (both say "hls_video" for Plex's HLS).
         if (video) t.video(Json.first(Json.str(item, "format"), "hls_video".equals(kind) ? kind : "", Json.str(meta, "format"),
                 Json.str(meta, "contentFormat"), kind));
+        // Read from home's one field; never inferred from an id or a media type.
+        t.text(Json.str(meta, "textKind"));
+        if (picture) t.picture();
         return t;
     }
 

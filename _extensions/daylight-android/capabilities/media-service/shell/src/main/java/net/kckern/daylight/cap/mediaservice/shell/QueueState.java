@@ -110,7 +110,7 @@ final class QueueState {
 
     static int apply(QueueModel<MediaItem> model, JSONObject o) { return apply(model, o, ITEMS); }
 
-    /** A track as NodeItems.tracks builds it: id, stream, words, cover, list, length, long form. */
+    /** A track as NodeItems.tracks builds it: id, stream, words, cover, list, length, long form, text kind, picture. */
     static final Codec<MediaItem> ITEMS = new Codec<MediaItem>() {
         @Override public JSONObject write(MediaItem m) throws Exception {
             JSONObject t = new JSONObject();
@@ -127,6 +127,8 @@ final class QueueState {
             if (NodeItems.longFormKind(m)) t.put("lf", true);
             // A restored HLS item needs its kind and MIME type (its URL has no extension).
             VideoFields.write(t, NodeItems.isVideo(m), m.localConfiguration == null ? null : m.localConfiguration.mimeType);
+            // Home's text kind and a talk's picture: read once from home, never inferred again.
+            TextFields.write(t, NodeItems.textKind(m), NodeItems.hasPicture(m));
             return t;
         }
 
@@ -141,6 +143,7 @@ final class QueueState {
                     t.optString("listId"), t.optLong("dur", 0));
             track.longForm = t.optBoolean("lf");
             VideoFields.read(t, track);
+            TextFields.read(t, track);
             List<TrackAnswer.Track> one = new ArrayList<>();
             one.add(track);
             return NodeItems.tracks(one).get(0);

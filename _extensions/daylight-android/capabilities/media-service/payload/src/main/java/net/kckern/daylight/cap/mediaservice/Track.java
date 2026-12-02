@@ -26,6 +26,13 @@ final class Track {
     String format = "";
     /** The MIME type the player needs when the URL does not say (HLS), or null. */
     String mime;
+    /** Home's text kind ("scripture", "talk", "poem", "hymn"): the item has words to read. "" otherwise. */
+    String textKind = "";
+    /**
+     * A spoken item with a picture (a conference talk): never {@link #video}, so it is kept,
+     * goes to a car and takes the spoken rules; its stream is an mp4.
+     */
+    boolean picture;
 
     Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
         this(id, url, title, artist, album, artUrl, listId, durationMs, "");
@@ -46,20 +53,45 @@ final class Track {
 
     /** This track at another stream address (a capped mint on a metered link): HLS, a video, everything else kept. */
     Track withHlsUrl(String newUrl) {
-        Track t = new Track(id, newUrl, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm);
+        Track t = new Track(id, newUrl, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm).text(textKind);
         return t.video("hls_video");
     }
 
     /** This track under another content id (a share's own job id over the video's answer), everything else kept. */
     Track withId(String newId) {
-        Track t = new Track(newId, url, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm);
+        Track t = new Track(newId, url, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm).text(textKind);
         if (video) t.video(format);
+        if (picture) t.picture();
         t.mime = mime;
         return t;
     }
 
     Track longForm(boolean longForm) {
         this.longForm = longForm;
+        return this;
+    }
+
+    /** The four text kinds home names; anything else is not a text item. */
+    static boolean isTextKind(String kind) {
+        return "scripture".equals(kind) || "talk".equals(kind) || "poem".equals(kind) || "hymn".equals(kind);
+    }
+
+    /**
+     * Home's text kind, when it is one of the four ("" otherwise). Scripture, a talk and a poem
+     * are spoken: they keep their place and their order however short (a 63 s poem). A hymn is music.
+     */
+    Track text(String kind) {
+        this.textKind = isTextKind(kind) ? kind : "";
+        if ("scripture".equals(textKind) || "talk".equals(textKind) || "poem".equals(textKind)) this.longForm = true;
+        return this;
+    }
+
+    /** A spoken item with a picture: an mp4, long-form, and not a video. */
+    Track picture() {
+        this.picture = true;
+        this.video = false;
+        this.mime = "video/mp4";
+        this.longForm = true;
         return this;
     }
 
@@ -116,6 +148,8 @@ final class Track {
         if (!fileVersion.isEmpty()) o.put("fileVersion", fileVersion);
         if (longForm) o.put("longForm", true);
         if (video) o.put("video", true);
+        if (!textKind.isEmpty()) o.put("textKind", textKind);
+        if (picture) o.put("picture", true);
         if (!format.isEmpty()) o.put("format", format);
         if (mime != null) o.put("mime", mime);
         return o;

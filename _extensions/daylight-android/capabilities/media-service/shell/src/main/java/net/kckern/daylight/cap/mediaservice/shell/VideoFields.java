@@ -20,8 +20,8 @@ final class VideoFields {
         track.mime = track.video && !mime.isEmpty() ? mime : null;
     }
 
-    /** The MIME type to give the player for a track: only a video's, and only when it has one. */
+    /** The MIME type to give the player for a track: only a video's or a talk's mp4, and only when it has one. */
     static String mimeFor(TrackAnswer.Track track) {
-        return track.video && track.mime != null && !track.mime.isEmpty() ? track.mime : null;
+        return (track.video || track.picture) && track.mime != null && !track.mime.isEmpty() ? track.mime : null;
     }
 }

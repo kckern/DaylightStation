@@ -628,6 +628,18 @@ item's `vd` and `mime`, so a restored HLS item still plays and is still known to
 Kept collections and the car's lists never take video items. A car controller that asks to play a video is
 refused (`no_video_in_car`). A video already in the phone's own queue is not removed when a car connects.
 
+**Text items and a talk's picture.** Home marks a scripture chapter, a conference talk, a
+poem and a hymn with `metadata.textKind` (`scripture`, `talk`, `poem`, `hymn`); `QueueMapper`
+copies that one field to `Track.textKind` (any other value is dropped) and nothing infers a
+text kind from an id, a library title or a media type. The shell carries it as the `text`
+extra (`NodeItems.textKind`) and the saved queue as `tk` (`TextFields`). An item with
+`metadata.picture: true` (a talk, whose stream is the mp4) is a spoken item with a picture:
+`Track.picture`, the `picture` extra (`NodeItems.hasPicture`), saved as `pc`, MIME
+`video/mp4`, long-form, and **not** `video`, so it is kept, goes to a car as sound and takes the
+spoken rules. Scripture, a talk and a poem are long-form however short
+(`CarControls.longForm(video, textKind, listId, durationMs)`: a 63 s poem keeps speed and
+order); a hymn is music and never long-form by its list.
+
 **Video is the third kind** (`MediaKind.VIDEO`; the other two are `music` and `spoken`). The
 kind is read from the item's `video` extra (`NodeItems.isVideo`), never from its length or
 from `resumable`: a 40-second clip and a 3-hour film are both video, and a resumable film is

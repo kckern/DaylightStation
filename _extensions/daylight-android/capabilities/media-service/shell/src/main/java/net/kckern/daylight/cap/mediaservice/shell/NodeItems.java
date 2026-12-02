@@ -96,7 +96,17 @@ final class NodeItems {
         return item != null && item.mediaMetadata.extras != null && item.mediaMetadata.extras.getBoolean(EXTRA_VIDEO, false);
     }
 
-    /** A finite original can supply duration even if the encoded stream has no index. */
+    /** Home's text kind for this item ("scripture", "talk", "poem", "hymn"), or "". */
+    static String textKind(MediaItem item) {
+        if (item == null || item.mediaMetadata.extras == null) return "";
+        return TextFields.kind(item.mediaMetadata.extras.getString(TextFields.EXTRA_TEXT));
+    }
+
+    /** Whether this item is spoken with a picture (a talk): it is never {@link #isVideo}. */
+    static boolean hasPicture(MediaItem item) {
+        return item != null && item.mediaMetadata.extras != null && item.mediaMetadata.extras.getBoolean(TextFields.EXTRA_PICTURE, false);
+    }
+
     /** Whether the payload called this item long-form by its kind (a book's part, a talk, a lecture). */
     static boolean longFormKind(MediaItem item) {
         return item != null && item.mediaMetadata.extras != null && item.mediaMetadata.extras.getBoolean(EXTRA_LONG_FORM, false);
@@ -110,6 +120,7 @@ final class NodeItems {
 
     static long durationMs(MediaItem item, long playerDurationMs) {
         if (playerDurationMs > 0 || item == null || item.mediaMetadata.extras == null) return playerDurationMs;
+        // A finite original can supply duration even if the encoded stream has no index.
         long declared = item.mediaMetadata.extras.getLong(EXTRA_DURATION_MS, 0);
         return declared > 0 ? declared : playerDurationMs;
     }
@@ -122,6 +133,8 @@ final class NodeItems {
             if (t.durationMs > 0) extras.putLong(EXTRA_DURATION_MS, t.durationMs);
             if (t.longForm) extras.putBoolean(EXTRA_LONG_FORM, true);
             if (t.video) extras.putBoolean(EXTRA_VIDEO, true);
+            if (!t.textKind.isEmpty()) extras.putString(TextFields.EXTRA_TEXT, t.textKind);
+            if (t.picture) extras.putBoolean(TextFields.EXTRA_PICTURE, true);
             MediaMetadata.Builder meta = new MediaMetadata.Builder()
                     .setTitle(t.title)
                     .setIsBrowsable(false)
