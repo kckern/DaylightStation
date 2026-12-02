@@ -54,9 +54,14 @@ Get playable item information with media URL.
   "duration": 7200,
   "resumable": true,
   "resume_position": 3600,
+  "lastPlayedAt": "2026-11-26T21:15:00-08:00",
   "thumbnail": "/proxy/plex/thumb/12345"
 }
 ```
+
+`lastPlayedAt` (when the resume position was last heard, ISO 8601 with the
+household offset) is present only beside `resume_position`, and only when a
+time is recorded.
 
 ---
 

@@ -3360,7 +3360,8 @@ public class NowPlayingActivity extends Activity {
         long startAt = !id.isEmpty() && id.equals(landedId) ? landedAtMs : -1;
         landedId = null;
         landedAtMs = -1;
-        textStage.open(id, textKind, SystemClock.elapsedRealtime(), startAt);
+        // When home heard that place (the payload's lastPlayedAt): text.resume's hours away.
+        textStage.open(id, textKind, SystemClock.elapsedRealtime(), startAt, startAt >= 0 ? NodeItems.lastPlayedAtMs(item) : 0);
         if (!id.isEmpty()) openTextStage(textKind, advance);
         RetainedText held = retainedText;
         retainedText = null;

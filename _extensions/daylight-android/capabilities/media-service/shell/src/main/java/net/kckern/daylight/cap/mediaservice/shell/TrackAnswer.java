@@ -36,6 +36,8 @@ final class TrackAnswer {
         boolean picture;
         /** The share job that brought it (the payload's "shareJob": a direct share's part), "" for none or a malformed one. */
         String shareJob = "";
+        /** When home last heard this track's resume position (the payload's "lastPlayedAtMs", epoch ms); 0 when unknown. */
+        long lastPlayedAtMs;
 
         Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
             this.id = id;
@@ -85,6 +87,7 @@ final class TrackAnswer {
             track.mime = (track.video || track.picture) && !mime.isEmpty() ? mime : null;
             ShareRef share = ShareRef.of(t.optString("shareJob", ""), null, -1);
             track.shareJob = share == null ? "" : share.jobId;
+            track.lastPlayedAtMs = Math.max(0, t.optLong("lastPlayedAtMs", 0));
             out.add(track);
         }
         if (out.isEmpty()) throw new BrowseAnswer.Failed("nothing to play");

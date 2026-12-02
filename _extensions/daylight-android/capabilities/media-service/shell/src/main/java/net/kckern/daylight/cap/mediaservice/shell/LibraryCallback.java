@@ -57,6 +57,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     static final String EXTRA_SHUFFLE = "daylight.shuffle";
     /** A play request from a Movies or Shows page: resolved as video (the payload asks for the unfiltered queue). */
     static final String EXTRA_VIDEO = "daylight.video";
+    /**
+     * A play request that places itself (a search hit's verse or paragraph, Starting.EXTRA_BLOCK): home's
+     * place is not stepped back (ResumeStepBack), as Now playing moves to the block.
+     */
+    static final String EXTRA_NO_STEP_BACK = "daylight.noStepBack";
     /** The track-alone question of a first tap (FirstTap), apart from the list's. */
     private final ExecutorService firstIo = java.util.concurrent.Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "Daylight-media-first");
@@ -77,6 +82,8 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     /** The sleep timer: set by its own session command, held here for the session's life. */
     final SleepTimer sleep = new SleepTimer();
     private DrivingRadio radio;
+    /** The session's step backs (ResumeStepBack); null steps back nothing (as before). */
+    private ResumeStepBack.Ledger stepBacks;
     private Runnable cancelHandoff = () -> {};
     private final AtomicBoolean waitingForPayload = new AtomicBoolean();
 
@@ -88,6 +95,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         this.facts = facts;
         this.pinCache = pinCache;
         this.stopPlayback = stopPlayback;
+    }
+
+    LibraryCallback withStepBacks(ResumeStepBack.Ledger ledger) {
+        stepBacks = ledger;
+        return this;
     }
 
     LibraryCallback withDrivingRadio(DrivingRadio drivingRadio, Runnable cancel) {
@@ -391,8 +403,10 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             io.execute(() -> {
                 try {
                     TrackAnswer r = forController(controller, resolve(requested, startIndex, startPositionMs, shuffle, video, isCar(controller)));
-                    long defaultPosition = r.startPositionMs > 0 ? r.startPositionMs : C.TIME_UNSET;
-                    long position = r.selectionResolved && startPositionMs >= 0 ? startPositionMs : defaultPosition;
+                    // A caller's own place is used as given; only home's place is stepped back.
+                    boolean explicit = r.selectionResolved && startPositionMs >= 0;
+                    long home = explicit ? 0 : homeStart(r, requested);
+                    long position = explicit ? startPositionMs : home > 0 ? home : C.TIME_UNSET;
                     // The start item carries the source's name to the queue (QueueTag).
                     answer(session, future, new MediaSession.MediaItemsWithStartPosition(
                             QueueTag.tag(NodeItems.tracks(r.tracks), r.startIndex, requested, shuffle), r.startIndex, position),
@@ -507,13 +521,13 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                 TrackAnswer whole = list;
                 switch (use) {
                     case FULL:
-                        answer(session, future, items(whole, requested), ownOrder);
+                        answer(session, future, items(whole, requested, homeStart(whole, requested)), ownOrder);
                         break;
                     case SPLICE:
                         main.post(() -> splice(session, whole));
                         break;
                     case SINGLE:
-                        answer(session, future, items(alone.get(), requested), ownOrder);
+                        answer(session, future, items(alone.get(), requested, homeStart(alone.get(), requested)), ownOrder);
                         break;
                     case FAIL:
                         refused(session, future, why == null ? new IllegalStateException("nothing to play") : why, requested, t0);
@@ -531,7 +545,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                 FirstTap.Use use = tap.single(one != null, music);
                 Log.i(TAG, "first tap: the track alone in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms"
                         + (music ? "" : " (long or with a place: waits for the list)") + " -> " + use);
-                if (use == FirstTap.Use.SINGLE) answer(session, future, items(one, requested), ownOrder);
+                if (use == FirstTap.Use.SINGLE) answer(session, future, items(one, requested, homeStart(one, requested)), ownOrder);
                 else if (use == FirstTap.Use.FAIL) refused(session, future, new IllegalStateException("nothing to play"), requested, t0);
             });
         } catch (RuntimeException stopping) {
@@ -540,8 +554,36 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         }
     }
 
-    private static MediaSession.MediaItemsWithStartPosition items(TrackAnswer r, List<MediaItem> requested) {
-        long position = r.startPositionMs > 0 ? r.startPositionMs : C.TIME_UNSET;
+    /**
+     * Where an answer starts when the caller named no place: home's place, stepped back by the time away
+     * (ResumeStepBack, spec 5.9), unless the request places itself (EXTRA_NO_STEP_BACK). 0 for the beginning.
+     */
+    private long homeStart(TrackAnswer r, List<MediaItem> requested) {
+        if (r == null) return 0;
+        if (noStepBackAsked(requested)) return Math.max(0, r.startPositionMs);
+        return ResumeStepBack.start(r, stepBacks, System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime());
+    }
+
+    /** {@code request}, asking that home's place not be stepped back (EXTRA_NO_STEP_BACK); its other extras kept. */
+    static MediaItem withoutStepBack(MediaItem request) {
+        MediaItem.RequestMetadata m = request.requestMetadata;
+        Bundle extras = m == null || m.extras == null ? new Bundle() : new Bundle(m.extras);
+        extras.putBoolean(EXTRA_NO_STEP_BACK, true);
+        return request.buildUpon().setRequestMetadata(new MediaItem.RequestMetadata.Builder()
+                .setMediaUri(m == null ? null : m.mediaUri)
+                .setSearchQuery(m == null ? null : m.searchQuery)
+                .setExtras(extras).build()).build();
+    }
+
+    /** Whether one of this app's pages asked that home's place not be stepped back (EXTRA_NO_STEP_BACK). */
+    static boolean noStepBackAsked(List<MediaItem> requested) {
+        if (requested == null || requested.size() != 1) return false;
+        MediaItem.RequestMetadata m = requested.get(0).requestMetadata;
+        return m != null && m.extras != null && m.extras.getBoolean(EXTRA_NO_STEP_BACK, false);
+    }
+
+    private static MediaSession.MediaItemsWithStartPosition items(TrackAnswer r, List<MediaItem> requested, long homeStartMs) {
+        long position = homeStartMs > 0 ? homeStartMs : C.TIME_UNSET;
         return new MediaSession.MediaItemsWithStartPosition(
                 QueueTag.tag(NodeItems.tracks(r.tracks), r.startIndex, requested, false), r.startIndex, position);
     }

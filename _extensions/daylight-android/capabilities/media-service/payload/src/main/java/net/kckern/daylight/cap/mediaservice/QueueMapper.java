@@ -69,7 +69,17 @@ final class QueueMapper {
         // Read from home's one field; never inferred from an id or a media type.
         t.text(Json.str(meta, "textKind"));
         if (picture) t.picture();
+        // When home heard its resume position (spec 5.9): only beside one.
+        if (resumeMs(item) > 0) t.lastPlayedAtMs = lastPlayedAtMs(item);
         return t;
+    }
+
+    /** An answer's {@code lastPlayedAt} (ISO 8601 with an offset) as epoch ms; 0 when absent or not a time. */
+    static long lastPlayedAtMs(JSONObject item) {
+        String iso = Json.str(item, "lastPlayedAt");
+        if (iso.isEmpty() || iso.length() > 40) return 0;
+        try { return Math.max(0, java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()); }
+        catch (RuntimeException notATime) { return 0; }
     }
 
     /**

@@ -131,6 +131,13 @@ ordered work, and every other container keeps the order above.
   was heard to its end: a finished book plays again from the top;
 - with no listening times, the first part not finished; with nothing heard, 0.
 
+A queue item with a `resumePosition` on a resumable item also carries
+`lastPlayedAt`: when that place was last heard, ISO 8601 with the household
+offset (`2026-11-26T21:15:00-08:00`; a bare stored stamp is read in the household
+zone). The `/play` answer carries the same field beside `resume_position`. It is
+left out when there is no resume position or no recorded time. The phone steps
+back on resume by the time away (readalong spec 5.9); the web Player does not read it.
+
 A queue item carries `resume` only when its source decided (`true`, or `false`
 for a surround part or a list's `resume: false`). Without it the Player asks `/play`
 with the server default, so a queued title (a program's watchlist pick) resumes

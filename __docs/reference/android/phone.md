@@ -1428,7 +1428,14 @@ and the screen remote.
   more) after the audiobookshelf app: the shuffle slot becomes the **speed** (the speed
   sheet, 0.5× to 3×); remaining time is counted at that speed; resuming after a pause steps back a
   little (under 10 s none, under a minute 3 s, under 5 minutes 10 s, under 30 minutes
-  20 s, else 30 s). The speed is kept in the phone's session (`LongFormPolicy`, prefs
+  20 s, else 30 s). A start from home's resume position steps back by the same table for
+  the time since home last heard that place (the answer's `lastPlayedAt`; `ResumeStepBack`),
+  once per resume: a start that stepped back is noted in the session's ledger and
+  `LongFormPolicy` adds nothing for a pause before it, and a pause the session already stepped
+  back for (after home last heard the item) is not stepped back again at the start. Never below
+  0; never on a position the caller names (Play from the start, a search hit's verse or
+  paragraph: `LibraryCallback.EXTRA_NO_STEP_BACK`); an item without `lastPlayedAt` starts at
+  home's place as before. The speed is kept in the phone's session (`LongFormPolicy`, prefs
   `daylight.playback`), so the notification and the car follow it: remembered per
   collection (its household list, else its album) with the latest choice as the default
   for a new one, and **never applied to music**, whoever asks.
@@ -1817,8 +1824,8 @@ Read from the backend's code; the app has never called them.
 |---|---|---|
 | `GET /api/v1/list/` | The `catalog` tab | `items[]`: `id`, `title` or `label`, `itemType` (`container`), `thumbnail` |
 | `GET /api/v1/list/<source>/<localId>?take=&skip=` | One page of a container | `total`; `items[]`: `id`, `title` or `label`, `itemType`, `play` (an object when the item has a stream), `artist`, `grandparentTitle`, `parentTitle`, `thumbnail`. The route sends no `metadata` object and turns a string of digits into a number |
-| `GET /api/v1/queue/<source>/<localId>` | Everything playable in a container | `items[]`: `contentId` or `id`, `title`, `mediaUrl`, `mediaType` (`audio` only), `duration` (seconds), `thumbnail`, `artist`, `album`, `parentTitle`, `grandparentTitle`, `listId`, `resumable`, `resumePosition` |
-| `GET /api/v1/play/<source>/<localId>` | One item | `id` or `assetId`, `mediaUrl`, `mediaType`, `title`, `duration`, `thumbnail`, `parentTitle`, `grandparentTitle`, `metadata.artist`, `metadata.album`, `resume_position` (seconds, only for a resumable item in progress). A container answers with its first playable item; the id in the answer then differs and the container is queued |
+| `GET /api/v1/queue/<source>/<localId>` | Everything playable in a container | `items[]`: `contentId` or `id`, `title`, `mediaUrl`, `mediaType` (`audio` only), `duration` (seconds), `thumbnail`, `artist`, `album`, `parentTitle`, `grandparentTitle`, `listId`, `resumable`, `resumePosition`, `lastPlayedAt` (ISO with offset, only beside a resume position) |
+| `GET /api/v1/play/<source>/<localId>` | One item | `id` or `assetId`, `mediaUrl`, `mediaType`, `title`, `duration`, `thumbnail`, `parentTitle`, `grandparentTitle`, `metadata.artist`, `metadata.album`, `resume_position` (seconds, only for a resumable item in progress), `lastPlayedAt` (beside it, when home recorded the time). A container answers with its first playable item; the id in the answer then differs and the container is queued |
 | `GET /api/v1/media/household/recent?limit=` | The `recent` tab | `items[]`: `contentId`, `title`, `thumbnail`, `parentTitle`, `grandparentTitle`; an entry with no title is left out |
 | `GET /api/v1/content/query/search?text=&take=` | Voice search from a car | `items[]`: `id` (a content id, `<source>:<localId>`), `title`, `itemType` (`container` on a listable item), `mediaType`, `mediaUrl` (on a playable item), `metadata.type`, `subtitle`, `thumbnail`; `metadata.artist` is read when present (unverified that a source sets it). A 400 (validation), 501 (no query service) or 500 is a failure |
 | `POST /api/v1/play/log` | Progress | Sends `type` (the content's source), `assetId` (the content id), `seconds`, `percent`, `title`, `listId` (null when none): the web player's fields, plus `sessionId` (`phone-<8 hex>`, one per payload run) and `rate`. Sent with `X-Daylight-Device`. An emulator sends none unless opted in; every media-service request from an emulator carries `fleet:<id>-emulator`, and its reports `phone-emulator-<8 hex>` (see **Testing without touching the household**) |

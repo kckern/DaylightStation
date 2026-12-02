@@ -2576,6 +2576,8 @@ public final class BrowseActivity extends Activity {
         QueueVerbs.notePlay(source);
         textList(n, list -> withController(shown, c -> {
             MediaItem request = QueueTag.request(NowPlayingActivity.playRequest(TextRows.tapId(n, list), false, false), source);
+            // A verse or paragraph places itself: home's place is not stepped back first (ResumeStepBack).
+            if (block >= 0) request = LibraryCallback.withoutStepBack(request);
             if (atMs >= 0) c.setMediaItem(request, atMs);
             else c.setMediaItem(request);
             c.prepare();

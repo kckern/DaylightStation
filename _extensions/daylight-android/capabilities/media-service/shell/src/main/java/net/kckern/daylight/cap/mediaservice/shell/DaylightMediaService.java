@@ -65,6 +65,8 @@ public class DaylightMediaService extends MediaLibraryService {
     private MediaLibrarySession session;
     private LibraryCallback callback;
     private LongFormPolicy longFormPolicy;
+    /** The session's step backs on resuming (a pause's and a start's from home's place): one per resume (ResumeStepBack). */
+    final ResumeStepBack.Ledger stepBacks = new ResumeStepBack.Ledger();
     /** The queue in regions (QueueController): the one writer of the player's list. */
     private QueueController queue;
     private volatile float levelVolume = 1f, fadeVolume = 1f, crossfadeGain = 1f;
@@ -571,7 +573,8 @@ public class DaylightMediaService extends MediaLibraryService {
                     CharSequence album = item.mediaMetadata.albumTitle;
                     return LongForm.speedKey(NodeItems.listId(item), album == null ? null : album.toString());
                 },
-                getSharedPreferences(LongFormPolicy.PREFS, MODE_PRIVATE), SystemClock::elapsedRealtime);
+                getSharedPreferences(LongFormPolicy.PREFS, MODE_PRIVATE), SystemClock::elapsedRealtime,
+                stepBacks, System::currentTimeMillis);
         player.addListener(longFormPolicy);
         // Kept automatically while you listen (spec §3.10): see AutoKeeper.
         player.addListener(new AutoKeeper(this, player));
@@ -832,7 +835,8 @@ public class DaylightMediaService extends MediaLibraryService {
         });
         callback = new LibraryCallback(media, io, getPackageName(), new AndroidPackageFacts(getPackageManager()),
                 () -> SurfaceCache.get(this, ControllerPins.KEY), DaylightMediaService::stopPlayback)
-                .withDrivingRadio(radio, this::cancelRadioHandoff);
+                .withDrivingRadio(radio, this::cancelRadioHandoff)
+                .withStepBacks(stepBacks);
         callback.sleep.setFadeSink(v -> { fadeVolume = v; applyVolume(); });
         // onCustomCommand is on the main thread: the wish is applied before anything after it (a prepare) runs.
         callback.pictureWanted = on -> { pictureWanted = on; applyVideoTrack("wish"); };
@@ -897,8 +901,9 @@ public class DaylightMediaService extends MediaLibraryService {
                     ExoPlayer player = service.player;
                     player.pause();
                     // A new source through the queue: what you queued stays (QueueController).
-                    service.queue.newSource(items, answer.startIndex, answer.startPositionMs > 0
-                            ? answer.startPositionMs : C.TIME_UNSET);
+                    // Home's place, stepped back by the time away (ResumeStepBack, spec 5.9).
+                    long at = ResumeStepBack.start(answer, service.stepBacks, System.currentTimeMillis(), SystemClock.elapsedRealtime());
+                    service.queue.newSource(items, answer.startIndex, at > 0 ? at : C.TIME_UNSET);
                     player.prepare();
                     player.play();
                 } catch (RuntimeException failure) {

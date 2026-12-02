@@ -39,6 +39,12 @@ final class Track {
      * own id, not the share's). Metadata only: the id alone decides what is ephemeral and what progress is reported.
      */
     String shareJob = "";
+    /**
+     * When home last heard this track's resume position (its {@code lastPlayedAt}), epoch ms; 0 when it has no
+     * resume position or home did not say. The shell steps back on a start from home's place by the time away
+     * (readalong spec 5.9).
+     */
+    long lastPlayedAtMs;
 
     Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
         this(id, url, title, artist, album, artUrl, listId, durationMs, "");
@@ -61,6 +67,7 @@ final class Track {
     Track withHlsUrl(String newUrl) {
         Track t = new Track(id, newUrl, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm).text(textKind);
         t.shareJob = shareJob;
+        t.lastPlayedAtMs = lastPlayedAtMs;
         return t.video("hls_video");
     }
 
@@ -71,6 +78,7 @@ final class Track {
         if (picture) t.picture();
         t.mime = mime;
         t.shareJob = shareJob;
+        t.lastPlayedAtMs = lastPlayedAtMs;
         return t;
     }
 
@@ -85,6 +93,7 @@ final class Track {
                 .longForm(longForm).text(textKind);
         t.mime = "audio/mp4";
         t.shareJob = shareJob;
+        t.lastPlayedAtMs = lastPlayedAtMs;
         return t;
     }
 
@@ -193,6 +202,7 @@ final class Track {
         if (!format.isEmpty()) o.put("format", format);
         if (mime != null) o.put("mime", mime);
         if (!shareJob.isEmpty()) o.put("shareJob", shareJob);
+        if (lastPlayedAtMs > 0) o.put("lastPlayedAtMs", lastPlayedAtMs);
         return o;
     }
 }

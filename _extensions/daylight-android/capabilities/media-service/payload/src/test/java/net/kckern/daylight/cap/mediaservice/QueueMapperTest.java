@@ -239,4 +239,28 @@ public class QueueMapperTest {
         assertEquals("A talk", rows.get(0).title);
         assertEquals("A song", rows.get(1).title);
     }
+    @Test public void aResumedItemCarriesWhenItsPlaceWasHeard() throws Exception {
+        long at = java.time.OffsetDateTime.parse("2026-11-26T21:15:00-08:00").toInstant().toEpochMilli();
+        Track queued = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"readalong:scripture/bom/sebom/1\",\"title\":\"Alma 32\","
+                + "\"mediaType\":\"audio\",\"mediaUrl\":\"/s/1\",\"duration\":600,\"resumable\":true,\"resumePosition\":240,"
+                + "\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\",\"metadata\":{\"textKind\":\"scripture\"}}"), backend, "s");
+        assertEquals("a queue item's lastPlayedAt, as epoch ms", at, queued.lastPlayedAtMs);
+        Track played = QueueMapper.fromItem(new JSONObject("{\"id\":\"readalong:scripture/bom/sebom/1\",\"title\":\"Alma 32\","
+                + "\"mediaType\":\"audio\",\"mediaUrl\":\"/s/1\",\"duration\":600,\"resumable\":true,\"resume_position\":240,"
+                + "\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"}"), backend, "s");
+        assertEquals("a play response's too", at, played.lastPlayedAtMs);
+        assertEquals("kept across another form", at, played.withId("readalong:scripture/bom/sebom/1").lastPlayedAtMs);
+        assertEquals(at, played.toJson().getLong("lastPlayedAtMs"));
+    }
+
+    @Test public void noPlaceOrNoTimeOrNonsenseMeansNoLastPlayed() throws Exception {
+        String base = "{\"contentId\":\"plex:7\",\"title\":\"T\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/7\",\"duration\":600,\"resumable\":true";
+        assertEquals("no resume position", 0, QueueMapper.fromItem(new JSONObject(base
+                + ",\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"}"), backend, "s").lastPlayedAtMs);
+        assertEquals("no time", 0, QueueMapper.fromItem(new JSONObject(base + ",\"resumePosition\":90}"), backend, "s").lastPlayedAtMs);
+        assertEquals("not a time", 0, QueueMapper.fromItem(new JSONObject(base
+                + ",\"resumePosition\":90,\"lastPlayedAt\":\"yesterday\"}"), backend, "s").lastPlayedAtMs);
+        Track none = QueueMapper.fromItem(new JSONObject(base + ",\"resumePosition\":90}"), backend, "s");
+        assertFalse("left out of the answer", none.toJson().has("lastPlayedAtMs"));
+    }
 }

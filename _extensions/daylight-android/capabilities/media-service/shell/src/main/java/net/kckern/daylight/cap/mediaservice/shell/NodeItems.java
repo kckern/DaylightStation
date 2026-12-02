@@ -18,6 +18,8 @@ final class NodeItems {
     static final String EXTRA_LONG_FORM = "longForm";
     /** Set on a film, an episode or a clip (TrackAnswer.Track.video): the third kind, never music or spoken. */
     static final String EXTRA_VIDEO = "video";
+    /** When home last heard the item's resume position (epoch ms): the resume line's time away (spec 5.9, text.resume). */
+    static final String EXTRA_LAST_PLAYED_AT = "lastPlayedAtMs";
     /** A video's landscape art (a backdrop, an episode's still), when the source has one. */
     static final String EXTRA_BACKDROP = "backdrop";
 
@@ -102,6 +104,12 @@ final class NodeItems {
         return TextFields.kind(item.mediaMetadata.extras.getString(TextFields.EXTRA_TEXT));
     }
 
+    /** When home last heard this item's resume position (epoch ms), 0 when not known. */
+    static long lastPlayedAtMs(MediaItem item) {
+        if (item == null || item.mediaMetadata.extras == null) return 0;
+        return Math.max(0, item.mediaMetadata.extras.getLong(EXTRA_LAST_PLAYED_AT, 0));
+    }
+
     /** Whether this item is spoken with a picture (a talk): it is never {@link #isVideo}. */
     static boolean hasPicture(MediaItem item) {
         return item != null && item.mediaMetadata.extras != null && item.mediaMetadata.extras.getBoolean(TextFields.EXTRA_PICTURE, false);
@@ -136,6 +144,7 @@ final class NodeItems {
         if (!t.shareJob.isEmpty()) x.put(ShareRef.EXTRA_JOB, t.shareJob);
         if (!t.textKind.isEmpty()) x.put(TextFields.EXTRA_TEXT, t.textKind);
         if (t.picture) x.put(TextFields.EXTRA_PICTURE, true);
+        if (t.lastPlayedAtMs > 0) x.put(EXTRA_LAST_PLAYED_AT, t.lastPlayedAtMs);
         return x;
     }
 

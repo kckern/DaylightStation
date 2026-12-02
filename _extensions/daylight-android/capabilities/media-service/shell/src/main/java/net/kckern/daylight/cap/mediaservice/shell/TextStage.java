@@ -427,10 +427,10 @@ final class TextStage {
             return TextWords.resumed(name, localAnchors ? TextModel.Source.ANCHORED : m.source);
         }
 
-        /** Whole hours since the item last played (wall clock, epoch ms); -1 when the time is not known (left out). */
+        /** Hours since the item last played (wall clock, epoch ms), rounded; -1 when the time is not known (left out). */
         static long awayHours(long lastPlayedAtMs, long nowMs) {
             if (lastPlayedAtMs <= 0) return -1;
-            return Math.max(0, nowMs - lastPlayedAtMs) / 3_600_000L;
+            return Math.round(Math.max(0, nowMs - lastPlayedAtMs) / 3_600_000.0);
         }
 
         /**
@@ -524,6 +524,8 @@ final class TextStage {
     private final Runnable hideResume = this::resumeLineGone;
     /** The position this item started at when it is a resume (Rules.resumes), else -1; decided once, when the text is first placed. */
     private long resumeFromMs = -1;
+    /** When home last heard the resumed item's place (epoch ms), 0 when not known: text.resume's awayHours. */
+    private long resumeLastPlayedAtMs;
     private boolean resumeDecided;
 
     TextStage(Activity a, Host host, CompactTransport.Host controls) {
@@ -664,6 +666,14 @@ final class TextStage {
      * a resume opens the text at that block with the resume line (spec 5.9).
      */
     void open(String itemId, String itemKind, long now, long startPositionMs) {
+        open(itemId, itemKind, now, startPositionMs, 0);
+    }
+
+    /**
+     * {@link #open(String, String, long, long)}, with when home last heard the item's place
+     * ({@code lastPlayedAtMs}, epoch ms; 0 unknown): {@code text.resume} says the whole hours away.
+     */
+    void open(String itemId, String itemKind, long now, long startPositionMs, long lastPlayedAtMs) {
         noteShown(true);
         cancelTimers();
         hideResumeLine();
@@ -684,6 +694,7 @@ final class TextStage {
         lastDurationMs = 0;
         resumeDecided = false;
         resumeFromMs = Rules.resumes(kind, startPositionMs) ? startPositionMs : -1;
+        resumeLastPlayedAtMs = resumeFromMs >= 0 ? lastPlayedAtMs : 0;
         notKept = false;
         transport.setHymn("hymn".equals(kind));
         if (kind.isEmpty() || id.isEmpty()) {
@@ -715,6 +726,7 @@ final class TextStage {
         cancelTimers();
         hideResumeLine();
         resumeFromMs = -1;
+        resumeLastPlayedAtMs = 0;
         resumeDecided = false;
         id = "";
         kind = TextFields.kind(itemKind);
@@ -896,8 +908,8 @@ final class TextStage {
 
     /**
      * The resume line and {@code text.resume}, once per item, the first time the text is placed with
-     * a duration: the block it opened at, "Resumed near verse 14" for 4 s. awayHours is left out (no
-     * answer carries the item's last-played time yet).
+     * a duration: the block it opened at, "Resumed near verse 14" for 4 s. {@code awayHours} (whole
+     * hours since home last heard the place) only when home said when (its {@code lastPlayedAt}).
      */
     private void resumeOnce() {
         if (resumeDecided || resumeFromMs < 0 || !hasText() || lastDurationMs <= 0) return;
@@ -905,7 +917,9 @@ final class TextStage {
         long at = lastPositionMs > 0 ? lastPositionMs : resumeFromMs;
         int block = Rules.resumeBlock(starts, lastDurationMs, at);
         String words = Rules.resumeWords(model, block, hasLocalAnchors());
-        host.note("text.resume", "kind", kind, "timing", timingWord());
+        long away = Rules.awayHours(resumeLastPlayedAtMs, System.currentTimeMillis());
+        if (away >= 0) host.note("text.resume", "kind", kind, "timing", timingWord(), "awayHours", away);
+        else host.note("text.resume", "kind", kind, "timing", timingWord());
         Log.i(TAG, "text resume at block " + block);
         if (words == null) return;
         resumeLine.setText(words);

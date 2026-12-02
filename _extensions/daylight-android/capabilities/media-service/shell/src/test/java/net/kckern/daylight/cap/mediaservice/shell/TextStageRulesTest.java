@@ -179,6 +179,9 @@ public class TextStageRulesTest {
         assertEquals(30, TextStage.Rules.awayHours(70 * h, 100 * h));
         assertEquals(0, TextStage.Rules.awayHours(100 * h - 60_000, 100 * h));
         assertEquals(0, TextStage.Rules.awayHours(101 * h, 100 * h));       // a clock ahead: never negative
+        assertEquals("rounded to the nearest hour", 1, TextStage.Rules.awayHours(100 * h - 40 * 60_000, 100 * h));
+        assertEquals(31, TextStage.Rules.awayHours(100 * h - (30 * h + 36 * 60_000), 100 * h));
+        assertEquals(30, TextStage.Rules.awayHours(100 * h - (30 * h + 20 * 60_000), 100 * h));
     }
 
     @Test public void aRecreateWithTheTextUpReopensTheText() {
