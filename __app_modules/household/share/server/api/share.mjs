@@ -6,7 +6,8 @@
  *   GET  /targets              { defaultTarget, targets: [{ id, label, device }], phone: true,
  *                                destinations, fallback }
  *   POST /link                 (JSON only) { url, target, from? } a link played from the household site
- *                              (Media's search): the same handler as a share, no quick input
+ *                              (Media's search): the same handler as a share, no quick input; a link the
+ *                              handler declines is 422 { error: 'declined', reason }
  *   GET  /preview?url=|text=1  what a URL is (title, channel, thumbnail, length), fetching nothing; for
  *                              what nothing can cast: { kind:'text', castable:false, destination, destinations }
  *   POST /jobs/:id/retry       (JSON only) {target?} try again, for the same or another target (or `phone`)
@@ -94,6 +95,9 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     } catch { /* malformed: 400 below */ }
     if (!url || raw.length > 2048) return res.status(400).json({ error: 'bad url' });
     const result = await shareRouter.route({ text: url, target, username: null, origin: siteOrigin(req) });
+    // A link a source recognises but will not play (a book not on loan): say why. Nothing is saved to
+    // the Journal from here: the site names nobody to save it for.
+    if (!result.routed && result.declined) return res.status(422).json({ error: 'declined', reason: result.declined });
     if (!result.routed) return res.status(422).json({ error: 'unusable_input' });
     return res.json(result.summary);
   }));

@@ -39,7 +39,7 @@
  *       What is sent to the user afterwards, in order. Each is noted in the
  *       ledger when it has gone, so a retry sends only the ones that have not.
  *
- * `input` is { conversationId, username, inputId, body, mimeType, capturedAt }
+ * `input` is { conversationId, username, inputId, body, mimeType, capturedAt, clientFeatures, deviceId }
  * where `capturedAt` is a Date when the client's recorded time was believed
  * and null otherwise.
  */
@@ -131,7 +131,7 @@ export class QuickInputIntake {
     return legacy;
   }
 
-  async #run({ conversationId, username, inputId, body, mimeType, recordedAt = null, wantsFinalReceipt = false, clientFeatures = [] }) {
+  async #run({ conversationId, username, inputId, body, mimeType, recordedAt = null, wantsFinalReceipt = false, clientFeatures = [], deviceId = null }) {
     const kind = this.#kind;
     const steps = this.#handler.replies || [];
     const noted = (step) => `${step}Sent`;
@@ -139,7 +139,8 @@ export class QuickInputIntake {
     const record = this.#ledger.record(username, kind, inputId);
     if (record?.outcome) return { kind: record.outcome, inputId, ...(record.failure && { failure: record.failure }) };
 
-    const input = { conversationId, username, inputId, body, mimeType, capturedAt: null, clientFeatures };
+    // deviceId: the sending device (`X-Daylight-Device`), for a handler that must check another binding.
+    const input = { conversationId, username, inputId, body, mimeType, capturedAt: null, clientFeatures, deviceId };
     const storedReceipt = () => this.#handler.storedReceipt
       ? { finalReceipt: this.#handler.storedReceipt(input) } : {};
 

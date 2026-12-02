@@ -69,7 +69,7 @@ for (const kind of ['voice', 'text', 'photo']) {
     const [command] = seen.commands;
     assert.deepEqual(
       { ...command, body: null },
-      { conversationId: 'telegram:b1_c2', username: 'user_1', inputId: 'i1', body: null, mimeType: TYPE[kind].split(';')[0], recordedAt: 1700000000000, clientFeatures: [] },
+      { conversationId: 'telegram:b1_c2', username: 'user_1', inputId: 'i1', body: null, mimeType: TYPE[kind].split(';')[0], recordedAt: 1700000000000, deviceId: 'fleet:phone', clientFeatures: [] },
     );
     assert.ok(command.body.equals(Buffer.from(BODY[kind])));
     const accepted = events(seen, 'quick_input.accepted')[0].data;

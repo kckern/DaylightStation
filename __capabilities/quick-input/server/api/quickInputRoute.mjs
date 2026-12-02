@@ -18,7 +18,7 @@
  *   deviceAllowed(deviceId, username)         -> boolean
  *   conversationFor(username)                 -> string | null
  *   admission({ username, inputId, bytes })   -> { allowed, limit?, retryAfterSeconds? }
- *   submit({ conversationId, username, inputId, body, mimeType, recordedAt })
+ *   submit({ conversationId, username, inputId, body, mimeType, recordedAt, deviceId })
  *       -> { kind: 'accepted' | 'duplicate' | 'resumed' | 'empty_transcription'
  *                 | 'unusable_input' | 'daily_limit' | 'unavailable', ... }
  */
@@ -285,7 +285,7 @@ export function quickInputRoute(endpoint, options = {}) {
     const wantsFinalReceipt = req.get?.('X-Daylight-Capture-Receipt') === '1';
     let result;
     try {
-      result = await endpoint.submit({ conversationId, username, inputId, body, mimeType, recordedAt,
+      result = await endpoint.submit({ conversationId, username, inputId, body, mimeType, recordedAt, deviceId,
         clientFeatures: parseClientFeatures(req.get?.('X-Daylight-Share-Features')),
         ...(wantsFinalReceipt && { wantsFinalReceipt }) });
     } catch {
