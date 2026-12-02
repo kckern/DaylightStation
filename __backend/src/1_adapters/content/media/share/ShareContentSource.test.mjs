@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ShareContentSource } from './ShareContentSource.mjs';
+import { PlayableItem, ListableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { PlayResponseService } from '../../../../../../__capabilities/playback/server/application/services/PlayResponseService.mjs';
 import { readContentPosition } from '../../../../../../__capabilities/playback/browser/player/lib/recovery/contentTimeline.js';
 
@@ -226,5 +227,155 @@ describe('a shared playlist: items with no job yet, resolved lazily', () => {
     expect(await source.resolvePlayables('share:pl-ffffffff')).toEqual([]);
     const replaced = make({ playlistStatus: () => ({ ...status, supersededBy: 'pl-other000' }) });
     expect(await replaced.source.resolvePlayables(`share:${PL}`)).toEqual([]);
+  });
+});
+
+describe('a direct share (a Libby book): the container plays its own resumable parts', () => {
+  const directJob = { id: 's0123456789ab', state: 'streaming', direct: true, load: 'queue', mediaKind: 'audio', streamContentId: 'libby:loan/1/2', title: 'Book', provider: 'libby', target: 'phone' };
+  const part = (key, index) => new PlayableItem({
+    id: `libby:loan/1/2/part/${key}`, source: 'libby', title: `Part ${index + 1}`, mediaType: 'audio', mediaUrl: `/api/v1/proxy/libby/h${index}`,
+    duration: 1800, resumable: true, metadata: { type: 'track', provider: 'libby', libraryKind: 'books', parentId: 'loan/1/2', partIndex: index },
+  });
+  const parts = [part('a', 0), part('b', 1), part('c', 2)];
+  const book = new ListableItem({
+    id: 'libby:loan/1/2', source: 'libby', title: 'The Book', itemType: 'container', childCount: 3, mediaType: 'audio', thumbnail: '/api/v1/libby/cover/1/2',
+    metadata: { type: 'audiobook', provider: 'libby', libraryKind: 'books', author: 'An Author' },
+  });
+  const make = ({ j = directJob, stream = book, playables = parts, resolveItem, logger = { warn: vi.fn(), info: vi.fn() } } = {}) => {
+    const resolvePlayables = vi.fn(async (cid) => (cid === 'libby:loan/1/2' ? playables : []));
+    const src = new ShareContentSource({
+      jobs: handler(j), logger,
+      resolveItem: resolveItem ?? (async (cid) => (cid === j?.streamContentId ? stream : null)),
+      resolvePlayables,
+      storagePath: (cid) => (cid.startsWith('libby:') ? 'libby' : null),
+    });
+    return { src, resolvePlayables, logger };
+  };
+
+  it('share:<job> is a listable container of the book: no ephemeral, streamedFrom, its library kind', async () => {
+    const { src } = make();
+    const item = await src.getItem('share:s0123456789ab');
+    expect(item).toBeInstanceOf(ListableItem);
+    expect(item).toMatchObject({ id: 'share:s0123456789ab', source: 'share', itemType: 'container', childCount: 3, mediaType: 'audio', title: 'Book' });
+    expect(item.metadata).toMatchObject({ streamedFrom: 'libby:loan/1/2', provider: 'libby', libraryKind: 'books' });
+    expect(item.metadata.ephemeral).toBeUndefined();
+    expect(src.getCapabilities(item)).toEqual(['listable', 'queueable']);
+    // the local id the gateway hands over answers the same
+    expect((await src.getItem('s0123456789ab')).id).toBe('share:s0123456789ab');
+  });
+
+  it('its list and its playables are the book\'s own parts, as returned (own ids, resumable, not ephemeral)', async () => {
+    const { src } = make();
+    for (const list of [await src.getList('share:s0123456789ab'), await src.resolvePlayables('share:s0123456789ab'), await src.resolvePlayables('s0123456789ab')]) {
+      expect(list).toHaveLength(3);
+      expect(list[0]).toBe(parts[0]);
+      expect(list.map((p) => p.id)).toEqual(['libby:loan/1/2/part/a', 'libby:loan/1/2/part/b', 'libby:loan/1/2/part/c']);
+      expect(list.every((p) => p.resumable && !p.metadata.ephemeral && p.metadata.libraryKind === 'books' && p.metadata.parentId === 'loan/1/2')).toBe(true);
+    }
+  });
+
+  it('a direct stream that is one playable is that item, unchanged', async () => {
+    const { src } = make({ stream: parts[1] });
+    expect(await src.getItem('share:s0123456789ab')).toBe(parts[1]);
+    expect(await src.resolvePlayables('share:s0123456789ab')).toEqual([parts[1]]);
+  });
+
+  it('an audio stream on the phone is not refused (the phone guard is for fetched jobs)', async () => {
+    const { src, logger } = make({ stream: parts[0] });
+    expect(await src.getItem('share:s0123456789ab')).toBe(parts[0]);
+    expect(logger.info).not.toHaveBeenCalledWith('share.stream.unplayable-on-phone', expect.anything());
+  });
+
+  it('a failed/unknown job is no item; a stream that throws is null with share.stream.resolve-failed', async () => {
+    const none = make({ j: null });
+    expect(await none.src.getItem('share:s0123456789ab')).toBeNull();
+    expect(await none.src.resolvePlayables('share:s0123456789ab')).toEqual([]);
+    expect(await none.src.getList('share:s0123456789ab')).toEqual([]);
+    const broken = make({ resolveItem: async () => { throw new Error('lease refused'); } });
+    expect(await broken.src.getItem('share:s0123456789ab')).toBeNull();
+    expect(broken.logger.warn).toHaveBeenCalledWith('share.stream.resolve-failed', { jobId: 's0123456789ab', error: 'lease refused' });
+    expect(await broken.src.resolvePlayables('share:s0123456789ab')).toEqual([]);
+  });
+
+  it('a part keeps its place under its own source; a share item under share', () => {
+    const { src } = make();
+    expect(src.getStoragePath('libby:loan/1/2/part/a')).toBe('libby');
+    expect(src.getStoragePath('share:s0123456789ab')).toBe('share');
+    expect(src.getStoragePath('s0123456789ab')).toBe('share');
+  });
+
+  describe('through the real catalog path (registry gateway, /queue router, /play read service)', () => {
+    const quiet = { info() {}, warn() {}, debug() {}, error() {} };
+    const libby = {
+      source: 'libby', prefixes: [{ prefix: 'libby' }],
+      getItem: async (id) => (id.replace(/^libby:/, '') === 'loan/1/2' ? book : parts.find((p) => p.id === `libby:${id.replace(/^libby:/, '')}`) ?? null),
+      resolvePlayables: async (id) => (id.replace(/^libby:/, '') === 'loan/1/2' ? parts : []),
+      getList: async (id) => libby.resolvePlayables(id),
+      getStoragePath: () => 'libby',
+      getCapabilities: (item) => (item?.itemType === 'container' ? ['listable', 'queueable'] : ['playable']),
+    };
+    const rig = async ({ progress = [] } = {}) => {
+      const { ContentSourceRegistry } = await import('../../../../../../__capabilities/content-catalog/server/adapters/ContentSourceRegistry.mjs');
+      const { RegistryContentCatalogGateway } = await import('../../../../../../__capabilities/content-catalog/server/adapters/RegistryContentCatalogGateway.mjs');
+      const { ContentAccessService } = await import('../../../../../../__capabilities/content-catalog/server/application/ContentAccessService.mjs');
+      const { QueuePresentationService } = await import('../../../../../../__capabilities/playback/server/application/QueuePresentationService.mjs');
+      const { QueueService } = await import('../../../../../../__capabilities/playback/server/application/services/QueueService.mjs');
+      const { PlaybackReadService } = await import('../../../../../../__capabilities/playback/server/application/services/PlaybackReadService.mjs');
+      const { createQueueRouter } = await import('../../../../../../__capabilities/playback/server/api/queue.mjs');
+      const express = (await import('express')).default;
+      const request = (await import('supertest')).default;
+
+      const registry = new ContentSourceRegistry();
+      registry.register(libby, { category: 'media', provider: 'libby' });
+      // the composition's wiring (share.mjs), over this registry
+      registry.register(new ShareContentSource({
+        jobs: handler(directJob), logger: quiet,
+        resolveItem: async (cid) => { const f = registry.resolve(cid); return f?.adapter?.getItem ? f.adapter.getItem(cid) : null; },
+        resolvePlayables: async (cid) => { const f = registry.resolve(cid); return f?.adapter?.resolvePlayables ? f.adapter.resolvePlayables(cid) : []; },
+        storagePath: (cid) => registry.resolve(cid)?.adapter?.getStoragePath?.(cid) ?? null,
+      }), { category: 'media', provider: 'share' });
+      const gateway = new RegistryContentCatalogGateway({ registry });
+      const namespaces = [];
+      const sources = [];
+      const mediaProgressMemory = {
+        findProgress: async (id, ns) => { namespaces.push(ns); return progress.find((p) => p.contentId === id) ?? null; },
+        listSourceProgress: async (src) => { sources.push(src); return src === 'libby' ? progress : []; },
+        listProgress: async () => progress,
+      };
+      const queueService = new QueueService({ mediaProgressMemory });
+      const access = new ContentAccessService({ contentIdResolver: { resolve: (id) => gateway.resolve(id) }, contentCatalog: gateway, queueService });
+      const app = express();
+      app.use('/api/v1/queue', createQueueRouter({
+        contentExpression: { fromQuery: () => ({ options: {} }) }, contentAccessService: access, queuePresentationService: new QueuePresentationService(), logger: quiet,
+      }));
+      const read = new PlaybackReadService({
+        contentIdResolver: { resolve: (id) => gateway.resolve(id) }, contentCatalog: gateway,
+        playResponseService: new PlayResponseService({ mediaProgressMemory }),
+        isOrderedWork: (p) => queueService.isOrderedWork(p), pickOrderedStart: (p, s) => queueService.orderedStart(p, s), logger: quiet,
+      });
+      return { http: request(app), read, namespaces, sources };
+    };
+
+    it('/queue share:<job> answers the book\'s parts under their libby: ids, in order, read from libby progress', async () => {
+      const { http, sources } = await rig();
+      const res = await http.get('/api/v1/queue/share:s0123456789ab').expect(200);
+      expect(res.body.items.map((i) => i.id)).toEqual(['libby:loan/1/2/part/a', 'libby:loan/1/2/part/b', 'libby:loan/1/2/part/c']);
+      expect(sources).toContain('libby');
+      expect(sources).not.toContain('share');
+    });
+
+    it('/play share:<job> answers the part in progress, at its place, from the libby namespace', async () => {
+      const progress = [
+        { contentId: 'libby:loan/1/2/part/a', playhead: 1790, duration: 1800, percent: 99, lastPlayed: '2026-11-30T10:00:00Z' },
+        { contentId: 'libby:loan/1/2/part/b', playhead: 600, duration: 1800, percent: 33, lastPlayed: '2026-11-30T11:00:00Z' },
+      ];
+      const { read, namespaces } = await rig({ progress });
+      const out = await read.resolve({ compoundId: 'share:s0123456789ab' });
+      expect(out.kind).toBe('found');
+      expect(out.body.id).toBe('libby:loan/1/2/part/b');
+      expect(out.body.mediaUrl).toBe('/api/v1/proxy/libby/h1');
+      expect(namespaces).toEqual(['libby']);
+      expect(out.body.resume_position ?? out.body.resumePosition ?? out.body.playhead).toBe(600);
+    });
   });
 });

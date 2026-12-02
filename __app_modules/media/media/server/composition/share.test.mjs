@@ -36,6 +36,26 @@ describe('createMediaShare', () => {
     } finally { wired.stop(); }
   });
 
+  it('a direct share\'s parts keep their place under their own source (the registry\'s adapter, by compound id)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
+    dirs.push(dir);
+    const registered = [];
+    const libby = { source: 'libby', getStoragePath: vi.fn(() => 'libby') };
+    const wired = createMediaShare({
+      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}) },
+      contentRegistry: { register: (source) => registered.push(source), resolve: (id) => (id.startsWith('libby:') ? { adapter: libby, localId: id.slice(6) } : null) },
+      screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}) },
+      rootLogger: quiet(),
+      env: { SHARE_LOCAL_DIR: dir },
+    });
+    try {
+      expect(registered[0].getStoragePath('libby:loan/1/2/part/a')).toBe('libby');
+      expect(libby.getStoragePath).toHaveBeenCalledWith('libby:loan/1/2/part/a');
+      expect(registered[0].getStoragePath('share:s0123456789ab')).toBe('share');
+      expect(registered[0].getStoragePath('nowhere:1')).toBe('share');
+    } finally { wired.stop(); }
+  });
+
   it('attaches the share\'s file lookup and list reader to the youtube: content source', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
     dirs.push(dir);

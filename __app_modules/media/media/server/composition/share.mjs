@@ -126,6 +126,18 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
     const found = contentRegistry.resolve?.(contentId);
     return found?.adapter?.getItem ? found.adapter.getItem(contentId) : null;
   };
+  // A direct share of a container (a Libby book): its own playables, under their own ids (the adapters take the
+  // compound id, as getItem above does).
+  const resolvePlayables = async (contentId) => {
+    const found = contentRegistry.resolve?.(contentId);
+    return found?.adapter?.resolvePlayables ? found.adapter.resolvePlayables(contentId) : [];
+  };
+  // Where those parts keep their place: their own source's progress namespace, never `share`.
+  const storagePath = (contentId) => {
+    const found = contentRegistry.resolve?.(contentId);
+    if (!found?.adapter) return null;
+    return typeof found.adapter.getStoragePath === 'function' ? found.adapter.getStoragePath(contentId) : (found.adapter.source ?? null);
+  };
   // The phone plays a video or an HLS stream; an embed (a web page) it cannot.
   const streamPlayable = async (contentId) => {
     const item = await resolveItem(contentId);
@@ -188,7 +200,7 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
   }
 
   contentRegistry.register(
-    new ShareContentSource({ jobs: handler, resolveItem, mediaPrefix, logger }),
+    new ShareContentSource({ jobs: handler, resolveItem, resolvePlayables, storagePath, mediaPrefix, logger }),
     { category: 'media', provider: 'share' },
   );
 

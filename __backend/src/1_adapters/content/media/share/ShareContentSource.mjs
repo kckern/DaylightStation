@@ -23,6 +23,14 @@
  * The item is `ephemeral`: no playhead, completion or media-server session is
  * kept for it (RecordPlaybackProgress).
  *
+ * A DIRECT job (a source that streams its own content id, e.g. a Libby loan:
+ * `job.direct`, born `streaming`) is not wrapped. Its stream content id's own
+ * items answer: a playable is returned as is (its own id), and a container (a
+ * book) answers `share:<job>` as a container whose list is the container's own
+ * playables, under THEIR ids, resumable, with their metadata. So `/play` and
+ * `/queue` of `share:<job>` play the book's parts, and the parts keep their place
+ * under their own source (getStoragePath answers the part's own namespace).
+ *
  * Reference: __docs/reference/core/share.md
  */
 import { PlayableItem, ListableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
@@ -34,16 +42,22 @@ export class ShareContentSource {
    */
   #untitled(provider) { return this.#jobs.providerLabel?.(provider) || 'Video'; }
 
-  #jobs; #resolveItem; #mediaPrefix; #logger;
+  #jobs; #resolveItem; #resolvePlayables; #storagePath; #mediaPrefix; #logger;
 
   /**
    * @param {object} deps
    * @param {{ item(jobId: string): Promise<object|null> }} deps.jobs - the share handler (PlaySharedMedia)
    * @param {(contentId: string) => Promise<object|null>} [deps.resolveItem] - the catalog's item for a content id (for streaming)
+   * @param {(contentId: string) => Promise<Array>} [deps.resolvePlayables] - the catalog's playables for a content id
+   *   (a direct job whose stream is a container)
+   * @param {(contentId: string) => string|null} [deps.storagePath] - the progress namespace of a content id that is
+   *   not `share:` (a direct job's parts keep their place under their own source)
    */
-  constructor({ jobs, resolveItem = async () => null, mediaPrefix = '/api/v1/share/jobs', logger = console }) {
+  constructor({ jobs, resolveItem = async () => null, resolvePlayables = async () => [], storagePath = () => null, mediaPrefix = '/api/v1/share/jobs', logger = console }) {
     this.#jobs = jobs;
     this.#resolveItem = resolveItem;
+    this.#resolvePlayables = resolvePlayables;
+    this.#storagePath = storagePath;
     this.#mediaPrefix = mediaPrefix;
     this.#logger = logger;
   }
@@ -105,6 +119,7 @@ export class ShareContentSource {
     }
     const job = await this.#jobs.item(jobId);
     if (!job) return null;
+    if (job.direct && job.streamContentId && !inPlaylist) return this.#directItem(job);
     const base = {
       id: inPlaylist ? `share:${inPlaylist.playlistId}:${inPlaylist.index}` : `share:${job.id}`,
       source: 'share',
@@ -163,6 +178,74 @@ export class ShareContentSource {
     });
   }
 
+  /** A direct job's stream item (null when it does not resolve: logged). */
+  async #streamOf(job) {
+    try { return await this.#resolveItem(job.streamContentId); } catch (error) {
+      this.#logger.warn?.('share.stream.resolve-failed', { jobId: job.id, error: error.message });
+      return null;
+    }
+  }
+
+  /**
+   * A direct job: a playable stream item is the item, unchanged (its own id, resume, metadata). A container
+   * answers under the share id (what the phone asked for), listable: its list is the container's own playables.
+   */
+  async #directItem(job) {
+    const stream = await this.#streamOf(job);
+    if (!stream) return null;
+    if (stream.itemType !== 'container' && !stream.isContainer?.()) return stream;
+    const meta = stream.metadata ?? {};
+    return new ListableItem({
+      id: `share:${job.id}`, source: 'share',
+      title: job.title || stream.title || this.#untitled(job.provider),
+      itemType: 'container', childCount: stream.childCount ?? 0,
+      mediaType: stream.mediaType || job.mediaKind || null,
+      thumbnail: stream.thumbnail ?? null,
+      description: stream.description ?? undefined,
+      metadata: {
+        // The book's own kind keeps it an ordered work wherever the container itself is read.
+        ...(meta.libraryKind ? { libraryKind: meta.libraryKind } : {}),
+        ...(meta.type ? { type: meta.type } : {}),
+        ...(meta.author ? { author: meta.author } : {}),
+        ...(meta.narrator ? { narrator: meta.narrator } : {}),
+        provider: job.provider ?? meta.provider ?? null, shareState: job.state, streamedFrom: job.streamContentId,
+      },
+    });
+  }
+
+  /** A direct job's playables: its stream container's own, as they are; a playable stream is the one item. */
+  async #directPlayables(job) {
+    const stream = await this.#streamOf(job);
+    if (!stream) return [];
+    if (stream.itemType !== 'container' && !stream.isContainer?.()) return [stream];
+    try {
+      return (await this.#resolvePlayables(job.streamContentId)) ?? [];
+    } catch (error) {
+      this.#logger.warn?.('share.stream.resolve-failed', { jobId: job.id, error: error.message });
+      return [];
+    }
+  }
+
+  /** The direct job an id names (`share:<job>` or its local id), or null. */
+  async #directJob(id) {
+    const raw = String(id ?? '').replace(/^share:/, '').trim();
+    if (!raw || /^pl-/.test(raw)) return null;
+    const job = await this.#jobs.item(raw);
+    return job?.direct && job.streamContentId ? job : null;
+  }
+
+  /**
+   * The progress namespace of an item played through this source. A direct job's parts are another source's own
+   * items (`libby:…`): their place is kept where that source keeps it. A `share:` item keeps none (ephemeral).
+   */
+  getStoragePath(id) {
+    const s = String(id ?? '');
+    if (/^[a-z][\w-]*:/i.test(s) && !s.startsWith('share:')) {
+      try { return this.#storagePath(s) || 'share'; } catch { return 'share'; }
+    }
+    return 'share';
+  }
+
   /**
    * The playback timeline origins (`/play.contentTimeline`). A shared video is
    * the whole video from its first second, both as the fetched file and as the
@@ -179,11 +262,18 @@ export class ShareContentSource {
   async resolvePlayables(id) {
     const queue = this.#playlistQueue(id);
     if (queue) return queue;
+    const direct = await this.#directJob(id);
+    if (direct) return this.#directPlayables(direct);
     const item = await this.getItem(id);
     return item ? [item] : [];
   }
 
-  async getList(id) { return this.#playlistQueue(id) ?? []; }
+  async getList(id) {
+    const queue = this.#playlistQueue(id);
+    if (queue) return queue;
+    const direct = await this.#directJob(id);
+    return direct ? this.#directPlayables(direct) : [];
+  }
   async resolveSiblings() { return null; }
 }
 
