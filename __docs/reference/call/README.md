@@ -148,6 +148,23 @@ closes the peer connection, and ends the server lease. Wake orchestration also
 checks the lease cancellation token between device steps, so an ended attempt
 cannot continue into preparation or content loading.
 
+## TV volume and the caller's mute badge
+
+When a call connects, the TV page reads the screen's own volume
+(`GET api/v1/device/:id/volume`), keeps it as the pre-call level and ducks to 5.
+When the call ends it writes that level back (50 only when the read failed) and
+reads again to confirm, logging `homeline.volume.restored` `{ from, to,
+confirmed }`. The restore waits for an in-flight duck, so a call that ends
+before the duck write lands still returns to the pre-call level
+(`call/volumeDuck.js`).
+
+`mute-state` carries `{ audioMuted, videoMuted, seq }`. `seq` is monotonic
+(`Date.now()`-floored, so it also rises across a phone reload). The phone
+re-sends its last state with a higher `seq` when the TV signals a remount (its
+`waiting`), and when the phone's control socket reconnects (resume, recover).
+The TV keeps the highest `seq` and ignores an older one; a message without
+`seq` (older phone build) is applied as before (`call/muteSeq.js`).
+
 ## Signaling and recovery
 
 Each signaling envelope carries `callId`, `attemptId`, `role`, `peerId`,

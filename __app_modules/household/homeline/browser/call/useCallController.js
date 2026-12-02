@@ -125,18 +125,36 @@ export function useCallController({ peer, mediaStatus, retryLocalMedia, remoteVi
     return () => { reservation.cancelled ||= 'left_call'; };
   }, [releaseLease, state.attemptId, state.callId, state.target, state.value]);
 
+  // The TV defaults to "unmuted" on every mount, so the phone re-asserts its
+  // last mute state (resume, recover, TV remount) with a rising seq. Date.now
+  // keeps it rising across a phone page reload too.
+  const signalingRef = useRef(null);
+  const muteStateRef = useRef(null);
+  const muteSeqRef = useRef(0);
+  const sendMuteState = useCallback(payload => {
+    muteStateRef.current = { audioMuted: !!payload.audioMuted, videoMuted: !!payload.videoMuted };
+    muteSeqRef.current = Math.max(muteSeqRef.current + 1, Date.now());
+    return signalingRef.current.send('mute-state', { ...muteStateRef.current, seq: muteSeqRef.current });
+  }, []);
+  const resendMuteStateRef = useRef(() => {});
+  resendMuteStateRef.current = () => { if (muteStateRef.current) sendMuteState(muteStateRef.current); };
+
   const onSignalEvent = useCallback(event => {
     const attemptId = stateRef.current.attemptId;
     if (!attemptId) return;
     if (event.type === 'tv-ready') dispatch({ type: 'TV_READY', attemptId });
     else if (event.type === 'answered') dispatch({ type: 'ANSWERED', attemptId });
     else if (event.type === 'hangup') dispatch({ type: 'CANCEL', attemptId, reason: 'remote_hangup' });
-    else if (event.type === 'control-status') dispatch({ type: 'CONTROL_STATUS', attemptId, connected: event.connected });
+    else if (event.type === 'control-status') {
+      dispatch({ type: 'CONTROL_STATUS', attemptId, connected: event.connected });
+      if (event.connected) resendMuteStateRef.current();
+    } else if (event.type === 'tv-waiting') resendMuteStateRef.current();
     else if (event.type === 'error') dispatch({ type: 'FAIL', attemptId, error: event.error.message, reason: 'signaling_failed' });
   }, []);
   const signaling = useCallSignaling({
     role: 'phone', session: state.value === 'failed' ? null : state.session, peer, onEvent: onSignalEvent,
   });
+  signalingRef.current = signaling;
 
   useEffect(() => {
     if (state.value !== 'probing') return undefined;
@@ -293,6 +311,6 @@ export function useCallController({ peer, mediaStatus, retryLocalMedia, remoteVi
   // Unmount only. `clearWork` is identity-stable, so this never re-fires.
   useEffect(() => () => clearWork(), [clearWork]);
 
-  return useMemo(() => ({ state, start, resume, end, dismiss, retryMedia, dispatch, sendMuteState: payload => signaling.send('mute-state', payload) }),
-    [dismiss, end, resume, retryMedia, signaling, start, state]);
+  return useMemo(() => ({ state, start, resume, end, dismiss, retryMedia, dispatch, sendMuteState }),
+    [dismiss, end, resume, retryMedia, sendMuteState, start, state]);
 }

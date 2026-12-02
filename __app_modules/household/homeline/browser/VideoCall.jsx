@@ -7,6 +7,8 @@ import { useAudioProbe } from "../../../../frontend/src/modules/Input/hooks/useA
 import { useNativeAudioBridge } from "../../../../frontend/src/modules/Input/hooks/useNativeAudioBridge.js";
 import { useWebRTCPeer } from "../../../../frontend/src/modules/Input/hooks/useWebRTCPeer.js";
 import { useCallSignaling } from "./call/useCallSignaling.js";
+import { createMuteStateKeeper } from "./call/muteSeq.js";
+import { createVolumeDuck } from "./call/volumeDuck.js";
 import { useMediaHealth } from "../../../../frontend/src/modules/Input/hooks/useMediaHealth.js";
 import getLogger from "../../../../frontend/src/lib/logging/Logger.js";
 import "./VideoCall.scss";
@@ -99,12 +101,18 @@ function DeviceVideoCall({ deviceId, clear, inputConfig, configError }) {
   const { connectionState } = peer;
   const [callSession, setCallSession] = useState(null);
   const [remoteMuteState, setRemoteMuteState] = useState({ audioMuted: false, videoMuted: false });
+  const muteKeeperRef = useRef(null);
+  if (!muteKeeperRef.current) muteKeeperRef.current = createMuteStateKeeper();
   const peerConnected = connectionState === 'connected';
   const status = peerConnected ? 'connected' : callSession ? 'connecting' : 'waiting';
   const signaling = useCallSignaling({
     role: 'tv', session: callSession, peer,
     onEvent: event => {
-      if (event.type === 'mute-state') setRemoteMuteState({ audioMuted: !!event.audioMuted, videoMuted: !!event.videoMuted });
+      if (event.type === 'mute-state') {
+        const next = muteKeeperRef.current.accept(event);
+        if (next) setRemoteMuteState(next);
+        else logger.debug('mute-state.stale', { seq: event.seq });
+      }
       if (event.type === 'hangup') { peer.reset(); setCallSession(null); clear?.(); }
     },
   });
@@ -203,18 +211,18 @@ function DeviceVideoCall({ deviceId, clear, inputConfig, configError }) {
     return () => clearInterval(interval);
   }, [peerConnected]);
 
-  // Volume ducking — lower TV volume when call connects, restore on disconnect
+  // Volume ducking — read the TV's own level, duck to 5 on connect, put that
+  // same level back on disconnect (50 only if the read failed). The duck holds
+  // the pre-call level in a ref so the restore never guesses.
+  const volumeDuckRef = useRef(null);
   useEffect(() => {
     if (!peerConnected) return;
-    logger.info('volume-duck', { deviceId, level: 5 });
-    DaylightAPI(`api/v1/device/${deviceId}/volume/5`).catch(err =>
-      logger.warn('volume-duck-failed', { deviceId, error: err.message })
-    );
+    const duck = createVolumeDuck({ api: DaylightAPI, deviceId, logger });
+    volumeDuckRef.current = duck;
+    void duck.duck();
     return () => {
-      logger.info('volume-restore', { deviceId, level: 50 });
-      DaylightAPI(`api/v1/device/${deviceId}/volume/50`).catch(err =>
-        logger.warn('volume-restore-failed', { deviceId, error: err.message })
-      );
+      if (volumeDuckRef.current === duck) volumeDuckRef.current = null;
+      void duck.restore();
     };
   }, [peerConnected, deviceId, logger]);
 

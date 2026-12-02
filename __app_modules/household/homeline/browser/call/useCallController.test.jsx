@@ -386,4 +386,21 @@ describe('useCallController cancellation and budgets', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
     expect(result.current.state.value).toBe('recovery_prompt');
   });
+
+  it('re-sends the mute state with a rising seq when the TV signals a remount or the link returns', async () => {
+    mocks.api.mockImplementation(async path => (path.endsWith('/end') ? { ok: true } : reserveBody));
+    const { result } = renderHook(() => useCallController({ peer: peer(), mediaStatus: 'ready', remoteVideoRef: { current: null } }));
+    await startToProbe(result);
+    act(() => { result.current.sendMuteState({ audioMuted: true, videoMuted: false }); });
+    const muteCalls = () => mocks.signaling.send.mock.calls.filter(([type]) => type === 'mute-state').map(([, body]) => body);
+    expect(muteCalls()).toHaveLength(1);
+    act(() => mocks.onSignalEvent({ type: 'tv-waiting' }));
+    act(() => mocks.onSignalEvent({ type: 'control-status', connected: true }));
+    const sent = muteCalls();
+    expect(sent).toHaveLength(3);
+    expect(sent[1]).toMatchObject({ audioMuted: true, videoMuted: false });
+    expect(sent[2]).toMatchObject({ audioMuted: true, videoMuted: false });
+    expect(sent[1].seq).toBeGreaterThan(sent[0].seq);
+    expect(sent[2].seq).toBeGreaterThan(sent[1].seq);
+  });
 });

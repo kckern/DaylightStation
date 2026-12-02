@@ -66,6 +66,9 @@ export function useCallSignaling({ role, session, peer, onEvent }) {
       try {
         const payload = message.payload || {};
         if (message.revision !== revisionRef.current && message.type === 'candidate') return;
+        // The TV sends `waiting` on every (re)subscription, so on the phone it
+        // doubles as "the TV (re)mounted": the caller re-asserts its mute state.
+        if (message.type === 'waiting' && role === 'phone') onEventRef.current?.({ type: 'tv-waiting' });
         if (message.type === 'ready' && role === 'tv') send('waiting');
         else if (message.type === 'waiting' && role === 'phone'
           && peerRef.current.connectionState !== 'connected'
