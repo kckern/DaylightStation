@@ -117,7 +117,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
 
   const historyLen = noteHistory?.length ?? 0;
   const lastActivityRef = useRef(Date.now());
-  const screenOnRef = useRef(true); // kiosk is showing when we mount → screen on
+  const screenOnRef = useRef(true); // believed state; seeded from one device read on mount, then kept by our own commands
   const inFlightRef = useRef(false);
   const heldRef = useRef(held);
   heldRef.current = held;
@@ -159,7 +159,8 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
   const sendScreen = useCallback((on) => {
     inFlightRef.current = true;
     inFlightTargetRef.current = on;
-    lastScreenCmdRef.current = ++actionSeqRef.current;
+    const mySeq = ++actionSeqRef.current;
+    lastScreenCmdRef.current = mySeq;
     const state = on ? 'on' : 'off';
     const fail = () => {
       failCountRef.current += 1;
@@ -174,7 +175,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
           logger().warn('piano.screen-rejected', { deviceId, state, error: res.error, backoffMs });
           return;
         }
-        screenOnRef.current = on;
+        if (lastScreenCmdRef.current === mySeq) screenOnRef.current = on; // a newer action (manual off) wins
         failCountRef.current = 0;
         backoffUntilRef.current = 0;
         logger().info('piano.screen', { deviceId, state });
@@ -213,7 +214,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
     sendScreen(on);
   }, [deviceId, sendScreen]);
 
-  // Read the device's actual screen state and correct the believed one. Applies
+  // Read the device's actual screen state (mount seed only: the 15 s poll must not hit the tablet). Applies
   // only if no on/off command started after the read did.
   const readActualScreen = useCallback((why) => {
     if (!deviceId) return;
@@ -245,6 +246,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
     if (!enabled) return;
     midiSuppressedRef.current = true;
     screenOnRef.current = false;
+    lastScreenCmdRef.current = ++actionSeqRef.current; // outranks any read or command started before the press
     lastActivityRef.current = Date.now();
     logger().info('piano.screen-off-cooldown.armed', { offCooldownMinutes });
   }, [armNonce, enabled, offCooldownMinutes]);
@@ -304,7 +306,6 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
       // MIDI-wake, an 'on' window holds the screen awake.
       if (deviceId) {
         const seq = ++actionSeqRef.current;
-        readActualScreen('poll');
         DaylightAPI(`api/v1/device/${deviceId}/screen/override`)
           .then((r) => {
             // A write (touch release) that started after this read did makes
@@ -339,7 +340,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
       if (Date.now() - lastActivityRef.current >= thresholdMs) setScreen(false);
     }, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [enabled, timeoutMinutes, offCooldownMinutes, setScreen, deviceId, readActualScreen]);
+  }, [enabled, timeoutMinutes, offCooldownMinutes, setScreen, deviceId]);
 }
 
 

@@ -232,4 +232,34 @@ describe('usePianoScreensaver ordering, queue, seed and backoff', () => {
     }
     expect(wakeCalls()).toHaveLength(2);
   });
+
+  it('a stale mount read cannot undo Turn off screen: the next touch still wakes', async () => {
+    const read = deferred();
+    DaylightAPI.mockImplementation((path) => (
+      path === 'api/v1/device/dev1' ? read.promise : Promise.resolve({ ok: true, override: null })
+    ));
+    const { getByText } = render(wrap(new Map()));
+    act(() => { getByText('off').click(); }); // believed off, after the read started
+    await act(async () => { read.resolve({ ok: true, content: { screenOn: true } }); await vi.advanceTimersByTimeAsync(0); });
+    DaylightAPI.mockClear();
+    await act(async () => { window.dispatchEvent(new Event('pointerdown')); await vi.advanceTimersByTimeAsync(0); });
+    expect(wakeCalls()).toHaveLength(1);
+  });
+
+  it('a wake in flight when Turn off screen is pressed does not overwrite the believed off', async () => {
+    const on = deferred();
+    DaylightAPI.mockImplementation((path) => {
+      if (path.endsWith('/screen/on')) return on.promise;
+      if (path === 'api/v1/device/dev1') return Promise.resolve({ ok: true, content: { screenOn: false } });
+      return Promise.resolve({ ok: true, override: null });
+    });
+    const { getByText } = render(wrap(new Map()));
+    await flush(); // seeded off
+    await act(async () => { window.dispatchEvent(new Event('pointerdown')); await vi.advanceTimersByTimeAsync(0); }); // on in flight
+    act(() => { getByText('off').click(); });
+    await act(async () => { on.resolve({ ok: true }); await vi.advanceTimersByTimeAsync(0); });
+    DaylightAPI.mockClear();
+    await act(async () => { window.dispatchEvent(new Event('pointerdown')); await vi.advanceTimersByTimeAsync(0); });
+    expect(wakeCalls()).toHaveLength(1);
+  });
 });

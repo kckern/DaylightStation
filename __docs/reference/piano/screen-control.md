@@ -34,7 +34,7 @@ The screensaver is page-internal automation with no visible control, so it uses 
 
 - **Override reads are ordered against writes.** Every override write (the touch-release `DELETE`) and every override `GET` poll takes a local monotonic sequence number when it starts. A poll's answer applies only if no write started after the poll did. A touch release followed by a late poll answer therefore cannot re-arm the hold it just released.
 - **On/off is an intent.** While a command is in flight, a newer request is queued (one slot, newest wins) and sent when the first settles. A queued target equal to the confirmed state is skipped. So a wake during an in-flight off is sent after it.
-- **The believed state is read, not assumed.** `screenOnRef` is seeded on mount from `GET /api/v1/device/:id` (`content.screenOn`, the live device status) and corrected by the same read on each 15s poll. A read that started before the latest on/off command never overrides it.
+- **The believed state is read, not assumed.** `screenOnRef` is seeded on mount from `GET /api/v1/device/:id` (`content.screenOn`, the live device status). It is not re-read on the poll: that GET makes a live Fully Kiosk call, and the server holds no last-known `screenOn` to return from the override GET. A read that started before the latest on/off command never overrides it.
 - **Wake failures back off** 1, 2, 4, then 8 s (cap 8); a success resets. Requests inside the backoff are dropped, and the next note after it retries.
 
 ## Diagnosing "the screen keeps turning off"
