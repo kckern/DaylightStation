@@ -1,16 +1,6 @@
 import express from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
 
-/**
- * Content-filter API (mounted at /api/v1/content-filter).
- *
- * Serves the 3-layer cascade for a title so the Player's useContentFilter hook
- * can apply skip/mute/blur/etc. in real time:
- *   GET /:ratingKey?profile=family
- *     -> { edl, profile, override }
- * ratingKey is the Plex rating key (contentId `plex:<ratingKey>`); it is
- * digit-sanitized to prevent path traversal.
- */
 const GROWN_UP_ROLES = ['parent', 'guardian', 'admin', 'sysadmin', 'owner'];
 /** A token user (req.user) with a grown-up role. LAN-trust req.roles without a user never count. */
 export function isGrownUp(req) {
@@ -23,6 +13,16 @@ function rehearsalGate(req, res) {
   return true;
 }
 
+/**
+ * Content-filter API (mounted at /api/v1/content-filter).
+ *
+ * Serves the 3-layer cascade for a title so the Player's useContentFilter hook
+ * can apply skip/mute/blur/etc. in real time:
+ *   GET /:ratingKey?profile=family
+ *     -> { edl, profile, override }
+ * ratingKey is the Plex rating key (contentId `plex:<ratingKey>`); it is
+ * digit-sanitized to prevent path traversal.
+ */
 export function createContentFilterRouter({ getContentFilter, contentFilterScenes = null, contentFilterArt = null, contentFilterReview = null, contentFilterLibrary = null, contentFilterClips = null, jobs = null, logger = console } = {}) {
   if (!getContentFilter || typeof getContentFilter.execute !== 'function') {
     throw new Error('createContentFilterRouter requires getContentFilter');

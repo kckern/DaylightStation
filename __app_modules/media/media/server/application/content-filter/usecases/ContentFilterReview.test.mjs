@@ -14,7 +14,7 @@ const base = () => ({
   override: { sync: { scale: 1, offsetSec: 10 } },
 });
 const rowsOf = () => [{ id: 'cue:va1', in: 110.2, out: 110.6 }, { id: 'cue:va2', in: 210, out: 212 }];
-const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSION, rows: rowsOf() }, digest = 'D', state = base(), auditing = false, profile = {}, runs = [] } = {}) => {
+const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSION, rows: rowsOf() }, digest = 'D', state = base(), auditing = false, profile = {}, runs = [], repoPatch = {} } = {}) => {
   const repo = {
     getEdl: async () => state.raw, getRefinedEdl: async () => state.refined,
     saveRefinedEdl: async (_r, e) => { state.refined = e; },
@@ -22,6 +22,7 @@ const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSI
     getProfile: async () => profile,
     appendReviewHistory: async (_rk, e) => { state.history = [...(state.history || []), e]; },
     readReviewHistory: async () => state.history || [],
+    ...repoPatch,
   };
   const jobs = { record: async () => ({ runs, audit }), isAuditing: () => auditing };
   const review = new ContentFilterReview({ contentFilterRepository: repo, jobs, digestOf: async () => digest,
@@ -579,6 +580,44 @@ describe('ContentFilterReview rehearsal flags', () => {
     await expect(flag(setup({ runs: [{ status: 'running' }] }).review)).rejects.toMatchObject({ status: 409, message: 'A refine is running.' });
     await expect(flag(setup({ audit: { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSION, rows: [{ id: 'cue:va1', in: 110.2, out: 110.6, acts: false }] } }).review)).rejects.toMatchObject({ status: 400 });
     await expect(flag(setup().review, { reason: 'edges' })).rejects.toMatchObject({ status: 400 });
+  });
+  it('undo does not restore when machine.at is absent on both sides', async () => {
+    const s = base(); s.refined.certification = { level: 'parent', machine: {}, parent: { by: 'grownup', at: 'y' } };
+    const { review, state } = setup({ state: s });
+    await flag(review);
+    await review.clearVerdict({ ratingKey: '9', rowId: 'cue:va1', by: 'grownup' });
+    expect(state.refined.certification.parent).toBeUndefined();
+    expect(state.refined.certification.level).toBe('machine');
+  });
+  it('a queued run refuses a flag', async () => {
+    await expect(flag(setup({ runs: [{ status: 'queued' }] }).review)).rejects.toMatchObject({ status: 409, message: 'A refine is running.' });
+  });
+  it('a flag on a film with no parent sign-off records no withdrew and undo leaves the certification alone', async () => {
+    const { review, state } = setup();
+    await flag(review);
+    expect(state.override.review['cue:va1'].withdrew).toBeUndefined();
+    const before = JSON.stringify(state.refined.certification);
+    await review.clearVerdict({ ratingKey: '9', rowId: 'cue:va1', by: 'grownup' });
+    expect(JSON.stringify(state.refined.certification)).toBe(before);
+  });
+  it('a flag without deviceId stores deviceId null on mark and history', async () => {
+    const { review, state } = setup();
+    await flag(review, { deviceId: undefined });
+    expect(state.override.review['cue:va1'].deviceId).toBeNull();
+    expect(state.history.at(-1).deviceId).toBeNull();
+  });
+  it('with one TV flag and one workshop redo, TV flags are named first and the redo follows', async () => {
+    const { review } = setup();
+    await flag(review);
+    await review.setVerdict('9', 'cue:va2', { verdict: 'redo', reason: 'timing', span: [210, 212], by: 'grownup' });
+    const r = await review.get({ ratingKey: '9' });
+    expect(r.signOff.missing[0]).toBe('1 part flagged on TV');
+    expect(r.signOff.missing.slice(1)).toContain('1 part waits for redo');
+  });
+  it('saveRefinedEdl throwing after saveOverride leaves the mark with withdrew', async () => {
+    const { review, state } = setup({ state: approved(), repoPatch: { saveRefinedEdl: async () => { throw new Error('disk'); } } });
+    await expect(flag(review)).rejects.toThrow('disk');
+    expect(state.override.review['cue:va1'].withdrew).toMatchObject({ parent: { by: 'grownup', at: 'y' } });
   });
   it('get names TV flags first and carries source, deviceId and copyPart', async () => {
     const s = base(); s.override.sync.part = '777';

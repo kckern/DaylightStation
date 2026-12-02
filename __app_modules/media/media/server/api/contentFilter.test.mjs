@@ -335,6 +335,18 @@ describe('rehearsal flags: grown-ups only, by from the sign-in', () => {
     expect(res.status).toBe(200);
     expect(review.clearVerdict).toHaveBeenCalledWith(expect.objectContaining({ by: 'grownup', source: 'rehearsal' }));
   });
+  it('DELETE ?source=rehearsal with a member token: 403', async () => {
+    const { app, review } = gated();
+    const res = await request(app).delete('/cf/5/review/cue:va1?source=rehearsal').set('x-user', user('kid', ['member']));
+    expect(res.status).toBe(403);
+    expect(review.clearVerdict).not.toHaveBeenCalled();
+  });
+  it('a token with roles: [] is 403', async () => {
+    const { app, review } = gated();
+    const res = await request(app).put('/cf/5/review/cue:va1').set('x-user', user('nobody', [])).send(flag);
+    expect(res.status).toBe(403);
+    expect(review.setVerdict).not.toHaveBeenCalled();
+  });
   it('a plain workshop PUT with no user is unchanged', async () => {
     const { app, review } = gated();
     const res = await request(app).put('/cf/5/review/cue:va1').send({ span: { in: 1, out: 2 }, by: 'admin' });

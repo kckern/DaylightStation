@@ -362,7 +362,7 @@ export class ContentFilterReview {
         if (!fresh) throw new ReviewError('The list is being rebuilt.', 409);
         if (['queued', 'running'].includes((record.runs || []).at(-1)?.status)) throw new ReviewError('A refine is running.', 409);
       }
-      const { refined, override: stored } = await this.#film(ratingKey);
+      const { raw, refined, override: stored } = await this.#film(ratingKey);
       if (!refined) throw new ReviewError('This film has no refined filter yet.', 404);
       const override = { ...stored, contentId: stored.contentId || `plex:${ratingKey}` };
       const target = ContentFilterReview.#targets(row, rowId);
@@ -376,9 +376,10 @@ export class ContentFilterReview {
       const mark = { by: String(by || 'admin'), at: this.#clock().toISOString(), span: [ms3(row.in), ms3(row.out)], verdict };
       if (reason) mark.reason = reason;
       let withdrew = null;
+      let withdrawnCert = null;
       if (rehearsal) {
         mark.source = 'rehearsal';
-        if (deviceId) mark.deviceId = String(deviceId);
+        mark.deviceId = deviceId == null ? null : String(deviceId);
         const again = prior?.source === 'rehearsal';
         mark.prior = again ? (prior.prior ?? null) : (prior ?? null);
         if (again && prior.withdrew) { mark.withdrew = prior.withdrew; withdrew = prior.withdrew; }
@@ -387,9 +388,9 @@ export class ContentFilterReview {
           // Inline (not withdraw()): this runs inside the per-film queue.
           const { parent, ...rest } = refined.certification;
           const certification = { ...rest, level: rest.level === 'parent' ? 'machine' : (rest.level || 'none') };
-          await this.#repo.saveRefinedEdl(await this.#repo.getEdl(ratingKey), { ...refined, certification });
+          withdrawnCert = certification;
           mark.withdrew = { parent, machineAt: rest.machine?.at ?? null };
-          this.#logger.info?.('content-filter.signoff.withdrawn', { ratingKey, by: mark.by, reason: 'rehearsal-flag', rowId, deviceId: mark.deviceId ?? null });
+          this.#logger.info?.('content-filter.signoff.withdrawn', { ratingKey, by: mark.by, reason: 'rehearsal-flag', rowId, deviceId: mark.deviceId });
         }
       }
       if (hasChange) {
@@ -414,10 +415,13 @@ export class ContentFilterReview {
         next = ContentFilterReview.#revert(next, { applied: prior.applied });
       }
       await this.#repo.saveOverride(ratingKey, { ...next, review: { ...(next.review || {}), [rowId]: mark } });
+      // The mark (carrying `withdrew`) is saved BEFORE the certification: if the second write fails, an
+      // undo can still find the mark; the other order could lose the approval with nothing to restore it.
+      if (withdrawnCert) await this.#repo.saveRefinedEdl(raw, { ...refined, certification: withdrawnCert });
       const entry = {
         at: mark.at, by: mark.by, rowId, kind: row.kind ?? null, category: row.category ?? null, modality: row.modality ?? null,
         effect: row.effect ?? null, span: mark.span, verdict, reason: reason ?? null, change: mark.change ?? null,
-        source: source ?? null, deviceId: deviceId ?? null,
+        source: source ?? null, deviceId: deviceId == null ? null : String(deviceId),
         dwellMs: Number.isFinite(dwellMs) ? dwellMs : null, replays: Number.isFinite(replays) ? replays : null,
         // machine.stage = the pipeline stage the machine's output had reached (a parent sign-off is a
         // human step, so it reads as `machine`); film.stage = the film's readiness stage now (filmStage).
@@ -463,7 +467,7 @@ export class ContentFilterReview {
         else if (mark.withdrew) {
           const f = await this.#film(ratingKey).then((x) => x, (e) => { this.#logger.warn?.('content-filter.review.undo.film-load-failed', { ratingKey, rowId, error: e?.message }); return null; });
           const cert = f?.refined?.certification;
-          if (cert && !cert.parent && cert.level === 'machine' && (cert.machine?.at ?? null) === (mark.withdrew.machineAt ?? null)) {
+          if (cert && !cert.parent && cert.level === 'machine' && mark.withdrew.machineAt != null && cert.machine?.at === mark.withdrew.machineAt) {
             await this.#repo.saveRefinedEdl(f.raw, { ...f.refined, certification: { ...cert, parent: mark.withdrew.parent, level: 'parent' } });
           }
         }
