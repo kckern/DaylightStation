@@ -33,6 +33,10 @@ function projectSlotStatus(slot) {
     armed_source: slot.armed_source ?? null,
     status: slot.status ?? null, status_code: slot.status_code ?? null,
     status_detail: slot.status_detail ?? null,
+    // Remote-control fields (HubFleetBridge): null when the hub left them out.
+    playing: slot.playing ?? null, title: slot.title ?? null, label: slot.label ?? null,
+    positionSec: slot.positionSec ?? null, durationSec: slot.durationSec ?? null,
+    trackId: slot.trackId ?? null,
   };
 }
 
@@ -46,6 +50,7 @@ export class HubStatusBroadcaster {
 
   #running = false;
   #loopPromise = null;
+  /** @type {Promise<boolean>|null} */ #refreshing = null;
   /** @type {{ devices: object[], fetchedAt: Date }|null} */ #lastSnapshot = null;
 
   /**
@@ -102,6 +107,39 @@ export class HubStatusBroadcaster {
   }
 
   /**
+   * Read the hub once now and publish, outside the 3 s cadence — after a
+   * remote-control press, so a remote settles on the new state at once. Calls
+   * that arrive while one is in flight share it. Never throws; false when the
+   * read failed (the loop keeps its own failure accounting).
+   * @returns {Promise<boolean>}
+   */
+  refreshNow() {
+    if (this.#refreshing) return this.#refreshing;
+    this.#refreshing = (async () => {
+      try {
+        const devices = await this.#gateway.getStatus();
+        this.#publish(devices);
+        return true;
+      } catch (err) {
+        this.#logger.debug?.('playback-hub.broadcaster.refresh_failed', { error: err?.message });
+        return false;
+      } finally {
+        this.#refreshing = null;
+      }
+    })();
+    return this.#refreshing;
+  }
+
+  #publish(devices) {
+    this.#lastSnapshot = { devices: devices.map(projectSlotStatus), fetchedAt: new Date() };
+    this.#eventPublisher.publish({
+      topic: 'playback-hub:status',
+      type: 'playback-hub.status.snapshot',
+      data: this.#lastSnapshot
+    });
+  }
+
+  /**
    * @returns {{ devices: object[], fetchedAt: Date }|null}
    */
   getLastSnapshot() {
@@ -114,12 +152,7 @@ export class HubStatusBroadcaster {
       const startedAt = Date.now();
       try {
         const devices = await this.#gateway.getStatus();
-        this.#lastSnapshot = { devices: devices.map(projectSlotStatus), fetchedAt: new Date() };
-        this.#eventPublisher.publish({
-          topic: 'playback-hub:status',
-          type: 'playback-hub.status.snapshot',
-          data: this.#lastSnapshot
-        });
+        this.#publish(devices);
         this.#logger.debug?.('playback-hub.broadcaster.publish', {
           deviceCount: devices.length
         });

@@ -18,6 +18,17 @@
  * `now_playing` is null when nothing is playing; otherwise has the shape
  *   { queue: { source, id }, title? }
  *
+ * Optional remote-control fields (null when absent or not usable; a bad value
+ * is dropped, never thrown, so one odd field cannot hide the whole slot):
+ *   playing      boolean  the slot's player is running (true while a file
+ *                         loads, when an older hub still says now_playing null)
+ *   title        string   the player's current title
+ *   label        string   what a person calls the speaker
+ *   positionSec  number   playback seconds into the current track (>= 0)
+ *   durationSec  number   the current track's length in seconds (> 0)
+ *   trackId      string   the current track's Plex id (the hub does not
+ *                         report it; set by whoever read the queue)
+ *
  * Transport mappers live in the playback-hub adapters; this value object only
  * validates the semantic status snapshot.
  */
@@ -67,6 +78,19 @@ function validateNowPlaying(np) {
   }
 }
 
+const finiteAtLeast = (v, min) => (typeof v === 'number' && Number.isFinite(v) && v >= min ? v : null);
+const nonEmptyString = (v) => (typeof v === 'string' && v.trim().length > 0 ? v : null);
+
+/** Optional fields: sanitized, never thrown on. */
+const OPTIONAL = Object.freeze({
+  playing: (v) => (typeof v === 'boolean' ? v : null),
+  title: nonEmptyString,
+  label: nonEmptyString,
+  positionSec: (v) => finiteAtLeast(v, 0),
+  durationSec: (v) => { const n = finiteAtLeast(v, 0); return n !== null && n > 0 ? n : null; },
+  trackId: (v) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? String(v) : nonEmptyString(v)),
+});
+
 /**
  * SlotStatus value object.
  */
@@ -83,6 +107,7 @@ export class SlotStatus {
   /** @type {string|null} */ #status;
   /** @type {string|null} */ #status_code;
   /** @type {string|null} */ #status_detail;
+  /** @type {Record<string, *>} */ #optional = {};
 
   /**
    * @param {{
@@ -163,6 +188,7 @@ export class SlotStatus {
     this.#status = args.status ?? null;
     this.#status_code = args.status_code ?? null;
     this.#status_detail = args.status_detail ?? null;
+    for (const [k, clean] of Object.entries(OPTIONAL)) this.#optional[k] = clean(args[k]);
 
     this.#position = args.position;
     this.#color = args.color;
@@ -215,6 +241,18 @@ export class SlotStatus {
   get status_code() { return this.#status_code; }
   /** @returns {string|null} */
   get status_detail() { return this.#status_detail; }
+  /** @returns {boolean|null} the slot's player is running */
+  get playing() { return this.#optional.playing; }
+  /** @returns {string|null} */
+  get title() { return this.#optional.title; }
+  /** @returns {string|null} what a person calls the speaker */
+  get label() { return this.#optional.label; }
+  /** @returns {number|null} seconds into the current track */
+  get positionSec() { return this.#optional.positionSec; }
+  /** @returns {number|null} the current track's length in seconds */
+  get durationSec() { return this.#optional.durationSec; }
+  /** @returns {string|null} the current track's Plex id */
+  get trackId() { return this.#optional.trackId; }
 
 }
 

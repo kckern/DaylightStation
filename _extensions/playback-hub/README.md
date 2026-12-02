@@ -378,6 +378,15 @@ If the API is unreachable, the daemon falls back to the existing cached `playlis
 | `POST` | `/api/service/restart` | Restart the playback-hub daemon |
 | `POST` | `/api/fix/<color\|slot>` | Fix: reconnect → restart player → replay, or bounded pairing; `{ok, code, result}` |
 
+The DaylightStation backend drives `/api/playback/<slot>/*` and `/api/queue/<slot>`
+for remote control: a phone or Media-app remote pressing pause, next, previous,
+seek, volume, a queue jump or stop on a `speaker-<colour>` device goes through
+the device session API to these routes (`HubSessionControl`), and the backend
+reads `/api/queue/<slot>` (at most every 15 s, and on each track change) to list
+the speaker's tracks in its session. `slot_status` reports `now_playing` as soon
+as a file is loaded, with `title` only once mpv has one, and `mpv_command` skips
+mpv event lines that arrive ahead of a reply.
+
 **`/api/play` timing and volume.** A `play` returns once the slot is armed (well under a second); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
 
 ### Play answers
