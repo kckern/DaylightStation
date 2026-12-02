@@ -175,6 +175,14 @@ export const mediaLog = {
   homeHistoryOpened:      info('home.history-opened'),
   homePlayingNowCommand:  info('home.playing-now-command'),
   homePicksFailed:        warn('home.picks-failed'),
+  // Occasions (job 3): the section drawn, a Start or a Pick pressed, a list
+  // that did not resolve (its tile is left out), the read failing (the
+  // section is left out).
+  homeOccasionsShown:     info('home.occasions-shown'),
+  homeOccasionStarted:    info('home.occasion-started'),
+  homeOccasionPicked:     info('home.occasion-picked'),
+  homeOccasionUnresolved: warn('home.occasion-unresolved'),
+  homeOccasionsFailed:    warn('home.occasions-failed'),
   // The tile's play disc right-clicked or held: the screen picker for this one play.
   tileScreenPickerOpened: info('home.tile-screen-picker-opened'),
   householdLoadFailed:    warn('household.load-failed'),

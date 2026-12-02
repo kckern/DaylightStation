@@ -38,6 +38,12 @@
  * - POST   /household/watched      — Mark {contentId, watched: boolean}
  * - GET    /household/plays        — Play ledger (?deviceId=&from=&to=&limit=)
  * - GET    /household/history      — Plays grouped into named sittings (?days=&limit=)
+ *
+ * Occasions (job 3; tech doc "Occasions"):
+ * - GET    /occasions              — The household's occasions for now, likeliest first, at
+ *                                     most six (?deviceId= the asking screen, else the
+ *                                     X-Daylight-Device header; ?target= the screen it plays to).
+ *                                     Reads the nightly file only; {builtAt, occasions}
  */
 import express from 'express';
 import { asyncHandler } from '#system/http/middleware/index.mjs';
@@ -75,6 +81,7 @@ export function createMediaRouter(config) {
     mediaQueueEvents,
     createMediaQueue,
     householdMediaMemory = null,
+    occasions = null,
     logger = console,
   } = config;
   if (typeof createMediaQueue !== 'function') throw new Error('createMediaRouter requires createMediaQueue');
@@ -263,6 +270,21 @@ export function createMediaRouter(config) {
     const raw = req.body?.[field] ?? req.query?.[field];
     return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
   }
+
+  // ── Occasions (job 3) ──────────────────────────────────────────
+  router.get('/occasions', asyncHandler(async (req, res) => {
+    if (!occasions) return res.status(501).json({ error: 'Occasions not configured' });
+    const named = (field) => (typeof req.query[field] === 'string' && req.query[field].trim() ? req.query[field].trim() : null);
+    for (const field of ['deviceId', 'target']) {
+      if (named(field) && !CARRY_ON_SCREEN_ID.test(named(field))) {
+        return res.status(400).json({ error: `${field} must be a screen id (fleet:|browser:|screen:)`, code: 'INVALID_SCREEN_ID' });
+      }
+    }
+    const header = String(req.get('X-Daylight-Device') ?? '').trim();
+    const deviceId = named('deviceId') ?? (CARRY_ON_SCREEN_ID.test(header) ? header : null);
+    res.vary('X-Daylight-Device');
+    res.json(await occasions.list({ householdId: resolveHid(req), deviceId, target: named('target') }));
+  }));
 
   router.get('/household/recent', asyncHandler(async (req, res) => {
     if (!requireHouseholdMemory(res)) return;

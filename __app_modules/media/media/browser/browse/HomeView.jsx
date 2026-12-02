@@ -2,8 +2,9 @@
 // The start page, laid out by job (__docs/reference/media/media-app.md, "Jobs
 // to be done" and "The start page and the household's memory"), most urgent
 // first: Playing now (dense rows, only when something is on), Carry on (the
-// first card larger; absent when empty), [Occasions: a later phase], Something
-// for now (today's picks, Surprise me), Find (library areas, then the
+// first card larger; absent when empty), Occasions (OccasionTiles.jsx: the
+// household's occasions for now, the likeliest first and larger; absent when
+// there are none or the read fails), Something for now (today's picks, Surprise me), Find (library areas, then the
 // favourites), and the link to History. With nothing in the first sections
 // the page leads with Find.
 //
@@ -28,6 +29,7 @@ import { HomeTile } from "./HomeTile.jsx";
 import { collapseEditions, editionsLabel, presentTitle, progressPercent } from "./tilePresentation.js";
 import { TileLine, TileGrid } from "./TileLine.jsx";
 import { PicksLine } from "./PicksLine.jsx";
+import { OccasionTiles, occasionsPath } from "./OccasionTiles.jsx";
 import { PlayingNow } from "./PlayingNow.jsx";
 import { FindSection } from "./FindSection.jsx";
 import { findAreas } from "./findAreas.js";
@@ -58,8 +60,8 @@ function LineSkeleton() {
 }
 
 // The page, by job (media-app.md "The start page, section by section"):
-// what is on, what to carry on, the occasions we are about to start (job 3:
-// not built yet; its section slots in here), something for now, how to find
+// what is on, what to carry on, the occasions we are about to start (job 3),
+// something for now, how to find
 // something, then the way to History. A section with nothing to say is absent.
 export const SECTION_ORDER = Object.freeze(['now-on', 'carry-on', 'occasions', 'picks', 'find', 'history']);
 
@@ -122,6 +124,10 @@ export function HomeView({ section = null }) {
   const favourites = useFavourites();
   const { run, overlays, nameFor } = useItemVerbs();
   const { labelsFor, destinationFor } = usePlayDestination();
+  // Occasions rank the screen this browser plays to (a film's destination) as well as its own.
+  const aimId = destinationFor({ type: 'movie' })?.targetIds?.[0] ?? null;
+  const occasionsTarget = aimId ? (aimId.includes(':') ? aimId : `fleet:${aimId}`) : null;
+  const occasions = useApiResource(occasionsPath(occasionsTarget), { enabled: !section, swr: true, label: 'media-occasions', logger: householdResourceLogger });
   // The tile's ▶ names its screen, the same words the detail page's Play uses.
   const playLabelFor = (item, title) => labelsFor(item, { verb: `Play ${title}` }).sentence;
   const { startingOnFor } = useStartingOn();
@@ -155,6 +161,10 @@ export function HomeView({ section = null }) {
       if (resource.error) mediaLog.householdLoadFailed({ section: name, error: resource.error.message });
     }
   }, [suggestions.error, carryOn.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // Occasions are left out quietly when their read fails; the log keeps why.
+    if (occasions.error) mediaLog.homeOccasionsFailed({ status: occasions.error.status ?? null, error: occasions.error.message });
+  }, [occasions.error]);
   useEffect(() => {
     if (picks.error) mediaLog.homePicksFailed({ status: picks.error.status ?? null, error: picks.error.message });
   }, [picks.error]);
@@ -244,9 +254,12 @@ export function HomeView({ section = null }) {
     );
   }
 
-  // Occasions (job 3) are a later phase: their section goes here, between
-  // Carry on and Something for now (SECTION_ORDER).
-  const occasionsSection = null;
+  // Occasions (job 3), between Carry on and Something for now (SECTION_ORDER).
+  // Nothing at all while loading, when empty, or when the read failed.
+  const occasionItems = Array.isArray(occasions.data?.occasions) ? occasions.data.occasions : [];
+  const occasionsSection = occasionItems.length
+    ? <OccasionTiles occasions={occasionItems} nameFor={nameFor} run={run} deviceId={deviceId} />
+    : null;
 
   // A failed read says so in one line with Try again, in the section's place.
   const picksSection = (

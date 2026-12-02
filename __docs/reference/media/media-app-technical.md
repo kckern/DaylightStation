@@ -1573,6 +1573,135 @@ source failed), `.day_read_failed`, `.day_write_failed`, `plex.unwatched.failed`
 `tests/isolated/adapter/persistence/{YamlScreenRegistryDatastore,YamlRoutineStores}.test.mjs`,
 composition contract `media.routine-loads-reach-history-and-ledger-origin`.
 
+### 2.9b Occasions (job 3)
+
+**Exists** (2026-12-01). The start page's Occasions: the household's own
+lists and play patterns, classed once a day with one typed decision each, at
+most **6** shown. Rules (pure):
+`__app_modules/media/media/server/domain/occasions.mjs`; service:
+`server/application/OccasionsService.mjs`; lists:
+`server/adapters/occasions/ContentListsOccasionSource.mjs`; store:
+`server/adapters/persistence/YamlOccasionsStore.mjs`; schedule:
+`server/composition/occasions-job.mjs` (wired in `composition/api-runtime.mjs`
+and `__backend/src/app.mjs`).
+
+**Candidates.** Every programme, menu and watchlist the `list` content adapter
+serves (`content/lists/{programs,menus,watchlists}`, the same registry the
+screen menus read) with at least one active playable entry. A menu whose
+active entries mostly open other lists, apps or devices (a screen's own home
+menu) is skipped. Each active **Agenda series** (`agenda:<series>`, e.g.
+Family Home Evening, one list per week; `acceptance-*` test series left out)
+is **one** candidate over its defaults and every week's plan; because a
+week's hymn or clip id changes, its path entries also match their collection
+(`singalong:hymn/`, `files:clips/`). Queries are not candidates (no entries).
+Then **history patterns**: sittings (`groupSittings`, 60 days) that no list
+matches, grouped by screen and what they are mostly made of (a series, an
+album, songs, or `<source>:<kind>`), seen on at least **5** days; items of
+unknown kind are ignored. A sitting matches a list when it was launched from
+it or holds an item whose own, season or series id the list names. Lists that
+match exactly the same sittings are one candidate (Agenda, then programme,
+watchlist, menu).
+
+**Evidence** per candidate (`occasionEvidence`): `days`, `sittings`,
+`weekdays` (days per weekday), `hours {min, median, max}` (local),
+`screens {deviceId: days}`, `medianItems`, `medianMinutes` (first to last
+start), `burstDays` (days with five or more of its plays each replaced within
+two minutes, songs, hymns and chapters excepted), `kinds` (sittings per
+reading), `firstDay`, `lastDay`.
+
+**Verdict.** Hard rules first, no call: no days → `dormant`; every day a
+burst → `one_off`; fewer than **3** days with the last play more than **14**
+days before today → `dormant` (one or two days in the last fortnight go to the
+gateway, which can say `seasonal` or `one_off`: Christmas music early in
+December); every sitting
+`scheduled` or `app` → `automatic`; a history pattern with nothing to open
+(songs, "films on this screen") → `unclassified`. Every other candidate gets
+**one** `evaluate` call on the decision gateway, scoped
+`{app: 'media', feature: 'occasions'}` in the AI usage ledger:
+state `{thing, evidence}` (`candidateText`, `evidenceText`: plain words,
+numbers only from the evidence), one `choice` question "What best describes
+`thing`, given `evidence`?" over `living`, `automatic`, `ambient`, `seasonal`,
+`dormant`, `one_off`. Under **0.6** confidence, or an answer that is not one
+of the six (`Object.hasOwn`), the verdict is `uncertain`.
+The gateway is typed (Jev), so the wire layer (`ai-structured-wire-layer.md`)
+does not apply. **Cost:** one call per open candidate per night; on the
+household's data on 2026-12-01 that is **15** calls (45 candidates, 30
+decided by rule).
+
+**When.** Nightly as job `media-occasions` at **03:20** (a one-job store
+composed beside `jobs.yml`; a `jobs.yml` entry with the same id wins), and
+once two minutes after boot when the stored file is missing or more than a day
+old. Both only where scheduled work runs (`NODE_ENV=production` or
+`ENABLE_CRON=true`, with the scheduler enabled): a dev backend never calls the
+gateway. One rebuild at a time. Any failed call ends the rebuild and the
+stored file stays as it was; no gateway configured skips it.
+
+**Store:** `household[-{id}]/history/media-occasions.yml`:
+
+```yaml
+builtAt: '2026-12-02T10:20:04.000Z'
+model: jev-…
+occasions:
+  - id: agenda:<series>
+    name: Family Home Evening
+    source: list            # or history
+    listKind: agenda        # program | menu | watchlist | agenda | null
+    target: agenda:<series> # what Start plays or Pick opens; null = nothing to open
+    verdict: living         # + uncertain, unclassified
+    confidence: 0.92        # null when a rule decided
+    decidedBy: gateway      # or rule
+    mode: pick              # start: programme or watchlist with a usual screen; pick: the rest
+    usualScreen: fleet:<screen>   # most days among fleet screens (fleet:/screen:, merged duplicates
+                                  # folded in); never a browser:, an app screen, or a device whose
+                                  # devices.yml type is not a screen (phone, speaker); null → pick
+    usualWeekdays: [Sun]    # weekdays with ≥ max(2, 20% of days)
+    usualHour: 16.6         # median local start hour
+    evidence: { days: 8, sittings: 21, weekdays: { Sun: 8 }, … }
+```
+
+`GET /media/occasions?deviceId=&target=` (`?household=` as elsewhere; the
+asking screen is `deviceId`, else the `X-Daylight-Device` header; `target` is
+the screen this browser plays to; a value that is not a screen id is **400**
+`INVALID_SCREEN_ID`; **501** when not wired) reads the file only, never the
+gateway, and answers
+`{builtAt, occasions: [{id, name, target, kind, mode, verdict, usualScreen, usualWeekdays, usualHour, days, fit}]}`:
+`living`, and `seasonal` last played within 21 days, that have a target (and,
+for Start, a usual screen); ordered by fit to now (usual weekday +2, local
+hour within 90 minutes of the usual hour +2, usual screen is the asking or
+target screen +1), then by days; at most 6. Before the first rebuild it is
+`{builtAt: null, occasions: []}`. The store keeps the parsed file per
+household and reads it again only when its modification time changes.
+
+**Client** (`browse/OccasionTiles.jsx`, read by `HomeView`): each tile resolves
+its list first, Start through `GET /api/v1/queue/<source>/<id>`
+("Next: <first title> · N items · M min"), Pick through
+`GET /api/v1/list/<source>/<id>` ("Pick from N"; an Agenda series reads
+"This week's list"; a week that is not published, answering a `notice` and
+only the link to the published weeks, has nothing to pick); a list that fails
+or holds nothing has no tile, and the
+section is drawn once every list has answered, the first tile larger. **Start**
+is `run('playNow', {id: target, type: kind, itemType: 'container'},
+{targetIds: [usual fleet screen] (a `browser:` id is refused), launchedFrom: {kind, id: target, name},
+entryPoint: {point: 'home', section: 'occasions', position}})`; **Pick** is
+`run('open', …)`. An empty or failed read draws nothing.
+
+Log events: backend `media.occasions.rebuilt` (info: `candidates, living,
+seasonal, dormant, uncertain, calls, ms, model`), `media.occasions.decided`
+(debug, per call), `media.occasions.rebuild-failed` (warn: the candidate, the
+calls made, the error), `.rebuild-skipped` (no gateway), `.fresh` (debug),
+`.boot-rebuild-failed`, `.read-failed`, `.lists-unavailable`,
+`.agenda-read-failed` (warn). Browser (`mediaLog`): `home.occasions-shown
+{offered, shown, ids}`, `home.occasion-started {id, target, screen, position}`,
+`home.occasion-picked`, `home.occasion-unresolved` (warn), `home.occasions-failed`
+(warn).
+
+**Verified by:** `server/domain/occasions.test.mjs`,
+`server/application/OccasionsService.test.mjs`,
+`server/adapters/persistence/YamlOccasionsStore.test.mjs`,
+`server/adapters/occasions/ContentListsOccasionSource.test.mjs`,
+`server/composition/occasions-job.test.mjs`, `server/api/media.occasions.test.mjs`,
+`browser/browse/OccasionTiles.test.jsx`, `browser/browse/HomeView.test.jsx`.
+
 ### 2.10 Client use — start page, item verbs, Played earlier
 
 How the Media frontend consumes §2.4–2.9 (`frontend/src/modules/Media/household/`):
