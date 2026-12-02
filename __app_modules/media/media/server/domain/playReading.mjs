@@ -11,6 +11,8 @@ export const PLAY_KINDS = Object.freeze(['media', 'app', 'occasion', 'ambient', 
 const NOT_HOUSEHOLD_TAGS = new Set(['development', 'test']);
 const APP_SURFACES = new Set(['fitness', 'piano', 'school']);
 const AMBIENT_SURFACES = new Set(['phone', 'car']);
+/** Initiations that make a speaker play a person's own choice. */
+const SPEAKER_CHOSEN = new Set(['picked', 'sent', 'resumed']);
 // A course is not an occasion: resuming a course is a carry-on, so a course play reads as media.
 const LIST_KINDS = new Set(['list', 'menu', 'programme', 'program', 'watchlist']);
 
@@ -37,6 +39,10 @@ export function kindOfPlay(row, { appScreens = {} } = {}) {
   // played as part of a household list on a screen stays an occasion.
   if (AMBIENT_SURFACES.has(context.surface)) return 'ambient';
   if (LIST_KINDS.has(context.launchedFrom?.kind)) return 'occasion';
+  // A speaker plays something a person chose (picked, sent, or that choice
+  // coming back after a break) as media; anything else it plays, such as a
+  // queue running on or a play nobody named, is background listening.
+  if (context.surface === 'speaker' && !SPEAKER_CHOSEN.has(context.initiation)) return 'ambient';
   if (row?.kind === 'track') return 'ambient';
   return 'media';
 }

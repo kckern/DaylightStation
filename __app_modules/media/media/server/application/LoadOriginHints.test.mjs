@@ -25,4 +25,21 @@ describe('LoadOriginHints', () => {
     hints.note('fleet:tv', null, 40);
     expect(hints.take('fleet:tv', 50)).toBeNull();
   });
+
+  it('carries the load\'s play context with its origin; takeHint hands over both, once', () => {
+    const hints = new LoadOriginHints({ windowMs: 180_000 });
+    const context = { surface: 'media', initiation: 'sent' };
+    hints.note('fleet:speaker-a', routine, 1_000, { context });
+    expect(hints.takeHint('fleet:speaker-a', 2_000)).toEqual({ origin: routine, context });
+    expect(hints.takeHint('fleet:speaker-a', 3_000)).toBeNull();
+  });
+
+  it('a context alone is a hint; take() still answers the origin (none) and consumes it', () => {
+    const hints = new LoadOriginHints({ windowMs: 180_000 });
+    hints.note('fleet:speaker-a', null, 1_000, { context: { initiation: 'picked' } });
+    expect(hints.take('fleet:speaker-a', 2_000)).toBeNull();
+    expect(hints.takeHint('fleet:speaker-a', 2_000)).toBeNull();
+    hints.note('fleet:speaker-a', null, 1_000, { context: { initiation: 'picked' } });
+    expect(hints.takeHint('fleet:speaker-a', 200_000)).toBeNull();
+  });
 });

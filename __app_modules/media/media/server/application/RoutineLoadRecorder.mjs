@@ -18,11 +18,25 @@
  * screen's command envelope names the routine; a device origin the router
  * already put in `opts.origin` is honoured as the asking device.
  *
- * Then: the origin is noted for the target screen's next play-ledger start
- * (LoadOriginHints); a routine's load goes through the routine dedupe (the
- * same trigger twice within 10 s starts once) and its outcome is written to
+ * Then: the origin, and the play context of the load's `itemAction` (how
+ * the play started: surface, initiation, entry...), are noted for the target
+ * screen's next play-ledger start (LoadOriginHints). A screen's Player reports
+ * its own context; a playback-hub speaker cannot, so its start takes this
+ * one. A routine's load goes through the routine dedupe (the same trigger twice within 10 s starts once) and its outcome is written to
  * the routine history. The load itself is never changed or failed by this.
  */
+import { decodeItemAction } from '../../../../../shared/contracts/media/item-action.mjs';
+
+/** The play context a load's item action carries, or null. Never throws. */
+export function loadPlayContext(query) {
+  if (query?.itemAction == null || query.itemAction === '') return null;
+  let action;
+  try { action = decodeItemAction(query.itemAction); } catch { return null; }
+  const context = action?.item?.playContext
+    ?? (Array.isArray(action?.collectionItems) ? action.collectionItems.find((entry) => entry?.playContext)?.playContext : null);
+  return context && typeof context === 'object' && !Array.isArray(context) ? context : null;
+}
+
 const HOME_ASSISTANT_UA = /\bHomeAssistant\//i;
 const DEVICE_ID = /^(fleet|browser):[A-Za-z0-9._-]{1,96}$/;
 const ORIGIN_PARAMS = ['routine', 'routineId'];
@@ -106,7 +120,8 @@ export class RoutineLoadRecorder {
     }
     const { origin, query: forwarded } = classified;
     const ledgerId = `fleet:${deviceId}`;
-    if (origin) this.#hints?.note?.(ledgerId, origin, this.#clock.now());
+    const context = loadPlayContext(query);
+    if (origin || context) this.#hints?.note?.(ledgerId, origin, this.#clock.now(), { context });
     // A routine's own name rides on the screen's command envelope (the screen
     // shows it in its notes and session meta) instead of a generic origin.
     const innerOpts = origin?.kind === 'routine'
@@ -116,7 +131,7 @@ export class RoutineLoadRecorder {
 
     if (origin?.kind !== 'routine') {
       const result = await run();
-      if (origin && result?.ok === false) this.#hints?.note?.(ledgerId, null, this.#clock.now());
+      if ((origin || context) && result?.ok === false) this.#hints?.note?.(ledgerId, null, this.#clock.now());
       return result;
     }
 

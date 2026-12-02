@@ -6,9 +6,10 @@
  * @module domains/media/playContext
  */
 
-/** Which app or system started the play. */
+/** Which app or system started the play. `speaker` = a playback-hub speaker
+ * (written by the backend for it: the hub has no Player to report one). */
 export const PLAY_SURFACES = Object.freeze([
-  'media', 'screen-menu', 'fitness', 'piano', 'school', 'routine', 'share', 'phone', 'car', 'external',
+  'media', 'screen-menu', 'fitness', 'piano', 'school', 'routine', 'share', 'phone', 'car', 'speaker', 'external',
 ]);
 /** How it started. `app` = another app played it as part of its own activity. */
 export const PLAY_INITIATIONS = Object.freeze(['picked', 'resumed', 'queue', 'scheduled', 'sent', 'app']);
