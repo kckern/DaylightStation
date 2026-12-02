@@ -42,4 +42,16 @@ public class ChromeTest {
         assertFalse(Chrome.asksDetail(MediaKind.VIDEO, false));
         assertTrue(Chrome.asksChapters(MediaKind.SPOKEN, false));
     }
+
+    @Test public void aTalkIsNeverAskedForItsWaveformOrLevel() {
+        assertTrue(Chrome.asksLevels(MediaKind.SPOKEN, false, false, "scripture"));
+        assertFalse(Chrome.asksLevels(MediaKind.SPOKEN, false, true, "talk"));    // the mp4
+        assertFalse(Chrome.asksLevels(MediaKind.SPOKEN, false, false, "talk"));   // its sound-only rendition
+        assertFalse(Chrome.asksLevels(MediaKind.SPOKEN, false, true, ""));
+        assertFalse(Chrome.asksLevels(MediaKind.VIDEO, false, false, ""));
+        assertTrue(Chrome.asksLevel(false, ""));
+        assertTrue(Chrome.asksLevel(false, "hymn"));
+        assertFalse(Chrome.asksLevel(true, ""));
+        assertFalse(Chrome.asksLevel(false, "talk"));
+    }
 }

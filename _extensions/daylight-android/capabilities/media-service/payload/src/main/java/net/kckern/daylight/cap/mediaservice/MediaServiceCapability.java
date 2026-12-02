@@ -1902,6 +1902,8 @@ public final class MediaServiceCapability implements Capability {
                 r = offline;
             }
         }
+        // The person hid a talk's picture: its sound alone (the .m4a rendition), decided at this start only (spec 7.5).
+        if (request.optBoolean("talkAudio")) r = withRenditions(r);
         // A metered link caps a Plex video (a cap makes the server transcode, so never on any other link).
         if (request.optBoolean("metered")) {
             List<Track> capped = new ArrayList<>();
@@ -1922,6 +1924,13 @@ public final class MediaServiceCapability implements Capability {
         if (first != null && first.startsWith("c:") && !r.tracks.isEmpty()) rememberList(first.substring(2));
         return new Outcome(200, Replies.ok().put("tracks", tracks).put("startIndex", r.startIndex)
                 .put("startPositionMs", r.startPositionMs).put("selectionResolved", r.selectionResolved));
+    }
+
+    /** Every talk's picture swapped for its sound alone (Track.withRendition); anything else as it is. */
+    static Resolver.Resolved withRenditions(Resolver.Resolved r) {
+        List<Track> out = new ArrayList<>(r.tracks.size());
+        for (Track t : r.tracks) out.add(t.withRendition());
+        return new Resolver.Resolved(out, r.startIndex, r.startPositionMs, r.selectionResolved);
     }
 
     private QueueCache queueCache;

@@ -221,14 +221,23 @@ final class TextStage {
 
         /**
          * The stage for an item: a non-text item is the cover's; the next item of a queue keeps
-         * the stage that is up; otherwise the stage last chosen for its kind (a talk's both and
-         * read open the text until its picture stages exist).
+         * the stage that is up; otherwise the stage last chosen for its kind. A talk's both and
+         * read are both the text stage; which of them (the picture docked over the text or not)
+         * is {@link #talkOpening}.
          */
         static Open opening(String kind, String saved, boolean fromQueueAdvance) {
             String k = TextFields.kind(kind);
             if (k.isEmpty()) return Open.COVER;
             if (fromQueueAdvance) return Open.KEEP;
             return TextPrefs.stageOf(saved, k) == TextPrefs.Stage.COVER ? Open.COVER : Open.TEXT;
+        }
+
+        /**
+         * A talk's mode on its text stage (spec 7.2): Watch and read unless the person hid the
+         * picture ({@code read}), the copy is kept or a screen is the target.
+         */
+        static TalkStage.Mode talkOpening(String saved, boolean kept, boolean remote) {
+            return TalkStage.opening(TextPrefs.stageOf(saved, TalkStage.TALK), kept, remote);
         }
 
         /** While a tapped item starts: the stage its kind opens on (the text at once for a text item, never the cover first). */
@@ -263,6 +272,12 @@ final class TextStage {
         static String savedWord(String kind, boolean text) {
             if (!text) return TextPrefs.word(TextPrefs.Stage.COVER);
             return TextPrefs.word("talk".equals(kind) ? TextPrefs.Stage.READ : TextPrefs.Stage.TEXT);
+        }
+
+        /** As above for a talk whose text stage shows in {@code mode}: both or read, never watch. */
+        static String savedWord(String kind, boolean text, TalkStage.Mode mode) {
+            if (text && "talk".equals(kind) && mode != null) return TalkStage.remembered(mode);
+            return savedWord(kind, text);
         }
 
         /** A start this far in, or more, is a resume; less is the beginning (the landing frame can be a moment late). */
@@ -369,6 +384,8 @@ final class TextStage {
     /** "Resumed near verse 14", for 4 s after a resume (spec 5.9); kept in two panes, where the header is not. */
     private final TextView resumeLine;
     private final ReadingView reading;
+    /** A talk's picture in Watch and read (spec 7.2), under the header and over the text; empty and gone otherwise. */
+    private final FrameLayout dock;
     private final FrameLayout framed;
     private final CompactTransport transport;
     private DaylightTheme theme;
@@ -412,6 +429,11 @@ final class TextStage {
         header.addView(headTitle);
         header.addView(headBy);
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        dock = new FrameLayout(a);
+        dock.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
+        dlp.bottomMargin = dp(8);
+        root.addView(dock, dlp);
         resumeLine = new TextView(a);
         resumeLine.setSingleLine(true);
         resumeLine.setEllipsize(TextUtils.TruncateAt.END);
@@ -440,6 +462,15 @@ final class TextStage {
     }
 
     View view() { return root; }
+
+    /** Where a talk's picture docks in one column (NowPlayingActivity puts it here or beside the text in two panes). */
+    FrameLayout dock() { return dock; }
+
+    /** Shows the dock when it holds the picture and the picture is wanted here. */
+    void showDock(boolean on) {
+        int want = on && dock.getChildCount() > 0 ? View.VISIBLE : View.GONE;
+        if (dock.getVisibility() != want) dock.setVisibility(want);
+    }
 
     ReadingView reading() { return reading; }
 

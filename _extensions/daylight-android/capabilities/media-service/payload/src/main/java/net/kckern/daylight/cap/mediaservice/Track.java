@@ -66,6 +66,31 @@ final class Track {
         return t;
     }
 
+    /**
+     * A talk's sound alone (spec 7.5, 7.6): its picture's address with {@code stream=audio} (home's
+     * {@code .m4a}, the same timeline), not a picture any more, MIME {@code audio/mp4}. A track
+     * with no picture is returned as it is. The shell's {@code TalkStage.renditionUrl} is the same rule.
+     */
+    Track withRendition() {
+        if (!picture) return this;
+        Track t = new Track(id, renditionUrl(url), title, artist, album, artUrl, listId, durationMs, fileVersion)
+                .longForm(longForm).text(textKind);
+        t.mime = "audio/mp4";
+        return t;
+    }
+
+    static String renditionUrl(String url) {
+        if (url == null) return "";
+        int hash = url.indexOf('#');
+        String base = hash < 0 ? url : url.substring(0, hash), frag = hash < 0 ? "" : url.substring(hash);
+        int q = base.indexOf('?');
+        if (q >= 0) {
+            for (String pair : base.substring(q + 1).split("&")) if ("stream=audio".equals(pair)) return url;
+            return base + "&stream=audio" + frag;
+        }
+        return base + "?stream=audio" + frag;
+    }
+
     Track longForm(boolean longForm) {
         this.longForm = longForm;
         return this;

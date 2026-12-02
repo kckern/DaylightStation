@@ -27,6 +27,20 @@ final class Chrome {
     /** As above, and not for a start known to be a video before the item has landed (Starting.video). */
     static boolean asksDetail(String kind, boolean startingVideo) { return !startingVideo && asksDetail(kind); }
 
+    /**
+     * The waveform and loudness level asked of home: as {@link #asksDetail(String, boolean)}, and
+     * never for a talk (its mp4 or its text kind): its stage is the picture or the text, never a
+     * waveform, as the warm has it (DetailWarm).
+     */
+    static boolean asksLevels(String kind, boolean startingVideo, boolean picture, String textKind) {
+        return asksDetail(kind, startingVideo) && !picture && !TalkStage.TALK.equals(textKind);
+    }
+
+    /** The service's loudness level for an item (DaylightMediaService.level): not for a talk's picture or sound. */
+    static boolean asksLevel(boolean picture, String textKind) {
+        return !picture && !TalkStage.TALK.equals(textKind);
+    }
+
     static boolean asksChapters(String kind, boolean startingVideo) { return !startingVideo && asksChapters(kind); }
 
     /** Chapters are asked of home (a video's are a later task). */

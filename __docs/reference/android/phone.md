@@ -645,6 +645,36 @@ from a list is music), crossfade (`Crossfade.longForm`: a hymn crossfades) and a
 (`BrowseTree.fromAudioQueue`) admit a talk by the same test as `QueueMapper` (`QueueMapper.isPicture`:
 `metadata.picture` with media type `video`).
 
+**A talk's picture stages** (`TalkStage`, `TalkPicture`; spec 7). A talk's text stage has three
+modes: **Watch and read** (default: the picture 16:9 docked under the text stage's header on its
+own `SurfaceView`, the text below, the compact transport; in two panes the picture sits above the
+deck in the supporting pane), **Read** (the text stage alone, **Show picture** beside Aa; in two
+panes the cover above the deck) and **Watch** (the picture fullscreen in the video layout,
+`VideoLayout` and `OverlayTimer` as for a film, entered by the picture's **Fullscreen** icon or by
+turning a phone to landscape in Watch and read; upright again, or Exit fullscreen or Back, returns
+to Watch and read). The picture's corner has **Hide picture** (`text.picture.hide`) and
+**Fullscreen** (`text.picture.full`); a tap on it is play/pause. The mode is remembered as
+`stage.text.talk` = `both` or `read` (never Watch); a kept copy and a screen target always show
+Read (a kept copy's Show picture says "The picture needs home. This copy has the sound and the
+text."). The surface rules are the film's (`syncVideoSurface`, detach on every stop and for a
+screen), but a talk is never a film: no picture-in-picture, no `VideoLifecycle` pause or screen-on
+rule (the reading rule keeps the screen on, Watch included). **The video track is off whenever no
+surface shows the picture** (`TalkStage.videoTrackOn`; set through the controller's
+`TrackSelectionParameters.setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, …)` after every attach or
+detach and when Now playing goes; any other item gets its video track back). Logged as
+`player.talk-video-track {on}` once per change. A decoder failure while the picture shows gives
+the picture up for that item ("Couldn't play the picture · Try again") and plays the sound on
+(`TalkStage.keepsSound`, `player.talk-picture-error`). With Read remembered, the next start of a
+talk asks for its sound alone: the resolve request carries `talkAudio` (`PayloadMedia.talkAudio`
+from the remembered stage) and the payload swaps each picture track for
+`Track.withRendition()` (the same URL with `?stream=audio`, MIME `audio/mp4`, no picture); never
+mid-talk. Show picture over that copy starts the talk again in its list at the same place as its
+mp4. A talk's waveform and loudness level are never asked (`Chrome.asksLevels`,
+`Chrome.asksLevel`), and its stream is never preloaded (`TalkStage.preloadsMedia`: the mp4 and
+the rendition share one cache key, the content id). Telemetry: `player.stage` `text+picture`,
+`text`, `picture-full`; `text.picture {action: hide | show | fullscreen | exit, firstFrameMs}`
+(`firstFrameMs` with show, from the tap to the first frame).
+
 **Video is the third kind** (`MediaKind.VIDEO`; the other two are `music` and `spoken`). The
 kind is read from the item's `video` extra (`NodeItems.isVideo`), never from its length or
 from `resumable`: a 40-second clip and a 3-hour film are both video, and a resumable film is

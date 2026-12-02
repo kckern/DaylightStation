@@ -23,6 +23,13 @@ final class PayloadMedia {
      */
     static volatile java.util.function.BooleanSupplier meteredLink = () -> false;
 
+    /**
+     * Whether a talk started now asks for its sound alone (the service sets it: the remembered
+     * talk stage is Read, TalkStage.asksRendition). Read at every resolve, so it changes only at
+     * the next start of a talk, never mid-talk (spec 7.5).
+     */
+    static volatile java.util.function.BooleanSupplier talkAudio = () -> false;
+
     /** The payload's media-service capability attaches to a port of this name. */
     static final String PORT = "media";
 
@@ -64,6 +71,7 @@ final class PayloadMedia {
         if (shuffle) request.put("shuffle", true);
         if (video) request.put("video", true);
         if (meteredLink.getAsBoolean()) request.put("metered", true);
+        if (talkAudio.getAsBoolean()) request.put("talkAudio", true);
         return port.call(request.toString(), waitMs);
     }
 

@@ -197,4 +197,21 @@ public class TextStageRulesTest {
         assertEquals(0, TextStage.Rules.landedStartMs(0, false));
         assertFalse(TextStage.Rules.resumes("scripture", TextStage.Rules.landedStartMs(5_000, true)));
     }
+
+    @Test public void aTalkOpensItsTextWithOrWithoutThePicture() {
+        assertEquals(TalkStage.Mode.BOTH, TextStage.Rules.talkOpening(null, false, false));
+        assertEquals(TalkStage.Mode.BOTH, TextStage.Rules.talkOpening("both", false, false));
+        assertEquals(TalkStage.Mode.READ, TextStage.Rules.talkOpening("read", false, false));
+        assertEquals(TalkStage.Mode.BOTH, TextStage.Rules.talkOpening("cover", false, false));
+        assertEquals(TalkStage.Mode.READ, TextStage.Rules.talkOpening("both", true, false));
+        assertEquals(TalkStage.Mode.READ, TextStage.Rules.talkOpening("both", false, true));
+    }
+
+    @Test public void aTalkRemembersItsPictureChoiceWithTheTextStage() {
+        assertEquals("both", TextStage.Rules.savedWord("talk", true, TalkStage.Mode.BOTH));
+        assertEquals("both", TextStage.Rules.savedWord("talk", true, TalkStage.Mode.WATCH));
+        assertEquals("read", TextStage.Rules.savedWord("talk", true, TalkStage.Mode.READ));
+        assertEquals("cover", TextStage.Rules.savedWord("talk", false, TalkStage.Mode.BOTH));
+        assertEquals("text", TextStage.Rules.savedWord("scripture", true, TalkStage.Mode.BOTH));
+    }
 }

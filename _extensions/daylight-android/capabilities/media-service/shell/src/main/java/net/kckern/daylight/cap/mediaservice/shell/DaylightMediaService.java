@@ -175,7 +175,10 @@ public class DaylightMediaService extends MediaLibraryService {
      */
     private void level(MediaItem item) {
         String id = item == null ? null : item.mediaId;
-        if (id == null || id.indexOf(':') <= 0) { levelVolume = 1f; applyVolume(); return; }
+        // A talk's level is not asked (its mp4 or its sound alone): full volume, as for an item with none.
+        if (id == null || id.indexOf(':') <= 0 || !Chrome.asksLevel(NodeItems.hasPicture(item), NodeItems.textKind(item))) {
+            levelVolume = 1f; applyVolume(); return;
+        }
         Float known = levels.get(id);
         if (known != null) { levelVolume = known; applyVolume(); return; }
         fetchLevel(id, true);
@@ -196,7 +199,8 @@ public class DaylightMediaService extends MediaLibraryService {
         for (int next : PreloadPlan.order(p.getCurrentMediaItemIndex(), Preloader.nextOf(p),
                 Math.max(1, preloader.limits().musicCount), p.getMediaItemCount())) {
             MediaItem item = p.getMediaItemAt(next);
-            if (item.mediaId != null && item.mediaId.indexOf(':') > 0 && !levels.containsKey(item.mediaId)) fetchLevel(item.mediaId, false);
+            if (item.mediaId != null && item.mediaId.indexOf(':') > 0 && !levels.containsKey(item.mediaId)
+                    && Chrome.asksLevel(NodeItems.hasPicture(item), NodeItems.textKind(item))) fetchLevel(item.mediaId, false);
         }
     }
 
@@ -428,6 +432,9 @@ public class DaylightMediaService extends MediaLibraryService {
         PayloadMedia.meteredLink = () -> {
             try { return KeepStore.get(this).meteredNow(); } catch (RuntimeException noStore) { return false; }
         };
+        // A talk whose picture the person hid starts as its sound alone (spec 7.5).
+        PayloadMedia.talkAudio = () -> TalkStage.asksRendition(getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE)
+                .getString(TextPrefs.stageKey(TalkStage.TALK), null));
         player = new ExoPlayer.Builder(this, renderers)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)

@@ -226,6 +226,21 @@ public class NowPlayingActivity extends Activity {
     private String lastHealNotice = "";
     /** The controller the surface is attached to (a surface binds to one at a time), or null. */
     private MediaController surfaceOn;
+    /** The surface the picture is on (the cover's or a talk's docked one); null when none is attached. */
+    private android.view.SurfaceView surfaceView;
+    /** A talk's picture docked in Watch and read (TalkPicture), and its mode (TalkStage: chosen; talkShown() is what shows). */
+    private TalkPicture talkPicture;
+    /** In two panes, a talk in Read has its cover above the deck where the picture would be (spec 7.2). */
+    private ImageView sideCover;
+    private TalkStage.Mode talkMode = TalkStage.Mode.BOTH;
+    /** Show picture, beside Aa in Read (spec 7.2). */
+    private ImageButton pictureButton;
+    /** The video track as last set on the controller (null: not set by this screen yet); said once per change. */
+    private Boolean videoTrackSet;
+    /** When Show picture asked for the picture (elapsedRealtime), until its first frame; -1 otherwise (text.picture firstFrameMs). */
+    private long pictureAskedAt = -1;
+    /** The talk whose picture could not be decoded: its track stays off and its sound goes on until Try again (TalkStage.keepsSound). */
+    private String pictureFailedFor = "";
     // Fullscreen, rotation and picture-in-picture (VideoLayout and VideoLifecycle have the rules).
     private static final String VIDEO_BACKGROUND_KEY = "videoBackground";
     private LinearLayout col, topBar;
@@ -539,7 +554,7 @@ public class NowPlayingActivity extends Activity {
             note("player.pip-closed");
         }
         // `pause`: a screen lock or a call stops a playing video here too (not when it is in the small window).
-        if (VideoLifecycle.pausesOnStop(videoBackground(), active(controller), videoStage.state() != VideoStage.State.HIDDEN, inPip || isInPictureInPictureModeSafe())
+        if (VideoLifecycle.pausesOnStop(videoBackground(), active(controller), filmShown(), inPip || isInPictureInPictureModeSafe())
                 && can(Player.COMMAND_PLAY_PAUSE)) {
             controller.pause();
             note("player.stop-paused");
@@ -960,7 +975,7 @@ public class NowPlayingActivity extends Activity {
                             }
                             render();
                         }
-                        @Override public void onRenderedFirstFrame() { videoStage.onFirstFrame(); render(); }
+                        @Override public void onRenderedFirstFrame() { videoStage.onFirstFrame(); pictureFirstFrame(); render(); }
                         @Override public void onPlaybackStateChanged(int state) {
                             videoStage.onBuffering(state == Player.STATE_BUFFERING);
                             if (state == Player.STATE_READY) videoStage.onReady();
@@ -968,7 +983,7 @@ public class NowPlayingActivity extends Activity {
                         }
                         @Override public void onIsPlayingChanged(boolean isPlaying) { if (isPlaying) videoStage.onPlaying(); render(); }
                         @Override public void onMediaItemTransition(MediaItem item, int reason) { closeSpeedSheet(); videoStage.onTransition(); render(); }
-                        @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { videoStage.onError(); render(); }
+                        @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { videoStage.onError(); talkPictureError(error); render(); }
                         @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) { render(); }
                     });
                     // Every connect: a fresh controller has no surface (a rotation or onStart builds a new one).
@@ -1009,6 +1024,8 @@ public class NowPlayingActivity extends Activity {
         if (c == null) return;
         // Detach the picture first: a surface must never stay attached to a released controller.
         detachVideoSurface(c);
+        // A talk heard with this screen gone decodes sound only (spec 7.3).
+        syncVideoTrack(c);
         // Releasing the controller does not stop anything: the session keeps its player.
         if (remote() && c.isConnected()) watch(c, false);
         c.release();
@@ -1023,14 +1040,21 @@ public class NowPlayingActivity extends Activity {
     private void syncVideoSurface() {
         MediaController c = controller;
         MediaItem item = c == null || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
-        videoStage.setItem(item != null && NodeItems.isVideo(item), remote(), item == null ? "" : item.mediaId);
+        // A talk's picture is wanted only in its picture stages here (TalkStage.wantsSurface); a film as always.
+        boolean talk = isTalk(item);
+        TalkStage.Mode shown = talk ? talkShown(item) : TalkStage.Mode.READ;
+        boolean picture = talk && TalkStage.wantsSurface(shown, stage == Stage.TEXT);
+        videoStage.setItem(item != null && (NodeItems.isVideo(item) || picture), remote(), item == null ? "" : item.mediaId);
+        // Watch and read draws on the docked picture's own surface; fullscreen (Watch) and a film on the cover's.
+        android.view.SurfaceView target = talk && shown == TalkStage.Mode.BOTH ? talkPicture.surface() : videoSurface;
         boolean want = VideoLayout.surfaceMayAttach(layoutApplied, videoStage.wantsSurface() && c != null && c.isConnected() && c.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE));
         if (want) {
-            if (surfaceOn != c) {
+            if (surfaceOn != c || surfaceView != target) {
                 detachVideoSurface(surfaceOn);
                 try {
-                    c.setVideoSurfaceView(videoSurface);
+                    c.setVideoSurfaceView(target);
                     surfaceOn = c;
+                    surfaceView = target;
                     videoStage.surfaceAttached(SystemClock.elapsedRealtime());
                     note("player.video-surface", "attached", true);
                 } catch (RuntimeException refused) {
@@ -1040,18 +1064,263 @@ public class NowPlayingActivity extends Activity {
         } else if (surfaceOn != null) {
             detachVideoSurface(surfaceOn);
         }
+        syncVideoTrack(c);
     }
 
     /** Takes the picture off {@code c} (a no-op for null or a controller it is not on). */
     private void detachVideoSurface(MediaController c) {
         if (c == null || surfaceOn != c) return;
+        android.view.SurfaceView view = surfaceView != null ? surfaceView : videoSurface;
         surfaceOn = null;
+        surfaceView = null;
         try {
-            c.clearVideoSurfaceView(videoSurface);
+            c.clearVideoSurfaceView(view);
         } catch (RuntimeException gone) {
             Log.w(TAG, "now playing: video surface clear failed: " + gone.getClass().getSimpleName());
         }
         note("player.video-surface", "attached", false);
+    }
+
+    /**
+     * A talk's video track is decoded only while a picture stage shows it on a surface (spec 7.1,
+     * TalkStage.videoTrackOn); anything else has it (a film after a talk). Set on the session's
+     * player through {@code c} when it differs, never for a screen; said once per change.
+     */
+    private void syncVideoTrack(MediaController c) {
+        if (c == null || remote() || !c.isConnected() || !c.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) return;
+        MediaItem item = c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        if (item == null) return;
+        boolean talk = isTalk(item);
+        boolean on = TalkStage.videoTrackOn(talk, talk ? talkShown(item) : TalkStage.Mode.READ, surfaceOn == c)
+                && !(talk && pictureFailed(item));
+        try {
+            androidx.media3.common.TrackSelectionParameters now = c.getTrackSelectionParameters();
+            boolean isOn = !now.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO);
+            if (isOn == on) { videoTrackSet = on; return; }
+            c.setTrackSelectionParameters(now.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !on).build());
+        } catch (RuntimeException refused) {
+            Log.w(TAG, "now playing: video track not set: " + refused.getClass().getSimpleName());
+            return;
+        }
+        if (videoTrackSet == null || videoTrackSet != on) {
+            note("player.talk-video-track", "on", on);
+            Log.i(TAG, "now playing: video track " + (on ? "on" : "off"));
+        }
+        videoTrackSet = on;
+    }
+
+
+    // ── a conference talk's picture (spec 7) ───────────────────────────────────
+
+    /** A conference talk: home's text kind {@code talk} (its stream may be the mp4 or the sound alone). */
+    private static boolean isTalk(MediaItem item) { return TalkStage.TALK.equals(NodeItems.textKind(item)); }
+
+    private MediaItem currentItem() {
+        MediaController c = controller;
+        return c == null || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+    }
+
+    /** The talk's mode as it shows: Read wherever no picture can be shown here (TalkStage.effective). */
+    private TalkStage.Mode talkShown(MediaItem item) {
+        return TalkStage.effective(talkMode, item != null && fromPhone(item), remote(), NodeItems.hasPicture(item));
+    }
+
+    /** A talk in Watch: its picture fullscreen on the cover stage's layout. */
+    private boolean watchingTalk() {
+        MediaItem item = currentItem();
+        return isTalk(item) && talkShown(item) == TalkStage.Mode.WATCH;
+    }
+
+    /** A film's picture is up: the small window, leaving and the video screen-on rule are for it, never for a talk's (spec 7.1). */
+    private boolean filmShown() {
+        MediaItem item = currentItem();
+        return TalkStage.film(videoStage.state() != VideoStage.State.HIDDEN, NodeItems.textKind(item), NodeItems.hasPicture(item));
+    }
+
+    /** {@code player.stage}'s word: a talk's text stage is text+picture or text, its fullscreen picture-full (spec 14.1). */
+    private String stageWord(Stage s) {
+        MediaItem item = currentItem();
+        if (isTalk(item)) {
+            TalkStage.Mode shown = talkShown(item);
+            if (s == Stage.TEXT) return TalkStage.stageWord(shown == TalkStage.Mode.WATCH ? TalkStage.Mode.BOTH : shown);
+            if (s == Stage.ART && shown == TalkStage.Mode.WATCH) return TalkStage.stageWord(TalkStage.Mode.WATCH);
+        }
+        return s.name().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Each render: a talk's mode follows the window. Watch and read on the text stage goes to Watch
+     * when a phone turns to landscape (not in two panes); Watch comes back to Watch and read when it is
+     * upright with no fullscreen asked (Exit fullscreen, Back, or turned back), or when no picture can
+     * show any more (kept, a screen, the sound alone: the text, spec 7.7).
+     */
+    private void settleTalk() {
+        MediaItem item = currentItem();
+        if (!isTalk(item)) return;
+        if (talkMode == TalkStage.Mode.WATCH && talkShown(item) != TalkStage.Mode.WATCH) {
+            talkMode = TalkStage.Mode.BOTH;
+            if (stage == Stage.ART) setStage(Stage.TEXT);
+            return;
+        }
+        TalkStage.Mode next = talkMode;
+        if (talkMode == TalkStage.Mode.BOTH && stage == Stage.TEXT && talkShown(item) == TalkStage.Mode.BOTH) {
+            boolean wide = WindowClass.of(getResources().getConfiguration().screenWidthDp).atLeast(WindowClass.EXPANDED);
+            next = TalkStage.onRotate(talkMode, isLandscape(), wide);
+        } else if (talkMode == TalkStage.Mode.WATCH) {
+            next = TalkStage.settle(talkMode, isLandscape(), fullscreenFlag);
+        }
+        if (next != talkMode) enterTalkMode(next, next == TalkStage.Mode.WATCH ? "fullscreen" : "exit");
+    }
+
+    /** Moves a talk to {@code next} (Watch on the cover stage's fullscreen layout, else the text stage) and says so. */
+    private void enterTalkMode(TalkStage.Mode next, String action) {
+        talkMode = next;
+        Stage want = next == TalkStage.Mode.WATCH ? Stage.ART : Stage.TEXT;
+        if (stage != want) setStage(want);
+        else noteTalkStage();
+        note("text.picture", "action", action);
+        render();
+    }
+
+    private void noteTalkStage() {
+        String word = stageWord(stage);
+        Log.i(TAG, "now playing stage " + word);
+        note("player.stage", "to", word);
+        syncPictureButton();
+    }
+
+    /** Hide picture: Read, remembered for talks; the surface goes and the video track with it at the next render. */
+    private void hidePicture() {
+        talkMode = TalkStage.Mode.READ;
+        pictureAskedAt = -1;
+        rememberTalk();
+        note("text.picture", "action", "hide");
+        noteTalkStage();
+        render();
+    }
+
+    /**
+     * Show picture: Watch and read, remembered. A kept copy has no picture (its words); the sound
+     * alone (the rendition) is started again as the mp4 at the same place, which asks home again.
+     */
+    private void showPicture() {
+        MediaController c = controller;
+        MediaItem item = currentItem();
+        if (c == null || !isTalk(item)) return;
+        TalkStage.Show what = TalkStage.onShowPicture(fromPhone(item), NodeItems.hasPicture(item));
+        if (what == TalkStage.Show.NEEDS_HOME) {
+            snack(TextWords.PICTURE_OFFLINE);
+            Log.i(TAG, "now playing: show picture on a kept talk");
+            return;
+        }
+        talkMode = TalkStage.Mode.BOTH;
+        rememberTalk();
+        pictureAskedAt = SystemClock.elapsedRealtime();
+        if (what == TalkStage.Show.RELOAD && !remote()) {
+            long at = Math.max(0, c.getCurrentPosition());
+            String id = TalkStage.reloadId(item.mediaId, NodeItems.listId(item));
+            Log.i(TAG, "now playing: show picture: the talk again as its picture");
+            c.setMediaItem(playRequest(id, false, false), at);
+            c.prepare();
+            c.play();
+        }
+        noteTalkStage();
+        render();
+    }
+
+    /** The picture's Fullscreen icon: Watch, asking the window to turn when it is upright. */
+    private void pictureFullscreen() {
+        talkMode = TalkStage.Mode.WATCH;
+        // The request first: the render setStage makes must see fullscreen asked, or Watch would settle straight back.
+        if (!isLandscape() && !fullscreenFlag) toggleFullscreen();
+        enterTalkMode(TalkStage.Mode.WATCH, "fullscreen");
+    }
+
+    /** {@code stage.text.talk}: both or read (never watch). */
+    private void rememberTalk() {
+        getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).edit()
+                .putString(TextPrefs.stageKey(TalkStage.TALK), TalkStage.remembered(talkMode)).apply();
+    }
+
+    private boolean pictureFailed(MediaItem item) {
+        return item != null && !pictureFailedFor.isEmpty() && pictureFailedFor.equals(item.mediaId);
+    }
+
+    /**
+     * A player error while a talk's picture shows: a decoder's, once per item, gives the picture up
+     * (its track off) and plays the sound on from where it was; the picture's place says
+     * "Couldn't play the picture · Try again" (spec 12).
+     */
+    private void talkPictureError(androidx.media3.common.PlaybackException error) {
+        MediaController c = controller;
+        MediaItem item = currentItem();
+        if (c == null || !c.isConnected() || remote() || !isTalk(item)) return;
+        boolean shown = surfaceOn == c && talkShown(item) != TalkStage.Mode.READ;
+        if (!TalkStage.keepsSound(error.errorCode, shown, pictureFailed(item))) return;
+        pictureFailedFor = item.mediaId;
+        pictureAskedAt = -1;
+        Log.w(TAG, "now playing: a talk's picture failed (" + error.getErrorCodeName() + "); the sound goes on");
+        note("player.talk-picture-error", "code", error.getErrorCodeName());
+        syncVideoTrack(c);
+        c.prepare();
+        c.play();
+    }
+
+    /** The first frame after Show picture: {@code text.picture} with how long it took (spec 15: 1 s). */
+    private void pictureFirstFrame() {
+        if (pictureAskedAt < 0) return;
+        long ms = SystemClock.elapsedRealtime() - pictureAskedAt;
+        pictureAskedAt = -1;
+        note("text.picture", "action", "show", "firstFrameMs", ms);
+        Log.i(TAG, "now playing: picture first frame in " + ms + " ms");
+    }
+
+    /** Show picture sits beside Aa on a talk's text stage in Read, on this phone. */
+    private void syncPictureButton() {
+        if (pictureButton == null) return;
+        MediaItem item = currentItem();
+        boolean show = stage == Stage.TEXT && isTalk(item) && !remote() && talkShown(item) == TalkStage.Mode.READ;
+        pictureButton.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** The docked picture in Watch and read: in the text stage in one column, above the deck in two panes. */
+    private void renderTalkPicture(VideoStage.State state, androidx.media3.common.VideoSize size) {
+        if (talkPicture == null) return;
+        MediaItem item = currentItem();
+        boolean docked = isTalk(item) && stage == Stage.TEXT && talkShown(item) == TalkStage.Mode.BOTH;
+        talkPicture.setVisibility(docked ? View.VISIBLE : View.GONE);
+        textStage.showDock(docked && !twoPane);
+        syncPictureButton();
+        boolean cover = twoPane && isTalk(item) && stage == Stage.TEXT && talkShown(item) == TalkStage.Mode.READ;
+        if (sideCover != null) {
+            if (cover && sideCover.getDrawable() != art.getDrawable()) sideCover.setImageDrawable(art.getDrawable());
+            sideCover.setVisibility(cover ? View.VISIBLE : View.GONE);
+        }
+        if (!docked) return;
+        talkPicture.setRatio(VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio));
+        talkPicture.setPoster(art.getDrawable());
+        talkPicture.render(state);
+    }
+
+    /** Puts the docked picture where the panes want it; its surface is taken off first (it attaches again on the render). */
+    private void placeTalkPicture() {
+        if (talkPicture == null) return;
+        ViewGroup want = twoPane ? side : textStage.dock();
+        if (talkPicture.getParent() == want) return;
+        if (surfaceView == talkPicture.surface()) detachVideoSurface(surfaceOn);
+        if (talkPicture.getParent() != null) ((ViewGroup) talkPicture.getParent()).removeView(talkPicture);
+        if (twoPane) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(Space.M);
+            side.addView(talkPicture, 0, lp);
+            if (sideCover.getParent() == null) {
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+                clp.bottomMargin = dp(Space.M);
+                side.addView(sideCover, 1, clp);
+            }
+        } else {
+            textStage.dock().addView(talkPicture, new FrameLayout.LayoutParams(-1, -2));
+        }
     }
 
     /** The stage's view for the state: the picture's shape, the poster, the wait and the error. Main thread. */
@@ -1092,6 +1361,8 @@ public class NowPlayingActivity extends Activity {
         androidx.media3.common.VideoSize size = c == null ? androidx.media3.common.VideoSize.UNKNOWN : c.getVideoSize();
         if (c != null) videoStage.onTick(c.isPlaying(), size.width > 0 && size.height > 0, SystemClock.elapsedRealtime());
         state = videoStage.state();
+        // A talk's picture that could not be decoded says so while its sound goes on.
+        if (state != VideoStage.State.HIDDEN && pictureFailed(c == null ? null : c.getCurrentMediaItem())) state = VideoStage.State.ERROR;
         // Gone while the error overlay is up: nothing of the picture shows round the overlay's corners.
         videoSurface.setVisibility(VideoErrors.surfaceShows(state) ? View.VISIBLE : View.GONE);
         artFrame.setRatio(remoteVideo ? (remoteArtRatio > 0 ? remoteArtRatio : remoteArtPlaceholder())
@@ -1104,7 +1375,7 @@ public class NowPlayingActivity extends Activity {
         String heal = FullscreenPill.withoutClock(VideoHeal.notice());
         lastHealNotice = heal;
         boolean healing = !heal.isEmpty() && video && !remoteVideo;
-        errorWords.setText(healing ? heal : "Couldn\u2019t play this video");
+        errorWords.setText(healing ? heal : isTalk(c == null ? null : c.getCurrentMediaItem()) ? TextWords.PICTURE_ERROR : "Couldn\u2019t play this video");
         errorRetry.setVisibility(healing ? View.GONE : View.VISIBLE);
         videoError.setVisibility(state == VideoStage.State.ERROR || healing ? View.VISIBLE : View.GONE);
         boolean gone = videoStage.hidesPoster();
@@ -1117,6 +1388,7 @@ public class NowPlayingActivity extends Activity {
             art.animate().cancel();
             art.setAlpha(1f);
         }
+        renderTalkPicture(state, size);
         if (!video && controlsDim) setControlsDim(false);
         artFrame.setContentDescription(video && !remoteVideo ? "Video. Tap to dim or show the controls"
                 : "Cover. Tap for lyrics; swipe left for next, right for previous");
@@ -1126,6 +1398,14 @@ public class NowPlayingActivity extends Activity {
     private void retryVideo() {
         MediaController c = controller;
         if (c == null || !c.isConnected()) return;
+        // A talk's picture given up while its sound went on: the track again, nothing else restarted.
+        if (pictureFailed(c.getCurrentMediaItem())) {
+            pictureFailedFor = "";
+            note("player.video-retry", "talk", true);
+            videoStage.tryAgain();
+            render();
+            return;
+        }
         note("player.video-retry");
         videoStage.tryAgain();
         c.prepare();
@@ -1169,6 +1449,7 @@ public class NowPlayingActivity extends Activity {
         applyLayout();
         applyPanes();
         if (place != null) textStage.reading().restore(place);
+        // The render settles a talk's mode for the turned window (settleTalk: Watch and read <-> Watch).
         render();
     }
 
@@ -1218,6 +1499,8 @@ public class NowPlayingActivity extends Activity {
         }
         // The text has the main pane in two panes (no header or compact transport of its own then).
         textStage.setTwoPane(twoPane);
+        // A talk's picture sits above the deck in the supporting pane there, under the header in one column.
+        placeTalkPicture();
         if (twoPane) {
             // The supporting pane a column wide, the class's gutter between it and the stage.
             LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) side.getLayoutParams();
@@ -1580,9 +1863,10 @@ public class NowPlayingActivity extends Activity {
     private void updateKeepScreenOn() {
         boolean inView = started && (resumedNow || inPip);
         boolean playing = active(controller);
-        boolean video = VideoLifecycle.keepsScreenOn(playing, videoStage.state() != VideoStage.State.HIDDEN, inView);
+        boolean video = VideoLifecycle.keepsScreenOn(playing, filmShown(), inView);
         // The text in view and playing, and a minute after a pause (ReadingLifecycle; spec 5.10): one decision with the video's.
-        boolean textInView = stage == Stage.TEXT && started && resumedNow && !inPip;
+        // A talk's picture (docked or fullscreen) is a reading stage: never the video rule (spec 7.1).
+        boolean textInView = (stage == Stage.TEXT || watchingTalk()) && started && resumedNow && !inPip;
         boolean on = ReadingLifecycle.screenOn(video, textInView, playing, pausedAtMs, SystemClock.elapsedRealtime());
         if (screenOnSet != null && screenOnSet == on) return;
         screenOnSet = on;
@@ -1599,8 +1883,7 @@ public class NowPlayingActivity extends Activity {
     /** The home screen button, recents or a swipe up while a video plays: float it, pause it, or let the sound go on. */
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        VideoLifecycle.Leave what = VideoLifecycle.onLeave(videoBackground(), active(controller),
-                videoStage.state() != VideoStage.State.HIDDEN, pipAllowed());
+        VideoLifecycle.Leave what = VideoLifecycle.onLeave(videoBackground(), active(controller), filmShown(), pipAllowed());
         note("player.leave", "does", what.name().toLowerCase(Locale.ROOT));
         if (what == VideoLifecycle.Leave.PAUSE && can(Player.COMMAND_PLAY_PAUSE)) controller.pause();
         else if (what == VideoLifecycle.Leave.PIP && !isInPictureInPictureModeSafe()) enterPip();
@@ -1665,7 +1948,7 @@ public class NowPlayingActivity extends Activity {
     }
 
     private boolean pipArmedNow() {
-        return PipParams.autoEnterArmed(videoBackground(), active(controller), videoStage.state() != VideoStage.State.HIDDEN,
+        return PipParams.autoEnterArmed(videoBackground(), active(controller), filmShown(),
                 stage == Stage.ART, padShown, pipAllowed(), android.os.Build.VERSION.SDK_INT);
     }
 
@@ -1701,7 +1984,7 @@ public class NowPlayingActivity extends Activity {
      */
     private void updatePipParams() {
         if (android.os.Build.VERSION.SDK_INT < 26 || !pipAllowed()) return;
-        boolean video = videoStage.state() != VideoStage.State.HIDDEN;
+        boolean video = filmShown();
         boolean armed = pipArmedNow();
         if (!video && !inPip && !armed && !pipArmed) return;
         int[] size = videoSize();
@@ -2168,17 +2451,17 @@ public class NowPlayingActivity extends Activity {
         return b.build();
     }
 
+    /** Connected after the change, playing, and long enough after the tap: playing is the only sign the start landed. */
+    private boolean playingAWhile(MediaController c) {
+        return starting != null && itemChangedAt < 0 && c.isPlaying() && SystemClock.elapsedRealtime() - starting.askedAt > 1500;
+    }
+
     /**
      * Whether the player now holds what was tapped: its item changed after the tap, or its
      * title, album or artist is the tapped title (the same thing tapped again, or an item that
      * arrived before this screen connected). Something already playing before the tap stays
      * behind the starting item until then.
      */
-    /** Connected after the change, playing, and long enough after the tap: playing is the only sign the start landed. */
-    private boolean playingAWhile(MediaController c) {
-        return starting != null && itemChangedAt < 0 && c.isPlaying() && SystemClock.elapsedRealtime() - starting.askedAt > 1500;
-    }
-
     private boolean startedNow(MediaController c, MediaMetadata meta) {
         MediaItem current = c.getCurrentMediaItem();
         String currentId = current == null ? "" : current.mediaId;
@@ -2511,6 +2794,7 @@ public class NowPlayingActivity extends Activity {
         }
         if (!posterGone) art.setAlpha(1f);
         renderArtwork(hasItem ? pickArt(meta) : null, hasItem);
+        settleTalk();
         syncVideoSurface();
         renderVideoStage();
         closePipWhenNothingToShow();
@@ -3052,7 +3336,8 @@ public class NowPlayingActivity extends Activity {
         long knownMs = NodeItems.durationMs(item, mc0 == null ? C.TIME_UNSET : mc0.getDuration());
         boolean askChapters = asksChapters && !remote() && !(knownMs > 0 && knownMs < FirstTap.LONG_MS);
         if (!asksDetail) return;
-        detail(forId, () -> {
+        // A talk has no waveform asked (its stage is the picture or the text; DetailWarm skips it too).
+        if (Chrome.asksLevels(kind(), startingVideo, NodeItems.hasPicture(item), textKind)) detail(forId, () -> {
             final boolean[] cached = { false };
             JSONObject levels = ask(() -> cachedAnswer(media.trackLevels(forId, WAVE_SAMPLES, 8000), cached));
             main.post(() -> {
@@ -3105,6 +3390,12 @@ public class NowPlayingActivity extends Activity {
         boolean reopen = reopenText;
         reopenText = false;
         TextStage.Open open = reopen ? TextStage.Rules.reopening(textKind, saved, true) : TextStage.Rules.opening(textKind, saved, advance);
+        // A talk opens in Watch and read or Read (spec 7.2); the next talk of a queue keeps the mode that is up.
+        if (TalkStage.TALK.equals(textKind) && (reopen || !advance)) {
+            MediaController c = controller;
+            MediaItem item = c == null ? null : c.getCurrentMediaItem();
+            talkMode = TextStage.Rules.talkOpening(saved, item != null && fromPhone(item), remote());
+        }
         switch (open) {
             case TEXT:
                 if (stage == Stage.ART) setStage(Stage.TEXT);
@@ -3294,7 +3585,7 @@ public class NowPlayingActivity extends Activity {
         String kind = NodeItems.textKind(item);
         if (TextStage.Rules.savesChoice(how) && !kind.isEmpty() && (s == Stage.TEXT || (s == Stage.ART && stage == Stage.TEXT))) {
             getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).edit()
-                    .putString(TextPrefs.stageKey(kind), TextStage.Rules.savedWord(kind, s == Stage.TEXT)).apply();
+                    .putString(TextPrefs.stageKey(kind), TextStage.Rules.savedWord(kind, s == Stage.TEXT, talkMode)).apply();
         }
         setStage(s);
     }
@@ -3446,6 +3737,7 @@ public class NowPlayingActivity extends Activity {
         crossfade(queueBox, s == Stage.QUEUE);
         crossfade(textStage.view(), s == Stage.TEXT);
         aaButton.setVisibility(s == Stage.TEXT ? View.VISIBLE : View.GONE);
+        syncPictureButton();
         // The queue has the whole stage: the deck gives way to the strip, and comes back when it closes
         // (in two panes the deck stays beside it). The text in one column has its own compact transport.
         QueueChrome chrome = QueueChrome.of(s == Stage.QUEUE, s == Stage.TEXT, twoPane);
@@ -3457,8 +3749,9 @@ public class NowPlayingActivity extends Activity {
             fillQueue();
             scrollQueueToCurrent();
         }
-        Log.i(TAG, "now playing stage " + s.name().toLowerCase(Locale.ROOT));
-        note("player.stage", "to", s.name().toLowerCase(Locale.ROOT));
+        String word = stageWord(s);
+        Log.i(TAG, "now playing stage " + word);
+        note("player.stage", "to", word);
         updateKeepScreenOn();
         render();
     }
@@ -4433,6 +4726,10 @@ public class NowPlayingActivity extends Activity {
         aaButton.setOnClickListener(v -> textStage.showSizes(v));
         UiTelemetry.tag(aaButton, "text.aa");
         top.addView(aaButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        // Show picture: a talk's text stage in Read (spec 7.2), beside Aa.
+        pictureButton = icon(R.drawable.daylight_np_picture_show, TextWords.SHOW_PICTURE, 0, this::showPicture);
+        pictureButton.setVisibility(View.GONE);
+        top.addView(pictureButton, top.indexOfChild(aaButton), new LinearLayout.LayoutParams(dp(48), dp(48)));
         padToggle = icon(R.drawable.daylight_np_dpad, "Remote control", 0, () -> showPad(!padShown));
         // The pad does not need the player: it may be the only way to reach the screen.
         padToggle.setOnClickListener(v -> showPad(!padShown));
@@ -4575,6 +4872,21 @@ public class NowPlayingActivity extends Activity {
         }, compactControls());
         textStage.view().setVisibility(View.GONE);
         stageBox.addView(textStage.view(), new FrameLayout.LayoutParams(-1, -1));
+        // A talk's picture in Watch and read (TalkPicture): docked in the text stage, beside it in two panes (placeTalkPicture).
+        talkPicture = new TalkPicture(this, new TalkPicture.Host() {
+            @Override public void onHide() { if (controller != null) hidePicture(); }
+            @Override public void onFullscreen() { if (controller != null) pictureFullscreen(); }
+            @Override public void onTapPicture() { if (controller != null) playPauseTapped(); }
+            @Override public void onTryAgain() { retryVideo(); }
+        });
+        talkPicture.setVisibility(View.GONE);
+        textStage.dock().addView(talkPicture, new FrameLayout.LayoutParams(-1, -2));
+        sideCover = new ImageView(this);
+        sideCover.setAdjustViewBounds(true);
+        sideCover.setMaxHeight(dp(240));
+        sideCover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        sideCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        sideCover.setVisibility(View.GONE);
         startBox = new ScrollView(this);
         startBox.setVerticalScrollBarEnabled(false);
         startList = new LinearLayout(this);
@@ -5001,6 +5313,7 @@ public class NowPlayingActivity extends Activity {
         // The text stage: the page's surface (paper by day, night by night), the cover's accent for the mark.
         textStage.setTheme(base, t, coverAccent);
         t.style(aaButton, Type.LABEL, t.ink, true);
+        if (pictureButton != null) pictureButton.setImageTintList(ColorStateList.valueOf(t.ink));
         aaButton.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
         // The big button: a disc of the cover's color, the glyph readable on it.
         int disc = ThemeColors.mix(t.background, t.primary, t.dark ? 0.55 : 0.85);

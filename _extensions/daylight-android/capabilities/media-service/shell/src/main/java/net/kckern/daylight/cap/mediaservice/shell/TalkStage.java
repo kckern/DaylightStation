@@ -1,0 +1,169 @@
+package net.kckern.daylight.cap.mediaservice.shell;
+
+/**
+ * A conference talk's stages (spec 7): the sound and the text with a picture. Pure.
+ *
+ * <p>{@link Mode#BOTH} (Watch and read, the default): the picture 16:9 docked under the text
+ * stage's header, the text below. {@link Mode#READ}: the text stage alone (the person hid the
+ * picture, the copy is a kept one, or a screen is the target). {@link Mode#WATCH}: the picture
+ * fullscreen in the existing video layout, from the Fullscreen icon or by turning a phone to
+ * landscape in Watch and read. Watch is never remembered: a talk does not open fullscreen.
+ *
+ * <p>A talk is never a film: no small window, no video screen-on rule, no pause on leaving
+ * ({@link #film}). Its video track is off whenever no surface shows it ({@link #videoTrackOn}),
+ * so a talk heard in a pocket decodes sound only.
+ */
+final class TalkStage {
+    private TalkStage() { }
+
+    enum Mode { BOTH, READ, WATCH }
+
+    /** What Show picture does: show it, say it needs home (a kept copy), or start the talk again as its mp4 (the rendition plays). */
+    enum Show { PICTURE, NEEDS_HOME, RELOAD }
+
+    static final String TALK = "talk";
+
+    /**
+     * The mode a talk opens in: Read when the person hid the picture, the copy is kept (it has
+     * no picture) or a screen is the target; otherwise Watch and read. {@code saved} is the
+     * remembered stage ({@link TextPrefs#stageOf}); the cover is the page's stage, not the
+     * picture's, so a talk left on the cover opens its text with the picture when chosen.
+     */
+    static Mode opening(TextPrefs.Stage saved, boolean kept, boolean remote) {
+        if (kept || remote) return Mode.READ;
+        return saved == TextPrefs.Stage.READ ? Mode.READ : Mode.BOTH;
+    }
+
+    /** The window turned: Watch and read goes fullscreen in landscape, fullscreen comes back to it upright. */
+    static Mode onRotate(Mode mode, boolean landscape) {
+        return onRotate(mode, landscape, false);
+    }
+
+    /**
+     * As above; {@code wide} (two panes, 840 dp and wider): Watch and read keeps the text in the
+     * main pane and the picture beside it, so landscape does not go fullscreen.
+     */
+    static Mode onRotate(Mode mode, boolean landscape, boolean wide) {
+        if (mode == Mode.BOTH && landscape && !wide) return Mode.WATCH;
+        if (mode == Mode.WATCH && !landscape) return Mode.BOTH;
+        return mode;
+    }
+
+    /**
+     * Each render: Watch that is upright with no fullscreen asked (Exit fullscreen, Back, or the
+     * phone turned back) is Watch and read again. {@code fullscreenAsked}: the Fullscreen icon was
+     * tapped in portrait and the window has not turned yet.
+     */
+    static Mode settle(Mode mode, boolean landscape, boolean fullscreenAsked) {
+        if (mode == Mode.WATCH && !landscape && !fullscreenAsked) return Mode.BOTH;
+        return mode;
+    }
+
+    /**
+     * The mode shown: Read whenever there is no picture to show here (kept copy, a screen is the
+     * target, or the stream is the sound-only rendition), whatever was chosen.
+     */
+    static Mode effective(Mode chosen, boolean kept, boolean remote, boolean pictureInStream) {
+        if (kept || remote || !pictureInStream) return Mode.READ;
+        return chosen == null ? Mode.BOTH : chosen;
+    }
+
+    /**
+     * Whether the talk wants a surface: Watch and read while the text stage is up, or Watch
+     * (fullscreen is the cover stage's layout). {@code mode} is the {@link #effective} one.
+     */
+    static boolean wantsSurface(Mode mode, boolean textStageUp) {
+        return mode == Mode.WATCH || (mode == Mode.BOTH && textStageUp);
+    }
+
+    /** A talk's video track is decoded only while a picture stage shows it on an attached surface. */
+    static boolean videoTrackOn(Mode mode, boolean attached) {
+        return attached && mode != Mode.READ;
+    }
+
+    /** For any item: a talk follows {@link #videoTrackOn(Mode, boolean)}; anything else has its video track (a film after a talk). */
+    static boolean videoTrackOn(boolean talk, Mode mode, boolean attached) {
+        return !talk || videoTrackOn(mode, attached);
+    }
+
+    /** The word kept in {@code stage.text.talk} for a text stage in this mode: never watch. */
+    static String remembered(Mode mode) {
+        return TextPrefs.word(mode == Mode.READ ? TextPrefs.Stage.READ : TextPrefs.Stage.BOTH);
+    }
+
+    /** {@code player.stage}'s word for the mode (spec 14.1). */
+    static String stageWord(Mode mode) {
+        switch (mode) {
+            case READ: return "text";
+            case WATCH: return "picture-full";
+            default: return "text+picture";
+        }
+    }
+
+    /**
+     * The talk's sound alone (spec 7.6): the same address with {@code stream=audio}, once. The
+     * payload has the same rule ({@code Track.withRendition}).
+     */
+    static String renditionUrl(String url) {
+        if (url == null) return "";
+        int hash = url.indexOf('#');
+        String base = hash < 0 ? url : url.substring(0, hash);
+        String frag = hash < 0 ? "" : url.substring(hash);
+        int q = base.indexOf('?');
+        if (q >= 0) {
+            for (String pair : base.substring(q + 1).split("&")) if ("stream=audio".equals(pair)) return url;
+            return base + "&stream=audio" + frag;
+        }
+        return base + "?stream=audio" + frag;
+    }
+
+    /** Whether the next start of a talk asks for its sound-only rendition: the remembered talk stage is Read (spec 7.5). */
+    static boolean asksRendition(String saved) {
+        return saved != null && TextPrefs.stageOf(saved, TALK) == TextPrefs.Stage.READ;
+    }
+
+    /** Show picture: a kept copy has none (its words), the rendition is started again as the mp4, else the picture. */
+    static Show onShowPicture(boolean kept, boolean pictureInStream) {
+        if (kept) return Show.NEEDS_HOME;
+        return pictureInStream ? Show.PICTURE : Show.RELOAD;
+    }
+
+    /**
+     * The play request that starts a talk again as its mp4 (Show picture over the sound alone):
+     * the talk inside its list when it has one (so the list stays queued), else the talk alone.
+     */
+    static String reloadId(String contentId, String listId) {
+        String list = listId == null ? "" : listId;
+        return "p:" + contentId + (list.contains(":") ? "|" + list : "");
+    }
+
+    /** Media3's decoder errors (PlaybackException ERROR_CODE_DECODER_INIT_FAILED .. ERROR_CODE_DECODING_FORMAT_UNSUPPORTED). */
+    static final int DECODER_FIRST = 4001, DECODER_LAST = 4005;
+
+    /**
+     * A player error while a talk's picture shows: when it is a decoder's (the picture's codec)
+     * and the picture has not failed already on this item, the picture is given up (its track off)
+     * and the sound goes on (spec 12: "the sound goes on"). Anything else, or a second failure, is
+     * the player's error as for any item.
+     */
+    static boolean keepsSound(int errorCode, boolean pictureShown, boolean pictureFailedAlready) {
+        return pictureShown && !pictureFailedAlready && errorCode >= DECODER_FIRST && errorCode <= DECODER_LAST;
+    }
+
+    /**
+     * Whether what shows is a film for the small window, leaving and the video screen-on rule:
+     * a picture that is up, and never a talk's (spec 7.1: no PiP, the reading rule keeps the screen on).
+     */
+    static boolean film(boolean pictureUp, String textKind, boolean picture) {
+        return pictureUp && !picture && !TALK.equals(textKind);
+    }
+
+    /**
+     * Whether the preloader may open an item's stream ahead. Never a talk's: its mp4 and its
+     * rendition share one cache key (the content id, so a kept copy is found however it was
+     * resolved), and a head warmed from one must never be read in front of the other.
+     */
+    static boolean preloadsMedia(String textKind) {
+        return !TALK.equals(textKind);
+    }
+}
