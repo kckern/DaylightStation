@@ -1,6 +1,6 @@
 /**
  * YouTubeSharedVideoSource — the share router's YouTube source
- * (ISharedVideoSource): recognises a YouTube video link in shared text and
+ * (ISharedMediaSource): recognises a YouTube video link in shared text and
  * fetches the video through the fetch chain (the VPN fetch service, then the
  * app's own yt-dlp). When it cannot be fetched, it streams from `youtube:<id>`.
  *
@@ -20,7 +20,7 @@
  * Reference: __docs/reference/core/share.md
  */
 import { YouTubeVideoId } from "../../../../../../__capabilities/content-catalog/server/domain/value-objects/YouTubeVideoId.mjs";
-import { ISharedVideoSource } from "../../../../../../__app_modules/media/media/server/application/share/ports/ISharedVideoSource.mjs";
+import { ISharedMediaSource } from "../../../../../../__app_modules/media/media/server/application/share/ports/ISharedMediaSource.mjs";
 import { isPrivateHost } from '#system/utils/privateHost.mjs';
 import { youtubeListContentId, isRealPlaylistId } from './YouTubeContentSource.mjs';
 
@@ -133,7 +133,7 @@ export function safeThumbnail(raw, videoId) {
   return ytimgThumbnail(videoId);
 }
 
-export class YouTubeSharedVideoSource extends ISharedVideoSource {
+export class YouTubeSharedVideoSource extends ISharedMediaSource {
   /** An untitled video from this source, until its title is known. */
   get label() { return 'YouTube video'; }
   /** The hosts this source's thumbnails come from (the relay fetches nothing else for it). */

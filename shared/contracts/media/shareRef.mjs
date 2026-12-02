@@ -8,6 +8,8 @@
  *   load query (backend -> screen, WebSocket params AND a cold screen's URL, so flat strings):
  *     shareJob=<job id>            a single share
  *     sharePlaylist=<playlist id>  a shared playlist (each item's job is asked when the queue reaches it)
+ *     shareResume=1                 the items keep their own resume (a shared book plays from its playhead);
+ *                                   without it every item of a share plays from its start
  *   queue item (`item.share`, set by the Player on every item the load produced):
  *     { jobId: string|null, playlist: { id, index }|null, origin?: object }
  *   session snapshot (`currentItem.share`): the item's share, and while the intro holds the request
@@ -19,15 +21,20 @@
  */
 export const SHARE_JOB_PARAM = 'shareJob';
 export const SHARE_PLAYLIST_PARAM = 'sharePlaylist';
-export const SHARE_PARAMS = Object.freeze([SHARE_JOB_PARAM, SHARE_PLAYLIST_PARAM]);
+export const SHARE_RESUME_PARAM = 'shareResume';
+export const SHARE_PARAMS = Object.freeze([SHARE_JOB_PARAM, SHARE_PLAYLIST_PARAM, SHARE_RESUME_PARAM]);
+
+/** A flag as a query carries it ('1', 'true') or as an object does (true, 1). */
+const isOn = (v) => v === true || v === 1 || v === '1' || v === 'true';
 
 /** An id a share names: short, url-safe (job `s<hex>`, playlist `pl-<hex>`). */
 const SHARE_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const idOrNull = (v) => (typeof v === 'string' && SHARE_ID.test(v) ? v : null);
 
 /**
- * The load query keys for a share (`{ jobId }` or `{ playlist }`); `{}` for none.
- * @param {{ jobId?: string|null, playlist?: string|null }|null|undefined} share
+ * The load query keys for a share (`{ jobId }` or `{ playlist }`, and `resume: true` for one whose items keep their
+ * own resume); `{}` for none.
+ * @param {{ jobId?: string|null, playlist?: string|null, resume?: boolean }|null|undefined} share
  */
 export function shareQuery(share) {
   const jobId = idOrNull(share?.jobId);
@@ -35,18 +42,20 @@ export function shareQuery(share) {
   return {
     ...(jobId ? { [SHARE_JOB_PARAM]: jobId } : {}),
     ...(playlist ? { [SHARE_PLAYLIST_PARAM]: playlist } : {}),
+    ...((jobId || playlist) && share?.resume === true ? { [SHARE_RESUME_PARAM]: '1' } : {}),
   };
 }
 
 /**
  * The share a load's params name (a WebSocket command's params, a URL's query, a Player's play/queue prop), or null.
- * @returns {{ jobId: string|null, playlist: string|null }|null}
+ * @returns {{ jobId: string|null, playlist: string|null, resume?: true }|null}
  */
 export function shareFromParams(params) {
   if (!params || typeof params !== 'object') return null;
   const jobId = idOrNull(params[SHARE_JOB_PARAM]);
   const playlist = idOrNull(params[SHARE_PLAYLIST_PARAM]);
-  return jobId || playlist ? { jobId, playlist } : null;
+  if (!jobId && !playlist) return null;
+  return { jobId, playlist, ...(isOn(params[SHARE_RESUME_PARAM]) ? { resume: true } : {}) };
 }
 
 /**
@@ -68,11 +77,14 @@ export function itemShare(share, index, origin = null) {
 /**
  * Each item the load produced, with its share (a new array; items without a share are returned as they are).
  * A shared item plays from its start (`resume: false`), as a share always has: what plays is what was shared, not
- * the household's playhead of that video (a later menu play of the same id resumes as usual).
+ * the household's playhead of that video (a later menu play of the same id resumes as usual). A share that keeps
+ * its items' own resume (`share.resume`, a shared book) leaves each item's `resume` as it was.
  */
 export function withItemShares(items, share, origin = null) {
   if (!share || !Array.isArray(items)) return items;
-  return items.map((item, i) => (item && typeof item === 'object' ? { ...item, resume: false, share: itemShare(share, i, origin) } : item));
+  return items.map((item, i) => (item && typeof item === 'object'
+    ? { ...item, ...(share.resume ? {} : { resume: false }), share: itemShare(share, i, origin) }
+    : item));
 }
 
 /** A queue item's or snapshot item's share, read defensively (anything malformed is no share). */

@@ -95,6 +95,7 @@
 .cf-rail__plays:hover { color: var(--ds-text-high); }
 .cf-rail__plays[aria-selected="true"] { color: var(--ds-text-high); border-bottom-color: var(--ds-text-high); }
 .cf-rail__plays[aria-selected="true"] .cf-rail__in { font-weight: 700; }
+.cf-rail__back { margin-left: var(--ds-space-xs); padding-left: var(--ds-space-sm); border-left: 1px solid var(--ds-text-low); font-weight: 400; color: var(--ds-text-mid); }
 .cf-rail__count { font-variant-numeric: tabular-nums; color: var(--ds-text-low); }
 // Keyboard focus: a ring inside the shape (an outline on the button itself would be clipped away).
 .cf-rail button:focus { outline: none; }

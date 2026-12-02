@@ -5,7 +5,8 @@ import { OLD_SILVER_POLICY } from '../../../../../../../shared/music/__fixtures_
 
 const segment = (index, bars = 4, parts = ['rh', 'lh']) => ({ id: `m${index * 4}-${index * 4 + bars - 1}`, inMeasure: index * 4, outMeasure: index * 4 + bars - 1,
   printedMeasures: [index * 4 + 1, index * 4 + bars], barLabel: `Bars ${index * 4 + 1}–${index * 4 + bars}`, playableParts: parts });
-const planOf = (count, parts) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'f', certification: OLD_SILVER_POLICY, segments: Array.from({ length: count }, (_, index) => segment(index, 4, parts)) });
+// `hold`: the overnight Gold hold (`goldHoldOvernight`, off by default).
+const planOf = (count, parts, hold = false) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'f', certification: { ...OLD_SILVER_POLICY, goldHoldOvernight: hold }, segments: Array.from({ length: count }, (_, index) => segment(index, 4, parts)) });
 const pass = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1, placement: 1 }, diagnostics: { expected_notes: 8, matched_notes: 8 } };
 const earn = (plan, state, passage, skill, id) => applyCoachEvent(state, { id, type: 'outcome', result: pass,
   task: plan.tasks.find((task) => task.passageId === passage && task.skill === skill) }, { plan, now: '2026-11-18T20:00:00.000Z', dayKey: '2026-11-18' });
@@ -107,8 +108,8 @@ describe('the path', () => {
     expect(railModel({ segments: projection.segments, projection: { ...projection, recommended: null }, selectedId: null }).target.kind).toBe('again');
   });
 
-  it('on the day the piece got Silver the target rests and the caption says Gold opens tomorrow', () => {
-    const plan = planOf(2);
+  it('with the overnight hold on, on the day the piece got Silver the target rests and the caption says Gold opens tomorrow', () => {
+    const plan = planOf(2, undefined, true);
     const state = earn(plan, bronze(plan, null, ['m0-3', 'm4-7']), 'join:m0-3:m4-7', 'silver', 'j');
     const rail = model(plan, state);
     expect(rail.lap).toBe('gold');
@@ -156,9 +157,9 @@ describe('the path', () => {
   });
 
   it('has no joins for a one-passage piece, whose Bronze is the piece played through', () => {
-    const plan = planOf(1); const state = earn(plan, null, 'm0-3', 'silver', 'a');
+    const plan = planOf(1, undefined, true); const state = earn(plan, null, 'm0-3', 'silver', 'a');
     const rail = model(plan, state);
-    // Piece Silver today: nothing is next until Gold opens tomorrow, and the target rests on A.
+    // Piece Silver today, the overnight hold on: nothing is next until Gold opens tomorrow, and the target rests on A.
     expect(path(rail)).toBe('A:silver>');
     expect(rail).toMatchObject({ caption: 'Gold opens tomorrow', target: { kind: 'rest' } });
     expect(rail.cards).toHaveLength(1);

@@ -68,6 +68,8 @@ describe('the Gold lap is one interleaved order for every piece', () => {
   });
 
   it('a never-held piece uses the same interleaved order', () => {
+    // With the overnight Gold hold on (off by default).
+    const plan = planOf(8, { goldHoldOvernight: true });
     let state = undefined;
     for (const id of allIds) state = checks(state, plan, id, id.startsWith('join:') ? 1 : 2);
     expect(view(plan, state).segments.some((s) => s.silverGated)).toBe(false);

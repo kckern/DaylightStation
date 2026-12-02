@@ -737,8 +737,8 @@ states are written. A one-passage piece has no joins; its Bronze is piece Silver
    goes to the back. A join with no Silver yet (the piece was played through first) is a stop on its next Silver
    step once both its halves have Gold. The target is ONE value, `projection.recommended` with `piece.nextPassageId` (null
    before piece Silver), and the passage rail, the home strip and the step after a celebration read only
-   those. The rhythm and metronome steps are Gold-lap steps. The Gold steps are not recommended on the
-   day the piece got Silver; see [Consolidation](#consolidation-gold-the-day-after-piece-silver-and-the-warm-up-r4).
+   those. The rhythm and metronome steps are Gold-lap steps. With `certification.goldHoldOvernight: true` (off by
+   default) the Gold steps are not recommended on the day the piece got Silver; see [Consolidation](#consolidation-gold-the-day-after-piece-silver-and-the-warm-up-r4).
 4. **Diamond**: Polish.
 
 `projectCoach` exposes `lap` (`bronze | silver | gold | diamond`) and `lapProgress`
@@ -862,6 +862,7 @@ sheetmusic:
         wide:    { cleanliness: 0.9, checkPasses: 1 }
       flower:
         after: both-hands  # when a passage is partway: both-hands | together | first-step
+      goldHoldOvernight: false  # true: no Gold step is recommended until the day after piece Silver (Consolidation)
     goldTempos: [50, 70, 85, 100]  # the Gold ladder's speeds: ascending, 1-100, the last 100
     minBpm: 60                     # no rung plays slower than this (lifted at the score's tempo)
     tomatoes: learners             # tomatoes on passages not started: learners | everyone | nobody
@@ -871,7 +872,7 @@ sheetmusic:
 ```
 
 Invalid values use these defaults (cleanliness finite, above 0 and at most 1; passes and `after` whole
-numbers). The old flat `silver.cleanliness` and `silver.checkPasses` feed `wide` only, and only while `wide` is
+numbers; `goldHoldOvernight` a boolean). The old flat `silver.cleanliness` and `silver.checkPasses` feed `wide` only, and only while `wide` is
 absent; `allowance: null` turns an allowance off. Policy changes never remove earned credit.
 
 Hands-together free grading reads newly pressed keys only. Releases and keys still
@@ -2584,8 +2585,16 @@ Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `Le
 
 ### Consolidation: Gold the day after piece Silver, and the warm-up (R4)
 
-Timed play on notes learned the same day loads two new demands at once; the next day the notes have settled. So on
-the household day the piece got Silver (the final join's check, or the one passage of a one-passage piece; the day
+**A setting, off by default.** The hold applies only when `sheetmusic.learn.certification.goldHoldOvernight` is `true`
+(it resolves through the same layers as the rest of `certification`: household, category, piece, user; the home desk
+reads household, piece and learner, `GetPianoDesk`). The default is `false` (owner, 2026-12-01): on the evening a piece
+earns Silver the Gold lap is recommended at once, so a held unit goes clean check, **Gold is open**, then its first
+timed step with the metronome; `goldOpensOn` stays null and nothing says "Gold opens tomorrow". Everything below
+describes the hold when it is on. The warm-up (R4) and `goldOnChoice` apply either way. Rule: `normalizeCertification`
+and `projectCoach` (`goldHeld`) in `shared/music/learnCoach.mjs`.
+
+Timed play on notes learned the same day loads two new demands at once; the next day the notes have settled. So, with
+the hold on, on the household day the piece got Silver (the final join's check, or the one passage of a one-passage piece; the day
 is that achievement's `dayKey`, and an achievement without one is not held), the Gold lap's **Gold steps are not recommended**: `projection.gold[unit]` is null
 for every unit and no Gold step becomes `projection.recommended` or `piece.nextPassageId`. What stays recommended
 that day is everything that is not Gold work: a held unit's clean Silver check (`reason: 'silver-bar'`) and a join's
@@ -2600,7 +2609,20 @@ first passage, no token is drawn as next, and the caption reads **Gold opens tom
 home strip says the same words in its what-to-do line (`GetPianoDesk` sends `piece.goldOpensOn`; `nextSkill` in
 `desk/deskModel.js`). Opening a certified unit that day starts its Silver practice (where "Practice Silver" starts,
 `silverReplayStart`), not a Gold step: the toggle (and the office menu's `silver` key) reads **Back to Gold**, and
-choosing it, or picking a Gold set, plays the Gold step the child chose (`LearnCoach.jsx` `goldHeldToday`).
+choosing it, or picking a Gold set, plays the Gold step the child chose (`LearnCoach.jsx` `goldHeldToday`). The coach's
+own recommended non-Gold step on the unit comes before that Silver practice: a held unit (Silver under an older bar)
+opens on its clean check, not on a hands-together replay.
+
+**Choosing Gold on the held day (`goldOnChoice`).** `projectCoach` also returns `goldOnChoice[unit]`: the unit's Gold
+step with the hold set aside, under the same rules as `gold` (the warm-up first if the unit was not played today; a
+rhythm step the child skipped is left out). When nothing is held it is identical to `gold`. The hold still governs
+what is *recommended* (the rail's "Gold opens tomorrow"); `goldOnChoice` is what the kiosk plays once the child is in
+the Gold lane: after **Back to Gold**, and after a clean check that answers **Gold is open** (`reason: 'gold-open'`),
+which puts the child in the Gold lane. A later take never drops the lane back to Silver practice; only the child's own
+choice of a Silver step does. So a held unit on the Silver evening goes check, check, "Gold is open", then its first
+Gold step (for a skipped rhythm step, the first both-hands timed step), with no free note steps in between. Tests:
+`shared/music/learnCoach.consolidation.test.mjs` (`goldOnChoice`) and `LearnCoach.silver.test.jsx` (the evening a
+piece earns Silver).
 
 **The day moves on its own.** The kiosk's projection is made for the household day in `useLearnCoach.js` (`today`),
 refreshed at the next household midnight (a timer) and whenever the page comes back into view (`visibilitychange`),

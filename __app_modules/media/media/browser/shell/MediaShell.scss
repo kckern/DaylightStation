@@ -1112,6 +1112,21 @@ $amber-ink: $on-accent;
   min-width: 0;
 
   > .detail-play-primary:first-child { flex: 1 1 auto; min-width: 0; }
+
+  // Both labels share one grid cell; the spare one is invisible and only
+  // holds the width, so the Shuffle switch never shifts the row.
+  .detail-play-label {
+    display: inline-grid;
+    min-width: 0;
+    > span {
+      grid-area: 1 / 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+  .detail-play-label-spare { visibility: hidden; }
   > .detail-play-choose {
     flex: 0 0 auto;
     min-width: 44px;

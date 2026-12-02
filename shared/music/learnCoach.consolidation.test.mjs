@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
-import { applyCoachEvent, createCoachPlan, projectCoach } from './learnCoach.mjs';
+import { applyCoachEvent, createCoachPlan, normalizeCertification, projectCoach } from './learnCoach.mjs';
 
 // Stage 2 (consolidation): ops:docs/superpowers/plans/2026-12-01-learn-coach-regression-reinforcement.md
 const DAY = '2026-12-01';
 const NEXT_DAY = '2026-12-02';
 const one = [{ id: 'tail', inMeasure: 5, outMeasure: 8, playableParts: ['rh', 'lh'] }];
 const two = [{ id: 'a', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }, { id: 'b', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] }];
-const planOf = (segments = one) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 50 }], certification: OLD_SILVER_POLICY });
+// The overnight Gold hold is a household setting, off by default (`sheetmusic.learn.certification.goldHoldOvernight`).
+// These tests turn it on unless they say otherwise.
+const planOf = (segments = one, { hold = true } = {}) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments, tempoMap: [{ onsetQuarter: 0, bpm: 50 }],
+  certification: { ...OLD_SILVER_POLICY, goldHoldOvernight: hold } });
 const good = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 0.95, placement: 0.9 },
   diagnostics: { expected_notes: 12, matched_notes: 12, wrong_notes: 0, missed_notes: 0 }, spans: {} };
 
@@ -143,7 +146,7 @@ describe('Stage 2 review: the held day, the selection write, the day fallback', 
 
   it('on the Silver day a held unit (Silver under an older bar) is still recommended its clean check, with no Gold and no warm-up', () => {
     const oldPlan = planOf(two);
-    const newPlan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: two, tempoMap: [{ onsetQuarter: 0, bpm: 50 }] });
+    const newPlan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: two, tempoMap: [{ onsetQuarter: 0, bpm: 50 }], certification: { goldHoldOvernight: true } });
     const take = { ...good, criteria: { ...good.criteria, cleanliness: 0.85 } };
     const earned = ['a', 'b', 'join:a:b'].reduce((s, id) => play(s, oldPlan, check(oldPlan, id), take), undefined);
     const { silverBar: _b, silverFails: _f, ...state } = earned;
@@ -186,5 +189,82 @@ describe('Stage 2 review: the held day, the selection write, the day fallback', 
     const p = view(plan, { ...state, achievements: { ...state.achievements, [key]: undated } }, DAY);
     expect(p.goldOpensOn).toBeNull();
     expect(p.gold.tail).not.toBeNull();
+  });
+});
+
+describe('goldOnChoice: the Gold step a child who chooses Gold plays, the hold set aside', () => {
+  it('while Gold is held, `gold` is null and `goldOnChoice` names the Gold step; the hold still governs the recommendation', () => {
+    const plan = planOf();
+    const state = silverOf(undefined, plan, 'tail');
+    const p = view(plan, state, DAY);
+    expect(p.goldOpensOn).toBe(NEXT_DAY);
+    expect(p.gold.tail).toBeNull();
+    expect(p.recommended).toBeNull();
+    // Played free and passed today: no warm-up.
+    expect(p.goldOnChoice.tail).toMatchObject({ passageId: 'tail', track: 'gold', mode: 'cued', skill: 'rhythm' });
+  });
+
+  it('when nothing is held it is identical to `gold`', () => {
+    const plan = planOf(two);
+    const state = silverOf(silverOf(silverOf(undefined, plan, 'a', '2026-11-20'), plan, 'b', '2026-11-20'), plan, 'join:a:b', '2026-11-20');
+    const p = view(plan, state, DAY);
+    expect(p.goldOpensOn).toBeNull();
+    expect(p.gold.a).not.toBeNull();
+    expect(p.goldOnChoice).toEqual(p.gold);
+  });
+
+  it('a unit not played today gets the warm-up first, even while held', () => {
+    const plan = planOf(two);
+    // The passages got Silver on an earlier day; the piece (the final join) today.
+    let state = silverOf(silverOf(undefined, plan, 'a', '2026-11-20'), plan, 'b', '2026-11-20');
+    state = play(play(state, plan, step(plan, 'join:a:b', 'together'), good), plan, step(plan, 'join:a:b', 'silver'), good);
+    const p = view(plan, state, DAY);
+    expect(p.goldOpensOn).toBe(NEXT_DAY);
+    expect(p.gold.a).toBeNull();
+    expect(p.goldOnChoice.a).toMatchObject({ passageId: 'a', reason: 'warm-up', mode: 'free' });
+  });
+
+  it('a rhythm step the child skipped is left out', () => {
+    const plan = planOf();
+    let state = silverOf(undefined, plan, 'tail');
+    state = event(state, plan, { type: 'skip-rhythm', task: step(plan, 'tail', 'rhythm') });
+    const choice = view(plan, state, DAY).goldOnChoice.tail;
+    expect(choice).toMatchObject({ passageId: 'tail', track: 'gold', mode: 'cued' });
+    expect(choice.rhythm).toBeFalsy();
+  });
+});
+
+describe('goldHoldOvernight: the overnight Gold hold is a setting, off by default', () => {
+  it('defaults to off, and is on only when set to true', () => {
+    expect(normalizeCertification(undefined).goldHoldOvernight).toBe(false);
+    expect(normalizeCertification({ goldHoldOvernight: 'yes' }).goldHoldOvernight).toBe(false);
+    expect(normalizeCertification({ goldHoldOvernight: true }).goldHoldOvernight).toBe(true);
+    expect(createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: one }).certification.goldHoldOvernight).toBe(false);
+  });
+
+  it('off: on the evening the piece got Silver Gold is recommended at once and nothing says "opens tomorrow"', () => {
+    const plan = planOf(one, { hold: false });
+    const state = silverOf(undefined, plan, 'tail');
+    const p = view(plan, state, DAY);
+    expect(p.piece.pieceSilver).toBe(true);
+    expect(p.goldOpensOn).toBeNull();
+    expect(p.gold.tail).toMatchObject({ passageId: 'tail', track: 'gold', mode: 'cued', skill: 'rhythm' });
+    expect(p.recommended.key).toBe(p.gold.tail.key);
+    expect(p.goldOnChoice).toEqual(p.gold);
+  });
+
+  it('off: a held unit (Silver under an older bar) is recommended its clean check, and once the bar is met its Gold step the same evening', () => {
+    const oldPlan = planOf(two, { hold: false });
+    const newPlan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: two, tempoMap: [{ onsetQuarter: 0, bpm: 50 }] });
+    const check = (plan, id) => plan.tasks.find((t) => t.passageId === id && t.assist === 'none');
+    const take = { ...good, criteria: { ...good.criteria, cleanliness: 0.85 } };
+    const earned = ['a', 'b', 'join:a:b'].reduce((s, id) => play(s, oldPlan, check(oldPlan, id), take), undefined);
+    const { silverBar: _b, silverFails: _f, ...held } = earned;
+    expect(view(newPlan, held, DAY)).toMatchObject({ goldOpensOn: null, recommended: { passageId: 'a', assist: 'none', reason: 'silver-bar' } });
+    const clean = { ...good, criteria: { ...good.criteria, cleanliness: 1 } };
+    const met = play(play(held, newPlan, check(newPlan, 'a'), clean), newPlan, check(newPlan, 'a'), clean);
+    const p = view(newPlan, met, DAY);
+    expect(p.goldOpensOn).toBeNull();
+    expect(p.gold.a).toMatchObject({ passageId: 'a', track: 'gold', mode: 'cued' });
   });
 });

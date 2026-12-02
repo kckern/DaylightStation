@@ -98,6 +98,25 @@ public class ShareMatchTest {
         assertFalse(m.holds("youtube:a", share("{\"jobId\":\"" + JOB + "\",\"playlist\":{\"id\":\"pl-1a2b3c4d\",\"index\":0}}")));
     }
 
+    // A direct share (a Libby book) plays its parts under their own ids ("libby:loan/1/2/part/b"), each marked with
+    // the job that brought it; the share's own id is the book ("libby:loan/1/2").
+    @Test public void aDirectShareLandsAsAnyPartOfItsBookWithItsJob() throws Exception {
+        ShareMatch m = ShareMatch.of(JOB, "libby:loan/1/2");
+        ShareRef ours = share("{\"jobId\":\"" + JOB + "\"}");
+        assertTrue(m.holds("libby:loan/1/2/part/b", ours));
+        assertTrue(m.holds("libby:loan/1/2", ours));
+        assertFalse("the same part from a menu", m.holds("libby:loan/1/2/part/b", null));
+        assertFalse("another book whose id begins the same", m.holds("libby:loan/1/22/part/b", ours));
+        assertFalse("another share's part", m.holds("libby:loan/1/2/part/b", share("{\"jobId\":\"s999999999999\"}")));
+    }
+
+    @Test public void theStartingFrameLandsOnADirectSharesPart() throws Exception {
+        Starting s = Starting.share(NowPlayingActivity.LOCAL, 0, "p:share:" + JOB, "A book", "An author", "");
+        s.shareMatch = ShareMatch.of(JOB, "libby:loan/1/2");
+        assertTrue(s.landed("libby:loan/1/2/part/b", "", false, true, false, false, false, share("{\"jobId\":\"" + JOB + "\"}")));
+        assertFalse("unmarked, it is not the share", s.landed("libby:loan/1/2/part/b", "", false, true, true, true, true, null));
+    }
+
     // ── the Starting frame lands by it ──────────────────────────────────────
 
     @Test public void theStartingFrameLandsOnlyOnTheShare() throws Exception {

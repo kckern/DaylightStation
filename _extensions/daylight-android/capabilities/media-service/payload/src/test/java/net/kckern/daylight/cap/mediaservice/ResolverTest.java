@@ -391,6 +391,7 @@ public class ResolverTest {
         assertTrue(Ephemeral.isShare(r.tracks.get(0).id));
         assertTrue(r.tracks.get(0).video);
         assertTrue(r.tracks.get(0).url.endsWith("/api/v1/share/jobs/s0123456789ab/media"));
+        assertEquals("s0123456789ab", r.tracks.get(0).shareJob);
         ShareCanonical.clearForTests();
     }
 
@@ -414,5 +415,111 @@ public class ResolverTest {
         assertEquals("youtube:abc123", ShareCanonical.of("share:s0123456789ab"));
         assertEquals("only a job's id is looked up", "", ShareCanonical.of("youtube:abc123"));
         ShareCanonical.clearForTests();
+    }
+
+    // A direct share (a Libby book): /play share:<job> answers the part in progress under its own id, at its place, and
+    // /queue share:<job> the book's parts under their own ids (share.md, "Direct sources").
+    private static final String JOB = "s0123456789ab";
+    private static final String LOAN = "libby:loan/1/2";
+    private static String part(String key, int resume) {
+        return "{\"contentId\":\"" + LOAN + "/part/" + key + "\",\"title\":\"Part " + key + "\",\"mediaType\":\"audio\","
+                + "\"mediaUrl\":\"/api/v1/proxy/libby/" + key + "\",\"duration\":3600,\"resumable\":true"
+                + (resume > 0 ? ",\"resumePosition\":" + resume : "") + "}";
+    }
+    private static final String DIRECT_PARTS = "{\"items\":[" + part("a", 0) + "," + part("b", 300) + "," + part("c", 0) + "]}";
+
+    @Test public void aDirectShareQueuesItsBookUnderThePartsOwnIdsMarkedWithItsJob() throws Exception {
+        ShareCanonical.clearForTests();
+        api.responses.put("play share:" + JOB, part("b", 300));
+        api.responses.put("queue share:" + JOB, DIRECT_PARTS);
+        Resolver.Resolved r = resolve("p:share:" + JOB);
+        assertEquals(Arrays.asList(LOAN + "/part/a", LOAN + "/part/b", LOAN + "/part/c"), ids(r));
+        assertEquals(1, r.startIndex);
+        assertEquals(300_000, r.startPositionMs);
+        for (Track t : r.tracks) {
+            assertEquals("each part says which share brought it (the Starting frame lands by it)", JOB, t.shareJob);
+            assertEquals(JOB, t.toJson().getString("shareJob"));
+            assertFalse("a part keeps its place: never ephemeral", Ephemeral.isShare(t.id));
+        }
+    }
+
+    @Test public void aDirectShareHomeForgotQueuesTheBookFromItsOwnIdAndKeepsThePartsIds() throws Exception {
+        ShareCanonical.clearForTests();
+        ShareCanonical.note(JOB, LOAN);
+        // Asked with resume=false, /play names no place: the book's queue does.
+        api.responses.put("play " + LOAN + "?resume=false", part("b", 0));
+        api.responses.put("queue " + LOAN, DIRECT_PARTS);
+        Resolver.Resolved r = resolve("p:share:" + JOB);
+        assertEquals("the whole book, not one part renamed to the share", Arrays.asList(LOAN + "/part/a", LOAN + "/part/b", LOAN + "/part/c"), ids(r));
+        assertEquals(1, r.startIndex);
+        assertEquals(300_000, r.startPositionMs);
+        for (Track t : r.tracks) {
+            assertEquals(JOB, t.shareJob);
+            assertFalse("progress is kept: no part is under the share's id", Ephemeral.isShare(t.id));
+        }
+        ShareCanonical.clearForTests();
+    }
+
+    @Test public void aPlainIdIsNeverMarkedWithAShare() throws Exception {
+        for (Track t : resolve("c:plex:10").tracks) {
+            assertEquals("", t.shareJob);
+            assertFalse(t.toJson().has("shareJob"));
+        }
+    }
+
+    @Test public void aDirectShareWhoseQueueIsEmptyPlaysTheAnsweredPartAloneUnderItsOwnId() throws Exception {
+        ShareCanonical.clearForTests();
+        api.responses.put("play share:" + JOB, part("b", 300));
+        api.responses.put("queue share:" + JOB, "{\"items\":[]}");
+        Resolver.Resolved r = resolve("p:share:" + JOB);
+        assertEquals(Collections.singletonList(LOAN + "/part/b"), ids(r));
+        assertEquals(300_000, r.startPositionMs);
+        assertEquals(JOB, r.tracks.get(0).shareJob);
+    }
+
+    @Test public void aDirectShareWhoseQueueIsRefusedPlaysTheAnsweredPartAlone() throws Exception {
+        ShareCanonical.clearForTests();
+        api.responses.put("play share:" + JOB, part("b", 300));   // no queue answer: refused (404)
+        Resolver.Resolved r = resolve("p:share:" + JOB);
+        assertEquals(Collections.singletonList(LOAN + "/part/b"), ids(r));
+        assertEquals(300_000, r.startPositionMs);
+        assertEquals(JOB, r.tracks.get(0).shareJob);
+        assertFalse(Ephemeral.isShare(r.tracks.get(0).id));
+    }
+
+    @Test public void aForgottenDirectShareWhoseQueueIsEmptyOrRefusedPlaysThePartAloneUnderItsOwnId() throws Exception {
+        ShareCanonical.clearForTests();
+        ShareCanonical.note(JOB, LOAN);
+        api.responses.put("play " + LOAN + "?resume=false", part("b", 0));
+        Resolver.Resolved refused = resolve("p:share:" + JOB);
+        assertEquals("never renamed to the share: its place is kept", Collections.singletonList(LOAN + "/part/b"), ids(refused));
+        assertEquals(JOB, refused.tracks.get(0).shareJob);
+        api.responses.put("queue " + LOAN, "{\"items\":[]}");
+        Resolver.Resolved empty = resolve("p:share:" + JOB);
+        assertEquals(Collections.singletonList(LOAN + "/part/b"), ids(empty));
+        assertEquals(JOB, empty.tracks.get(0).shareJob);
+        ShareCanonical.clearForTests();
+    }
+
+    @Test public void aForgottenDirectShareWithAnExplicitPositionDoesNotTakeTheQueuesPlace() throws Exception {
+        ShareCanonical.clearForTests();
+        ShareCanonical.note(JOB, LOAN);
+        api.responses.put("play " + LOAN + "?resume=false", part("b", 0));
+        api.responses.put("queue " + LOAN, DIRECT_PARTS);
+        Resolver.Resolved r = Resolver.resolve(Collections.singletonList("p:share:" + JOB), 0, true, api, backend, "s");
+        assertEquals(LOAN + "/part/b", r.tracks.get(r.startIndex).id);
+        assertEquals("the caller names the place", 0, r.startPositionMs);
+        ShareCanonical.clearForTests();
+    }
+
+    @Test public void onlyTheShareIdsTracksAreMarkedInARequestOfSeveralIds() throws Exception {
+        ShareCanonical.clearForTests();
+        api.responses.put("play share:" + JOB, part("b", 300));
+        api.responses.put("queue share:" + JOB, DIRECT_PARTS);
+        api.responses.put("play plex:11", "{\"contentId\":\"plex:11\",\"title\":\"One\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/11\",\"duration\":100}");
+        Resolver.Resolved r = resolve("p:plex:11", "p:share:" + JOB, "c:plex:10");
+        assertEquals(Arrays.asList("plex:11", LOAN + "/part/a", LOAN + "/part/b", LOAN + "/part/c", "plex:11", "plex:12"), ids(r));
+        String[] want = { "", JOB, JOB, JOB, "", "" };
+        for (int i = 0; i < want.length; i++) assertEquals("track " + i, want[i], r.tracks.get(i).shareJob);
     }
 }

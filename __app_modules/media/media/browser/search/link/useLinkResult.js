@@ -1,5 +1,5 @@
-// A pasted YouTube link (or a bare video id) in Media's search box: ONE result
-// for that video above the normal results, played ON A SCREEN as a share.
+// A pasted link (a YouTube video or bare video id, a Libby book) in Media's search
+// box: ONE result for it above the normal results, played ON A SCREEN as a share.
 //
 //   words ─► linkCandidate (an http(s) URL in them, or exactly an 11-char id)
 //        ─► GET /api/v1/share/preview (debounced, aborted when the words change)
@@ -26,7 +26,7 @@ import { fetchLinkPreview, fetchShareTargets, playLinkOn } from "./shareLinkApi.
 export const LINK_PREVIEW_DEBOUNCE_MS = 350;
 export const LINK_ITEM_PREFIX = 'share-link:';
 const PLAY_KIND = 'linkPlayOn:';
-const VIDEO = Object.freeze({ mediaType: 'video' });
+const KIND = Object.freeze({ video: Object.freeze({ mediaType: 'video' }), audio: Object.freeze({ mediaType: 'audio' }) });
 
 let _logger;
 function logger() {
@@ -98,7 +98,9 @@ export function useLinkResult(text, { debounceMs = LINK_PREVIEW_DEBOUNCE_MS, api
     () => linkDestinations(targets, devices ?? [], (device) => deviceName(device)),
     [targets, devices],
   );
-  const preferred = destinationFor(VIDEO).targetIds;
+  // The screen ▶ would use for this kind of thing (a video, or a book heard).
+  const kindItem = KIND[card?.mediaKind] ?? KIND.video;
+  const preferred = destinationFor(kindItem).targetIds;
   const primary = useMemo(() => primaryDestination(destinations, preferred), [destinations, preferred]);
 
   const from = identity?.name && !isPlaceholderName(identity.name) ? identity.name : null;
@@ -110,7 +112,7 @@ export function useLinkResult(text, { debounceMs = LINK_PREVIEW_DEBOUNCE_MS, api
     calls.playLinkOn(url, dest.target, { from }).then((result) => {
       if (result?.ok) {
         logger().info('search.link.played', { ...fields, target: dest.target, jobId: result.jobId ?? null });
-        recordPlay(VIDEO, [dest.deviceId]);
+        recordPlay(kindItem, [dest.deviceId]);
         setSend((s) => (s?.url === url && s.target === dest.target ? { ...s, phase: 'sent' } : s));
       } else {
         logger().warn('search.link.play-failed', { ...fields, target: dest.target, status: result?.status ?? null, error: result?.error ?? null });
@@ -120,7 +122,7 @@ export function useLinkResult(text, { debounceMs = LINK_PREVIEW_DEBOUNCE_MS, api
       logger().warn('search.link.play-failed', { ...fields, target: dest.target, error: error?.message ?? null });
       setSend((s) => (s?.url === url && s.target === dest.target ? { ...s, phase: 'failed' } : s));
     });
-  }, [url, calls, from, recordPlay]);
+  }, [url, calls, from, recordPlay, kindItem]);
 
   const onAction = useCallback((kind) => {
     if (typeof kind !== 'string' || !kind.startsWith(PLAY_KIND)) return false;
@@ -140,7 +142,7 @@ export function useLinkResult(text, { debounceMs = LINK_PREVIEW_DEBOUNCE_MS, api
       id: `${LINK_ITEM_PREFIX}${url}`,
       title: card.title,
       thumbnail: card.thumbnail,
-      mediaType: 'video',
+      mediaType: card.mediaKind,
       itemType: 'leaf',
       linkProvider: card.provider,
       subtitle: status ?? line,

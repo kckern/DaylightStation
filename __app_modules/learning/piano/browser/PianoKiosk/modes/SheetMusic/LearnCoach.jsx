@@ -267,7 +267,10 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const recommended = allowed(coach.projection.recommended?.passageId === segment.id ? coach.projection.recommended : null);
   const certification = projected?.certification ?? {};
   const goldDrill = allowed(coach.projection.goldResume?.passageId === segment.id ? coach.projection.goldResume : null);
-  const goldNext = coach.projection.gold?.[segment.id] ?? null;
+  // While Gold is held (the piece got Silver today) the coach names no Gold step; a child in the Gold lane (who chose "Back to
+  // Gold", or whose check just opened Gold) plays the unit's Gold step with the hold set aside (`goldOnChoice`: warm-up first
+  // if not played today, a skipped rhythm step left out), never the first undone step.
+  const goldNext = coach.projection.gold?.[segment.id] ?? (lane === 'gold' ? coach.projection.goldOnChoice?.[segment.id] : null) ?? null;
   const silverTask = projected?.skills.find((skill) => skill.assist === 'none') ?? null;
   // Silver played again: the unit is certified, so the coach would hand over Gold. The child's own choice holds the Silver lap.
   const replayStart = certification.silver ? silverReplayStart(projected, access) : null;
@@ -283,8 +286,10 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   // chose Gold here ("Go for Gold", a Gold set on the strip) keeps that choice, and the review stays queued.
   const dueReviews = coach.projection.dueReviews ?? EMPTY_LIST;
   const thisReview = dueReviews.find((item) => item.passageId === segment.id) ?? null;
-  // Only a Silver replay the child chose beats the review; the replay a held Gold day opens on comes after it.
-  const next = (replayKey ? replayTask : null) ?? (lane === 'gold' ? goldFirst : null) ?? thisReview ?? replayTask ?? silverNext ?? goldFirst
+  // Only a Silver replay the child chose beats the review; the replay a held Gold day opens on comes after it, and after the
+  // coach's own recommended non-Gold step here (a held unit's clean check): that check is how Gold opens (2026-12-01).
+  const recommendedHere = recommended && !isGoldWork(recommended) ? recommended : null;
+  const next = (replayKey ? replayTask : null) ?? (lane === 'gold' ? goldFirst : null) ?? thisReview ?? recommendedHere ?? replayTask ?? silverNext ?? goldFirst
     ?? projected?.skills.find((task) => !task.ready)
     ?? (coach.projection.review?.passageId === segment.id ? coach.projection.review : null) ?? segment.tasks?.at(-1) ?? null;
   const task = run ?? selected ?? next;
@@ -387,7 +392,9 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       completeness: roundScore(raw.criteria?.completeness), cleanliness: roundScore(raw.criteria?.cleanliness), placement: roundScore(raw.criteria?.placement) });
     coach.record(played, raw);
     if (!live.current) return;
-    setLane(inGoldLane(played) ? 'gold' : null);
+    // A check that opens Gold ("Gold is open") puts the child in the Gold lane. A take outside the Gold lane keeps the lane the
+    // child chose (begin sets it), so later takes never drop a child who is going for Gold back onto held-day Silver practice.
+    setLane((was) => (inGoldLane(played) || message.reason === 'gold-open' ? 'gold' : was));
     // Two misses in a row at a chosen tempo go back to the step's own; two on the rhythm step offer the skip.
     const missed = (misses[step.key] ?? 0) + 1;
     setMisses((counts) => ({ ...counts, [step.key]: passed ? 0 : missed }));

@@ -555,12 +555,23 @@ The widget provider validates widget ownership before recording an assignment.
 It preserves an existing assignment when a late placement callback arrives.
 
 **Destination: this phone or a hub speaker** (`WidgetTarget`). Almost every widget plays
-on the phone, so the chooser stays a playlist picker: when the cached target list
-(`daylight.home` `screens`) holds at least one `type: speaker` target, the count row gets
-a quiet **On this phone ▾** chip after **Sort ▾**. Its list is **This phone** (checked by
-default), then each speaker by name; a speaker whose session read answers 503 or 404 is
-marked **Off** (still listed); the speakers are read in parallel within 3 s and an open
-list is redrawn once, after every read is done, only if a speaker turned out off. A new placement starts on This phone; reconfiguring a
+on the phone, so the chooser stays a playlist picker: when the household has at least one
+`type: speaker` target, the count row gets a quiet **On this phone ▾** chip after
+**Sort ▾**. The chooser attaches the payload when it opens (`ShellStart.ensure`, so a cold
+process finds it), draws first from the cached target list (`daylight.home` `screens`),
+then reads the household's list from the payload (the `screens` op, the same one Browse's
+Play on reads, off the main thread, 6 s) and replaces both the chooser's list and the
+cache with it: a renamed speaker takes its new name, a removed one goes, a new one
+appears. A destination list already open is not redrawn under the finger: the next open
+shows the new list, and a pick from the open one is checked against it (a speaker that
+left the list picks This phone; `WidgetTarget.pickable`). The cache is only a first paint;
+before this it was refreshed only when Browse's Play on picker opened, so an old phone
+could list a speaker under a name it no longer had. If the read does not answer, the
+cached list stays. Its list is **This phone** (checked by default), then each speaker by
+name; a speaker whose session read answers 503 or 404 is marked **Off** (still listed);
+the speakers are read in parallel within 3 s and an open list is redrawn once, after
+every read is done, only if a speaker turned out off and the household's list has not
+replaced the cached one meanwhile. A new placement starts on This phone; reconfiguring a
 speaker widget starts on its stored speaker (This phone if that speaker is no longer
 listed). With no speaker in the list the chip is not drawn and the row is as before.
 
@@ -570,29 +581,104 @@ listed). With no speaker in the list the chip is not drawn and the row is as bef
   from a page, or assigned before destinations existed, is local.
 - **Drawing.** A speaker widget draws its cover with a small badge in the top corner: a
   speaker icon and the first word of the speaker's name ("Bedroom"), white on a dark
-  scrim so it reads on any cover in light or dark. It shows no phone progress or playing
-  animation (those are this phone's playback of the list). Its content description is
-  "<playlist>, on <speaker>. Opens Now playing there". A local widget draws exactly as
-  before (the badge is `gone`).
-- **Tap.** A speaker widget opens Now playing on the speaker with the same hand-over
-  Browse's Play on uses (`target`, `targetName`, `starting.play`, `starting.shuffle` =
-  the playlist's saved shuffle, `starting.id` = `c:<id>`, title and art), plus
-  `starting.askIfBusy`. Its intent has its own action (`net.kckern.daylight.action.SPEAKER_WIDGET`)
-  and data (`daylight-widget://speaker/<widgetId>`), so its PendingIntent never matches the
-  media notifications' (request codes 0 and 1, same component, no action or data). A local
-  widget keeps the play service path, unchanged.
-- **Checking the speaker first** (`SpeakerBusy`). Now playing shows the list starting
-  with "Checking <speaker>…" while it reads the speaker's session (at most 5 s), then:
-  idle, ended, stopped, error (an allow-list), or a 204, off or not on answer: the start is
-  sent. Any other state, including a missing or unknown one: nothing is sent; the speaker keeps playing and a bar offers
-  "<speaker> is already playing · **Play <playlist> here**" (30 s). The read timed out or
-  failed: nothing is sent; "Couldn't check <speaker> · **Play <playlist> there**". Home
-  unreachable: "Can't reach home". The wording is neutral because the hub's snapshot
-  names a track, not the list it came from. Nothing is sent when Now playing closed,
-  stopped or changed target while reading. A second tap of the same widget while it is
-  being checked does nothing more; while its offer is up it brings the offer back to the
-  front (its 30 s restarted). Once the offer is taken or expires, the next tap is a new start. The read and the load are
-  two requests, so a start from elsewhere in between is replaced like any Play on.
+  scrim so it reads on any cover in light or dark. It shows no phone progress (that is
+  this phone's playback of the list). Over the foot of the cover it shows short words for
+  its start (below); its content description is "<playlist>, on <speaker>. Plays there",
+  or the whole sentence for the state ("<playlist>, on <speaker>. Playing on <speaker>",
+  a refusal's own sentence). The speaker's name is the one in the latest cached list when
+  it is there (a renamed speaker shows its new name), else the name kept at the pick. A
+  local widget draws exactly as before (the badge and the words are `gone`).
+- **Tap: plays in place, no window.** A speaker widget's tap never opens the app. It is
+  an immutable `PendingIntent.getForegroundService` (a widget tap may start a foreground
+  service from the background) to media-service's `SpeakerStartService`, with the widget
+  id, `target`, `targetName`, `starting.id` = `c:<id>`, `starting.shuffle` = the
+  playlist's saved shuffle, title and art. Its intent has its own action
+  (`net.kckern.daylight.action.SPEAKER_WIDGET`) and data
+  (`daylight-widget://speaker/<widgetId>`), so its PendingIntent never matches another
+  widget's or the media notifications' (request codes 0 and 1, Now playing, no action or
+  data). A local widget keeps the play service path, unchanged. The service:
+  1. enters the foreground at once with "Starting <playlist> on <speaker>…";
+  2. checks the speaker is still in the household's list: the payload's list first when
+     it answers within 2 s (it also refreshes the cache), else the cached list
+     (`SpeakerStart.gone`). Not listed: nothing plays anywhere and the card says
+     **Speaker gone · choose another** ("<speaker> isn't available any more. Choose
+     another speaker for this widget."). No list at all is not "gone": the start goes on
+     and says what home says;
+  3. reads the speaker's session (`SpeakerBusy`, at most 5 s), the same rule Now playing
+     uses: idle, ended, stopped, error, or a 204, off or not on answer gets the start. Any
+     other state gets nothing sent and the card says **Already playing · tap to replace**;
+     a read that timed out or failed says **Couldn't check · tap to play**; home
+     unreachable says **Can't reach home**. A tap on a card saying either of the first two
+     (within its 30 s) is the answer: it sends the start without reading the speaker
+     again. A tap on a card that says **Playing** for this widget is not a new start: when
+     the speaker still has something in hand, nothing is sent or replaced and the card
+     keeps **Playing**; a speaker found free gets the start as usual;
+  4. sends `screen-command load queue` (with `shuffle`), as Now playing's `startOnScreen`
+     does. A refusal shows **Couldn't start** on the card (**Can't reach home** when home
+     did not answer); the backend's own sentence (a hub speaker's says why, e.g. that it
+     is off), else "<speaker> has not answered yet" or "<speaker> couldn't start it", goes
+     to the content description and the logcat line. No code or status number is shown;
+  5. once accepted, points the phone's remote (`RemoteControlService`) at the speaker with
+     the same `TARGET` command Now playing sends, and `WATCH` while it waits, so the
+     remote's media notification (pause, next, volume) comes up when the speaker plays,
+     as it does after opening Now playing on a speaker. Tapping that notification opens
+     Now playing on the speaker;
+  6. reads the speaker every 2 s until it reports `state: playing`, then the card says
+     **Playing** with the playing animation. With no "playing" within 60 s
+     (`SpeakerWidgetState.START_MS`) the card says **Didn't start**.
+  7. **The hand-off.** After "playing" the starting notice stays in the foreground, bound
+     to the remote, until the remote holds the foreground itself
+     (`RemoteControlService.inForeground`, set in its `onUpdateNotification` as
+     `DaylightMediaService` does), so Media3's own foreground start for the remote happens
+     while this app is still in the foreground. If Android refuses it anyway (the remote's
+     `onForegroundServiceStartNotAllowedException`) or it has not happened within 15 s
+     (`SpeakerStart.HANDOFF_MS`), that is logged (`widget.speaker.remote-handoff-failed`
+     {why: refused | timeout}) and the notice stands in: "Playing <playlist> on <speaker>",
+     a tap opens Now playing on the speaker, and the remote stays bound (alive) behind it.
+     Its button appears once the remote is connected: **Pause**, or **Play** while the
+     speaker is paused (a paused speaker keeps the stand-in). The stand-in reads the speaker
+     every 10 s and goes (`widget.speaker.standin-ended` {why}) once the remote's
+     notification takes over, two reads in a row find the speaker stopped (`stopped`), it
+     stays paused 10 minutes (`paused`), or three reads in a row get no answer, home being
+     unreachable (`unanswered`; `SpeakerStart.StandIn`). Two widgets reaching "playing"
+     close together, or a re-tap of a Playing card while a stand-in is up, replace the hold
+     without dropping the notice: the service stops only when no start and no hold remain.
+     The notice always shows what is under way now: the newest start's "Starting … on …",
+     else the stand-in, else the waiting hold's own text (`SpeakerStart.noticeFor`).
+  A second tap while the card says "Starting…" does nothing more.
+- **The card's states** (shell-kit `SpeakerWidgetState`, kept per widget id in the
+  `daylight.speaker-widget` preferences with the time each was set, so a cold widget
+  process draws them). The card's words fit its smallest size (at most 32 characters,
+  `CARD_WORDS_MAX`): plain (play mark, no words), **Starting…** (spinner), **Playing**
+  (animation), and a problem mark with **Already playing · tap to replace**, **Couldn't
+  check · tap to play**, **Couldn't start**, **Can't reach home**, **Didn't start** or
+  **Speaker gone · choose another**. Each change the card makes on its own is redrawn by
+  an inexact, non-waking alarm (`RTC` with `setAndAllowWhileIdle`, one per widget,
+  `daylight-widget://speaker-redraw/<id>`, cancelled when the widget is deleted): it never
+  wakes the phone, and while the phone sleeps it fires at the next wake, before anyone can
+  see the card, so it does not wait for some later draw:
+  a "Starting…" whose service died turns into **Didn't start** at 65 s; a problem settles
+  back to plain after 30 s; **Playing** goes plain when the remote reads the speaker
+  stopped (a real read only: idle, ended, stopped, error, off or not on; never the
+  stand-in before its first read, a failed read, or paused; `SpeakerStart.stopped`), and
+  otherwise 10 minutes after the remote last read it playing (`PLAYING_MAX_MS`; the remote
+  refreshes the card about once a minute while it reads the speaker playing). **Speaker
+  gone** stays until a tap finds it listed again or the widget is reconfigured. A new pick
+  in the chooser clears the card.
+- **Logs.** `Daylight-Widget` logcat lines, and telemetry events (`Widget` screen,
+  `context.source:android` in the log store) `widget.speaker.tap` {anyway | repeat},
+  `widget.speaker.start-sent`, `widget.speaker.busy` {why: busy | unchecked},
+  `widget.speaker.refused` {reason: said | unreachable},
+  `widget.speaker.playing` {ms | already}, `widget.speaker.timeout` {sent},
+  `widget.speaker.gone`, `widget.speaker.remote-handoff` {ok},
+  `widget.speaker.remote-handoff-failed` {why}, and `widget.speaker.standin-ended`
+  {why: stopped | paused | unanswered}; the remote adds `remote.foreground-refused`
+  (`Remote` screen) whenever Android refuses its foreground start. None carries a name or
+  an id. They are kept on disk at once and sent with the app's next telemetry send
+  (`UiTelemetry`), so with the app closed they can arrive later than the logcat lines.
+- **Now playing's own check.** Now playing still honours `starting.askIfBusy` on an
+  intent (the "Checking <speaker>…" line and the **Play <playlist> here** offer); no
+  widget sends it any more.
 - **Placing one.** See "Playlist widgets on Apex" in the phone experience guide.
 
 The [phone experience guide](../../../_extensions/daylight-android/PHONE-EXPERIENCE.md)
@@ -873,6 +959,7 @@ queue-add event's `kind` follows the same rule. What it changes:
 |---|---|---|---|
 | `DaylightMediaService`, a Media3 `MediaLibraryService` | The ExoPlayer, the session, audio focus, "headphones unplugged", the media notification and the foreground state (type `mediaPlayback`) | What a browse level holds, which stream a media id resolves to, when progress is reported | Starts the shell service, which loads the payload. A browse of the root waits up to 4 s and then answers one tab, "Starting up…", with nothing under it; browsers of the root are told to ask again when a payload attaches (within two minutes). A play request fails. Nothing crashes and nothing runs on the main thread |
 | `PlayActivity` (not exported, no window) | Kept for a payload older than shell 134: opens Now playing with the id (Starting, "play it") and finishes at once. Nothing waits in it and nothing sits over Now playing | A current payload opens Now playing directly on a keyed `media` link (shell 134 and later, read from the installed version code; an older shell still gets `PlayActivity`) | Not reached: the link activity already waited for the payload |
+| `SpeakerStartService` (not exported, foreground service of type `mediaPlayback`) | Started by a playlist widget aimed at a hub speaker (see `widgets`). Enters the foreground at once ("Starting <playlist> on <speaker>…"), checks the speaker is still listed, reads its session (`SpeakerBusy`), sends `screen-command load queue`, points `RemoteControlService` at the speaker, and reads it every 2 s until it plays or 60 s pass; the widget's card says each step (`SpeakerWidgetState`). Then keeps its notice in the foreground until the remote's own notification does, or stands in for it (Pause or Play, open Now playing) when Android refuses that, until the speaker stops, stays paused 10 min, or three reads get no answer. Opens no window | `screens`, `screen-session`, `screen-command` | The payload port is waited on like any call; a start that cannot reach it says "Can't reach home" on the card |
 | `PlayActionService` (not exported, foreground service of type `mediaPlayback`) | Started by a widget button or a tile with one action id. Enters the foreground at once with a notice naming what starts ("Starting Morning Mix…": the widget's playlist by its saved name, an action by its label, else "Starting playback"), asks the payload for the action's media id, plays it through a media controller, and lets go once the media service holds the foreground state. One budget for the whole start (`PlayBudget`: 24 s warm, plus the loader's own wait when the payload was not up at the tap); each step waits only what is left of it | Answers `action` with the media id of a configured or pinned media action (and its label as `title`), or 404 | Starts the shell service and waits within the same budget; with no payload it says "Could not start <name>: still starting up. Tap the button again to retry.", and the cause on other failures ("offline", "home isn't answering", "home does not have it", "it took too long"; `PlayStart.failure(title, Why)`). A playlist widget sends its own label (`DirectPlayIntents.EXTRA_PLAYLIST_TITLE`), so the notice and the failure name it. The toast is not shown while Now playing is on screen showing a start |
 
 The installed service asks the payload through the `media` `PayloadPort`, in
@@ -3749,7 +3836,14 @@ phone follows the screen by that, and keeps the old ids working:
 - **Landing.** A share lands when the player's current item is the share (`ShareMatch.holds`): for a
   single share, the item's share metadata names the job and its id is the share's own (when known);
   for a playlist, the metadata names the playlist (any of its items); or the legacy id (`share:<job>`,
-  `share:pl-<id>[:<i>]`: an older screen, and this phone's own player). The same video from a menu
+  `share:pl-<id>[:<i>]`: an older screen, and this phone's own player). A direct share (a Libby book,
+  own id `libby:loan/<card>/<title>`) plays as the book's parts under their own ids
+  (`libby:loan/<card>/<title>/part/<key>`): a part below the share's own id, with the metadata naming
+  the job, is the share. On this phone the payload marks each track a `p:share:<job>` request resolved
+  to with `shareJob` (`Track.shareJob`, `Resolver.shareJobOf`), the shell reads it
+  (`TrackAnswer.Track.shareJob`) and `NodeItems.tracks` puts it in `daylight.share.job`, so
+  `shareOf` names the job as it does for a screen's item. The mark is metadata only: `Ephemeral` and
+  the progress reports go by the id, so a part keeps its place. The same video from a menu
   carries no share and never lands a share. `Starting.shareMatch` holds the match; with none (a frame
   from before) the legacy rule stands. A screen on an older bundle shows the id with no share: the
   frame stays until the 45 s watch hands over, as before.
@@ -3771,7 +3865,12 @@ phone follows the screen by that, and keeps the old ids working:
   recents, keeps). The payload remembers each job's own id from the status (`ShareCanonical`, 32,
   memory only); when home no longer knows the job (`/play share:<job>` is a 404 after a restart),
   `Resolver` asks `/play <its own id>` (home's `youtube:` source: the fetched file when its file index
-  has it, else the stream) and keeps the track under the share's id.
+  has it, else the stream) and keeps the track under the share's id. A direct share's own id is a
+  container (a book): `/play` answers one of its parts, so the book is queued from that id
+  (`/queue <own id>`) under its parts' own ids, started at the part `/play` named at the queue item's
+  place (that `/play` is asked with `resume=false` and names none), each part marked with the job. The
+  same holds while home knows the job: `/play share:<job>` answers a part, and `/queue share:<job>`
+  gives the book's parts under their own ids.
 
 **The HD upgrade mark (shell 277).** A long share starts from the service's stream (often 360p)
 while its 1080p file downloads (`quickstart` and not `fileReady`), then swaps to the file

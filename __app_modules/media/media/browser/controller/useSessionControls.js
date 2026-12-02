@@ -12,12 +12,20 @@
 import { useCallback, useContext, useSyncExternalStore } from 'react';
 import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { useSessionController } from "./useSessionController.js";
+import { HUB_SPEAKER_ID_PREFIX } from '../../../../../shared/contracts/media/hubSpeaker.mjs';
 
 const NO_SUBSCRIBE = () => () => {};
 const NULL_STATE = () => null;
 
 export const REMOTE_CONTROLS_UNSUPPORTED = 'This screen does not offer sleep timer, end of queue or queueing what others send';
 export const REMOTE_CONTROLS_UNREPORTED = 'This screen has not reported its session controls yet';
+// A playback-hub speaker never reports these: saying "yet" promised a wait.
+export const SPEAKER_CONTROLS_NONE = 'A speaker has no sleep timer or end-of-queue choices';
+
+function isSpeakerTarget(target) {
+  const id = target?.deviceId;
+  return typeof id === 'string' && id.startsWith(HUB_SPEAKER_ID_PREFIX) && id.length > HUB_SPEAKER_ID_PREFIX.length;
+}
 
 const REMOTE_SUPPORTS = Object.freeze({
   addOnly: true, notes: true, sleepTimer: true, endOfQueue: true, stopAfterCurrent: true, countdown: true,
@@ -57,6 +65,9 @@ export function useSessionControls(target) {
   }
   const actions = controller?.sessionControls ?? null;
   const published = snapshot?.controls ?? null;
+  if (isSpeakerTarget(target)) {
+    return { kind: 'remote', controls: null, actions: null, available: false, reason: SPEAKER_CONTROLS_NONE, supports: NO_SUPPORTS };
+  }
   if (!actions) {
     return { kind: 'remote', controls: null, actions: null, available: false, reason: REMOTE_CONTROLS_UNSUPPORTED, supports: NO_SUPPORTS };
   }

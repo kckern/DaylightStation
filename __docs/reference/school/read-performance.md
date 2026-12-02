@@ -55,6 +55,21 @@ Callers get copies (or deep-frozen shared values where the caller only reads).
 The shared cache (`adapters/persistence/yamlParseCache.mjs`) is bounded at
 4,096 files, least recently used out; a failed read or parse is never kept.
 
+Two more since 2026-12-01:
+
+- The printed-activity issuance log (`YamlPrintedActivityStore`) is read
+  through the shared cache. Each status call used to re-read and re-parse the
+  learner's whole log synchronously, four calls per projection for a learner
+  with four sheets (1.24 ms to 0.16 ms per read on a 29 KB log). Missing,
+  empty, corrupt and unreadable logs are answered exactly as before.
+- Piano attempt records (`YamlPianoAttemptStore`, read by the piano course's
+  challenge gate and the teacher day's piano activity) are parsed with
+  js-yaml's YAML 1.2 core schema instead of the `yaml` package. The values are
+  the same (timestamps and yes/no stay strings, a duplicate key still throws;
+  equal on all ~4,700 household records), and the parse is about ten times
+  faster. This is the cost that a cold start pays: see
+  [Slow reads after a start](#slow-reads-after-a-start).
+
 *Pattern: cache the expensive, pure transform of a file, keyed by the file's
 own change signature. Exact by construction; no invalidation to forget.*
 
@@ -90,6 +105,58 @@ a read that arrives **after** new evidence from joining work that started
 *Pattern: request coalescing with a generation guard. Removes the burst cost
 (one board refresh asks the same question five times) without holding
 anything.*
+
+**One session listing per cold read.** A session listing stats every session
+file in the household (the learner is inside each file, so there is no
+cheaper "what changed" check), and a cold preview lists three times one after
+another (projection, offers, makeup). Inside one cold read scope (the
+`AsyncLocalStorage` scope the cold-stages timer opens) the session store now
+does the household scan once and answers the scope's later listings from it
+(`readStages.scopeMemo()`, `YamlWorkSessionDatastore`). Each listing still gets
+its own copies. What keeps it correct:
+
+- **An append through the store is seen by the next listing**, even inside the
+  same scope: the kept scan is filed under the store's write count, and every
+  append moves it.
+- **The memo dies with the scope.** A new scope, and any work a scope left
+  running after it settled, scans again, so another process's edit (a CLI, a
+  hand edit, a sync) is seen by the next scope that starts after it. A scope
+  reuses its scan for at most 10 s, so a scope that runs long still rescans.
+  **A read that starts after the edit can still miss it** if it joins scoped
+  work already in flight (`GetLearnerDayCompletion`, `PlanProjection` and the
+  term grid share running work): it gets that work's answer, whose listing
+  may be up to 10 s old, plus the compute time. An append through the store is
+  never missed: it moves the write count the scan is filed under, and the
+  completion generation drops in-flight work on the evidence fact.
+- **Reads outside a scope never use it.** The day-complete gate, the piano
+  lesson gate, scans and the economy's direct session reads list outside any
+  scope, so every one of their listings stats every file, exactly as before.
+  They also never **join** work
+  a scope started: `GetLearnerDayCompletion` and `PlanProjection` share
+  in-flight work only between callers that are both inside a scope or both
+  outside one. A gate read therefore lists the disk itself, and sees an
+  in-place edit by any process at once.
+- **Payouts are scoped.** `SchoolEarningEvidence` reads the term grid
+  (`termVerdicts.read` → `computeDay`), and each grid day is computed in its
+  own `term-day` scope. So a payout read can join a scoped projection already
+  in flight from a display read, and miss another process's edit (a CLI or a
+  hand edit) for up to about 10 s plus the compute time. An append through the
+  store is always seen. The grid then holds today's and yesterday's rows up to
+  15 minutes (above), a far longer hold than any scope.
+
+Measured on 840 synthetic session files, a preview-shaped read (three
+listings in one scope), warm parse cache, loaded host: 2,520 stats and
+p50 33 ms per preview before, 840 stats and p50 10 ms after. The cold-stages
+line shows it as `sessions.scan` (scans done, normally `n: 1`) and
+`sessions.scan.reused`.
+
+**Why not skip the stats altogether.** A cache keyed by each month folder's
+mtime would skip the per-file stats, but an append rewrites the file in place
+(`writeFile`), which does not move the folder's mtime, and the CLIs and hand
+edits write in place from other processes. A write-through index would see
+this process's writes but not theirs without a per-file check, and the gates
+must see an in-place edit at once. So a listing outside a scope still stats
+every file.
 
 Replayed **past-day** program statuses are the one thing at this layer that is
 kept after it settles. A weekly program re-asks each earlier weekday on every
@@ -230,6 +297,12 @@ so every 5-minute board poll paid two replays per learner (1.4–2.3 s a read).
 7. **Measure before and after on the household's own files**, and check that
    the answers are identical cold, kept and recomputed (see the README's
    measurements).
+8. **Never open a cold read scope (`readStages.run`) around a gate or a
+   scan.** Inside a scope the session store answers repeated listings from the
+   scope's first scan; a gate must list the disk itself. A scope is one cold
+   compute (a board answer, one term-grid day), never a long-lived context. A
+   store that adds a scope memo keys it by its own writes, as the session
+   store does.
 
 ## Measured on the Portal
 
@@ -248,15 +321,65 @@ painted on the board takes about 0.4 s on the Portal in a burst (four learners'
 gates at once); the server re-read behind it depends on whether the answer was
 kept.
 
+## Slow reads after a start
+
+On 2026-12-01 the board's steady-state reads were fast (`/teacher/day` p50
+34 ms, `/agenda/preview` p50 29 ms over 12 hours), yet `/teacher/day` peaked at
+5.2 s and `/agenda/preview` at 7.1 s. Nearly all of those were **the first
+reads after a container start**: 32 of the 33 `/teacher/day` reads over 1 s and
+21 of the 24 previews over 1 s came within three minutes of a boot (13 boots in
+those 12 hours). The Portal reconnects within seconds of a start, the warm-up
+waits a minute, so the board's first reads compute everything cold, all at
+once, while the event loop logged 9 to 11 s stalls.
+
+The largest single cold cost was parsing piano attempt history: about 4,700
+files, 12 MB of YAML, parsed synchronously by the first projection that asks
+for a learner's challenge evidence. With the `yaml` package that was about
+5.4 s of blocked event loop at a load average near 7 (more on the loaded
+host); js-yaml's core schema reads the same values in about 0.55 s. A
+synthetic 2,000-record history went from 2.6 s to 0.33 s for its first
+listing.
+
+Two smaller costs went with it:
+
+- **A preview no longer walks the token registry.** `BuildAgenda` read every
+  live access code (`liveAccessCodes`, about 600 token files) before building,
+  even for a preview, which mints nothing. A real build still reads them once,
+  timed as `agenda.tokens`. On a synthetic 600-token set the walk alone was
+  15 ms and 603 stats per preview, warm, more than the rest of the preview.
+- **The printed-activity log** is parsed once per change (above).
+
+**Reading the per-launcher stage times.** Launchers' `status()` calls run in
+parallel, and each `status.<launcherId>` time is wall time, so every launcher
+waiting on the same blocked event loop or busy file-system thread pool reads
+the same (for example `status.flashcards` 299 ms, `status.school-debrief`
+298 ms in one projection). A debrief status reads one small file; it was not
+the cost. Compare `cpuMs` with `totalMs` and look at `uptimeS` on the same line
+before blaming a launcher.
+
+**The piano lesson gate** (`GET .../piano-lesson-gate`) has a p50 of 8 ms. Its
+two slow reads that day (3.4 s, 1.6 s) came while unrelated requests on the
+same process took as long (`/shutdown/status` 3.3 s), during event-loop stalls
+of 2 to 6 s: the process was blocked, not the gate. Its own share is the piano
+attempt listing above.
+
 ## Known limits
 
-- **A cold read still costs 0.5–0.9 s per learner** on a loaded host. Listings
-  still stat every session and token file, so the cost grows with history. A
-  true index (a per-learner session listing maintained on append) would remove
-  that; it is not built.
+- **A cold read still costs 0.5–0.9 s per learner** on a loaded host. A cold
+  read stats every session file once (no longer once per listing; see
+  [One session listing per cold read](#2-share-work-already-in-flight)), so
+  the cost still grows with history.
 - **The first reads after a deploy are cold**: the Portal reconnects within
   seconds and the warm-up starts a minute after boot (measured 2–3.8 s for the
-  first board reads, 10.7 s for `/earnings/gems`).
+  first board reads, 10.7 s for `/earnings/gems`; up to 7 s on 2026-12-01,
+  before the piano attempt parse got ten times cheaper). With a deploy every
+  hour or so, this is where most slow board reads come from.
+- **Every session listing outside a cold read scope stats every session
+  file** (about 270 in the household): the day-complete gate and scans, which
+  must see an in-place edit at once. (Payouts read through `term-day` scopes;
+  see above.) A cold read pays that once, not three times.
+  Removing it altogether needs every writer, the CLIs included, to go through
+  one index or to write by rename; see "Why not skip the stats altogether".
 - **A 2.1 s event-loop stall** was logged at the 4 a.m. rollover on
   2026-12-01 and is not yet explained.
 - **Hand edits and synced files** (`school.yml`, curriculum) are seen by the
@@ -282,7 +405,10 @@ query=_time:24h AND _msg:~"status-board.(event-applied|reread-landed|reconcile-m
 
 Cold-read stages: every uncached day read logs one `school.day-read.cold-stages`
 line with `read`, `learnerId`, `key`, `totalMs`, `failed` and `stages`, a map of
-`{ms, n}` per stage. A line logs at info whenever `totalMs >= 100`, at debug
+`{ms, n}` per stage, plus `uptimeS` (process uptime when the read began: a
+small number means a read right after a start) and `cpuMs` (CPU the whole
+process used while the read ran, other reads included: well below `totalMs`
+means the read mostly waited). A line logs at info whenever `totalMs >= 100`, at debug
 below. `read` is one of two values:
 
 - `day-read`: a board or teacher answer computed for the day-read cache. A term
@@ -298,11 +424,19 @@ the same learner. Stage names:
 `status.<launcherId>` (each launcher status call, including weekly and Saturday
 fold replays), `curriculum.load` (only when the curriculum cache was cold),
 `teacher-day.sessions`, `teacher-day.events`, `teacher-day.holds`,
-`teacher-day.activities`, `agenda.build` and `agenda.render`. Stages can nest
+`teacher-day.activities`, `sessions.scan` (a household session scan done
+inside the scope), `sessions.scan.reused` (a listing answered from it),
+`agenda.build`, `agenda.tokens` (a real build's
+live access-code walk; a preview has none) and `agenda.render`. Stages can nest
 (`agenda.build` contains the projection stages), so do not add them up.
 
 ```bash
 query=_time:1h AND _msg:"school.day-read.cold-stages" | sort by (data.totalMs desc) | limit 20
+
+# Cold reads in the first three minutes after a start vs the rest
+query=_time:24h AND _msg:"school.day-read.cold-stages"
+  | stats by (data.read) count() as n, quantile(0.5, data.totalMs) as p50, max(data.totalMs) as maxMs
+  # add `AND data.uptimeS:<180` (or `:>=180`) to split them
 ```
 
 Fast successful requests can be folded into `http.response.aggregated` instead

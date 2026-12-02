@@ -2,8 +2,8 @@
 //
 // Cheap and conservative: the client only asks "could this be a link?" — an
 // http(s) URL anywhere in the words, or the words being exactly one 11-character
-// video id. Whether it IS a video, and which, is the server's answer
-// (`GET /api/v1/share/preview`, ISharedVideoSource.recognize); ordinary words that
+// video id. Whether it IS a video (or a book), and which, is the server's answer
+// (`GET /api/v1/share/preview`, ISharedMediaSource.recognize); ordinary words that
 // happen to look like an id get a "no preview" answer and show nothing.
 //
 // Never log the link itself (share.md: logs never carry the shared link). `logFields`
@@ -34,20 +34,25 @@ export function linkCandidate(text) {
   return null;
 }
 
+const CARD_KINDS = { video: 'Video', audio: 'Audio' };
+
 /**
  * The preview's answer as a card, or null when there is nothing to show: a link
- * nothing handles (404) or one the server could not describe (title, channel and
- * length all null — share.md's "no preview").
+ * nothing handles (404), one the server declined (`castable: false`, e.g. a Libby
+ * title not on loan), or one it could not describe (title, channel and length all
+ * null — share.md's "no preview"). A video link or an audio one (a Libby book).
  */
 export function previewCard(preview) {
-  if (!preview || typeof preview !== 'object' || preview.kind !== 'video') return null;
+  if (!preview || typeof preview !== 'object' || !Object.hasOwn(CARD_KINDS, preview.kind)) return null;
+  if (preview.castable === false) return null;
   const title = typeof preview.title === 'string' && preview.title.trim() ? preview.title.trim() : null;
   const channel = typeof preview.channel === 'string' && preview.channel.trim() ? preview.channel.trim() : null;
   const durationSec = Number.isFinite(preview.durationSec) && preview.durationSec > 0 ? preview.durationSec : null;
   if (!title && !channel && !durationSec) return null;
   return {
+    mediaKind: preview.kind,
     provider: typeof preview.provider === 'string' ? preview.provider : null,
-    title: title ?? 'Video',
+    title: title ?? CARD_KINDS[preview.kind],
     channel,
     durationSec,
     thumbnail: typeof preview.thumbnail === 'string' && /^https:\/\//.test(preview.thumbnail) ? preview.thumbnail : null,

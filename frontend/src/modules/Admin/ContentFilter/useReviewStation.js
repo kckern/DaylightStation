@@ -52,7 +52,8 @@ export const RUN_BUSY_TEXT = 'A refine is running: effects, timing and the card 
 const VERDICT_SAID = { approve: 'Kept filtered.', remove: 'Lets play.' };
 const ORIGINAL_PLAYING_TEXT = 'You are hearing the original. Press W for Filtered, then F.';
 
-export function useReviewStation({ ratingKey, data, effectHolds = null, reload, refreshReview, selected, select, activeView, runBusy = false, openRowId = null }) {
+const STAGE_KEYS = ['refine', 'review', 'approve', 'plays'];
+export function useReviewStation({ ratingKey, data, effectHolds = null, reload, refreshReview, selected, select, activeView, runBusy = false, openRowId = null, openStage = null }) {
   const rk = String(ratingKey);
   const rows = data?.rows;
   const [chosenScope, setScopeState] = useState(null);
@@ -113,10 +114,13 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
     let stage = defaultStage(stages);
     const linked = openRowId ? rows.find((r) => r.id === openRowId) : null;
     if (linked) stage = plays(linked) ? 'plays' : stage === 'refine' && scopeRows([linked], stageScope(DEFAULT_SCOPE, 'refine'), { refining }).length ? 'refine' : 'review';
+    // The URL's own stage (kept by the page) wins: a reload returns to where the reviewer was.
+    if (STAGE_KEYS.includes(openStage)) stage = openStage;
     arrival.current = stageScope(DEFAULT_SCOPE, stage);
   }
   const scope = chosenScope ?? arrival.current ?? DEFAULT_SCOPE;
   latest.current.scope = scope;
+  latest.current.stages = stages;
   const arrived0 = Boolean(rows);
   useEffect(() => {
     if (arrived0) logger.info('content_filter.review.stage_tab', { rk, stage: arrival.current.stage, from: null, via: 'default' });
@@ -215,10 +219,14 @@ export function useReviewStation({ ratingKey, data, effectHolds = null, reload, 
   }, [rk]);
   // A rail tab: the scope moves to that stage's parts, and the cursor follows when the part in hand
   // is not among them (Approve shows its own panel and leaves the cursor alone).
+  const backFromPlays = useRef(null);
   const setStage = useCallback((stage, how = 'click', { keepCursor = false } = {}) => {
     const from = latest.current.scope.stage;
-    if (stage === from) return;
+    // Plays is a toggle: asking for it again goes back to the stage it was opened from, or the film's default.
+    const toggling = stage === 'plays' && from === 'plays' && how === 'toggle';
+    if (stage === from && !toggling) return;
     if (heldByTiming('tab')) return;
+    if (toggling) { stage = backFromPlays.current || defaultStage(latest.current.stages); backFromPlays.current = null; } else if (stage === 'plays') backFromPlays.current = from;
     const next = stageScope(latest.current.scope, stage);
     const list = scopeRows(latest.current.rows, next, { refining: latest.current.refining });
     setScopeState(next);

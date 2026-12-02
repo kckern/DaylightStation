@@ -864,7 +864,13 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
 
 - **Long audio only:** a `books` or `talks` library's item (`play_on_demand.library_kinds`),
   an audiobook or podcast; with no library kind known, audio of 20 min or more. Music
-  and video never.
+  and video never. An item from a source with no library declares its kind itself
+  (`metadata.libraryKind`: a Libby loan's parts are `books`); the declared kind wins
+  over the library's and is kept in the described item, so a Libby part counts as a
+  book here and in carry on. A part names its book (`parentId` `loan/<card>/<title>`),
+  so a loan's parts fold into one row. A book whose parts cannot be listed (a loan
+  that will not open) keeps its row with `partCount` null, and is not asked again for
+  30 s.
 - **Listened:** an entry counts at `continue.minListenedMin` (household media config,
   default 5) minutes of `listenedSec` in total across the book's parts. A seek to the
   middle never qualifies.
@@ -1611,6 +1617,12 @@ Family Home Evening, one list per week; `acceptance-*` test series left out)
 is **one** candidate over its defaults and every week's plan; because a
 week's hymn or clip id changes, its path entries also match their collection
 (`singalong:hymn/`, `files:clips/`). Queries are not candidates (no entries).
+A candidate's name is what a person sees: the label a menu gives the list
+(the home menu's "Music"), else its title; a title that is only the file name
+is tidied ("lds" → "LDS", "office-program" → "Office Program": hyphens to
+spaces, words capitalised, a word with no vowel read as an acronym). A
+programme's slot label names the slot, not the list, and is not used
+(`ContentListsOccasionSource.displayTitle`).
 Then **history patterns**: sittings (`groupSittings`, 60 days) that no list
 matches, grouped by screen and what they are mostly made of (a series, an
 album, songs, or `<source>:<kind>`), seen on at least **5** days; items of

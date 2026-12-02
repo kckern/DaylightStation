@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, cleanup } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 // The stage rail (owner, 2026-11-22: "a process chevron interlocking rail that also serves as
 // tabs"): Refine › Review › Approve say where the film stands from its data, and are the page's tabs.
@@ -24,8 +24,9 @@ const done = { verdict: { verdict: 'approve' }, reviewed: { by: 'p' } };
 const film = (rows, extra = {}) => ({ title: 'F', certification: { level: 'machine' }, audit: { ok: true, fresh: true }, wordRulings: {}, rows, reviewed: 0, total: rows.length,
   job: null, status: { next: 'review' }, signOff: { ready: false, missing: ['2 parts have no verdict', 'The check has not passed'], parent: null }, ...extra });
 const stagesOf = (o) => railStages({ data: film([row('cue:a', 'a')]), tally: { done: 0, total: 16 }, ...o }).map((s) => [s.key, s.state, s.text]);
+const Where = () => <output data-testid="where">{useLocation().search}</output>;
 const ui = (path = '/admin/content/filter/77') => <MantineProvider><MemoryRouter initialEntries={[path]}><Routes>
-  <Route path="/admin/content/filter/:ratingKey/:rowId?" element={<ContentFilterReview />} /></Routes></MemoryRouter></MantineProvider>;
+  <Route path="/admin/content/filter/:ratingKey/:rowId?" element={<ContentFilterReview />} /></Routes><Where /></MemoryRouter></MantineProvider>;
 const tab = (name) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
 const open = () => screen.getAllByRole('tab').find((t) => t.getAttribute('aria-selected') === 'true').getAttribute('data-stage');
 const listed = () => [...document.querySelectorAll('.cf-review__list [data-row-id]')].map((n) => n.getAttribute('data-row-id'));
@@ -121,6 +122,26 @@ describe('ReviewRail: the stages are tabs', () => {
     fireEvent.click(tab('Review'));
     expect(onChange).toHaveBeenCalledTimes(1);
   });
+  it('the open Plays tab is a toggle: a click, Enter or Space asks to go back, and it says so in words', () => {
+    const onChange = vi.fn();
+    show({ onChange, value: 'plays' });
+    const plays = tab('Plays');
+    expect(plays.getAttribute('title')).toBe('Parts that play as they are: browse only. Click again to go back');
+    expect(plays.textContent).toBe('Plays 135 × Back');
+    fireEvent.click(plays);
+    expect(onChange).toHaveBeenLastCalledWith('plays', 'toggle');
+    fireEvent.keyDown(plays, { key: 'Enter' });
+    expect(onChange).toHaveBeenLastCalledWith('plays', 'toggle');
+    fireEvent.keyDown(plays, { key: ' ' });
+    expect(onChange).toHaveBeenCalledTimes(3);
+    // Closed, it carries no Back word, and Enter is not a toggle on another tab.
+    cleanup();
+    const closed = vi.fn();
+    show({ onChange: closed, value: 'review' });
+    expect(tab('Plays').textContent).toBe('Plays 135');
+    fireEvent.keyDown(tab('Review'), { key: 'Enter' });
+    expect(closed).not.toHaveBeenCalled();
+  });
   it('arrow keys, Home and End move between the tabs and take focus along', () => {
     const onChange = vi.fn();
     show({ onChange });
@@ -186,6 +207,41 @@ describe('the rail on the review page', () => {
     // The part in hand was not among the playing parts, so the first of them is in hand now.
     expect(document.querySelector('.cf-review__row.is-selected').getAttribute('data-row-id')).toBe('cue:k');
     expect(log.info).toHaveBeenCalledWith('content_filter.review.stage_tab', expect.objectContaining({ stage: 'plays', from: 'review', shown: 1 }));
+  });
+  it('Plays toggles: a second click goes back to the stage it was opened from (Review, then Refine)', () => {
+    payload = film(rows());
+    render(ui());
+    fireEvent.click(tab('Review'));
+    fireEvent.click(tab('Plays'));
+    expect(open()).toBe('plays');
+    fireEvent.click(tab('Plays'));
+    expect(open()).toBe('review');
+    expect(listed()).toEqual(['cue:a', 'cue:t', 'cue:b']);
+    expect(log.info).toHaveBeenCalledWith('content_filter.review.stage_tab', expect.objectContaining({ stage: 'review', from: 'plays', via: 'toggle' }));
+    fireEvent.click(tab('Refine'));
+    fireEvent.click(tab('Plays'));
+    fireEvent.click(tab('Plays'));
+    expect(open()).toBe('refine');
+  });
+  it('arriving on Plays by a permalink, a second click goes to the film\'s default stage', () => {
+    payload = film(rows());
+    render(ui('/admin/content/filter/77/cue%3Ak'));
+    expect(open()).toBe('plays');
+    fireEvent.click(tab('Plays'));
+    expect(open()).toBe('refine');
+  });
+  it('the stage rides in the URL (?stage=), so a reload returns to the stage the reviewer was on', () => {
+    payload = film(rows());
+    const first = render(ui());
+    fireEvent.click(tab('Review'));
+    fireEvent.click(tab('Plays'));
+    expect(screen.getByTestId('where').textContent).toBe('?stage=plays');
+    fireEvent.click(tab('Plays'));
+    expect(screen.getByTestId('where').textContent).toBe('?stage=review');
+    first.unmount();
+    // A reload of a permalink to a part that plays, from a Review visit: stage wins over the linked row.
+    render(ui('/admin/content/filter/77/cue%3Ak?stage=review'));
+    expect(open()).toBe('review');
   });
   it('Approve shows what is missing in place of the part card, and part keys are off there', () => {
     payload = film(rows());

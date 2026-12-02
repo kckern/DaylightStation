@@ -604,6 +604,10 @@ export async function createSchoolLifecycle({
   }
 
   // --- persistence -----------------------------------------------------------
+  // One read stage timer for every cold School read (see readStages.mjs). Made
+  // before the stores: the session store shares one household scan across the
+  // listings of a single cold read scope (see YamlWorkSessionDatastore).
+  const readStages = createAsyncReadStageTimer({ logger });
   const baseCatalog = new YamlCurriculumDatastore({ configService });
   const stores = {
     catalog: new FitnessCourseCurriculumCatalog({
@@ -611,7 +615,7 @@ export async function createSchoolLifecycle({
       projectionStore: new YamlFitnessCourseProjectionStore({ configService, logger }),
       logger,
     }),
-    sessions: new YamlWorkSessionDatastore({ configService, logger }),
+    sessions: new YamlWorkSessionDatastore({ configService, logger, readScope: readStages }),
     tokens: tokenRegistry ?? new YamlTokenRegistry({ configService, logger }),
     assignments: new YamlAssignmentStore({ configService, logger }),
     formMaps: new YamlFormMapStore({ configService }),
@@ -883,8 +887,6 @@ export async function createSchoolLifecycle({
   // entropy above what the mixed-case 8 gave. Existing ids stay valid.
   const newSessionId = () => createSchoolSessionId();
   const bankReader = new SchoolServiceBankReader({ schoolService });
-  // One read stage timer for every cold School read (see readStages.mjs).
-  const readStages = createAsyncReadStageTimer({ logger });
   const curriculum = new CurriculumAccess({
     stages: readStages,
     catalog: stores.catalog,
@@ -1088,7 +1090,7 @@ export async function createSchoolLifecycle({
     // possible, so it must keep being passed.
     planProjection,
     curriculum, assignments: stores.assignments, sessions: stores.sessions,
-    launchers, timezone, clock, logger,
+    launchers, timezone, clock, logger, stages: readStages,
   });
 
   // --- dry-run agenda preview (DoNow + Agenda Preview plan, Task 2) ---------

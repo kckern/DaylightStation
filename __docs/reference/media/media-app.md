@@ -997,14 +997,15 @@ whether the aim, learning or a one-off choice decided it), `habit.pick-recorded`
 - **An id for a source that does not exist** (`plex-main:12345`) settles within
   a second to "No results": the search names the unknown source instead of
   asking every library for the literal text.
-- **A pasted video link** (both search surfaces: the phone's full-screen search and
+- **A pasted video or Libby link** (both search surfaces: the phone's full-screen search and
   the dock's box). Words holding an http(s) URL, or exactly one 11-character video
   id, also ask the share router what the link is (`GET /api/v1/share/preview`;
   a bare id is asked as `https://youtu.be/<id>`), 350 ms after the last keystroke,
-  aborted when the words change. A video it can describe gets ONE row above the
-  results, from the same shared result row: its thumbnail, title, and channel ·
-  length. Its ▶ names a screen (the aimed or learned screen for videos when a
-  share reaches it, else the share default) and plays the link there AS A SHARE
+  aborted when the words change. A video it can describe, or a Libby audiobook on
+  loan, gets ONE row above the results, from the same shared result row: its
+  thumbnail, title, and channel · length (a book: cover, title, author). Its ▶
+  names a screen (the aimed or learned screen for videos, or for audio on a book,
+  when a share reaches it, else the share default) and plays the link there AS A SHARE
   (`POST /api/v1/share/link`): the screen shows the share intro, the fetch, the
   failover to streaming, newest wins. ⋯ lists **Play on <screen>** for every screen
   a share target names (`GET /api/v1/share/targets` gives each target's household

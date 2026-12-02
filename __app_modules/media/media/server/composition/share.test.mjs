@@ -26,13 +26,79 @@ describe('createMediaShare', () => {
       env: { SHARE_LOCAL_DIR: dir },
     });
     try {
-      expect(wired.handler.kind).toBe('video');
+      expect(wired.handler.kind).toBe('media');
       expect(wired.handler.matches('https://youtu.be/dQw4w9WgXcQ')).toBe(true);
       expect(wired.handler.matches('https://example.com/x')).toBe(false);
       expect(registered).toHaveLength(1);
       expect(registered[0].source.source).toBe('share');
       expect(registered[0].meta).toEqual({ category: 'media', provider: 'share' });
       expect(typeof wired.handler.retry).toBe('function');
+    } finally { wired.stop(); }
+  });
+
+  it('a Libby link is recognised and previewed through the household\'s Libby client, and only when one is given', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
+    dirs.push(dir);
+    const deps = () => ({
+      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}) },
+      contentRegistry: { register: () => {}, resolve: () => null },
+      screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}) },
+      rootLogger: quiet(),
+      env: { SHARE_LOCAL_DIR: dir },
+    });
+    const libbyClient = {
+      sync: vi.fn(async () => ({
+        loans: [{ id: '1', cardId: '7', websiteId: 42, type: { id: 'audiobook' }, title: 'A Book', firstCreatorName: 'An Author' }],
+      })),
+    };
+    const withLibby = createMediaShare({ ...deps(), libbyClient });
+    const without = createMediaShare(deps());
+    try {
+      expect(withLibby.handler.matches('https://share.libbyapp.com/title/1')).toBe(true);
+      expect(withLibby.handler.matches('https://youtu.be/dQw4w9WgXcQ')).toBe(true);
+      const preview = await withLibby.handler.preview('https://share.libbyapp.com/title/1');
+      expect(preview).toMatchObject({ kind: 'audio', provider: 'libby', title: 'A Book', channel: 'An Author' });
+      expect(libbyClient.sync).toHaveBeenCalledTimes(1);
+      // Libby not configured: the link is not media's, so the router sends it on (to the Journal).
+      expect(without.handler.matches('https://share.libbyapp.com/title/1')).toBe(false);
+      expect(await without.handler.preview('https://share.libbyapp.com/title/1')).toBeNull();
+    } finally { withLibby.stop(); without.stop(); }
+  });
+
+  it('a direct share\'s parts keep their place under their own source (the registry\'s adapter, by compound id)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
+    dirs.push(dir);
+    const registered = [];
+    const libby = { source: 'libby', getStoragePath: vi.fn(() => 'libby') };
+    const wired = createMediaShare({
+      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}) },
+      contentRegistry: { register: (source) => registered.push(source), resolve: (id) => (id.startsWith('libby:') ? { adapter: libby, localId: id.slice(6) } : null) },
+      screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}) },
+      rootLogger: quiet(),
+      env: { SHARE_LOCAL_DIR: dir },
+    });
+    try {
+      expect(registered[0].getStoragePath('libby:loan/1/2/part/a')).toBe('libby');
+      expect(libby.getStoragePath).toHaveBeenCalledWith('libby:loan/1/2/part/a');
+      expect(registered[0].getStoragePath('share:s0123456789ab')).toBe('share');
+      expect(registered[0].getStoragePath('nowhere:1')).toBe('share');
+    } finally { wired.stop(); }
+  });
+
+  it('an adapter with no getStoragePath keeps its parts under its own source name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
+    dirs.push(dir);
+    const registered = [];
+    const plain = { source: 'audiobooks' };
+    const wired = createMediaShare({
+      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}) },
+      contentRegistry: { register: (source) => registered.push(source), resolve: (id) => (id.startsWith('audiobooks:') ? { adapter: plain, localId: id.slice(11) } : null) },
+      screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}) },
+      rootLogger: quiet(),
+      env: { SHARE_LOCAL_DIR: dir },
+    });
+    try {
+      expect(registered[0].getStoragePath('audiobooks:book/1/part/2')).toBe('audiobooks');
     } finally { wired.stop(); }
   });
 

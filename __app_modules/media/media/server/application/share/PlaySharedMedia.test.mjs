@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { PlaySharedVideo } from './PlaySharedVideo.mjs';
+import { PlaySharedMedia } from './PlaySharedMedia.mjs';
 import { ShareJobs, SHARE_JOB_ID, randomShareId } from './ShareJobs.mjs';
 
 const quiet = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
@@ -35,7 +35,7 @@ function build({ source = fakeSource(), load = vi.fn(async () => ({ ok: true }))
   const clock = () => now;
   const jobs = new ShareJobs({ clock, newId: () => `s${String(++n).padStart(12, '0')}` });
   const scheduled = [];
-  const useCase = new PlaySharedVideo({
+  const useCase = new PlaySharedMedia({
     jobs, sources: [source], screens: { load: loadAndNote, stop, current: current || vi.fn((device) => playing[device] ?? null) }, notify, ...(maxLivePerUser ? { maxLivePerUser } : {}), ...(streamPlayable ? { streamPlayable } : {}), ...(fetchImage ? { fetchImage } : {}), ...(displayName ? { displayName } : {}), ...(maxConcurrentFetches ? { maxConcurrentFetches } : {}), ...(quickstartMinSec ? { quickstartMinSec } : {}),
     presentation: (provider) => ({ provider, logo: `/logo/${provider}`, accent: null }),
     logger: quiet(), clock, stallMs,
@@ -61,7 +61,7 @@ describe('ShareJobs', () => {
   });
 });
 
-describe('PlaySharedVideo', () => {
+describe('PlaySharedMedia', () => {
   it('recognises links through its sources only', () => {
     const { useCase } = build();
     expect(useCase.matches('https://video.example/v/1')).toBe(true);
@@ -244,7 +244,7 @@ describe('PlaySharedVideo', () => {
   });
 });
 
-describe('PlaySharedVideo: phone target, failure codes, retry', () => {
+describe('PlaySharedMedia: phone target, failure codes, retry', () => {
   it('a phone target wakes no screen; only the fetch runs', async () => {
     const { useCase, load, source } = build();
     const out = useCase.accept({ url: 'https://video.example/v/1', target: 'phone', username: 'u' });
@@ -380,7 +380,7 @@ describe('PlaySharedVideo: phone target, failure codes, retry', () => {
   });
 });
 
-describe('PlaySharedVideo: a slow or failed preview never holds a share', () => {
+describe('PlaySharedMedia: a slow or failed preview never holds a share', () => {
   it('accept returns at once and starts the fetch while preview never resolves', async () => {
     const source = fakeSource({ preview: () => new Promise(() => {}) });
     const { useCase, load } = build({ source });
@@ -403,7 +403,7 @@ describe('PlaySharedVideo: a slow or failed preview never holds a share', () => 
   });
 });
 
-describe('PlaySharedVideo: review fixes', () => {
+describe('PlaySharedMedia: review fixes', () => {
   const URL1 = 'https://video.example/v/1';
 
   it('the status text is a fixed string per failure code, never the raw error', async () => {
@@ -562,7 +562,7 @@ describe('ShareJobs eviction', () => {
   });
 });
 
-describe('PlaySharedVideo: a stream only an embed can give', () => {
+describe('PlaySharedMedia: a stream only an embed can give', () => {
   const failFetch = () => fakeSource({ result: { kind: 'failed', error: 'x', reason: 'error' } });
 
   it('the phone cannot play an embed: the job fails fetch-failed instead of streaming', async () => {
@@ -607,7 +607,7 @@ describe('PlaySharedVideo: a stream only an embed can give', () => {
   });
 });
 
-describe('PlaySharedVideo.thumbnail', () => {
+describe('PlaySharedMedia.thumbnail', () => {
   const PREVIEW = { title: 'T', channel: 'C', thumbnail: 'https://i.ytimg.com/vi/abc/hqdefault.jpg', durationSec: 5 };
 
   it('fetches the job\'s own thumbnail URL and nothing else, and caches it', async () => {
@@ -637,7 +637,7 @@ describe('PlaySharedVideo.thumbnail', () => {
   });
 });
 
-describe('PlaySharedVideo: an embed never reaches the phone', () => {
+describe('PlaySharedMedia: an embed never reaches the phone', () => {
   const failFetch = () => fakeSource({ result: { kind: 'failed', error: 'x', reason: 'error' } });
   const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 
@@ -705,7 +705,7 @@ describe('PlaySharedVideo: an embed never reaches the phone', () => {
   });
 });
 
-describe('PlaySharedVideo.thumbnail: failures and sharing', () => {
+describe('PlaySharedMedia.thumbnail: failures and sharing', () => {
   const PREVIEW = { title: 'T', channel: 'C', thumbnail: 'https://i.ytimg.com/vi/abc/hqdefault.jpg', durationSec: 5 };
 
   it('a failed fetch is remembered about 60 s, then tried again', async () => {
@@ -735,7 +735,7 @@ describe('PlaySharedVideo.thumbnail: failures and sharing', () => {
   });
 });
 
-describe('PlaySharedVideo: who started the load', () => {
+describe('PlaySharedMedia: who started the load', () => {
   it('a share from a named person is a share origin carrying the name, never a routine', async () => {
     const { useCase, load } = build({ displayName: (u) => (u === 'user_1' ? 'Sam' : null) });
     useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'user_1' });
@@ -750,7 +750,7 @@ describe('PlaySharedVideo: who started the load', () => {
   });
 });
 
-describe('PlaySharedVideo.thumbnail: a host the relay does not take', () => {
+describe('PlaySharedMedia.thumbnail: a host the relay does not take', () => {
   it('serves the source\'s own still instead', async () => {
     const source = fakeSource({ preview: { title: 'T', thumbnail: 'https://pipedproxy.example.org/vi_webp/abc/max.webp?host=i.ytimg.com' } });
     source.fallbackThumbnail = (id) => `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
@@ -782,7 +782,7 @@ function gatedSource({ durations = {}, stream = null } = {}) {
   };
 }
 
-describe('PlaySharedVideo: concurrency and failover', () => {
+describe('PlaySharedMedia: concurrency and failover', () => {
   const V1 = 'https://video.example/v/one';
   const V2 = 'https://video.example/v/two';
   const V3 = 'https://video.example/v/three';
@@ -918,7 +918,7 @@ describe('PlaySharedVideo: concurrency and failover', () => {
   });
 });
 
-describe('PlaySharedVideo: who shared, for the screen\'s acknowledgement', () => {
+describe('PlaySharedMedia: who shared, for the screen\'s acknowledgement', () => {
   it('the status carries the sharer\'s display name, or null', async () => {
     const named = build({ displayName: (u) => (u === 'user_1' ? 'Sam' : null) });
     const a = named.useCase.accept({ url: 'https://video.example/v/1', target: 'tv', username: 'user_1' });
@@ -932,7 +932,7 @@ describe('PlaySharedVideo: who shared, for the screen\'s acknowledgement', () =>
   });
 });
 
-describe('PlaySharedVideo: pre-deploy review', () => {
+describe('PlaySharedMedia: pre-deploy review', () => {
   const V1 = 'https://video.example/v/one';
   const V2 = 'https://video.example/v/two';
   const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
@@ -1121,7 +1121,7 @@ describe('PlaySharedVideo: pre-deploy review', () => {
   });
 });
 
-describe('PlaySharedVideo: a link played from the household site', () => {
+describe('PlaySharedMedia: a link played from the household site', () => {
   it('names the device that asked, not a phone, on the screen and on a retarget', async () => {
     const { useCase, load } = build();
     const origin = { kind: 'device', id: 'browser:abc', name: 'Kitchen iPad' };
@@ -1132,7 +1132,7 @@ describe('PlaySharedVideo: a link played from the household site', () => {
   });
 });
 
-describe('PlaySharedVideo: quickstart (a long video streams at once while the file downloads)', () => {
+describe('PlaySharedMedia: quickstart (a long video streams at once while the file downloads)', () => {
   const LONG = 'https://video.example/v/long';
   const SHORT = 'https://video.example/v/short';
   const OTHER = 'https://video.example/v/other';
@@ -1249,7 +1249,7 @@ describe('PlaySharedVideo: quickstart (a long video streams at once while the fi
   });
 });
 
-describe('PlaySharedVideo thumbnails: the stills, 16:9 first', () => {
+describe('PlaySharedMedia thumbnails: the stills, 16:9 first', () => {
   it('the relay tries the stored thumbnail, then the source\'s stills in order', async () => {
     const source = fakeSource({ preview: { title: 'T', thumbnail: 'https://i.ytimg.com/vi/abc/maxresdefault.jpg' } });
     source.thumbnailCandidates = (id) => ['maxresdefault', 'sddefault', 'hqdefault'].map((n) => `https://i.ytimg.com/vi/${id}/${n}.jpg`);
@@ -1262,7 +1262,7 @@ describe('PlaySharedVideo thumbnails: the stills, 16:9 first', () => {
   });
 });
 
-describe('PlaySharedVideo: quickstart review fixes', () => {
+describe('PlaySharedMedia: quickstart review fixes', () => {
   const LONG = 'https://video.example/v/long';
   const LONG2 = 'https://video.example/v/long2';
   const src = (extra = {}) => gatedSource({ durations: { long: 6980, long2: 5000 }, stream: 'youtube:abc', ...extra });
@@ -1381,7 +1381,7 @@ describe('PlaySharedVideo: quickstart review fixes', () => {
   });
 });
 
-describe('PlaySharedVideo: the heights the screen compares before swapping to the file', () => {
+describe('PlaySharedMedia: the heights the screen compares before swapping to the file', () => {
   it('the status carries fileHeight (when the fetch says) and streamHeight (null when unknown)', async () => {
     const source = gatedSource({ durations: { long: 6980 }, stream: 'youtube:abc' });
     const { useCase } = build({ source });
@@ -1394,7 +1394,7 @@ describe('PlaySharedVideo: the heights the screen compares before swapping to th
   });
 });
 
-describe('PlaySharedVideo: the background fetch and the screen (review)', () => {
+describe('PlaySharedMedia: the background fetch and the screen (review)', () => {
   const LONG = 'https://video.example/v/long';
   const src = () => gatedSource({ durations: { long: 6980 }, stream: 'youtube:abc' });
   const tick = (scheduled) => scheduled.filter((x) => x.ms === 10_000).forEach((x) => x.fn());

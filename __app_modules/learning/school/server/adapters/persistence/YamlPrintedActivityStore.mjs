@@ -49,6 +49,7 @@ import {
   fileExists, readFile, listYamlFiles, writeFileAtomic, saveYamlToPathAtomic,
 } from '#system/utils/FileIO.mjs';
 import { IPrintedActivityStore } from "../../application/ports/IPrintedActivityStore.mjs";
+import { schoolYamlParseCache } from './yamlParseCache.mjs';
 
 const LEARNER_ID_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 const isSafeLearnerId = (id) => typeof id === 'string' && LEARNER_ID_RE.test(id);
@@ -160,19 +161,30 @@ export class YamlPrintedActivityStore extends IPrintedActivityStore {
       status, rows: [], entries: [], unrecognised: 0, text: null, reason: null, file, ...extra,
     });
 
-    if (!fileExists(file)) return answer('missing');
-    const text = readFile(file);
-    if (typeof text !== 'string') return answer('unreadable', { reason: 'file exists but could not be read' });
-    if (!text.trim()) return answer('empty', { text, reason: 'file is empty' });
-
+    const isLog = (raw) => raw && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.issuances);
+    // School's parse cache while the file is unchanged (2026-12-01: every
+    // status call parsed the whole log again, synchronously). The value is a
+    // copy, so a writer may edit `entries`. Anything else (missing, empty,
+    // unreadable, corrupt) takes the uncached path below, which answers it
+    // exactly as before.
+    let text;
     let raw;
     try {
-      raw = yaml.load(text);
-    } catch (err) {
-      return answer('corrupt', { text, reason: err.message });
-    }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.issuances)) {
-      return answer('corrupt', { text, reason: 'document is not an issuance log (no issuances[] array)' });
+      ({ text, value: raw } = schoolYamlParseCache.readEntrySync(file));
+    } catch { text = undefined; }
+    if (!(typeof text === 'string' && text.trim() && isLog(raw))) {
+      if (!fileExists(file)) return answer('missing');
+      text = readFile(file);
+      if (typeof text !== 'string') return answer('unreadable', { reason: 'file exists but could not be read' });
+      if (!text.trim()) return answer('empty', { text, reason: 'file is empty' });
+      try {
+        raw = yaml.load(text);
+      } catch (err) {
+        return answer('corrupt', { text, reason: err.message });
+      }
+      if (!isLog(raw)) {
+        return answer('corrupt', { text, reason: 'document is not an issuance log (no issuances[] array)' });
+      }
     }
     const entries = raw.issuances;
     const rows = entries.filter(isIssuance);

@@ -302,10 +302,11 @@ export function useQueueController({ play, queue, clear, shuffle, onError, conte
         newQueue = play.map(item => ({ ...item, guid: guid() }));
       } else if (Array.isArray(queue)) {
         newQueue = queue.map(item => ({ ...item, guid: guid() }));
-      } else if (share?.jobId && !share.playlist && sourceObj.contentId) {
+      } else if (share?.jobId && !share.playlist && sourceObj.contentId && !sourceObj.clearRest && (sourceObj === play || sourceObj.op === 'play-now')) {
         // A single shared video (a play, or a play-now mounted as a queue): not resolved here. Its intro holds
         // the play request until the fetch has something to play, and SinglePlayer asks /play then (resolving
-        // it now would only pick a stream).
+        // it now would only pick a stream). A shared CONTAINER (a book: a plain `queue=`, or a play-now with
+        // clearRest) is read whole from /queue below, as a playlist share is.
         newQueue = [{ ...sourceObj, ...itemOverrides, guid: guid() }];
       } else if ((play && typeof play === 'object') || (queue && typeof queue === 'object')) {
         if (contentRef) {

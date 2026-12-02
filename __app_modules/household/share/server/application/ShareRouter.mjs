@@ -3,7 +3,7 @@
  * URL in the shared text and hands it to the first handler that takes it.
  *
  * A handler (registered by the app that owns that kind of thing):
- *   kind                         'video', ...
+ *   kind                         'media', ... (logs only; each answer names its own kind)
  *   matches(url) -> boolean
  *   accept({ url, target, username, inputId, origin? }) -> summary | Promise<summary>   (returns at once;
  *                                work runs on; origin: who asked, for a link played from the household site)
@@ -22,6 +22,15 @@
  * Reference: __docs/reference/core/share.md
  */
 import { sharedUrlIn, redactUrls, stripTrackingParams } from '../domain/sharePolicy.mjs';
+
+/** Delivery failures the phone sends again (a 503 or a 429), as opposed to a refusal. */
+const RETRYABLE = new Set(['unavailable', 'daily_limit']);
+
+/** What a destination is handed: tracking parameters shed once, the rest of a link exactly as shared. */
+function sharedText(text) {
+  const clean = stripTrackingParams(text);
+  return { text: clean, url: sharedUrlIn(clean) ?? null };
+}
 
 /** Shares older than this are refused (the phone queued them while offline). */
 export const SHARE_MAX_AGE_MS = 10 * 60_000;
@@ -48,9 +57,13 @@ export class ShareRouter {
    * @param {object|null} [input.origin] - who asked for the load, when not a phone's share (the household site)
    * `target` is a screen, `phone`, or a destination id of the gateway (`journal`): a destination
    * takes the shared text verbatim whatever it is; a screen takes only what a handler casts.
-   * @returns {Promise<{ routed: true, summary: object }|{ routed: false, reason: 'not_castable'|'stale'|'unavailable'|'unknown_user' }>}
+   * @param {string|null} [input.deviceKey] - the phone's household device key (`fleet:<key>`), for the fallback
+   *   destination's own device binding when a handler declines the link
+   * A link a handler recognises but declines (`{ declined, kind, provider }`: a book not on loan) goes to the
+   * gateway's default destination (the Journal), when a phone's user sent it and the destination admits the device.
+   * @returns {Promise<{ routed: true, summary: object }|{ routed: false, reason: 'not_castable'|'stale'|'unavailable'|'unknown_user', declined?: string }>}
    */
-  async route({ text, target, username, capturedAt = null, inputId = null, origin = null, features = [] }) {
+  async route({ text, target, username, capturedAt = null, inputId = null, origin = null, features = [], deviceKey = null }) {
     // A screen refuses a share made long ago (it would start as a surprise); a destination takes it at
     // its own age limit, a note having none.
     const isDestination = Boolean(this.#gateway?.has(target));
@@ -60,15 +73,7 @@ export class ShareRouter {
       return { routed: false, reason: 'stale' };
     }
     const url = sharedUrlIn(text);
-    if (isDestination) {
-      // Tracking parameters are shed on the way in; the rest of a link stays exactly as shared.
-      const clean = stripTrackingParams(text);
-      const delivered = await this.#gateway.deliver(target, { text: clean, url: url ? sharedUrlIn(clean) : null }, { username, inputId, capturedAt });
-      if (!delivered?.ok) return { routed: false, reason: delivered?.reason ?? 'unavailable', ...(delivered?.retryAfterSeconds && { retryAfterSeconds: delivered.retryAfterSeconds }) };
-      const { ok, reason, ...rest } = delivered;
-      this.#logger.info?.('share.routed', { kind: target, target });
-      return { routed: true, summary: { kind: target, ok: true, ...rest } };
-    }
+    if (isDestination) return this.#deliver(target, sharedText(text), { username, inputId, capturedAt });
     const handler = url ? this.#handlers.find((h) => h.matches(url)) : null;
     if (!handler) {
       // The host only: the rest of a shared link can say who or what it is about.
@@ -78,8 +83,41 @@ export class ShareRouter {
       return { routed: false, reason: 'not_castable' };
     }
     const summary = await handler.accept({ url, target, username, inputId, features, ...(origin ? { origin } : {}) });
+    if (summary?.declined) return this.#fallback(summary, text, { username, inputId, capturedAt, deviceKey });
     this.#logger.info?.('share.routed', { kind: handler.kind, target });
     return { routed: true, summary };
+  }
+
+  /** Shared text (already shed of tracking parameters, see sharedText) to a destination (the Journal). */
+  async #deliver(target, shared, { username, inputId, capturedAt }, extra = {}) {
+    const delivered = await this.#gateway.deliver(target, shared, { username, inputId, capturedAt });
+    if (!delivered?.ok) return { routed: false, reason: delivered?.reason ?? 'unavailable', ...(delivered?.retryAfterSeconds && { retryAfterSeconds: delivered.retryAfterSeconds }) };
+    const { ok, reason, ...rest } = delivered;
+    this.#logger.info?.('share.routed', { kind: target, target });
+    return { routed: true, summary: { kind: target, ok: true, ...extra, ...rest } };
+  }
+
+  /**
+   * A handler recognised the link and declined it: the owner's rule is that what does not play is kept, so it
+   * goes to the default destination. Only for a person's share (the site's `/link` names nobody to save it for),
+   * and only where that destination admits the device, as a direct send to it would be checked.
+   * `declined: 'unavailable'` (the source did not answer in time, or threw) is not a verdict on the link: it is
+   * never saved, and answers `unavailable` so the phone tries the same input again.
+   * Logs `share.declined` with its outcome (saved | refused | retry); never the URL.
+   */
+  async #fallback({ declined, kind = null, provider = null }, text, { username, inputId, capturedAt, deviceKey }) {
+    const log = (fallback, outcome) => this.#logger.info?.('share.declined', { kind, provider, reason: declined, fallback, outcome });
+    if (declined === 'unavailable') { log(null, 'retry'); return { routed: false, reason: 'unavailable', declined }; }
+    const refused = { routed: false, reason: 'not_castable', declined };
+    const shared = sharedText(text);
+    const chosen = username ? this.#gateway?.defaultFor(shared) : null;
+    if (!chosen) { log(null, 'refused'); return refused; }
+    const allowed = this.#gateway.allows(chosen.id, deviceKey, username);
+    if (allowed === null) { log(chosen.id, 'retry'); return { routed: false, reason: 'unavailable' }; }   // it cannot tell yet (early boot)
+    if (!allowed) { log(chosen.id, 'refused'); return refused; }
+    const result = await this.#deliver(chosen.id, shared, { username, inputId, capturedAt }, { declined });
+    log(chosen.id, result.routed ? 'saved' : (RETRYABLE.has(result.reason) ? 'retry' : 'refused'));
+    return result;
   }
 
   /** Whether a handler casts this link (so the share sheet shows a screen picker, not a destination). */
@@ -90,7 +128,8 @@ export class ShareRouter {
   /**
    * What a URL would be, for the share sheet: the first handler that takes it
    * describes it (handler.preview(url)); nothing is fetched or started.
-   * @returns {Promise<object|null>} null when no handler takes the URL
+   * @returns {Promise<object|null>} null when no handler takes the URL; `{ castable: true }` (no kind: no
+   *   client draws a card for it) when a handler takes it but cannot describe it
    */
   async preview(url, { features = [] } = {}) {
     const handler = this.#handlers.find((h) => h.matches(url));
@@ -99,7 +138,8 @@ export class ShareRouter {
     try { described = await handler.preview?.(url, { features }); } catch (error) {
       this.#logger.warn?.('share.preview.failed', { kind: handler.kind, error: redactUrls(error.message) });
     }
-    return described || { kind: handler.kind };
+    // The handler's own kind is for logs: a client reads only an answer's kind.
+    return described || { castable: true };
   }
 
   /**

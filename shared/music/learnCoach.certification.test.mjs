@@ -22,7 +22,7 @@ describe('certification policy', () => {
   it('defaults and rejects invalid values', () => {
     const bars = { passage: { cleanliness: 1, checkPasses: 2, allowance: { after: 5, cleanliness: 0.95 } },
       pair: { cleanliness: 1, checkPasses: 1, allowance: { after: 5, cleanliness: 0.95 } }, wide: { cleanliness: 0.9, checkPasses: 1, allowance: null } };
-    expect(normalizeCertification()).toEqual({ silver: { stepPasses: 1, stallSeconds: 30, ...bars }, flower: { after: 'both-hands' }, testOutFirst: true });
+    expect(normalizeCertification()).toEqual({ silver: { stepPasses: 1, stallSeconds: 30, ...bars }, flower: { after: 'both-hands' }, testOutFirst: true, goldHoldOvernight: false });
     expect(normalizeCertification({ silver: { stepPasses: 0, checkPasses: 2.5, cleanliness: 4, stallSeconds: -1 } }).silver)
       .toEqual({ stepPasses: 1, stallSeconds: 30, ...bars });
   });
@@ -174,7 +174,8 @@ describe('what comes next', () => {
     expect(view(plan, state).recommended.passageId).toBe('one');
   });
   it('the Silver laps recommend a Silver step; once every passage and join has Silver the Gold lap starts at the first Gold stop', () => {
-    const plan = planOf(); let state;
+    // With the overnight Gold hold on (off by default; learnCoach.consolidation.test.mjs covers off).
+    const plan = planOf({ certification: { ...OLD_SILVER_POLICY, goldHoldOvernight: true } }); let state;
     // Laps: every passage to Bronze first, then the joins.
     for (const id of ['one', 'two']) state = play(state, plan, task(plan, 'silver', id));
     expect(view(plan, state).recommended.passageId).toBe('solo');

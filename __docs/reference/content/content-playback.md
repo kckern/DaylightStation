@@ -116,8 +116,11 @@ library_kinds:        # library title or Plex section id -> books | talks | musi
 
 A library not named is music. A list that mixes a book with songs is not an
 ordered work. A Plex album's tracks take the album's library
-(`PlexAdapter.getList` carries it to the children). Without `library_kinds`
-nothing is an ordered work and every container keeps the order above.
+(`PlexAdapter.getList` carries it to the children). An item may also declare
+its kind itself in `metadata.libraryKind` (`books`, `talks` or `music`), as a
+source with no library does (Libby audiobook parts are `books`); a declared kind
+wins over the library's. Without `library_kinds` only declared items make an
+ordered work, and every other container keeps the order above.
 
 `startIndex` is where to start, an index into `items`; that item's
 `resumePosition` is its place:
@@ -136,6 +139,19 @@ the saved position, so a blanket `false` would restart every queued title.
 
 `?limit=N` on an ordered work starts its window at the start, so `?limit=1`
 answers the part to play and `startIndex` is 0 in that window.
+
+`/play` on an ordered work starts where `/queue` would: the part at
+`startIndex`, at its `resumePosition` (`QueueService.orderedStart`), so a
+finished book plays part 1 from 0 rather than at its old place. The parts are
+resolved once per play (a Libby resolve issues a stream lease per part); when
+that resolve fails, the watchlist pick asks the adapter once more before the
+play fails with the adapter's error. Other containers keep the watchlist pick.
+
+Logs: `play.ordered_work.start` (debug; `compoundId`, `itemId`, `restarted`)
+names the part an ordered work starts on. `play.ordered_work.check_failed`
+(warn; `error`) means the is-it-an-ordered-work check threw and the play fell
+back to the watchlist pick; `play.ordered_work.start_failed` (warn; `error`)
+means the start pick threw, with the same fallback.
 
 ```json
 GET /api/v1/queue/plex/727787

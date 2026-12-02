@@ -2,6 +2,10 @@
 import { describe, it, expect } from 'vitest';
 import { PlaybackReadService } from "./PlaybackReadService.mjs";
 import { ItemSelectionService } from "../../../../content-catalog/server/domain/services/ItemSelectionService.mjs";
+import { PlayableItem } from "../../../../content-catalog/server/items.mjs";
+import { MediaProgress } from "../../../../content-catalog/server/domain/entities/MediaProgress.mjs";
+import { createPlaybackReadOperations } from "../../composition/content-api.mjs";
+import { PlayResponseService } from "./PlayResponseService.mjs";
 
 /**
  * PLAYING A CONTAINER NEVER REFUSES IT.
@@ -143,5 +147,140 @@ describe('PlaybackReadService — shuffle on a book', () => {
     const result = await service.resolve({ compoundId: 'plex:800', shuffle: true });
     expect(result.body.id).toBe('plex:805');
     expect(picks).toContain('random');
+  });
+});
+
+/**
+ * PLAY ON A BOOK STARTS WHERE ITS QUEUE WOULD (2026-12-01). The phone starts a
+ * shared Libby audiobook through /play. /play picked the watchlist way (the part
+ * in progress with the highest percent) and replayed a finished book's part 1 at
+ * its old place near the end; /queue starts at the part heard last, and plays a
+ * finished book again from the top. /play now asks the queue's own rule.
+ * Built through the composition, so the wiring is under test too.
+ */
+describe('PlaybackReadService — play on an ordered work', () => {
+  const book = [1, 2, 3].map((n) => new PlayableItem({
+    id: `libby:loan-${n}`, localId: `loan-${n}`, source: 'libby', title: `Part ${n}`,
+    mediaType: 'audio', mediaUrl: `/api/v1/proxy/libby/${n}`, duration: 1800, resumable: true,
+    metadata: { libraryKind: 'books' },
+  }));
+  const row = (n, playhead, lastPlayed) => new MediaProgress({
+    contentId: `libby:loan-${n}`, playhead, duration: 1800, playCount: playhead >= 1790 ? 1 : 0, lastPlayed,
+  });
+
+  function build({ items = book, rows = [], watchlistPick = items[0], resolvePlayables = null } = {}) {
+    const calls = { resolvePlayables: 0, query: 0 };
+    const byId = new Map(rows.map((r) => [r.contentId, r]));
+    const mediaProgressMemory = {
+      listSourceProgress: async () => rows,
+      listProgress: async () => [],
+      findProgress: async (id) => byId.get(id) ?? null,
+    };
+    const contentCatalog = {
+      getItem: async () => ({ id: 'libby:loan', title: 'A book', itemType: 'container' }),
+      resolvePlayables: async () => {
+        calls.resolvePlayables += 1;
+        return resolvePlayables ? resolvePlayables() : [...items];
+      },
+      progressNamespace: async () => 'libby',
+      describeItem: () => ({}),
+    };
+    const contentQueryService = {
+      resolve: async (_s, _l, _c, _o, { playables } = {}) => {
+        calls.query += 1;
+        if (!playables) await contentCatalog.resolvePlayables();
+        return { items: [watchlistPick] };
+      },
+    };
+    // The real one: its audio resume floor (30 s) and its resume: false are under test.
+    const playResponseService = new PlayResponseService({ mediaProgressMemory, now: () => Date.parse('2026-12-01T12:00:00Z') });
+    const { playbackReadService } = createPlaybackReadOperations({
+      contentCatalog,
+      contentIdResolver: { resolve: () => ({ source: 'libby', localId: 'loan' }) },
+      contentQueryService,
+      playResponseService,
+      mediaProgressMemory,
+      logger: { info() {}, warn() {}, debug() {} },
+    });
+    return { service: playbackReadService, calls };
+  }
+
+  it('plays the part heard last at its place, not the one furthest along', async () => {
+    const { service, calls } = build({
+      rows: [
+        row(1, 1800, '2026-11-01T10:00:00Z'),
+        row(2, 1500, '2026-11-02T10:00:00Z'),
+        row(3, 300, '2026-11-03T10:00:00Z'),
+      ],
+      // The watchlist pick would be part 2 (in progress, highest percent).
+      watchlistPick: book[1],
+    });
+    const result = await service.resolve({ compoundId: 'libby:loan' });
+    expect(result.kind).toBe('found');
+    expect(result.body).toMatchObject({ id: 'libby:loan-3', resume_position: 300 });
+    expect(calls.resolvePlayables).toBe(1);
+    expect(calls.query).toBe(0);
+  });
+
+  it('plays a finished book again from part 1 at 0, not at its old place', async () => {
+    const { service, calls } = build({
+      rows: [
+        row(1, 1795, '2026-11-01T10:00:00Z'),
+        row(2, 1800, '2026-11-02T10:00:00Z'),
+        row(3, 1800, '2026-11-03T10:00:00Z'),
+      ],
+    });
+    const result = await service.resolve({ compoundId: 'libby:loan' });
+    expect(result.body.id).toBe('libby:loan-1');
+    expect(result.body.resume_position).toBeUndefined();
+    expect(calls.resolvePlayables).toBe(1);
+  });
+
+  it('shuffle on a book takes the same start and still resolves the parts once', async () => {
+    const { service, calls } = build({
+      rows: [row(1, 1800, '2026-11-01T10:00:00Z'), row(2, 600, '2026-11-02T10:00:00Z')],
+    });
+    const result = await service.resolve({ compoundId: 'libby:loan', shuffle: true });
+    expect(result.body).toMatchObject({ id: 'libby:loan-2', resume_position: 600 });
+    expect(calls.resolvePlayables).toBe(1);
+  });
+
+  it('a container that is not an ordered work keeps the watchlist pick, its parts resolved once', async () => {
+    const album = book.map((p) => new PlayableItem({ ...p, metadata: { libraryKind: 'music' } }));
+    const { service, calls } = build({
+      items: album,
+      rows: [row(1, 1800, '2026-11-01T10:00:00Z'), row(2, 1500, '2026-11-02T10:00:00Z'), row(3, 300, '2026-11-03T10:00:00Z')],
+      watchlistPick: album[1],
+    });
+    const result = await service.resolve({ compoundId: 'libby:loan' });
+    expect(result.body).toMatchObject({ id: 'libby:loan-2', resume_position: 1500 });
+    expect(calls.query).toBe(1);
+    expect(calls.resolvePlayables).toBe(1);
+  });
+
+  it('the part heard last, stopped early, resumes by the play\'s own audio floor (30 s), not the queue\'s', async () => {
+    const { service } = build({
+      rows: [row(1, 1800, '2026-11-01T10:00:00Z'), row(2, 90, '2026-11-02T10:00:00Z')],
+    });
+    const result = await service.resolve({ compoundId: 'libby:loan' });
+    expect(result.body).toMatchObject({ id: 'libby:loan-2', resume_position: 90 });
+  });
+
+  it('an adapter that fails to resolve the parts is asked once more, then fails the play with its own error', async () => {
+    const { service, calls } = build({
+      resolvePlayables: async () => { throw new Error('libby down'); },
+    });
+    await expect(service.resolve({ compoundId: 'libby:loan' })).rejects.toThrow('libby down');
+    expect(calls.resolvePlayables).toBe(2);
+  });
+
+  it('a transient resolve failure gets its second attempt and plays', async () => {
+    let n = 0;
+    const { service, calls } = build({
+      resolvePlayables: async () => { n += 1; if (n === 1) throw new Error('blip'); return [...book]; },
+    });
+    const result = await service.resolve({ compoundId: 'libby:loan' });
+    expect(result.kind).toBe('found');
+    expect(calls.resolvePlayables).toBe(2);
   });
 });

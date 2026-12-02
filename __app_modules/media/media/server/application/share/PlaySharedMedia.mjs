@@ -1,10 +1,10 @@
 /**
- * PlaySharedVideo — the share router's handler for a video link: fetch the
+ * PlaySharedMedia — the share router's handler for a media link (today a video link): fetch the
  * video and play it on the target screen, nothing kept.
  *
  * Which service a link belongs to, and how a video is fetched (a fetch service
  * over the VPN, then the app's own fetcher), is the sources' business
- * (ISharedVideoSource adapters). This use case owns what happens around it:
+ * (ISharedMediaSource adapters). This use case owns what happens around it:
  *
  *   share  -> job (downloading), screen told to play the video's OWN content id at once
  *             (`source.contentIdFor`, e.g. `youtube:<id>`) with the share as metadata
@@ -19,13 +19,17 @@
  *                         stopped after `failureHoldMs`, the sharer is notified
  *   no progress for `stallMs` -> the fetch is cancelled and treated as not fetchable
  *   the screen will not start -> the fetch is cancelled, the sharer is notified
+ *   a DIRECT source    -> no fetch at all: `resolve` names the content id (an audiobook on loan), the job is
+ *                         born streaming it and the screen is loaded with it (`queue=` for a container). A link
+ *                         the source declines (not on loan, not an audiobook, unreachable within
+ *                         SHARE_DIRECT_RESOLVE_MS) makes no job: `{ declined, kind, provider }`
  *   app restarted      -> status/media/item adopt the job again from a source that
  *                         still holds the video; otherwise it is gone. The video's own
  *                         id stays valid either way: it finds the file again through the
  *                         index (`localFile`), or plays the stream
  *
  * Ports (all injected):
- *   sources: ISharedVideoSource[]
+ *   sources: ISharedMediaSource[]
  *   screens.load(deviceId, query) -> Promise<{ ok }>;  screens.stop(deviceId) -> Promise
  *   notify(username, { title, body }) -> Promise
  *   presentation(provider) -> { provider, logo, accent } for the scene, or null
@@ -37,7 +41,7 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import { isSharedVideoSource } from './ports/ISharedVideoSource.mjs';
+import { isSharedMediaSource, isDirectSource } from './ports/ISharedMediaSource.mjs';
 import { isShareFileIndex } from './ports/IShareFileIndex.mjs';
 
 export const SHARE_FAILURE_HOLD_MS = 8000;
@@ -83,6 +87,15 @@ const UNAVAILABLE_MAX = 500;
 export const SHARE_QUEUE_MAX_WAIT_MS = 3 * 60_000;
 /** A fetch kept running for a job whose screen failed is cancelled this long after the failure. */
 export const SHARE_HELD_FETCH_MAX_MS = 10 * 60_000;
+/** A direct source's `resolve` answers within this long, or the share is declined `unavailable`. */
+export const SHARE_DIRECT_RESOLVE_MS = 8000;
+/** The share sheet's preview of a direct link waits this long, then says it is unavailable. */
+export const SHARE_DIRECT_PREVIEW_MS = 5000;
+/** What a declined direct link is: direct sources are audiobooks today, and a declined link never says. */
+const DIRECT_DECLINED_KIND = 'audio';
+
+/** A URL in an error message keeps its host only (a query can carry a token). */
+const redactUrls = (text) => String(text ?? '').replace(/\b(https?):\/\/([^\s/?#<>"'),;]+)[^\s<>"']*/gi, (_m, scheme, host) => `${scheme.toLowerCase()}://${host}/<redacted>`);
 
 /**
  * Whether what a screen's session shows IS this job. `shown` is what the screens port reads of the session's
@@ -121,7 +134,7 @@ const readable = (shown) => shown != null && typeof shown.then !== 'function';
 /** A short, log-safe description of what a screen shows. */
 const describeShown = (shown) => String((typeof shown === 'object' ? shown?.contentId : shown) ?? '').slice(0, 60) || null;
 
-export class PlaySharedVideo {
+export class PlaySharedMedia {
   #jobs; #sources; #screens; #maxRetries; #maxLive; #streamPlayable; #fetchImage;
   /** provider -> what an untitled video of it is called, as its source names it (providerLabel). */
   #labels = new Map();
@@ -139,6 +152,8 @@ export class PlaySharedVideo {
   #unavailable = new Map();
   /** Jobs fetched only because they are ahead of the playing item: they give way to fetches a screen waits on. */
   #ahead = new Set();
+  /** screen -> how many shares were started for it: a direct share whose resolve ended after a newer one gives way. */
+  #screenSeq = new Map();
 
   constructor({
     jobs, sources = [], screens, notify = async () => {}, presentation = () => null,
@@ -148,10 +163,10 @@ export class PlaySharedVideo {
     quickstartMinSec = SHARE_QUICKSTART_MIN_SEC, fileIndex = null, prefetchAhead = SHARE_PREFETCH_AHEAD,
   }) {
     if (!jobs || !screens?.load || typeof schedule !== 'function') {
-      throw new Error('PlaySharedVideo requires jobs, screens and schedule');
+      throw new Error('PlaySharedMedia requires jobs, screens and schedule');
     }
-    if (!sources.every(isSharedVideoSource)) throw new Error('PlaySharedVideo sources must be ISharedVideoSource');
-    if (fileIndex !== null && !isShareFileIndex(fileIndex)) throw new Error('PlaySharedVideo fileIndex must be IShareFileIndex');
+    if (!sources.every(isSharedMediaSource)) throw new Error('PlaySharedMedia sources must be ISharedMediaSource');
+    if (fileIndex !== null && !isShareFileIndex(fileIndex)) throw new Error('PlaySharedMedia fileIndex must be IShareFileIndex');
     this.#fileIndex = fileIndex;
     this.#prefetchAhead = Number.isInteger(prefetchAhead) && prefetchAhead >= 0 ? prefetchAhead : SHARE_PREFETCH_AHEAD;
     this.#jobs = jobs;
@@ -179,7 +194,7 @@ export class PlaySharedVideo {
     });
   }
 
-  get kind() { return 'video'; }
+  get kind() { return 'media'; }
 
   #recognize(url) {
     for (const source of this.#sources) {
@@ -209,6 +224,7 @@ export class PlaySharedVideo {
 
   /** A job's canonical id (its source's), or null for a job with no source or sourceId (adopted after a restart). */
   #jobContentId(job) {
+    if (job?.direct) return job.streamContentId || null;
     return job ? this.#canonicalOf(this.#sourceOf.get(job.id), job.sourceId) : null;
   }
 
@@ -632,11 +648,19 @@ export class PlaySharedVideo {
    * plays the file or the stream itself.
    * `origin`, when given, is who asked for the load (a link played from the household
    * site names its own device); without it the load is a share from a phone.
-   * @returns {{ kind: 'video', provider: string, jobId: string, target: string }}
+   *
+   * A link of a DIRECT source answers a Promise (its `resolve` is asked first, at most SHARE_DIRECT_RESOLVE_MS):
+   * `{ kind: <mediaKind>, provider, jobId, target, canonicalContentId, direct: true, attached?, superseded? }`, or
+   * `{ declined, kind, provider }` with no job when the source declines the link.
+   * @returns {{ kind: 'video'|'playlist', provider: string, jobId?: string, target: string }
+   *   | Promise<{ kind: string, provider: string, jobId: string, target: string, canonicalContentId: string, direct: true, attached?: true, superseded?: true }
+   *   | { declined: string, kind: string, provider: string }>}
    */
   accept({ url, target, username = null, inputId = null, origin = null, features = [] }) {
     let found = this.#recognize(url);
     if (!found) throw new Error('not a video link any source recognises');
+    const seq = this.#claimScreen(target);
+    if (isDirectSource(found.source)) return this.#acceptDirect({ url, found, target, username, inputId, origin, seq });
     // A phone build that does not advertise playlist support takes a video in a playlist as the video.
     if (found.playlistId && target === PHONE_TARGET && !features.includes('playlist')) {
       if (!found.sourceId) return { kind: 'playlist', provider: found.provider, target, failure: 'playlist-unsupported' };
@@ -647,6 +671,107 @@ export class PlaySharedVideo {
       return this.#acceptPlaylist({ url, found, target, username, inputId, origin });
     }
     return this.#acceptOne({ url, found, target, username, inputId, origin, load: true });
+  }
+
+  /** A new share for this screen: its number, which a later share's makes stale. The phone has no order to keep. */
+  #claimScreen(target) {
+    if (!target || target === PHONE_TARGET) return null;
+    const seq = (this.#screenSeq.get(target) ?? 0) + 1;
+    this.#screenSeq.set(target, seq);
+    return seq;
+  }
+
+  /** Whether a share was started for this screen after the one numbered `seq`. */
+  #newerOn(target, seq) {
+    return seq !== null && seq !== undefined && (this.#screenSeq.get(target) ?? 0) !== seq;
+  }
+
+  /**
+   * `resolve` with a deadline: the answer, `{ declined }`, or `{ declined: 'unavailable', error }` for a throw or
+   * a source that did not answer in time (its own signal, one per call, is aborted then and only then). Never throws.
+   */
+  async #resolveDirect(found, ms) {
+    const controller = new AbortController();
+    let settled = false;
+    let timer;
+    const late = new Promise((done) => { timer = done; });
+    this.#schedule(() => {
+      if (settled) return;   // answered in time: the deadline aborts nothing
+      settled = true;
+      controller.abort();
+      timer({ declined: 'unavailable', error: `no answer in ${Math.round(ms / 1000)}s` });
+    }, ms);
+    try {
+      const answer = await Promise.race([
+        Promise.resolve().then(() => found.source.resolve(found.sourceId, { signal: controller.signal })),
+        late,
+      ]);
+      settled = true;
+      if (answer?.declined) return answer;
+      if (!answer?.contentId) return { declined: 'unavailable', error: 'no content id' };
+      return answer;
+    } catch (error) {
+      settled = true;
+      return { declined: 'unavailable', error: String(error?.message ?? error) };
+    }
+  }
+
+  /** A declined answer's kind: the source's when it says, else DIRECT_DECLINED_KIND. */
+  #declinedKind(answer) {
+    return typeof answer?.mediaKind === 'string' && answer.mediaKind ? answer.mediaKind : DIRECT_DECLINED_KIND;
+  }
+
+  /** `direct: true` on the `share.video.*` lines a direct job emits (the event names are kept for both kinds). */
+  #tag(job) {
+    return job?.direct ? { direct: true } : {};
+  }
+
+  #logDeclined(provider, answer) {
+    if (answer.error) this.#logger.warn?.('share.media.declined', { provider, reason: answer.declined, error: redactUrls(answer.error).slice(0, 160) });
+    else this.#logger.info?.('share.media.declined', { provider, reason: answer.declined });
+  }
+
+  /**
+   * A direct share: the link names something the house plays as it is (no fetch). The job is created already
+   * streaming its content id, so everything that follows a share by its job (the phone, a screen's intro) works
+   * unchanged; the screen is told to play it now.
+   */
+  async #acceptDirect({ url, found, target, username, inputId, origin, seq = null }) {
+    // The same link still on that screen: attached before anything is asked of the source (the job knows its id).
+    if (target !== PHONE_TARGET) {
+      const running = this.#attachable({ target, provider: found.provider, sourceId: found.sourceId });
+      if (running) {
+        this.#logger.info?.('share.media.attached', { jobId: running.id, target });
+        return { kind: running.mediaKind || 'video', provider: found.provider, jobId: running.id, target, canonicalContentId: running.streamContentId, direct: true, attached: true };
+      }
+    }
+    const answer = await this.#resolveDirect(found, SHARE_DIRECT_RESOLVE_MS);
+    if (answer.declined) {
+      this.#logDeclined(found.provider, answer);
+      return { declined: answer.declined, kind: this.#declinedKind(answer), provider: found.provider };
+    }
+    const kind = answer.mediaKind || 'video';
+    const job = this.#jobs.create({ provider: found.provider, sourceId: found.sourceId, target, username, sourceUrl: url, inputId, origin });
+    this.#jobs.direct(job.id, { streamContentId: answer.contentId, load: answer.load === 'queue' ? 'queue' : 'play', mediaKind: kind });
+    this.#jobs.preview(job.id, { title: answer.title ?? null, channel: answer.channel ?? null, thumbnail: answer.thumbnail ?? null, durationSec: answer.durationSec ?? null });
+    this.#pruneSources();
+    this.#sourceOf.set(job.id, found.source);
+    const summary = { kind, provider: found.provider, jobId: job.id, target, canonicalContentId: answer.contentId, direct: true };
+    // A share made for this screen while the source was asked owns it now (newest wins, in the order they were
+    // made, not the order they resolved). The job still exists, ended `superseded`, so the phone following it hears
+    // "A newer share replaced this one" rather than a decline (which would offer the Journal for a playable book).
+    if (target !== PHONE_TARGET && this.#newerOn(target, seq)) {
+      this.#jobs.fail(job.id, 'superseded', { code: 'superseded', stage: 'fetch' });
+      this.#logger.info?.('share.media.superseded', { jobId: job.id, provider: found.provider, target });
+      return { ...summary, superseded: true };
+    }
+    this.#logger.info?.('share.media.accepted', { jobId: job.id, provider: found.provider, target });
+    if (target !== PHONE_TARGET) {
+      this.#supersedeOlder(job);
+      this.#supersedeScreenPlaylists(job);
+      void this.#load(this.#jobs.get(job.id), found.source);
+    }
+    return summary;
   }
 
   #acceptOne({ url, found, target, username, inputId, origin, load, playlist = null }) {
@@ -703,7 +828,7 @@ export class PlaySharedVideo {
    * stopped, the new one told to play it; `phone` wakes nothing). A failed job
    * is superseded by a new job from the stored source URL (a fresh fetch).
    *
-   * @returns {Promise<{ ok: true, summary: object }|{ ok: false, reason: 'gone'|'stale'|'no_target'|'too_many'|'busy'|'unplayable' }|null>}
+   * @returns {Promise<{ ok: true, summary: object }|{ ok: false, reason: 'gone'|'stale'|'no_target'|'too_many'|'busy'|'unplayable' }|{ ok: false, reason: 'declined', declined: string }|null>}
    *   null when this handler does not know the job
    */
   async retry(jobId, { target = null } = {}) {
@@ -716,13 +841,15 @@ export class PlaySharedVideo {
     if (job.state === 'failed' && job.retriedAs) {
       const again = this.#jobs.get(job.retriedAs);
       if (again) {
-        return { ok: true, origin, summary: { kind: 'video', provider: again.provider, jobId: again.id, target: again.target, reused: false, previousJobId: job.id } };
+        return { ok: true, origin, summary: { kind: again.mediaKind || 'video', provider: again.provider, jobId: again.id, target: again.target, reused: false, previousJobId: job.id } };
       }
     }
     if (job.retries >= this.#maxRetries) return { ok: false, reason: 'too_many' };
     const next = target || job.target || null;
     if (!next) return { ok: false, reason: 'no_target' };
     const source = this.#sourceOf.get(job.id);
+    // Any retry is a newer share for `next`: a direct share still resolving for it gives way.
+    const seq = this.#claimScreen(next);
 
     // The screen failed but the fetch is still running or finished: pick it up on the new target.
     let current = job;
@@ -736,6 +863,18 @@ export class PlaySharedVideo {
     if (current.state === 'failed') {
       if (!job.sourceUrl) return { ok: false, reason: 'gone' };
       if (job.username && this.#jobs.liveFor(job.username) >= this.#maxLive) return { ok: false, reason: 'busy' };
+      if (job.direct) {
+        // Nothing to fetch: the link is resolved again (the loan may have ended), with a job of its own. A decline
+        // says why and is not counted as a retry.
+        const again = this.#recognize(job.sourceUrl);
+        if (!again || !isDirectSource(again.source)) return { ok: false, reason: 'gone' };
+        const summary = await this.#acceptDirect({ url: job.sourceUrl, found: again, target: next, username: job.username, inputId: job.inputId, origin: job.origin ?? null, seq });
+        if (summary.declined) return { ok: false, reason: 'declined', declined: summary.declined };
+        this.#jobs.noteRetry(job.id);
+        this.#jobs.retriedAs(job.id, summary.jobId);
+        this.#logger.info?.('share.video.retried', { jobId: job.id, newJobId: summary.jobId, target: next, reused: false, direct: true });
+        return { ok: true, origin, summary: { ...summary, reused: false, previousJobId: job.id } };
+      }
       this.#jobs.noteRetry(job.id);
       Promise.resolve(source?.cancel?.(job.id)).catch(() => {});
       // The one video, with a job of its own: a stored link that carried `list=PL…` must not become a playlist here.
@@ -750,7 +889,7 @@ export class PlaySharedVideo {
 
     // A stream may be only an embed (a web page): the phone cannot play it, so a job already
     // streaming does not move to the phone unless its stream passes the same check.
-    if (next === PHONE_TARGET && job.state === 'streaming' && !job.fileReady && job.target !== PHONE_TARGET && !(await this.#playableOnPhone(job.streamContentId))) {
+    if (next === PHONE_TARGET && !job.direct && job.state === 'streaming' && !job.fileReady && job.target !== PHONE_TARGET && !(await this.#playableOnPhone(job.streamContentId))) {
       this.#logger.info?.('share.video.retry-unplayable', { jobId: job.id });
       return { ok: false, reason: 'unplayable' };
     }
@@ -761,8 +900,8 @@ export class PlaySharedVideo {
     // Same target while the fetch runs: the screen is already waiting on it. A
     // finished job, or a new target, is told to play it (a replay).
     if (next !== PHONE_TARGET && (moved || forceLoad || current.state !== 'downloading')) void this.#load(this.#jobs.get(job.id), source);
-    this.#logger.info?.('share.video.retried', { jobId: job.id, newJobId: job.id, target: next, reused: true, moved });
-    return { ok: true, origin, summary: { kind: 'video', provider: job.provider, jobId: job.id, target: next, reused: true, previousJobId: job.id } };
+    this.#logger.info?.('share.video.retried', { jobId: job.id, newJobId: job.id, target: next, reused: true, moved, ...this.#tag(job) });
+    return { ok: true, origin, summary: { kind: job.mediaKind || 'video', provider: job.provider, jobId: job.id, target: next, reused: true, previousJobId: job.id } };
   }
 
   /**
@@ -795,31 +934,45 @@ export class PlaySharedVideo {
   }
 
   #stopScreen(jobId, target, { force = false } = {}) {
+    const tag = this.#tag(this.#jobs.get(jobId));
     const stop = () => Promise.resolve(this.#screens.stop?.(target)).catch((e) => {
-      this.#logger.warn?.('share.video.stop-failed', { jobId, error: e.message });
+      this.#logger.warn?.('share.video.stop-failed', { jobId, error: e.message, ...tag });
     });
     if (force) return stop();
     return Promise.resolve(this.#screens.current?.(target)).then((shown) => {
       const job = this.#jobs.get(jobId) ?? { id: jobId };
       if (shownIsJob(shown, job, this.#jobContentId(job))) return stop();
-      this.#logger.debug?.('share.video.stop-skipped', { jobId, target, showing: describeShown(shown) });
+      this.#logger.debug?.('share.video.stop-skipped', { jobId, target, showing: describeShown(shown), ...tag });
       return null;
     }).catch((e) => {
-      this.#logger.warn?.('share.video.stop-failed', { jobId, error: e.message });
+      this.#logger.warn?.('share.video.stop-failed', { jobId, error: e.message, ...tag });
     });
   }
 
   /**
    * What a link is, for the share sheet, without starting anything.
-   * @returns {Promise<{ kind: 'video', provider: string, title, channel, thumbnail, durationSec }|null>} null when no source takes the link
+   * @returns {Promise<{ kind: 'video'|'playlist', provider?: string, title?, channel?, thumbnail?, durationSec?, playlist? }|null>}
+   *   null when no source takes the link; a bare `{ kind: 'video' }` (no provider) for a playlist link the client cannot take
    */
   async preview(url, { features = [] } = {}) {
     const found = this.#recognize(url);
     if (!found) return null;
-    // A client that does not advertise playlist support is shown what it understands: a bare playlist link is
-    // not a video (it falls to the destinations), a video in a playlist is the video.
+    if (isDirectSource(found.source)) {
+      const answer = await this.#resolveDirect(found, SHARE_DIRECT_PREVIEW_MS);
+      if (answer.declined) {
+        this.#logDeclined(found.provider, answer);
+        return { kind: this.#declinedKind(answer), provider: found.provider, castable: false, reason: answer.declined };
+      }
+      return {
+        kind: answer.mediaKind || 'video', provider: found.provider, title: answer.title ?? null, channel: answer.channel ?? null,
+        thumbnail: answer.thumbnail ?? null, durationSec: answer.durationSec ?? null,
+      };
+    }
+    // A client that does not advertise playlist support is shown what it understands: a video in a playlist is
+    // the video; a bare playlist link gets the bare `{ kind: 'video' }` (no title, channel or length: neither the
+    // phone nor the site's link search shows a preview for it), the body the router sent for it before.
     const playlists = features.includes('playlist');
-    if (found.playlistId && !found.sourceId && !playlists) return null;
+    if (found.playlistId && !found.sourceId && !playlists) return { kind: 'video' };
     const wantsList = Boolean(found.playlistId) && typeof found.source.playlist === 'function';
     // The playlist and the video are two reads: asked together.
     const [list, p] = await Promise.all([
@@ -959,7 +1112,7 @@ export class PlaySharedVideo {
     if (!job) return null;
     return {
       id: job.id,
-      kind: 'video',
+      kind: job.mediaKind || 'video',
       // The video's own content id (what a screen plays for this share), null for a job adopted after a restart.
       canonicalContentId: this.#jobContentId(job),
       state: job.state,
@@ -993,6 +1146,7 @@ export class PlaySharedVideo {
       id: job.id, state: job.state, title: job.title, duration: job.duration, thumbnail: job.thumbnail ?? null, channel: job.channel ?? null,
       provider: job.provider, streamContentId: job.streamContentId, target: job.target ?? null,
       quickstart: job.quickstart === true, fileReady: job.fileReady === true, playlist: job.playlist ?? null,
+      ...(job.direct ? { direct: true, load: job.load ?? 'play', mediaKind: job.mediaKind ?? null } : {}),
     };
   }
 
@@ -1149,10 +1303,11 @@ export class PlaySharedVideo {
    *                               holds one of the fetch slots for good
    */
   #watch(jobId) {
+    if (this.#jobs.get(jobId)?.direct) return;   // nothing is fetched: nothing can stall
     const every = Math.max(1000, Math.round(this.#stallMs / 3));
     const check = () => {
       const job = this.#jobs.get(jobId);
-      if (!job) return;
+      if (!job || job.direct) return;
       if (this.#queued.has(jobId)) {
         // A fetch only ahead of the playing item may wait for its turn as long as it takes.
         if (!this.#ahead.has(jobId) && this.#clock() - this.#queued.get(jobId) >= SHARE_QUEUE_MAX_WAIT_MS) {
@@ -1228,9 +1383,15 @@ export class PlaySharedVideo {
     const superseded = () => this.#jobs.get(job.id)?.failure === 'superseded';
     try {
       // The video's own id, with the share as metadata; the legacy `share:<job>` for a source with no canonical id.
-      const canonical = this.#canonicalOf(source ?? this.#sourceOf.get(job.id), job.sourceId);
-      const play = { play: canonical || `share:${job.id}` };
-      const share = canonical ? { share: { jobId: job.id } } : {};
+      // A direct job plays its resolved id, as a queue when it is a container.
+      const canonical = job.direct ? this.#jobContentId(job) : this.#canonicalOf(source ?? this.#sourceOf.get(job.id), job.sourceId);
+      // A container is `queue` with clearRest: an awake screen receives every load as play-now, and only clearRest
+      // makes its Player queue the whole container (a share with a jobId and no clearRest is taken for ONE item).
+      const play = job.direct && job.load === 'queue'
+        ? { queue: canonical, clearRest: true }
+        : { play: canonical || `share:${job.id}` };
+      // A direct job keeps its items' own resume (a shared book plays from its playhead); a shared video from 0.
+      const share = canonical ? { share: { jobId: job.id, ...(job.direct ? { resume: true } : {}) } } : {};
       let result = await this.#screens.load(target, play, { origin: this.#originOf(job), ...share });
       // A screen still on an older bundle rejects `origin.kind: share`: once more with a
       // routine origin, which it understands and which still reads as a name.
@@ -1238,7 +1399,7 @@ export class PlaySharedVideo {
       // that played is a success), and only for a job that still owns this screen.
       if (result && result.ok === false && /origin\.kind/.test(String(result.steps?.load?.wsError ?? ''))) {
         if (superseded() || stale()) return;
-        this.#logger.warn?.('share.video.origin-fallback', { jobId: job.id, target });
+        this.#logger.warn?.('share.video.origin-fallback', { jobId: job.id, target, ...this.#tag(job) });
         result = await this.#screens.load(target, play, { origin: this.#routineOriginOf(job), ...share });
         if (superseded()) return;   // the newer share's own load owns the screen: no stop
         if (stale()) {
@@ -1247,14 +1408,14 @@ export class PlaySharedVideo {
         }
       }
       if (superseded()) {
-        this.#logger.debug?.('share.video.load-superseded', { jobId: job.id, target, by: 'newer-share' });
+        this.#logger.debug?.('share.video.load-superseded', { jobId: job.id, target, by: 'newer-share', ...this.#tag(job) });
         return;
       }
       if (stale()) {
         // The job is on another target now: this one's answer changes nothing. A screen
         // that did start is let go (it was only just told to play this share).
         if (!(result && result.ok === false)) this.#stopScreen(job.id, target, { force: true });
-        this.#logger.debug?.('share.video.load-superseded', { jobId: job.id, target });
+        this.#logger.debug?.('share.video.load-superseded', { jobId: job.id, target, ...this.#tag(job) });
         return;
       }
       if (result && result.ok === false) {
@@ -1262,7 +1423,7 @@ export class PlaySharedVideo {
         this.#failed(job, result.error || `the screen did not start (${result.failedStep || 'load'})`, 'screen', 'screen-unreachable');
         return;
       }
-      this.#logger.info?.('share.video.screen-loaded', { jobId: job.id, target });
+      this.#logger.info?.('share.video.screen-loaded', { jobId: job.id, target, ...this.#tag(job) });
     } catch (error) {
       if (stale() || superseded()) return;
       this.#failed(job, error.message, 'screen', 'screen-unreachable');
@@ -1273,7 +1434,7 @@ export class PlaySharedVideo {
     const before = this.#jobs.get(job.id);
     if (!before || before.state === 'failed') return;
     this.#jobs.fail(job.id, error, { code, stage });
-    this.#logger.warn?.('share.video.failed', { jobId: job.id, stage, error: String(error).slice(0, 200) });
+    this.#logger.warn?.('share.video.failed', { jobId: job.id, stage, error: String(error).slice(0, 200), ...this.#tag(before) });
     // The scene shows the failure and lets go by itself; stopping the screen is the backstop.
     // The target is read from the job, which a retry may have moved; the phone has no screen to stop.
     const target = before.target;
@@ -1288,14 +1449,16 @@ export class PlaySharedVideo {
     } else if (inPlaylist) {
       this.#notifyPlaylistOnce(inPlaylist, stage === 'screen' ? 'The screen did not start, so the shared playlist was not played.' : 'A video in the shared playlist could not be fetched or streamed.');
     } else if (job.username) {
+      // What was shared, in plain words: a direct audio share is an audiobook today.
+      const noun = before.direct && before.mediaKind === 'audio' ? 'audiobook' : 'video';
       const body = stage === 'screen'
-        ? 'The screen did not start, so the shared video was not played.'
-        : 'The shared video could not be fetched or streamed, so it was not played.';
+        ? `The screen did not start, so the shared ${noun} was not played.`
+        : `The shared ${noun} could not be fetched or streamed, so it was not played.`;
       Promise.resolve(this.#notify(job.username, { title: 'Share did not play', body })).catch((e) => {
-        this.#logger.warn?.('share.video.notify-failed', { jobId: job.id, error: e.message });
+        this.#logger.warn?.('share.video.notify-failed', { jobId: job.id, error: e.message, ...this.#tag(before) });
       });
     }
   }
 }
 
-export default PlaySharedVideo;
+export default PlaySharedMedia;

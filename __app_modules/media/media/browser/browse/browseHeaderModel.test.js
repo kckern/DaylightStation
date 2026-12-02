@@ -72,6 +72,19 @@ describe('ancestorsOf (breadcrumbs for a page opened by its address)', () => {
     expect(ancestorsOf(BOOK)).toEqual([{ contentId: 'plex:196996', title: 'Mario Livio' }]);
     expect(ancestorsOf(SHOW)).toEqual([]);
   });
+  it('a part from another source links its book in that source, never in Plex', () => {
+    const libbyPart = { id: 'libby:loan/1/2/part/pa', source: 'libby', type: 'track', title: 'Part 1',
+      metadata: { type: 'track', libraryKind: 'books', parentId: 'loan/1/2', parentTitle: 'A Loaned Book' } };
+    expect(ancestorsOf(libbyPart)).toEqual([{ contentId: 'libby:loan/1/2', title: 'A Loaned Book' }]);
+    // No source field: the item's own id says it.
+    expect(ancestorsOf({ ...libbyPart, source: undefined })).toEqual([{ contentId: 'libby:loan/1/2', title: 'A Loaned Book' }]);
+    // A key already qualified is kept as it is.
+    expect(ancestorsOf({ ...libbyPart, metadata: { ...libbyPart.metadata, parentId: 'libby:loan/1/2' } })[0].contentId).toBe('libby:loan/1/2');
+  });
+  it('a parent link from another source has no Plex thumbnail', () => {
+    const part = { id: 'other:a/1', type: 'track', title: 'T', metadata: { type: 'track', grandparentId: 'p/9', grandparentTitle: 'Someone' } };
+    expect(parentOf(part)).toEqual({ contentId: 'other:p/9', title: 'Someone', role: 'Artist', thumbnail: null });
+  });
 });
 
 describe('soleSeasonOf', () => {

@@ -30,9 +30,12 @@ function journalDestination({ reason = null, allows, retryAfterSeconds = 3600 } 
 
 function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, now = Date.now(), logger = nullLogger, journal = null } = {}) {
   const handler = {
-    kind: 'video',
-    matches: (url) => url.startsWith('https://video.example/'),
-    accept: vi.fn(({ target }) => ({ kind: 'video', provider: 'example', jobId: 's000000000001', target })),
+    kind: 'media',
+    matches: (url) => url.startsWith('https://video.example/') || url.startsWith('https://books.example/'),
+    // A books.example link is recognised and declined (a direct source's book not on loan): no job.
+    accept: vi.fn(({ target, url }) => (url.startsWith('https://books.example/')
+      ? { declined: url.includes('/unavailable/') ? 'unavailable' : 'not-loaned', kind: 'audio', provider: 'libby' }
+      : { kind: 'video', provider: 'example', jobId: 's000000000001', target })),
     status: async (id) => (id === 's000000000001' ? { id, state: 'downloading', progress: 0.4 } : null),
     playlistStatus: (pl) => (pl === 'pl-0a1b2c3d' ? { id: pl, kind: 'playlist', title: 'A list', count: 2, items: [{ index: 0, contentId: 'share:pl-0a1b2c3d:0', title: 'One', jobId: 's000000000001' }, { index: 1, contentId: 'share:pl-0a1b2c3d:1', title: 'Two', jobId: null }] } : null),
     playlistItemJobId: (pl, i) => (pl === 'pl-0a1b2c3d' && i === 0 ? 's000000000001' : null),
@@ -44,6 +47,8 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
       if (id === 's0000000000ee') return { ok: false, reason: 'too_many' };
       if (id === 's0000000000dd') return { ok: false, reason: 'busy' };
       if (id === 's0000000000cc') return { ok: false, reason: 'unplayable' };
+      if (id === 's0000000000aa') return { ok: false, reason: 'declined', declined: 'not-loaned' };
+      if (id === 's0000000000ab') return { ok: false, reason: 'declined', declined: 'unavailable' };
       if (id !== 's000000000001') return null;
       return { ok: true, summary: { kind: 'video', provider: 'example', jobId: 's000000000002', target: target || 'livingroom-tv', reused: false, previousJobId: id }, origin: { username: 'user_1', inputId: 'in_1' } };
     }),
@@ -132,6 +137,16 @@ describe('share routes', () => {
       const res = await retry(app, 's0000000000cc', { target: 'phone' });
       expect(res.status).toBe(409);
       expect(res.body).toEqual({ error: 'not playable on the phone' });
+    });
+
+    it('a retry the source now declines names why: 422, or 503 when the source could not answer', async () => {
+      const { app } = build();
+      const loan = await retry(app, 's0000000000aa', { target: 'office-tv' });
+      expect(loan.status).toBe(422);
+      expect(loan.body).toEqual({ error: 'declined', reason: 'not-loaned' });
+      const down = await retry(app, 's0000000000ab', { target: 'office-tv' });
+      expect(down.status).toBe(503);
+      expect(down.body).toEqual({ error: 'declined', reason: 'unavailable' });
     });
 
     it('writes a new job back to the ledger, so a duplicate send follows the retry', async () => {
@@ -401,6 +416,72 @@ describe('share routes', () => {
       expect(journal.delivered[0].shared.url).toBe('https://example.com/a?id=7');
     });
 
+    describe('a link a source recognises but declines (a book not on loan)', () => {
+      it('sent to a screen is saved to the journal and answered as a journal send is', async () => {
+        const journal = journalDestination({ allows: (key, user) => key === 'phone' && user === 'user_1' });
+        const { app } = build({ journal });
+        const res = await share(app, '/api/v1/share/to/office-tv/text', 'Listen https://books.example/title/1?utm_source=x');
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ ok: true, duplicate: false, share: { kind: 'journal', ok: true, declined: 'not-loaned' } });
+        expect(journal.delivered[0].shared.text).toBe('Listen https://books.example/title/1');
+        expect(journal.delivered[0].sharer).toMatchObject({ username: 'user_1', inputId: 'in_1' });
+        // a retry of the same input answers the same and saves once
+        const again = await share(app, '/api/v1/share/to/office-tv/text', 'Listen https://books.example/title/1?utm_source=x');
+        expect(again.body).toMatchObject({ duplicate: true, share: res.body.share });
+        expect(journal.deliver).toHaveBeenCalledTimes(1);
+      });
+
+      it('from a phone the journal does not admit: the plain not-castable refusal, nothing saved', async () => {
+        const journal = journalDestination({ allows: () => false });
+        const { app } = build({ journal });
+        const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
+        expect(res.status).toBe(422);
+        expect(res.body).toMatchObject({ ok: false, error: 'unusable_input', failure: 'not-castable' });
+        expect(journal.deliver).not.toHaveBeenCalled();
+      });
+
+      it('a book shared to the phone itself and declined is saved to the journal too', async () => {
+        const journal = journalDestination({ allows: (key) => key === 'phone' });
+        const { app } = build({ journal });
+        const res = await share(app, '/api/v1/share/to/phone/text', 'https://books.example/title/1');
+        expect(res.status).toBe(200);
+        expect(res.body.share).toEqual({ kind: 'journal', ok: true, declined: 'not-loaned' });
+      });
+
+      it('a source that could not answer is a 503 (try again), nothing saved', async () => {
+        const journal = journalDestination();
+        const { app } = build({ journal });
+        const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/unavailable/1');
+        expect(res.status).toBe(503);
+        expect(journal.deliver).not.toHaveBeenCalled();
+      });
+
+      it('a journal that is not available answers 503, and the same input sent again is saved', async () => {
+        const journal = journalDestination();
+        journal.deliver.mockResolvedValueOnce({ ok: false, reason: 'unavailable' });
+        const { app } = build({ journal });
+        const first = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
+        expect(first.status).toBe(503);
+        const again = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
+        expect(again.status).toBe(200);
+        expect(again.body.share).toMatchObject({ kind: 'journal', ok: true, declined: 'not-loaned' });
+        expect(journal.deliver).toHaveBeenCalledTimes(2);
+      });
+
+      it('the journal\'s daily allowance used is a 429 with Retry-After', async () => {
+        const { app } = build({ journal: journalDestination({ reason: 'daily_limit', retryAfterSeconds: 4200 }) });
+        const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
+        expect(res.status).toBe(429);
+        expect(res.headers['retry-after']).toBe('4200');
+      });
+
+      it('with no journal set up: not castable', async () => {
+        const res = await share(build().app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
+        expect(res.status).toBe(422);
+        expect(res.body.failure).toBe('not-castable');
+      });
+    });
+
     it('lists the destinations and the fallback beside the targets', async () => {
       const { app } = build({ journal: journalDestination() });
       expect((await request(app).get('/api/v1/share/targets')).body).toMatchObject({ destinations: [{ id: 'journal', label: 'Journal' }], fallback: 'journal' });
@@ -572,7 +653,7 @@ describe('share routes: a link played from the household site', () => {
   };
 
   it('/targets names the household device each target plays on (null when none is configured)', async () => {
-    const handler = { kind: 'video', matches: () => false, accept: vi.fn() };
+    const handler = { kind: 'media', matches: () => false, accept: vi.fn() };
     const policy = sharePolicy({ targets: { 'livingroom-tv': { label: 'Living room TV' }, 'den-tv': { label: 'Den' } } });
     const app = express();
     app.use('/api/v1/share', createShareRouter({
@@ -595,6 +676,22 @@ describe('share routes: a link played from the household site', () => {
       url: 'https://video.example/v/1?si=track', target: 'office-tv', username: null, inputId: null, features: [],
       origin: { kind: 'device', id: 'browser:abc123', name: 'Kitchen iPad' },
     });
+  });
+
+  it('a declined link is 422 declined with its reason, never a journal save (the site names nobody to save it for)', async () => {
+    const journal = journalDestination();
+    const { app } = build({ journal });
+    const res = await site(app, { url: 'https://books.example/title/1', target: 'office-tv' });
+    expect(res.status).toBe(422);
+    expect(res.body).toEqual({ error: 'declined', reason: 'not-loaned' });
+    expect(journal.deliver).not.toHaveBeenCalled();
+  });
+
+  it('a declined link whose source could not answer is a 503 (try again)', async () => {
+    const { app } = build({ journal: journalDestination() });
+    const res = await site(app, { url: 'https://books.example/unavailable/1', target: 'office-tv' });
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'declined', reason: 'unavailable' });
   });
 
   it('a request naming no device is a routine carrying the name', async () => {

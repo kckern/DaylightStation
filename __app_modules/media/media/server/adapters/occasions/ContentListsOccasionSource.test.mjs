@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ContentListsOccasionSource, agendaList, entriesOf } from './ContentListsOccasionSource.mjs';
+import { ContentListsOccasionSource, agendaList, entriesOf, displayTitle } from './ContentListsOccasionSource.mjs';
 
 describe('ContentListsOccasionSource', () => {
   it('reads normalized list items into entries', () => {
@@ -33,5 +33,23 @@ describe('ContentListsOccasionSource', () => {
     };
     const source = new ContentListsOccasionSource({ listAdapter: () => listAdapter, agendaAdapter: () => ({ repository }), householdId: () => 'h1' });
     expect((await source.lists()).map((l) => l.id)).toEqual(['program:mornings', 'agenda:evening']);
+  });
+
+  it('names a list as a person sees it: a menu label, else a tidied file-name title, else the title as written', async () => {
+    expect(displayTitle({ id: 'menu:lds', title: 'lds' })).toBe('LDS');
+    expect(displayTitle({ id: 'menu:tv' })).toBe('TV');
+    expect(displayTitle({ id: 'program:office-program', title: 'office-program' })).toBe('Office Program');
+    expect(displayTitle({ id: 'menu:kids', title: 'kids' })).toBe('Kids');
+    expect(displayTitle({ id: 'menu:cartoons', title: 'Cartoons' })).toBe('Cartoons');
+    expect(displayTitle({ id: 'agenda:x', title: 'FHE' })).toBe('FHE');
+    expect(displayTitle({ id: 'watchlist:courses', title: 'courses' }, 'Course')).toBe('Course');
+    const docs = {
+      programs: {}, watchlists: { talks: { sections: [{ items: [{ play: { contentId: 'plex:2' } }] }] } },
+      menus: { home: { title: 'Home', sections: [{ items: [{ label: 'Evening Talks', list: { contentId: 'watchlist:talks' } }] }] } },
+    };
+    const listAdapter = { _getAllListNames: (type) => Object.keys(docs[type]), _loadList: (type, name) => docs[type][name] };
+    const source = new ContentListsOccasionSource({ listAdapter: () => listAdapter });
+    const lists = await source.lists();
+    expect(lists.find((l) => l.id === 'watchlist:talks').title).toBe('Evening Talks');
   });
 });

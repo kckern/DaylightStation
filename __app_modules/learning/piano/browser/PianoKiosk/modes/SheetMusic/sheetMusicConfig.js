@@ -31,7 +31,7 @@ export const SHEET_MUSIC_DEFAULTS = {
     // The flat keys only: the per-unit Silver bars (`passage`, `pair`, `wide`) are the code defaults of
     // `normalizeCertification`, so a layer's old flat `cleanliness` / `checkPasses` still reaches `wide` after the merge.
     certification: { silver: { stepPasses: CERTIFICATION_DEFAULTS.silver.stepPasses, stallSeconds: CERTIFICATION_DEFAULTS.silver.stallSeconds },
-      flower: CERTIFICATION_DEFAULTS.flower, testOutFirst: CERTIFICATION_DEFAULTS.testOutFirst },
+      flower: CERTIFICATION_DEFAULTS.flower, testOutFirst: CERTIFICATION_DEFAULTS.testOutFirst, goldHoldOvernight: CERTIFICATION_DEFAULTS.goldHoldOvernight },
     // The Gold ladder's speeds (ascending, the last 100) and the floor in beats per minute that lifts slow rungs.
     goldTempos: GOLD_LADDER_DEFAULTS.tempos,
     minBpm: GOLD_LADDER_DEFAULTS.minBpm,

@@ -57,6 +57,10 @@ describe('a share\'s load from a cold screen URL', () => {
     expect(parseAutoplayParams('?queue=youtube%3Alist%2FPLx&sharePlaylist=pl-0a1b2c3d', AUTOPLAY_ACTIONS))
       .toMatchObject({ queue: { contentId: 'youtube:list/PLx', sharePlaylist: 'pl-0a1b2c3d' } });
   });
+  it('keeps shareResume (a shared book resumes at its playhead)', () => {
+    expect(parseAutoplayParams('?queue=libby%3Aloan%2F1%2F2&clearRest=true&shareJob=s000000000001&shareResume=1&dispatchId=d', AUTOPLAY_ACTIONS))
+      .toMatchObject({ queue: { contentId: 'libby:loan/1/2', shareJob: 's000000000001', shareResume: '1' } });
+  });
 });
 
 describe('a malformed key is never content', () => {

@@ -34,6 +34,8 @@ final class TrackAnswer {
         String textKind = "";
         /** A spoken item with a picture (a talk): never {@link #video}; its stream is an mp4. */
         boolean picture;
+        /** The share job that brought it (the payload's "shareJob": a direct share's part), "" for none or a malformed one. */
+        String shareJob = "";
 
         Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
             this.id = id;
@@ -81,6 +83,8 @@ final class TrackAnswer {
             track.picture = !track.video && t.optBoolean("picture", false);
             String mime = t.optString("mime", "");
             track.mime = (track.video || track.picture) && !mime.isEmpty() ? mime : null;
+            ShareRef share = ShareRef.of(t.optString("shareJob", ""), null, -1);
+            track.shareJob = share == null ? "" : share.jobId;
             out.add(track);
         }
         if (out.isEmpty()) throw new BrowseAnswer.Failed("nothing to play");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Anchor, Button, Group, Stack, Text } from '@mantine/core';
 import { useVisibleRefresh } from '../../../lib/hooks/useVisibleRefresh.js';
 import { useApiResource } from '../../../lib/hooks/useApiResource.js';
@@ -80,6 +80,8 @@ export function ReviewPage() {
 
 function FilmReview({ ratingKey, rowId, owner }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
   const url = `${API}/${encodeURIComponent(ratingKey)}/review`;
   // A new signed-in visit needs its own HTTP read even at the same film URL.
   const { data: served, loading, error, reload: reloadResource, refresh, poll } = useApiResource(url, { label: 'review', logger, dedupe: false });
@@ -117,7 +119,7 @@ function FilmReview({ ratingKey, rowId, owner }) {
   const select = (r) => {
     setSelected(r);
     if (r?.id) opened.current = r.id;
-    if (r?.id && r.id !== rowId) navigate(`/admin/content/filter/${encodeURIComponent(ratingKey)}/${encodeURIComponent(r.id)}`, { replace: true });
+    if (r?.id && r.id !== rowId) navigate({ pathname: `/admin/content/filter/${encodeURIComponent(ratingKey)}/${encodeURIComponent(r.id)}`, search: location.search }, { replace: true });
   };
   useEffect(() => {
     activeView.current = true;
@@ -144,7 +146,12 @@ function FilmReview({ ratingKey, rowId, owner }) {
   // The keyboard station: the cursor is `selected`; scope, verdicts and stepping live in the hook.
   // Not matched to Plex: a key that still holds household work shows its review; runs are refused.
   const notMatched = data?.match === 'unmatched';
-  const station = useReviewStation({ ratingKey, data, effectHolds, reload, refreshReview: refresh, selected, select, activeView, runBusy: running || notMatched, openRowId: rowId });
+  const station = useReviewStation({ ratingKey, data, effectHolds, reload, refreshReview: refresh, selected, select, activeView, runBusy: running || notMatched, openRowId: rowId, openStage: params.get('stage') });
+  // The stage rides in the URL (replace, so Back is unchanged): a reload opens the stage the reviewer was on.
+  useEffect(() => {
+    if (!data?.rows || params.get('stage') === station.scope.stage) return;
+    navigate({ pathname: location.pathname, search: `?stage=${station.scope.stage}` }, { replace: true });
+  }, [data?.rows, station.scope.stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const stage = station.scope.stage;
   // On Approve the part card is not on screen, so the keys that act on a part are off; Space still
   // plays and pauses the film, and ? still lists the keys.

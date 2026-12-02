@@ -54,6 +54,17 @@ describe('useLinkResult', () => {
     expect(result.current.rowLabels.menu.map((e) => e.label)).toEqual(['Play on Living Room TV', 'Play on Office']);
   });
 
+  it('a Libby book link shows an audio card and plays on a screen like a video link', async () => {
+    const book = { kind: 'audio', provider: 'libby', title: 'The Hobbit', channel: 'J. R. R. Tolkien', durationSec: null, thumbnail: 'https://img1.od-cdn.com/510.jpg' };
+    const { result, api } = setup('https://share.libbyapp.com/title/265565', { api: fakeApi({ preview: book }) });
+    await settle(300);
+    await settle(0);
+    expect(result.current.item).toMatchObject({ title: 'The Hobbit', mediaType: 'audio', linkProvider: 'libby' });
+    expect(result.current.rowLabels).toMatchObject({ play: 'Living Room TV', subtitle: 'J. R. R. Tolkien' });
+    await act(async () => { result.current.playPrimary(); });
+    expect(api.playLinkOn).toHaveBeenCalledWith('https://share.libbyapp.com/title/265565', 'livingroom-tv', expect.anything());
+  });
+
   it('an 11-letter word the server cannot describe shows nothing', async () => {
     const api = fakeApi({ preview: { kind: 'video', provider: 'youtube', title: null, channel: null, durationSec: null, thumbnail: 'https://i.ytimg.com/vi/programmers/hqdefault.jpg' } });
     const { result } = setup('programmers', { api });

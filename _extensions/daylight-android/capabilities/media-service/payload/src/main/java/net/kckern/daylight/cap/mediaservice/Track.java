@@ -33,6 +33,12 @@ final class Track {
      * goes to a car and takes the spoken rules; its stream is an mp4.
      */
     boolean picture;
+    /**
+     * The share job that brought this track ("s0123456789ab"), "" for none. Set on what a {@code share:<job>} request
+     * resolves to, so the phone's Starting frame knows its share has landed on a direct share's part (which plays under its
+     * own id, not the share's). Metadata only: the id alone decides what is ephemeral and what progress is reported.
+     */
+    String shareJob = "";
 
     Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
         this(id, url, title, artist, album, artUrl, listId, durationMs, "");
@@ -54,6 +60,7 @@ final class Track {
     /** This track at another stream address (a capped mint on a metered link): HLS, a video, everything else kept. */
     Track withHlsUrl(String newUrl) {
         Track t = new Track(id, newUrl, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm).text(textKind);
+        t.shareJob = shareJob;
         return t.video("hls_video");
     }
 
@@ -63,6 +70,7 @@ final class Track {
         if (video) t.video(format);
         if (picture) t.picture();
         t.mime = mime;
+        t.shareJob = shareJob;
         return t;
     }
 
@@ -76,6 +84,7 @@ final class Track {
         Track t = new Track(id, renditionUrl(url), title, artist, album, artUrl, listId, durationMs, fileVersion)
                 .longForm(longForm).text(textKind);
         t.mime = "audio/mp4";
+        t.shareJob = shareJob;
         return t;
     }
 
@@ -89,6 +98,12 @@ final class Track {
             return base + "&stream=audio" + frag;
         }
         return base + "?stream=audio" + frag;
+    }
+
+    /** Marks this track as brought by share job {@code job} ("" or null: none). */
+    Track sharedBy(String job) {
+        shareJob = job == null ? "" : job;
+        return this;
     }
 
     Track longForm(boolean longForm) {
@@ -177,6 +192,7 @@ final class Track {
         if (picture) o.put("picture", true);
         if (!format.isEmpty()) o.put("format", format);
         if (mime != null) o.put("mime", mime);
+        if (!shareJob.isEmpty()) o.put("shareJob", shareJob);
         return o;
     }
 }

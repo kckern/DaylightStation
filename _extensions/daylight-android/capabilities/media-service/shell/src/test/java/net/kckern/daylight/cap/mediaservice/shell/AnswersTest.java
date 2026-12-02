@@ -76,6 +76,18 @@ public class AnswersTest {
         assertEquals("list-9", two.listId);
         assertEquals(100_000, two.durationMs);
         assertEquals("https://kiosk.example/t/12", two.artUrl);
+        assertEquals("no share unless the payload names one", "", two.shareJob);
+    }
+
+    @Test public void aTrackAShareBroughtCarriesItsJob() throws Exception {
+        TrackAnswer answer = TrackAnswer.parse("{\"ok\":true,\"tracks\":["
+                + "{\"id\":\"libby:loan/1/2/part/b\",\"url\":\"https://kiosk.example/s/b\",\"title\":\"Part b\",\"shareJob\":\"s0123456789ab\"},"
+                + "{\"id\":\"libby:loan/1/2/part/c\",\"url\":\"https://kiosk.example/s/c\",\"title\":\"Part c\",\"shareJob\":\"../x\"}]}");
+        assertEquals("s0123456789ab", answer.tracks.get(0).shareJob);
+        assertEquals("a malformed job is none", "", answer.tracks.get(1).shareJob);
+        // NodeItems.tracks copies these extras into the item's metadata: the job is what NowPlayingActivity.shareOf reads.
+        assertEquals("s0123456789ab", NodeItems.extrasOf(answer.tracks.get(0)).get(ShareRef.EXTRA_JOB));
+        assertFalse(NodeItems.extrasOf(answer.tracks.get(1)).containsKey(ShareRef.EXTRA_JOB));
     }
 
     @Test public void aTrackWithoutAWebStreamIsLeftOutAndTheStartIsKeptInRange() throws Exception {

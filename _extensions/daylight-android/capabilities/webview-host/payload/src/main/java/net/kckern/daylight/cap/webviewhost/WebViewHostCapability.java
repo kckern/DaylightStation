@@ -67,6 +67,12 @@ public final class WebViewHostCapability implements Capability {
         core.settings().declare("webview.allowedOrigins", Type.STRING, "");
         core.settings().declare("webview.backButton", Type.STRING, KioskSession.DEFAULT_BACK_MODE,
                 SettingsRegistry.oneOf(KeyRouter.BACK_MODES));
+        // A Home press once lockdown has made the kiosk the home app: reload (the start URL),
+        // page (daylight:home) or ignore. Read at each press, so a change applies at once.
+        // ignore unless a device file says otherwise: a Home press brings the page forward
+        // and changes nothing on it, as before the setting existed.
+        core.settings().declare("webview.homeButton", Type.STRING, HomePress.DEFAULT_MODE,
+                SettingsRegistry.oneOf(HomePress.MODES));
         core.settings().declare("webview.interceptKeys", Type.STRING, "");
         core.settings().declare("webview.loadTimeoutSec", Type.INTEGER, 20, SettingsRegistry.range(1, 600));
         // Off unless the device file says otherwise, so a new device gives no page capture.

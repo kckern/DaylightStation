@@ -14,7 +14,7 @@
  */
 import { PHONE_TARGET } from '../domain/sharePolicy.mjs';
 import {
-  QuickInputIntake, QuickInputLedger, QuickInputEndpoint, boundUsers,
+  QuickInputIntake, QuickInputLedger, QuickInputEndpoint, boundUsers, deviceKeyOf,
 } from '../../../../../__capabilities/quick-input/server/public.mjs';
 
 export const SHARE_BOT = 'share';
@@ -26,15 +26,21 @@ export function shareTextHandler({ router, target, destinationIds = new Set() })
       const text = input.body.toString('utf8');
       // A destination in config with no adapter behind it (not wired here): try again later, not a refusal.
       if (destinationIds.has(target) && !router.gateway?.has(target)) return { unavailable: true };
-      const result = await router.route({ text, target, username: input.username, capturedAt: input.capturedAt, inputId: input.inputId, features: input.clientFeatures ?? [] });
+      // The phone's device key: a declined link falls back to the Journal only where the Journal admits the phone.
+      const deviceKey = deviceKeyOf(input.deviceId);
+      const result = await router.route({ text, target, username: input.username, capturedAt: input.capturedAt, inputId: input.inputId, features: input.clientFeatures ?? [], deviceKey });
       if (!result.routed) {
         // A destination that cannot take it now (not set up, its allowance used) may be tried again.
         if (result.reason === 'daily_limit') return { dailyLimit: { limit: 'inputs', retryAfterSeconds: result.retryAfterSeconds ?? 3600 } };
         if (result.reason === 'unavailable') return { unavailable: true };
         // Nothing here can cast it: a plain, specific answer an old phone build can show.
+        // A declined link (a book not on loan) that could not go to the Journal answers the same: the intake's
+        // `nothing` answer carries only `failure`, so its `declined` reason is not in the reply (it is logged).
         if (result.reason === 'not_castable') return { nothing: 'unusable_input', failure: 'not-castable' };
         return { nothing: 'unusable_input' };
       }
+      // A declined link saved to the Journal answers `{ kind: 'journal', ok: true, declined }`, as a send to the
+      // journal does: the phone reads it as "Saved to Journal".
       // An acknowledgement, not only a summary: the ledger keeps it, so a retry of the
       // same input (a duplicate) answers with the same job and the phone can follow it.
       return { state: {}, acknowledgement: { share: result.summary } };

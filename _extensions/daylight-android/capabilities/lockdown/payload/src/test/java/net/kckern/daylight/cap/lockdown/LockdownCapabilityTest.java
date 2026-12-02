@@ -39,7 +39,7 @@ public class LockdownCapabilityTest {
     /** A kiosk window that records what lockdown asks of it. */
     private static final class FakeSurface implements KioskSurface {
         volatile boolean resumed;
-        int broughtToFront, lockTaskOn, lockTaskOff;
+        int broughtToFront, lockTaskOn, lockTaskOff, homeAhead, homeCancelled;
         Boolean immersive;
         TouchObserver touches;
         String promptTitle;
@@ -58,6 +58,8 @@ public class LockdownCapabilityTest {
         @Override public void setLockTask(boolean on) { if (on) lockTaskOn++; else lockTaskOff++; }
         @Override public void observeTouches(TouchObserver observer) { touches = observer; }
         @Override public void promptPin(String title, PinCallback callback) { promptTitle = title; prompt = callback; }
+        @Override public void syntheticHomeAhead() { homeAhead++; }
+        @Override public void syntheticHomeCancelled() { homeCancelled++; }
     }
 
     @Before public void setUp() throws Exception {
@@ -775,6 +777,25 @@ public class LockdownCapabilityTest {
         assertFalse(recall.getBoolean("a11yBound"));
         assertEquals("a start from the service is asked for, never known to have worked",
                 "service-start-unverified", recall.getString("how"));
+    }
+
+    @Test public void aRecallHomeThatCouldNotBePressedIsTakenBack() throws Exception {
+        File dir = tmp.newFolder();
+        FakeSurface surface = startForReal(new FakeContext(dir), dir);
+        cap.useHomeIsKioskForTest(true);
+        // Accessibility unbound: the start from its context fails, and so does its Home press.
+        cap.tick(1_000_000);
+        assertEquals("the recall announced its own Home", 1, surface.homeAhead);
+        assertEquals("and took it back when the press was not sent", 1, surface.homeCancelled);
+        assertEquals("service-start-unverified", call("GET", "/lockdown", null).getJSONObject("lastRecall").getString("how"));
+    }
+
+    @Test public void aRecallAnnouncesNoHomeWhenHomeIsNotTheKiosk() throws Exception {
+        File dir = tmp.newFolder();
+        FakeSurface surface = startForReal(new FakeContext(dir), dir);
+        cap.tick(1_000_000);
+        assertEquals(0, surface.homeAhead);
+        assertEquals(0, surface.homeCancelled);
     }
 
     // ── lockdown.required, and settings applied when they change ─────────────
