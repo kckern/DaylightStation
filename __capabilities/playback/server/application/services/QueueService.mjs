@@ -109,15 +109,17 @@ export class QueueService extends QueuePolicy {
 
   /**
    * Where an ordered work starts: the item `resolveQueue` would put at its
-   * `startIndex`, carrying `resumePosition` when it starts at a place (none when it
-   * starts from the top, as a finished book's part 1 does). The play route asks this
-   * so a play of a book starts where its queue would. Null for no playables.
-   * @returns {Promise<Object|null>}
+   * `startIndex`. `restarted` is true when the whole work was heard and it starts
+   * again from part 1 at 0; otherwise the part's own recorded place (and the play
+   * route's resume floor) decides where in it to start. The play route asks this so a
+   * play of a book starts where its queue would. Null for no playables.
+   * @returns {Promise<{item: Object, restarted: boolean}|null>}
    */
   async orderedStart(playables, source) {
     if (!Array.isArray(playables) || !playables.length) return null;
     const queue = await this.#ordered(playables, source);
-    return queue[queue.startIndex] ?? null;
+    const item = queue[queue.startIndex];
+    return item ? { item, restarted: queue.restarted === true } : null;
   }
 
   /**
@@ -138,6 +140,7 @@ export class QueueService extends QueuePolicy {
     const finished = (item) => this.#finished(progressMap.get(item.id), item);
 
     let startIndex = -1;
+    let restarted = false;
     let latest = null;
     enriched.forEach((item, index) => {
       const at = playedAt(progressMap.get(item.id)?.lastPlayed);
@@ -150,9 +153,12 @@ export class QueueService extends QueuePolicy {
     }
     if (startIndex < 0 || startIndex >= enriched.length) {
       startIndex = 0;
+      restarted = true;
       // Heard to the end: part 1 plays from its beginning, not from its last place.
       if (enriched[0].resumePosition) enriched[0] = this._withResumePosition(enriched[0], { playhead: null });
     }
+    // `restarted` is not enumerable: the queue route's answer is unchanged.
+    Object.defineProperty(enriched, 'restarted', { value: restarted });
     return Object.assign(enriched, { startIndex });
   }
 
