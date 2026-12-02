@@ -6,7 +6,7 @@
  * aborted, so a render never joins a live session or writes anything.
  *
  *   node tests/_infrastructure/harnesses/cf-review-render.mjs --serve --out /tmp/x.png \
- *     [--state default|saving|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|approve|verdict|pending-mark|draft|no-peaks|unsure|subtitles-pending|subtitles-failed|subtitles-empty|subtitles-evidence] [--size 1920x1080]
+ *     [--state default|saving|nudge-out|fix|fix-hand|fix-picture|fix-worst|original|refine|approve|verdict|pending-mark|draft|no-peaks|unsure|plays|subtitles-pending|subtitles-failed|subtitles-empty|subtitles-evidence] [--size 1920x1080]
  *
  * `--serve` (the way Render tasks call it) starts the worktree's vite from frontend/ on a free port
  * (3150 by default, `--port` to change; never 3111-3113), waits for it, and kills its whole process group on the
@@ -39,6 +39,8 @@ const STATE_ACTIONS = {
   'fix-worst': async ({ press, page }) => { await press('e'); await press(','); await page.waitForTimeout(2000); },
   original: async ({ press }) => press('w'),
   refine: async ({ page }) => page.getByRole('tab', { name: /Refine/ }).click(),
+  // Plays open: one part made a part that plays, so the tab has a count and the "× Back" word shows.
+  plays: async ({ page }) => page.getByRole('tab', { name: /Plays/ }).click(),
   approve: async ({ page }) => page.getByRole('tab', { name: /Approve/ }).click(),
   // A verdict given (F), so the decision bar carries Undo: the widest it gets.
   verdict: async ({ press, page }) => { await press('f'); await page.waitForTimeout(1500); },
@@ -78,6 +80,7 @@ const fixture = reviewRenderFixture();
 // Fixture variants the fix-row states need: the part in hand (cue:c17) as a hand-fixed word, a shown part, or both.
 const IN_HAND = { 'fix-hand': { handFixed: true }, 'fix-picture': { kind: 'picture', modality: 'shown', group: 'sex_any', effect: 'blur' },
   'fix-worst': { handFixed: true, kind: 'picture', modality: 'shown', group: 'sex_any', effect: 'blur' } };
+if (values.state === 'plays') Object.assign(fixture.review.rows.find((r) => r.id === 'cue:c3'), { acts: false, why: 'settings', effect: 'off' });
 if (IN_HAND[values.state]) Object.assign(fixture.review.rows.find((r) => r.id === 'cue:c17'), IN_HAND[values.state]);
 // The subtitles states: a pending read (GET review -> { pending: 'subtitles', job }), or a household film the read made.
 const readJob = (status, extra = {}) => ({ id: 'r-sub', kind: 'subtitles', status, step: 'subtitles',

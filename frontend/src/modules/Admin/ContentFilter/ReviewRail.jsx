@@ -22,6 +22,10 @@ export function ReviewRail({ stages = [], plays = 0, value, onChange = () => {} 
   const keys = [...stages.map((s) => s.key), 'plays'];
   const onKeyDown = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Enter / Space on the open Plays tab is the same as a click: back to where the reviewer came from.
+    if ((e.key === 'Enter' || e.key === ' ') && value === 'plays' && e.target?.getAttribute?.('data-stage') === 'plays') {
+      e.preventDefault(); e.stopPropagation(); onChange('plays', 'toggle'); return;
+    }
     const at = keys.indexOf(value);
     const to = e.key === 'ArrowRight' ? (at + 1) % keys.length : e.key === 'ArrowLeft' ? (at + keys.length - 1) % keys.length
       : e.key === 'Home' ? 0 : e.key === 'End' ? keys.length - 1 : -1;
@@ -35,7 +39,7 @@ export function ReviewRail({ stages = [], plays = 0, value, onChange = () => {} 
   const tab = (key, selected) => ({
     type: 'button', role: 'tab', id: tabId(key), 'aria-selected': selected, 'aria-controls': PANEL_ID, tabIndex: selected ? 0 : -1,
     ref: (node) => { refs.current[key] = node; }, 'data-stage': key,
-    onMouseDown: (e) => e.preventDefault(), onClick: () => { if (!selected) onChange(key, 'click'); },
+    onMouseDown: (e) => e.preventDefault(), onClick: () => { if (!selected) onChange(key, 'click'); else if (key === 'plays') onChange(key, 'toggle'); },
   });
   return (
     <div className="cf-rail" role="tablist" aria-label="Stages" onKeyDown={onKeyDown}>
@@ -51,9 +55,11 @@ export function ReviewRail({ stages = [], plays = 0, value, onChange = () => {} 
           </span>
         </DsButton>
       ))}
-      <DsButton bare {...tab('plays', value === 'plays')} title="Parts that play as they are: browse only"
+      <DsButton bare {...tab('plays', value === 'plays')} title={value === 'plays' ? 'Parts that play as they are: browse only. Click again to go back' : 'Parts that play as they are: browse only'}
         className="cf-rail__plays">
-        <span className="cf-rail__in">Plays <span className="cf-rail__count">{plays}</span></span>
+        <span className="cf-rail__in">Plays <span className="cf-rail__count">{plays}</span>
+          {value === 'plays' ? <span className="cf-rail__back"> <span aria-hidden="true">×</span> Back</span> : null}
+        </span>
       </DsButton>
     </div>
   );

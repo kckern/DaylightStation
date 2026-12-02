@@ -1015,6 +1015,18 @@ describe('the part menu (owner, 2026-11-22: "right-click and I can change what i
     await waitFor(() => expect(jump).toHaveBeenCalledWith({ in: 20 }));
     expect(log.info).toHaveBeenCalledWith('content_filter.review.part_menu.action', expect.objectContaining({ action: 'play' }));
   });
+  // A part that plays has no timing strip, so a draft can only be held on the stage Plays was asked from;
+  // the toggle goes through the same guard as every tab change (heldByTiming runs before the toggle).
+  it('a held timing draft refuses the Plays tab, and the page stays where it was', () => {
+    payload = base([row('cue:w1', 'alpha'), row('cue:k1', 'kiss', { acts: false, effect: 'off', why: 'settings', in: 40, out: 41 })]);
+    show();
+    fireEvent.click(document.querySelector('[data-stage="review"]'));
+    const start = screen.getByRole('slider', { name: 'Start' });
+    start.focus(); fireEvent.keyDown(start, { key: 'ArrowLeft' }); start.blur();
+    fireEvent.click(document.querySelector('[data-stage="plays"]'));
+    expect(document.querySelector('[data-stage="review"]').getAttribute('aria-selected')).toBe('true');
+    expect(log.info).toHaveBeenCalledWith('content_filter.review.unsaved_timing_blocked', expect.objectContaining({ what: 'tab' }));
+  });
   it('a part that plays gets effects but no verdicts in its menu', async () => {
     payload = base([row('cue:w1', 'alpha'), row('cue:k1', 'kiss', { acts: false, effect: 'off', why: 'settings', in: 40, out: 41 })]);
     show();

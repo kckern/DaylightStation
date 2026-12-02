@@ -21,7 +21,7 @@ rail that also serves as tabs"). Directly under the header, one 36 px row: three
 chevrons, **Refine › Review › Approve**, then a plain tab **Plays n**. The chevrons are both the
 film's progress and the page's navigation (`role="tablist"` / `tab`, `aria-selected`, roving focus;
 ← → Home End move between tabs while one has focus; a click does not keep focus, so ← → go on
-seeking the film). It replaced the "Refine first" line under the header and the list's
+seeking the film). **Plays is a toggle**: clicking it (or Enter / Space on it) while it is open goes back to the stage the reviewer was on before Plays (`setStage` remembers it), or to the film's default stage when Plays was the way in (a permalink to a part that plays); while open it shows a visible "× Back" and its title says "Click again to go back" (`via: 'toggle'` in `content_filter.review.stage_tab`). A held timing draft refuses it like any tab change. The open stage rides in the URL as `?stage=` (kept with `replace`, so Browser Back is unchanged) and wins over the linked part on arrival, so a reload returns to the stage the reviewer was on; a permalink without `?stage=` still opens Plays for a part that plays. It replaced the "Refine first" line under the header and the list's
 Filtered / Plays control.
 
 | Stage | What it says (`railStages`) | Selecting it shows |
