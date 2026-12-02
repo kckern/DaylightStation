@@ -90,7 +90,8 @@ export class ShareRouter {
   /**
    * What a URL would be, for the share sheet: the first handler that takes it
    * describes it (handler.preview(url)); nothing is fetched or started.
-   * @returns {Promise<object|null>} null when no handler takes the URL
+   * @returns {Promise<object|null>} null when no handler takes the URL; `{ castable: true }` (no kind: no
+   *   client draws a card for it) when a handler takes it but cannot describe it
    */
   async preview(url, { features = [] } = {}) {
     const handler = this.#handlers.find((h) => h.matches(url));
@@ -99,7 +100,8 @@ export class ShareRouter {
     try { described = await handler.preview?.(url, { features }); } catch (error) {
       this.#logger.warn?.('share.preview.failed', { kind: handler.kind, error: redactUrls(error.message) });
     }
-    return described || { kind: handler.kind };
+    // The handler's own kind is for logs: a client reads only an answer's kind.
+    return described || { castable: true };
   }
 
   /**

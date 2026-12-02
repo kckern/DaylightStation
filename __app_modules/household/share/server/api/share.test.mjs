@@ -30,7 +30,7 @@ function journalDestination({ reason = null, allows, retryAfterSeconds = 3600 } 
 
 function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, now = Date.now(), logger = nullLogger, journal = null } = {}) {
   const handler = {
-    kind: 'video',
+    kind: 'media',
     matches: (url) => url.startsWith('https://video.example/'),
     accept: vi.fn(({ target }) => ({ kind: 'video', provider: 'example', jobId: 's000000000001', target })),
     status: async (id) => (id === 's000000000001' ? { id, state: 'downloading', progress: 0.4 } : null),
@@ -572,7 +572,7 @@ describe('share routes: a link played from the household site', () => {
   };
 
   it('/targets names the household device each target plays on (null when none is configured)', async () => {
-    const handler = { kind: 'video', matches: () => false, accept: vi.fn() };
+    const handler = { kind: 'media', matches: () => false, accept: vi.fn() };
     const policy = sharePolicy({ targets: { 'livingroom-tv': { label: 'Living room TV' }, 'den-tv': { label: 'Den' } } });
     const app = express();
     app.use('/api/v1/share', createShareRouter({

@@ -811,16 +811,15 @@ export class PlaySharedMedia {
 
   /**
    * What a link is, for the share sheet, without starting anything.
-   * @returns {Promise<{ kind: 'video', provider: string, title, channel, thumbnail, durationSec }|null>} null when no source takes the link
+   * @returns {Promise<{ kind: 'video'|'playlist', provider?: string, title?, channel?, thumbnail?, durationSec?, playlist? }|null>}
+   *   null when no source takes the link; a bare `{ kind: 'video' }` (no provider) for a playlist link the client cannot take
    */
   async preview(url, { features = [] } = {}) {
     const found = this.#recognize(url);
     if (!found) return null;
-    // A client that does not advertise playlist support is shown what it understands: a bare playlist link is
-    // not described (an old phone shows no preview for it), a video in a playlist is the video.
-    // The bare `{ kind: 'video' }` is the body the router sent for it when this returned null and the
-    // handler's kind was 'video': kept byte-identical. Neither the phone nor the site's link search
-    // shows a preview for it (no title, channel or length).
+    // A client that does not advertise playlist support is shown what it understands: a video in a playlist is
+    // the video; a bare playlist link gets the bare `{ kind: 'video' }` (no title, channel or length: neither the
+    // phone nor the site's link search shows a preview for it), the body the router sent for it before.
     const playlists = features.includes('playlist');
     if (found.playlistId && !found.sourceId && !playlists) return { kind: 'video' };
     const wantsList = Boolean(found.playlistId) && typeof found.source.playlist === 'function';
