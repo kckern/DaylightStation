@@ -114,6 +114,9 @@ public final class ItemSheet {
 
     public void dismiss() { sheet.dismiss(); }
 
+    /** The sheet is on screen (a caller that redraws it with late answers checks this first). */
+    public boolean showing() { return sheet.showing(); }
+
     private View rowView(SheetRows.Row r) {
         int color = r.destructive ? t.danger : t.ink;
         ImageView icon = new ImageView(activity);

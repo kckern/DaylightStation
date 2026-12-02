@@ -119,4 +119,36 @@ public class WidgetTargetTest {
         assertEquals("speaker", WidgetTarget.kind("speaker-grey"));
         assertEquals("local", WidgetTarget.kind(""));
     }
+
+    /**
+     * The notifications' Now playing intents (DaylightMediaService request code 0,
+     * RemoteControlService request code 1) set neither action nor data; filterEquals ignores
+     * extras. A speaker widget's intent must differ from both, and from every other widget's.
+     */
+    @Test public void aSpeakerWidgetsIntentNeverMatchesTheNotificationsOrAnotherWidget() {
+        String notification = WidgetTarget.identity(WidgetTarget.NOW_PLAYING, null, null);
+        for (int id : new int[] { 0, 1, 2 }) {
+            assertNotEquals("widget " + id, notification, WidgetTarget.speakerIdentity(id));
+        }
+        assertNotEquals(WidgetTarget.speakerIdentity(0), WidgetTarget.speakerIdentity(1));
+        assertNotEquals(WidgetTarget.speakerIdentity(1), WidgetTarget.speakerIdentity(2));
+        assertEquals("daylight-widget://speaker/1", WidgetTarget.speakerData(1));
+        assertFalse(WidgetTarget.SPEAKER_ACTION.isEmpty());
+    }
+
+    @Test public void aNewPlacementStartsOnThisPhoneAndAReconfigureOnItsSpeaker() {
+        MemoryPrefs prefs = new MemoryPrefs();
+        WidgetTarget.put(prefs.edit(), 7, "speaker-grey", "Bedroom Bulb Speaker").apply();
+        List<WidgetTarget.Speaker> speakers = WidgetTarget.speakers(SCREENS);
+        String[] fresh = WidgetTarget.initial(prefs, 8, false, speakers);
+        assertEquals(WidgetTarget.LOCAL, fresh[0]);
+        String[] again = WidgetTarget.initial(prefs, 7, true, speakers);
+        assertEquals("speaker-grey", again[0]);
+        assertEquals("Bedroom Bulb Speaker", again[1]);
+        assertEquals("even when its id is reused for a new placement", WidgetTarget.LOCAL,
+                WidgetTarget.initial(prefs, 7, false, speakers)[0]);
+        assertEquals("a speaker no longer listed: this phone", WidgetTarget.LOCAL,
+                WidgetTarget.initial(prefs, 7, true, WidgetTarget.speakers("[]"))[0]);
+        assertEquals("a local widget reconfigured", WidgetTarget.LOCAL, WidgetTarget.initial(prefs, 9, true, speakers)[0]);
+    }
 }

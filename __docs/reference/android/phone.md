@@ -559,8 +559,10 @@ on the phone, so the chooser stays a playlist picker: when the cached target lis
 (`daylight.home` `screens`) holds at least one `type: speaker` target, the count row gets
 a quiet **On this phone ▾** chip after **Sort ▾**. Its list is **This phone** (checked by
 default), then each speaker by name; a speaker whose session read answers 503 or 404 is
-marked **Off** (still listed). The choice goes back to This phone every time the chooser
-opens. With no speaker in the list the chip is not drawn and the row is as before.
+marked **Off** (still listed); the speakers are read in parallel within 3 s and an open
+list redraws as answers arrive. A new placement starts on This phone; reconfiguring a
+speaker widget starts on its stored speaker (This phone if that speaker is no longer
+listed). With no speaker in the list the chip is not drawn and the row is as before.
 
 - **Storage.** `button.<widgetId>.target` (the device id; absent or `local` is this phone)
   and `button.<widgetId>.targetName` (for drawing), written in the same edit as the
@@ -575,14 +577,21 @@ opens. With no speaker in the list the chip is not drawn and the row is as befor
 - **Tap.** A speaker widget opens Now playing on the speaker with the same hand-over
   Browse's Play on uses (`target`, `targetName`, `starting.play`, `starting.shuffle` =
   the playlist's saved shuffle, `starting.id` = `c:<id>`, title and art), plus
-  `starting.askIfBusy`. Now playing then reads the speaker's session first: when the
-  speaker plays or holds paused something other than this list (`SpeakerBusy`), nothing
-  is sent; the speaker's own item shows with "<speaker> is playing something else" and a
-  **Play <playlist> here** action (30 s) that sends the start. Otherwise the start goes
-  out at once. The read and the load are two requests, so a start from elsewhere in
-  between is replaced like any Play on. "This list" is known only as far as the hub says
-  (the current `contentId`, or a queue item's `playlist.id`), so a track of the same list
-  also gets the offer. A local widget keeps the play service path, unchanged.
+  `starting.askIfBusy`. Its intent has its own action (`net.kckern.daylight.action.SPEAKER_WIDGET`)
+  and data (`daylight-widget://speaker/<widgetId>`), so its PendingIntent never matches the
+  media notifications' (request codes 0 and 1, same component, no action or data). A local
+  widget keeps the play service path, unchanged.
+- **Checking the speaker first** (`SpeakerBusy`). Now playing shows the list starting
+  with "Checking <speaker>…" while it reads the speaker's session (at most 5 s), then:
+  idle, ended, error, off or not on: the start is sent. Loading, ready, playing, paused,
+  buffering or stalled: nothing is sent; the speaker keeps playing and a bar offers
+  "<speaker> is already playing · **Play <playlist> here**" (30 s). The read timed out or
+  failed: nothing is sent; "Couldn't check <speaker> · **Play <playlist> there**". Home
+  unreachable: "Can't reach home". The wording is neutral because the hub's snapshot
+  names a track, not the list it came from. Nothing is sent when Now playing closed,
+  stopped or changed target while reading, and a second tap of the same widget within
+  10 s is dropped (one start per tap; the offer sends once). The read and the load are
+  two requests, so a start from elsewhere in between is replaced like any Play on.
 - **Placing one.** See "Playlist widgets on Apex" in the phone experience guide.
 
 The [phone experience guide](../../../_extensions/daylight-android/PHONE-EXPERIENCE.md)
@@ -1168,13 +1177,16 @@ and the screen remote.
   hides those buttons; a tap on a queue row still jumps (`COMMAND_SEEK_TO_MEDIA_ITEM`
   stays), while swipe-to-remove and a row's **Remove** go. `input` hides the D-pad
   button and the idle **Browse on <screen>** row; a target whose registry type is
-  `speaker` has no D-pad either, before its session has answered. The list reaches Now
+  `speaker`, or whose id starts with `speaker-`, has no D-pad either, before its session
+  or the target list has answered. The list reaches Now
   playing as the session extra `locked`.
 - **The server's own words.** A refused command's reply carries the backend's `message`
-  and `error` (and a load's `refusal`). When the reply has a sentence (`message`, else an
-  `error` with a space that is not an UPPER_SNAKE code) and the status is 409, 422, 502
-  or 503 (or the payload could not send it), the status line shows that sentence
-  ("Speakers cannot shuffle") instead of "Not confirmed by …". These lines stay as they
+  and `error` (and a load's `refusal`), each capped at 200 characters. Only words written
+  for a person are shown: a `message` (any status), or the `error` when the code is
+  `UNSUPPORTED` (a hub speaker's 422, "Speakers cannot shuffle") or the load carries a
+  `refusal`. Every other `error` is technical ("Timeout waiting for ack", "Command
+  failed", "publish failed", "superseded by a newer load", a raw exception message) and
+  is never shown: the fixed lines ("Not confirmed by …", "… could not start it") stay. These lines stay as they
   were: unreachable ("Can't reach home"), `IDEMPOTENCY_CONFLICT` (nothing), 409
   `DEVICE_OFFLINE` ("… is off"), 404, `PLAYBACK_OWNER_UNAVAILABLE` ("… isn't playing
   anything") and `RATE_UNSUPPORTED`. A refused start on a screen shows the load's

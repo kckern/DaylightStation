@@ -94,28 +94,45 @@ public class ScreenLockedTest {
 
     // ── the server's words ───────────────────────────────────────────────────
 
-    @Test public void aRefusalWithASentenceShowsTheSentence() throws Exception {
+    @Test public void aMessageOrASpeakersUnsupportedErrorShows() throws Exception {
         assertEquals("Speakers cannot shuffle.", ScreenPlayer.commandLine(new JSONObject(
                 "{\"ok\":true,\"status\":422,\"accepted\":false,\"code\":\"UNSUPPORTED\",\"error\":\"Speakers cannot shuffle.\"}"), "Bedroom"));
         assertEquals("message wins over error", "Not on a speaker.", ScreenPlayer.commandLine(new JSONObject(
                 "{\"ok\":true,\"status\":422,\"accepted\":false,\"code\":\"UNSUPPORTED\",\"error\":\"Speakers cannot shuffle.\",\"message\":\"Not on a speaker.\"}"), "Bedroom"));
-        assertEquals("The hub is restarting.", ScreenPlayer.commandLine(new JSONObject(
-                "{\"ok\":true,\"status\":503,\"accepted\":false,\"code\":\"HUB_DOWN\",\"error\":\"The hub is restarting.\"}"), "Bedroom"));
-        assertEquals("Bad request body.", ScreenPlayer.commandLine(new JSONObject(
-                "{\"ok\":false,\"error\":\"Bad request body.\"}"), "Bedroom"));
+        assertEquals("a message shows at any status", "The hub is restarting.", ScreenPlayer.commandLine(new JSONObject(
+                "{\"ok\":true,\"status\":500,\"accepted\":false,\"message\":\"The hub is restarting.\"}"), "Bedroom"));
+        String longWords = "word ".repeat(80);
+        assertEquals(200, ScreenPlayer.commandLine(new JSONObject().put("ok", true).put("status", 422).put("accepted", false)
+                .put("message", longWords), "Bedroom").length());
     }
 
-    @Test public void aCodeIsNotASentence() throws Exception {
-        assertEquals("Not confirmed by Bedroom", ScreenPlayer.commandLine(new JSONObject(
-                "{\"ok\":true,\"status\":422,\"accepted\":false,\"code\":\"UNSUPPORTED\",\"error\":\"UNSUPPORTED\"}"), "Bedroom"));
-        assertEquals("Not confirmed by Bedroom", ScreenPlayer.commandLine(new JSONObject(
-                "{\"ok\":true,\"status\":422,\"accepted\":false,\"error\":\"DEVICE REFUSED\"}"), "Bedroom"));
-        assertEquals("a 500 is not one of the refusal statuses", "Not confirmed by Bedroom", ScreenPlayer.commandLine(new JSONObject(
-                "{\"ok\":true,\"status\":500,\"accepted\":false,\"error\":\"Something broke here.\"}"), "Bedroom"));
-        assertFalse(ScreenPlayer.isSentence("UNSUPPORTED"));
-        assertFalse(ScreenPlayer.isSentence("no_ack"));
-        assertFalse(ScreenPlayer.isSentence("PLAYBACK OWNER"));
-        assertTrue(ScreenPlayer.isSentence("Nothing is playing."));
+    /** The backend's technical error strings (buildErrorBody's error, raw err.message) never reach the status line. */
+    @Test public void technicalErrorsNeverShow() throws Exception {
+        String[][] cases = {
+            { "502", "DEVICE_REFUSED", "Timeout waiting for ack", "Not confirmed by Bedroom" },
+            { "502", "", "Command failed", "Not confirmed by Bedroom" },
+            { "503", "", "eventBus lacks subscribePattern", "Not confirmed by Bedroom" },
+            { "502", "PUBLISH_FAILED", "publish failed", "Not confirmed by Bedroom" },
+            { "409", "", "Command failed", "Bedroom is off" },
+            { "422", "BAD_REQUEST", "ECONNRESET socket hang up", "Not confirmed by Bedroom" },
+        };
+        for (String[] c : cases) {
+            JSONObject reply = new JSONObject().put("ok", true).put("status", Integer.parseInt(c[0])).put("accepted", false)
+                    .put("code", c[1]).put("error", c[2]);
+            assertEquals(c[2], c[3], ScreenPlayer.commandLine(reply, "Bedroom"));
+        }
+        assertEquals("Could not send that to Bedroom", ScreenPlayer.commandLine(new JSONObject(
+                "{\"ok\":false,\"error\":\"Command failed\"}"), "Bedroom"));
+        assertEquals("", ScreenPlayer.sentence(new JSONObject("{\"code\":\"load\",\"error\":\"superseded by a newer load\"}")));
+    }
+
+    @Test public void onlyHumanWordsAreASentence() throws Exception {
+        assertEquals("", ScreenPlayer.sentence(null));
+        assertEquals("", ScreenPlayer.sentence(new JSONObject("{\"error\":\"Timeout waiting for ack\"}")));
+        assertEquals("", ScreenPlayer.sentence(new JSONObject("{\"code\":\"UNSUPPORTED\",\"error\":\"UNSUPPORTED\"}")));
+        assertEquals("Shown.", ScreenPlayer.sentence(new JSONObject("{\"message\":\" Shown. \"}")));
+        assertEquals("Shown.", ScreenPlayer.sentence(new JSONObject("{\"code\":\"UNSUPPORTED\",\"error\":\"Shown.\"}")));
+        assertEquals("Shown.", ScreenPlayer.sentence(new JSONObject("{\"code\":\"load\",\"refusal\":\"HUB_BUSY\",\"error\":\"Shown.\"}")));
     }
 
     @Test public void theSpecificLinesStay() throws Exception {
@@ -140,5 +157,9 @@ public class ScreenLockedTest {
                 "{\"accepted\":false,\"code\":\"load\",\"refusal\":\"HUB_BUSY\",\"error\":\"The speaker hub is busy with another speaker.\"}"), "Bedroom"));
         assertEquals("Bedroom could not start it", NowPlayingActivity.startLine(
                 new JSONObject("{\"accepted\":false,\"code\":\"load\",\"error\":\"\"}"), "Bedroom"));
+        assertEquals("a load's technical error is not shown", "Bedroom could not start it", NowPlayingActivity.startLine(
+                new JSONObject("{\"accepted\":false,\"code\":\"load\",\"error\":\"superseded by a newer load\"}"), "Bedroom"));
+        assertEquals("Bedroom could not start it", NowPlayingActivity.startLine(
+                new JSONObject("{\"accepted\":false,\"code\":\"load\",\"error\":\"Timeout waiting for ack\"}"), "Bedroom"));
     }
 }

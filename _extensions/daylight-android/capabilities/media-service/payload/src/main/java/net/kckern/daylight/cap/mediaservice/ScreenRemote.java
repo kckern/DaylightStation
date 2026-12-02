@@ -270,7 +270,7 @@ final class ScreenRemote {
         JSONObject reply = Replies.ok().put("status", r.status).put("commandId", commandId).put("accepted", r.ok());
         if (!r.ok()) {
             reply.put("code", answer.optString("code", ""));
-            reply.put("error", answer.optString("error", ""));
+            reply.put("error", capped(answer.optString("error", "")));
             words(answer, reply);
         }
         return reply;
@@ -307,7 +307,7 @@ final class ScreenRemote {
         JSONObject reply = Replies.ok().put("status", r.status).put("commandId", commandId).put("accepted", ok);
         if (!ok) {
             reply.put("code", answer.optString("code", answer.optString("failedStep", "")));
-            reply.put("error", answer.optString("error", ""));
+            reply.put("error", capped(answer.optString("error", "")));
             words(answer, reply);
         }
         return reply;
@@ -321,11 +321,15 @@ final class ScreenRemote {
     static void words(JSONObject answer, JSONObject reply) throws Exception {
         for (String key : new String[] {"message", "refusal"}) {
             Object v = answer.opt(key);
-            if (v instanceof String && !((String) v).isEmpty()) {
-                String s = (String) v;
-                reply.put(key, s.length() > 300 ? s.substring(0, 300) : s);
-            }
+            if (v instanceof String && !((String) v).isEmpty()) reply.put(key, capped((String) v));
         }
+    }
+
+    /** Longest backend string carried on a reply. */
+    static final int WORDS_MAX = 200;
+
+    static String capped(String s) {
+        return s == null ? "" : s.length() > WORDS_MAX ? s.substring(0, WORDS_MAX) : s;
     }
 
     /**

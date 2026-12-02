@@ -37,6 +37,10 @@ public class ButtonWidgetConfigActivity extends Activity {
     private String target = WidgetTarget.LOCAL, targetName = "";
     private final java.util.List<WidgetTarget.Speaker> speakers = new java.util.ArrayList<>();
     private TextView destinationChip;
+    private boolean restored, reconfiguring;
+    /** The destination list while it is open, so late "Off" answers redraw it. */
+    private net.kckern.daylight.shellkit.ItemSheet destinationSheet;
+    private OffReader offReader;
 
     @Override protected void attachBaseContext(android.content.Context base) {
         super.attachBaseContext(net.kckern.daylight.shellkit.DaylightTheme.wrap(base));
@@ -51,6 +55,7 @@ public class ButtonWidgetConfigActivity extends Activity {
                 ? getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
                 : state.getInt("widgetId");
         if (state != null) {
+            restored = true;
             target = state.getString("target", WidgetTarget.LOCAL);
             targetName = state.getString("targetName", "");
         }
@@ -64,7 +69,7 @@ public class ButtonWidgetConfigActivity extends Activity {
         PlacementStore store = new PlacementStore(this);
         setTitle("Choose a playlist");
         // A widget that already has a playlist is reconfigured: the same chooser, and the pick replaces it.
-        boolean reconfiguring = !ButtonWidgetProvider.chosen(this, widgetId).isEmpty();
+        reconfiguring = !ButtonWidgetProvider.chosen(this, widgetId).isEmpty();
         DaylightTheme t = DaylightTheme.of(this);
         int side = Space.px(this, WindowClass.of(this).marginDp());
         LinearLayout layout = new LinearLayout(this);
@@ -113,7 +118,14 @@ public class ButtonWidgetConfigActivity extends Activity {
     private View destinationChip(DaylightTheme t) {
         speakers.clear();
         speakers.addAll(WidgetTarget.speakers(getSharedPreferences("daylight.home", MODE_PRIVATE).getString("screens", "")));
-        if (!WidgetTarget.chipShown(speakers)) return null;
+        if (!restored) {
+            // A new placement starts on this phone; a reconfigured widget on its own speaker.
+            String[] start = WidgetTarget.initial(getSharedPreferences(PlacementStore.PREFS, MODE_PRIVATE), widgetId,
+                    reconfiguring, speakers);
+            target = start[0];
+            targetName = start[1];
+        }
+        if (!WidgetTarget.chipShown(speakers)) { target = WidgetTarget.LOCAL; targetName = ""; return null; }
         // A chosen speaker that left the list goes back to this phone.
         boolean known = false;
         for (WidgetTarget.Speaker s : speakers) known |= s.id.equals(target);
@@ -149,7 +161,21 @@ public class ButtonWidgetConfigActivity extends Activity {
             sheet.row(chosen ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_check : net.kckern.daylight.shellkit.R.drawable.daylight_ic_speaker,
                     s.name, detail, () -> pick(s.id, s.name));
         }
+        destinationSheet = sheet;
         sheet.show();
+    }
+
+    /** Late "Off" answers: an open destination list is drawn again with them. */
+    void offChanged() {
+        if (isFinishing() || destinationSheet == null || !destinationSheet.showing()) return;
+        destinationSheet.dismiss();
+        chooseDestination();
+    }
+
+    @Override protected void onDestroy() {
+        if (offReader != null) offReader.cancel();
+        if (destinationSheet != null && destinationSheet.showing()) destinationSheet.dismiss();
+        super.onDestroy();
     }
 
     private void pick(String id, String name) {
@@ -159,23 +185,57 @@ public class ButtonWidgetConfigActivity extends Activity {
         drawChip();
     }
 
-    /** Each speaker's session, read once in the background: one that answers off is marked "Off" in the list. */
+    /** Each speaker's session, read once in parallel (OffReader): one that answers off is marked "Off" in the list. */
     private void readOff() {
-        java.util.List<WidgetTarget.Speaker> asked = new java.util.ArrayList<>(speakers);
-        Thread reader = new Thread(() -> {
-            for (WidgetTarget.Speaker s : asked) {
-                try {
-                    String body = new org.json.JSONObject().put("op", "screen-session").put("device", s.id).toString();
-                    boolean off = WidgetTarget.offIn(new org.json.JSONObject(
-                            net.kckern.daylight.api.PayloadPort.named("media").call(body, 3000)));
-                    runOnUiThread(() -> s.off = off);
-                } catch (Exception unknown) {
-                    // Not known: listed without a mark.
-                }
+        offReader = new OffReader(this, new java.util.ArrayList<>(speakers));
+        offReader.start();
+    }
+
+    /**
+     * Reads every speaker's session at once, all within READ_MS overall, on its own threads.
+     * It holds the chooser only weakly and posts to the main looper, so a closed chooser is
+     * neither kept alive nor touched; cancel() (onDestroy) drops every late answer.
+     */
+    static final class OffReader {
+        static final long READ_MS = 3_000;
+        private final java.lang.ref.WeakReference<ButtonWidgetConfigActivity> chooser;
+        private final java.util.List<WidgetTarget.Speaker> speakers;
+        private final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+
+        OffReader(ButtonWidgetConfigActivity chooser, java.util.List<WidgetTarget.Speaker> speakers) {
+            this.chooser = new java.lang.ref.WeakReference<>(chooser);
+            this.speakers = speakers;
+        }
+
+        void cancel() { cancelled.set(true); }
+
+        void start() {
+            long deadline = android.os.SystemClock.elapsedRealtime() + READ_MS;
+            for (WidgetTarget.Speaker s : speakers) {
+                Thread t = new Thread(() -> {
+                    long left = deadline - android.os.SystemClock.elapsedRealtime();
+                    if (left <= 0 || cancelled.get()) return;
+                    boolean off;
+                    try {
+                        String body = new org.json.JSONObject().put("op", "screen-session").put("device", s.id).toString();
+                        off = WidgetTarget.offIn(new org.json.JSONObject(
+                                net.kckern.daylight.api.PayloadPort.named("media").call(body, left)));
+                    } catch (Exception unknown) {
+                        return;   // not known: listed without a mark
+                    }
+                    if (!off || cancelled.get() || android.os.SystemClock.elapsedRealtime() > deadline) return;
+                    main.post(() -> {
+                        if (cancelled.get()) return;
+                        s.off = true;
+                        ButtonWidgetConfigActivity c = chooser.get();
+                        if (c != null) c.offChanged();
+                    });
+                }, "Daylight-widget-speaker");
+                t.setDaemon(true);
+                t.start();
             }
-        }, "Daylight-widget-speakers");
-        reader.setDaemon(true);
-        reader.start();
+        }
     }
 
     private void assign(PlacementStore store, AppWidgetManager manager, String contentId, boolean replace) {

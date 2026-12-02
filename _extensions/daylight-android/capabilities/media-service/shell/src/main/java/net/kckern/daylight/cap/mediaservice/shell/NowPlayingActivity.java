@@ -835,7 +835,7 @@ public class NowPlayingActivity extends Activity {
      * session answers, and by its registry type before then (an idle speaker's answer carries no config).
      */
     private boolean padHere() {
-        return padOffered(remote(), remoteLocked) && !"speaker".equals(prefs().getString("type:" + target, ""));
+        return padOffered(remote(), remoteLocked) && !speakerTarget(prefs().getString("type:" + target, ""), target);
     }
 
     /** This phone's player error, by cause: home unreachable (it retries) or the item itself. */
@@ -3424,39 +3424,79 @@ public class NowPlayingActivity extends Activity {
         });
     }
 
+    /** The widget start being checked or offered (SpeakerBusy.Gate): a second tap of it sends nothing more. */
+    private final SpeakerBusy.Gate speakerStart = new SpeakerBusy.Gate();
+
     /**
-     * A playlist widget's start on a speaker: the speaker's session is read first, and when it
-     * already plays something else (SpeakerBusy) nothing is sent; its own item shows, with a
-     * "Play <list> here" action that sends the start. The read and the load are two requests,
-     * so another phone could start something in between: that start is then replaced, as any
-     * Play on would replace it. A read that fails sends the start (its own answer says why).
+     * A playlist widget's start on a speaker (SpeakerBusy): the list shows starting ("Checking
+     * Bedroom Bulb Speaker…") while the speaker's session is read, for at most SpeakerBusy.READ_MS.
+     * A free speaker gets the start; a busy one, or a read that did not answer, gets nothing
+     * sent and an offer to start it anyway; home unreachable says so. Nothing is sent when this
+     * screen closed, stopped or moved to another target while reading. The read and the load
+     * are two requests, so a start from elsewhere in between is replaced like any Play on.
      */
     private void startUnlessBusy(String listId, boolean shuffle, String title, String art, boolean longForm) {
         final String device = target, name = targetName;
+        long now = SystemClock.elapsedRealtime();
+        if (!speakerStart.admit(device, listId, now)) {
+            note("player.start-repeat-dropped");
+            Log.i(TAG, "start on speaker " + device + ": repeat tap dropped");
+            return;
+        }
+        final Starting checking = new Starting(device, "", title, "", art, now);
+        checking.longForm = longForm;
+        checking.live(SpeakerBusy.checking(name));
+        checking.giveUpMs = SpeakerBusy.READ_MS + 1_000;
+        starting = checking;
+        frame = null;
+        render();
         startIo.execute(() -> {
             ScreenSnapshot snap = null;
             try {
-                snap = ScreenSnapshot.parse(new JSONObject(media.screenSession(device, PlayBudget.SCREEN_MS)));
-            } catch (Exception unreadable) {
-                Log.w(TAG, "start on speaker: session read failed, starting anyway: " + unreadable.getClass().getSimpleName());
+                snap = ScreenSnapshot.parse(new JSONObject(media.screenSession(device, SpeakerBusy.READ_MS)));
+            } catch (Exception unread) {
+                Log.w(TAG, "start on speaker " + device + ": session read failed: " + unread.getClass().getSimpleName());
             }
-            boolean busy = SpeakerBusy.inUse(snap, listId);
-            Log.i(TAG, "start on speaker " + device + (busy ? ": in use, offered" : ": free, starting"));
+            SpeakerBusy.Decision decision = SpeakerBusy.decide(snap);
+            Log.i(TAG, "start on speaker " + device + ": " + decision);
             main.post(() -> {
-                if (!device.equals(target) || isFinishing()) return;
+                if (starting == checking) starting = null;
+                if (!SpeakerBusy.mayAct(isFinishing() || isDestroyed(), started, device, target)) {
+                    speakerStart.done();
+                    Log.i(TAG, "start on speaker " + device + ": not sent, the screen closed while checking");
+                    return;
+                }
+                java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
                 Runnable send = () -> {
+                    if (!sent.compareAndSet(false, true)) return;
+                    speakerStart.done();
                     NowPlayingNote.starting(device, name, title, "", art, SystemClock.elapsedRealtime(), "c:" + listId);
                     startOnScreen("queue", listId, shuffle, title, art, longForm);
                 };
-                if (!busy) { send.run(); return; }
-                note("player.start-offered");
-                View host = findViewById(android.R.id.content);
-                if (!(host instanceof FrameLayout)) return;
-                net.kckern.daylight.shellkit.Snack.show((FrameLayout) host, theme, SpeakerBusy.line(name), SpeakerBusy.action(title), () -> {
-                    if (!device.equals(target)) return;
-                    note("player.start-offer-taken");
-                    send.run();
-                }, SpeakerBusy.OFFER_MS);
+                switch (decision) {
+                    case SEND:
+                        send.run();
+                        return;
+                    case UNREACHABLE:
+                        speakerStart.done();
+                        volumeLine = "Can't reach home";
+                        render();
+                        main.removeCallbacks(clearVolumeLine);
+                        main.postDelayed(clearVolumeLine, 6000);
+                        return;
+                    default: {
+                        note("player.start-offered", "why", decision == SpeakerBusy.Decision.OFFER_BUSY ? "busy" : "unchecked");
+                        render();
+                        View host = findViewById(android.R.id.content);
+                        if (!(host instanceof FrameLayout)) { speakerStart.done(); return; }
+                        net.kckern.daylight.shellkit.Snack.show((FrameLayout) host, theme, SpeakerBusy.line(decision, name),
+                                SpeakerBusy.action(decision, title), () -> {
+                                    if (!SpeakerBusy.mayAct(isFinishing() || isDestroyed(), started, device, target)) return;
+                                    note("player.start-offer-taken");
+                                    send.run();
+                                }, SpeakerBusy.OFFER_MS);
+                    }
+                }
             });
         });
     }
@@ -4651,6 +4691,11 @@ public class NowPlayingActivity extends Activity {
         if (lockedWords == null || lockedWords.isEmpty()) return true;
         for (String w : lockedWords.split(",")) if ("input".equals(w.trim())) return false;
         return true;
+    }
+
+    /** A hub speaker: its registry type says so, or its id has the speakers' shared prefix (before the list arrives). */
+    static boolean speakerTarget(String type, String id) {
+        return "speaker".equals(type) || (id != null && id.startsWith("speaker-"));
     }
 
     static String clock(long ms) {

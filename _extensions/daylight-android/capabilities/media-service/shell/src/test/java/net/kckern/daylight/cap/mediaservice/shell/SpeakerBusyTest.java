@@ -14,27 +14,63 @@ public class SpeakerBusyTest {
                 + "\"config\":{\"volume\":40,\"locked\":[\"shuffle\"]}}}"));
     }
 
-    @Test public void aSpeakerPlayingSomethingElseIsInUse() throws Exception {
-        assertTrue(SpeakerBusy.inUse(speaker("playing", "plex:999"), "plex:440630"));
-        assertTrue(SpeakerBusy.inUse(speaker("paused", "plex:999"), "plex:440630"));
+    @Test public void everyStateWithSomethingInHandIsBusy() throws Exception {
+        for (String state : new String[] { "playing", "paused", "loading", "buffering", "stalled", "ready" }) {
+            assertEquals(state, SpeakerBusy.Decision.OFFER_BUSY, SpeakerBusy.decide(speaker(state, "plex:999")));
+        }
+        assertEquals("the same list cannot be told apart: offered too", SpeakerBusy.Decision.OFFER_BUSY,
+                SpeakerBusy.decide(speaker("playing", "plex:440630")));
     }
 
-    @Test public void theSameListIsNotInUse() throws Exception {
-        assertFalse(SpeakerBusy.inUse(speaker("playing", "plex:440630"), "plex:440630"));
+    @Test public void anIdleEndedOffOrErroredSpeakerGetsTheStart() throws Exception {
+        assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(speaker("ended", "plex:999")));
+        assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(speaker("idle", "plex:999")));
+        assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(speaker("error", "plex:999")));
+        assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":204}"))));
+        assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":503}"))));
+        assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":404}"))));
     }
 
-    @Test public void anIdleOffOrStoppedSpeakerIsFree() throws Exception {
-        assertFalse(SpeakerBusy.inUse(speaker("ended", "plex:999"), "plex:440630"));
-        assertFalse(SpeakerBusy.inUse(speaker("idle", "plex:999"), "plex:440630"));
-        assertFalse(SpeakerBusy.inUse(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":204}")), "plex:440630"));
-        assertFalse(SpeakerBusy.inUse(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":503}")), "plex:440630"));
-        assertFalse(SpeakerBusy.inUse(null, "plex:440630"));
+    @Test public void aReadThatDidNotAnswerIsOfferedNotSent() throws Exception {
+        assertEquals("timeout or failure", SpeakerBusy.Decision.OFFER_UNCHECKED, SpeakerBusy.decide(null));
+        assertEquals("a backend error", SpeakerBusy.Decision.OFFER_UNCHECKED,
+                SpeakerBusy.decide(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":500}"))));
+        assertEquals("home unreachable stays an error", SpeakerBusy.Decision.UNREACHABLE,
+                SpeakerBusy.decide(ScreenSnapshot.parse(new JSONObject("{\"ok\":false,\"error\":\"unreachable\"}"))));
+        assertEquals(5_000, SpeakerBusy.READ_MS);
     }
 
-    @Test public void theOfferSaysWhatItWouldDo() {
-        assertEquals("Bedroom Bulb Speaker is playing something else", SpeakerBusy.line("Bedroom Bulb Speaker"));
-        assertEquals("Play 4th of July here", SpeakerBusy.action("4th of July"));
-        assertEquals("Play this playlist here", SpeakerBusy.action(""));
+    @Test public void theWordsAreNeutral() {
+        assertEquals("Checking Bedroom Bulb Speaker\u2026", SpeakerBusy.checking("Bedroom Bulb Speaker"));
+        assertEquals("Bedroom Bulb Speaker is already playing", SpeakerBusy.line(SpeakerBusy.Decision.OFFER_BUSY, "Bedroom Bulb Speaker"));
+        assertEquals("Play 4th of July here", SpeakerBusy.action(SpeakerBusy.Decision.OFFER_BUSY, "4th of July"));
+        assertEquals("Couldn't check Bedroom Bulb Speaker", SpeakerBusy.line(SpeakerBusy.Decision.OFFER_UNCHECKED, "Bedroom Bulb Speaker"));
+        assertEquals("Play 4th of July there", SpeakerBusy.action(SpeakerBusy.Decision.OFFER_UNCHECKED, "4th of July"));
+        assertEquals("Play this playlist here", SpeakerBusy.action(SpeakerBusy.Decision.OFFER_BUSY, ""));
+    }
+
+    @Test public void nothingIsSentOnceTheScreenIsGoneStoppedOrMoved() {
+        assertTrue(SpeakerBusy.mayAct(false, true, "speaker-grey", "speaker-grey"));
+        assertFalse("finishing", SpeakerBusy.mayAct(true, true, "speaker-grey", "speaker-grey"));
+        assertFalse("stopped", SpeakerBusy.mayAct(false, false, "speaker-grey", "speaker-grey"));
+        assertFalse("another target", SpeakerBusy.mayAct(false, true, "speaker-grey", "local"));
+    }
+
+    @Test public void aDoubleTapSendsOneStart() {
+        SpeakerBusy.Gate gate = new SpeakerBusy.Gate();
+        assertTrue(gate.admit("speaker-grey", "plex:1", 1_000));
+        assertFalse("the second tap", gate.admit("speaker-grey", "plex:1", 1_300));
+        assertTrue("another list is its own start", gate.admit("speaker-grey", "plex:2", 1_400));
+        assertTrue("after the window", gate.admit("speaker-grey", "plex:2", 1_400 + SpeakerBusy.REPEAT_MS));
+        gate.done();
+        assertTrue("once sent, a new tap is a new start", gate.admit("speaker-grey", "plex:2", 1_400 + SpeakerBusy.REPEAT_MS + 1));
+    }
+
+    @Test public void aSpeakerIsKnownByTypeOrIdBeforeItsListArrives() {
+        assertTrue(NowPlayingActivity.speakerTarget("speaker", "bedroom"));
+        assertTrue(NowPlayingActivity.speakerTarget("", "speaker-grey"));
+        assertFalse(NowPlayingActivity.speakerTarget("shield-tv", "livingroom-tv"));
+        assertFalse(NowPlayingActivity.speakerTarget("", null));
     }
 
     /** The widgets shell names these by string (WidgetTarget); they must stay the same words. */

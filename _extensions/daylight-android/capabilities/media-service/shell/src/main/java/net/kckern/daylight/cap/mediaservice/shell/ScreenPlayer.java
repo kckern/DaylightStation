@@ -689,7 +689,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
             return why.isEmpty() ? "Playback speed cannot change on this item" : why;
         }
         if ("PLAYBACK_OWNER_UNAVAILABLE".equals(code)) return screen + " isn\u2019t playing anything";
-        // The backend's own sentence ("Speakers cannot shuffle"), when it gave one: it knows why better than a code does.
+        // The backend's own sentence for a person (sentence(): a message, or a hub speaker's refusal), when it gave one.
         String said = sentence(reply);
         if (!reply.optBoolean("ok", false)) return said.isEmpty() ? "Could not send that to " + screen : said;
         if (reply.optBoolean("accepted", false)) return "";
@@ -700,24 +700,34 @@ final class ScreenPlayer extends SimpleBasePlayer {
         // DEVICE_NOT_FOUND is a screen not heard from; any other 404 is a route this
         // backend does not have yet (a newer phone than server).
         if (status == 404) return "DEVICE_NOT_FOUND".equals(code) ? screen + " is not on" : "Home needs an update for this";
-        if (!said.isEmpty() && (status == 409 || status == 422 || status == 502 || status == 503)) return said;
+        if (!said.isEmpty()) return said;
         if (status == 409) return screen + " is off";
         return "Not confirmed by " + screen;
     }
 
+    /** Longest server sentence shown on the status line. */
+    static final int SENTENCE_MAX = 200;
+
     /**
-     * The reply's sentence for a person: its {@code message}, else its {@code error} when that reads as a
-     * sentence (has a space and is not an UPPER_SNAKE code); "" when it has neither.
+     * The reply's sentence for a person, or "". Only words written for a person count: the
+     * reply's {@code message} (any status), or its {@code error} when the code is UNSUPPORTED (a hub
+     * speaker's 422 says why in a sentence) or a load carries a {@code refusal} (a speaker's refused
+     * load explains itself). Any other {@code error} is a technical string ("Timeout waiting for ack",
+     * "publish failed", a raw exception message) and is never shown.
      */
     static String sentence(JSONObject reply) {
-        String message = reply == null ? "" : reply.optString("message", "").trim();
-        if (isSentence(message)) return message;
-        String error = reply == null ? "" : reply.optString("error", "").trim();
-        return isSentence(error) ? error : "";
+        if (reply == null) return "";
+        String message = clean(reply.optString("message", ""));
+        if (!message.isEmpty()) return message;
+        boolean human = "UNSUPPORTED".equals(reply.optString("code", "")) || !clean(reply.optString("refusal", "")).isEmpty();
+        String error = human ? clean(reply.optString("error", "")) : "";
+        // A code standing in for words ("UNSUPPORTED") is not a sentence.
+        return error.matches("[A-Z0-9_]*") ? "" : error;
     }
 
-    static boolean isSentence(String s) {
-        if (s == null || s.isEmpty() || "null".equals(s) || s.indexOf(' ') < 0) return false;
-        return !s.matches("[A-Z0-9_ ]+");
+    private static String clean(String s) {
+        String t = s == null ? "" : s.trim();
+        if ("null".equals(t)) return "";
+        return t.length() > SENTENCE_MAX ? t.substring(0, SENTENCE_MAX) : t;
     }
 }

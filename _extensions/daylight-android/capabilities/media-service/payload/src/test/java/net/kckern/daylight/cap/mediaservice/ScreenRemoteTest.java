@@ -358,4 +358,19 @@ public class ScreenRemoteTest {
         assertFalse(reply.has("message"));
         assertFalse(reply.has("refusal"));
     }
+
+    /** Every backend string carried on a reply is capped at 200 characters. */
+    @Test public void backendWordsAreCapped() throws Exception {
+        status = 422;
+        String longWords = "x ".repeat(300);
+        body = new JSONObject().put("ok", false).put("code", "UNSUPPORTED").put("error", longWords)
+                .put("message", longWords).put("refusal", longWords).toString();
+        JSONObject reply = remote.command(new JSONObject().put("device", "speaker-grey").put("command", "transport").put("action", "play"));
+        assertEquals(200, reply.getString("error").length());
+        assertEquals(200, reply.getString("message").length());
+        assertEquals(200, reply.getString("refusal").length());
+        JSONObject load = remote.command(new JSONObject().put("device", "speaker-grey").put("command", "load").put("queue", "plex:1"));
+        assertEquals(200, load.getString("error").length());
+        assertEquals(200, load.getString("refusal").length());
+    }
 }

@@ -40,7 +40,39 @@ final class WidgetTarget {
     static final String EXTRA_SUBTITLE = "starting.subtitle";
     static final String EXTRA_ART = "starting.art";
 
+    /**
+     * A speaker widget's tap has its own action and data, one per widget: Intent.filterEquals
+     * ignores extras, and the two media notifications open the same Now playing with neither
+     * (request codes 0 and 1), so without these a widget with id 0 or 1 would share their
+     * PendingIntent and a notification tap could start this playlist on the speaker. Now
+     * playing reads only the extras; an explicit component needs no intent-filter.
+     */
+    static final String SPEAKER_ACTION = "net.kckern.daylight.action.SPEAKER_WIDGET";
+
+    static String speakerData(int widgetId) { return "daylight-widget://speaker/" + widgetId; }
+
+    /** What Intent.filterEquals compares for these intents (action, data, component; none sets a type or categories). */
+    static String identity(String component, String action, String data) {
+        return component + "|" + (action == null ? "" : action) + "|" + (data == null ? "" : data);
+    }
+
+    static String speakerIdentity(int widgetId) { return identity(NOW_PLAYING, SPEAKER_ACTION, speakerData(widgetId)); }
+
     private WidgetTarget() { }
+
+    /**
+     * Where the chooser starts: a new placement on this phone; a reconfigured widget on its
+     * stored speaker while that speaker is still in the list (else this phone, which is what
+     * the chooser then shows). {target, name}.
+     */
+    static String[] initial(SharedPreferences prefs, int widgetId, boolean reconfiguring, List<Speaker> speakers) {
+        if (!reconfiguring) return new String[] { LOCAL, "" };
+        String stored = target(prefs, widgetId);
+        if (remote(stored) && speakers != null) {
+            for (Speaker s : speakers) if (s.id.equals(stored)) return new String[] { stored, s.name };
+        }
+        return new String[] { LOCAL, "" };
+    }
 
     static String targetKey(int widgetId) { return "button." + widgetId + ".target"; }
     static String nameKey(int widgetId) { return "button." + widgetId + ".targetName"; }

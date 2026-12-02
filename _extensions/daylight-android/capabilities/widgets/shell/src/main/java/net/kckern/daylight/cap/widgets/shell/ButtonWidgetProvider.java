@@ -209,7 +209,8 @@ public class ButtonWidgetProvider extends AppWidgetProvider {
         playlist.setTextViewText(R.id.playlist_target_name, face.badgeWord);
         playlist.setContentDescription(R.id.playlist_widget, face.description);
         String contentId = actionId.substring(2);
-        Intent open = new Intent().setClassName(context, WidgetTarget.NOW_PLAYING)
+        Intent open = new Intent(WidgetTarget.SPEAKER_ACTION, android.net.Uri.parse(WidgetTarget.speakerData(widgetId)))
+                .setClassName(context, WidgetTarget.NOW_PLAYING)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         for (java.util.Map.Entry<String, Object> e : WidgetTarget.handOver(target, targetName, contentId,
                 "Playlist".equals(label) ? "" : label, new PlacementStore(context).shuffle(contentId),
