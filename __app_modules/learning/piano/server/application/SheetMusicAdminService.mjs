@@ -29,6 +29,11 @@
  * `bad-filename`, `basename-exists`, `slug-collides`, `slug-too-long`. The bytes
  * are stored as uploaded (an .mxl stays an archive) and never overwrite a file.
  *
+ * `saveFingerings` stores piano fingerings in the Learn file (never in the score,
+ * whose sha keys every child's progress), stamped with the score's current sha so
+ * the kiosk drops them once the score changes. Refusals: `invalid-request` plus the
+ * score reader's codes.
+ *
  * `savePoster` stores an SVG poster the admin browser cut from the engraving, as
  * `<basename>.svg` beside the score (the score grid and home desk show it when
  * there is no raster scan). Refusals: `invalid-request`, the svgSafety codes
@@ -40,7 +45,7 @@
  *
  * Layer: APPLICATION. Everything external is injected.
  */
-import { approvalImpact, hasLearnOwnerConflict, normalizeLearnFile, validateSegments } from '../../portable/music/sheetMusicLearnFile.mjs';
+import { approvalImpact, hasLearnOwnerConflict, normalizeLearnFile, validFingerings, validateSegments } from '../../portable/music/sheetMusicLearnFile.mjs';
 import { libraryScoreLocalPath, practiceKeyOfScore } from '../../portable/music/practiceKey.mjs';
 import { contentHash } from '../../portable/practice/lessonExpectation.mjs';
 import {
@@ -466,6 +471,31 @@ export class SheetMusicAdminService {
     const revision = draftRevision(draft.segments);
     this.#logger?.info?.(LEARN_SAVED, { id, status: 'draft', segments: draft.segments.length, draftRevision: revision });
     return { ...normalizeLearnFile(next), draftRevision: revision };
+  }
+
+  /**
+   * Replace the score's fingerings with `measures` (see sheetMusicLearnFile), cleaned
+   * and stamped with the score's current sha; an empty map removes them. Segments,
+   * draft and approval are written back untouched.
+   */
+  async saveFingerings(id, { measures } = {}) {
+    requireLibrary(id);
+    if (!isObject(measures)) throw codedError('invalid-request', 'saveFingerings requires a measures object');
+    // A fresh read, never the cache: the stamp pins the bytes these numbers were written for.
+    const { contentSha256 } = await this.#scoreReader.read(id);
+    const stored = this.#storedFile(id);
+    const clean = validFingerings(measures);
+    const { fingerings: _old, ...rest } = stored;
+    const next = {
+      ...rest,
+      version: 1,
+      scoreId: stored.scoreId ?? id,
+      ...(clean ? { fingerings: { contentSha256, measures: clean } } : {}),
+    };
+    const write = this.#datastore.saveSheetMusicLearn(id, next);
+    if (isThenable(write)) await write;
+    this.#logger?.info?.('piano.sheetmusic.fingerings-saved', { id, measures: clean ? Object.keys(clean).length : 0 });
+    return normalizeLearnFile(next);
   }
 
   async impact(id, segments) {

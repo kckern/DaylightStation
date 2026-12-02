@@ -110,7 +110,7 @@ function attemptPolicyErrors(userId, body) {
  *   POST   /users/:userId/game-budget/session/:sessionId/close  → seal a session ({ok:true})
  *   POST   /users/:userId/game-budget/credits                   → idempotently mint earned time for a passed assessment
  */
-export function createPianoRouter({ pianoContainer, schoolLearnerDirectory = null, pianoAttemptStore = null, pianoLearnCoachService = null, pianoPolishReward = null, pianoChallengePolicy = null, pianoChallengeProfileService = null, schoolPianoChallengeCompletionService = null, pianoLearningService = null, pianoGameBudgetService = null, pianoBoardGameDayService = null, exerciseBank = null, eventBus = null, idFactory, producerRecords, lessonSittingLog = null, judgeNoteBurst = null, logger = console }) {
+export function createPianoRouter({ pianoContainer, schoolLearnerDirectory = null, pianoAttemptStore = null, pianoLearnCoachService = null, pianoPolishReward = null, pianoChallengePolicy = null, pianoChallengeProfileService = null, schoolPianoChallengeCompletionService = null, pianoLearningService = null, pianoGameBudgetService = null, pianoBoardGameDayService = null, exerciseBank = null, eventBus = null, idFactory, producerRecords, lessonSittingLog = null, judgeNoteBurst = null, sheetMusicScoreSha = null, logger = console }) {
   if (!pianoContainer) throw new Error('createPianoRouter: pianoContainer required');
   if (typeof idFactory !== 'function') throw new Error('createPianoRouter: idFactory required');
   if (!producerRecords) throw new Error('createPianoRouter: producerRecords required');
@@ -961,25 +961,55 @@ export function createPianoRouter({ pianoContainer, schoolLearnerDirectory = nul
   // The approved segments of a library score, or {} when it has none. Only
   // `segments` and `contentSha256` leave the server: the admin draft and the
   // approval metadata stay behind. The kiosk compares contentSha256 with the
-  // XML it loaded, so this route never reads the score. A datastore failure is
-  // not swallowed into {}: it goes to asyncHandler as a 500 so the kiosk shows
-  // a retry instead of quietly playing the piece without its approved segments.
-  router.get('/sheet-music/learn', asyncHandler((req, res) => {
+  // XML it loaded, so the segments never need the score read. A datastore
+  // failure is not swallowed into {}: it goes to asyncHandler as a 500 so the
+  // kiosk shows a retry instead of quietly playing the piece without its
+  // approved segments.
+  //
+  // `fingerings` (the stored measures map) is added only when the block was
+  // stamped with the score's current sha, which `sheetMusicScoreSha(id)` reads;
+  // stale numbers would sit on the wrong notes, so they are dropped
+  // (`piano.sheetmusic.fingerings-stale`). A score that cannot be read drops
+  // only the fingerings (`piano.sheetmusic.fingerings-unchecked`).
+  const currentFingerings = async (scoreId, file) => {
+    const fingerings = normalizeLearnFile(file).fingerings;
+    if (!fingerings) return null;
+    let current;
+    try {
+      current = typeof sheetMusicScoreSha === 'function' ? await sheetMusicScoreSha(scoreId) : null;
+    } catch (error) {
+      logger.warn?.('piano.sheetmusic.fingerings-unchecked', { scoreId, code: error?.code ?? 'error' });
+      return null;
+    }
+    if (typeof current !== 'string' || !current) {
+      logger.warn?.('piano.sheetmusic.fingerings-unchecked', { scoreId, code: 'no-score-reader' });
+      return null;
+    }
+    if (fingerings.contentSha256 !== current) {
+      logger.warn?.('piano.sheetmusic.fingerings-stale', { scoreId, stored: fingerings.contentSha256, current });
+      return null;
+    }
+    return fingerings.measures;
+  };
+
+  router.get('/sheet-music/learn', asyncHandler(async (req, res) => {
     const scoreId = String(req.query.id || '');
     const file = ds.getSheetMusicLearn(scoreId);
     const ownerConflict = hasLearnOwnerConflict(file, scoreId);
-    const segments = approvedSegments(file, undefined, scoreId);
-    if (!segments) {
-      // Stored segments that do not validate (overlap, bad ids, …) are a corrupt
-      // file, not an absent one; make that visible.
-      if (ownerConflict) {
-        logger.warn?.('piano.sheetmusic.learn-owner-conflict', { scoreId, ownerScoreId: file.scoreId });
-      } else if (Array.isArray(file?.segments) && file.segments.length) {
-        logger.warn?.('piano.sheetmusic.learn-invalid', { scoreId });
-      }
+    if (ownerConflict) {
+      logger.warn?.('piano.sheetmusic.learn-owner-conflict', { scoreId, ownerScoreId: file.scoreId });
       return res.json({});
     }
-    res.json({ segments, contentSha256: normalizeLearnFile(file).contentSha256 });
+    const segments = approvedSegments(file, undefined, scoreId);
+    // Stored segments that do not validate (overlap, bad ids, …) are a corrupt
+    // file, not an absent one; make that visible.
+    if (!segments && Array.isArray(file?.segments) && file.segments.length) {
+      logger.warn?.('piano.sheetmusic.learn-invalid', { scoreId });
+    }
+    const body = segments ? { segments, contentSha256: normalizeLearnFile(file).contentSha256 } : {};
+    const fingerings = await currentFingerings(scoreId, file);
+    if (fingerings) body.fingerings = fingerings;
+    res.json(body);
   }));
 
   // ── Practice history (per-user, per-score sheet-music record) ───────────────

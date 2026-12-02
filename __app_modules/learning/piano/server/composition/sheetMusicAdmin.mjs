@@ -5,6 +5,35 @@ import { NodeAsyncScheduler } from '#adapters/scheduling/NodeAsyncScheduler.mjs'
 import { sheetMusicCollectionRefs } from '../../portable/music/musicXmlUpload.mjs';
 import { extractMusicXmlFromMxl, MAX_MXL_XML_BYTES } from '../../../../../__capabilities/music-notation/server/mxlArchive.mjs';
 
+/** Most score hashes kept by the kiosk's sha reader (one per library score read). */
+const MAX_SHA_CACHE = 500;
+
+/**
+ * `(scoreId) => Promise<contentSha256>` for the kiosk's Learn read, which serves
+ * fingerings only when they were cut against the score as it is now. Hashes are
+ * cached while the file's signature (mtime and size) holds, so a kiosk open costs
+ * a stat, not an unzip. Null without a media dir. Read failures reject with the
+ * reader's coded ScoreReadError.
+ */
+export function createSheetMusicScoreSha({ configService }) {
+  const mediaDir = configService.getMediaDir?.();
+  if (!mediaDir) return null;
+  const reader = new SheetMusicScoreReader({ mediaDir });
+  const cache = new Map();
+  return async (scoreId) => {
+    const signature = await reader.signature(scoreId);
+    const hit = cache.get(scoreId);
+    if (signature != null && hit?.signature === signature) return hit.sha;
+    const { contentSha256 } = await reader.read(scoreId);
+    if (signature != null) {
+      cache.delete(scoreId);
+      if (cache.size >= MAX_SHA_CACHE) cache.delete(cache.keys().next().value);
+      cache.set(scoreId, { signature, sha: contentSha256 });
+    }
+    return contentSha256;
+  };
+}
+
 /**
  * The admin sheet music service (library rows, Learn draft/approve/revert,
  * uploads, generated posters). The reader's media dir is `configService.getMediaDir()`: the same

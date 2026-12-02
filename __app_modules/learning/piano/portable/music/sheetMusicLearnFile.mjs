@@ -2,6 +2,10 @@
  * The per-score Learn file: approved segments the kiosk plays, plus an admin-only
  * draft. `start`/`end` are positions in the kiosk's layout.measures array, inclusive.
  * A segment is `{ id, start, end, name?, parts?, ladder? }`; `parts` names its hands.
+ * `fingerings` is `{ contentSha256, measures: { "<measureIndex>": { rh?, lh? } } }`:
+ * per 0-based measure (as in the kiosk's `steps[].measure`), each hand's fingers in
+ * onset order, chord notes low to high, `null` for no number. It lives here, never
+ * in the score, because the score's sha keys every child's progress.
  * See __docs/reference/piano/sheet-music-player.md ("Learn file").
  */
 const isObject = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -59,12 +63,42 @@ export function validateSegments(segments, measureCount) {
   return errors;
 }
 
+const HANDS = ['rh', 'lh'];
+const cleanFinger = (f) => (Number.isInteger(f) && f >= 1 && f <= 5 ? f : null);
+
+/**
+ * A fingerings `measures` map with only what the kiosk can draw: non-negative
+ * integer measure keys, `rh`/`lh` lists, fingers 1-5 (anything else becomes null).
+ * Null when nothing usable is left.
+ */
+export function validFingerings(raw) {
+  if (!isObject(raw)) return null;
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!/^(0|[1-9]\d*)$/.test(key) || !isObject(value)) continue;
+    const hands = {};
+    for (const hand of HANDS) {
+      if (Array.isArray(value[hand]) && value[hand].length) hands[hand] = value[hand].map(cleanFinger);
+    }
+    if (Object.keys(hands).length) out[key] = hands;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function cleanFingerings(raw) {
+  if (!isObject(raw)) return null;
+  const measures = validFingerings(raw.measures);
+  if (!measures) return null;
+  return { contentSha256: typeof raw.contentSha256 === 'string' ? raw.contentSha256 : null, measures };
+}
+
 export function normalizeLearnFile(raw) {
   const file = isObject(raw) ? raw : {};
   const draft = isObject(file.draft) ? {
     segments: cleanSegments(file.draft.segments),
     ...(isObject(file.draft.proposal) ? { proposal: file.draft.proposal } : {}),
   } : null;
+  const fingerings = cleanFingerings(file.fingerings);
   return {
     version: 1,
     scoreId: typeof file.scoreId === 'string' ? file.scoreId : null,
@@ -72,6 +106,7 @@ export function normalizeLearnFile(raw) {
     segments: cleanSegments(file.segments),
     approved: isObject(file.approved) ? file.approved : null,
     draft,
+    ...(fingerings ? { fingerings } : {}),
   };
 }
 

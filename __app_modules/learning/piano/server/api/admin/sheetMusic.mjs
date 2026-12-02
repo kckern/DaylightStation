@@ -9,6 +9,8 @@
  *   GET  /learn               → the Learn file with draftRevision, currentSha256, stale
  *   PUT  /learn               → body { action: 'draft'|'approve'|'revert', ... }
  *   GET  /learn/draft-impact  → { draftRevision, impact }
+ *   PUT  /learn/fingerings    → the normalized Learn file  body { measures } (fingerings stamped with the
+ *                               score's current sha; `{}` removes them)
  *   POST /impact              → { impact }  body { segments } (revert impact against the generated plan)
  *   POST /poster              → 201 { id, poster, url, bytes }  body: the SVG text (image/svg+xml only)
  *   POST /propose             → { segments, proposal, comparison? }  Jev's Learn segment proposal; multipart:
@@ -108,7 +110,7 @@ const STATUS_BY_CODE = {
 
 const ACTIONS = new Set(['draft', 'approve', 'revert']);
 
-const SERVICE_METHODS = ['library', 'uploadFolders', 'upload', 'getLearn', 'saveDraft', 'approve', 'revert', 'draftImpact', 'impact', 'savePoster'];
+const SERVICE_METHODS = ['library', 'uploadFolders', 'upload', 'getLearn', 'saveDraft', 'approve', 'revert', 'draftImpact', 'impact', 'savePoster', 'saveFingerings'];
 
 function refusal(code) {
   return Object.assign(new Error(`Request refused: ${code}`), { code });
@@ -232,6 +234,13 @@ export function createAdminSheetMusicRouter({ service, logger = console } = {}) 
       return res.json(await service.approve(id, { measureCount, expectedDraftRevision }));
     }
     return res.json(await service.revert(id));
+  }));
+
+  router.put('/learn/fingerings', handle('PUT /learn/fingerings', async (req, res) => {
+    const id = scoreId(req);
+    const measures = req.body?.measures;
+    if (measures == null || typeof measures !== 'object' || Array.isArray(measures)) throw refusal('invalid-request');
+    res.json(await service.saveFingerings(id, { measures }));
   }));
 
   router.get('/learn/draft-impact', handle('GET /learn/draft-impact', async (req, res) => {

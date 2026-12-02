@@ -23,6 +23,7 @@ function harness(overrides = {}) {
     draftImpact: record('draftImpact', { draftRevision: 'rev1', impact: [] }),
     impact: record('impact', [{ userId: 'learner1' }]),
     savePoster: record('savePoster', (id, text) => ({ id, poster: 'generated', url: '/u', bytes: text.length })),
+    saveFingerings: record('saveFingerings', (id, { measures }) => ({ scoreId: id, fingerings: { contentSha256: 'sha', measures } })),
     ...overrides,
   };
   const logger = {
@@ -100,6 +101,23 @@ describe('createAdminSheetMusicRouter: forwarding', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ file: { scoreId: ID }, impact: [] });
     expect(calls.find((c) => c.name === 'approve').args).toEqual([ID, { measureCount: 32, expectedDraftRevision: 'rev1' }]);
+  });
+
+  it('PUT /learn/fingerings forwards only the measures', async () => {
+    const { app, calls } = harness();
+    const measures = { 11: { rh: [3, 4, 1] } };
+    const res = await request(app).put(`/sheet-music/learn/fingerings?${q}`).send({ measures, contentSha256: 'forged' });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ scoreId: ID, fingerings: { contentSha256: 'sha', measures } });
+    expect(calls.find((c) => c.name === 'saveFingerings').args).toEqual([ID, { measures }]);
+  });
+
+  it('PUT /learn/fingerings refuses a missing measures object before the service', async () => {
+    const { app, calls } = harness();
+    const res = await request(app).put(`/sheet-music/learn/fingerings?${q}`).send({ measures: [1] });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'invalid-request' });
+    expect(calls.find((c) => c.name === 'saveFingerings')).toBeUndefined();
   });
 
   it('PUT /learn revert calls revert with the id', async () => {

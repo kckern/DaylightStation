@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { YamlPianoStudioDatastore } from '../adapters/YamlPianoStudioDatastore.mjs';
-import { createSheetMusicAdminService } from './sheetMusicAdmin.mjs';
+import { createSheetMusicAdminService, createSheetMusicScoreSha } from './sheetMusicAdmin.mjs';
 
 const FIXTURE = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'adapters', '__fixtures__', 'tiny.musicxml');
 const logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } };
@@ -50,6 +50,19 @@ describe('createSheetMusicAdminService (composition)', () => {
       { id: 'files:docs/sheet-music/classical/waltzes/nested.musicxml', folder: 'classical/waltzes', file: 'nested.musicxml' },
     ]));
     expect(rows.every((row) => !row.error)).toBe(true);
+  });
+
+  it('the kiosk sha reader agrees with the admin\'s current sha and follows an edited file', async () => {
+    expect(createSheetMusicScoreSha({ configService: { getMediaDir: () => null } })).toBeNull();
+    const id = 'files:docs/sheet-music/classical/tiny.musicxml';
+    const sha = createSheetMusicScoreSha({ configService });
+    const service = createSheetMusicAdminService({ configService, pianoStudioDatastore: datastore, rootLogger: logger });
+    const first = await sha(id);
+    expect(first).toBe((await service.getLearn(id)).currentSha256);
+    const file = path.join(configService.getMediaDir(), 'docs/sheet-music/classical/tiny.musicxml');
+    fs.appendFileSync(file, '\n<!-- edited -->\n');
+    expect(await sha(id)).not.toBe(first);
+    await expect(sha('files:docs/sheet-music/classical/missing.musicxml')).rejects.toMatchObject({ code: 'SCORE_NOT_FOUND' });
   });
 
   it('reads upload folders from the current config each call', async () => {

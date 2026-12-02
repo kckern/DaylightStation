@@ -37,12 +37,12 @@ const SCORE = 'files:docs/sheet-music/Bach/Minuet in G.mxl';
 const learnKey = (id) => `/data/household/piano/sheetmusic/${practiceKeyOfScore(id)}`;
 const url = (id) => `/api/v1/piano/sheet-music/learn?id=${encodeURIComponent(id)}`;
 
-function app(logger = { info() {}, warn: vi.fn(), error() {} }) {
+function app(logger = { info() {}, warn: vi.fn(), error() {} }, sheetMusicScoreSha = undefined) {
   const studioDatastore = new YamlPianoStudioDatastore({ configService });
   const pianoContainer = new PianoContainer({ studioDatastore, configProjection: new PianoConfigProjection({ configService }) });
   const a = express();
   a.use(express.json());
-  a.use('/api/v1/piano', createPianoRouter(withPianoRouterServices({ pianoContainer, logger })));
+  a.use('/api/v1/piano', createPianoRouter(withPianoRouterServices({ pianoContainer, logger, ...(sheetMusicScoreSha ? { sheetMusicScoreSha } : {}) })));
   return a;
 }
 
@@ -122,5 +122,55 @@ describe('GET /sheet-music/learn', () => {
     const r = await request(app()).get('/api/v1/piano/sheet-music/learn');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({});
+  });
+
+  describe('fingerings', () => {
+    const measures = { 11: { rh: [3, 4, 1, 2, 3, 4, 3, 4, 5, 4] }, 12: { lh: [5, 1] } };
+    const quiet = () => ({ info() {}, warn: vi.fn(), error() {} });
+
+    it('adds the measures when the fingerings were cut against the current score', async () => {
+      files[learnKey(SCORE)] = {
+        scoreId: SCORE, contentSha256: 'abc', segments: [{ id: 'a', start: 0, end: 3 }],
+        fingerings: { contentSha256: 'now', measures },
+      };
+      const r = await request(app(quiet(), async () => 'now')).get(url(SCORE));
+      expect(r.body).toEqual({ segments: [{ id: 'a', start: 0, end: 3 }], contentSha256: 'abc', fingerings: measures });
+    });
+
+    it('serves fingerings for a score with no approved segments', async () => {
+      files[learnKey(SCORE)] = { scoreId: SCORE, fingerings: { contentSha256: 'now', measures } };
+      const r = await request(app(quiet(), async () => 'now')).get(url(SCORE));
+      expect(r.body).toEqual({ fingerings: measures });
+    });
+
+    it('a stale hash returns no fingerings and logs piano.sheetmusic.fingerings-stale', async () => {
+      files[learnKey(SCORE)] = {
+        scoreId: SCORE, contentSha256: 'abc', segments: [{ id: 'a', start: 0, end: 3 }],
+        fingerings: { contentSha256: 'old', measures },
+      };
+      const logger = quiet();
+      const r = await request(app(logger, async () => 'now')).get(url(SCORE));
+      expect(r.body).toEqual({ segments: [{ id: 'a', start: 0, end: 3 }], contentSha256: 'abc' });
+      expect(logger.warn).toHaveBeenCalledWith('piano.sheetmusic.fingerings-stale', { scoreId: SCORE, stored: 'old', current: 'now' });
+    });
+
+    it('an unreadable score returns no fingerings, keeps the segments, and logs', async () => {
+      files[learnKey(SCORE)] = {
+        scoreId: SCORE, contentSha256: 'abc', segments: [{ id: 'a', start: 0, end: 3 }],
+        fingerings: { contentSha256: 'now', measures },
+      };
+      const logger = quiet();
+      const r = await request(app(logger, async () => { throw Object.assign(new Error('gone'), { code: 'SCORE_NOT_FOUND' }); })).get(url(SCORE));
+      expect(r.status).toBe(200);
+      expect(r.body).toEqual({ segments: [{ id: 'a', start: 0, end: 3 }], contentSha256: 'abc' });
+      expect(logger.warn).toHaveBeenCalledWith('piano.sheetmusic.fingerings-unchecked', { scoreId: SCORE, code: 'SCORE_NOT_FOUND' });
+    });
+
+    it('does not read the score when there are no fingerings', async () => {
+      files[learnKey(SCORE)] = { scoreId: SCORE, contentSha256: 'abc', segments: [{ id: 'a', start: 0, end: 3 }] };
+      const sha = vi.fn(async () => 'now');
+      await request(app(quiet(), sha)).get(url(SCORE));
+      expect(sha).not.toHaveBeenCalled();
+    });
   });
 });

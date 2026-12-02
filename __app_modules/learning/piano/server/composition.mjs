@@ -21,7 +21,7 @@ import { PianoPolishReward } from './application/PianoPolishReward.mjs';
 import { YamlPianoLearnCoachStore } from './adapters/persistence/YamlPianoLearnCoachStore.mjs';
 import { JudgeNoteBurst } from './application/JudgeNoteBurst.mjs';
 import { NodeAsyncScheduler } from '#adapters/scheduling/NodeAsyncScheduler.mjs';
-import { createSheetMusicAdminService } from './composition/sheetMusicAdmin.mjs';
+import { createSheetMusicAdminService, createSheetMusicScoreSha } from './composition/sheetMusicAdmin.mjs';
 
 /** Installed Piano assembly; callers supply cross-product contracts explicitly. */
 export async function createPianoModule({configService, userService, rootLogger, contentRegistry, householdId, contentPath, fitnessPlayableService, contentServices, eventBus, shortId, pianoBoardGameDayService, schoolLearnerDirectory, PianoConfigProjection, legitDecisionGateway = null, segmentDecisionGateway = null, onEvidenceChanged = null}) {
@@ -238,6 +238,8 @@ export async function createPianoModule({configService, userService, rootLogger,
     exerciseBank,
     lessonSittingLog: contentServices?.lessonSittingLog ?? null,
     judgeNoteBurst,
+    // The score's current sha, so stale fingerings never reach the kiosk.
+    sheetMusicScoreSha: createSheetMusicScoreSha({ configService }),
     logger: rootLogger.child({ module: 'piano-api' })
   });
 

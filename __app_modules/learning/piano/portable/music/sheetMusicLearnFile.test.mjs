@@ -1,7 +1,7 @@
 // @vitest-environment node
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
-import { normalizeLearnFile, validateSegments, approvedSegments, approvalImpact } from './sheetMusicLearnFile.mjs';
+import { normalizeLearnFile, validateSegments, approvedSegments, approvalImpact, validFingerings } from './sheetMusicLearnFile.mjs';
 
 const SHA = 'a'.repeat(64);
 
@@ -38,6 +38,27 @@ describe('normalizeLearnFile', () => {
     ] });
     assert.deepEqual(file.segments.map((s) => s.parts ?? null), [['rh'], null, null, null]);
     assert.deepEqual(approvedSegments({ contentSha256: SHA, segments: [{ id: 'a', start: 0, end: 3, parts: ['rh'] }] }, SHA), [{ id: 'a', start: 0, end: 3, parts: ['rh'] }]);
+  });
+});
+
+describe('fingerings', () => {
+  it('normalizeLearnFile keeps a valid fingerings block', () => {
+    const fingerings = { contentSha256: SHA, measures: { 11: { rh: [3, 4, 1, null] }, 12: { lh: [5, 1], rh: [2] } } };
+    const file = normalizeLearnFile({ segments: [{ id: 'a', start: 0, end: 3 }], fingerings });
+    assert.deepEqual(file.fingerings, { contentSha256: SHA, measures: { 11: { rh: [3, 4, 1, null] }, 12: { lh: [5, 1], rh: [2] } } });
+  });
+  it('strips non-integer measure keys, unknown hands and fingers outside 1-5', () => {
+    const file = normalizeLearnFile({ fingerings: { contentSha256: SHA, measures: { x: { rh: [1] }, 3: { rh: [6, 2], mh: [1] } } } });
+    assert.deepEqual(file.fingerings.measures, { 3: { rh: [null, 2] } });
+  });
+  it('validFingerings answers null for nothing usable', () => {
+    assert.equal(validFingerings(null), null);
+    assert.equal(validFingerings([]), null);
+    assert.equal(validFingerings({ '-1': { rh: [1] }, 1.5: { rh: [1] }, 2: { mh: [1] } }), null);
+    assert.deepEqual(validFingerings({ 0: { lh: [1, 2.5, '3', 0] } }), { 0: { lh: [1, null, null, null] } });
+  });
+  it('a file without fingerings has no fingerings key', () => {
+    assert.equal('fingerings' in normalizeLearnFile({ fingerings: { contentSha256: SHA, measures: {} } }), false);
   });
 });
 

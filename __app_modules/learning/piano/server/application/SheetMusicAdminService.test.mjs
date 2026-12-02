@@ -1033,3 +1033,49 @@ describe('SheetMusicAdminService: calibrate mode', () => {
     expect(cleanProposal({ scorer: 'jev', failedBarlines: 2, failedCalls: 1 }, 4)).toEqual({ scorer: 'jev', failedBarlines: 2, failedCalls: 1 });
   });
 });
+
+describe('SheetMusicAdminService.saveFingerings', () => {
+  const stored = {
+    version: 1, scoreId: ID_A, contentSha256: 'sha-old',
+    segments: [seg('a', 0, 3, { name: 'Intro' })], approved: { at: '2026-11-01T00:00:00Z' },
+    draft: { segments: [seg('a', 0, 5)], proposal: { scorer: 'manual', at: 't' } },
+  };
+
+  it('saves the block with the current hash and leaves segments and draft byte-identical', async () => {
+    const { service, saved, logs } = fixture({ scores: { [ID_A]: { xml: xmlOf(), sha: 'sha-now' } }, learn: { [ID_A]: stored } });
+    const file = await service.saveFingerings(ID_A, { measures: { 11: { rh: [3, 4, 1, 9] }, x: { rh: [1] } } });
+    expect(saved).toHaveLength(1);
+    const data = saved[0].data;
+    expect(JSON.stringify(data.segments)).toBe(JSON.stringify(stored.segments));
+    expect(JSON.stringify(data.draft)).toBe(JSON.stringify(stored.draft));
+    expect(data.contentSha256).toBe('sha-old');
+    expect(data.approved).toEqual(stored.approved);
+    expect(data.fingerings).toEqual({ contentSha256: 'sha-now', measures: { 11: { rh: [3, 4, 1, null] } } });
+    expect(file.fingerings).toEqual(data.fingerings);
+    expect(logs.find((l) => l.event === 'piano.sheetmusic.fingerings-saved'))
+      .toMatchObject({ level: 'info', data: { id: ID_A, measures: 1 } });
+  });
+
+  it('an empty measures map removes the block', async () => {
+    const { service, saved } = fixture({
+      scores: { [ID_A]: { xml: xmlOf(), sha: 'sha-now' } },
+      learn: { [ID_A]: { ...stored, fingerings: { contentSha256: 'sha-now', measures: { 1: { rh: [1] } } } } },
+    });
+    const file = await service.saveFingerings(ID_A, { measures: {} });
+    expect('fingerings' in saved[0].data).toBe(false);
+    expect('fingerings' in file).toBe(false);
+  });
+
+  it('refuses a body without a measures object and writes nothing', async () => {
+    const { service, saved } = fixture({ scores: { [ID_A]: { xml: xmlOf(), sha: 'sha-now' } } });
+    await expect(service.saveFingerings(ID_A, { measures: [1] })).rejects.toMatchObject({ code: 'invalid-request' });
+    await expect(service.saveFingerings(ID_A, {})).rejects.toMatchObject({ code: 'invalid-request' });
+    expect(saved).toHaveLength(0);
+  });
+
+  it('refuses a missing score', async () => {
+    const { service, saved } = fixture({ scores: {} });
+    await expect(service.saveFingerings(ID_A, { measures: { 1: { rh: [1] } } })).rejects.toMatchObject({ code: 'SCORE_NOT_FOUND' });
+    expect(saved).toHaveLength(0);
+  });
+});

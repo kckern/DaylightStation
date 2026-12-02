@@ -2903,6 +2903,26 @@
 // Colour rides `currentColor` on the per-ink <g>, because WetNoteGlyph draws
 // every stroke/fill with currentColor — one declaration per kind recolours the
 // whole glyph (head, stem, ledgers, accidental).
+.piano-fingering {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  z-index: 4;
+  pointer-events: none;
+
+  &__number {
+    font-family: system-ui, sans-serif;
+    font-size: var(--fingering-size, 16px);
+    font-weight: 800;
+    fill: #1a3d8f;
+    stroke: #fff;
+    stroke-width: 3px;
+    paint-order: stroke;
+  }
+}
+
 .piano-learn-ink {
   position: absolute;
   inset: 0;

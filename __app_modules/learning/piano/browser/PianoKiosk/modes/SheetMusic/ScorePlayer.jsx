@@ -77,6 +77,7 @@ import LearnComplete from './LearnComplete.jsx';
 import FocusRangeLayer from './FocusRangeLayer.jsx';
 import RangeHandleLayer from './RangeHandleLayer.jsx';
 import LearnInkLayer from './LearnInkLayer.jsx';
+import FingeringLayer from './FingeringLayer.jsx';
 import LiveInputLayer from './LiveInputLayer.jsx';
 import { soundingFifths } from "../../../../../../../__capabilities/music-notation/browser/model/spellMidi.js";
 import SelectBanner from './SelectBanner.jsx';
@@ -2653,6 +2654,15 @@ export default function ScorePlayer({ score: scoreMeta }) {
               container={scrollRef.current}
               dimmed={dimmedStaves}
               layoutToken={layout}
+            />
+          )}
+          {/* Fingerings from the Learn file (never the score). Mounted before the
+              cursor and the marks so those paint above the numbers. */}
+          {mode !== 'perform' && layoutFresh && scoreMeta.learnFile?.fingerings && (
+            <FingeringLayer
+              steps={layout.steps}
+              fingerings={scoreMeta.learnFile.fingerings}
+              lineSpacing={layout.staffBoxes?.[0]?.lineSpacing}
             />
           )}
           {mode !== 'perform' && !roadmapLearn && current && layoutFresh && (

@@ -2393,10 +2393,49 @@ Every draft carries `featureKeys`, `features`, `seams` and `contentSha256`,
 hand-made ones included, so calibration can re-score them later. Stored
 boundaries show on the strip only while `contentSha256` matches the score.
 
+#### Fingerings
+
+Piano fingerings live in the Learn file, beside the segments:
+
+```yaml
+fingerings:
+  contentSha256: 3f1c…          # the score bytes the numbers were written for
+  measures:
+    "11": { rh: [3, 4, 1, 2, 3, 4, 3, 4, 5, 4] }
+    "12": { rh: [5, 3, 2, 1, 2, 3, 5, 4, 3], lh: [5, 1] }
+```
+
+- A `measures` key is a 0-based measure index, the kiosk's `steps[].measure`.
+- `rh` pairs with the top staff, `lh` with the one below. Each list gives the
+  fingers for that hand's notes in the measure in onset order, and a chord's
+  notes from low to high. `null` leaves a note without a number. When the server
+  saves fingerings (`validFingerings`), it drops keys that are not integers and
+  hands other than `rh` and `lh`, and it turns a finger outside 1 to 5 into `null`.
+- The score file is never edited to add them. Its `contentSha256` is the key to
+  every child's progress and to the approved segments, so a fingering written
+  into the `.mxl` would orphan all of it.
+- **The hash rule**: `PUT /api/v1/admin/sheet-music/learn/fingerings?id=…` with
+  body `{ measures }` replaces the block and stamps it with the score's current
+  sha, from a fresh read. An empty map removes the block. The segments, draft
+  and approval are written back as they were. The server logs
+  `piano.sheetmusic.fingerings-saved` `{ id, measures }`.
+- The kiosk's `GET …/sheet-music/learn` adds `fingerings: <measures>` only while
+  the stamp matches the score as it is now (the server hashes the score, cached
+  by file mtime and size). A stale stamp sends nothing and logs
+  `piano.sheetmusic.fingerings-stale`. A score the server cannot read sends
+  nothing and logs `piano.sheetmusic.fingerings-unchecked`. Segments are sent or
+  withheld on their own rules, whatever happens to the fingerings.
+- `FingeringLayer` draws the numbers in every mode except Perform: one row
+  above the right hand's notes and one below the left hand's, placed past the
+  tips of the engraved stems so they stay clear of the beams. A hand-measure
+  whose note count differs from its list draws nothing and logs
+  `piano.score.fingering-mismatch` `{ measure, hand, notes, fingers }` once.
+
 ### How the kiosk reads it
 
 `GET /api/v1/piano/sheet-music/learn?id=<score id>` answers
-`{ segments, contentSha256 }`, or `{}` when nothing valid is approved. The draft
+`{ segments, contentSha256 }`, or `{}` when nothing valid is approved, plus
+`fingerings` when current (see Fingerings). The draft
 and approval metadata stay on the server. Stored segments that do not validate are
 logged as `piano.sheetmusic.learn-invalid` and answered `{}`; a read failure is a
 500, never `{}`.
