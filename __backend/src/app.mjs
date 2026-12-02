@@ -131,6 +131,7 @@ import { createFinanceApiRouter } from "../../__app_modules/money/finance/server
 import { createCostApiRouter } from '#composition/modules/costApi.mjs';
 import { createHomeAutomationApiRouter, createHomeDashboardApiRouter } from "../../__app_modules/household/home/server/composition/homeApi.mjs";
 import { createDeviceApiRouter } from '#composition/modules/deviceApi.mjs';
+import { createHomeActivityWatchdog } from '#composition/modules/homeActivityWatchdog.mjs';
 import { createDeviceStartStatusService } from '#composition/modules/deviceStartStatus.mjs';
 import { createTriggerApiRouter } from "../../__capabilities/device-dispatch/server/composition/triggerApi.mjs";
 import { declaredEntryActions } from "../../__app_modules/learning/school/server/domain-reachability.mjs";
@@ -2746,6 +2747,17 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   });
   await arcadeGameSessionTracking.start();
   server?.once?.('close', () => arcadeGameSessionTracking.stop());
+
+  // Default-HOME watchdog for devices declaring `device_control.home.watch: true`:
+  // an app update can clear the preferred HOME and leave the "Select a Home app"
+  // chooser behind the kiosk's Home button. Repaired over ADB; see
+  // __docs/reference/android/kiosk.md ("Default home watchdog").
+  const homeActivityWatchdog = createHomeActivityWatchdog({
+    devicesConfig: devicesConfig.devices || {},
+    logger: rootLogger.child({ module: 'device-home-watchdog' }),
+  });
+  homeActivityWatchdog.start();
+  server?.once?.('close', () => homeActivityWatchdog.stop());
 
   // HTTP surface: push ingress for surfaces that report their own lifecycle,
   // plus session and health reads. Present even when nothing is metered, so a
