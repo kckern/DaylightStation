@@ -20,6 +20,8 @@ final class TextWords {
     static final String ANCHOR_QUEUED = "Got it. Home will hear about it later.";
     static final String ANCHOR_REFUSED = "Home did not take that. The text follows as before.";
     static final String COPIED = "Copied";
+    /** A Copy that put nothing on the clipboard (no words for the block, or the clipboard refused). */
+    static final String COPY_FAILED = "Couldn't copy that";
     static final String NOW_READING = "Now reading";
     static final String HIDE_PICTURE = "Hide picture";
     static final String SHOW_PICTURE = "Show picture";

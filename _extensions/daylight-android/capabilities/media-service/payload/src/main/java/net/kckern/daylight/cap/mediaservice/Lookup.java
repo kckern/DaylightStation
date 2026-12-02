@@ -464,14 +464,22 @@ final class Lookup {
         return "";
     }
 
+    /** A footnote mark ｢3｣, removed. */
+    private static final java.util.regex.Pattern VERSE_FOOTNOTE = java.util.regex.Pattern.compile("｢\\d+｣");
+    /** Small caps ｟faith｠, raised to capitals. */
+    private static final java.util.regex.Pattern VERSE_SMALL_CAPS = java.util.regex.Pattern.compile("｟(.*?)｠");
+    /** Layout marks, read as spaces. */
+    private static final java.util.regex.Pattern VERSE_LAYOUT = java.util.regex.Pattern.compile("§¶|¶|▼|◄|/|_");
+    private static final java.util.regex.Pattern VERSE_SPACES = java.util.regex.Pattern.compile("\\s+");
+
     static String cleanVerse(String raw) {
         if (raw == null) return "";
-        String s = raw.replaceAll("｢\\d+｣", "");
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("｟(.*?)｠").matcher(s);
+        String s = VERSE_FOOTNOTE.matcher(raw).replaceAll("");
+        java.util.regex.Matcher m = VERSE_SMALL_CAPS.matcher(s);
         StringBuffer b = new StringBuffer();
         while (m.find()) m.appendReplacement(b, java.util.regex.Matcher.quoteReplacement(" " + m.group(1).toUpperCase(Locale.ROOT)));
         m.appendTail(b);
-        return b.toString().replaceAll("§¶|¶|▼|◄|/|_", " ").replaceAll("\\s+", " ").trim();
+        return VERSE_SPACES.matcher(VERSE_LAYOUT.matcher(b.toString()).replaceAll(" ")).replaceAll(" ").trim();
     }
 
     /** A film or show found by search: cover, title, "year · library", opened by its page (a video row, as the Movies and Shows levels draw it). */

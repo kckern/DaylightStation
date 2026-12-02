@@ -3602,14 +3602,14 @@ public class NowPlayingActivity extends Activity {
     private void copyBlock(int block) {
         TextModel m = textStage.model();
         String text = m == null ? null : m.copyText(block);
-        if (text == null) return;
         android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clip == null) return;
+        if (text == null || text.isEmpty() || clip == null) { snack(TextWords.COPY_FAILED); return; }
         String label = m.sheetTitle(block);
         try {
             clip.setPrimaryClip(android.content.ClipData.newPlainText(label == null ? TextWords.COPY : label, text));
         } catch (SecurityException denied) {
             Log.w(TAG, "text copy: the clipboard refused (" + denied.getClass().getSimpleName() + ")");
+            snack(TextWords.COPY_FAILED);
             return;
         }
         // Android 13 and later confirm a copy themselves.

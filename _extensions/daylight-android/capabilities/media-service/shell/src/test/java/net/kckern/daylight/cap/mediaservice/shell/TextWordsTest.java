@@ -26,6 +26,7 @@ public class TextWordsTest {
         assertEquals("Got it. Home will hear about it later.", TextWords.ANCHOR_QUEUED);
         assertEquals("Home did not take that. The text follows as before.", TextWords.ANCHOR_REFUSED);
         assertEquals("Copied", TextWords.COPIED);
+        assertEquals("Couldn't copy that", TextWords.COPY_FAILED);
         assertEquals("Play from here", TextWords.PLAY_FROM_HERE);
         assertEquals("The reading is here", TextWords.READING_IS_HERE);
         assertEquals("Copy", TextWords.COPY);

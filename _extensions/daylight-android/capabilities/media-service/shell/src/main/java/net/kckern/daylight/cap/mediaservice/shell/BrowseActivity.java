@@ -2641,7 +2641,7 @@ public final class BrowseActivity extends Activity {
     /**
      * Copy on a verse found by search: its words and reference as Now playing copies them
      * (TextModel.copyText, the text asked of the payload: kept, warm or from home), else the
-     * verse's words the row came with. "Copied".
+     * verse's words the row came with. "Copied", or "Couldn't copy that" when nothing reached the clipboard.
      */
     private void copyText(JSONObject n) {
         action("copy");
@@ -2659,9 +2659,14 @@ public final class BrowseActivity extends Activity {
             String copy = words != null && !words.isEmpty() ? words : fallback;
             main.post(() -> {
                 if (isDestroyed()) return;
-                if (copy.isEmpty()) { Toast.makeText(this, TextWords.FAILED, Toast.LENGTH_SHORT).show(); return; }
                 android.content.ClipboardManager clip = getSystemService(android.content.ClipboardManager.class);
-                if (clip != null) clip.setPrimaryClip(android.content.ClipData.newPlainText(TextRows.title(n), copy));
+                if (copy.isEmpty() || clip == null) { Toast.makeText(this, TextWords.COPY_FAILED, Toast.LENGTH_SHORT).show(); return; }
+                try {
+                    clip.setPrimaryClip(android.content.ClipData.newPlainText(TextRows.title(n), copy));
+                } catch (SecurityException denied) {
+                    Toast.makeText(this, TextWords.COPY_FAILED, Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 Toast.makeText(this, TextWords.COPIED, Toast.LENGTH_SHORT).show();
             });
         });

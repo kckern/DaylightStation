@@ -736,4 +736,25 @@ public class LookupTest {
         assertEquals("rock music is loud and good and the rock&roll music",
                 Lookup.snippetOf("rock music is loud and good and the rock&roll music", Lookup.foldWords("rock and roll"), true));
     }
+
+    @Test public void aVerseIsCleanedAsHomeReadsIt() {
+        assertEquals("And now as I said concerning FAITH is not to have",
+                Lookup.cleanVerse("§¶And now as I said｢3｣ concerning｟faith｠ is not/ to_have▼"));
+        assertEquals("", Lookup.cleanVerse(null));
+        assertEquals("one two", Lookup.cleanVerse("  one ¶ ◄ two  "));
+    }
+
+    /** cleanVerse runs once per search row; its patterns are compiled once, not per call. */
+    @Test public void theVersePatternsAreCompiledOnce() throws Exception {
+        int patterns = 0;
+        for (java.lang.reflect.Field f : Lookup.class.getDeclaredFields()) {
+            if (f.getType() != java.util.regex.Pattern.class) continue;
+            int m = f.getModifiers();
+            if (!f.getName().startsWith("VERSE_")) continue;
+            assertTrue(f.getName() + " is static final",
+                    java.lang.reflect.Modifier.isStatic(m) && java.lang.reflect.Modifier.isFinal(m));
+            patterns++;
+        }
+        assertEquals(4, patterns);
+    }
 }
