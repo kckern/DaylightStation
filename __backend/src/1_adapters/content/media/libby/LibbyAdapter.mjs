@@ -1,6 +1,9 @@
 import { ListableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 import { PlayableItem } from "../../../../../../__capabilities/content-catalog/server/items.mjs";
 
+// An audiobook: heard in order, resumed in the part you were in (orderedWork.mjs).
+const LIBRARY_KIND = 'books';
+
 function parseId(value) {
   const localId = String(value || '').replace(/^libby:/, '');
   const match = /^loan\/(\d+)\/(\d+)(?:\/part\/([a-z0-9._~-]+))?$/.exec(localId);
@@ -58,7 +61,7 @@ export class LibbyAdapter {
       duration: part.duration, resumable: true, thumbnail: this.#coverPath(parsed),
       description: loan.description,
       metadata: {
-        type: 'track', provider: 'libby', subtitle: loan.subtitle, author: loan.author, narrator: loan.narrator,
+        type: 'track', provider: 'libby', libraryKind: LIBRARY_KIND, subtitle: loan.subtitle, author: loan.author, narrator: loan.narrator,
         parentTitle: loan.title, partIndex: part.index, loanExpiresAt: loan.expiresAt,
       },
       continuous: true,
@@ -77,7 +80,7 @@ export class LibbyAdapter {
       id: `libby:loan/${parsed.cardId}/${parsed.titleId}`,
       source: 'libby', title: loan.title, itemType: 'container', childCount: loan.parts.length,
       mediaType: 'audio', thumbnail: this.#coverPath(parsed), description: loan.description,
-      metadata: { type: 'audiobook', provider: 'libby', subtitle: loan.subtitle, author: loan.author, narrator: loan.narrator, loanExpiresAt: loan.expiresAt },
+      metadata: { type: 'audiobook', provider: 'libby', libraryKind: LIBRARY_KIND, subtitle: loan.subtitle, author: loan.author, narrator: loan.narrator, loanExpiresAt: loan.expiresAt },
     });
   }
 

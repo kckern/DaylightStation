@@ -60,6 +60,18 @@ describe('LibbyAdapter', () => {
     expect(JSON.stringify([book, ...parts])).not.toContain('od-cdn.com');
   });
 
+  it('declares the book and every part an audiobook (an ordered work, resumed in its part)', async () => {
+    const { value } = adapter();
+    const book = await value.getItem('loan/123456789/9999999');
+    const parts = await value.resolvePlayables('loan/123456789/9999999');
+    const part = await value.getItem('loan/123456789/9999999/part/part-b');
+
+    expect(book.metadata.libraryKind).toBe('books');
+    expect(parts.length).toBeGreaterThan(0);
+    for (const p of parts) expect(p.metadata.libraryKind).toBe('books');
+    expect(part.metadata.libraryKind).toBe('books');
+  });
+
   it('resolves a durable child ID without permitting a client-controlled upstream URL', async () => {
     const { value } = adapter();
     const part = await value.getItem('loan/123456789/9999999/part/part-b');

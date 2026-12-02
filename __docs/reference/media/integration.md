@@ -53,6 +53,9 @@ the provider's official open capability, and returns an ordinary Daylight
 `PlayableItem`. Queue expansion returns the available audiobook parts in
 spine order, with part title, duration, ordering, book title, author, narrator,
 loan expiry, and a same-origin cover URL.
+The book and each part declare `metadata.libraryKind: books`, so the queue
+treats the loan as an ordered work: it keeps spine order (heard parts are not
+moved to the end) and playing the book resumes in the part you were in.
 
 The media surface and remote devices use the regular AudioPlayer. No Libby
 client or Playback Hub protocol is exposed to them.
