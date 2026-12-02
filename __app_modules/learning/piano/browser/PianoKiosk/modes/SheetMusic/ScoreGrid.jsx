@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import usePianoList from '../../usePianoList.js';
 import PianoEmpty from '../../PianoEmpty.jsx';
 import { balancedColumns } from '../../tileGridLayout.js';
@@ -6,6 +6,9 @@ import { SkeletonPoster } from '../../Skeleton.jsx';
 import { prefetchOsmd } from "../../../../../../../__capabilities/music-notation/browser/renderers/osmdRender.js";
 import { prettyTitle } from './scoreTitle.js';
 import ScorePlate from './ScorePlate.jsx';
+import usePlayerPieces from './usePlayerPieces.js';
+import PianoUserContext from '../../PianoUserContext.jsx';
+import { PieceProgress } from '../../desk/PianoHomeDesk.jsx';
 import '../../../components/PianoCourseTabs.scss';
 
 // Last-selected tab (by label), so a walk-up user lands where they left off.
@@ -25,6 +28,10 @@ const saveTab = (label) => { try { window.localStorage.setItem(TAB_KEY, label); 
  * @param {(item: object) => void} onSelect
  * @param {string|null} [trackRef] The player's own track (`sheetmusic.learners.<id>.collection`):
  *   its tab opens first, over the remembered one, and again when that player is picked.
+ *
+ * With a player picked, a poster of a piece they have started carries a rail along its bottom: the
+ * home strip's passage map (tomatoes, flowers, Bronze and Gold coins, the Polish gem or diamond) and
+ * the Bronze/Gold count. A piece not started has no rail.
  */
 export default function ScoreGrid({ groups = [], onSelect, trackRef = null }) {
   const trackIdx = trackRef ? groups.findIndex((g) => g.ref === trackRef) : -1;
@@ -39,6 +46,9 @@ export default function ScoreGrid({ groups = [], onSelect, trackRef = null }) {
   const { data: items, error } = usePianoList(active?.listPath ?? null);
   const all = items ?? [];
   const loading = items === null;
+  // Read without the hook's throw: the grid also mounts with no roster (no rails then).
+  const currentUser = useContext(PianoUserContext)?.currentUser ?? null;
+  const progress = usePlayerPieces(currentUser);
 
   // Warm the OSMD engine now, while the user is still choosing a score, so the
   // heavy engraving chunk is loaded before they open one (cuts first-open lag).
@@ -79,6 +89,7 @@ export default function ScoreGrid({ groups = [], onSelect, trackRef = null }) {
           {all.map((item) => {
             const cover = item.thumbnail || item.image;
             const title = item.type === 'notation' ? prettyTitle(item.title) : (item.title || 'Score');
+            const piece = progress.get(item.id) ?? null;
             return (
               <li key={item.id}>
                 <button
@@ -87,13 +98,18 @@ export default function ScoreGrid({ groups = [], onSelect, trackRef = null }) {
                   onClick={() => onSelect({ ...item, title })}
                   title={title}
                 >
-                  {/* A scanned cover wins; a notation score without one gets an
-                      engraved plate; anything else keeps the plain label. */}
-                  {cover
-                    ? <img src={cover} alt={title} loading="lazy" decoding="async" />
-                    : item.type === 'notation'
-                      ? <ScorePlate title={title} />
-                      : <span className="piano-score-tile__label">{title}</span>}
+                  <span className="piano-cover-box">
+                    {/* A scanned cover wins; a notation score without one gets an
+                        engraved plate; anything else keeps the plain label. */}
+                    {cover
+                      ? <img src={cover} alt={title} loading="lazy" decoding="async" />
+                      : item.type === 'notation'
+                        ? <ScorePlate title={title} />
+                        : <span className="piano-score-tile__label">{title}</span>}
+                    {piece && <span className="piano-score-rail" data-testid="score-progress-rail">
+                      <PieceProgress piece={piece} />
+                    </span>}
+                  </span>
                 </button>
               </li>
             );

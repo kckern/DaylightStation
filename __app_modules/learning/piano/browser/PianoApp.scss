@@ -2283,6 +2283,22 @@
 }
 .piano-score-tile--builtin { background: transparent; border: none; }
 
+// A started piece's progress rail, along the bottom of its poster (ScoreGrid, a player picked): the home
+// strip's passage map and Bronze/Gold count (PieceProgress), on a solid charcoal band so the coins read on
+// any cover. The desk sizes its coins for a 176px column; the 12.75rem poster less this padding is wider.
+.piano-score-rail {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  z-index: 2;
+  display: flex;
+  padding: 6px 8px;
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+  background: var(--piano-bg);
+  border-top: 1px solid var(--piano-border);
+  pointer-events: none;
+  .piano-desk__progress { flex: 1 1 auto; margin-top: 0; padding-top: 0; }
+}
+
 /* ── Engraver's plate: cover art for a score with no scanned poster ──────────
    A guilloche rosette under a letterpress eyebrow, over a plate number —
    the vocabulary of a 19th-century engraved edition, which is what these

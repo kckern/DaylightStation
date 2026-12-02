@@ -74,6 +74,21 @@ export const PieceCount = ({ piece }) => (piece.total > 0 || piece.fresh !== tru
   </span>
 );
 
+/**
+ * A piece's passage map and its Bronze/Gold count, laid out by `coinLayout`: a short piece's one row of
+ * coins has the count beside it, at its right; otherwise the coins sit under the count. The home strip's
+ * piece card and the score grid's poster rail both draw it.
+ */
+export function PieceProgress({ piece, focusId = null, className = '' }) {
+  const coins = pieceCoins(piece);
+  return (
+    <span className={`piano-desk__progress${className ? ` ${className}` : ''}`} data-kind="piece" data-rows={coins.rows} data-count={coins.countBeside ? 'beside' : 'above'}>
+      <PassageMap piece={piece} focusId={focusId} />
+      <PieceCount piece={piece} />
+    </span>
+  );
+}
+
 export { usePrintedTitle };
 
 const PLAY = <span className="piano-desk__play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor" /></svg></span>;
@@ -111,7 +126,6 @@ function PieceCard({ card }) {
   const title = usePrintedTitle(card.piece.scoreId);
   const badge = cardBadge(card);
   const skill = nextSkill(card);
-  const coins = pieceCoins(card.piece);
   return (
     <>
       {/* Keyed by its picture, so a new picture starts fresh after an old one failed. */}
@@ -121,11 +135,7 @@ function PieceCard({ card }) {
         <strong className="piano-desk__title">{title}</strong>
         <span className="piano-desk__step">{nextStep(card)}</span>
         {skill && <span className="piano-desk__skill">{skill}</span>}
-        {/* A short piece's one row of coins has the count beside it, at its right; otherwise the coins sit under the count. */}
-        <span className="piano-desk__progress" data-kind="piece" data-rows={coins.rows} data-count={coins.countBeside ? 'beside' : 'above'}>
-          <PassageMap piece={card.piece} focusId={card.focus?.id} />
-          <PieceCount piece={card.piece} />
-        </span>
+        <PieceProgress piece={card.piece} focusId={card.focus?.id} />
       </span>
     </>
   );

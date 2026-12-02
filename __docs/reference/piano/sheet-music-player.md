@@ -67,6 +67,26 @@ a single collection gets the tabless grid unchanged. The last tab a player
 picked is remembered per device, so returning to Sheet Music opens where they
 left off.
 
+### Progress rail
+
+With a player picked, each poster of a piece that player has started carries a
+**progress rail** along its bottom, on a solid charcoal band: the same passage map
+and count as the home strip's piece card (`PieceProgress` in `desk/PianoHomeDesk.jsx`,
+see [home-desk.md](home-desk.md#cards)): a tomato, a flower, a Bronze coin or a Gold
+coin per passage in score order (an untouched tomato faded, a due review dull), the
+Polish gem or diamond at the end of the row, and the Bronze count (plus Gold once
+there is one). The coins are laid out by the strip's `coinLayout`, so a short piece
+has one row with the count beside it and a long one two or three rows under it.
+
+The grid reads `GET /api/v1/piano/activity/desk/:userId` (every piece with
+progress, projected as the strip projects its one) each time it mounts, so a poster
+is current after the player comes back from a score, and again when the player
+changes. A piece counts as started (`pieceStarted` in `deskModel.js`) once any
+passage has a step earned or is past its tomato, or it holds a Polish stone; a piece
+only opened, a scanned page-image score, or any score with no player picked has no
+rail. A failed read draws no rails (log `piano.score-grid.progress-failed`, warn;
+`piano.score-grid.progress-loaded`, debug, `{ userId, started }`).
+
 ### Posters
 
 A score's poster is the same-name picture beside it in the library

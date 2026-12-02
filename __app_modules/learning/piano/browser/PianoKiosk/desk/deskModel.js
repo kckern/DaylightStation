@@ -253,3 +253,11 @@ export const pieceLabel = (name, piece) => {
   const stone = polishStone(piece.polish);
   return `${name}: ${pieceCount(piece)}${stone ? `, ${stone.label}` : ''}`;
 };
+
+/**
+ * Whether a piece shows any progress at all: a step earned in some passage, a passage past its tomato, or a Polish
+ * stone. A piece only opened (or the desk's `fresh` stand-in) has none, so the score grid draws no rail for it.
+ */
+export const pieceStarted = (piece) => Boolean(piece) && piece.fresh !== true && (
+  (piece.passages ?? []).some((passage) => passage?.state !== 'todo' || passage?.steps?.done > 0)
+  || Boolean(piece.polish?.gem || piece.polish?.diamond));
