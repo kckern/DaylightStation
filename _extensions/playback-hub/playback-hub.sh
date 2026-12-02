@@ -1964,7 +1964,7 @@ _light_off_begin_unlocked() { # armed_path marker now
 # (a killed job) is removed.
 light_off_pending_fresh() { # slot
     local m at; m="$(slot_dir "$1")/.light_off_pending"
-    at=$(cat "$m" 2>/dev/null)
+    at=$(cat "$m" 2>/dev/null) || at=""
     [[ "$at" =~ ^[0-9]+$ ]] || return 1
     (( $(cast_now) - at <= CAST_LIGHT_OFF_PENDING_MAX_SEC )) && return 0
     rm -f "$m"
@@ -4710,7 +4710,7 @@ kill_tree() { # pid
 cmd_detach() {
     local slot="$1"; shift
     local dir old; dir=$(slot_dir "$slot"); mkdir -p "$dir"
-    old=$(cat "$dir/.play_job.pid" 2>/dev/null)
+    old=$(cat "$dir/.play_job.pid" 2>/dev/null) || old=""
     if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; then
         kill_tree "$old"
         logev "$slot" cast.play_job result=replaced pid="$old"
@@ -4840,7 +4840,7 @@ handle_cmd() {
                 # daemon's cast check (cast_check_loop), not from here.
                 local tap_pid="" _p
                 if [[ -S "$(slot_dir "$slot")/mpv-socket" ]]; then
-                    _p=$(cat "$(slot_dir "$slot")/mpv.pid" 2>/dev/null)
+                    _p=$(cat "$(slot_dir "$slot")/mpv.pid" 2>/dev/null) || _p=""
                     [[ "$_p" =~ ^[0-9]+$ ]] && kill -0 "$_p" 2>/dev/null && tap_pid="$_p"
                 fi
                 if [[ "$cls" == "public" || -n "$tap_pid" ]]; then
