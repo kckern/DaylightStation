@@ -178,17 +178,29 @@ def mpv_command(sock_path, cmd):
         s.connect(str(sock_path))
         payload = json.dumps({"command": cmd}) + "\n"
         s.sendall(payload.encode())
+        # mpv sends events (`{"event": ...}`) to every client, so the first
+        # line on a fresh connection can be an event rather than the reply.
+        # Reading that line as the answer made a property look unset at random
+        # (a slot reporting nothing playing while it played). The reply is the
+        # first line without an "event" key.
         data = b""
         while True:
+            while b"\n" in data:
+                line, data = data.split(b"\n", 1)
+                if not line.strip():
+                    continue
+                msg = json.loads(line)
+                if isinstance(msg, dict) and "event" in msg:
+                    continue
+                s.close()
+                return msg
             chunk = s.recv(4096)
             if not chunk:
                 break
             data += chunk
-            if b"\n" in data:
-                break
         s.close()
-        line = data.split(b"\n")[0]
-        return json.loads(line)
+        msg = json.loads(data) if data.strip() else None
+        return None if isinstance(msg, dict) and "event" in msg else msg
     except Exception:
         return None
 
@@ -509,12 +521,16 @@ def slot_status(device, bt_records=None, bt_ok=False):
     if session is not None:
         current_queue_id = (device["wind_down"]["fallback_queue"] if session.get("phase") == "fallback"
                             else device.get("queue"))
+    # A loaded file is enough: mpv's `media-title` is unset between files and
+    # while one loads, and requiring it made a playing slot read as idle for
+    # those moments. `title` rides along only when mpv has one.
     now_playing = None
-    if playing and title and current_queue_id:
-        now_playing = {
-            "queue": {"source": "plex", "id": str(current_queue_id)},
-            "title": title,
-        }
+    loaded = bool(title) or (isinstance(playlist_pos, int) and not isinstance(playlist_pos, bool)
+                             and playlist_pos >= 0)
+    if playing and loaded and current_queue_id:
+        now_playing = {"queue": {"source": "plex", "id": str(current_queue_id)}}
+        if title:
+            now_playing["title"] = title
 
     # ── Postmortem observability fields (Unit G). All defensive: missing
     # files yield 0 / None, never an exception. ──
