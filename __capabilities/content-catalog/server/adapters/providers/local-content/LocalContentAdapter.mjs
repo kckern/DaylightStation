@@ -7,6 +7,7 @@ import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
 import { talkByline } from "../../../domain/text/textBlocks.mjs";
+import { speakerName, speakerSlug } from "../../../domain/text/speakers.mjs";
 import { conferenceTitle } from "../../../domain/text/conferenceNames.mjs";
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
@@ -59,11 +60,27 @@ function talkNameMatches(field, query) {
  * A talk as a search row (spec 10.2): the cleaned speaker as its second line (the item's
  * subtitle is the speaker line as written, "By Elder … • Of the …") and how it matched.
  */
-function asTalkSearchResult(item) {
+function asTalkSearchResult(item, field) {
   const speaker = item.metadata?.speaker;
   if (speaker) item.subtitle = speaker;
-  item.metadata = { ...(item.metadata || {}), match: { kind: 'name' } };
+  item.metadata = { ...(item.metadata || {}), match: { kind: 'name', field } };
   return item;
+}
+
+/**
+ * A speaker search row (spec 10.2: "Gary E. Stevenson · 2 conference talks"): the
+ * text: source's list of their talks, newest first.
+ */
+function speakerSearchItem(slug, name, talks) {
+  return {
+    id: `text:talk/speaker/${slug}`,
+    source: 'text',
+    title: name,
+    itemType: 'container',
+    type: 'speaker',
+    childCount: talks,
+    metadata: { type: 'speaker', textKind: 'talk', talks, match: { kind: 'name', field: 'speaker' } },
+  };
 }
 
 /**
@@ -1534,8 +1551,13 @@ export class LocalContentAdapter {
   }
 
   /**
-   * Search talks by title and speaker. Each result's subtitle is the cleaned speaker
-   * ("Elder Gary E. Stevenson") and its `metadata.match` is `{kind: 'name'}`.
+   * Search talks by title and speaker (spec 10.2). Each talk row's subtitle is the
+   * cleaned speaker ("Elder Gary E. Stevenson") and its `metadata.match` is
+   * `{kind: 'name', field: 'title'|'speaker'}` (a title match wins). When two or more
+   * talks match on one speaker, a speaker row leads them: `text:talk/speaker/<slug>`
+   * (the text: source's list of their talks), titled with the name, `talks` = the count.
+   * Conferences are read newest first; every talk is read (one sync YAML each, yielding
+   * every 20) so a speaker's count is whole, and only the first `limit` rows are built.
    * @param {string} searchText - Search text as typed
    * @param {number} limit - Max results
    * @returns {Promise<Array>}
@@ -1548,27 +1570,21 @@ export class LocalContentAdapter {
 
     const basePath = path.resolve(this.dataPath, 'readalong', 'talks');
     const mediaBasePath = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
-    const results = [];
-
     if (!dirExists(basePath)) return [];
 
+    /** @type {Array<{talkPath: string, field: 'title'|'speaker', speaker: string}>} */
+    const matches = [];
     try {
-      // Helper to search a conference folder
       // Every talk is a SYNC YAML load+parse — hundreds back-to-back block
       // the event loop for seconds, starving every concurrent adapter's HTTP
       // response into a false timeout (2026-07-14 "bluey" no-results). Yield
       // every 20 files so the loop breathes; total work unchanged.
       let scanned = 0;
       const searchFolder = async (folderId, folderPath) => {
-        if (results.length >= limit) return;
-
-        const talkFiles = listYamlFiles(folderPath);
-        for (const talkId of talkFiles) {
-          if (results.length >= limit) break;
+        for (const talkId of listYamlFiles(folderPath)) {
           if (++scanned % 20 === 0) {
             await new Promise((resolve) => setImmediate(resolve));
           }
-
           const talkPath = `${folderId}/${talkId}`;
           const metadata = loadContainedYaml(basePath, talkPath);
           if (!metadata) continue;
@@ -1576,40 +1592,25 @@ export class LocalContentAdapter {
           if (isNonTalkTitle(metadata.title)) continue;
 
           const { byline } = talkByline(metadata.speaker);
-          if (talkNameMatches(metadata.title, query) || talkNameMatches(byline, query)) {
-            const item = await this._getTalk(talkPath);
-            if (item) results.push(asTalkSearchResult(item));
-          }
+          const field = talkNameMatches(metadata.title, query) ? 'title'
+            : (talkNameMatches(byline, query) ? 'speaker' : null);
+          if (field) matches.push({ talkPath, field, speaker: byline });
         }
       };
 
-      // Search nested structure (series → conferences)
+      // Search nested structure (series → conferences, newest first)
       if (dirExists(mediaBasePath)) {
-        const seriesEntries = listEntries(mediaBasePath);
         const conferencePattern = /^[a-z]+\d{6}$/i;
-
-        for (const entry of seriesEntries) {
-          if (results.length >= limit) break;
+        for (const entry of listEntries(mediaBasePath)) {
           if (entry.startsWith('.') || entry.startsWith('_')) continue;
-
           const entryPath = path.join(mediaBasePath, entry);
           if (!getFileStats(entryPath).isDirectory()) continue;
-
-          // Check if series folder (contains conferences)
-          const subEntries = listEntries(entryPath);
-          const isSeriesFolder = subEntries.some(e => conferencePattern.test(e));
-
-          if (isSeriesFolder) {
-            // Search each conference subfolder
-            for (const confEntry of subEntries) {
-              if (results.length >= limit) break;
-              if (!conferencePattern.test(confEntry)) continue;
-
-              const confDataPath = path.join(basePath, entry, confEntry);
-              if (dirExists(confDataPath)) {
-                await searchFolder(`${entry}/${confEntry}`, confDataPath);
-              }
-            }
+          const conferences = listEntries(entryPath)
+            .filter(e => conferencePattern.test(e))
+            .sort((x, y) => y.slice(-6).localeCompare(x.slice(-6)) || x.localeCompare(y));
+          for (const confEntry of conferences) {
+            const confDataPath = path.join(basePath, entry, confEntry);
+            if (dirExists(confDataPath)) await searchFolder(`${entry}/${confEntry}`, confDataPath);
           }
         }
       }
@@ -1617,16 +1618,32 @@ export class LocalContentAdapter {
       // Search flat conference folders in data path
       const dataEntries = readDirectory(basePath, { withFileTypes: true });
       for (const e of dataEntries) {
-        if (results.length >= limit) break;
         if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('_')) continue;
-
-        const folderPath = path.join(basePath, e.name);
-        await searchFolder(e.name, folderPath);
+        await searchFolder(e.name, path.join(basePath, e.name));
       }
     } catch (err) {
       // Ignore errors, return what we found
     }
 
+    // One speaker row per person with two or more talks matched on the speaker.
+    const bySpeaker = new Map();
+    for (const m of matches) {
+      if (m.field !== 'speaker') continue;
+      const slug = speakerSlug(m.speaker);
+      if (!slug) continue;
+      if (!bySpeaker.has(slug)) bySpeaker.set(slug, []);
+      bySpeaker.get(slug).push(m);
+    }
+    const speakerRows = [...bySpeaker.entries()]
+      .filter(([, talks]) => talks.length >= 2)
+      .map(([slug, talks]) => speakerSearchItem(slug, speakerName(talks[0].speaker), talks.length));
+
+    const results = speakerRows.slice(0, limit);
+    for (const m of matches) {
+      if (results.length >= limit) break;
+      const item = await this._getTalk(m.talkPath);
+      if (item) results.push(asTalkSearchResult(item, m.field));
+    }
     return results;
   }
 

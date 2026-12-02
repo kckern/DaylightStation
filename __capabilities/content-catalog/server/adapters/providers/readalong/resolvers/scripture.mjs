@@ -601,6 +601,34 @@ export const ScriptureResolver = {
     return searchHeadings(index, text, take).map(r => ({ ...r, matchKind: 'heading' }));
   },
 
+  /**
+   * The books a bare book name matches ("alma", "nephi"), one entry per book in canon
+   * order, with its chapter count in the searched version (spec 10.2 book row). Empty
+   * when the text names a chapter or no book.
+   * @param {string} query
+   * @param {string} dataPath
+   * @param {{version?: string, defaults?: Object}} [options]
+   * @returns {Array<{volume: string, book: string, textVersion: string, firstVerseId: number, chapters: number}>}
+   */
+  searchBooks(query, dataPath, options = {}) {
+    const { version, defaults = {} } = options;
+    const text = String(query || '').trim();
+    if (!text || /\d\s*$/.test(text)) return [];
+    const index = buildChapterIndex(dataPath, version, defaults);
+    const books = new Map();
+    for (const ch of searchByBookName(index, text)) {
+      const key = `${ch.volume}/${ch.book}`;
+      const kept = books.get(key);
+      if (kept) {
+        kept.chapters += 1;
+        kept.firstVerseId = Math.min(kept.firstVerseId, ch.verseId);
+      } else {
+        books.set(key, { volume: ch.volume, book: ch.book, textVersion: ch.textVersion, firstVerseId: ch.verseId, chapters: 1 });
+      }
+    }
+    return [...books.values()].sort((a, b) => a.firstVerseId - b.firstVerseId);
+  },
+
   VOLUME_RANGES,
   WATCHED_THRESHOLD,
   buildChapterIndex,

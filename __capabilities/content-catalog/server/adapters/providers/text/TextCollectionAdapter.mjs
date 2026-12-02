@@ -1,8 +1,9 @@
 // __capabilities/content-catalog/server/adapters/providers/text/TextCollectionAdapter.mjs
-import { generateReference } from 'scripture-guide';
 import { isNonTalkTitle } from '../../../domain/text/textIds.mjs';
 import { conferenceLabel, CONFERENCE_SERIES_TITLES } from '../../../domain/text/conferenceNames.mjs';
 import { mapBounded } from '../../boundedMap.mjs';
+import { bookTitle, titleCase } from '../../../domain/text/scriptureBooks.mjs';
+import { speakerName, speakerSlug } from '../../../domain/text/speakers.mjs';
 
 /** How long a built level is served before it is built again (stale answers while it rebuilds). */
 const LEVEL_TTL_MS = 10 * 60 * 1000;
@@ -66,17 +67,6 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const minutes = (sec) => `${Math.max(1, Math.round(sec / 60))} min`;
 const lineOf = (...parts) => parts.filter(Boolean).join(' · ');
 
-/**
- * A book's title from its first verse ("Alma 1:1" → "Alma"), or from its slug when the
- * reference library has no proper name for it (it answers "solomon_s_song 1:1").
- */
-function bookTitle(verseId, slug) {
-  let ref = null;
-  try { ref = generateReference(Number(verseId)); } catch { ref = null; }
-  const name = ref ? ref.replace(/\s+\d+:\d+(-\d+)?$/, '') : '';
-  return name && !name.includes('_') ? name : titleCase(slug);
-}
-
 /** A chapter's title: "Alma 32" (a one-chapter book is "Enos 1", as its item is titled). */
 function chapterTitle(ch, book) {
   return ch.chapter != null ? `${book} ${ch.chapter}` : book;
@@ -95,15 +85,6 @@ function onePerVerseId(chapters) {
     if (!kept || (!plain(kept.book) && plain(ch.book))) byVerse.set(ch.verseId, ch);
   }
   return chapters.filter(ch => byVerse.get(ch.verseId) === ch);
-}
-
-/** Words kept lower case inside a title made from a slug. */
-const MINOR_WORDS = new Set(['of', 'and', 'the', 'to', 'in']);
-
-function titleCase(name) {
-  return String(name).split(/[-_ ]+/).filter(Boolean)
-    .map((w, i) => (i > 0 && MINOR_WORDS.has(w) ? w : w[0].toUpperCase() + w.slice(1)))
-    .join(' ');
 }
 
 function container(id, title, line2, kind) {
@@ -156,6 +137,7 @@ function withListId(item, listId) {
  * | `text:scripture/<vol>/<book>` | book | chapters in the volume's default text version |
  * | `text:talk/<series>` | collection | conferences newest first, "33 talks" |
  * | `text:talk/<series>/<conf>` | series | talks in file-number order, "<speaker> · <m> min" |
+ * | `text:talk/speaker/<slug>` | series | a speaker's talks, newest conference first, "<conference> · <m> min" |
  * | `text:hymn` | collection | hymns by number (they play alone) |
  * | `text:poem` | collection | poem collections, "<n> poems" |
  * | `text:poem/<coll>` | series | poems, "<author> · <m> min" |
@@ -490,6 +472,7 @@ export class TextCollectionAdapter {
   async #talks(rest) {
     const readalong = this.#readalong();
     if (typeof readalong?.talkEntries !== 'function' || rest.length < 1 || rest.length > 2) return null;
+    if (rest[0] === 'speaker') return rest.length === 2 ? this.#speakerTalks(readalong, rest[1]) : null;
     const [series, conf] = rest;
     const seriesLevel = { id: `text:talk/${series}`, title: CONFERENCE_SERIES_TITLES[series] || titleCase(series) };
 
@@ -532,6 +515,46 @@ export class TextCollectionAdapter {
     });
     if (!rows.length) return this.#noTalks(readalong, series, id);
     return { id, title: conferenceLabel(conf) || conf, kind: 'series', parents: [seriesLevel], rows, children };
+  }
+
+  /**
+   * A speaker's talks (`text:talk/speaker/<slug>`, the search's speaker row, spec 10.2,
+   * 10.3): every series' conferences newest first, each in file-number order, the
+   * talks whose byline is this person (speakerSlug, whatever the office title), from
+   * the same entries as a conference (non-talks and talks without video left out).
+   * Queues as a container (children), each talk with listId = this level.
+   */
+  async #speakerTalks(readalong, slug) {
+    const id = `text:talk/speaker/${slug}`;
+    const seriesList = typeof readalong.talkSeries === 'function' ? readalong.talkSeries() : ['ldsgc'];
+    const found = [];
+    for (const series of seriesList) {
+      for (const conf of readalong.talkConferences?.(series) || []) {
+        for (const entry of await this.#talkEntries(readalong, `${series}/${conf}`)) {
+          if (entry.speaker && speakerSlug(entry.speaker) === slug) found.push({ entry, conf });
+        }
+      }
+    }
+    if (!found.length) return null;
+    const items = await mapBounded(found, ({ entry }) => readalong.getItem(`talks/${entry.localId}`).catch(() => null), { limit: CHILD_READS });
+    const rows = [];
+    const children = [];
+    found.forEach(({ entry, conf }, i) => {
+      const item = items[i];
+      if (!item) return;
+      const durationSec = Number(item.duration) > 0 ? Math.round(item.duration) : null;
+      rows.push(this.#playableRow({
+        id: item.id,
+        title: entry.title,
+        line2: lineOf(conferenceLabel(conf) || conf, durationSec ? minutes(durationSec) : null),
+        kind: 'talk',
+        listId: id,
+        durationSec,
+      }));
+      children.push({ adapter: 'readalong', localId: `talks/${entry.localId}` });
+    });
+    if (!rows.length) return null;
+    return { id, title: speakerName(found[0].entry.speaker), kind: 'series', parents: [], rows, children };
   }
 
   /**

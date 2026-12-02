@@ -49,6 +49,8 @@ beforeAll(() => {
   write(path.join(data, 'scripture/bom/sebom/33578-alma-1.yml'), yaml(ALMA_1));
   write(path.join(data, 'scripture/bom/sebom/34541-alma-32.yml'), yaml(ALMA_32));
   write(path.join(data, 'scripture/nt/kjvf/26122-john-3.yml'), yaml(JOHN_3));
+  write(path.join(data, 'scripture/bom/sebom/31103-1-nephi-1.yml'), yaml([verse(31103, 1, 'I, Nephi, having been born of goodly parents.')]));
+  write(path.join(data, 'scripture/bom/sebom/36050-3-nephi-1.yml'), yaml([verse(36050, 1, 'Now it came to pass that the ninety and first year.')]));
   write(path.join(data, 'scripture/nt/nirv/26122-john-3.yml'), yaml(JOHN_3));
 
   write(path.join(data, 'poetry/manifest.yml'), 'contentType: paragraphs\n');
@@ -79,10 +81,28 @@ describe('ReadalongAdapter.search: scripture results say how they matched', () =
     expect(items[0].metadata.match).toEqual({ kind: 'reference', verse: '16', block });
   });
 
-  it('a bare book name matches as a book', async () => {
+  it('a bare book name is one book row: the text: book container, its chapter count and volume', async () => {
     const items = await search('alma');
-    expect(items.map(i => i.id)).toEqual(['readalong:scripture/bom/sebom/33578', 'readalong:scripture/bom/sebom/34541']);
-    expect(items.every(i => i.metadata.match.kind === 'book')).toBe(true);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: 'text:scripture/bom/alma',
+      title: 'Alma',
+      itemType: 'container',
+      metadata: { textKind: 'scripture', match: { kind: 'book' }, chapters: 2, volumeTitle: 'Book of Mormon' },
+    });
+  });
+
+  it('a name several books share is one row per book, in canon order', async () => {
+    const items = await search('nephi');
+    expect(items.map(i => [i.id, i.title, i.metadata.chapters])).toEqual([
+      ['text:scripture/bom/1-nephi', '1 Nephi', 1],
+      ['text:scripture/bom/3-nephi', '3 Nephi', 1],
+    ]);
+  });
+
+  it('a book and chapter is still the chapter', async () => {
+    const items = await search('alma 1');
+    expect(items.map(i => [i.id, i.metadata.match.kind])).toEqual([['readalong:scripture/bom/sebom/33578', 'reference']]);
   });
 
   it('a chapter heading matches as a heading', async () => {

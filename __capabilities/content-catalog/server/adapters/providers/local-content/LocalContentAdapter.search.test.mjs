@@ -25,8 +25,10 @@ beforeAll(() => {
   write(path.join(conf, '11.yaml'), 'title: Sustaining of General Authorities, Area Seventies, and General Officers\nspeaker: By President Dallin H. Oaks\ncontent: [p]\n');
   write(path.join(conf, '12.yaml'), 'title: Blessed Are the Peacemakers\nspeaker: By Elder Gary E. Stevenson • Of the Quorum of the Twelve Apostles\nduration: 780\ncontent: [Peacemaking in our communities.]\n');
   write(path.join(conf, '13.yaml'), 'title: Peace in Christ\nspeaker: By Sister A\nduration: 600\ncontent: [p]\n');
+  write(path.join(content, 'readalong/talks/ldsgc/ldsgc202504/21.yaml'), 'title: Hearts Knit Together\nspeaker: By Elder Gary E. Stevenson\nduration: 700\ncontent: [p]\n');
   const media = path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202510');
   for (const n of ['11', '12', '13']) write(path.join(media, `${n}.mp4`), 'x');
+  write(path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202504/21.mp4'), 'x');
   write(path.join(content, 'singalong/hymn/0005-high-on-the-mountain-top.yml'), 'title: High on the Mountain Top\nverses: [[High on the mountain top]]\n');
   write(path.join(content, 'singalong/primary/0005-child.yml'), 'title: High Child\nverses: [[x]]\n');
   write(path.join(content, 'poetry/remedy/01.yaml'), 'title: High Peace\nauthor: Wendell Berry\nverses: [[x]]\n');
@@ -47,11 +49,26 @@ describe('LocalContentAdapter.search: talks', () => {
     expect(talk.metadata.conference).toBe('October 2025');
     expect(talk.metadata.textKind).toBe('talk');
     expect(talk.metadata.speaker).toBe('Elder Gary E. Stevenson');
-    expect(talk.metadata.match).toEqual({ kind: 'name' });
+    expect(talk.metadata.match).toEqual({ kind: 'name', field: 'title' });
   });
 
-  it('finds a talk by its speaker, words in any spacing', async () => {
-    expect((await search('gary stevenson')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/12']);
+  it('two or more talks by the speaker: one speaker row first, then the talks, matched on the speaker', async () => {
+    const items = await search('gary stevenson');
+    expect(items.map(i => i.id)).toEqual([
+      'text:talk/speaker/gary-e-stevenson',
+      'talk:ldsgc/ldsgc202510/12',
+      'talk:ldsgc/ldsgc202504/21',
+    ]);
+    expect(items[0]).toMatchObject({
+      title: 'Gary E. Stevenson',
+      itemType: 'container',
+      metadata: { textKind: 'talk', match: { kind: 'name', field: 'speaker' }, talks: 2 },
+    });
+    expect(items.slice(1).every(i => i.metadata.match.field === 'speaker')).toBe(true);
+  });
+
+  it('one talk by the speaker: no speaker row', async () => {
+    expect((await search('sister a')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
   });
 
   it('leaves out a non-talk (P3)', async () => {

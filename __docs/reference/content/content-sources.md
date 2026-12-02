@@ -362,7 +362,14 @@ by one source with one id: talks by `local-content` (talks only: subtitle is the
 speaker, `metadata.conference`, non-talks left out, `match {kind:'name'}`), hymns by
 `singalong` (`singalong:hymn/<n>`; all collections unless `singalong.collection` narrows
 it; title, first line, or a number when it is the whole query: "5", "hymn 5"), scripture and poems by
-`readalong`, and words in the text by `text` (`TextCollectionAdapter.search`). The `text`
+`readalong`, and words in the text by `text` (`TextCollectionAdapter.search`). A bare
+book name ("alma", "nephi") answers one row per book, the `text:scripture/<vol>/<book>`
+container (title the book, `metadata.chapters`, `metadata.volumeTitle`, `match
+{kind:'book'}`); a book with a chapter ("alma 32") is still the chapter. A talk row's
+`match.field` is `title` or `speaker`; when two or more talks match on one speaker, a
+speaker row leads them: `text:talk/speaker/<slug>` (title the name without its office,
+`metadata.talks`, `match {kind:'name', field:'speaker'}`), which the `text` source
+answers as a list (and queue) of that speaker's talks, newest conference first. The `text`
 source answers only a query of two or more words, every word in one verse, talk
 paragraph or stanza, one row per item with `metadata.match = {kind: 'phrase'|'words',
 block, snippet, verse?}`, exact phrases first. Its index (`TextSearchIndex` over the

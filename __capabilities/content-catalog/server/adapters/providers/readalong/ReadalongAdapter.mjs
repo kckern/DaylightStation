@@ -22,6 +22,7 @@ import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
 import { scriptureBlocks, talkBlocks, stanzaBlocks } from "../../../domain/text/textBlocks.mjs";
+import { bookTitle } from "../../../domain/text/scriptureBooks.mjs";
 import { generateReference } from 'scripture-guide';
 
 /**
@@ -890,9 +891,7 @@ export class ReadalongAdapter {
       });
     }
 
-    const talksPath = path.join(this.dataPath, 'talks');
-    const series = dirExists(talksPath) ? listDirs(talksPath).filter(isContentFolder).sort() : [];
-    for (const name of series) {
+    for (const name of this.talkSeries()) {
       for (const conf of this.talkConferences(name)) {
         for (const entry of await this.talkEntries(`${name}/${conf}`)) {
           docs.push({
@@ -969,6 +968,15 @@ export class ReadalongAdapter {
     const clean = String(name || '');
     if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return false;
     return dirExists(path.join(this.dataPath, clean));
+  }
+
+  /**
+   * The talk series folders (e.g. "ldsgc"), by name.
+   * @returns {string[]}
+   */
+  talkSeries() {
+    const talksPath = path.join(this.dataPath, 'talks');
+    return dirExists(talksPath) ? listDirs(talksPath).filter(isContentFolder).sort() : [];
   }
 
   /**
@@ -1057,6 +1065,14 @@ export class ReadalongAdapter {
     const resolver = await this._loadResolver('scripture');
     if (!resolver?.search) return [];
     const preferredVersion = query.version || query['readalong.version'] || null;
+    // A bare book name ("alma", "nephi") is one row per book (spec 10.2), the text:
+    // book container, never its chapters one by one.
+    if (typeof resolver.searchBooks === 'function') {
+      const books = resolver.searchBooks(query.text, scriptureDataPath, {
+        version: preferredVersion, defaults: manifest?.defaults || {},
+      });
+      if (books.length) return books.slice(0, take).map(b => this._bookSearchItem(b, manifest));
+    }
     const matches = resolver.search(query.text, scriptureDataPath, {
       version: preferredVersion,
       defaults: manifest?.defaults || {},
@@ -1075,6 +1091,30 @@ export class ReadalongAdapter {
       } catch { return null; /* skip failed items */ }
     }));
     return resolved.filter(Boolean);
+  }
+
+  /**
+   * A book search row: the text: source's book container (`text:scripture/<vol>/<book>`),
+   * titled with the book, its chapter count and volume title in metadata.
+   */
+  _bookSearchItem(book, manifest) {
+    const volumeTitle = manifest?.volumeTitles?.[book.volume] || null;
+    return {
+      id: `text:scripture/${book.volume}/${book.book}`,
+      source: 'text',
+      title: bookTitle(book.firstVerseId, book.book),
+      itemType: 'container',
+      type: 'book',
+      childCount: book.chapters,
+      thumbnail: this._collectionThumbnail('scripture', book.volume),
+      metadata: {
+        type: 'book',
+        textKind: 'scripture',
+        chapters: book.chapters,
+        ...(volumeTitle ? { volumeTitle, parentTitle: volumeTitle } : {}),
+        match: { kind: 'book' },
+      },
+    };
   }
 
   /**
