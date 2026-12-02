@@ -32,4 +32,12 @@ public class ReadingLifecycleTest {
         assertEquals(9_000, ReadingLifecycle.pausedAt(false, false, 9_000, 30_000));   // still paused: the same moment
         assertEquals(-1, ReadingLifecycle.pausedAt(false, false, -1, 30_000));         // never seen playing: no moment
     }
+
+    @Test public void comingBackToAPausedReadingGivesNoFreshMinute() {
+        // the seed on return: not an edge, so the pause moment stays what it was (or none)
+        assertEquals(10_000, ReadingLifecycle.pausedAt(false, false, 10_000, 500_000));
+        assertEquals(-1, ReadingLifecycle.pausedAt(false, false, -1, 500_000));
+        assertFalse(ReadingLifecycle.screenOn(false, true, false,
+                ReadingLifecycle.pausedAt(false, false, 10_000, 500_000), 500_000));
+    }
 }

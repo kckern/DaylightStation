@@ -278,6 +278,14 @@ final class TextStage {
             return !k.isEmpty() && !"hymn".equals(k) && startPositionMs >= RESUME_FLOOR_MS;
         }
 
+        /**
+         * The start position a landed start counts with: -1 when it was found only because it had
+         * been playing a while (the position is then time played since the tap, not where it started).
+         */
+        static long landedStartMs(long positionMs, boolean foundByPlaying) {
+            return foundByPlaying ? -1 : positionMs;
+        }
+
         /** The block marked at {@code positionMs} (as the view marks it); -1 in the lead-in, with no timing or no duration. */
         static int resumeBlock(long[] starts, long durationMs, long positionMs) {
             if (starts == null || durationMs <= 0) return -1;
@@ -637,6 +645,16 @@ final class TextStage {
                 fail(a.why);
                 return Rules.onAnswer(false, fromTextStage, true);
         }
+    }
+
+    /**
+     * The text this screen held across a recreate, drawn again for {@code forId} without asking home;
+     * {@code text.shown} was said for it already and is not said again.
+     */
+    Show adopt(String forId, TextModel m, String heldFrom, long now) {
+        if (m == null || !forId.equals(id) || kind.isEmpty() || phase == Phase.TEXT) return null;
+        shownNoted = true;
+        return onAnswer(forId, new Answer(Answer.Kind.TEXT, m, heldFrom, "", "", false, false), false, 0, now);
     }
 
     /** {@code player.detail}'s word for the current item. */

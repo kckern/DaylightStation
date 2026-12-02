@@ -189,4 +189,12 @@ public class TextStageRulesTest {
         assertEquals(TextStage.Open.COVER, TextStage.Rules.reopening("scripture", "cover", false));
         assertEquals(TextStage.Open.TEXT, TextStage.Rules.reopening("scripture", null, false));
     }
+
+    @Test public void aStartFoundOnlyByPlayingIsNotAResume() {
+        // landed because it had been playing a while: the position is time played, not where it started
+        assertEquals(-1, TextStage.Rules.landedStartMs(5_000, true));
+        assertEquals(61_000, TextStage.Rules.landedStartMs(61_000, false));
+        assertEquals(0, TextStage.Rules.landedStartMs(0, false));
+        assertFalse(TextStage.Rules.resumes("scripture", TextStage.Rules.landedStartMs(5_000, true)));
+    }
 }

@@ -256,4 +256,14 @@ public class ReadingLayoutTest {
         h.down(300); h.up(320);                      // a tap
         assertFalse(h.inMotion());
     }
+
+    @Test public void placesOnlyOnceTheRowsHaveRealTops() {
+        assertTrue(ReadingLayout.canPlace(true, 800, false, 3, 120));
+        assertFalse("the view itself is not laid out", ReadingLayout.canPlace(false, 800, false, 3, 120));
+        assertFalse("no height yet", ReadingLayout.canPlace(true, 0, false, 3, 120));
+        // a text built over Loading: the view is laid out, the new rows are not (every top is 0)
+        assertFalse("rows built, content not measured", ReadingLayout.canPlace(true, 800, true, 3, 120));
+        assertFalse("the last row has no height yet", ReadingLayout.canPlace(true, 800, false, 3, 0));
+        assertTrue("nothing to measure", ReadingLayout.canPlace(true, 800, false, 0, 0));
+    }
 }

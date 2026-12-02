@@ -278,8 +278,10 @@ public class NowPlayingActivity extends Activity {
         final TextModel model;
         final String from;
         final ReadingLayout.Anchor place;
-        RetainedText(String id, TextModel model, String from, ReadingLayout.Anchor place) {
-            this.id = id; this.model = model; this.from = from; this.place = place;
+        /** The reader had scrolled away (held): held again after the restore. */
+        final boolean held;
+        RetainedText(String id, TextModel model, String from, ReadingLayout.Anchor place, boolean held) {
+            this.id = id; this.model = model; this.from = from; this.place = place; this.held = held;
         }
     }
     /** In lyrics' slot for a text item: opens the text stage (an open book). */
@@ -493,7 +495,7 @@ public class NowPlayingActivity extends Activity {
     @Override public Object onRetainNonConfigurationInstance() {
         if (textStage == null || !textStage.hasText()) return null;
         return new RetainedText(textStage.id(), textStage.model(), textStage.from(),
-                stage == Stage.TEXT ? textStage.reading().anchor() : null);
+                stage == Stage.TEXT ? textStage.reading().anchor() : null, !textStage.reading().following());
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -505,6 +507,10 @@ public class NowPlayingActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumedNow = true;
+        // Back to a reading paused while away: the pause moment stays what it was (or none), never a fresh minute.
+        boolean playingNow = active(controller);
+        pausedAtMs = ReadingLifecycle.pausedAt(false, playingNow, pausedAtMs, SystemClock.elapsedRealtime());
+        wasPlaying = playingNow;
         applyLayout();
     }
 
@@ -2168,6 +2174,11 @@ public class NowPlayingActivity extends Activity {
      * arrived before this screen connected). Something already playing before the tap stays
      * behind the starting item until then.
      */
+    /** Connected after the change, playing, and long enough after the tap: playing is the only sign the start landed. */
+    private boolean playingAWhile(MediaController c) {
+        return starting != null && itemChangedAt < 0 && c.isPlaying() && SystemClock.elapsedRealtime() - starting.askedAt > 1500;
+    }
+
     private boolean startedNow(MediaController c, MediaMetadata meta) {
         MediaItem current = c.getCurrentMediaItem();
         String currentId = current == null ? "" : current.mediaId;
@@ -2180,7 +2191,7 @@ public class NowPlayingActivity extends Activity {
         }
         // Connected after the change with nothing to match by name (a playlist's first track): playing is enough,
         // unless it is still the item that played before the tap (Starting.landed).
-        boolean playingAWhile = itemChangedAt < 0 && c.isPlaying() && SystemClock.elapsedRealtime() - starting.askedAt > 1500;
+        boolean playingAWhile = playingAWhile(c);
         return starting.landed(currentId, NodeItems.listId(current), request, itemChangedAt >= starting.askedAt,
                 nameMatches, playingAWhile, starting.reloadedSinceAnswer(Math.max(connectedAt, itemChangedAt)), shareOf(current));
     }
@@ -2270,7 +2281,8 @@ public class NowPlayingActivity extends Activity {
             note("player.started", "ms", nowMs - starting.askedAt);
             // Where the tapped item starts (home's resume position): a text item far enough in opens with the resume line.
             landedId = c.getCurrentMediaItem() == null ? null : c.getCurrentMediaItem().mediaId;
-            landedAtMs = Math.max(0, c.getCurrentPosition());
+            // Found only by "playing a while": the position is time played, not the start (no resume line).
+            landedAtMs = TextStage.Rules.landedStartMs(Math.max(0, c.getCurrentPosition()), playingAWhile(c));
             // The shared video has landed: its run is done (no replay on a recreation, no more polling).
             if (starting.isShare() && share != null) { share.onLanded(); main.removeCallbacks(sharePoll); }
             starting = null;
@@ -3027,9 +3039,10 @@ public class NowPlayingActivity extends Activity {
         retainedText = null;
         if (held != null && held.id.equals(id) && !textKind.isEmpty()) {
             // The same item across a recreate of this screen: its text again from memory, at the same place.
-            textStage.onAnswer(id, new TextStage.Answer(TextStage.Answer.Kind.TEXT, held.model, held.from, "", "", false, false),
-                    fromTextStage, 0, SystemClock.elapsedRealtime());
-            if (held.place != null) textStage.reading().restore(held.place);
+            if (textStage.adopt(id, held.model, held.from, SystemClock.elapsedRealtime()) != null) {
+                if (held.held) textStage.reading().holdAgain();
+                if (held.place != null) textStage.reading().restore(held.place);
+            }
             Log.i(TAG, "now playing detail: text held across a recreate");
         } else if (TextStage.Rules.asks(id, before, textKind)) askText(id, fromTextStage);
         if (id.isEmpty()) return;

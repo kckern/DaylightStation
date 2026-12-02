@@ -209,7 +209,8 @@ final class ReadingView extends ScrollView {
         markFirst = first;
         markLast = last;
         markFraction = fraction;
-        if (getHeight() == 0 || !isLaidOut()) {
+        if (!canPlaceNow()) {
+            // the jump happens in onLayout, with the rows' real tops and no glide
             if (pending == Pending.NONE) pending = Pending.FOLLOW;
             return;
         }
@@ -221,8 +222,25 @@ final class ReadingView extends ScrollView {
     /** Follow again ({@code why}: seek, skip, block, …) and glide to the mark. */
     void follow(String why) {
         resumeFollowing(why);
+        if (!canPlaceNow()) {
+            if (pending == Pending.NONE) pending = Pending.FOLLOW;
+            return;
+        }
         place(true, true);
         updateChip();
+    }
+
+    /** Held again without a touch (the place a recreate kept, where the reader had scrolled away); no telemetry. */
+    void holdAgain() {
+        follow.userScrolled(SystemClock.elapsedRealtime());
+        updateChip();
+    }
+
+    /** {@link ReadingLayout#canPlace} for this view now. */
+    private boolean canPlaceNow() {
+        View content = getChildCount() > 0 ? getChildAt(0) : null;
+        int last = rows.length == 0 ? 0 : rows[rows.length - 1].getHeight();
+        return ReadingLayout.canPlace(isLaidOut(), getHeight(), content == null || content.isLayoutRequested(), rows.length, last);
     }
 
     /** The first block in view and how far into it, for a restore after rotation. */
@@ -549,6 +567,7 @@ final class ReadingView extends ScrollView {
         if (model == null || rows.length == 0) { pending = Pending.NONE; return; }
         // not measured yet: keep the work for a layout with a real height
         if (getHeight() == 0 || getChildCount() == 0 || getChildAt(0).getHeight() == 0) return;
+        if (rows[rows.length - 1].getHeight() == 0) return;
         pending = Pending.NONE;
         switch (p) {
             case KEEP:

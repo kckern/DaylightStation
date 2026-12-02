@@ -62,6 +62,17 @@ final class ReadingLayout {
         return tall ? Move.JUMP : Move.NONE;
     }
 
+    /**
+     * Whether the view can be moved to a block now: the view laid out with a height, and its rows
+     * measured (a text just built over Loading has every row's top at 0 until its own layout, so a
+     * move then lands on the first block). Otherwise the move waits for that layout.
+     */
+    static boolean canPlace(boolean viewLaidOut, int viewHeight, boolean contentLayoutPending, int rows, int lastRowHeight) {
+        if (!viewLaidOut || viewHeight <= 0) return false;
+        if (rows == 0) return true;
+        return !contentLayoutPending && lastRowHeight > 0;
+    }
+
     /** The line of a stanza being sung: the stanza's lines share its time equally (spec 4.3). */
     static int lineOf(float fraction, int lineCount) {
         if (lineCount <= 0 || Float.isNaN(fraction)) return 0;
