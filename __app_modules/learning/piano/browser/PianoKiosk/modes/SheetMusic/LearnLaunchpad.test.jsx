@@ -78,4 +78,12 @@ describe('LearnLaunchpad', () => {
     render(<LearnLaunchpad segment={segment} initialView="custom" onLaunch={vi.fn()} />);
     expect(screen.getByRole('heading', { name: 'Make your own practice' })).toBeInTheDocument();
   });
+
+  it('result chips hold one line: counts capped at 999+ in a reserved number box', () => {
+    render(<LearnLaunchpad segment={segment} result={{ source: 'custom', passed: false, right: 2, wrong: 1234 }} onResultAction={vi.fn()} />);
+    const tally = screen.getByLabelText('Practice score');
+    expect(tally).toHaveTextContent('Right 2');
+    expect(tally).toHaveTextContent('Wrong 999+');
+    expect(tally.querySelectorAll('em.piano-learn-result__n')).toHaveLength(2);
+  });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TouchButton } from '../../../../../../../frontend/src/lib/ui/index.js';
 import Icon from '../../../ui/icons/Icon.jsx';
+import { tallyCount } from '../Exercises/ExerciseRun.jsx';
 import { TEMPO_STAGES } from './tempoStages.js';
 import { buildCustomLaunch, buildRungLaunch, learnLaunchpadProjection } from './learnLaunch.js';
 
@@ -22,11 +23,11 @@ function Result({ result, official, onAction }) {
     <h2>{passed ? 'Nice work!' : 'Keep going'}</h2>
     {Number.isFinite(result.score) && <p>{Math.round(result.score <= 1 ? result.score * 100 : result.score)}%</p>}
     <div className="piano-learn-result__tally" aria-label="Practice score">
-      <span>✓ Right {diagnostics.matched_notes ?? result.right ?? 0}</span>
-      <span>× Wrong {diagnostics.wrong_notes ?? result.wrong ?? 0}</span>
-      {(diagnostics.early_notes != null || result.early != null) && <span><Icon name="previous" /> Early {diagnostics.early_notes ?? result.early}</span>}
-      {(diagnostics.late_notes != null || result.late != null) && <span><Icon name="next" /> Late {diagnostics.late_notes ?? result.late}</span>}
-      {(diagnostics.missed_notes != null || result.missed != null) && <span>○ Missed {diagnostics.missed_notes ?? result.missed}</span>}
+      <span>✓ Right <em className="piano-learn-result__n">{tallyCount(diagnostics.matched_notes ?? result.right ?? 0)}</em></span>
+      <span>× Wrong <em className="piano-learn-result__n">{tallyCount(diagnostics.wrong_notes ?? result.wrong ?? 0)}</em></span>
+      {(diagnostics.early_notes != null || result.early != null) && <span><Icon name="previous" /> Early <em className="piano-learn-result__n">{tallyCount(diagnostics.early_notes ?? result.early)}</em></span>}
+      {(diagnostics.late_notes != null || result.late != null) && <span><Icon name="next" /> Late <em className="piano-learn-result__n">{tallyCount(diagnostics.late_notes ?? result.late)}</em></span>}
+      {(diagnostics.missed_notes != null || result.missed != null) && <span>○ Missed <em className="piano-learn-result__n">{tallyCount(diagnostics.missed_notes ?? result.missed)}</em></span>}
     </div>
     <div className="piano-learn-result__actions">
       {official
