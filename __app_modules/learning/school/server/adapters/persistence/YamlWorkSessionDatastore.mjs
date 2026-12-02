@@ -69,8 +69,11 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
   // offers, makeup), ~800 stats in the 2026-12-01 benchmark. Keyed by
   // `#writes`, so an append through this store is seen by the next listing
   // even inside the scope; it dies with the scope, so another process's edit
-  // is seen by the next scope. Outside a scope (the day-complete gate, scans,
-  // payouts, CLIs) there is no memo: every listing stats every file.
+  // is seen by the next scope that starts after it (a read that joins scoped
+  // work already in flight can still miss it, for at most ~10 s plus the
+  // compute). Outside a scope (the day-complete gate, scans, CLIs) there is
+  // no memo: every listing stats every file. Payouts read through the term
+  // grid's `term-day` scopes, so they are scoped.
   #readScope;
   #now;
 

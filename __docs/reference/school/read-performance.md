@@ -118,23 +118,31 @@ its own copies. What keeps it correct:
 - **An append through the store is seen by the next listing**, even inside the
   same scope: the kept scan is filed under the store's write count, and every
   append moves it.
-- **The memo dies with the scope.** The next read, and any work a scope left
+- **The memo dies with the scope.** A new scope, and any work a scope left
   running after it settled, scans again, so another process's edit (a CLI, a
-  hand edit, a sync) is seen by the next read that starts after it. A scope
+  hand edit, a sync) is seen by the next scope that starts after it. A scope
   reuses its scan for at most 10 s, so a scope that runs long still rescans.
+  **A read that starts after the edit can still miss it** if it joins scoped
+  work already in flight (`GetLearnerDayCompletion`, `PlanProjection` and the
+  term grid share running work): it gets that work's answer, whose listing
+  may be up to 10 s old, plus the compute time. An append through the store is
+  never missed: it moves the write count the scan is filed under, and the
+  completion generation drops in-flight work on the evidence fact.
 - **Reads outside a scope never use it.** The day-complete gate, the piano
-  lesson gate, scans and the economy's own session reads list outside any
+  lesson gate, scans and the economy's direct session reads list outside any
   scope, so every one of their listings stats every file, exactly as before.
   They also never **join** work
   a scope started: `GetLearnerDayCompletion` and `PlanProjection` share
   in-flight work only between callers that are both inside a scope or both
   outside one. A gate read therefore lists the disk itself, and sees an
   in-place edit by any process at once.
-- **Payouts read the term grid**, and each term-grid day is computed in its
-  own `term-day` scope, so that day's listings share one scan: a replay that
-  starts after an edit sees it, an append through the store is seen inside
-  it. The grid then holds today's and yesterday's rows up to 15 minutes
-  (above), a far longer hold than any scope.
+- **Payouts are scoped.** `SchoolEarningEvidence` reads the term grid
+  (`termVerdicts.read` → `computeDay`), and each grid day is computed in its
+  own `term-day` scope. So a payout read can join a scoped projection already
+  in flight from a display read, and miss another process's edit (a CLI or a
+  hand edit) for up to about 10 s plus the compute time. An append through the
+  store is always seen. The grid then holds today's and yesterday's rows up to
+  15 minutes (above), a far longer hold than any scope.
 
 Measured on 840 synthetic session files, a preview-shaped read (three
 listings in one scope), warm parse cache, loaded host: 2,520 stats and
@@ -367,8 +375,9 @@ attempt listing above.
   before the piano attempt parse got ten times cheaper). With a deploy every
   hour or so, this is where most slow board reads come from.
 - **Every session listing outside a cold read scope stats every session
-  file** (about 270 in the household): the gates, scans and payouts, which must
-  see an in-place edit at once. A cold read pays that once, not three times.
+  file** (about 270 in the household): the day-complete gate and scans, which
+  must see an in-place edit at once. (Payouts read through `term-day` scopes;
+  see above.) A cold read pays that once, not three times.
   Removing it altogether needs every writer, the CLIs included, to go through
   one index or to write by rename; see "Why not skip the stats altogether".
 - **A 2.1 s event-loop stall** was logged at the 4 a.m. rollover on

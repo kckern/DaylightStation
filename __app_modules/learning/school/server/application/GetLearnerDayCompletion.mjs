@@ -133,10 +133,14 @@ export class GetLearnerDayCompletion {
     if (typeof learnerId !== 'string' || !learnerId.trim()) {
       throw new Error('GetLearnerDayCompletion requires learnerId');
     }
-    // A read outside any cold read scope (the day-complete gate, payouts)
+    // A read outside any cold read scope (the day-complete gate, scans)
     // never joins one started inside a scope: a scoped projection may answer
     // its session listing from the scope's first scan (the session store's
-    // scope memo), and the gate must list the disk itself.
+    // scope memo), and the gate must list the disk itself. Payouts are NOT
+    // outside a scope: they read the term grid, whose days are computed in
+    // `term-day` scopes, so they may join scoped work already in flight and
+    // miss another process's edit for up to the scope memo's 10 s plus the
+    // compute. An append through the store is always seen (write count).
     const scoped = this.#stages.scopeMemo?.() != null;
     const key = `${learnerId}|${studyDay ?? ''}|${scoped ? 'scoped' : 'unscoped'}`;
     const generation = this.#generation.get(learnerId) ?? 0;
