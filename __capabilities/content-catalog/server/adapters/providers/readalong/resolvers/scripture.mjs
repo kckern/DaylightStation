@@ -2,6 +2,7 @@
 import { lookupReference, generateReference } from 'scripture-guide';
 import { listDirs, dirExists, listYamlFiles, loadContainedYaml, fileSignature } from '#system/utils/FileIO.mjs';
 import path from 'path';
+import { foldWords, nameMatches } from '../../../../domain/text/nameMatch.mjs';
 
 /**
  * Volume to verse_id range mapping
@@ -381,20 +382,24 @@ function chapterHeadings(chapter) {
   const data = loadContainedYaml(chapter.versionDir, chapter.file.replace(/\.ya?ml$/, ''));
   const firstVerse = Array.isArray(data) ? data[0] : data;
   const entry = {
-    title: String(firstVerse?.headings?.title || '').toLowerCase(),
-    heading: String(firstVerse?.headings?.heading || '').toLowerCase()
+    titleWords: foldWords(firstVerse?.headings?.title),
+    headingWords: foldWords(firstVerse?.headings?.heading)
   };
   dirCache.files.set(chapter.file, entry);
   return entry;
 }
 
-/** Last resort: chapter heading titles that contain the query. */
+/**
+ * Last resort: chapters whose heading title or heading holds the query's words (whole
+ * words, the last perhaps typed in part: "in" is not the letters inside "Cain").
+ */
 function searchHeadings(index, text, take) {
-  const queryLower = text.toLowerCase();
+  const tokens = foldWords(text);
+  if (!tokens.length) return [];
   const results = [];
   for (const chapter of index) {
-    const { title, heading } = chapterHeadings(chapter);
-    if (title.includes(queryLower) || heading.includes(queryLower)) {
+    const { titleWords, headingWords } = chapterHeadings(chapter);
+    if (nameMatches(titleWords, tokens) || nameMatches(headingWords, tokens)) {
       results.push(toResult(chapter));
       if (results.length >= take) break;
     }

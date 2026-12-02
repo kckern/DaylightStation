@@ -343,7 +343,8 @@ through `scripture-guide` to the chapter holding those verses. A book name, with
 without a chapter ("Nephi", "1 Nephi", "Alma 32", "Doctrine and Covenants", "D&C",
 "Moses"), matches the book slugs in the chapter file names (`<firstVerseId>-<book>-<chapter>.yml`),
 whole word or a 3+ letter word prefix; when several books match, each one's first
-chapter leads. Otherwise chapter headings are searched (cached per version folder).
+chapter leads. Otherwise chapter headings are searched (cached per version folder), by
+whole words with the last perhaps typed in part.
 A requested `version` (the Media Scripture scope sends `readalong.version=nirv`)
 applies only to volumes that have it; any other volume reads its manifest default,
 then its first folder. A version never drops a volume. With no version asked for, each
@@ -352,7 +353,7 @@ A hyphen between a word and a number ("abraham-1") is read as a space before the
 reference is parsed: `scripture-guide` backtracked for seconds on such text.
 
 Names (song titles and first lines, talk titles, speakers without their office title,
-poem titles and authors) match by whole words, the last word perhaps typed in part
+poem titles and authors, scripture chapter headings) match by whole words, the last word perhaps typed in part
 (`domain/text/nameMatch.mjs`): "in" does not find "The Morning Breaks", "elder" finds no
 speaker.
 

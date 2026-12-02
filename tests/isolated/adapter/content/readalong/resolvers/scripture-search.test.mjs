@@ -154,3 +154,11 @@ describe('ScriptureResolver.search — only reference-shaped text reaches the pa
     expect(ids(search('alma—32'))).toEqual(['scripture/bom/sebom/34541']);
   });
 });
+
+describe('ScriptureResolver.search — headings match by whole words', () => {
+  it('"in" is not the letters inside "heading"; a heading word, typed in part at the end, matches', () => {
+    expect(search('in')).toEqual([]);
+    expect(ids(search('abraham-1 head'))).toEqual(['scripture/pgp/lds/41717']);
+    expect(ids(search('eading'))).toEqual([]);
+  });
+});
