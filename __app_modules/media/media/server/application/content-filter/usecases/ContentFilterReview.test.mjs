@@ -14,7 +14,7 @@ const base = () => ({
   override: { sync: { scale: 1, offsetSec: 10 } },
 });
 const rowsOf = () => [{ id: 'cue:va1', in: 110.2, out: 110.6 }, { id: 'cue:va2', in: 210, out: 212 }];
-const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSION, rows: rowsOf() }, digest = 'D', state = base(), auditing = false, profile = {} } = {}) => {
+const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSION, rows: rowsOf() }, digest = 'D', state = base(), auditing = false, profile = {}, runs = [] } = {}) => {
   const repo = {
     getEdl: async () => state.raw, getRefinedEdl: async () => state.refined,
     saveRefinedEdl: async (_r, e) => { state.refined = e; },
@@ -23,7 +23,7 @@ const setup = ({ audit = { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSI
     appendReviewHistory: async (_rk, e) => { state.history = [...(state.history || []), e]; },
     readReviewHistory: async () => state.history || [],
   };
-  const jobs = { record: async () => ({ runs: [], audit }), isAuditing: () => auditing };
+  const jobs = { record: async () => ({ runs, audit }), isAuditing: () => auditing };
   const review = new ContentFilterReview({ contentFilterRepository: repo, jobs, digestOf: async () => digest,
     logger: { info() {}, warn() {} }, clock: () => new Date('2026-11-08T00:00:00Z') });
   return { review, state };
@@ -501,5 +501,66 @@ describe('ContentFilterReview.pendingSubtitles', () => {
     expect(await make({ runs: [{ id: 'r1', kind: 'subtitles', status: 'cancelled' }] }).pendingSubtitles('5')).toBeNull();
     expect(await make({ runs: [{ id: 'r1', kind: 'make', status: 'running' }] }).pendingSubtitles('5')).toBeNull();
     expect(await make().pendingSubtitles('5')).toBeNull();
+  });
+});
+
+describe('ContentFilterReview rehearsal flags', () => {
+  const flag = (review, extra = {}) => review.setVerdict('9', 'cue:va1', { verdict: 'redo', reason: 'timing', source: 'rehearsal', deviceId: 'tv-1', span: [110.2, 110.6], by: 'grownup', ...extra });
+  const approved = () => { const s = base(); s.refined.certification = { level: 'parent', machine: { at: 'x' }, parent: { by: 'grownup', at: 'y' } }; return s; };
+
+  it('stores source/deviceId/prior and withdraws a parent sign-off', async () => {
+    const { review, state } = setup({ state: approved() });
+    await review.setVerdict('9', 'cue:va1', { verdict: 'approve', span: [110.2, 110.6], by: 'grownup' });
+    await flag(review);
+    const m = state.override.review['cue:va1'];
+    expect(m).toMatchObject({ verdict: 'redo', reason: 'timing', source: 'rehearsal', deviceId: 'tv-1', prior: { verdict: 'approve' }, withdrew: { parent: { by: 'grownup', at: 'y' } } });
+    expect(state.refined.certification.parent).toBeUndefined();
+    expect(state.refined.certification.level).toBe('machine');
+    expect(state.history.at(-1)).toMatchObject({ source: 'rehearsal', deviceId: 'tv-1' });
+  });
+  it('a workshop redo leaves the sign-off alone', async () => {
+    const { review, state } = setup({ state: approved() });
+    await review.setVerdict('9', 'cue:va1', { verdict: 'redo', reason: 'timing', span: [110.2, 110.6] });
+    expect(state.refined.certification.parent).toBeTruthy();
+  });
+  it('undo restores the prior mark and the approval', async () => {
+    const { review, state } = setup({ state: approved() });
+    await review.setVerdict('9', 'cue:va1', { verdict: 'approve', span: [110.2, 110.6], by: 'grownup' });
+    await flag(review);
+    await review.clearVerdict({ ratingKey: '9', rowId: 'cue:va1', by: 'grownup' });
+    expect(state.override.review['cue:va1'].verdict).toBe('approve');
+    expect(state.refined.certification).toMatchObject({ level: 'parent', parent: { by: 'grownup', at: 'y' } });
+  });
+  it('re-flag keeps the first prior', async () => {
+    const { review, state } = setup({ state: approved() });
+    await review.setVerdict('9', 'cue:va1', { verdict: 'approve', span: [110.2, 110.6] });
+    await flag(review); await flag(review);
+    await review.clearVerdict({ ratingKey: '9', rowId: 'cue:va1' });
+    expect(state.override.review['cue:va1'].verdict).toBe('approve');
+    expect(state.refined.certification.level).toBe('parent');
+  });
+  it('undo of a flag over a changed row keeps the change', async () => {
+    const { review, state } = setup();
+    await review.setVerdict('9', 'cue:va1', { verdict: 'approve', change: { from: 'mute', to: 'bleep' }, span: [110.2, 110.6] });
+    await flag(review);
+    await review.clearVerdict({ ratingKey: '9', rowId: 'cue:va1' });
+    expect(state.override.review['cue:va1'].change).toEqual({ from: 'mute', to: 'bleep' });
+  });
+  it('refuses on a stale list, during a run, on a playing part, or with another verdict', async () => {
+    await expect(flag(setup({ digest: 'OTHER' }).review)).rejects.toMatchObject({ status: 409, message: 'The list is being rebuilt.' });
+    await expect(flag(setup({ runs: [{ status: 'running' }] }).review)).rejects.toMatchObject({ status: 409, message: 'A refine is running.' });
+    await expect(flag(setup({ audit: { ok: true, digest: 'D', rowsVersion: REVIEW_ROWS_VERSION, rows: [{ id: 'cue:va1', in: 110.2, out: 110.6, acts: false }] } }).review)).rejects.toMatchObject({ status: 400 });
+    await expect(flag(setup().review, { reason: 'edges' })).rejects.toMatchObject({ status: 400 });
+  });
+  it('get names TV flags first and carries source, deviceId and copyPart', async () => {
+    const s = base(); s.override.sync.part = '777';
+    const { review } = setup({ state: s });
+    await flag(review);
+    const r = await review.get({ ratingKey: '9' });
+    expect(r.tvFlags).toBe(1);
+    expect(r.copyPart).toBe('777');
+    expect(r.signOff.missing[0]).toBe('1 part flagged on TV');
+    expect(r.signOff.missing.some((l) => /wait for redo|waits for redo/.test(l))).toBe(false);
+    expect(r.rows.find((x) => x.id === 'cue:va1').verdict).toMatchObject({ verdict: 'redo', source: 'rehearsal', deviceId: 'tv-1' });
   });
 });

@@ -346,7 +346,9 @@ export class ContentFilterReview {
    * A re-verdict keeps an earlier change and any earlier remove unless the new outcome differs
    * (anything but `remove` re-enables); only an explicit undo (clearVerdict) reverts a change.
    */
-  async setVerdict(ratingKey, rowId, { verdict = 'approve', reason, change, span, by, dwellMs, replays } = {}) {
+  async setVerdict(ratingKey, rowId, { verdict = 'approve', reason, change, span, by, dwellMs, replays, source, deviceId } = {}) {
+    const rehearsal = source === 'rehearsal';
+    if (rehearsal && (verdict !== 'redo' || reason !== 'timing')) throw new ReviewError('A TV flag is a timing redo.', 400);
     if (!ROW_ID.test(String(rowId))) throw new ReviewError(`Bad row id: ${rowId}`, 400);
     if (!VERDICTS.has(verdict)) throw new ReviewError(`Unknown verdict: ${verdict}`, 400);
     if (reason != null && (verdict !== 'redo' || !REDO_REASONS.has(reason))) throw new ReviewError(`Unknown redo reason: ${reason}`, 400);
@@ -354,6 +356,12 @@ export class ContentFilterReview {
       const record = await this.#jobs.record(ratingKey);
       const row = record?.audit?.rows?.find((r) => r.id === rowId);
       if (!row || !sameSpan(span, [row.in, row.out])) throw new ReviewError('This part moved. Reload the list.', 409);
+      if (rehearsal) {
+        if (row.acts === false) throw new ReviewError('This part plays; there is nothing to redo.', 400);
+        const fresh = !!record.audit && record.audit.digest === (await this.#digestOf(ratingKey)) && record.audit.rowsVersion === REVIEW_ROWS_VERSION;
+        if (!fresh) throw new ReviewError('The list is being rebuilt.', 409);
+        if (['queued', 'running'].includes((record.runs || []).at(-1)?.status)) throw new ReviewError('A refine is running.', 409);
+      }
       const { refined, override: stored } = await this.#film(ratingKey);
       if (!refined) throw new ReviewError('This film has no refined filter yet.', 404);
       const override = { ...stored, contentId: stored.contentId || `plex:${ratingKey}` };
@@ -367,6 +375,23 @@ export class ContentFilterReview {
       const prior = override.review?.[rowId];
       const mark = { by: String(by || 'admin'), at: this.#clock().toISOString(), span: [ms3(row.in), ms3(row.out)], verdict };
       if (reason) mark.reason = reason;
+      let withdrew = null;
+      if (rehearsal) {
+        mark.source = 'rehearsal';
+        if (deviceId) mark.deviceId = String(deviceId);
+        const again = prior?.source === 'rehearsal';
+        mark.prior = again ? (prior.prior ?? null) : (prior ?? null);
+        if (again && prior.withdrew) { mark.withdrew = prior.withdrew; withdrew = prior.withdrew; }
+        if (prior?.applied) mark.applied = prior.applied;
+        if (!withdrew && refined.certification?.parent) {
+          // Inline (not withdraw()): this runs inside the per-film queue.
+          const { parent, ...rest } = refined.certification;
+          const certification = { ...rest, level: rest.level === 'parent' ? 'machine' : (rest.level || 'none') };
+          await this.#repo.saveRefinedEdl(await this.#repo.getEdl(ratingKey), { ...refined, certification });
+          mark.withdrew = { parent };
+          this.#logger.info?.('content-filter.signoff.withdrawn', { ratingKey, by: mark.by, reason: 'rehearsal-flag', rowId, deviceId: mark.deviceId ?? null });
+        }
+      }
       if (hasChange) {
         const S = ContentFilterReview.#side;
         // Per field: the earliest `from` (what to restore) and the latest `to`.
@@ -385,13 +410,14 @@ export class ContentFilterReview {
         }
         next = { ...next, [target.key]: all };
         mark.applied = { key: target.key, ids: applied };
-      } else if (priorIds.length) {
+      } else if (priorIds.length && !rehearsal) {
         next = ContentFilterReview.#revert(next, { applied: prior.applied });
       }
       await this.#repo.saveOverride(ratingKey, { ...next, review: { ...(next.review || {}), [rowId]: mark } });
       const entry = {
         at: mark.at, by: mark.by, rowId, kind: row.kind ?? null, category: row.category ?? null, modality: row.modality ?? null,
         effect: row.effect ?? null, span: mark.span, verdict, reason: reason ?? null, change: mark.change ?? null,
+        source: source ?? null, deviceId: deviceId ?? null,
         dwellMs: Number.isFinite(dwellMs) ? dwellMs : null, replays: Number.isFinite(replays) ? replays : null,
         // machine.stage = the pipeline stage the machine's output had reached (a parent sign-off is a
         // human step, so it reads as `machine`); film.stage = the film's readiness stage now (filmStage).
@@ -426,7 +452,17 @@ export class ContentFilterReview {
       const review = { ...(override.review || {}) };
       delete review[rowId];
       let next = { ...override, review };
-      if (mark) {
+      if (mark?.source === 'rehearsal') {
+        // A TV flag only sits on top of the earlier mark: put that back; nothing it applied is reverted.
+        if (mark.prior) next = { ...next, review: { ...review, [rowId]: mark.prior } };
+        if (mark.withdrew) {
+          const f = await this.#film(ratingKey).then((x) => x, () => null);
+          const cert = f?.refined?.certification;
+          if (cert && !cert.parent && cert.level === 'machine') {
+            await this.#repo.saveRefinedEdl(f.raw, { ...f.refined, certification: { ...cert, parent: mark.withdrew.parent, level: 'parent' } });
+          }
+        }
+      } else if (mark) {
         const refined = await this.#film(ratingKey).then((f) => f.refined, () => null);
         next = ContentFilterReview.#revert(next, mark, { refined, warn: (e, d) => this.#logger.warn?.(e, { ratingKey, rowId, ...d }) });
       }
@@ -436,6 +472,7 @@ export class ContentFilterReview {
         await this.#repo.appendReviewHistory(ratingKey, {
           at: this.#clock().toISOString(), by: who, rowId, verdict: 'undo', undid: mark.verdict || 'approve',
           span: mark.span ?? null, change: mark.change ?? null,
+          ...(mark.source === 'rehearsal' ? { source: 'rehearsal' } : {}),
         });
         this.#logger.info?.('content_filter.review.verdict.recorded', { ratingKey, rowId, verdict: 'undo', undid: mark.verdict || 'approve', by: who });
       }
@@ -479,7 +516,7 @@ export class ContentFilterReview {
     const cert = refined ? certify(refined, { at: refined.certification?.machine?.at ?? null, cueOverrides: override.cueOverrides || {} })
       : household ? householdCertification(override) : { level: 'none', blocking: null };
     const marks = override.review || {};
-    let reviewed = 0; let changed = 0; let redo = 0;
+    let reviewed = 0; let changed = 0; let redo = 0; let tvFlags = 0;
     // Every part is a row; only the ones the filter acts on (`acts`, absent on older audits) need a
     // verdict before sign-off. A part that plays can still be marked, and a redo on it still counts.
     const rows = (audit?.rows || []).map((r) => {
@@ -487,8 +524,8 @@ export class ContentFilterReview {
       const ok = !!m && markHolds(m, r);
       const acts = r.acts !== false;
       if (acts) { if (ok) reviewed++; else if (m) changed++; }
-      const verdict = ok ? { verdict: m.verdict || 'approve', ...(m.reason ? { reason: m.reason } : {}), ...(m.change ? { change: m.change } : {}), by: m.by, at: m.at } : null;
-      if (verdict?.verdict === 'redo') redo++;
+      const verdict = ok ? { verdict: m.verdict || 'approve', ...(m.reason ? { reason: m.reason } : {}), ...(m.change ? { change: m.change } : {}), ...(m.source ? { source: m.source } : {}), ...(m.deviceId ? { deviceId: m.deviceId } : {}), by: m.by, at: m.at } : null;
+      if (verdict?.verdict === 'redo') { if (verdict.source === 'rehearsal') tvFlags++; else redo++; }
       // One cue's own bleep loudness (the part menu's "Bleep volume for this cue"); null follows the film.
       const one = r.members?.length === 1 ? r.members[0] : (r.members?.length ? null : (/^cue:/.test(r.id) ? r.id.slice(4) : null));
       const cueLevel = one != null ? override.cueOverrides?.[one]?.bleepLevel : undefined;
@@ -523,12 +560,13 @@ export class ContentFilterReview {
     const open = total - reviewed - changed;
     if (open > 0) missing.push(`${open} part${open === 1 ? ' has' : 's have'} no verdict`);
     if (changed) missing.push(`${changed} parts changed since you reviewed them`);
+    if (tvFlags) missing.unshift(`${tvFlags} part${tvFlags === 1 ? '' : 's'} flagged on TV`);
     if (redo) missing.push(`${redo} part${redo === 1 ? ' waits' : 's wait'} for redo`);
     const run = (record?.runs || []).at(-1) || null;
     const profile = (await this.#repo.getProfile('family')) || {};
     const auditError = record?.auditError || null;
     const status = filmStatus({ rawCueCount: (raw?.cues || []).length, refined, audit: audit ? { fresh } : null, auditRunning: auditing, auditFailed: !!auditError,
-      job: run, certificationLevel: refined || household ? cert.level : 'none', rowsOpen: total - reviewed + redo, signOffReady: (!!refined || household) && missing.length === 0,
+      job: run, certificationLevel: refined || household ? cert.level : 'none', rowsOpen: total - reviewed + redo + tvFlags, signOffReady: (!!refined || household) && missing.length === 0,
       household, handParts });   // unreviewed (incl. moved since review) + redo
     return {
       status,
@@ -546,7 +584,7 @@ export class ContentFilterReview {
       bleepLevel: { film: override.profilePatch?.bleepLevel ?? null, profile: profile.bleepLevel ?? null },
       // The hide limit the player applies to an untracked whole-picture blur (the effect menu says so before it is picked).
       maxHideSec: maxHideSec(profile.treatments),
-      rows, reviewed, total, redo, parts,
+      rows, reviewed, total, redo: redo + tvFlags, tvFlags, copyPart: override.sync?.part ?? null, parts,
       job: run ? { id: run.id, kind: run.kind, status: run.status, step: run.step, steps: run.steps, ...(run.cues ? { cues: run.cues } : {}), ...(run.worker ? { remote: true } : {}) } : null,
       signOff: { ready: (!!refined || household) && missing.length === 0, missing, parent: (household ? override.certification?.parent : refined?.certification?.parent) || null },
     };
