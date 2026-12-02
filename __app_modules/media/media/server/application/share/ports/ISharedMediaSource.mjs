@@ -72,7 +72,9 @@ export class ISharedMediaSource {
    * @returns {Promise<{ contentId: string, load: 'play'|'queue', mediaKind: 'audio'|'video',
    *   title: string|null, channel: string|null, thumbnail: string|null, durationSec: number|null }
    *   | { declined: string, mediaKind?: 'audio'|'video' }>}  declined: why it is not playable here ('not-loaned',
-   *   'not-audiobook', 'unavailable'); `mediaKind` when the source knows it (else the use case says 'audio')
+   *   'not-audiobook', 'not-playable': the item exists but can never play here, e.g. a loan with no website
+   *   identity, and asking again will not change it; 'unavailable': the source could not answer, so the share is
+   *   tried again rather than judged); `mediaKind` when the source knows it (else the use case says 'audio')
    */
 
   /**

@@ -56,6 +56,12 @@ loan expiry, and a same-origin cover URL.
 The book and each part declare `metadata.libraryKind: books`, so the queue
 treats the loan as an ordered work: it keeps spine order (heard parts are not
 moved to the end) and playing the book resumes in the part you were in.
+Each part also names its book (`metadata.parentId` `loan/<card-id>/<title-id>`),
+so Continue listening shows one row per book.
+
+A Libby link shared from the phone (the Libby app's share sheet, or a web loan
+link) plays the household's loan of that title on a screen or the phone, with
+nothing fetched; see "Libby audiobooks" in `__docs/reference/core/share.md`.
 
 The media surface and remote devices use the regular AudioPlayer. No Libby
 client or Playback Hub protocol is exposed to them.
