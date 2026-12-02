@@ -35,6 +35,8 @@ public class WebViewHostCapabilityTest {
         assertEquals("", core.settings().get("webview.startUrl"));
         assertEquals("", core.settings().get("webview.bridgeOrigins"));
         assertEquals("the script Fully injects today reloads on Back", "reload", core.settings().get("webview.backButton"));
+        assertEquals("a Home press changes nothing unless the device file says so", "ignore",
+                core.settings().get("webview.homeButton"));
         assertEquals("", core.settings().get("webview.interceptKeys"));
         assertEquals(20, core.settings().get("webview.loadTimeoutSec"));
         assertEquals("a new device gives no page the microphone", Boolean.FALSE, core.settings().get("webview.allowMic"));

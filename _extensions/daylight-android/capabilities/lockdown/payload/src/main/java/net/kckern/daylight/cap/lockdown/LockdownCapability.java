@@ -97,6 +97,8 @@ public final class LockdownCapability implements Capability, LockdownControl {
     private volatile HomeAlias homeAlias;
     /** Test seam: the JVM has no package manager. */
     void useHomeAliasForTest(HomeAlias alias) { homeAlias = alias; }
+    /** What HOME resolves to, for a JVM test: FakeContext has no package manager to read it from. */
+    void useHomeIsKioskForTest(boolean kiosk) { home.homeIsKiosk = kiosk; }
     private volatile String factHomeAlias = HomeAlias.DISABLED;
     private volatile File stateFile, inputFile;
     private Timer timer;
@@ -627,7 +629,12 @@ public final class LockdownCapability implements Capability, LockdownControl {
             if (a11y.startActivity(intent)) {
                 how = "accessibility";
             } else {
-                boolean homePressed = home.homeIsKiosk && a11y.home();
+                // Said first: the HOME this sends is the recall's, and must not count as a person's press.
+                // Taken back when it was not sent, or a person's real Home in the next seconds is swallowed.
+                boolean announced = home.homeIsKiosk;
+                if (announced) surface.syntheticHomeAhead();
+                boolean homePressed = announced && a11y.home();
+                if (announced && !homePressed) surface.syntheticHomeCancelled();
                 boolean asked = surface.bringToFront();
                 // Said as it is. A start from the service context does not throw when
                 // Android ignores it (API 29 and later block it from the background), so

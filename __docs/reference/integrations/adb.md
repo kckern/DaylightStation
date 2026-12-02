@@ -497,6 +497,10 @@ The `ResilientContentAdapter` calls `adb connect` on every recovery attempt, so 
 
 The primary use case. The Shield TV runs Fully Kiosk Browser as a kiosk. FKB occasionally crashes or gets killed by Android's memory manager. When this happens, the FKB REST API becomes unreachable. ADB recovery restarts FKB and retries the content load.
 
+The same ADB fallback also keeps the Shield's default HOME app set when an app
+update clears it (`device_control.home`); see "Default home watchdog" in
+`__docs/reference/android/kiosk.md`.
+
 ### Wall-mounted tablets
 
 Any Android tablet running Fully Kiosk Browser can use the same setup:
