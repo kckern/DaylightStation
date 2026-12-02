@@ -909,7 +909,10 @@ Query: `_msg:secrets.infisical* AND _time:1h`.
 needed. When a phone-inbox request presents a token that does not match, the check
 asks again (at most once a minute per device). For an entry served from Infisical
 that starts a refresh there, single-flight and at most once per 30 s per name; the
-request that started it is refused (401) and the next one sees the new token. The
+request that started it is refused (401), and a later one sees the new token. The
+phone app waits five minutes after a 401 before polling again (`PlayInbox`
+`UNAUTHORIZED_WAIT_MS`), so a phone picks up a rotated token within about five
+minutes. The
 old token is refused from then on, and the YAML is never consulted for a name
 Infisical has loaded. A failed refresh keeps the value in effect and logs
 `secrets.infisical.refresh_failed {name, cause, keeping}` (warn). An entry served

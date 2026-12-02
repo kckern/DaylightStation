@@ -892,7 +892,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     // build holds: household auth `daylight-android`, or content_control.auth_ref). On a
     // miss (at most once a minute per device) the token is asked for again: an entry
     // served from Infisical is refreshed there (at most once per 30 s, in the
-    // background, so the request after it sees the new token); one served from YAML
+    // background, so a later request sees it: the phone waits 5 min after a 401, so up
+    // to five minutes after a rotation); one served from YAML
     // re-reads the file. Either way a rotated token needs no restart. A request with
     // NO token is let in while content_control.allow_unauthenticated is not false
     // (default true: the transition to phone builds that send one; logged). A token
