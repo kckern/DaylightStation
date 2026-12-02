@@ -387,6 +387,23 @@ describe('useCallController cancellation and budgets', () => {
     expect(result.current.state.value).toBe('recovery_prompt');
   });
 
+  it('does not carry the last call\'s mute into a new call', async () => {
+    mocks.api.mockImplementation(async path => (path.endsWith('/end') ? { ok: true } : reserveBody));
+    const { result } = renderHook(() => useCallController({ peer: peer(), mediaStatus: 'ready', remoteVideoRef: { current: null } }));
+    await startToProbe(result);
+    act(() => { result.current.sendMuteState({ audioMuted: true, videoMuted: false }); });
+    act(() => result.current.end('left_call'));
+    act(() => result.current.dismiss());
+    await flush();
+    mocks.api.mockImplementation(async path => (path.endsWith('/end') ? { ok: true } : { ...reserveBody, callId: 'call-2', attemptId: 'attempt-2' }));
+    await act(async () => { result.current.start({ id: 'tv' }); });
+    await flush();
+    mocks.signaling.send.mockClear();
+    act(() => mocks.onSignalEvent({ type: 'tv-waiting' }));
+    const stale = mocks.signaling.send.mock.calls.filter(([type, body]) => type === 'mute-state' && body.audioMuted);
+    expect(stale).toEqual([]);
+  });
+
   it('re-sends the mute state with a rising seq when the TV signals a remount or the link returns', async () => {
     mocks.api.mockImplementation(async path => (path.endsWith('/end') ? { ok: true } : reserveBody));
     const { result } = renderHook(() => useCallController({ peer: peer(), mediaStatus: 'ready', remoteVideoRef: { current: null } }));

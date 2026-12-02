@@ -42,6 +42,17 @@ describe('createVolumeDuck', () => {
     expect(tv.level).toBe(12);
   });
 
+  it('a connection flap (duck again in the same tick) still restores 12', async () => {
+    const tv = fakeTv(12);
+    const duck = createVolumeDuck({ api: tv.api, deviceId: 'tv', logger: logger() });
+    const first = duck.duck();
+    const second = duck.duck(); // connected -> disconnected -> connected
+    await Promise.all([first, second]);
+    await duck.restore();
+    expect(tv.writes).toEqual([5, 12]);
+    expect(tv.level).toBe(12);
+  });
+
   it('defaults to 50 only when the read failed', async () => {
     const tv = fakeTv(12);
     const api = vi.fn(async (path, ...rest) => (/\/volume$/.test(path) ? Promise.reject(new Error('down')) : tv.api(path, ...rest)));

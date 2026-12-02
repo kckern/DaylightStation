@@ -136,6 +136,8 @@ export function useCallController({ peer, mediaStatus, retryLocalMedia, remoteVi
     muteSeqRef.current = Math.max(muteSeqRef.current + 1, Date.now());
     return signalingRef.current.send('mute-state', { ...muteStateRef.current, seq: muteSeqRef.current });
   }, []);
+  // A new attempt starts unmuted; never carry the last call's mute into it.
+  useEffect(() => { muteStateRef.current = null; }, [state.attemptId]);
   const resendMuteStateRef = useRef(() => {});
   resendMuteStateRef.current = () => { if (muteStateRef.current) sendMuteState(muteStateRef.current); };
 

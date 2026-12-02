@@ -214,17 +214,22 @@ function DeviceVideoCall({ deviceId, clear, inputConfig, configError }) {
   // Volume ducking — read the TV's own level, duck to 5 on connect, put that
   // same level back on disconnect (50 only if the read failed). The duck holds
   // the pre-call level in a ref so the restore never guesses.
+  // One duck per call session, not per connection edge: a connect/disconnect/
+  // connect blip must not read the already-ducked 5 as the pre-call level.
   const volumeDuckRef = useRef(null);
+  const duckCallId = callSession?.callId ?? null;
   useEffect(() => {
-    if (!peerConnected) return;
+    if (!duckCallId) return;
     const duck = createVolumeDuck({ api: DaylightAPI, deviceId, logger });
     volumeDuckRef.current = duck;
-    void duck.duck();
     return () => {
       if (volumeDuckRef.current === duck) volumeDuckRef.current = null;
-      void duck.restore();
+      void duck.restore(); // no-op if the call never connected
     };
-  }, [peerConnected, deviceId, logger]);
+  }, [duckCallId, deviceId, logger]);
+  useEffect(() => {
+    if (peerConnected) void volumeDuckRef.current?.duck();
+  }, [peerConnected, duckCallId]);
 
   // AEC reference signal — tap remote audio and feed to main-thread AEC.
   //
