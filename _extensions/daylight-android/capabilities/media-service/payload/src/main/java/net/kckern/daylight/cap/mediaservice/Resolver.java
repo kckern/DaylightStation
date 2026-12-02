@@ -122,9 +122,11 @@ final class Resolver {
                 JSONObject ownPlay = api.play(own, false);
                 String ownAnswered = QueueMapper.id(ownPlay);
                 if (!ownAnswered.isEmpty() && !ownAnswered.equals(own)) {
-                    // Asked with resume=false, the answer names no place: the queue's item for that part does.
-                    Whole w = wholeFrom(api, own, ownPlay, ownAnswered, single && !shuffle, true, shuffle, video, backend, session);
-                    if (!w.tracks.isEmpty()) {
+                    // Asked with resume=false, the answer names no place: the queue's item for that part does, unless
+                    // the caller names the place itself.
+                    Whole w = wholeOrNone(api, own, ownPlay, ownAnswered, single && !shuffle,
+                            !(explicitPosition && selectedInput), shuffle, video, backend, session);
+                    if (w != null) {
                         if (w.at >= 0) { startIndex = tracks.size() + w.at; startPositionMs = w.ms; }
                         tracks.addAll(w.tracks);
                         continue;
@@ -143,10 +145,13 @@ final class Resolver {
             // the answer is then not the one asked for, and the whole container is queued.
             String answered = QueueMapper.id(play);
             if (!answered.isEmpty() && !answered.equals(id.contentId)) {
-                Whole w = wholeFrom(api, id.contentId, play, answered, single && !shuffle, false, shuffle, video, backend, session);
-                if (w.at >= 0) { startIndex = tracks.size() + w.at; startPositionMs = w.ms; }
-                tracks.addAll(w.tracks);
-                continue;
+                Whole w = wholeOrNone(api, id.contentId, play, answered, single && !shuffle, false, shuffle, video, backend, session);
+                if (w != null) {
+                    if (w.at >= 0) { startIndex = tracks.size() + w.at; startPositionMs = w.ms; }
+                    tracks.addAll(w.tracks);
+                    continue;
+                }
+                // No queue for the container (refused, or nothing in it): the item /play answered plays alone, as below.
             }
             Track t = QueueMapper.fromItem(play, backend, session);
             if (t != null) {
@@ -192,6 +197,17 @@ final class Resolver {
         int at = -1;
         long ms;
         Whole(List<Track> tracks) { this.tracks = tracks; }
+    }
+
+    /** As {@link #wholeFrom}, or null when home refuses the container's queue or it holds nothing to play. */
+    private static Whole wholeOrNone(MediaApi api, String containerId, JSONObject play, String answered, boolean startHere,
+                                     boolean placeFromQueue, boolean shuffle, boolean video, Backend backend, String session) throws Exception {
+        try {
+            Whole w = wholeFrom(api, containerId, play, answered, startHere, placeFromQueue, shuffle, video, backend, session);
+            return w.tracks.isEmpty() ? null : w;
+        } catch (MediaApi.Refused noQueue) {
+            return null;
+        }
     }
 
     /**

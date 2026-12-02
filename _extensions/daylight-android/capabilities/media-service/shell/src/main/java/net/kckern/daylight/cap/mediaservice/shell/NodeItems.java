@@ -114,16 +114,28 @@ final class NodeItems {
         return declared > 0 ? declared : playerDurationMs;
     }
 
+    /** A track's metadata extras (String, Long or Boolean values), in the order they are put. Pure. */
+    static java.util.Map<String, Object> extrasOf(TrackAnswer.Track t) {
+        java.util.Map<String, Object> x = new java.util.LinkedHashMap<>();
+        x.put(EXTRA_LIST_ID, t.listId);
+        if (t.durationMs > 0) x.put(EXTRA_DURATION_MS, t.durationMs);
+        if (t.longForm) x.put(EXTRA_LONG_FORM, true);
+        if (t.video) x.put(EXTRA_VIDEO, true);
+        // The share that brought it (a direct share's part, under its own id): what lands the share's Starting frame.
+        if (!t.shareJob.isEmpty()) x.put(ShareRef.EXTRA_JOB, t.shareJob);
+        return x;
+    }
+
     static List<MediaItem> tracks(List<TrackAnswer.Track> tracks) {
         List<MediaItem> out = new ArrayList<>();
         for (TrackAnswer.Track t : tracks) {
             Bundle extras = new Bundle();
-            extras.putString(EXTRA_LIST_ID, t.listId);
-            if (t.durationMs > 0) extras.putLong(EXTRA_DURATION_MS, t.durationMs);
-            if (t.longForm) extras.putBoolean(EXTRA_LONG_FORM, true);
-            if (t.video) extras.putBoolean(EXTRA_VIDEO, true);
-            // The share that brought it (a direct share's part, under its own id): what lands the share's Starting frame.
-            if (!t.shareJob.isEmpty()) extras.putString(ShareRef.EXTRA_JOB, t.shareJob);
+            for (java.util.Map.Entry<String, Object> e : extrasOf(t).entrySet()) {
+                Object v = e.getValue();
+                if (v instanceof String) extras.putString(e.getKey(), (String) v);
+                else if (v instanceof Long) extras.putLong(e.getKey(), (Long) v);
+                else if (v instanceof Boolean) extras.putBoolean(e.getKey(), (Boolean) v);
+            }
             MediaMetadata.Builder meta = new MediaMetadata.Builder()
                     .setTitle(t.title)
                     .setIsBrowsable(false)

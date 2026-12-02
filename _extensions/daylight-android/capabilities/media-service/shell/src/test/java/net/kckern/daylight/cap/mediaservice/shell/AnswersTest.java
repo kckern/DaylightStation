@@ -85,6 +85,9 @@ public class AnswersTest {
                 + "{\"id\":\"libby:loan/1/2/part/c\",\"url\":\"https://kiosk.example/s/c\",\"title\":\"Part c\",\"shareJob\":\"../x\"}]}");
         assertEquals("s0123456789ab", answer.tracks.get(0).shareJob);
         assertEquals("a malformed job is none", "", answer.tracks.get(1).shareJob);
+        // NodeItems.tracks copies these extras into the item's metadata: the job is what NowPlayingActivity.shareOf reads.
+        assertEquals("s0123456789ab", NodeItems.extrasOf(answer.tracks.get(0)).get(ShareRef.EXTRA_JOB));
+        assertFalse(NodeItems.extrasOf(answer.tracks.get(1)).containsKey(ShareRef.EXTRA_JOB));
     }
 
     @Test public void aTrackWithoutAWebStreamIsLeftOutAndTheStartIsKeptInRange() throws Exception {
