@@ -145,6 +145,29 @@ describe('LibbySharedMediaSource', () => {
       await expect(source.resolve('265565')).rejects.toThrow('boom');
     });
 
+    it('lets a provider failure propagate (retried as unavailable)', async () => {
+      const { source, client } = make();
+      client.sync.mockRejectedValueOnce(Object.assign(new Error('Libby provider returned 503'), { code: 'LIBRARY_MEDIA_PROVIDER_FAILED' }));
+      await expect(source.resolve('265565')).rejects.toThrow('503');
+    });
+
+    it.each(['LIBRARY_MEDIA_CREDENTIAL_REJECTED', 'LIBRARY_MEDIA_CREDENTIAL_UNAVAILABLE'])(
+      'declines not-playable when the credential is refused (%s), at warn', async (code) => {
+        const { source, client, logger } = make();
+        client.sync.mockRejectedValueOnce(Object.assign(new Error('no credential'), { code }));
+        expect(await source.resolve('111/265565')).toEqual({ declined: 'not-playable' });
+        expect(logger.warn).toHaveBeenCalledWith('libby.share.resolved', { titleId: '265565', outcome: 'not-playable', reason: 'credential' });
+        expect(logger.info).not.toHaveBeenCalled();
+      });
+
+    it('declines not-playable when the credential is refused on the re-read of a remembered miss', async () => {
+      const { source, client, logger } = make([]);
+      await source.resolve('265565');
+      client.sync.mockRejectedValueOnce(Object.assign(new Error('401'), { code: 'LIBRARY_MEDIA_CREDENTIAL_REJECTED' }));
+      expect(await source.resolve('265565')).toEqual({ declined: 'not-playable' });
+      expect(logger.warn).toHaveBeenCalledWith('libby.share.resolved', { titleId: '265565', outcome: 'not-playable', reason: 'credential' });
+    });
+
     it('rejects a malformed source id without a network call', async () => {
       const { source, client } = make();
       expect(await source.resolve('abc')).toEqual({ declined: 'not-loaned' });

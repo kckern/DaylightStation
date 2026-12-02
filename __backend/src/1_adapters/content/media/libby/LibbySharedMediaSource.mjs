@@ -9,7 +9,8 @@
  * Only the digit ids are kept from a link; anything else is not this source's (null). The link itself is never
  * logged. The loan list is one `client.sync()`; a sync is reused for SYNC_MEMO_MS so the share sheet's preview
  * and the send that follows it ask Libby once. A title missing from a remembered list is read again before it is
- * declined (a loan just taken out). A loan with no website identity is declined `not-playable`.
+ * declined (a loan just taken out). A loan with no website identity, or a missing/expired/refused credential, is
+ * declined `not-playable`.
  *
  * Reference: __docs/reference/core/share.md
  */
@@ -19,6 +20,8 @@ export const LIBBY_PROVIDER = 'libby';
 /** A loan list read is reused this long (a preview, then the send seconds later). */
 export const SYNC_MEMO_MS = 30_000;
 
+/** LibbyClient / LibbyCredentialProvider codes for a credential that is refused or absent. */
+const CREDENTIAL_CODES = new Set(['LIBRARY_MEDIA_CREDENTIAL_REJECTED', 'LIBRARY_MEDIA_CREDENTIAL_UNAVAILABLE']);
 const DIGITS = /^\d{1,20}$/;
 const SHARE_HOST = 'share.libbyapp.com';
 const WEB_HOST = 'libbyapp.com';
@@ -66,10 +69,19 @@ export class LibbySharedMediaSource extends ISharedMediaSource {
     }
     const find = (state) => (state?.loans || []).find((item) => String(item?.id) === titleId
       && (cardId === null || String(item?.cardId) === cardId));
-    const read = await this.#sync(signal);
-    let loan = find(read.state);
-    // A remembered list that lacks the title may predate a loan just taken out: ask Libby again before declining.
-    if (!loan && read.remembered) loan = find((await this.#sync(signal, { fresh: true })).state);
+    let loan;
+    try {
+      const read = await this.#sync(signal);
+      loan = find(read.state);
+      // A remembered list that lacks the title may predate a loan just taken out: ask Libby again before declining.
+      if (!loan && read.remembered) loan = find((await this.#sync(signal, { fresh: true })).state);
+    } catch (error) {
+      // A missing, expired or refused credential will not mend on a retry: decline not-playable so the link is
+      // kept in the Journal. Any other failure propagates (unavailable, retried).
+      if (!CREDENTIAL_CODES.has(error?.code)) throw error;
+      this.#logger.warn?.('libby.share.resolved', { titleId, outcome: 'not-playable', reason: 'credential' });
+      return { declined: 'not-playable' };
+    }
     const answer = this.#answerFor(loan, titleId);
     if (answer.declined === 'not-playable') this.#logger.warn?.('libby.share.resolved', { titleId, outcome: answer.declined, reason: 'no-website-id' });
     else this.#logger.info?.('libby.share.resolved', { titleId, outcome: answer.declined ?? 'played' });
