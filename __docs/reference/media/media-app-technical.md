@@ -764,6 +764,21 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
   until played again after the removal), or unplayed for `continue.unplayedDays`
   (default 90). Progress is read fresh on every call, so a finish or a hide shows at
   once.
+- **Text collections** (read-along spec 8.4, B9): a scripture chapter, a conference
+  talk and a poem are long audio whatever their length and collapse into their `text:`
+  collection, found by the `text:` source (`TextCollectionAdapter.containerOf`): a
+  chapter's book (`text:scripture/<vol>/<book>`, from the chapter index by volume and
+  first verse), a talk's conference (`text:talk/<series>/<conf>`), a poem's collection
+  (`text:poem/<coll>`). The row adds `textKind`; `partTitle` is "Chapter 32" for
+  scripture, the talk or poem title otherwise; `partIndex`/`partCount` come from the
+  collection's rows. Parts match progress by `textProgressKey`, so a chapter heard in
+  any text version or recording (or an older `plex:`/`narrated:` key) and a talk under
+  its short or long id are one part, counted once. The 20-minute drop does not apply
+  to a text collection; the listened threshold does. Hymns never; container-shaped
+  older keys (`talk:ldsgc202510`, `scripture:nt`) are judged as before. Besides the
+  newest 60 unfinished items, up to 24 older text items are looked at, so video and
+  music progress cannot keep every chapter out. Text items are left out of carry on's
+  plain list (they are Continue's).
 - **Legacy entries** (progress from before listened time was measured) are not guessed:
   undecided they stay with `legacy: true` and are counted in `reviewCount`.
   `keep` makes one a normal entry; `clear` takes it out until it is heard for the

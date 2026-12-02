@@ -1,5 +1,5 @@
 // __capabilities/content-catalog/server/adapters/providers/text/TextCollectionAdapter.mjs
-import { isNonTalkTitle } from '../../../domain/text/textIds.mjs';
+import { isNonTalkTitle, canonicalTextId, textKindOf, scriptureProgressKey, SCRIPTURE_VOLUMES } from '../../../domain/text/textIds.mjs';
 import { conferenceLabel, CONFERENCE_SERIES_TITLES } from '../../../domain/text/conferenceNames.mjs';
 import { mapBounded } from '../../boundedMap.mjs';
 import { bookTitle, titleCase } from '../../../domain/text/scriptureBooks.mjs';
@@ -49,7 +49,7 @@ class EmptyLevel extends Error {
 }
 
 /** Volumes in canon order, and their titles when the scripture manifest names none. */
-const VOLUMES = ['ot', 'nt', 'bom', 'dc', 'pgp'];
+const VOLUMES = SCRIPTURE_VOLUMES;
 const VOLUME_TITLES = {
   ot: 'Old Testament', nt: 'New Testament', bom: 'Book of Mormon',
   dc: 'Doctrine and Covenants', pgp: 'Pearl of Great Price',
@@ -91,15 +91,8 @@ function container(id, title, line2, kind) {
   return { id, title, line2, kind, playable: false, browsable: true };
 }
 
-/**
- * `<vol>/<verseId>` for a scripture progress key in any of its forms
- * (`readalong:scripture/<vol>/<ver>/<id>`, legacy `plex:<vol>/<ver>/<id>`,
- * `narrated:scripture/<vol>/<ver>/<id>`), or null.
- */
-function scriptureKey(contentId) {
-  const m = /^(?:readalong:scripture\/|narrated:scripture\/|plex:)([a-z]+)\/[^/]+\/(\d+)$/.exec(String(contentId ?? ''));
-  return m && VOLUMES.includes(m[1]) ? `${m[1]}/${Number(m[2])}` : null;
-}
+/** `<vol>/<verseId>` for a scripture progress key in any of its forms (textIds). */
+const scriptureKey = scriptureProgressKey;
 
 /** 0..1 heard from a progress record (`percent`, else playhead over duration). */
 function heardFraction(state) {
@@ -237,6 +230,40 @@ export class TextCollectionAdapter {
       .filter(item => item && (typeof item.isPlayable !== 'function' || item.isPlayable()))
       .map(item => withListId(item, level.id));
     return Object.assign(items, { orderedWork: true });
+  }
+
+  /**
+   * The collection a text item belongs to, for Continue listening (spec 8.4, B9): a
+   * scripture chapter's book (`text:scripture/<vol>/<book>`, found in the chapter index
+   * by volume and first verse, so a chapter heard in any text version or recording
+   * names the same book), a talk's conference (`text:talk/<series>/<conf>`), a poem's
+   * collection (`text:poem/<coll>`). Hymns, containers and anything else: null.
+   * @param {string} contentId - any id form (canonicalTextId)
+   * @returns {Promise<string|null>}
+   */
+  async containerOf(contentId) {
+    const id = canonicalTextId(contentId);
+    const kind = textKindOf(id);
+    if (kind === 'talk') {
+      const parts = id.slice('talk:'.length).split('/');
+      return parts.length === 3 && parts.every(p => SAFE_SEGMENT.test(p)) ? `text:talk/${parts[0]}/${parts[1]}` : null;
+    }
+    if (kind === 'poem') {
+      const parts = id.slice('readalong:poetry/'.length).split('/');
+      return parts.length === 2 && SAFE_SEGMENT.test(parts[0]) ? `text:poem/${parts[0]}` : null;
+    }
+    const key = kind === 'scripture' ? scriptureKey(id) : null;
+    if (!key) return null;
+    const readalong = this.#readalong();
+    if (typeof readalong?.scriptureIndex !== 'function') return null;
+    let chapters;
+    try {
+      chapters = onePerVerseId((await readalong.scriptureIndex())?.chapters || []);
+    } catch {
+      return null;
+    }
+    const chapter = chapters.find(ch => `${ch.volume}/${Number(ch.verseId)}` === key);
+    return chapter ? `text:scripture/${chapter.volume}/${chapter.book}` : null;
   }
 
   /**
@@ -463,6 +490,7 @@ export class TextCollectionAdapter {
         kind: 'scripture',
         listId: id,
         durationSec,
+        ...(ch.chapter != null ? { chapter: ch.chapter } : {}),
       });
     });
     return {

@@ -35,6 +35,9 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       // that make an item a book or a talk, read per answer so a reload applies.
       continueConfig: () => configService.getHouseholdAppConfig?.(null, 'media')?.continue ?? null,
       libraryKinds: () => configService.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds ?? null,
+      // The text: source: a scripture chapter, talk or poem in Continue is its book,
+      // conference or poem collection (spec 8.4, B9). Looked up per answer.
+      textCollections: () => contentRegistry?.get?.('text') ?? null,
       logger: rootLogger.child({ module: 'household-media-memory' }),
     });
   }

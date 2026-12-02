@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { canonicalTextId, textKindOf, isNonTalkTitle } from './textIds.mjs';
+import { canonicalTextId, textKindOf, isNonTalkTitle, textProgressKey, scriptureProgressKey } from './textIds.mjs';
 
 describe('textIds', () => {
   it.each([
@@ -62,5 +62,25 @@ describe('textIds', () => {
   it('a missing title is a talk', () => {
     expect(isNonTalkTitle(undefined)).toBe(false);
     expect(isNonTalkTitle('')).toBe(false);
+  });
+});
+
+describe('textProgressKey (Continue: one key per chapter, talk or poem, whatever the id form)', () => {
+  it('a scripture chapter is its volume and first verse in any version, recording or older form', () => {
+    expect(textProgressKey('readalong:scripture/bom/sebom/34541')).toBe('scripture:bom/34541');
+    expect(textProgressKey('readalong:scripture/bom/rex/34541')).toBe('scripture:bom/34541');
+    expect(textProgressKey('narrated:scripture/bom/sebom/34541')).toBe('scripture:bom/34541');
+    expect(textProgressKey('plex:bom/sebom/34541')).toBe('scripture:bom/34541');
+    expect(textProgressKey('scripture:bom/sebom/34541')).toBe('scripture:bom/34541');
+    expect(scriptureProgressKey('readalong:scripture/bom/sebom/34541')).toBe('bom/34541');
+    expect(scriptureProgressKey('readalong:scripture/readers/41361')).toBeNull();
+  });
+
+  it('a talk in its short and long forms is one key; a poem is its canonical id', () => {
+    expect(textProgressKey('talk:ldsgc202510/26')).toBe('talk:ldsgc/ldsgc202510/26');
+    expect(textProgressKey('talk:ldsgc/ldsgc202510/26')).toBe('talk:ldsgc/ldsgc202510/26');
+    expect(textProgressKey('readalong:talks/ldsgc/ldsgc202510/26')).toBe('talk:ldsgc/ldsgc202510/26');
+    expect(textProgressKey('poem:remedy/01')).toBe('readalong:poetry/remedy/01');
+    expect(textProgressKey('plex:12345')).toBe('plex:12345');
   });
 });

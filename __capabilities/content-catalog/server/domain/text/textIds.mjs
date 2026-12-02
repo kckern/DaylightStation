@@ -64,3 +64,29 @@ export function textKindOf(id) {
   if (src === 'singalong' && local.startsWith('hymn/')) return 'hymn';
   return null;
 }
+
+/** Scripture volumes in canon order. */
+export const SCRIPTURE_VOLUMES = Object.freeze(['ot', 'nt', 'bom', 'dc', 'pgp']);
+
+/**
+ * `<vol>/<verseId>` for a scripture progress key in any of its forms
+ * (`readalong:scripture/<vol>/<ver>/<id>`, legacy `plex:<vol>/<ver>/<id>`,
+ * `narrated:scripture/<vol>/<ver>/<id>`, `scripture:<vol>/<ver>/<id>`), or null.
+ * A chapter's first verse id is the same in every text version and recording, so
+ * this names the chapter whichever was heard.
+ */
+export function scriptureProgressKey(contentId) {
+  const id = canonicalTextId(contentId);
+  const m = /^(?:readalong:scripture\/|narrated:scripture\/|plex:)([a-z]+)\/[^/]+\/(\d+)$/.exec(id);
+  return m && SCRIPTURE_VOLUMES.includes(m[1]) ? `${m[1]}/${Number(m[2])}` : null;
+}
+
+/**
+ * One key per text item for matching progress records to a collection's parts:
+ * a scripture chapter `scripture:<vol>/<verseId>` (any version, recording or older
+ * form), anything else its canonical id (a talk's short and long ids are one key).
+ */
+export function textProgressKey(contentId) {
+  const scripture = scriptureProgressKey(contentId);
+  return scripture ? `scripture:${scripture}` : canonicalTextId(contentId);
+}

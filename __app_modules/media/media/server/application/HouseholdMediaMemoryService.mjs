@@ -44,7 +44,9 @@ import {
   collapsesIntoParent,
   judgeContinueGroup,
   reviewDecision,
+  isContinueTextKind,
 } from "../domain/continueListening.mjs";
+import { canonicalTextId, textKindOf, textProgressKey, scriptureProgressKey } from "../../../../../__capabilities/content-catalog/server/domain/text/textIds.mjs";
 import { libraryKindMap, libraryKindOf } from "../../../../../__capabilities/content-catalog/server/queue-policy.mjs";
 import { ValidationError } from '#domains/core/errors/index.mjs';
 
@@ -71,6 +73,11 @@ const NOT_RESUMABLE_TYPES = new Set(['track']);
 // Continue listening: unfinished records looked at per answer (newest first).
 // Each costs a catalog lookup on a cold cache, a book's part list one more.
 const CONTINUE_SCAN = 60;
+// Text items (scripture chapters, talks, poems) older than that window are looked at
+// too, up to this many: the household's video and music progress would otherwise
+// keep every chapter out of the newest 60 (2026-12-01: the newest text record was
+// candidate 279 of 692). Their lookups are local files, not the media server.
+const TEXT_CONTINUE_SCAN = 24;
 
 function clampLimit(value, fallback, max = 200) {
   const n = Number.parseInt(value, 10);
@@ -90,6 +97,20 @@ function qualifyId(id, contentId) {
   if (id === undefined || id === null || id === '') return null;
   const value = String(id);
   return value.includes(':') ? value : `${String(contentId).split(':')[0]}:${value}`;
+}
+
+/**
+ * scripture / talk / poem for the id of one chapter, talk or poem, else null: a
+ * hymn, and the container-shaped keys older progress holds (`talk:ldsgc202510`,
+ * `scripture:nt`, `readalong:scripture/kjvf`), which keep their old treatment.
+ */
+function continueTextKindOf(contentId) {
+  const kind = textKindOf(contentId);
+  if (!isContinueTextKind(kind)) return null;
+  const id = canonicalTextId(contentId);
+  if (kind === 'scripture') return scriptureProgressKey(id) ? kind : null;
+  if (kind === 'talk') return id.slice('talk:'.length).split('/').length === 3 ? kind : null;
+  return id.slice('readalong:poetry/'.length).split('/').length === 2 ? kind : null;
 }
 
 function localIdOf(id) {
@@ -114,6 +135,7 @@ export class HouseholdMediaMemoryService {
   #requestDeadlineMs;
   #continueConfig;
   #libraryKinds;
+  #textCollections;
   /** @type {Map<string, {at:number, value:Array|null}>} a book's parts, by book id */
   #partsCache = new Map();
   /** @type {Map<string, {at:number, ttl:number, value:Object|null}>} */
@@ -157,6 +179,9 @@ export class HouseholdMediaMemoryService {
     continueConfig = () => null,
     // () => household media config `play_on_demand.library_kinds` (books / talks / music).
     libraryKinds = () => null,
+    // The text: source ({containerOf(id)}), or a function answering it: the book,
+    // conference or poem collection a text item's Continue row is (spec 8.4, B9).
+    textCollections = null,
   }) {
     if (typeof progressMemory?.listAllProgress !== 'function') throw new TypeError('HouseholdMediaMemoryService requires progressMemory.listAllProgress');
     if (!listsStore) throw new TypeError('HouseholdMediaMemoryService requires listsStore');
@@ -176,6 +201,7 @@ export class HouseholdMediaMemoryService {
     this.#requestDeadlineMs = carryOnDeadlineMs;
     this.#continueConfig = typeof continueConfig === 'function' ? continueConfig : () => null;
     this.#libraryKinds = typeof libraryKinds === 'function' ? libraryKinds : () => null;
+    this.#textCollections = typeof textCollections === 'function' ? textCollections : () => textCollections;
   }
 
   /** Whether watched/unwatched marks are wired (the router answers 501 if not). */
@@ -240,9 +266,12 @@ export class HouseholdMediaMemoryService {
     // Long audio (books, talks) is Continue listening's answer, the same one the
     // phone reads: listened, one row per book. It is left out of the plain list.
     const kinds = this.#kinds();
+    // With a text source, a chapter, talk or poem is Continue's too (its book's row).
+    const textSourced = this.#hasTextSource();
     const unfinished = (await this.#withDisplay(items, budget))
       .filter((item) => !NOT_RESUMABLE_TYPES.has(item.type))
-      .filter((item) => !isLongFormAudio(item, this.#kindOf(item, kinds)))
+      .filter((item) => !isLongFormAudio(
+        { ...item, textKind: textSourced ? continueTextKindOf(item.contentId) : null }, this.#kindOf(item, kinds)))
       .map((item) => ({ item, at: item.spots?.[0]?.lastPlayed ?? item.lastPlayed }));
     const playing = new Set((live.list || []).map((np) => np.contentId));
     const decisions = await this.#loadDecisions(householdId);
@@ -596,9 +625,11 @@ export class HouseholdMediaMemoryService {
     try { config = this.#continueConfig(); } catch { config = null; }
     const settings = continueSettings(config);
     const kinds = this.#kinds();
+    let textExtra = 0;
     const candidates = continueCandidates(records, {
       removed, nowEpoch: this.#clock.now(), unplayedDays: settings.unplayedDays,
-    }).slice(0, CONTINUE_SCAN);
+    }).filter((c, i) => i < CONTINUE_SCAN
+      || (continueTextKindOf(c.contentId) && (textExtra += 1) <= TEXT_CONTINUE_SCAN));
     const displays = await Promise.all(candidates.map((c) => this.#describe(c.contentId, budget)));
     const seen = new Set();
     const rows = [];
@@ -607,26 +638,40 @@ export class HouseholdMediaMemoryService {
       const display = displays[i];
       if (!display) continue;
       const kind = this.#kindOf(display, kinds);
-      if (!isLongFormAudio({ type: display.type, duration: current.duration }, kind)) continue;
-      const parentId = collapsesIntoParent(kind) ? qualifyId(display.parentId, current.contentId) : null;
+      // A text item's row is its book, conference or poem collection; one whose
+      // collection is not found (no text source, a chapter not in the index) is
+      // judged as any other item.
+      const textParent = continueTextKindOf(current.contentId) ? await this.#textContainerOf(current.contentId) : null;
+      const textKind = textParent ? continueTextKindOf(current.contentId) : null;
+      if (!isLongFormAudio({ type: display.type, duration: current.duration, textKind }, kind)) continue;
+      const parentId = textParent
+        || (!textKind && collapsesIntoParent(kind) ? qualifyId(display.parentId, current.contentId) : null);
       const groupId = parentId || current.contentId;
       // The newest unfinished part speaks for its book; older ones are folded in.
       if (seen.has(groupId)) continue;
       seen.add(groupId);
       const parts = parentId ? await this.#partsOf(parentId, budget) : null;
       const parent = parentId ? await this.#describe(parentId, budget) : null;
-      const ids = new Set([groupId, current.contentId, ...(parts || []).map((p) => p.id)]);
+      // Text parts match progress by key: a chapter heard in any text version or
+      // recording, a talk under its short or long id, is the same part.
+      const keyOf = textParent ? textProgressKey : null;
+      const match = keyOf || ((id) => id);
+      const keys = new Set([groupId, current.contentId, ...(parts || []).map((p) => p.id)].map(match));
+      const part = textParent && Array.isArray(parts) ? parts.find((p) => match(p.id) === match(current.contentId)) : null;
       const judged = judgeContinueGroup({
         groupId,
         current,
-        display,
+        // A scripture chapter's part line is "Chapter 32" (the book is the title).
+        display: textKind === 'scripture' && part?.chapter != null ? { ...display, title: `Chapter ${part.chapter}` } : display,
         parent,
         parts,
-        groupRecords: records.filter((r) => ids.has(r.contentId)),
+        groupRecords: records.filter((r) => keys.has(match(r.contentId))),
         removed,
         decisions,
         minListenedSec: settings.minListenedMin * 60,
         kind,
+        textKind,
+        keyOf,
       });
       if (judged.row) rows.push(judged.row);
     }
@@ -646,7 +691,13 @@ export class HouseholdMediaMemoryService {
       const items = listItemsOf(await this.#withTimeout(this.#catalog.getList(resolution, localIdOf(bookId)), budget));
       const value = items
         .filter((item) => item?.id)
-        .map((item) => ({ id: String(item.id), title: item.title ?? null, duration: Number(item.duration ?? item.metadata?.duration) || 0 }));
+        .map((item) => ({
+          id: String(item.id),
+          title: item.title ?? null,
+          // A text collection's rows give their length as durationSec.
+          duration: Number(item.duration ?? item.metadata?.duration ?? item.durationSec) || 0,
+          ...(item.chapter != null ? { chapter: item.chapter } : {}),
+        }));
       this.#partsCache.set(bookId, { at: this.#clock.now(), value });
       return value;
     } catch (error) {
@@ -655,6 +706,23 @@ export class HouseholdMediaMemoryService {
       return null;
     } finally {
       this.#release();
+    }
+  }
+
+  #hasTextSource() {
+    try { return typeof this.#textCollections()?.containerOf === 'function'; } catch { return false; }
+  }
+
+  /** The text: collection (book, conference, poem collection) of a text item, or null. */
+  async #textContainerOf(contentId) {
+    let source = null;
+    try { source = this.#textCollections(); } catch { source = null; }
+    if (typeof source?.containerOf !== 'function') return null;
+    try {
+      return (await source.containerOf(contentId)) || null;
+    } catch (error) {
+      this.#logger.warn?.('media.continue.text_container_failed', { contentId, error: error.message });
+      return null;
     }
   }
 

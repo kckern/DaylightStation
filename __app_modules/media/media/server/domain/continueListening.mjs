@@ -13,6 +13,13 @@
  *   nothing in it was played for `unplayedDays` (90).
  * - A row shorter than 20 min in all (LONG_FORM_SECONDS) is not long audio: a
  *   standalone item by its own length, a book by its parts' total when known.
+ * - Text collections (spec 8.4, B9): a scripture chapter, a conference talk and a
+ *   poem (`textKind` scripture / talk / poem) are long audio whatever their length,
+ *   and collapse into their `text:` collection (book, conference, poem collection).
+ *   The 20-minute drop does not apply to a text collection (a collection of
+ *   1-minute poems is still a collection); the listened threshold does. Parts are
+ *   matched to progress by `keyOf` (a chapter heard in any text version or recording
+ *   is the same chapter). Hymns never.
  * - Legacy: progress recorded before listened time was measured is not guessed.
  *   Undecided, it stays in the answer flagged `legacy` and is listed for review;
  *   a person's decision ("keep" / "clear") settles it.
@@ -34,6 +41,13 @@ export const LONG_FORM_SECONDS = 20 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ORDERED_KINDS = new Set(['books', 'talks']);
 const AUDIO_TYPES = new Set(['track', 'audiobook', 'podcast', 'audio']);
+/** Text kinds that are Continue listening's (a hymn is sung, not resumed). */
+const CONTINUE_TEXT_KINDS = new Set(['scripture', 'talk', 'poem']);
+
+/** Whether a text kind (metadata.textKind) is one Continue listening collects. */
+export function isContinueTextKind(textKind) {
+  return Boolean(textKind && CONTINUE_TEXT_KINDS.has(textKind));
+}
 export const REVIEW_DECISIONS = Object.freeze(['keep', 'clear']);
 
 /** The household media config's `continue` block, with defaults. */
@@ -85,21 +99,29 @@ export function continueCandidates(records, { removed = {}, nowEpoch, unplayedDa
 /**
  * Long audio for Continue listening: a books or talks library's item, an
  * audiobook or podcast; with no library kind known, an audio item of 20 min or
- * more. Music never; video never.
- * @param {{type?: string|null, duration?: number}} item - display fields + duration (s)
+ * more; a scripture chapter, talk or poem (`item.textKind`) whatever its length.
+ * Music never; video never; a hymn never.
+ * @param {{type?: string|null, duration?: number, textKind?: string|null}} item - display fields + duration (s)
  * @param {string|null} kind - the item's library kind (orderedWork.libraryKindOf)
  */
 export function isLongFormAudio(item, kind) {
   const type = item?.type ?? null;
+  if (isContinueTextKind(item?.textKind)) return true;
+  if (item?.textKind === 'hymn') return false;
   if (kind && ORDERED_KINDS.has(kind)) return true;
   if (type === 'audiobook' || type === 'podcast') return true;
   if (kind === 'music') return false;
   return AUDIO_TYPES.has(type) && (Number(item?.duration) || 0) >= LONG_FORM_SECONDS;
 }
 
-/** Whether a kind's items belong to a book or series (their parent is the row). */
-export function collapsesIntoParent(kind) {
-  return Boolean(kind && ORDERED_KINDS.has(kind));
+/**
+ * Whether a kind's items belong to a book or series (their parent is the row): a
+ * books or talks library's, or a scripture chapter, talk or poem (their `text:` collection).
+ * @param {string|null} kind - library kind
+ * @param {string|null} [textKind] - the item's text kind
+ */
+export function collapsesIntoParent(kind, textKind = null) {
+  return Boolean(kind && ORDERED_KINDS.has(kind)) || isContinueTextKind(textKind);
 }
 
 /**
@@ -116,13 +138,17 @@ export function collapsesIntoParent(kind) {
  * @param {Object} [args.decisions] - review decisions {<groupId>: {decision, decidedAt}}
  * @param {number} args.minListenedSec
  * @param {string|null} [args.kind]
+ * @param {string|null} [args.textKind] - scripture / talk / poem: a text collection (no 20-minute drop)
+ * @param {(contentId: string) => string} [args.keyOf] - matches parts to records (default: the id itself)
  * @returns {{status: 'qualified'|'legacy'|'out', reason?: string, row?: Object}}
  */
 export function judgeContinueGroup({
   groupId, current, display = {}, parent = null, parts = null, groupRecords = [],
-  removed = {}, decisions = {}, minListenedSec, kind = null,
+  removed = {}, decisions = {}, minListenedSec, kind = null, textKind = null, keyOf = null,
 }) {
   const standalone = groupId === current.contentId;
+  const key = typeof keyOf === 'function' ? keyOf : (id) => id;
+  const textCollection = !standalone && isContinueTextKind(textKind);
   const lastPlayed = groupRecords.reduce(
     (latest, r) => (compareTimestamps(r?.lastPlayed, latest) > 0 ? r.lastPlayed : latest),
     current.lastPlayed,
@@ -144,22 +170,30 @@ export function judgeContinueGroup({
     return { status: 'out', reason: 'finished' };
   }
   if (Array.isArray(parts) && parts.length) {
-    const recordOf = new Map(groupRecords.map((r) => [r.contentId, r]));
-    if (parts.every((p) => isSpotFinished(recordOf.get(p.id) ?? null))) return { status: 'out', reason: 'finished' };
+    if (typeof keyOf === 'function') {
+      // A text part is finished when any record of it is (one chapter in two versions).
+      const finishedKeys = new Set(groupRecords.filter((r) => r?.contentId && isSpotFinished(r)).map((r) => key(r.contentId)));
+      if (parts.every((p) => finishedKeys.has(key(p.id)))) return { status: 'out', reason: 'finished' };
+    } else {
+      const recordOf = new Map(groupRecords.map((r) => [r.contentId, r]));
+      if (parts.every((p) => isSpotFinished(recordOf.get(p.id) ?? null))) return { status: 'out', reason: 'finished' };
+    }
   }
 
   // Too short to continue: Continue listening is long audio (a book, a talk), never a
   // 79-second item or an 11-minute clip filed in a books library (2026-11-27: a one-minute
   // item and a film's audio showed on the phone). A standalone item by its
   // own length; a book by its parts' total when they are known (unknown parts keep it).
+  // A text collection is exempt: its parts are short by nature (spec 8.4).
   const total = totalSeconds({ standalone, current, display, parts });
-  if (total !== null && total < LONG_FORM_SECONDS) return { status: 'out', reason: 'short' };
+  if (!textCollection && total !== null && total < LONG_FORM_SECONDS) return { status: 'out', reason: 'short' };
 
-  // Listened, rolled up per id (the highest measure where an id lives twice).
+  // Listened, rolled up per part (the highest measure where a part lives twice).
   const listenedById = new Map();
   for (const r of groupRecords) {
     if (!isMeasured(r)) continue;
-    listenedById.set(r.contentId, Math.max(listenedById.get(r.contentId) ?? 0, r.listenedSec));
+    const k = key(r.contentId);
+    listenedById.set(k, Math.max(listenedById.get(k) ?? 0, r.listenedSec));
   }
   const listenedSec = Number([...listenedById.values()].reduce((a, b) => a + b, 0).toFixed(1));
   const legacy = groupRecords.some(isLegacyRecord);
@@ -171,8 +205,12 @@ export function judgeContinueGroup({
   else return { status: 'out', reason: legacy ? 'cleared' : 'not-listened' };
 
   const playhead = Number(current.playhead) || 0;
-  const duration = Number(current.duration) || Number(display.duration) || 0;
-  const partIndex = Array.isArray(parts) ? parts.findIndex((p) => p.id === current.contentId) : -1;
+  const currentKey = key(current.contentId);
+  const partIndex = Array.isArray(parts) ? parts.findIndex((p) => key(p.id) === currentKey) : -1;
+  // A text part's length from its collection when the record holds none (older
+  // scripture progress keeps only a percent).
+  const duration = Number(current.duration) || Number(display.duration)
+    || (textCollection && partIndex >= 0 ? Number(parts[partIndex].duration) || 0 : 0);
   let remainingSec = Math.max(0, duration - playhead);
   if (partIndex >= 0) {
     for (const p of parts.slice(partIndex + 1)) remainingSec += Number(p.duration) || 0;
@@ -198,6 +236,7 @@ export function judgeContinueGroup({
     listenedSec,
     lastPlayed: lastPlayed ?? null,
     legacy: status === 'legacy',
+    ...(textCollection ? { textKind } : {}),
   };
   return { status, row };
 }
@@ -223,6 +262,6 @@ export function reviewDecision(decision, at) {
 }
 
 export default {
-  continueSettings, continueCandidates, isLongFormAudio, collapsesIntoParent, judgeContinueGroup,
+  continueSettings, continueCandidates, isLongFormAudio, collapsesIntoParent, judgeContinueGroup, isContinueTextKind,
   isLegacyRecord, isMeasured, reviewDecision,
 };

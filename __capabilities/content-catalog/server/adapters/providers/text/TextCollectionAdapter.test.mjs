@@ -169,11 +169,11 @@ describe('scripture', () => {
     });
     expect(list.items).toEqual([
       { id: 'readalong:scripture/bom/sebom/33578', title: 'Alma 1', line2: '', kind: 'scripture', playable: true, browsable: false,
-        listId: 'text:scripture/bom/alma', progress: 1 },
+        listId: 'text:scripture/bom/alma', chapter: 1, progress: 1 },
       { id: 'readalong:scripture/bom/sebom/34541', title: 'Alma 32', line2: '11 min', kind: 'scripture', playable: true, browsable: false,
-        listId: 'text:scripture/bom/alma', durationSec: 635, progress: 0.31 },
+        listId: 'text:scripture/bom/alma', durationSec: 635, chapter: 32, progress: 0.31 },
       { id: 'readalong:scripture/bom/sebom/34584', title: 'Alma 33', line2: '5 min', kind: 'scripture', playable: true, browsable: false,
-        listId: 'text:scripture/bom/alma', durationSec: 300 },
+        listId: 'text:scripture/bom/alma', durationSec: 300, chapter: 33 },
     ]);
   });
 
@@ -450,5 +450,27 @@ describe('absent is not failed', () => {
     singalong.hasCollection = () => true;
     const a = new TextCollectionAdapter({ registry: f.registry, logger: quiet(), now: () => clock });
     await expect(a.getList('text:hymn')).rejects.toThrow(/empty level/);
+  });
+});
+
+describe('containerOf (Continue listening: the collection a text item belongs to)', () => {
+  it('a scripture chapter is its book, found by volume and first verse in any version', async () => {
+    expect(await adapter.containerOf('readalong:scripture/bom/sebom/34541')).toBe('text:scripture/bom/alma');
+    expect(await adapter.containerOf('readalong:scripture/bom/rex/34541')).toBe('text:scripture/bom/alma');
+    expect(await adapter.containerOf('readalong:scripture/bom/sebom/99999')).toBeNull();
+    expect(await adapter.containerOf('readalong:scripture/readers/41361')).toBeNull();
+  });
+
+  it('a talk is its conference (short or long id); a poem its collection; a hymn none', async () => {
+    expect(await adapter.containerOf('talk:ldsgc202510/26')).toBe('text:talk/ldsgc/ldsgc202510');
+    expect(await adapter.containerOf('talk:ldsgc/ldsgc202510/26')).toBe('text:talk/ldsgc/ldsgc202510');
+    expect(await adapter.containerOf('readalong:poetry/remedy/01')).toBe('text:poem/remedy');
+    expect(await adapter.containerOf('singalong:hymn/2')).toBeNull();
+    expect(await adapter.containerOf('plex:123')).toBeNull();
+  });
+
+  it('scripture rows carry their chapter number', async () => {
+    const list = await adapter.getList('text:scripture/bom/alma');
+    expect(list.items.map(r => r.chapter)).toEqual([1, 32, 33]);
   });
 });

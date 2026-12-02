@@ -346,3 +346,106 @@ describe('list-change listeners and degraded reads (batch A review)', () => {
     expect((await service.carryOn({})).degraded).toBe(false);
   });
 });
+
+describe('continue listening: text collections (spec 8.4, B9)', () => {
+  const T = (contentId, namespaceId, over = {}) => ({ namespaceId, progress: { contentId, playhead: 0, duration: 0, lastPlayed: '2026-10-02 09:00:00', ...over } });
+  const ALMA = Array.from({ length: 63 }, (_, i) => ({
+    id: i === 31 ? 'readalong:scripture/bom/sebom/34541' : `readalong:scripture/bom/sebom/a${i + 1}`,
+    title: `Alma ${i + 1}`, durationSec: 600, chapter: i + 1, playable: true,
+  }));
+  const TALKS = [11, 12, 13].map((n) => ({ id: `talk:ldsgc/ldsgc202510/${n}`, title: `Talk ${n}`, durationSec: 700, playable: true }));
+  const ITEMS = {
+    'readalong:scripture/bom/sebom/34541': { id: 'readalong:scripture/bom/sebom/34541', title: 'Alma 32', metadata: { type: 'readalong', textKind: 'scripture' } },
+    'text:scripture/bom/alma': { id: 'text:scripture/bom/alma', title: 'Alma', type: 'book', itemType: 'container' },
+    'talk:ldsgc202510/12': { id: 'talk:ldsgc/ldsgc202510/12', title: 'Talk 12', metadata: { type: 'talk', textKind: 'talk' } },
+    'text:talk/ldsgc/ldsgc202510': { id: 'text:talk/ldsgc/ldsgc202510', title: 'October 2025', type: 'series', itemType: 'container' },
+    'singalong:hymn/2': { id: 'singalong:hymn/2', title: 'The Spirit of God', metadata: { type: 'hymn', textKind: 'hymn' } },
+    'plex:book1': { id: 'plex:book1', title: 'Chapter 1', metadata: { type: 'track', parentId: 'book', librarySectionTitle: 'Audiobooks' } },
+  };
+  const LISTS_T = {
+    'scripture/bom/alma': { items: ALMA },
+    'talk/ldsgc/ldsgc202510': { items: TALKS },
+  };
+  function buildText(records) {
+    const { deps } = build({ records });
+    deps.contentCatalog.getItem = vi.fn(async (_r, id) => ITEMS[id] || null);
+    deps.contentCatalog.getList = vi.fn(async (_r, ref) => LISTS_T[ref] || []);
+    const textCollections = {
+      containerOf: vi.fn(async (id) => ({
+        'readalong:scripture/bom/sebom/34541': 'text:scripture/bom/alma',
+        'readalong:scripture/bom/rex/34541': 'text:scripture/bom/alma',
+        'talk:ldsgc202510/12': 'text:talk/ldsgc/ldsgc202510',
+      })[id] ?? null),
+    };
+    return { service: new HouseholdMediaMemoryService({ ...deps, textCollections }), deps, textCollections };
+  }
+
+  it('a scripture chapter in progress is its book, at its chapter of 63', async () => {
+    const { service } = buildText([
+      T('readalong:scripture/bom/sebom/34541', 'scriptures', { playhead: 200, duration: 635, listenedSec: 400 }),
+    ]);
+    const { items } = await service.continueListening({});
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      contentId: 'text:scripture/bom/alma', title: 'Alma', partTitle: 'Chapter 32', partIndex: 32, partCount: 63,
+      playContentId: 'readalong:scripture/bom/sebom/34541', playhead: 200, duration: 635, textKind: 'scripture', type: 'book',
+    });
+    expect(items[0].remainingSec).toBe(435 + 31 * 600);
+  });
+
+  it('a talk under its short id is its conference; the talk is the part', async () => {
+    const { service } = buildText([T('talk:ldsgc202510/12', 'talk', { playhead: 120, duration: 700, listenedSec: 360 })]);
+    const { items } = await service.continueListening({});
+    expect(items[0]).toMatchObject({
+      contentId: 'text:talk/ldsgc/ldsgc202510', title: 'October 2025', partTitle: 'Talk 12', partIndex: 2, partCount: 3,
+      playContentId: 'talk:ldsgc202510/12', textKind: 'talk',
+    });
+  });
+
+  it('a hymn never makes a row', async () => {
+    const { service } = buildText([T('singalong:hymn/2', 'hymn', { playhead: 60, duration: 180, listenedSec: 600 })]);
+    expect((await service.continueListening({})).items).toEqual([]);
+  });
+
+  it('a text row is left out of the plain carry-on list (it is Continue\'s)', async () => {
+    const { service } = buildText([
+      T('readalong:scripture/bom/sebom/34541', 'scriptures', { playhead: 200, duration: 635, listenedSec: 400 }),
+    ]);
+    const { items } = await service.carryOn({});
+    expect(items.map((i) => i.contentId)).toEqual(['text:scripture/bom/alma']);
+  });
+
+  it('without a text source, text items are judged as before', async () => {
+    const { deps } = build({ records: [T('readalong:scripture/bom/sebom/34541', 'scriptures', { playhead: 200, duration: 635, listenedSec: 400 })] });
+    deps.contentCatalog.getItem = vi.fn(async (_r, id) => ITEMS[id] || null);
+    const service = new HouseholdMediaMemoryService(deps);
+    expect((await service.continueListening({})).items).toEqual([]);
+  });
+});
+
+describe('continue listening: text items past the newest 60', () => {
+  it('a chapter older than 60 newer unfinished items is still looked at', async () => {
+    const films = Array.from({ length: 70 }, (_, i) => P(`plex:f${i}`, { playhead: 10, duration: 100, lastPlayed: `2026-10-02 10:${String(i % 60).padStart(2, '0')}:00` }));
+    const chapter = { namespaceId: 'scriptures', progress: { contentId: 'readalong:scripture/bom/sebom/34541', playhead: 200, duration: 635, listenedSec: 400, lastPlayed: '2026-10-01 09:00:00' } };
+    const { deps } = build({ records: [...films, chapter] });
+    deps.contentCatalog.getItem = vi.fn(async (_r, id) => (id.startsWith('plex:')
+      ? { id, title: id, metadata: { type: 'movie' } }
+      : { id, title: id === 'text:scripture/bom/alma' ? 'Alma' : 'Alma 32', metadata: { type: 'readalong' } }));
+    deps.contentCatalog.getList = vi.fn(async () => ({ items: [{ id: 'readalong:scripture/bom/sebom/34541', durationSec: 635, chapter: 32 }] }));
+    const textCollections = { containerOf: async () => 'text:scripture/bom/alma' };
+    const { items } = await new HouseholdMediaMemoryService({ ...deps, textCollections }).continueListening({});
+    expect(items.map((r) => r.contentId)).toEqual(['text:scripture/bom/alma']);
+  });
+});
+
+describe('continue listening: container-shaped text keys keep their old treatment', () => {
+  it('a conference-folder key (talk:ldsgc202510) is not a talk part', async () => {
+    const rec = { namespaceId: 'talk', progress: { contentId: 'talk:ldsgc202510', playhead: 100, duration: 0, listenedSec: 900, lastPlayed: '2026-10-01 09:00:00' } };
+    const { deps } = build({ records: [rec] });
+    deps.contentCatalog.getItem = vi.fn(async (_r, id) => ({ id, title: 'October 2025', itemType: 'container', metadata: { type: 'conference' } }));
+    const textCollections = { containerOf: vi.fn(async () => 'text:talk/ldsgc/ldsgc202510') };
+    const service = new HouseholdMediaMemoryService({ ...deps, textCollections });
+    expect((await service.continueListening({})).items).toEqual([]);
+    expect(textCollections.containerOf).not.toHaveBeenCalled();
+  });
+});
