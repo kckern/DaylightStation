@@ -121,4 +121,14 @@ describe('ScriptureResolver.search — the Bible still works, and the version ap
     // Fixture heading titles read "<slug> heading"; no book slug holds "heading".
     expect(ids(search('abraham-1 heading'))).toEqual(['scripture/pgp/lds/41717']);
   });
+
+  // scripture-guide's parser backtracks for seconds on a word-hyphen-number followed by
+  // more words ("abraham-1 heading" took 6.6 s, holding the event loop); the hyphen is
+  // read as a space before the reference is parsed.
+  it('a word-hyphen-number query answers in well under a second', () => {
+    const started = Date.now();
+    expect(ids(search('abraham-1 heading'))).toEqual(['scripture/pgp/lds/41717']);
+    expect(ids(search('1-nephi-2'))).toEqual(['scripture/bom/sebom/31123']);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
 });

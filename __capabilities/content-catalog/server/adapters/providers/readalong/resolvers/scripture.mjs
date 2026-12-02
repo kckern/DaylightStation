@@ -564,7 +564,11 @@ export const ScriptureResolver = {
 
     // 1. A full reference (scripture-guide only answers when a chapter is given).
     let ref = null;
-    try { ref = lookupReference(text); } catch { ref = null; }
+    // A hyphen between a word and a number is read as a space: scripture-guide's parser
+    // backtracks for seconds on "abraham-1 heading" (6.6 s, the event loop held), and
+    // "1-nephi-3" reads the same either way. Ranges ("3:16-18") are digit-digit, untouched.
+    const refText = text.replace(/(\p{L})-(\d)/gu, '$1 $2').replace(/(\d)-(\p{L})/gu, '$1 $2');
+    try { ref = lookupReference(refText); } catch { ref = null; }
     if (ref?.verse_ids?.length > 0) {
       // A reference that names a verse ("John 3:16", "1 Nephi 3:7"): scripture-guide's
       // canonical form carries a colon only then. The first chapter carries the verse id
