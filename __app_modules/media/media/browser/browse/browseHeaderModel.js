@@ -9,6 +9,19 @@ import { kindLabel, isBookLibrary as inBookLibrary } from "../../../../../__capa
 
 const PROXY_THUMB = (ratingKey) => `/api/v1/proxy/plex/library/metadata/${ratingKey}/thumb`;
 
+/** The item's own source: its `source`, else its id's prefix, else Plex. */
+function sourceOf(item) {
+  if (item?.source) return String(item.source);
+  const id = String(item?.id ?? '');
+  return id.includes(':') ? id.split(':')[0] : 'plex';
+}
+
+/** A parent key as a content id in the item's own source (a Libby part's book is `libby:loan/…`). */
+function qualifiedIn(source, key) {
+  const value = String(key);
+  return value.includes(':') ? value : `${source}:${value}`;
+}
+
 function typeOf(item) {
   return String(item?.type ?? item?.metadata?.type ?? '').toLowerCase() || null;
 }
@@ -73,8 +86,9 @@ export function parentOf(item) {
   const m = item.metadata ?? {};
   const type = typeOf(item);
   const person = isBookLibrary(item) ? 'Author' : 'Artist';
+  const source = sourceOf(item);
   const link = (ratingKey, title, role) => (ratingKey && title
-    ? { contentId: `plex:${ratingKey}`, title, role, thumbnail: PROXY_THUMB(ratingKey) }
+    ? { contentId: qualifiedIn(source, ratingKey), title, role, thumbnail: source === 'plex' ? PROXY_THUMB(ratingKey) : null }
     : null);
   if (type === 'track') return link(m.artistId ?? m.grandparentId, m.artist ?? m.grandparentTitle, person);
   if (type === 'album') return link(m.parentRatingKey ?? m.parentId, m.parentTitle, person);
@@ -92,7 +106,8 @@ export function ancestorsOf(item) {
   if (!item) return [];
   const m = item.metadata ?? {};
   const type = typeOf(item);
-  const at = (ratingKey, title) => (ratingKey && title ? { contentId: `plex:${ratingKey}`, title } : null);
+  const source = sourceOf(item);
+  const at = (ratingKey, title) => (ratingKey && title ? { contentId: qualifiedIn(source, ratingKey), title } : null);
   let chain = [];
   if (type === 'track') chain = [at(m.artistId ?? m.grandparentId, m.artist ?? m.grandparentTitle), at(m.albumId ?? m.parentId, m.album ?? m.parentTitle)];
   else if (type === 'episode') chain = [at(m.grandparentId ?? m.grandparentRatingKey, m.grandparentTitle), at(m.parentId ?? m.parentRatingKey, m.parentTitle)];
