@@ -769,3 +769,16 @@ $np-amber-ink: $on-accent;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+// A screen's play/pause asked but not yet reported (peek/intent.js), on the
+// Remote's play button and the handle's: a dashed ring in a solid colour
+// while it is pending; Lost draws the icon greyed, also solid. Sent (the
+// first 300 ms) has no ring.
+.np-icon-btn[data-intent='pending'],
+.np-icon-btn[data-intent='catching-up'] {
+  outline: 2px dashed var(--mantine-color-dark-2);
+  outline-offset: 2px;
+}
+.np-icon-btn[data-intent='lost'] {
+  color: var(--mantine-color-dark-3);
+}

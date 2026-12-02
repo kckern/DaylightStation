@@ -50,7 +50,9 @@ export function HomeTile({
   const { isStarting } = useStartingOn();
   const on = item?.id ? playingOnFor(item.id) : null;
   const starting = !!item?.id && isStarting(item.id);
-  const onLine = on ? `On ${on.name}` : null;
+  // The screen's play/pause gap speaks here ("Pausing Office…", "Office is
+  // still playing"); otherwise where it is on.
+  const onLine = on ? (on.cue ?? `On ${on.name}`) : null;
   // Watch marks: a show or season's unwatched count, or ✓ when all of it (or
   // this finished item) is watched.
   const unwatched = useUnwatchedCount(item);

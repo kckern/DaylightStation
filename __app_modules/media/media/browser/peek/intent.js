@@ -37,6 +37,11 @@ export const INTENT_BUFFERING_TIMEOUT_MS = 30_000;
 export const INTENT_WORDS_MS = 4_000;
 export const INTENT_CONTRADICT_AFTER_ACK_MS = 4_000;
 export const INTENT_TICK_MS = 100;
+// Ser: a press queued behind one still in flight (play/pause, volume,
+// toggles) is dropped once it is older than this, with DROPPED_WORDS.
+export const INTENT_SER_DROP_MS = 5_000;
+export const INTENT_SEND_DROPPED = 'INTENT_SEND_DROPPED';
+export const INTENT_DROPPED_WORDS = 'Too slow to send; try again';
 
 const SHOWS_INTENT = new Set(['sent', 'pending', 'catching-up', 'lost']);
 
@@ -142,9 +147,9 @@ export function createIntent({
       gap.appliedStamp = toMs(appliedAt);
     },
 
-    /** The screen refused the command. */
-    refused(at, token = null) {
-      if (owns(token)) contradict(at, 'refused');
+    /** The screen refused the command (or it was never sent: `reason` 'dropped'). */
+    refused(at, token = null, reason = 'refused') {
+      if (owns(token)) contradict(at, reason);
     },
 
     /** No ack came: lost while the screen cannot be reached, contradicted otherwise. */
@@ -282,10 +287,11 @@ export function createIntentStore({
     const v = slot.machine.view(at);
     const screen = nameOf(deviceId) || 'The screen';
     const words = slot.spec.words ?? {};
-    const say = (fn) => (typeof fn === 'function' ? fn({ value: v.target, actual: v.actual, screen, origin: v.origin }) : (fn ?? null));
+    const say = (fn) => (typeof fn === 'function' ? fn({ value: v.target, actual: v.actual, screen, origin: v.origin, reason: v.reason ?? null }) : (fn ?? null));
     const cue = v.phase === 'pending' ? say(words.pending)
       : v.phase === 'catching-up' ? (say(words.catchingUp) ?? 'Catching up…')
         : v.phase === 'lost' ? (say(words.lost) ?? `Can't reach ${screen} · trying`)
+          : v.phase === 'contradicted' && v.reason === 'dropped' ? (say(words.dropped) ?? INTENT_DROPPED_WORDS)
           : v.phase === 'contradicted' ? say(words.contradicted)
             : v.phase === 'changed-elsewhere' ? `Changed by ${v.origin?.name ?? 'someone else'}`
               : null;
@@ -397,6 +403,8 @@ export function createIntentStore({
           const t = nowFn();
           if (/ack-timeout/.test(String(error?.message ?? ''))) {
             slot.machine.unanswered(t, { reachable: reachable(fleetStore?.getEntry?.(deviceId)), token });
+          } else if (error?.code === INTENT_SEND_DROPPED) {
+            slot.machine.refused(t, token, 'dropped');
           } else {
             slot.machine.refused(t, token);
           }

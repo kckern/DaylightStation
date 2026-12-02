@@ -1,6 +1,7 @@
 import { buildCommandEnvelope } from '@shared-contracts/media/envelopes.mjs';
 import { createPositionChannel } from "../session/positionChannel.js";
 import { normalizePlaybackQualityChange, normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
+import { CONTROL_SPECS, createSerializer, playStateOf } from "./intentControls.js";
 
 function defaultUuid() {
   try { if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID(); } catch { /* noop */ }
@@ -8,9 +9,12 @@ function defaultUuid() {
 }
 
 /** Remote controller for another browser. State stays Fleet-owned; commands
- * use the registered stable client route and never touch a hardware API. */
+ * use the registered stable client route and never touch a hardware API.
+ * With `intentStore` (PeekProvider's), play/pause and Stop are intents
+ * (peek/intent.js) like a screen's, so every surface shows the same one. */
 export function createBrowserSessionController({
-  deviceId, callerDeviceId, fleetStore, correlator, randomUuid = defaultUuid,
+  deviceId, callerDeviceId, fleetStore, correlator, randomUuid = defaultUuid, intentStore = null,
+  nowFn = () => Date.now(),
 }) {
   if (!String(deviceId).startsWith('browser:')) throw new Error('browser deviceId required');
   const targetControlClientId = deviceId.slice('browser:'.length);
@@ -31,13 +35,50 @@ export function createBrowserSessionController({
   });
   const queue = (op, fields = {}) => send('queue', { op, ...fields });
 
+  // The intent store reads an `ack-timeout` as "no answer" (Lost while the
+  // browser can't be reached) and a rejection as refused; this route answers
+  // `{ ok: false }` and times out as `control-timeout`.
+  const intentSend = (action) => transport(action).then((ack) => {
+    if (ack?.ok === false) {
+      const error = new Error(ack.error ?? ack.code ?? 'ack-error');
+      if (ack.code) error.code = ack.code;
+      throw error;
+    }
+    return ack;
+  }, (error) => {
+    if (error?.message === 'control-timeout') throw new Error(`ack-timeout:${deviceId}`);
+    throw error;
+  });
+  const serialize = createSerializer({ nowFn });
+  const setPlayState = (target) => {
+    const action = target === 'playing' ? 'play' : 'pause';
+    if (!intentStore) return transport(action);
+    intentStore.reset(deviceId, 'stop');
+    return intentStore.open(deviceId, 'playState', {
+      ...CONTROL_SPECS.playState, value: target,
+      send: () => serialize(deviceId, 'playState', () => intentSend(action)),
+    });
+  };
+  const stop = () => {
+    if (!intentStore) return transport('stop');
+    intentStore.reset(deviceId, 'playState');
+    return intentStore.open(deviceId, 'stop', {
+      ...CONTROL_SPECS.stop, value: true,
+      send: () => intentSend('stop'),
+    });
+  };
+
   return {
     kind: 'remote-browser', id: deviceId,
     getSnapshot: snapshot,
     subscribe: fn => fleetStore.subscribeDevice(deviceId, entry => fn(entry?.snapshot ?? null)),
     position,
     transport: {
-      play: () => transport('play'), pause: () => transport('pause'), stop: () => transport('stop'),
+      play: () => setPlayState('playing'), pause: () => setPlayState('paused'),
+      toggle: () => setPlayState((intentStore
+        ? intentStore.valueOr(deviceId, 'playState', playStateOf(snapshot()?.state))
+        : playStateOf(snapshot()?.state)) === 'playing' ? 'paused' : 'playing'),
+      stop,
       seekAbs: seconds => transport('seekAbs', seconds), seekRel: delta => transport('seekRel', delta),
       goLive: () => transport('goLive'),
       skipNext: () => transport('skipNext'), skipPrev: () => transport('skipPrev'),

@@ -16,6 +16,12 @@
 //
 // Tapping the title opens that screen's full controls; the bar steps aside
 // while those are open, so it never duplicates them.
+//
+// Pause / Resume and Stop are the screen's intents (peek/intent.js), shared
+// with Peek, the fleet and the Home rows: the bar shows the asked state at
+// once, a quiet ring while it is pending, "Can't reach <screen> · trying"
+// while the screen is out of touch (the bar stays for it), and plain words
+// ("<screen> is still paused", "<screen> didn't stop") when it did not happen.
 import React, { useContext, useEffect, useRef } from 'react';
 import { UnstyledButton } from '@mantine/core';
 import {
@@ -25,6 +31,8 @@ import {
 import { useFleetContext } from "../fleet/useFleetContext.js";
 import { useDevice } from "../fleet/useDevice.js";
 import { PeekContext } from "../peek/PeekContext.js";
+import { useIntent } from "../peek/useIntent.js";
+import { playStateOf } from "../peek/intentControls.js";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { useCastTarget } from "../cast/useCastTarget.js";
@@ -48,9 +56,33 @@ function hasNextIn(snapshot) {
   return index >= 0 && (index < items.length - 1 || (repeat === 'all' && items.length > 1));
 }
 
+const OPEN_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
+
+/**
+ * The screen's play state as the bar draws it: the asked one while its intent
+ * is open, else the reported one; `cue` is the gap's words (none while sent).
+ */
+function usePlayStateView(deviceId, snapshot) {
+  const play = useIntent(deviceId, 'playState');
+  const stop = useIntent(deviceId, 'stop');
+  const state = play?.showIntent ? play.value : (snapshot?.state ?? null);
+  const playCue = play && play.state !== 'idle' && play.state !== 'sent' ? play.cue : null;
+  const cue = (stop?.state === 'contradicted' ? stop.cue : null) ?? playCue ?? null;
+  return { state, cue, phase: play?.state ?? 'idle', stopPhase: stop?.state ?? 'idle' };
+}
+
+/** A stop the screen did not carry out brings the bar back, with its words. */
+function useStopContradicted(deviceId, stopPhase, stops) {
+  useEffect(() => {
+    if (stopPhase === 'contradicted' && stops.get(deviceId)) stops.dismiss(deviceId);
+  }, [deviceId, stopPhase, stops]);
+}
+
 /** pause / next / stop on the screen's own session controller. */
-function SessionButtons({ deviceId, name, snapshot, controller, onStopped }) {
-  const playing = snapshot?.state === 'playing' || snapshot?.state === 'buffering' || !snapshot?.state;
+function SessionButtons({ deviceId, name, snapshot, controller, onStopped, view }) {
+  const shown = view?.state ?? snapshot?.state;
+  const playing = !shown || playStateOf(shown) === 'playing';
+  const intentPhase = OPEN_PHASES.has(view?.phase) ? view.phase : undefined;
   const run = (action, invoke) => {
     mediaLog.screenHandleCommand({ deviceId, action });
     let result;
@@ -67,6 +99,7 @@ function SessionButtons({ deviceId, name, snapshot, controller, onStopped }) {
         className={`np-icon-btn np-icon-btn--primary${playing ? '' : ' mini-resume'}`}
         data-testid="screen-handle-toggle"
         aria-label={playing ? `Pause ${name}` : `Resume ${name}`}
+        data-intent={intentPhase}
         disabled={!controller}
         onClick={() => run(playing ? 'pause' : 'play', () => (playing ? transport.pause?.() : transport.play?.()))}
       >
@@ -137,6 +170,8 @@ function PlayBar({ record }) {
   const seenActiveRef = useRef(false);
   const view = handlePlayView({ record, entry, seenActive: seenActiveRef.current });
   const stops = useHandleStops();
+  const playView = usePlayStateView(deviceId, snapshot);
+  useStopContradicted(deviceId, playView.stopPhase, stops);
   if (view.status === 'playing' || view.status === 'paused') {
     if (snapshot?.currentItem) seenActiveRef.current = true;
   }
@@ -217,7 +252,7 @@ function PlayBar({ record }) {
     );
   }
 
-  const stateLine = snapshot?.state ? (playbackStateLabel(snapshot.state) || 'Playing') : 'Playing';
+  const stateLine = playView.cue ?? (playView.state ? (playbackStateLabel(playView.state) || 'Playing') : 'Playing');
   return (
     <Bar deviceId={deviceId} status={view.status} title={title} name={name} onOpen={open} stateLine={stateLine}>
       {record.startOver === true && typeof outcomes?.startOver === 'function' && (
@@ -225,7 +260,7 @@ function PlayBar({ record }) {
           <IconRotate size={16} aria-hidden /> Start over
         </UnstyledButton>
       )}
-      <SessionButtons deviceId={deviceId} name={name} snapshot={snapshot} controller={controller} onStopped={dismiss} />
+      <SessionButtons deviceId={deviceId} name={name} snapshot={snapshot} controller={controller} onStopped={dismiss} view={playView} />
     </Bar>
   );
 }
@@ -259,6 +294,8 @@ function HandleBar({ deviceId, why }) {
   const item = snapshot?.currentItem ?? null;
   const name = deviceName(device, deviceId);
   const stops = useHandleStops();
+  const playView = usePlayStateView(deviceId, snapshot);
+  useStopContradicted(deviceId, playView.stopPhase, stops);
   const shownRef = useRef(false);
   useEffect(() => {
     if (shownRef.current) return undefined;
@@ -273,9 +310,9 @@ function HandleBar({ deviceId, why }) {
   if (handleSuppressed(stops.get(deviceId), snapshot)) return null;
   const title = presentTitle(item) ?? item.contentId;
   return (
-    <Bar deviceId={deviceId} status={snapshot.state === 'paused' ? 'paused' : 'playing'} title={title} name={name}
-      stateLine={playbackStateLabel(snapshot.state)} onOpen={() => push('peek', { deviceId })}>
-      <SessionButtons deviceId={deviceId} name={name} snapshot={snapshot} controller={peek?.getController?.(deviceId) ?? null} />
+    <Bar deviceId={deviceId} status={playView.state === 'paused' ? 'paused' : 'playing'} title={title} name={name}
+      stateLine={playView.cue ?? playbackStateLabel(playView.state)} onOpen={() => push('peek', { deviceId })}>
+      <SessionButtons deviceId={deviceId} name={name} snapshot={snapshot} controller={peek?.getController?.(deviceId) ?? null} view={playView} />
     </Bar>
   );
 }
@@ -290,13 +327,21 @@ export function ScreenHandle() {
   const devices = fleet?.devices ?? [];
   // Re-render as screens report: the bar appears and disappears with their state.
   const watched = [lastSteeredId, ...(targetIds ?? [])].filter(Boolean);
+  const intents = peek?.intents ?? null;
   const [, force] = React.useReducer((n) => n + 1, 0);
   useEffect(() => {
     if (!store?.subscribeDevice) return undefined;
-    const unsubs = [...new Set(watched)].map((id) => store.subscribeDevice(id, force));
+    const ids = [...new Set(watched)];
+    const unsubs = [
+      ...ids.map((id) => store.subscribeDevice(id, force)),
+      ...(intents?.subscribe ? ids.map((id) => intents.subscribe(id, force)) : []),
+    ];
     return () => unsubs.forEach((unsub) => unsub?.());
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the ids
-  }, [store, watched.join('|')]);
+  }, [store, intents, watched.join('|')]);
+  // A screen out of touch while a play/pause is open keeps its bar, so the
+  // asked state shows greyed with "Can't reach <screen> · trying".
+  const heldOpen = (id) => intents?.view?.(id, 'playState')?.showIntent === true;
   const stops = useHandleStops();
   const failedStop = stops.firstFailed();
   if (failedStop) return <StopFailedBar key={`stop-${failedStop.deviceId}`} stop={failedStop} stops={stops} />;
@@ -305,7 +350,10 @@ export function ScreenHandle() {
   const picked = pickHandleScreen({
     lastSteeredId,
     aimIds: targetIds ?? [],
-    entryFor: (id) => store?.getEntry?.(id) ?? null,
+    entryFor: (id) => {
+      const entry = store?.getEntry?.(id) ?? null;
+      return entry?.offline && heldOpen(id) ? { ...entry, offline: false } : entry;
+    },
     isLocal: (id) => devices.find((d) => d.id === id)?.isLocal === true,
   });
   if (!picked) return null;

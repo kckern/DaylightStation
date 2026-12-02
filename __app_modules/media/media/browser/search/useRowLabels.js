@@ -46,7 +46,8 @@ export function useRowExtras() {
     const on = playingOnFor(item.id);
     const playingOn = on ? {
       // The row's own line says where ("On Office Screen"); the button is the verb.
-      onLine: `On ${on.name}`,
+      // While a pause or resume there is open, its words ("Pausing Office…").
+      onLine: on.cue ?? `On ${on.name}`,
       text: on.paused ? 'Resume' : 'Pause',
       paused: on.paused,
       toggleLabel: `${on.paused ? 'Resume' : 'Pause'} ${item.title ?? 'it'} on ${on.name}`,

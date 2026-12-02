@@ -195,9 +195,42 @@ send, words })`; adopting another control is that call plus its tolerance.
   speed equal). A fresh report that still differs 4 s after the ack, a refused
   ack, or 15 s (30 s while buffering) contradicts it. The newest intent replaces
   the older one silently; a late answer to the older command is ignored.
+- **Per-control specs** live in `peek/intentControls.js`: `CONTROL_SPECS[control]
+  = { read(snap), matches(actual, target), words: { pending, contradicted } }`,
+  opened as `store.open(deviceId, control, { ...CONTROL_SPECS[control], value,
+  send })`. Words name the screen through the store's `nameOf` ("Office is
+  still paused").
+- **Ser.** `serialize(deviceId, control, fn)` (same file) keeps one send in
+  flight per screen and control; of the presses made meanwhile only the newest
+  is sent once it settles, and one queued longer than 5 s is dropped: its
+  intent reads "Too slow to send; try again". Play/pause and the music's
+  play/pause use it (volume and toggles will).
 - **Wired** for seek (drag and keyboard), the ±10 s steps (they step from the
-  held target, `intent.value ?? actual`) and speed. Play/pause, volume, queue
-  edits and the rest adopt the same store later.
+  held target, `intent.value ?? actual`), speed, and:
+  - **Play/pause** (`playState`, `'playing' | 'paused'`; equal, with buffering
+    and stalled counting as playing) on every surface that shows a screen:
+    the Remote's play button, the bottom-bar handle, the Devices card, the
+    Home "Playing now" row, and "On <screen>" Pause / Resume on tiles, the
+    info view and search rows (`fleet/usePlayingOn.js`). All read the one
+    intent, so a press on any of them shows on the others at once and
+    supersedes theirs; `transport.toggle()` toggles from the open intent, so
+    two quick taps send pause then play. Nothing is disabled while it is
+    open. The button carries `data-intent` (a dashed ring while pending, grey
+    while Lost), the handle and the card say the cue ("Pausing Office…",
+    "Can't reach Office · trying"), and a refused or unmet one says "Office is
+    still playing" / "Office is still paused". The handle stays up while a
+    screen it is pausing is out of touch.
+  - **Stop** (`stop`, `true`; met when nothing is current or the screen
+    reports stopped / idle) on the same surfaces: the Home row hides at once,
+    the card drops its transport buttons, the handle goes (handleStop.js), and
+    a stop the screen did not carry out brings them back with "Office didn't
+    stop". A play or pause ends an open stop quietly, and a stop an open
+    play/pause.
+  - **The music behind a slideshow**, its play/pause (`music`, from
+    `snapshot.controls.musicBehind.state`).
+  Peek no longer predicts play/pause or locks Stop through `useStatusOverlay`
+  (that hook stays for the playback-hub admin, and for Peek's Next/Prev until
+  they move). Volume, queue edits and the rest adopt the same store later.
 - **Seek bar.** While a seek is held the bar, thumb and elapsed time show the
   target (counting on while the screen plays), the cue takes the time-remaining
   slot, and the elapsed time pulses softly (a step between two solid colours,
@@ -964,8 +997,9 @@ phone widget's states in the cast-to-speaker spec
 Logs: `screen-handle.play-state` (`status` starting / playing / paused / failed
 / preempted / ended, with the outcome `phase`), `screen-handle.retry`,
 `screen-handle.play-here`, `picker.volume-step` / `picker.volume-failed`,
-`playing-on.command` / `playing-on.failed` (pause, play, startOver, open),
-`shortcut.space-toggle` / `shortcut.space-toggle-failed`.
+`playing-on.command` / `playing-on.failed` (pause, play, toggle, startOver, open),
+`fleet.command-failed` (a Devices card's Pause / Resume / Stop; its words come
+from the intent), `shortcut.space-toggle` / `shortcut.space-toggle-failed`.
 
 ### Long lists
 

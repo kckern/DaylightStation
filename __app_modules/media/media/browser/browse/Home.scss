@@ -143,6 +143,8 @@
 }
 
 .home-now-line--starting { color: var(--media-text); }
+// A pause, resume or stop on that screen that is pending or did not happen (peek/intent.js).
+.home-now-line--intent { color: var(--media-text); }
 
 .home-now-progress {
   display: flex;

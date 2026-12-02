@@ -11,6 +11,10 @@
 // activity and has no controls: that app owns what happens next.
 // A screen a start is still on its way to reads as the cast code says it
 // ("Starting on Kitchen speaker…", cast/useStartingOn.js) until it reports.
+// Pause / Resume and Stop are the screen's intents (peek/intent.js), shared
+// with every other surface: the label is the asked state, a Stop hides the
+// row at once, and a stop or pause the screen did not carry out brings the
+// row back with words ("Office didn't stop").
 import React, { useContext, useMemo, useSyncExternalStore } from 'react';
 import { Button, Progress, Title } from '@mantine/core';
 import {
@@ -19,6 +23,8 @@ import {
 import { useNav } from "../shell/NavProvider.jsx";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { usePlayingOn } from "../fleet/usePlayingOn.js";
+import { useIntent } from "../peek/useIntent.js";
+import { playStateOf } from "../peek/intentControls.js";
 import AudienceRow from "../fleet/AudienceRow.jsx";
 import { useMoveHere } from "../household/useMoveHere.js";
 import { useStartingOn } from "../cast/useStartingOn.js";
@@ -62,7 +68,11 @@ function PlayingNowRow({ entry, position, device, fleetEntry, startedBy, startin
   const screen = nameFor(entry.deviceId) ?? 'another screen';
   const snap = !fleetEntry?.offline ? fleetEntry?.snapshot ?? null : null;
   const live = Boolean(snap && ON_STATES.has(snap.state) && (!snap.currentItem?.contentId || snap.currentItem.contentId === entry.contentId));
-  const paused = snap?.state === 'paused';
+  const playIntent = useIntent(deviceId, 'playState');
+  const stopIntent = useIntent(deviceId, 'stop');
+  const paused = (playIntent?.showIntent ? playIntent.value : playStateOf(snap?.state)) === 'paused';
+  const words = (stopIntent?.state === 'contradicted' ? stopIntent.cue : null)
+    ?? (playIntent && playIntent.state !== 'idle' && playIntent.state !== 'sent' ? playIntent.cue : null);
   const activity = appActivity({ appScreen: device?.appScreen ?? null, surface: startedBy?.surface ?? null });
   const itemTitle = presentTitle(entry) ?? entry.title ?? 'Something';
   const title = activity ?? itemTitle;
@@ -98,6 +108,9 @@ function PlayingNowRow({ entry, position, device, fleetEntry, startedBy, startin
   const command = (action) => mediaLog.homePlayingNowCommand({ deviceId, action, contentId: entry.contentId ?? null });
   const describedBy = `${titleId} ${whereId}`;
 
+  // Stopped from here: gone at once, back only if the screen did not stop.
+  if (stopIntent?.showIntent) return null;
+
   return (
     <li className={`home-now-row${activity ? ' home-now-row--app' : ''}`} data-testid={testId} data-app={activity ? 'true' : undefined}>
       <div className="home-now-picture" aria-hidden>
@@ -114,6 +127,9 @@ function PlayingNowRow({ entry, position, device, fleetEntry, startedBy, startin
               {left && <span className="home-now-left" data-testid={`${testId}-left`}>{left}</span>}
             </span>
           )}
+        {words && (
+          <span className="home-now-line home-now-line--intent" data-testid={`${testId}-intent`} role="status" aria-live="polite">{words}</span>
+        )}
         <AudienceRow audience={audience} deviceId={deviceId} />
       </div>
       <div className="home-now-actions">

@@ -238,6 +238,9 @@ describe('RemoteSessionController', () => {
     expect(onSteeringActivity).not.toHaveBeenCalled();
   });
 
+  // Ser (peek/intentControls.js): a Play pressed while another is in flight
+  // waits for it, so the older completion always lands first and cannot
+  // overwrite the newer Play's steering.
   it('does not let an older in-flight Play completion overwrite a newer pending Play', async () => {
     const pendingHttp = [];
     const onSteeringActivity = vi.fn();
@@ -257,11 +260,14 @@ describe('RemoteSessionController', () => {
       snapshot: { sessionId: 'session-b', state: 'paused', currentItem: { contentId: 'plex:b', queueItemId: 'queue-b' } },
     });
     const second = ctl.transport.play();
+    expect(pendingHttp).toHaveLength(1); // queued behind the first
+    pendingHttp[0]({ ok: true });
+    await first;
+    await Promise.resolve();
+    expect(pendingHttp).toHaveLength(2);
     ackRouter.resolve({ commandId: 'cmd-2', ok: true });
     pendingHttp[1]({ ok: true });
     await second;
-    pendingHttp[0]({ ok: true });
-    await first;
 
     fleetStore.receive({
       deviceId: 'tv',

@@ -255,6 +255,8 @@ export const mediaLog = {
   // Addendum item 5: an item already on a screen — Pause / Open / Start over there.
   playingOnCommand:       info('playing-on.command'),
   playingOnFailed:        warn('playing-on.failed'),
+  // A fleet card's Pause / Resume / Stop that failed (its words come from the intent).
+  fleetCommandFailed:     warn('fleet.command-failed'),
   // Addendum item 8: Space plays / pauses the current session.
   spaceToggle:            info('shortcut.space-toggle'),
   spaceToggleFailed:      warn('shortcut.space-toggle-failed'),

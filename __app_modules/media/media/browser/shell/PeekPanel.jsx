@@ -16,6 +16,7 @@ import mediaLog from "../logging/mediaLog.js";
 import { deviceName, deviceLocation } from "../fleet/deviceDisplay.js";
 import { DeviceIcon } from "../fleet/DeviceIcon.jsx";
 import { useStatusOverlay } from "../../../../../frontend/src/hooks/useStatusOverlay.js";
+import { useIntent } from "../peek/useIntent.js";
 import { useNav } from "./NavProvider.jsx";
 import { QueuePanel } from "./QueuePanel.jsx";
 import { SeekBar } from "./SeekBar.jsx";
@@ -89,8 +90,16 @@ export function PeekPanel({ deviceId }) {
     () => new Map([[deviceId, realSnap ?? {}]]),
     [deviceId, realSnap],
   );
-  const { statusView, predict, pending } = useStatusOverlay(realMap);
-  const snap = statusView.get(deviceId);
+  const { statusView, pending } = useStatusOverlay(realMap);
+  // Play/pause is the screen's intent (peek/intent.js), shared with the
+  // handle, the fleet and the Home rows: the asked state shows until the
+  // screen reports it, a newer press supersedes, nothing is disabled.
+  const playIntent = useIntent(deviceId, 'playState');
+  const overlaid = statusView.get(deviceId);
+  const snap = useMemo(
+    () => (playIntent?.showIntent && overlaid ? { ...overlaid, state: playIntent.value } : overlaid),
+    [overlaid, playIntent],
+  );
 
   const itemTitle = snap?.currentItem?.title ?? snap?.currentItem?.contentId ?? null;
   const heroIndex = snap?.queue?.currentIndex ?? -1;
@@ -101,7 +110,7 @@ export function PeekPanel({ deviceId }) {
   const statusLine = remoteStatusLine(snap?.state, itemTitle);
   const location = deviceLocation(device);
   const pendingFields = snap?._pending;
-  const statePending = pendingFields?.has('state');
+  const statePending = playIntent?.showIntent === true;
   const currentItemPending = pendingFields?.has('currentItem');
   const availability = useMemo(() => {
     if (entry?.offline) return { available: false, reason: 'This device is offline' };
@@ -114,29 +123,24 @@ export function PeekPanel({ deviceId }) {
   // when an optimistic remote command cannot be confirmed; swallowing it here
   // would make a rejected command look like success.
   const handleCommand = useCallback((action, invoke) => {
-    if (action === 'play') predict(deviceId, { state: 'playing' });
-    if (action === 'pause') predict(deviceId, { state: 'paused' });
     if (action === 'stop') {
-      // Stop takes as long as the screen takes: say it is pending at once rather than looking unchanged (STEER.3a/AC3).
-      pending(deviceId, ['state']);
+      // Stop is an intent in the controller ("Stopping Office…" until the
+      // screen reports it, STEER.3a/AC3); the queue-kept note follows it.
       const result = invoke();
       noteStop(result);
       return result;
     }
-    // A seek, a ±10 s and a speed change are intents in the controller
-    // (peek/intent.js): the bar shows the target until the screen reports it,
-    // and a newer drag replaces the older one rather than waiting.
+    // Play/pause, a seek, a ±10 s and a speed change are intents in the
+    // controller (peek/intent.js): the bar shows the target until the screen
+    // reports it, and a newer press replaces the older one rather than waiting.
     if (action === 'skipNext' || action === 'skipPrev') pending(deviceId, ['currentItem']);
     return invoke();
-  }, [deviceId, noteStop, pending, predict]);
+  }, [deviceId, noteStop, pending]);
 
   const pendingActions = useMemo(() => ({
-    play: statePending,
-    pause: statePending,
-    stop: statePending,
     skipNext: currentItemPending,
     skipPrev: currentItemPending,
-  }), [currentItemPending, statePending]);
+  }), [currentItemPending]);
 
   return (
     <Stack data-testid="peek-panel" className="peek-panel" gap="sm">

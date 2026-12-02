@@ -121,3 +121,9 @@
   display: flex;
   align-items: center;
 }
+
+// A screen's play/pause or Stop gap on its fleet card (peek/intent.js): the
+// pending cue, "Can't reach … · trying", or the words when it did not happen.
+.fleet-card-intent {
+  color: var(--mantine-color-dark-1);
+}

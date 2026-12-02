@@ -9,6 +9,7 @@ import { createPositionChannel } from "../session/positionChannel.js";
 import { createPositionClock, clockAt } from "./positionClock.js";
 import { createIntentStore, seekMatches, rateMatches } from "./intent.js";
 import { logIntentEvent } from "./intentLog.js";
+import { CONTROL_SPECS, createSerializer, playStateOf } from "./intentControls.js";
 import { formatTime } from "../shell/formatTime.js";
 import { playbackRateLabel } from "../shell/stateCopy.js";
 import { addResultFromSnapshot } from "../session/queueOps.js";
@@ -342,6 +343,32 @@ export function createRemoteSessionController({
     return send('POST', `${base}/transport`, { action, ...(value !== undefined ? { value } : {}), ...(extra ?? {}) }, action);
   };
 
+  // Play/pause and Stop are intents (peek/intent.js, specs in
+  // peek/intentControls.js): every surface shows the asked state until the
+  // screen reports it. Play/pause sends are serialized (Ser): one in flight,
+  // only the newest press queued behind it.
+  const serialize = createSerializer({ nowFn });
+  const setPlayState = (target) => {
+    // A play or pause after a Stop is the newer intent: the stop's gap ends quietly.
+    store.reset(deviceId, 'stop');
+    return store.open(deviceId, 'playState', {
+      ...CONTROL_SPECS.playState,
+      value: target,
+      send: () => serialize(deviceId, 'playState', () => transportPost(target === PLAYING ? 'play' : 'pause')),
+    });
+  };
+  const togglePlayState = () => setPlayState(
+    store.valueOr(deviceId, 'playState', playStateOf(snapshot()?.state)) === PLAYING ? 'paused' : PLAYING,
+  );
+  const stopIntent = (opts) => {
+    store.reset(deviceId, 'playState');
+    return store.open(deviceId, 'stop', {
+      ...CONTROL_SPECS.stop,
+      value: true,
+      send: () => transportPost('stop', undefined, typeof opts?.keepMusic === 'boolean' ? { keepMusic: opts.keepMusic } : null),
+    });
+  };
+
   const observeQueueAdd = (input) => {
     const before = snapshot();
     const beforeLength = before?.queue?.items?.length ?? 0;
@@ -461,11 +488,13 @@ export function createRemoteSessionController({
     },
 
     transport: {
-      play: () => transportPost('play'),
-      pause: () => transportPost('pause'),
+      play: () => setPlayState(PLAYING),
+      pause: () => setPlayState('paused'),
+      // From what the surfaces show: the open intent, else the screen's state.
+      toggle: togglePlayState,
       // `keepMusic` is the sender's explicit answer to "Keep the music?" for a
       // slideshow with music behind it; omitted, the screen infers from origin.
-      stop: (opts) => transportPost('stop', undefined, typeof opts?.keepMusic === 'boolean' ? { keepMusic: opts.keepMusic } : null),
+      stop: stopIntent,
       seekAbs: (seconds) => seekTo(clampToItem(Number(seconds) || 0), () => transportPost('seekAbs', seconds)),
       // A relative step starts from what the bar shows: the held intent while
       // one is open, else the screen's clock (intent.value ?? actual).
@@ -560,9 +589,18 @@ export function createRemoteSessionController({
         ...(audio !== undefined ? { audio } : {}), ...(subtitle !== undefined ? { subtitle } : {}),
       }, 'setTracks'),
       closeBrief: () => send('POST', `${base}/brief/close`, {}, 'closeBrief'),
-      musicBehind: (op, { contentId, title } = {}) => send('POST', `${base}/music-behind`, {
-        op, ...(contentId ? { contentId } : {}), ...(title ? { title } : {}),
-      }, 'musicBehind'),
+      musicBehind: (op, { contentId, title } = {}) => {
+        const post = () => send('POST', `${base}/music-behind`, {
+          op, ...(contentId ? { contentId } : {}), ...(title ? { title } : {}),
+        }, 'musicBehind');
+        // The music's play/pause is an intent of its own, keyed 'music'.
+        if (op !== 'play' && op !== 'pause') return post();
+        return store.open(deviceId, 'music', {
+          ...CONTROL_SPECS.music,
+          value: op === 'play' ? PLAYING : 'paused',
+          send: () => serialize(deviceId, 'music', post),
+        });
+      },
     },
 
     quality: {

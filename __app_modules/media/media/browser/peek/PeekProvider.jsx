@@ -128,7 +128,7 @@ export function PeekProvider({ children }) {
       ctl = deviceId.startsWith('browser:')
         ? createBrowserSessionController({
           deviceId, callerDeviceId: fleet.identity?.deviceId,
-          fleetStore, correlator: registration.correlator,
+          fleetStore, correlator: registration.correlator, intentStore,
         })
         : createRemoteSessionController({
           deviceId, fleetStore, ackRouter, onSteeringActivity: recordSteeringActivity, intentStore,

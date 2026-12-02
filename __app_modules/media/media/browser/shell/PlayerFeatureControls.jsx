@@ -30,6 +30,7 @@ import { TopMoreMenu } from '@/lib/ui/TopMore.jsx';
 import { trackLanguages, trackLanguageRank } from "./trackLanguages.js";
 import "./PlayerFeatureControls.scss";
 import { lockedControls } from "../controller/lockedControls.js";
+import { useIntent } from "../peek/useIntent.js";
 
 // Off, the current track and the three in the languages used last; the rest under More.
 const TRACKS_SHOWN = 3;
@@ -226,6 +227,12 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
   const showAudio = withTracks && available.showAudio;
   const slideshow = isSlideshowItem(currentItem);
   const music = f.musicBehind;
+  // On a screen the music's play/pause is an intent keyed 'music'
+  // (peek/intent.js): the asked state shows until the screen reports it, and
+  // a second tap toggles from it. This device's own music has no gap.
+  const musicIntent = useIntent(f.isLocal ? null : target?.deviceId, 'music');
+  const musicPlaying = (musicIntent?.showIntent ? musicIntent.value : music?.state) === 'playing';
+  const musicWords = musicIntent && musicIntent.state !== 'idle' && musicIntent.state !== 'sent' ? musicIntent.cue : null;
 
   if (!showSubs && !showAudio && !slideshow && !music && !f.brief) return null;
 
@@ -249,15 +256,16 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
         </Group>
       )}
       {music ? (
-        <Group className="pf-row pf-music" gap="sm" justify="center" data-testid="pf-music" data-music-state={music.state}>
+        <Group className="pf-row pf-music" gap="sm" justify="center" data-testid="pf-music" data-music-state={musicPlaying ? 'playing' : music.state}>
           <IconMusic size={16} aria-hidden="true" />
           {/* Named, so its Stop is never mistaken for the slideshow's. */}
           <Text size="sm" c="dimmed">Music behind</Text>
           <Text size="sm" className="pf-music-title" data-testid="pf-music-title">{music.trackTitle ?? music.title ?? 'Music'}</Text>
-          <Button size="sm" variant="default" data-testid="pf-music-toggle" aria-label={music.state === 'playing' ? 'Pause music' : 'Play music'}
-            onClick={() => run('music-behind', music.state === 'playing' ? 'pause' : 'play',
-              () => f.musicBehindCommand(music.state === 'playing' ? 'pause' : 'play'))}>
-            {music.state === 'playing' ? <IconPlayerPauseFilled size={16} /> : <IconPlayerPlayFilled size={16} />}
+          <Button size="sm" variant="default" data-testid="pf-music-toggle" aria-label={musicPlaying ? 'Pause music' : 'Play music'}
+            data-intent={musicIntent?.showIntent ? musicIntent.state : undefined}
+            onClick={() => run('music-behind', musicPlaying ? 'pause' : 'play',
+              () => f.musicBehindCommand(musicPlaying ? 'pause' : 'play'))}>
+            {musicPlaying ? <IconPlayerPauseFilled size={16} /> : <IconPlayerPlayFilled size={16} />}
           </Button>
           <Button size="sm" variant="default" data-testid="pf-music-next" aria-label="Next song"
             onClick={() => run('music-behind', 'next', () => f.musicBehindCommand('next'))}>
@@ -283,6 +291,7 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
         }}
       />
       {feedback && <div className="pf-feedback" role="status" data-testid="pf-feedback">{feedback}</div>}
+      {!feedback && musicWords && <div className="pf-feedback" role="status" data-testid="pf-music-words">{musicWords}</div>}
     </div>
   );
 }

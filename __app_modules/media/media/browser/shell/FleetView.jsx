@@ -10,6 +10,9 @@
 // recent rename (RQ-HOUSE-06) and Stop "and turn the screen off" where the
 // screen supports it (RQ-STEER-11). The view offers Pause all / Stop all /
 // Resume all (RQ-STEER-13) and leads to screen admin and routine history.
+// A card's Pause / Resume and Stop are the screen's intents (peek/intent.js),
+// the same ones its handle and Peek show: the asked state at once, then the
+// screen's answer, with plain words when it did not happen.
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Title, Text, Badge, Button, Progress, Group, Alert, Stack } from '@mantine/core';
 import { IconDeviceRemote, IconAlertCircle, IconPlayerPlay, IconPlayerPauseFilled, IconDevices, IconHistory, IconArrowBarToDown } from '@tabler/icons-react';
@@ -21,6 +24,7 @@ import { DeviceIcon } from "../fleet/DeviceIcon.jsx";
 import AudienceRow from "../fleet/AudienceRow.jsx";
 import { useNav } from "./NavProvider.jsx";
 import { usePeek } from "../peek/usePeek.js";
+import { useIntent } from "../peek/useIntent.js";
 import { stateColor } from "../theme/mediaTheme.js";
 import { deviceStateLabel } from "./stateCopy.js";
 import Skeleton from '@/lib/ui/Skeleton.jsx';
@@ -61,10 +65,17 @@ function FleetCard({ deviceId, startStatus, startedBy }) {
   // uncertainty mergeCanonicalFleetState applies to physical screens) is
   // what the list sorts by — the card must read the same, not the raw
   // snapshot. The offline label still wins below.
-  const devState = device?.state ?? snap?.state ?? 'unknown';
+  const reportedState = device?.state ?? snap?.state ?? 'unknown';
+  // The asked play state while its intent is open (every surface shows it).
+  const playIntent = useIntent(deviceId, 'playState');
+  const stopIntent = useIntent(deviceId, 'stop');
+  const stopping = stopIntent?.showIntent === true;
+  const devState = playIntent?.showIntent && ACTIVE_STATES.has(reportedState) ? playIntent.value : reportedState;
+  const intentWords = (stopIntent && stopIntent.state !== 'idle' && stopIntent.state !== 'sent' ? stopIntent.cue : null)
+    ?? (playIntent && playIntent.state !== 'idle' && playIntent.state !== 'sent' ? playIntent.cue : null);
   const item = snap?.currentItem;
   const duration = item?.duration ?? 0;
-  const isActive = !offline && ACTIVE_STATES.has(devState);
+  const isActive = !offline && !stopping && ACTIVE_STATES.has(devState);
   const isPaused = devState === 'paused';
   const location = deviceLocation(device);
   const name = deviceName(device, deviceId);
@@ -76,9 +87,12 @@ function FleetCard({ deviceId, startStatus, startedBy }) {
   // Stopping a slideshow with music behind asks "Keep the music?" here too,
   // and the answer rides the stop command (never inferred from who sent it).
   const [guardStop, stopGuardDialog] = useSlideshowStopGuard({ deviceId }, snap ?? null, { available: isActive });
+  // A failure is the intent's to say (Contradicted / Lost words below); the
+  // rejection is logged here, never swallowed silently.
   const sendTransport = (action, opts) => {
-    const result = getController(deviceId)?.transport?.[action]?.(opts);
-    result?.catch?.(() => {});
+    let result;
+    try { result = getController(deviceId)?.transport?.[action]?.(opts); } catch (error) { result = Promise.reject(error); }
+    result?.catch?.((error) => mediaLog.fleetCommandFailed({ deviceId, action, error: error?.message ?? String(error) }));
   };
 
   return (
@@ -105,6 +119,9 @@ function FleetCard({ deviceId, startStatus, startedBy }) {
         </span>
         {entry?.isStale && <Badge size="xs" color="yellow" variant="light" className="fleet-card-stale">Out of date</Badge>}
       </div>
+      {intentWords && (
+        <Text size="xs" className="fleet-card-intent" data-testid={`fleet-intent-${deviceId}`} role="status" aria-live="polite">{intentWords}</Text>
+      )}
       {entry?.isStale && (
         <Text data-testid={`fleet-uncertain-${deviceId}`} size="xs" c="yellow">
           Last heard {entry.lastSeenAt ? new Date(entry.lastSeenAt).toLocaleString() : 'at an unknown time'}; control results may not be confirmed.

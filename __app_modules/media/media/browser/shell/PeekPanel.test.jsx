@@ -188,14 +188,18 @@ describe('PeekPanel shared target controls', () => {
     expect(screen.queryByTestId('peek-volume')).toBeNull();
   });
 
-  it('keeps the remote pending adapter and reports an ambiguous rejection without false success', async () => {
+  // Play/pause is the controller's intent (peek/intent.js, the
+  // remotePlayState.intent spec): the panel no longer predicts it through
+  // the status overlay, and the button is never disabled while it is open.
+  it('sends play/pause to the controller (no overlay prediction) and reports an ambiguous rejection without false success', async () => {
     transport.pause.mockRejectedValueOnce(new Error('ack timeout'));
     renderPeekPanel();
 
     fireEvent.click(screen.getByTestId('np-toggle'));
 
-    expect(predict).toHaveBeenCalledWith('tv-1', { state: 'paused' });
+    expect(predict).not.toHaveBeenCalled();
     expect(transport.pause).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('np-toggle')).toBeEnabled();
     expect(await screen.findByTestId('np-command-feedback')).toHaveTextContent('Could not confirm change');
     expect(screen.queryByText('Not sent')).toBeNull();
   });
@@ -327,12 +331,14 @@ describe('PeekPanel screen switcher (STEER.1b/AC3)', () => {
 });
 
 describe('PeekPanel Stop feedback (STEER.3a/AC3)', () => {
-  it('marks the screen\'s state pending the moment Stop is pressed', () => {
+  // "Stopping <screen>…" is the controller's stop intent now
+  // (remotePlayState.intent spec); the overlay's state lock is retired.
+  it('sends Stop at once through the controller, without the overlay state lock', () => {
     render(<PeekTestProviders />);
     fireEvent.click(screen.getByTestId('np-more'));
     fireEvent.click(screen.getByTestId('np-stop'));
     expect(transport.stop).toHaveBeenCalled();
-    expect(pending).toHaveBeenCalledWith('tv-1', ['state']);
+    expect(pending).not.toHaveBeenCalledWith('tv-1', ['state']);
   });
 });
 

@@ -34,6 +34,12 @@ import mediaLog from "../logging/mediaLog.js";
 import "./NowPlaying.scss";
 
 const PLAYING_STATES = new Set(['playing', 'buffering']);
+// On a screen these are intents (peek/intent.js): their words name the screen
+// and the control ("Office is still paused"), so the generic failure line
+// stays out of their way.
+const INTENT_ACTIONS = new Set(['play', 'pause', 'stop']);
+const OPEN_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
+const OFFLINE_COPY = commandFailureCopy({ code: 'DEVICE_OFFLINE' });
 const SKIP_STEP_S = 10;
 const VOLUME_STEP = 10;
 // 1× → 1.25× → 1.5× → 2× → 0.75× → 1×
@@ -159,7 +165,17 @@ export function TransportBar({
   const queueItems = snapshot?.queue?.items ?? [];
   const hasReadyQueue = !currentItem && queueItems.length > 0;
   const hasPlayableItem = !!currentItem || hasReadyQueue;
-  const isPlaying = PLAYING_STATES.has(snapshot?.state);
+  const remoteId = target === 'local' ? null : target?.deviceId;
+  // A screen's play/pause and Stop: the asked state shows until the screen
+  // reports it; the button stays live, a newer press supersedes.
+  const playIntent = useIntent(remoteId, 'playState');
+  const stopIntent = useIntent(remoteId, 'stop');
+  const isPlaying = PLAYING_STATES.has(playIntent?.showIntent ? playIntent.value : snapshot?.state);
+  const playIntentAttr = OPEN_PHASES.has(playIntent?.state) ? playIntent.state : undefined;
+  const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
+  const transportWords = wordsOf(stopIntent) ?? wordsOf(playIntent);
+  const transportCue = (stopIntent?.showIntent && stopIntent.state !== 'lost' ? stopIntent.cue : null)
+    ?? (playIntent?.showIntent && playIntent.state !== 'lost' ? playIntent.cue : null);
   const repeat = snapshot?.config?.repeat ?? 'off';
   const volume = snapshot?.config?.volume ?? 100;
   // A screen's speed is an intent (peek/intent.js): the asked rate shows, and
@@ -201,6 +217,9 @@ export function TransportBar({
     const operationTargetGeneration = targetGeneration.current;
     setCommandFeedback(null);
     const reportFailure = (error) => {
+      // A screen's play/pause/stop intent says what went wrong, naming the
+      // screen; only "Not sent — device is offline" is more specific.
+      if (playIntent && INTENT_ACTIONS.has(action) && commandFailureCopy(error) !== OFFLINE_COPY) return;
       if (commandGeneration.current === operationGeneration
         && targetGeneration.current === operationTargetGeneration) {
         setCommandFeedback(commandFailureCopy(error));
@@ -255,6 +274,7 @@ export function TransportBar({
             data-testid="np-toggle"
             className="np-icon-btn np-icon-btn--primary"
             aria-label={isPlaying ? 'Pause' : 'Play'}
+            data-intent={playIntentAttr}
             disabled={!controlsAvailable || !hasPlayableItem || typeof (isPlaying ? transport.pause : transport.play) !== 'function' || isPending(isPlaying ? 'pause' : 'play')}
             onClick={() => runCommand(isPlaying ? 'pause' : 'play', () => (isPlaying ? transport.pause?.() : transport.play?.()))}
           >
@@ -369,6 +389,13 @@ export function TransportBar({
         <div className="np-control-unavailable" role="status">{unavailableReason}</div>
       )}
       {commandFeedback && <div className="np-command-feedback" data-testid="np-command-feedback" role="status">{commandFeedback}</div>}
+      {/* A screen's play/pause or Stop gap: the pending cue is announced (the
+          button already shows the asked state); Lost and the words after an
+          unmet change show. */}
+      {transportCue && <span className="media-sr-only" role="status" data-testid="np-play-cue">{transportCue}</span>}
+      {!commandFeedback && transportWords && (
+        <div className="np-command-feedback" data-testid="np-play-words" role="status">{transportWords}</div>
+      )}
       {/* A screen's speed gap: the pending cue is announced (the label already
           shows the asked rate); the words after a gap closes unmet show, unless
           a command failure already says why. */}
