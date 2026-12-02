@@ -143,8 +143,15 @@ answers the part to play and `startIndex` is 0 in that window.
 `/play` on an ordered work starts where `/queue` would: the part at
 `startIndex`, at its `resumePosition` (`QueueService.orderedStart`), so a
 finished book plays part 1 from 0 rather than at its old place. The parts are
-resolved once per play (a Libby resolve issues a stream lease per part). Other
-containers keep the watchlist pick.
+resolved once per play (a Libby resolve issues a stream lease per part); when
+that resolve fails, the watchlist pick asks the adapter once more before the
+play fails with the adapter's error. Other containers keep the watchlist pick.
+
+Logs: `play.ordered_work.start` (debug; `compoundId`, `itemId`, `restarted`)
+names the part an ordered work starts on. `play.ordered_work.check_failed`
+(warn; `error`) means the is-it-an-ordered-work check threw and the play fell
+back to the watchlist pick; `play.ordered_work.start_failed` (warn; `error`)
+means the start pick threw, with the same fallback.
 
 ```json
 GET /api/v1/queue/plex/727787

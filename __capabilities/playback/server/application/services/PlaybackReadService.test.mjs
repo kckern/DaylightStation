@@ -266,11 +266,21 @@ describe('PlaybackReadService — play on an ordered work', () => {
     expect(result.body).toMatchObject({ id: 'libby:loan-2', resume_position: 90 });
   });
 
-  it('an adapter that fails to resolve the parts fails the play as before, asked once', async () => {
+  it('an adapter that fails to resolve the parts is asked once more, then fails the play with its own error', async () => {
     const { service, calls } = build({
       resolvePlayables: async () => { throw new Error('libby down'); },
     });
     await expect(service.resolve({ compoundId: 'libby:loan' })).rejects.toThrow('libby down');
-    expect(calls.resolvePlayables).toBe(1);
+    expect(calls.resolvePlayables).toBe(2);
+  });
+
+  it('a transient resolve failure gets its second attempt and plays', async () => {
+    let n = 0;
+    const { service, calls } = build({
+      resolvePlayables: async () => { n += 1; if (n === 1) throw new Error('blip'); return [...book]; },
+    });
+    const result = await service.resolve({ compoundId: 'libby:loan' });
+    expect(result.kind).toBe('found');
+    expect(calls.resolvePlayables).toBe(2);
   });
 });

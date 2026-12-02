@@ -42,7 +42,8 @@ export class PlaybackReadService {
     // The container's playables, resolved at most once per play: a Libby resolve
     // issues a stream lease per part, and the ordered-work check, the ordered start
     // and the watchlist pick all read the same list. The promise itself is kept, so a
-    // failed resolve fails every reader with the adapter's own error.
+    // failed resolve fails every reader with the adapter's own error; the watchlist
+    // pick clears it for one retry before giving up.
     let playablesOnce = null;
     const playables = () => (playablesOnce ??= typeof this.contentCatalog.resolvePlayables === 'function'
       ? Promise.resolve().then(() => this.contentCatalog.resolvePlayables(resolved))
@@ -117,7 +118,9 @@ export class PlaybackReadService {
           const result = await this.contentQueryService.resolve(source, localId, { now: this.now() }, { allowFallback: true }, Array.isArray(resolvedList) ? { playables: resolvedList } : {});
           list = result.items;
         } catch {
-          // A failed resolve rethrows the adapter's own error here, as it always has.
+          // A failed resolve gets one more attempt (a transient adapter failure),
+          // then rethrows the adapter's own error, as it always has.
+          playablesOnce = null;
           list = await playables() || [];
         }
       } else list = await playables() || [];
