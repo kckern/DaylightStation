@@ -110,6 +110,69 @@ public class SpeakerStartTest {
         assertEquals(SpeakerStart.Handoff.FAILED_TIMEOUT, SpeakerStart.handoff(false, 0, since, since + SpeakerStart.HANDOFF_MS));
     }
 
+    private static ScreenSnapshot state(String state) throws Exception {
+        return ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"" + state + "\","
+                + "\"queue\":{\"items\":[],\"currentIndex\":-1}}}"));
+    }
+
+    @Test public void theStandInGoesAfterThreeReadsWithNoAnswer() throws Exception {
+        SpeakerStart.StandIn s = new SpeakerStart.StandIn();
+        assertEquals(SpeakerStart.StandIn.Step.KEEP, s.read(null, 0));
+        assertEquals(SpeakerStart.StandIn.Step.KEEP, s.read(ScreenSnapshot.unreachable(), 10_000));
+        assertEquals("home unreachable never keeps it for ever", SpeakerStart.StandIn.Step.END_UNANSWERED,
+                s.read(ScreenSnapshot.unreachable(), 20_000));
+        SpeakerStart.StandIn t = new SpeakerStart.StandIn();
+        t.read(null, 0);
+        t.read(null, 0);
+        t.read(state("playing"), 0);
+        assertEquals("an answer resets the count", SpeakerStart.StandIn.Step.KEEP, t.read(null, 0));
+    }
+
+    @Test public void theStandInGoesWhenTheSpeakerStopsAndStaysWhilePaused() throws Exception {
+        SpeakerStart.StandIn s = new SpeakerStart.StandIn();
+        assertEquals(SpeakerStart.StandIn.Step.KEEP, s.read(state("ended"), 0));
+        assertEquals(SpeakerStart.StandIn.Step.END_STOPPED, s.read(state("ended"), 10_000));
+        SpeakerStart.StandIn p = new SpeakerStart.StandIn();
+        assertEquals(SpeakerStart.StandIn.Step.KEEP, p.read(state("paused"), 0));
+        assertTrue(p.paused);
+        assertEquals("paused is not stopped", SpeakerStart.StandIn.Step.KEEP, p.read(state("paused"), 9 * 60_000));
+        assertEquals("left paused ten minutes", SpeakerStart.StandIn.Step.END_PAUSED, p.read(state("paused"), 10 * 60_000));
+        SpeakerStart.StandIn r = new SpeakerStart.StandIn();
+        r.read(state("paused"), 0);
+        r.read(state("playing"), 5 * 60_000);
+        assertFalse(r.paused);
+        assertEquals("resumed: the paused clock starts again", SpeakerStart.StandIn.Step.KEEP, r.read(state("paused"), 14 * 60_000));
+    }
+
+    @Test public void theStandInsButtonNeedsTheRemoteAndFollowsPause() {
+        assertEquals(SpeakerStart.Button.NONE, SpeakerStart.button(false, false));
+        assertEquals(SpeakerStart.Button.NONE, SpeakerStart.button(false, true));
+        assertEquals(SpeakerStart.Button.PAUSE, SpeakerStart.button(true, false));
+        assertEquals("a Resume after a Pause", SpeakerStart.Button.PLAY, SpeakerStart.button(true, true));
+    }
+
+    @Test public void theNoticeIsAlwaysWhatIsUnderWayNow() {
+        assertEquals(SpeakerStart.Notice.NEWEST_START, SpeakerStart.noticeFor(true, true, true));
+        assertEquals(SpeakerStart.Notice.STAND_IN, SpeakerStart.noticeFor(false, true, true));
+        assertEquals(SpeakerStart.Notice.HOLD_STARTING, SpeakerStart.noticeFor(false, true, false));
+        assertEquals(SpeakerStart.Notice.NONE, SpeakerStart.noticeFor(false, false, false));
+        assertFalse("a hold keeps the service", SpeakerStart.mayStop(0, true));
+        assertFalse(SpeakerStart.mayStop(1, false));
+        assertTrue(SpeakerStart.mayStop(0, false));
+    }
+
+    /** A new hold replacing an old one must not drop the notice or stop the service under it. */
+    @Test public void replacingAHoldLeavesTheNoticeAndTheService() throws Exception {
+        String src = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/net/kckern/daylight/cap/mediaservice/shell/SpeakerStartService.java")), StandardCharsets.UTF_8);
+        int at = src.indexOf("private void handOff(");
+        String handOff = src.substring(at, src.indexOf("private void stepHold(", at));
+        assertTrue(handOff, handOff.contains("endHold(\"replaced\", false)"));
+        int end = src.indexOf("private void endHold(String why, boolean settle)");
+        String body = src.substring(end, src.indexOf("// ── the notice", end));
+        assertTrue(body.indexOf("if (!settle) return;") < body.indexOf("restoreNotice();"));
+    }
+
     /** The widgets shell names these by string (WidgetTarget); they must stay the same words. */
     @Test public void theWidgetsTapKeysAreTheseExtras() {
         assertEquals("net.kckern.daylight.cap.mediaservice.shell.SpeakerStartService", SpeakerStartService.class.getName());

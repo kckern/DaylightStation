@@ -57,8 +57,11 @@ import java.util.concurrent.Executors;
  * foreground start happens while this app is still in the foreground. If Android refuses it
  * anyway, or it does not come within SpeakerStart.HANDOFF_MS, that is logged
  * ({@code widget.speaker.remote-handoff-failed}) and this notice stands in: "Playing … on …",
- * tap for Now playing on the speaker, a Pause button, the remote kept bound (alive) behind it,
- * until the remote takes over or the speaker stops playing.
+ * tap for Now playing on the speaker, a Pause button (Play while paused; none until the
+ * remote is connected), the remote kept bound (alive) behind it, until the remote takes
+ * over, the speaker stops, stays paused ten minutes, or three reads in a row get no answer
+ * (SpeakerStart.StandIn). A new hold replaces an old one without dropping the notice or the
+ * service; the service stops only when no start and no hold remain.
  *
  * <p>Not exported: only this app's own widget PendingIntents and its own notice reach it.
  */
@@ -66,8 +69,9 @@ public class SpeakerStartService extends Service {
     private static final String TAG = "Daylight-Widget";
     private static final String CHANNEL = "daylight_play_start";
     private static final int NOTICE_ID = 0x0da8;
-    /** The stand-in notice's Pause button. */
+    /** The stand-in notice's Pause and Play buttons. */
     private static final String ACTION_PAUSE = "net.kckern.daylight.action.SPEAKER_STANDIN_PAUSE";
+    private static final String ACTION_PLAY = "net.kckern.daylight.action.SPEAKER_STANDIN_PLAY";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private ExecutorService io;
@@ -111,7 +115,7 @@ public class SpeakerStartService extends Service {
         ListenableFuture<MediaController> remote;
         MediaController controller;
         boolean standingIn;
-        int misses;
+        final SpeakerStart.StandIn reads = new SpeakerStart.StandIn();
         volatile boolean over;
 
         Hold(String device, String name, String title) {
@@ -136,11 +140,16 @@ public class SpeakerStartService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         lastStartId = startId;
-        if (intent != null && ACTION_PAUSE.equals(intent.getAction())) {
-            // The stand-in notice's button: the speaker is paused through the remote, as its own notification would.
+        if (intent != null && (ACTION_PAUSE.equals(intent.getAction()) || ACTION_PLAY.equals(intent.getAction()))) {
+            // The stand-in notice's button: the speaker is paused or played through the remote, as its own notification would.
+            boolean pause = ACTION_PAUSE.equals(intent.getAction());
             Hold h = hold;
-            if (h != null && h.controller != null && h.controller.isConnected()) h.controller.pause();
-            Log.i(TAG, "speaker widget: paused from the stand-in notice");
+            if (h != null && h.controller != null && h.controller.isConnected()) {
+                if (pause) h.controller.pause(); else h.controller.play();
+                h.reads.paused = pause;
+                restoreNotice();
+                Log.i(TAG, "speaker widget: " + (pause ? "paused" : "played") + " from the stand-in notice");
+            }
             return START_NOT_STICKY;
         }
         String title = intent == null ? "" : nz(intent.getStringExtra(SpeakerStart.EXTRA_TITLE));
@@ -365,6 +374,7 @@ public class SpeakerStartService extends Service {
         release(job);
         if (phase == Phase.PLAYING) {
             handOff(job.device, job.name, job.title);
+            restoreNotice();
             return;
         }
         restoreNotice();
@@ -390,12 +400,15 @@ public class SpeakerStartService extends Service {
      * it (SpeakerStart.handoff), bound to the remote meanwhile; then it goes.
      */
     private void handOff(String device, String name, String title) {
-        if (hold != null) endHold("replaced");
+        // The old hold goes without touching the notice or the service: the new one takes them over.
+        if (hold != null) endHold("replaced", false);
         Hold h = new Hold(device, name, title);
         hold = h;
         h.remote = connectRemote(device, name, c -> {
             if (h.over) { watch(c, false); c.release(); return false; }
             h.controller = c;
+            // Its button shows once there is a remote to press it through.
+            if (h.standingIn) restoreNotice();
             return true;
         });
         main.post(() -> stepHold(h));
@@ -422,7 +435,7 @@ public class SpeakerStartService extends Service {
                     // The remote reads every few seconds on its own while the speaker plays; no need to keep it at every second.
                     if (h.controller != null && h.controller.isConnected()) watch(h.controller, false);
                     try {
-                        enterForeground(playing(h.title, h.name), h);
+                        if (jobs.isEmpty()) enterForeground(playing(h.title, h.name), h);
                     } catch (RuntimeException refused) {
                         Log.w(TAG, "speaker widget: stand-in notice refused: " + refused.getClass().getSimpleName());
                         endHold("stand-in refused");
@@ -450,22 +463,40 @@ public class SpeakerStartService extends Service {
             } catch (Exception unread) {
                 // Not known: counted as neither.
             }
-            boolean playing = SpeakerStart.playing(snap);
-            boolean known = snap != null && !snap.failed();
+            ScreenSnapshot read = snap;
             main.post(() -> {
                 if (h.over || hold != h) return;
-                h.misses = playing ? 0 : known ? h.misses + 1 : h.misses;
-                if (h.misses >= SpeakerStart.STANDIN_MISSES) {
+                boolean pausedBefore = h.reads.paused;
+                SpeakerStart.StandIn.Step step = h.reads.read(read, SystemClock.elapsedRealtime());
+                if (step == SpeakerStart.StandIn.Step.END_PAUSED) {
+                    Log.i(TAG, "speaker widget: the speaker stayed paused; the stand-in notice goes");
+                    event("widget.speaker.standin-ended", "why", "paused");
+                    endHold("left paused");
+                    return;
+                }
+                if (step == SpeakerStart.StandIn.Step.END_STOPPED) {
                     Log.i(TAG, "speaker widget: the speaker stopped; the stand-in notice goes");
+                    event("widget.speaker.standin-ended", "why", "stopped");
                     endHold("speaker stopped");
                     return;
                 }
+                if (step == SpeakerStart.StandIn.Step.END_UNANSWERED) {
+                    Log.w(TAG, "speaker widget: no answer about the speaker " + SpeakerStart.STANDIN_UNANSWERED
+                            + " times in a row; the stand-in notice goes");
+                    event("widget.speaker.standin-ended", "why", "unanswered");
+                    endHold("no answer");
+                    return;
+                }
+                if (pausedBefore != h.reads.paused) restoreNotice();
                 main.postDelayed(() -> stepHold(h), SpeakerStart.STANDIN_POLL_MS);
             });
         });
     }
 
-    private void endHold(String why) {
+    private void endHold(String why) { endHold(why, true); }
+
+    /** @param settle false when a new hold replaces this one: the notice and the service are left to it. */
+    private void endHold(String why, boolean settle) {
         Hold h = hold;
         if (h == null) return;
         h.over = true;
@@ -479,6 +510,7 @@ public class SpeakerStartService extends Service {
             MediaController.releaseFuture(h.remote);
         }
         Log.i(TAG, "speaker widget: hand-off over (" + why + ")");
+        if (!settle) return;
         restoreNotice();
         stopIfIdle();
     }
@@ -519,34 +551,43 @@ public class SpeakerStartService extends Service {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             notice.setContentIntent(PendingIntent.getActivity(this, 2, open,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-            PendingIntent pause = PendingIntent.getService(this, 3,
-                    new Intent(ACTION_PAUSE).setClass(this, SpeakerStartService.class), PendingIntent.FLAG_IMMUTABLE);
-            notice.addAction(new Notification.Action.Builder(null, "Pause", pause).build());
+            SpeakerStart.Button button = SpeakerStart.button(standIn.controller != null && standIn.controller.isConnected(),
+                    standIn.reads.paused);
+            if (button != SpeakerStart.Button.NONE) {
+                boolean play = button == SpeakerStart.Button.PLAY;
+                PendingIntent press = PendingIntent.getService(this, play ? 4 : 3,
+                        new Intent(play ? ACTION_PLAY : ACTION_PAUSE).setClass(this, SpeakerStartService.class),
+                        PendingIntent.FLAG_IMMUTABLE);
+                notice.addAction(new Notification.Action.Builder(null, play ? "Play" : "Pause", press).build());
+            }
         }
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTICE_ID, notice.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(NOTICE_ID, notice.build());
     }
 
     /**
-     * After a start settles: while a stand-in is up and no other start is under way, the notice
-     * is the stand-in again (a tap's "Starting …" notice replaced it); with nothing left it goes.
+     * The notice for what is under way now (SpeakerStart.noticeFor): the newest start's
+     * "Starting … on …"; else the stand-in, or the hold's own "Starting … on …" while it waits
+     * for the remote; with nothing left it goes. Never another start's text left over.
      */
     private void restoreNotice() {
-        if (!jobs.isEmpty()) return;
+        Job newest = null;
+        for (Job j : jobs.values()) if (newest == null || j.tappedAt > newest.tappedAt) newest = j;
         Hold h = hold;
-        if (h != null && h.standingIn) {
-            try {
-                enterForeground(playing(h.title, h.name), h);
-            } catch (RuntimeException ignored) {
-                // Kept as it was.
+        try {
+            switch (SpeakerStart.noticeFor(newest != null, h != null, h != null && h.standingIn)) {
+                case NEWEST_START: enterForeground(starting(newest.title, newest.name), null); break;
+                case STAND_IN: enterForeground(playing(h.title, h.name), h); break;
+                case HOLD_STARTING: enterForeground(starting(h.title, h.name), null); break;
+                default: stopForeground(STOP_FOREGROUND_REMOVE);
             }
-            return;
+        } catch (RuntimeException refused) {
+            Log.w(TAG, "speaker widget: notice not updated: " + refused.getClass().getSimpleName());
         }
-        if (h == null) stopForeground(STOP_FOREGROUND_REMOVE);
     }
 
     private void stopIfIdle() {
-        if (!jobs.isEmpty() || hold != null) return;
+        if (!SpeakerStart.mayStop(jobs.size(), hold != null)) return;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelfResult(lastStartId);
     }

@@ -634,10 +634,17 @@ listed). With no speaker in the list the chip is not drawn and the row is as bef
      `onForegroundServiceStartNotAllowedException`) or it has not happened within 15 s
      (`SpeakerStart.HANDOFF_MS`), that is logged (`widget.speaker.remote-handoff-failed`
      {why: refused | timeout}) and the notice stands in: "Playing <playlist> on <speaker>",
-     a tap opens Now playing on the speaker, a **Pause** button pauses it through the
-     remote, and the remote stays bound (alive) behind it. The stand-in reads the speaker
-     every 10 s and goes once the remote's notification takes over or two reads in a row
-     find the speaker not playing.
+     a tap opens Now playing on the speaker, and the remote stays bound (alive) behind it.
+     Its button appears once the remote is connected: **Pause**, or **Play** while the
+     speaker is paused (a paused speaker keeps the stand-in). The stand-in reads the speaker
+     every 10 s and goes (`widget.speaker.standin-ended` {why}) once the remote's
+     notification takes over, two reads in a row find the speaker stopped (`stopped`), it
+     stays paused 10 minutes (`paused`), or three reads in a row get no answer, home being
+     unreachable (`unanswered`; `SpeakerStart.StandIn`). Two widgets reaching "playing"
+     close together, or a re-tap of a Playing card while a stand-in is up, replace the hold
+     without dropping the notice: the service stops only when no start and no hold remain.
+     The notice always shows what is under way now: the newest start's "Starting … on …",
+     else the stand-in, else the waiting hold's own text (`SpeakerStart.noticeFor`).
   A second tap while the card says "Starting…" does nothing more.
 - **The card's states** (shell-kit `SpeakerWidgetState`, kept per widget id in the
   `daylight.speaker-widget` preferences with the time each was set, so a cold widget
@@ -646,8 +653,10 @@ listed). With no speaker in the list the chip is not drawn and the row is as bef
   (animation), and a problem mark with **Already playing · tap to replace**, **Couldn't
   check · tap to play**, **Couldn't start**, **Can't reach home**, **Didn't start** or
   **Speaker gone · choose another**. Each change the card makes on its own is redrawn by
-  an inexact alarm that also runs while the phone idles (`setAndAllowWhileIdle`, one per
-  widget, `daylight-widget://speaker-redraw/<id>`), so it does not wait for the next draw:
+  an inexact, non-waking alarm (`RTC` with `setAndAllowWhileIdle`, one per widget,
+  `daylight-widget://speaker-redraw/<id>`, cancelled when the widget is deleted): it never
+  wakes the phone, and while the phone sleeps it fires at the next wake, before anyone can
+  see the card, so it does not wait for some later draw:
   a "Starting…" whose service died turns into **Didn't start** at 65 s; a problem settles
   back to plain after 30 s; **Playing** goes plain when the remote reads the speaker
   stopped (a real read only: idle, ended, stopped, error, off or not on; never the
@@ -661,8 +670,9 @@ listed). With no speaker in the list the chip is not drawn and the row is as bef
   `widget.speaker.start-sent`, `widget.speaker.busy` {why: busy | unchecked},
   `widget.speaker.refused` {reason: said | unreachable},
   `widget.speaker.playing` {ms | already}, `widget.speaker.timeout` {sent},
-  `widget.speaker.gone`, `widget.speaker.remote-handoff` {ok}, and
-  `widget.speaker.remote-handoff-failed` {why}; the remote adds `remote.foreground-refused`
+  `widget.speaker.gone`, `widget.speaker.remote-handoff` {ok},
+  `widget.speaker.remote-handoff-failed` {why}, and `widget.speaker.standin-ended`
+  {why: stopped | paused | unanswered}; the remote adds `remote.foreground-refused`
   (`Remote` screen) whenever Android refuses its foreground start. None carries a name or
   an id. They are kept on disk at once and sent with the app's next telemetry send
   (`UiTelemetry`), so with the app closed they can arrive later than the logcat lines.
@@ -888,7 +898,7 @@ queue-add event's `kind` follows the same rule. What it changes:
 |---|---|---|---|
 | `DaylightMediaService`, a Media3 `MediaLibraryService` | The ExoPlayer, the session, audio focus, "headphones unplugged", the media notification and the foreground state (type `mediaPlayback`) | What a browse level holds, which stream a media id resolves to, when progress is reported | Starts the shell service, which loads the payload. A browse of the root waits up to 4 s and then answers one tab, "Starting up…", with nothing under it; browsers of the root are told to ask again when a payload attaches (within two minutes). A play request fails. Nothing crashes and nothing runs on the main thread |
 | `PlayActivity` (not exported, no window) | Kept for a payload older than shell 134: opens Now playing with the id (Starting, "play it") and finishes at once. Nothing waits in it and nothing sits over Now playing | A current payload opens Now playing directly on a keyed `media` link (shell 134 and later, read from the installed version code; an older shell still gets `PlayActivity`) | Not reached: the link activity already waited for the payload |
-| `SpeakerStartService` (not exported, foreground service of type `mediaPlayback`) | Started by a playlist widget aimed at a hub speaker (see `widgets`). Enters the foreground at once ("Starting <playlist> on <speaker>…"), checks the speaker is still listed, reads its session (`SpeakerBusy`), sends `screen-command load queue`, points `RemoteControlService` at the speaker, and reads it every 2 s until it plays or 60 s pass; the widget's card says each step (`SpeakerWidgetState`). Then keeps its notice in the foreground until the remote's own notification does, or stands in for it (Pause, open Now playing) when Android refuses that. Opens no window | `screens`, `screen-session`, `screen-command` | The payload port is waited on like any call; a start that cannot reach it says "Can't reach home" on the card |
+| `SpeakerStartService` (not exported, foreground service of type `mediaPlayback`) | Started by a playlist widget aimed at a hub speaker (see `widgets`). Enters the foreground at once ("Starting <playlist> on <speaker>…"), checks the speaker is still listed, reads its session (`SpeakerBusy`), sends `screen-command load queue`, points `RemoteControlService` at the speaker, and reads it every 2 s until it plays or 60 s pass; the widget's card says each step (`SpeakerWidgetState`). Then keeps its notice in the foreground until the remote's own notification does, or stands in for it (Pause or Play, open Now playing) when Android refuses that, until the speaker stops, stays paused 10 min, or three reads get no answer. Opens no window | `screens`, `screen-session`, `screen-command` | The payload port is waited on like any call; a start that cannot reach it says "Can't reach home" on the card |
 | `PlayActionService` (not exported, foreground service of type `mediaPlayback`) | Started by a widget button or a tile with one action id. Enters the foreground at once with a notice naming what starts ("Starting Morning Mix…": the widget's playlist by its saved name, an action by its label, else "Starting playback"), asks the payload for the action's media id, plays it through a media controller, and lets go once the media service holds the foreground state. One budget for the whole start (`PlayBudget`: 24 s warm, plus the loader's own wait when the payload was not up at the tap); each step waits only what is left of it | Answers `action` with the media id of a configured or pinned media action (and its label as `title`), or 404 | Starts the shell service and waits within the same budget; with no payload it says "Could not start <name>: still starting up. Tap the button again to retry.", and the cause on other failures ("offline", "home isn't answering", "home does not have it", "it took too long"; `PlayStart.failure(title, Why)`). A playlist widget sends its own label (`DirectPlayIntents.EXTRA_PLAYLIST_TITLE`), so the notice and the failure name it. The toast is not shown while Now playing is on screen showing a start |
 
 The installed service asks the payload through the `media` `PayloadPort`, in

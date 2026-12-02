@@ -187,23 +187,28 @@ public final class SpeakerWidgetState {
     /**
      * A redraw when the card next changes on its own (a "Starting…" whose service died turns
      * into the timeout card at 65 s; a refusal settles; a playing card nobody refreshed goes
-     * plain), by an inexact alarm that also runs while the phone idles. One per widget: a
-     * later one replaces it. Nothing to wait for: any earlier alarm is cancelled.
+     * plain). An inexact, non-waking alarm (RTC with setAndAllowWhileIdle): it never wakes the
+     * phone, and while the phone sleeps it fires at the next wake, which is soon enough, as
+     * nobody sees the card before then. One per widget: a later one replaces it. Nothing to
+     * wait for: any earlier alarm is cancelled.
      */
     static void schedule(Context context, int widgetId, Phase phase, long at) {
         try {
             android.app.AlarmManager alarms = context.getSystemService(android.app.AlarmManager.class);
             if (alarms == null) return;
-            android.content.Intent redraw = new android.content.Intent(PlaylistWidgetState.CHANGED,
-                    android.net.Uri.parse(redrawData(widgetId))).setClassName(context, PlaylistWidgetState.PROVIDER);
-            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(context, widgetId, redraw,
-                    android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            android.app.PendingIntent pi = redrawIntent(context, widgetId, android.app.PendingIntent.FLAG_UPDATE_CURRENT);
             long in = nextChangeIn(phase, at, System.currentTimeMillis());
             if (in < 0) { alarms.cancel(pi); return; }
             alarms.setAndAllowWhileIdle(android.app.AlarmManager.RTC, System.currentTimeMillis() + in + 500, pi);
         } catch (RuntimeException refused) {
             android.util.Log.w("Daylight-Widget", "speaker widget redraw not scheduled: " + refused.getClass().getSimpleName());
         }
+    }
+
+    private static android.app.PendingIntent redrawIntent(Context context, int widgetId, int flags) {
+        android.content.Intent redraw = new android.content.Intent(PlaylistWidgetState.CHANGED,
+                android.net.Uri.parse(redrawData(widgetId))).setClassName(context, PlaylistWidgetState.PROVIDER);
+        return android.app.PendingIntent.getBroadcast(context, widgetId, redraw, android.app.PendingIntent.FLAG_IMMUTABLE | flags);
     }
 
     /** The redraw alarm's data: one per widget, so no two widgets' alarms are the same PendingIntent. */
@@ -233,10 +238,17 @@ public final class SpeakerWidgetState {
         }
     }
 
-    /** Removes what a deleted widget kept. */
+    /** Removes what a deleted widget kept, and its redraw alarm. */
     public static void forget(Context context, int widgetId) {
         SharedPreferences p = prefs(context);
         if (p == null) return;
+        try {
+            android.app.PendingIntent pi = redrawIntent(context, widgetId, android.app.PendingIntent.FLAG_NO_CREATE);
+            android.app.AlarmManager alarms = context.getSystemService(android.app.AlarmManager.class);
+            if (pi != null && alarms != null) { alarms.cancel(pi); pi.cancel(); }
+        } catch (RuntimeException ignored) {
+            // Nothing scheduled, or no alarm service: nothing to cancel.
+        }
         p.edit().remove(key(widgetId, "phase")).remove(key(widgetId, "device"))
                 .remove(key(widgetId, "sentence")).remove(key(widgetId, "at")).apply();
     }

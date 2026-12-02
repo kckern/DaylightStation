@@ -35,8 +35,62 @@ final class SpeakerStart {
     static final long HANDOFF_MS = 15_000;
     /** While the starting notice stands in for a refused remote notification: how often the speaker is read. */
     static final long STANDIN_POLL_MS = 10_000;
-    /** Reads in a row that find the speaker not playing before the stand-in notice goes. */
+    /** Reads in a row that find the speaker stopped before the stand-in notice goes. */
     static final int STANDIN_MISSES = 2;
+    /** Reads in a row that get no answer (home unreachable) before the stand-in notice goes. */
+    static final int STANDIN_UNANSWERED = 3;
+
+    /**
+     * The stand-in notice's reads of the speaker (main thread). A read that finds it stopped
+     * (SpeakerStart.stopped) counts towards STANDIN_MISSES; playing, paused or loading resets
+     * that; a read with no answer counts towards STANDIN_UNANSWERED, so the notice never stays
+     * up for ever while home cannot be reached. Paused is kept (with a Play button), never ended.
+     */
+    static final class StandIn {
+        /** A speaker paused this long has been left: the notice goes, as the remote rests after ten idle minutes. */
+        static final long PAUSED_MAX_MS = 10 * 60_000L;
+        enum Step { KEEP, END_STOPPED, END_UNANSWERED, END_PAUSED }
+        int stopped, unanswered;
+        boolean paused;
+        private long pausedSince = -1;
+
+        Step read(ScreenSnapshot snap, long now) {
+            if (snap == null || snap.failed()) {
+                unanswered++;
+                return unanswered >= STANDIN_UNANSWERED ? Step.END_UNANSWERED : Step.KEEP;
+            }
+            unanswered = 0;
+            if (SpeakerStart.stopped(snap)) {
+                stopped++;
+                return stopped >= STANDIN_MISSES ? Step.END_STOPPED : Step.KEEP;
+            }
+            stopped = 0;
+            paused = snap.reach == ScreenSnapshot.Reach.PLAYING_OR_PAUSED && "paused".equals(snap.state);
+            if (!paused) { pausedSince = -1; return Step.KEEP; }
+            if (pausedSince < 0) pausedSince = now;
+            return now - pausedSince >= PAUSED_MAX_MS ? Step.END_PAUSED : Step.KEEP;
+        }
+    }
+
+    /** What the foreground notice shows: the newest start's text first, then the hold's, then nothing (it goes). */
+    enum Notice { NEWEST_START, STAND_IN, HOLD_STARTING, NONE }
+
+    static Notice noticeFor(boolean anyStart, boolean hold, boolean standingIn) {
+        if (anyStart) return Notice.NEWEST_START;
+        if (hold) return standingIn ? Notice.STAND_IN : Notice.HOLD_STARTING;
+        return Notice.NONE;
+    }
+
+    /** The service may stop only with no start under way and no hold up. */
+    static boolean mayStop(int starts, boolean hold) { return starts == 0 && !hold; }
+
+    /** The stand-in notice's button: none until the remote is connected, then Pause, or Play while paused. */
+    enum Button { NONE, PAUSE, PLAY }
+
+    static Button button(boolean connected, boolean paused) {
+        if (!connected) return Button.NONE;
+        return paused ? Button.PLAY : Button.PAUSE;
+    }
 
     private SpeakerStart() { }
 

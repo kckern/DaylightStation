@@ -77,6 +77,16 @@ public class SpeakerWidgetStateTest {
         assertEquals("daylight-widget://speaker-redraw/7", SpeakerWidgetState.redrawData(7));
     }
 
+    /** Deleting a widget cancels its redraw alarm (the same PendingIntent schedule set, looked up without creating one). */
+    @Test public void forgettingAWidgetCancelsItsAlarm() throws Exception {
+        String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
+                "src/main/java/net/kckern/daylight/shellkit/SpeakerWidgetState.java")), java.nio.charset.StandardCharsets.UTF_8);
+        int at = src.indexOf("public static void forget(");
+        String forget = src.substring(at, src.indexOf("public static void stoppedOn(", at));
+        assertTrue(forget, forget.contains("redrawIntent(context, widgetId, android.app.PendingIntent.FLAG_NO_CREATE)"));
+        assertTrue(forget.contains("alarms.cancel(pi)"));
+    }
+
     @Test public void aSecondTapOnABusyCardPlaysAnywayAndOnAStartingCardIsDropped() {
         assertTrue(SpeakerWidgetState.tapPlaysAnyway(Phase.BUSY));
         assertTrue(SpeakerWidgetState.tapPlaysAnyway(Phase.UNCHECKED));
