@@ -46,7 +46,29 @@
  *
  * @module applications/school/readingSessionInterceptor
  */
+import { deliverAdoption } from './workflows/adoptionDelivery.mjs';
+
 export const CLAIMED_BY = 'reading-session';
+
+/**
+ * How long the screen may wait for an ORPHANED book to start before it declines
+ * the adoption (see `#adoptOrphan`). The adoption is offered the moment the
+ * book is dispatched; on 2026-12-01 the Shield, waking from standby, reloaded
+ * its page and started the story 14 s after the tap. A minute is generous for
+ * a cold load and still far inside the story it is waiting for.
+ */
+export const ORPHAN_AWAIT_PLAYBACK_MS = 60_000;
+
+/**
+ * The teardowns after which a book that dispatched unclaimed is adopted for
+ * the learner who just lost the reader. ONE reason, on purpose:
+ * `presentation-unacknowledged` means the child never SAW their launch card —
+ * they are standing there, and re-tapping their book is the obvious recovery.
+ * `timeout` is a child who left the prompt idle for two minutes; inside the
+ * reopen grace the session is simply reopened, and past it a book may be a
+ * sibling's, so it plays unclaimed and a card can still adopt it (D12).
+ */
+const ORPHAN_ADOPTABLE_CLOSE_REASONS = new Set(['presentation-unacknowledged']);
 
 /** The states in which a story is on screen and the mode split applies. */
 const MID_STORY = new Set(['reading']);
@@ -59,6 +81,7 @@ const MODE_UNREADABLE = 'unreadable';
 
 export class ReadingSessionInterceptor {
   #sessions; #storyTime; #realtime; #wakeScreen; #clock; #logger; #idFactory; #idSequence = 0;
+  #ackTimeoutMs; #awaitPlaybackMs;
 
   /**
    * @param {object} config
@@ -74,7 +97,10 @@ export class ReadingSessionInterceptor {
    *   the page would drop the very WebSocket carrying the `session-open` the
    *   reopen just broadcast to it. Absent means no wake, exactly as before.
    */
-  constructor({ sessions, storyTime = null, realtime = null, wakeScreen = null, clock = () => new Date(), idFactory = null, logger = console } = {}) {
+  constructor({
+    sessions, storyTime = null, realtime = null, wakeScreen = null, clock = () => new Date(), idFactory = null, logger = console,
+    ackTimeoutMs = 8_000, orphanAwaitPlaybackMs = ORPHAN_AWAIT_PLAYBACK_MS,
+  } = {}) {
     if (!sessions) throw new Error('ReadingSessionInterceptor requires a sessions store');
     this.#sessions = sessions;
     this.#storyTime = storyTime;
@@ -83,6 +109,8 @@ export class ReadingSessionInterceptor {
     this.#clock = clock;
     this.#idFactory = idFactory;
     this.#logger = logger;
+    this.#ackTimeoutMs = ackTimeoutMs;
+    this.#awaitPlaybackMs = orphanAwaitPlaybackMs;
   }
 
   /**
@@ -105,7 +133,13 @@ export class ReadingSessionInterceptor {
       // few seconds (2026-09-30: seventeen). Remember what it was, so that card
       // can adopt the running story instead of restarting it.
       const contentId = response.expression?.contentId ?? null;
-      if (contentId) this.#sessions.noteUnclaimedPlay?.(location, { contentId, target: response.target ?? null });
+      if (contentId) {
+        this.#sessions.noteUnclaimedPlay?.(location, { contentId, target: response.target ?? null });
+        // And if the system took this reader from a child moments ago, the
+        // book is most likely theirs: offer it to them without waiting for a
+        // card. Fire and forget — the book dispatches either way.
+        void this.#adoptOrphan(location, contentId, response.target ?? null);
+      }
       return null;
     }
 
@@ -291,6 +325,12 @@ export class ReadingSessionInterceptor {
     if (!location) return false;
     const session = this.#sessions.current(location);
     if (!session) return false;
+    // A PENDING ADOPTION OWNS NOTHING YET. The orphan path (`#adoptOrphan`)
+    // reserves the reader for an adoption while the very book it hopes to
+    // adopt is still being dispatched; suppressing that dispatch's
+    // `end: tv-off` would leave a declined adoption's story to end with
+    // nothing to turn the room off — the 2026-08-28 fault by a new road.
+    if (session.pendingPresentation?.reason === 'adopt') return false;
     // "WHY DIDN'T THE TV TURN OFF?" — this is the answer, and it used to be
     // unlogged. Taking the location's `end: tv-off` away is the single most
     // consequential thing this seam does to a room, and it is invisible from
@@ -395,6 +435,64 @@ export class ReadingSessionInterceptor {
     });
     if (wakeRequested) this.#wakeForReopen(location, wakeTarget, sinceCloseMs);
     return reopened;
+  }
+
+  /**
+   * THE BOOK THAT OUTLIVED ITS SESSION (2026-12-01). A child scanned their card;
+   * the TV was in standby and painted nothing; the 60 s ACK budget closed the
+   * session `presentation-unacknowledged`. Sixteen seconds later they tapped
+   * their book again. No session, so it dispatched as ordinary content — which
+   * is what woke the TV and played the story, start to finish — and nothing
+   * was credited, because adoption (D12) only ever ran off a SECOND card scan.
+   *
+   * This is that same adoption, asked for by the book instead of the card: the
+   * departed learner's record says whose reader this was, the server mints the
+   * pick, and the TV still has to PROVE it is playing this book before it ACKs
+   * (`resolveAdoptablePlayback`). The one difference is the wait: the story has
+   * not started yet, so the presentation carries `awaitPlaybackMs` and the ACK
+   * loop runs long enough to cover it.
+   *
+   * Never throws, never awaited by `claim()`. Every decision is a log line —
+   * `orphan-adoption-offered` or `orphan-adoption-skipped` with its reason —
+   * so a story that played uncredited can be explained from the log store.
+   */
+  async #adoptOrphan(location, contentId, target) {
+    try {
+      const departed = this.#sessions.recentlyDeparted?.(location) ?? null;
+      if (!departed) return;
+      const learnerId = departed.session?.learnerId ?? null;
+      const sinceCloseMs = this.#clock().getTime() - departed.closedAt;
+      const skip = (reason, extra = {}) => this.#log('info', 'school.reading.orphan-adoption-skipped', {
+        location, learnerId, contentId, reason, closeReason: departed.reason ?? null, sinceCloseMs, ...extra,
+      });
+      if (!ORPHAN_ADOPTABLE_CLOSE_REASONS.has(departed.reason)) return skip('close-not-adoptable');
+      if (!learnerId) return skip('no-learner');
+      const repeat = await this.#repeatOf(learnerId, contentId);
+      if (repeat) return skip('read-recently', { lastReadOn: repeat.lastReadOn ?? null });
+      // A card may have opened a session while the repeat check was out.
+      if (this.#sessions.current(location)) return skip('session-open');
+      const adopting = this.#sessions.beginAdoption?.({
+        location, learnerId, target: target ?? departed.session?.target ?? null, contentId,
+        studyDay: this.#storyTime?.studyDay?.() ?? null, awaitPlaybackMs: this.#awaitPlaybackMs,
+      }) ?? null;
+      if (!adopting) return skip('adoption-refused');
+      this.#log('info', 'school.reading.orphan-adoption-offered', {
+        location, learnerId, contentId, closeReason: departed.reason, sinceCloseMs,
+        closedSessionId: departed.session?.sessionId ?? null,
+        sessionId: adopting.sessionId, presentationId: adopting.pendingPresentation?.presentationId ?? null,
+        awaitPlaybackMs: this.#awaitPlaybackMs,
+      });
+      const ackTimeoutMs = this.#ackTimeoutMs > 0 ? this.#ackTimeoutMs : 8_000;
+      await deliverAdoption({
+        sessions: this.#sessions, location, learnerId, session: adopting,
+        attempts: Math.max(1, Math.ceil((this.#awaitPlaybackMs + ackTimeoutMs) / ackTimeoutMs)),
+        ackTimeoutMs, origin: 'orphan', log: (level, event, data) => this.#log(level, event, data),
+      });
+    } catch (err) {
+      this.#log('warn', 'school.reading.orphan-adoption-failed', {
+        location, contentId, error: err?.message ?? String(err),
+      });
+    }
   }
 
   /**

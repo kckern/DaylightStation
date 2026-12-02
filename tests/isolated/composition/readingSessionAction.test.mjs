@@ -408,4 +408,76 @@ describe('reading-session — a cold TV gets long enough to paint (2026-09-30)',
     expect(alertAdult).not.toHaveBeenCalled();
     expect(r.sent.some((e) => e.payload?.event === 'session-close')).toBe(false);
   });
+  // 2026-12-01: the child's book was HELD at +27 s, the Shield was in standby
+  // and only came back 16 s after the 60 s budget closed the session — the
+  // held book was lost with it. A held book is a child standing at the reader
+  // with a book in hand: the budget gets one extension for that, no more.
+  const holdingRig = (scheduler, extra = {}) => {
+    let store = null;
+    const r = build({
+      scheduler, maxDeliveryAttempts: 2,
+      wake: async () => {
+        store.holdBook('livingroom', { pickId: 'pick_held_1', learnerId: 'user_5', contentId: 'plex:621560' });
+        return { ok: true };
+      },
+      ...extra,
+    });
+    store = r.sessions;
+    return r;
+  };
+
+  it('a book held when the budget runs out extends delivery once, and a late ACK still plays it', async () => {
+    let calls = 0;
+    let store = null;
+    const scheduler = {
+      withDeadline: async (work) => {
+        calls += 1;
+        if (calls === 10) {
+          const pending = store.current('livingroom')?.pendingPresentation;
+          if (pending) store.acknowledge('livingroom', pending);
+          return work;
+        }
+        throw new Error('deadline');
+      },
+      every: () => () => {},
+      wait: async () => {},
+    };
+    const logger = { ...silent, info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const alertAdult = vi.fn(async () => {});
+    const r = holdingRig(scheduler, { logger, alertAdult });
+    store = r.sessions;
+
+    await r.handler(tap());
+
+    await vi.waitFor(() => expect(r.sessions.current('livingroom')?.state).toBe('confirm'));
+    expect(r.sessions.current('livingroom').pick).toMatchObject({ pickId: 'pick_held_1', contentId: 'plex:621560' });
+    expect(logger.warn).toHaveBeenCalledWith('school.reading.delivery-extended', expect.objectContaining({
+      reason: 'book-held', heldContentId: 'plex:621560', extensionMs: 60_000,
+    }));
+    expect(alertAdult).not.toHaveBeenCalled();
+    expect(r.sent.some((e) => e.payload?.event === 'session-close')).toBe(false);
+  });
+
+  it('the extension is spent once: a held book still closes unseen after budget + extension', async () => {
+    const logger = { ...silent, info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const alertAdult = vi.fn(async () => {});
+    const r = holdingRig(failingScheduler(), { logger, alertAdult });
+
+    await r.handler(tap());
+
+    await vi.waitFor(() => expect(alertAdult).toHaveBeenCalledTimes(1));
+    expect(logger.error).toHaveBeenCalledWith(
+      'school.reading.delivery-unacknowledged',
+      expect.objectContaining({ attempts: 16, budgetMs: 120_000 }),
+    );
+    expect(r.sessions.recentlyClosed('livingroom')).toMatchObject({ reason: 'presentation-unacknowledged' });
+  });
+
+  it('no held book, no extension — the 60 s budget is unchanged', async () => {
+    const logger = { ...silent, info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const r = build({ scheduler: failingScheduler(), logger, alertAdult: vi.fn(async () => {}), maxDeliveryAttempts: 2 });
+    await r.handler(tap());
+    await vi.waitFor(() => expect(r.sessions.current('livingroom')).toBeNull());
+    expect(logger.warn).not.toHaveBeenCalledWith('school.reading.delivery-extended', expect.anything());
+  });
 });

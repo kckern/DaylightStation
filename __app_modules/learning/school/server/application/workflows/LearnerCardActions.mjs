@@ -11,6 +11,7 @@
  *
  * @module applications/school/workflows/LearnerCardActions
  */
+import { deliverAdoption } from './adoptionDelivery.mjs';
 
 /**
  * The `print-agenda` learner action: School's ResolvePersonalCard, plus the
@@ -188,6 +189,14 @@ export function makeReadingSessionHandler({
   // Time-shaped rather than attempt-shaped, because what varies is how long
   // the WebView takes to come up, not how many replays it needs.
   initialDeliveryBudgetMs = 60_000,
+  // ONE extension of that budget when the session is HOLDING a book as it runs
+  // out. On 2026-12-01 a child's book was held at +27 s, the Shield was in
+  // standby, and its page came back 16 s after the 60 s budget closed the
+  // session — taking the held book with it. A held book is the one signal the
+  // server has that a child is standing at the reader waiting: the wake call
+  // reported success in both that failure and the success four minutes
+  // earlier, so it cannot tell a waking screen from a lit one. Spent once.
+  heldBookExtensionMs = 60_000,
 } = {}) {
   if (!sessions) throw new Error('makeReadingSessionHandler requires a sessions store');
 
@@ -296,33 +305,13 @@ export function makeReadingSessionHandler({
               sessionId: adopting.sessionId, presentationId: presentation.presentationId,
               sinceDispatchMs: clock().getTime() - unclaimed.at,
             });
-            void (async () => {
-              const stillPending = () => sessions.current(location)?.pendingPresentation?.presentationId
-                === presentation.presentationId;
-              for (let attempt = 1; attempt <= maxDeliveryAttempts; attempt += 1) {
-                if (await sessions.waitForAcknowledgement(presentation.presentationId, ackTimeoutMs)) {
-                  log('info', 'school.reading.adoption-acknowledged', {
-                    location, sessionId: adopting.sessionId, presentationId: presentation.presentationId, attempt,
-                  });
-                  return;
-                }
-                // Declined (or otherwise closed) while we waited: the TV has
-                // answered, and replaying into a closed room would only end
-                // in an error line for an adoption that was refused correctly.
-                if (!stillPending()) return;
-                if (attempt < maxDeliveryAttempts) sessions.reannounce(location, presentation.presentationId);
-              }
-              // The story keeps playing either way — nothing on the TV was
-              // touched until the ACK. Abandoning frees the reader and gives
-              // back whatever departure it displaced; the unclaimed record is
-              // kept, so the child's next tap tries again.
-              if (!stillPending()) return;
-              sessions.abandonAdoption?.(location, presentation.presentationId, { reason: 'adopt-unacknowledged' });
-              log('error', 'school.reading.adoption-unacknowledged', {
-                location, learnerId, sessionId: adopting.sessionId,
-                presentationId: presentation.presentationId, attempts: maxDeliveryAttempts,
-              });
-            })();
+            // The same loop the orphan adoption uses (`adoptionDelivery.mjs`):
+            // a card adoption's story is already running, so the ordinary
+            // `maxDeliveryAttempts` is all the screen needs.
+            void deliverAdoption({
+              sessions, location, learnerId, session: adopting,
+              attempts: maxDeliveryAttempts, ackTimeoutMs, origin: 'card', log,
+            });
             return {
               status: 'reading_session_adopting', learnerId, location,
               sessionId: adopting.sessionId, presentationId: presentation.presentationId,
@@ -514,21 +503,37 @@ export function makeReadingSessionHandler({
     // bounded number of times. The card tap has already received its answer;
     // delivery continues without holding the trigger request open.
     if (active?.pendingPresentation?.presentationId) {
-      const attempts = Math.max(
+      let attempts = Math.max(
         maxDeliveryAttempts,
         ackTimeoutMs > 0 ? Math.ceil(Math.max(0, initialDeliveryBudgetMs) / ackTimeoutMs) : 0,
       );
+      let budgetMs = initialDeliveryBudgetMs;
+      let extended = false;
       void (async () => {
         const presentation = active.pendingPresentation;
         for (let attempt = 1; attempt <= attempts; attempt += 1) {
           if (await sessions.waitForAcknowledgement(presentation.presentationId, ackTimeoutMs)) {
             log('info', 'school.reading.delivery-acknowledged', {
               location, sessionId: presentation.sessionId,
-              presentationId: presentation.presentationId, attempt,
+              presentationId: presentation.presentationId, attempt, extended,
             });
             return;
           }
-          if (attempt === attempts) break;
+          if (attempt === attempts) {
+            const now = sessions.current(location);
+            const held = now?.pendingPresentation?.presentationId === presentation.presentationId
+              ? now.heldPick ?? null
+              : null;
+            if (extended || !held || !(heldBookExtensionMs > 0) || !(ackTimeoutMs > 0)) break;
+            extended = true;
+            attempts += Math.ceil(heldBookExtensionMs / ackTimeoutMs);
+            budgetMs += heldBookExtensionMs;
+            log('warn', 'school.reading.delivery-extended', {
+              location, learnerId, sessionId: presentation.sessionId,
+              presentationId: presentation.presentationId, reason: 'book-held',
+              heldContentId: held.contentId ?? null, extensionMs: heldBookExtensionMs, attempts,
+            });
+          }
           // Re-foreground only as often as before the budget grew. A cold
           // WebView is not helped by `toForeground` every eight seconds, and
           // the page reload seen at 18:31:07 on 2026-09-30 is not a thing to
@@ -542,7 +547,7 @@ export function makeReadingSessionHandler({
         }
         log('error', 'school.reading.delivery-unacknowledged', {
           location, learnerId, sessionId: presentation.sessionId,
-          presentationId: presentation.presentationId, attempts, budgetMs: initialDeliveryBudgetMs,
+          presentationId: presentation.presentationId, attempts, budgetMs, extended,
         });
         const current = sessions.current(location);
         let closed = null;

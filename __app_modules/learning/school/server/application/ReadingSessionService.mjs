@@ -883,9 +883,14 @@ export class ReadingSessionService {
    * Commit waits for the screen's ACK, which it sends only after proving it is
    * playing this book and re-mounting it under the reading stage.
    *
+   * `awaitPlaybackMs` (optional) is how long the screen may wait for the story
+   * to START before it declines. The card path omits it — its story is already
+   * running. The orphan path (`ReadingSessionInterceptor`) sets it, because it
+   * asks at the moment the book is dispatched, before a cold TV has loaded it.
+   *
    * @returns {object|null} the presenting session, or null if one is open
    */
-  beginAdoption({ location, learnerId, target = null, contentId, studyDay = null } = {}) {
+  beginAdoption({ location, learnerId, target = null, contentId, studyDay = null, awaitPlaybackMs = null } = {}) {
     if (typeof location !== 'string' || !location.trim()) return null;
     if (typeof learnerId !== 'string' || !learnerId.trim()) return null;
     if (typeof contentId !== 'string' || !contentId) return null;
@@ -900,7 +905,10 @@ export class ReadingSessionService {
     const presentation = Object.freeze({
       presentationId: this.#nextId('rp'), sessionId, learnerId: learnerId.trim(), target,
       revision, serverEpoch: this.#serverEpoch, reason: 'adopt',
-      adopt: Object.freeze({ contentId, pickId: this.#nextId('pick'), studyDay }),
+      adopt: Object.freeze({
+        contentId, pickId: this.#nextId('pick'), studyDay,
+        ...(Number.isFinite(awaitPlaybackMs) && awaitPlaybackMs > 0 ? { awaitPlaybackMs } : {}),
+      }),
     });
     const session = Object.freeze({
       location: key, learnerId: learnerId.trim(), target, sessionId, revision,

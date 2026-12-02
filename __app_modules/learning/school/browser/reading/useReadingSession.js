@@ -95,6 +95,13 @@ const STARTING_HYDRATE_RETRY_MS = 1000;
 /** Stop polling eventually; websocket replay remains available after this. */
 const HYDRATE_RECOVERY_BUDGET_MS = 120_000;
 
+/**
+ * How often an adoption that may wait for its story (`adopt.awaitPlaybackMs`,
+ * the orphan path) asks the playback source again. The story is loading on
+ * this very screen, so a second is plenty.
+ */
+const ADOPTION_PLAYBACK_POLL_MS = 1000;
+
 /** Views in which this panel is visibly showing the session to the room. */
 const ACKABLE_VIEWS = new Set(['open', 'winding-down']);
 
@@ -216,6 +223,9 @@ export function useReadingSession({
   // back as `session-close`, and resetting on it would wipe the notice that
   // tells the child why nothing happened (review I2).
   const declinedAdoptionSessionsRef = useRef(new Set());
+  // Sessions whose adoption is waiting for its story to start. A
+  // `session-close` for one stops the wait: the server gave up on it.
+  const waitingAdoptionSessionsRef = useRef(new Set());
   const onCueRef = useRef(onCue);
   onCueRef.current = onCue;
   const noticeTimer = useRef(null);
@@ -647,8 +657,37 @@ export function useReadingSession({
    */
   const adopt = useCallback(async (payload) => {
     const presentation = { ...payload, location: payload.location ?? location };
-    const proof = await Promise.resolve(resolveAdoptionRef.current?.(payload.adopt.contentId)).catch(() => null);
+    const prove = () => Promise.resolve(resolveAdoptionRef.current?.(payload.adopt.contentId)).catch(() => null);
+    let proof = await prove();
     if (!mounted.current) return;
+    // THE ORPHAN PATH (2026-12-01) asks before the story has started: the book
+    // was dispatched a moment ago and a cold TV is still loading it. Keep
+    // asking until it is provable or the window the server allowed runs out.
+    // The card path sends no window and declines at once, as it always has.
+    const awaitMs = Number(payload.adopt?.awaitPlaybackMs);
+    if (!proof?.ok && resolveAdoptionRef.current && Number.isFinite(awaitMs) && awaitMs > 0) {
+      const startedAt = Date.now();
+      waitingAdoptionSessionsRef.current.add(payload.sessionId);
+      readingLog.session('adoption-awaiting-playback', {
+        learnerId: payload.learnerId, presentationId: payload.presentationId,
+        reason: proof?.reason ?? 'no-owner', awaitPlaybackMs: awaitMs,
+      });
+      while (!proof?.ok && Date.now() - startedAt < awaitMs) {
+        await new Promise((resolve) => { setTimeout(resolve, ADOPTION_PLAYBACK_POLL_MS); });
+        if (!mounted.current) return;
+        if (!waitingAdoptionSessionsRef.current.has(payload.sessionId)) {
+          readingLog.session('adoption-wait-cancelled', { learnerId: payload.learnerId, presentationId: payload.presentationId });
+          return;
+        }
+        proof = await prove();
+        if (!mounted.current) return;
+      }
+      waitingAdoptionSessionsRef.current.delete(payload.sessionId);
+      readingLog.session(proof?.ok ? 'adoption-playback-proved' : 'adoption-wait-expired', {
+        learnerId: payload.learnerId, presentationId: payload.presentationId,
+        waitedMs: Date.now() - startedAt, reason: proof?.ok ? null : (proof?.reason ?? 'no-owner'),
+      });
+    }
     if (!proof?.ok) {
       const reason = proof?.reason ?? 'no-owner';
       readingLog.session('adoption-declined', { learnerId: payload.learnerId, presentationId: payload.presentationId, reason });
@@ -776,6 +815,7 @@ export function useReadingSession({
       }
       case 'session-close': {
         readingLog.session('session-close', { learnerId: payload.learnerId ?? null, reason: payload.reason ?? null });
+        if (payload.sessionId) waitingAdoptionSessionsRef.current.delete(payload.sessionId);
         // The close of an adoption this screen declined: nothing was ever on
         // screen for it, and the notice explaining why must stay up.
         if (payload.sessionId && declinedAdoptionSessionsRef.current.has(payload.sessionId)) return;
