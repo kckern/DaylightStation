@@ -611,6 +611,12 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   running, paused, done, listening), `resultShown`, the coach step (`skill`, `depth`, `reason`) and the run's
   context. A drill is meant to run from the piano; these lines are how to find each junction that still
   sends a child to the glass. Until 2026-11-29 the result card's buttons logged nothing of their own.
+  Each touch also says who made it (`learnTouch.js`): `source` (`finger` for touch, `pen`, `mouse`,
+  `synthetic` when the event is not trusted, else `unknown-device`), `trusted`, `pointerId`, `primary`,
+  `width`/`height`/`pressure` (contact size), `x`/`y`, `targetTag`/`targetClass`, and `msSinceNote` (ms since
+  the last piano key-down, null if none yet). `piano.learn.touch-summary` (info) is told once per take, as it
+  ends (`outcome: done|abandoned`) with `total`, `bySource`, `byZone`; no summary for an untouched take.
+  `_msg:"piano.learn.touch" AND _time:7d | stats by (data.source, data.zone) count()`
 - **Coins and board.** The coach rail's left zone is the piece's passages as coins
   (the path's tokens, without its caption, bars, practice mark, ladder, Listen or All), this unit
   ringed; a coin opens its unit (`piano.learn.path.open`). On the tablet a tap on the ladder at

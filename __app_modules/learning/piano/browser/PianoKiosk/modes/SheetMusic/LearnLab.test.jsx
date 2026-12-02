@@ -629,6 +629,26 @@ describe('LearnLab', () => {
     expect(log.info).toHaveBeenCalledWith('piano.learn.control', expect.objectContaining({ action: 'listen' }));
   });
 
+  it('tells one touch summary per take, with the touches split by source, and none for a take that was not touched', () => {
+    render(<LearnLab {...base} />);
+    phase('running');
+    // jsdom events are untrusted with no pointer type: the shape of a synthetic touch.
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Pause' }), { pointerType: '' });
+    const touch = log.info.mock.calls.find(([name]) => name === 'piano.learn.touch');
+    expect(touch[1]).toMatchObject({ source: 'synthetic', trusted: false, zone: 'prompt', pointer: null, msSinceNote: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    phase('paused');
+    fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
+    const summaries = () => log.info.mock.calls.filter(([name]) => name === 'piano.learn.touch-summary');
+    expect(summaries()).toHaveLength(1);
+    expect(summaries()[0][1]).toMatchObject({ outcome: 'abandoned', total: 1, bySource: { synthetic: 1 }, byZone: { prompt: 1 } });
+    phase('running');
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    phase('paused');
+    fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
+    expect(summaries()).toHaveLength(1);
+  });
+
   // 2026-11-30: on a free step the first key starts the take, and Listen was then three taps away
   // (Pause, Start over, Listen; three such chains in the log store in a week).
   it('a free step keeps Listen beside Pause during a take, and beside Resume while paused: one tap to hear it', () => {

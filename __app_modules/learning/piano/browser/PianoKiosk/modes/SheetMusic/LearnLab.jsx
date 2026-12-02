@@ -16,6 +16,8 @@ import { useKeyboardOnly, useKeyStrip } from './office/KeyboardOnlyContext.js';
 import { keyboardHintPolicyFor, wrongNoteGhostsFor } from './learnerAssist.js';
 import ProfileAvatar from '../../../../../../../frontend/src/lib/identity/ProfileAvatar.jsx';
 import useLearnDrillFullscreen from './useLearnDrillFullscreen.js';
+import { createTouchTally, touchDetail } from './learnTouch.js';
+import { usePianoMidiOptional } from '../../PianoMidiContext.jsx';
 
 const handCode = (parts) => parts.length > 1 ? 'RL' : parts[0] === 'lh' ? 'L' : parts[0] === 'rh' ? 'R' : null;
 const clickStorage = () => {
@@ -257,7 +259,26 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   const track = coachingTask ? (timedMode && tempoChoice ? tempoChoice : null)
     : adjustable ? { stops: stages.map((item) => item.percent), ladder: stages.map((item) => item.percent), earned: [], stepPercent: configuredStagePercent, value: stage.percent,
       onChange: (percent) => { setSelectedPercent(percent); restartTake('tempo-change'); } } : null;
-  const abandonTake = (reason) => logger.info('piano.learn.take-abandoned', { ...controlContext, reason, creditOutcome: 'none' });
+  // Every touch of a take is tallied (by source and zone) and the tally is told once, as the take ends.
+  const touchTallyRef = useRef(null);
+  if (!touchTallyRef.current) touchTallyRef.current = createTouchTally();
+  const summarisedTakeRef = useRef(null);
+  const lastNoteAtRef = useRef(null);
+  // Identity-stable `subscribe` (usePianoMidiNotes would re-render per note); absent outside a provider.
+  const subscribeNotes = usePianoMidiOptional()?.subscribe;
+  useEffect(() => subscribeNotes?.((evt) => { if (evt?.type === 'note_on') lastNoteAtRef.current = performance.now(); }), [subscribeNotes]);
+  useEffect(() => { touchTallyRef.current.reset(); summarisedTakeRef.current = null; }, [take]);
+  const summariseTouches = (outcome) => {
+    if (summarisedTakeRef.current === take) return;
+    const summary = touchTallyRef.current.summary();
+    if (summary.total === 0) return;
+    summarisedTakeRef.current = take;
+    logger.info('piano.learn.touch-summary', { ...controlContext, outcome, ...summary });
+  };
+  const abandonTake = (reason) => {
+    logger.info('piano.learn.take-abandoned', { ...controlContext, reason, creditOutcome: 'none' });
+    summariseTouches('abandoned');
+  };
   const restartTake = (reason) => { abandonTake(reason); if (reason === 'restart') logControl('restart'); setPaused(false); setListening(null); setTake((value) => value + 1); };
   const chooseTempo = (percent) => {
     logger.info('piano.learn.tempo.choose', { ...controlContext, from: tempoPercent, to: percent, step: rung.id, stepPercent: track?.stepPercent ?? null });
@@ -341,6 +362,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   // the result card's buttons logged nothing of their own, so an audit could only infer them. One capture-phase
   // listener names what was touched (`label`), where (`zone`) and what the drill was showing (`phase`), so the
   // log store can list every junction that sends a child to the glass.
+  useEffect(() => { if (runPhase === 'done') summariseTouches('done'); }, [runPhase]); // eslint-disable-line react-hooks/exhaustive-deps -- once per phase change
   const logTouch = (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const control = target?.closest('button, [role="button"], a, input, [aria-label]');
@@ -352,7 +374,9 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
             : target?.closest('.piano-exercise-run__keys') ? 'keyboard'
               : target?.closest('.piano-exercise-run__score, .piano-exercise-run__stage') ? 'score'
                 : target?.closest('.piano-learn-lab__settings') ? 'settings' : 'other';
-    logger.info('piano.learn.touch', { ...controlContext, label, zone, control: control ? control.tagName.toLowerCase() : null,
+    const detail = touchDetail(event, { lastNoteAt: lastNoteAtRef.current, now: performance.now() });
+    touchTallyRef.current.add({ source: detail.source, zone });
+    logger.info('piano.learn.touch', { ...controlContext, ...detail, label, zone, control: control ? control.tagName.toLowerCase() : null,
       pointer: event.pointerType || null, phase: phaseShown, resultShown: Boolean(resultLabel) || runPhase === 'done',
       skill: coachingTask?.skill ?? null, depth: coachingTask?.depth ?? null, reason: coachingTask?.reason ?? null });
   };
