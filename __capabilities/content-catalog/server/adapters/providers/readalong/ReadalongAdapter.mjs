@@ -13,13 +13,15 @@ import {
   listYamlFiles,
   readDirectoryAsync,
   fileExistsAsync,
-  loadYamlFromPathAsync
+  loadYamlFromPathAsync,
+  fileSignature
 } from '#system/utils/FileIO.mjs';
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { PlayableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
+import { scriptureBlocks } from "../../../domain/text/textBlocks.mjs";
 import { generateReference } from 'scripture-guide';
 
 /**
@@ -59,6 +61,50 @@ const NON_ITEM_FILES = new Set(['manifest', 'index']);
  */
 function isContentFolder(name) {
   return !name.startsWith('.') && !name.startsWith('_') && name !== 'node_modules' && name !== 'manifest';
+}
+
+/**
+ * A search query or a name folded into words: lowercase, "&" as "and", apostrophes and
+ * quotes dropped, other punctuation a space (the folding RelevanceScoringService uses).
+ */
+function foldWords(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['‘’ʼ“”"]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+}
+
+/** Every query word is a word of the name; the last may be the start of one (typeahead, 2+ letters). */
+function wordsMatch(words, tokens) {
+  if (!words.length) return false;
+  return tokens.every((token, i) => words.includes(token)
+    || (i === tokens.length - 1 && token.length >= 2 && words.some(w => w.startsWith(token))));
+}
+
+/** The item with `metadata.match` added. */
+function withMatch(item, match) {
+  item.metadata = { ...(item.metadata || {}), match };
+  return item;
+}
+
+/**
+ * A scripture search match as `metadata.match`. A reference that names a verse carries
+ * the verse number and the index of its block (scriptureBlocks over the chapter's
+ * verses, as the text route builds them).
+ */
+function scriptureMatch(match, item) {
+  const kind = match.matchKind || 'reference';
+  if (kind !== 'reference' || match.verseId == null) return { kind };
+  const verses = Array.isArray(item?.content?.data) ? item.content.data : [];
+  const entry = verses.find(v => Number(v?.verse_id) === Number(match.verseId));
+  if (!entry) return { kind };
+  const verse = String(entry.verse ?? '');
+  const block = scriptureBlocks(verses).findIndex(b => b.t === 'verse' && b.n === verse);
+  return { kind, verse, ...(block >= 0 ? { block } : {}) };
 }
 
 /**
@@ -868,46 +914,109 @@ export class ReadalongAdapter {
   }
 
   /**
-   * Search readalong content (scripture, etc.) by text.
-   * Delegates to collection-specific resolvers for search logic.
+   * Search readalong content: scripture (reference, book name, chapter heading) and
+   * poems (title or author). Every result says how it matched in `metadata.match`
+   * (spec 10.5): `{kind: 'reference', verse?, block?}`, `{kind: 'book'}`,
+   * `{kind: 'heading'}` or, for a poem, `{kind: 'name'}`. A reference that names a
+   * verse answers the chapter with the verse number and the index of that verse's
+   * block in the text route's blocks (scriptureBlocks), so phone and route agree.
+   *
+   * Only each volume's default text version is searched unless the query asks for one
+   * (`version` / `readalong.version`), so a verse is never returned in five translations.
    * @param {Object} query
    * @param {string} query.text - Search text
    * @param {number} [query.take=20] - Max results
-   * @param {string} [query.version] - Preferred text version (e.g., 'nirv')
+   * @param {string} [query.version] - Text version to prefer where a volume has it
    * @returns {Promise<{items: Array, total: number}>}
    */
   async search(query = {}) {
     const { text, take = 20 } = query;
     if (!text) return { items: [], total: 0 };
 
-    const items = [];
+    const [scripture, poems] = await Promise.all([
+      this._searchScripture(query, take),
+      this._searchPoems(String(text), take),
+    ]);
+    const items = [...scripture, ...poems].slice(0, take);
+    return { items, total: items.length };
+  }
 
-    // Search scripture collection if resolver is available
+  /** Scripture chapters for a search, each with `metadata.match`. */
+  async _searchScripture(query, take) {
     const scriptureDataPath = path.join(this.dataPath, 'scripture');
-    if (dirExists(scriptureDataPath)) {
-      const manifest = this._loadManifest('scripture');
-      const resolver = await this._loadResolver('scripture');
-      if (resolver?.search) {
-        const preferredVersion = query.version || query['readalong.version'] || 'nirv';
-        const matches = resolver.search(text, scriptureDataPath, {
-          version: preferredVersion,
-          defaults: manifest?.defaults || {},
-          audioDefaults: manifest?.audioDefaults || {},
-          mediaPath: path.join(this._getMediaBasePath('scripture'), 'scripture'),
-          take
-        });
+    if (!dirExists(scriptureDataPath)) return [];
+    const manifest = this._loadManifest('scripture');
+    const resolver = await this._loadResolver('scripture');
+    if (!resolver?.search) return [];
+    const preferredVersion = query.version || query['readalong.version'] || null;
+    const matches = resolver.search(query.text, scriptureDataPath, {
+      version: preferredVersion,
+      defaults: manifest?.defaults || {},
+      audioDefaults: manifest?.audioDefaults || {},
+      mediaPath: path.join(this._getMediaBasePath('scripture'), 'scripture'),
+      take
+    });
 
-        // Resolve each match to a full PlayableItem, all at once: each one
-        // reads its chapter and looks for its audio, and on a cold data mount
-        // twenty of those in a row passed the 6 s search timeout (2026-11-27).
-        const resolved = await Promise.all(matches.slice(0, take).map(async (match) => {
-          try { return await this.getItem(match.localId); } catch { return null; /* skip failed items */ }
-        }));
-        for (const item of resolved) if (item) items.push(item);
+    // Resolve each match to a full PlayableItem, all at once: each one
+    // reads its chapter and looks for its audio, and on a cold data mount
+    // twenty of those in a row passed the 6 s search timeout (2026-11-27).
+    const resolved = await Promise.all(matches.slice(0, take).map(async (match) => {
+      try {
+        const item = await this.getItem(match.localId);
+        return item ? withMatch(item, scriptureMatch(match, item)) : null;
+      } catch { return null; /* skip failed items */ }
+    }));
+    return resolved.filter(Boolean);
+  }
+
+  /**
+   * Poems whose title or author holds every word of the query (the last word may be
+   * typed in part). Title matches lead, then author matches, each in file order.
+   */
+  async _searchPoems(text, take) {
+    const tokens = foldWords(text);
+    if (!tokens.length) return [];
+    const hits = [];
+    for (const poem of this._poemNames()) {
+      const inTitle = wordsMatch(poem.titleWords, tokens);
+      if (inTitle || wordsMatch(poem.allWords, tokens)) hits.push({ poem, rank: inTitle ? 0 : 1 });
+    }
+    hits.sort((a, b) => a.rank - b.rank);
+    const items = await Promise.all(hits.slice(0, take).map(async ({ poem }) => {
+      try {
+        const item = await this.getItem(poem.localId);
+        return item ? withMatch(item, { kind: 'name' }) : null;
+      } catch { return null; }
+    }));
+    return items.filter(Boolean);
+  }
+
+  /**
+   * Every poem's title and author, read once and kept until the poetry folder or one of
+   * its collection folders changes (one stat each per search; adding or renaming a
+   * poem changes its folder's signature, as with the scripture heading cache).
+   * @returns {Array<{localId: string, titleWords: string[], allWords: string[]}>}
+   */
+  _poemNames() {
+    const poetryPath = path.join(this.dataPath, 'poetry');
+    if (!dirExists(poetryPath)) return [];
+    const collections = listDirs(poetryPath).filter(isContentFolder).sort();
+    const signature = [poetryPath, ...collections.map(c => path.join(poetryPath, c))]
+      .map(p => fileSignature(p) || '').join('|');
+    if (this._poemNameCache?.signature === signature) return this._poemNameCache.poems;
+    const poems = [];
+    for (const collection of collections) {
+      for (const id of this.poemIds(collection)) {
+        const localId = id.replace(/^readalong:/, '');
+        let data = null;
+        try { data = loadContainedYaml(path.join(this.dataPath, 'poetry'), localId.slice('poetry/'.length)); } catch { data = null; }
+        if (!data || Array.isArray(data)) continue;
+        const titleWords = foldWords(data.title);
+        poems.push({ localId, titleWords, allWords: [...titleWords, ...foldWords(data.author)] });
       }
     }
-
-    return { items, total: items.length };
+    this._poemNameCache = { signature, poems };
+    return poems;
   }
 
   /**

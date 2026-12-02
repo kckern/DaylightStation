@@ -551,7 +551,9 @@ export const ScriptureResolver = {
    * @param {string} [options.version] - Preferred text version (e.g., 'nirv')
    * @param {Object} [options.defaults] - Per-volume defaults from manifest
    * @param {number} [options.take=20] - Max results
-   * @returns {Array<{localId: string, title: string, volume: string}>}
+   * @returns {Array<{localId: string, title: string, volume: string,
+   *   matchKind: 'reference'|'book'|'heading', verseId?: number}>} `verseId` only on the
+   *   first chapter of a reference that names a verse.
    */
   search(query, dataPath, options = {}) {
     const { version, defaults = {}, take = 20 } = options;
@@ -564,24 +566,35 @@ export const ScriptureResolver = {
     let ref = null;
     try { ref = lookupReference(text); } catch { ref = null; }
     if (ref?.verse_ids?.length > 0) {
+      // A reference that names a verse ("John 3:16", "1 Nephi 3:7"): scripture-guide's
+      // canonical form carries a colon only then. The first chapter carries the verse id
+      // so the adapter can say which verse (and which text block) the result opens at.
+      const namesVerse = String(ref.ref || '').includes(':');
+      const firstVerseId = Number(ref.verse_ids[0]);
       const seen = new Set();
       const results = [];
       for (const verseId of ref.verse_ids) {
         const chapter = chapterContaining(index, Number(verseId));
         if (!chapter || seen.has(chapter.localId)) continue;
         seen.add(chapter.localId);
-        results.push(toResult(chapter));
+        const result = { ...toResult(chapter), matchKind: 'reference' };
+        if (namesVerse && results.length === 0 && Number(verseId) === firstVerseId) result.verseId = firstVerseId;
+        results.push(result);
         if (results.length >= take) break;
       }
       if (results.length > 0) return results;
     }
 
-    // 2. Book name, optionally followed by a chapter number.
+    // 2. Book name, optionally followed by a chapter number ("alma 32" when the
+    //    reference parser did not answer counts as a reference too).
     const byBook = searchByBookName(index, text);
-    if (byBook.length > 0) return byBook.slice(0, take).map(toResult);
+    if (byBook.length > 0) {
+      const kind = /\d\s*$/.test(text) ? 'reference' : 'book';
+      return byBook.slice(0, take).map(c => ({ ...toResult(c), matchKind: kind }));
+    }
 
     // 3. Fallback: chapter headings (handles non-standard references).
-    return searchHeadings(index, text, take);
+    return searchHeadings(index, text, take).map(r => ({ ...r, matchKind: 'heading' }));
   },
 
   VOLUME_RANGES,
