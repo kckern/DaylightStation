@@ -226,7 +226,15 @@ A few components appear across many modes because they are the kiosk's visual vo
   silly one pauses the recorder, see `__docs/reference/core/feedback-recorder.md`); **Check the sound** (Play test note, Stop stuck notes); **Tools**, each of
   which opens its own view in place of the page (Bluetooth pairing, Diagnostics, Click
   timing — one entry each in the `TOOLS` registry in `OperatorDrawer.jsx`, where Patch
-  finder slots in); and a power strip along the bottom for Turn off display, Restart
+  finder slots in). In Bluetooth pairing (`BluetoothPanel.jsx`) each control (audio and
+  MIDI per device, Bluetooth power, scan, pair/forget, a pairing reply) holds its own intent
+  under the shared settle rule (`shared/contracts/intent/settle.mjs`, the web counterpart of
+  the phone's "Intent versus actual"): the pressed button shows the target ("Connecting
+  MIDI…") until a status read begun after the bridge accepted agrees; pressing it again
+  meanwhile sends nothing, and a press for another device supersedes it. After 15 s, or at
+  once when the bridge reports an error, the actual comes back with plain words for 4 s
+  ("MIDI didn't connect to <device>", with the bridge's reason). Log events:
+  `piano.bluetooth.intent-opened`, `intent-closed`, `intent-contradicted`. Then a power strip along the bottom for Turn off display, Restart
   piano app and Reboot tablet, red at rest and amber while armed (two taps each). Voice tiles carry colour
   illustrations from `media/img/music/instruments/`, with the family icon as the fallback
   when a voice has none. Neither sheet scrolls at 1280×800; the backend-free screenshot

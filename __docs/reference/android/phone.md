@@ -2656,6 +2656,9 @@ One screen, `BrowseActivity` (not exported), in three modes:
   to the control's `acknowledged()`, so a settled report that differs 4 s later is a contradiction. The
   local player's seek bar holds its place too (a scrub on this phone). Speed has its intent and words but no
   command: the device session API has none to send, so a screen's speed is read, not set, from the phone.
+  Web remote controls outside the Media app follow the same rule through
+  `shared/contracts/intent/settle.mjs` (`createSettle`: open/accepted/reading/view, the 15 s and 30 s
+  windows, 4 s of words, readings stamped at their request's start).
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

@@ -1,22 +1,66 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import getLogger from '../../../../../frontend/src/lib/logging/Logger.js';
+import { createSettle } from '@shared-contracts/intent/settle.mjs';
 import TransportButton from './transport/TransportButton.jsx';
 import { createBluetoothClient } from './bluetoothClient.js';
 
 const PAGE_SIZE = 4;
 const errorText = (error) => typeof error === 'string' ? error : error?.error || error?.message || null;
 const connectedTo = (device, profile) => device?.connected && (device.profiles || []).includes(profile);
-const settled = (pending, state) => {
-  const device = state.devices.find((item) => item.address === pending.address);
-  if (pending.action === 'power') return state.adapter.enabled === pending.enabled;
-  if (pending.action === 'scan') return state.adapter.discovering;
-  if (pending.action === 'scan/stop') return !state.adapter.discovering;
-  if (pending.action === 'pair') return device?.bond === 'bonded';
-  if (pending.action === 'unpair') return !device || device.bond === 'none';
-  if (pending.action === 'connect') return connectedTo(device, pending.profile);
-  if (pending.action === 'disconnect') return !connectedTo(device, pending.profile);
-  if (pending.action === 'pairing') return !state.pairing || device?.bond === 'bonded';
-  return false;
+const findDevice = (state, address) => state?.devices.find((item) => item.address === address);
+const withReason = (text, reason) => reason ? `${text}: ${reason}` : text;
+const sameAddress = (target, actual) => actual?.address === target.address;
+const sameTarget = (a, b) => a?.address === b?.address && a?.on === b?.on;
+const profileReading = (profile) => (target, state) => ({ value: { address: target.address, on: Boolean(connectedTo(findDevice(state, target.address), profile)) } });
+
+/**
+ * One intent per row (the settle rule, `shared/contracts/intent/settle.mjs`). A target is
+ * `{ on, address?, name? }`; `value(target, state)` reads the row's actual from a status snapshot.
+ * The bridge reports no "connecting" state, so a reading that still differs is not a settled
+ * answer: only the 15 s window or the bridge's own error (`lastError`) contradicts.
+ */
+const ROWS = {
+  audio: {
+    value: profileReading('audio'),
+    matches: (target, actual) => sameAddress(target, actual) && actual.on === target.on,
+    words: (target, actual, reason) => withReason(`Audio didn't ${target.on ? 'connect to' : 'disconnect from'} ${target.name}`, reason),
+    cue: (target) => `${target.on ? 'Connecting' : 'Disconnecting'} audio…`,
+  },
+  midi: {
+    value: profileReading('midi'),
+    matches: (target, actual) => sameAddress(target, actual) && actual.on === target.on,
+    words: (target, actual, reason) => withReason(`MIDI didn't ${target.on ? 'connect to' : 'disconnect from'} ${target.name}`, reason),
+    cue: (target) => `${target.on ? 'Connecting' : 'Disconnecting'} MIDI…`,
+  },
+  power: {
+    value: (target, state) => ({ value: { on: Boolean(state.adapter.enabled) } }),
+    matches: (target, actual) => actual?.on === target.on,
+    words: (target, actual, reason) => withReason(`Bluetooth didn't turn ${target.on ? 'on' : 'off'}`, reason),
+    cue: (target) => `Turning Bluetooth ${target.on ? 'on' : 'off'}…`,
+  },
+  scan: {
+    value: (target, state) => ({ value: { on: Boolean(state.adapter.discovering) } }),
+    matches: (target, actual) => actual?.on === target.on,
+    words: (target, actual, reason) => withReason(`The scan didn't ${target.on ? 'start' : 'stop'}`, reason),
+    cue: (target) => target.on ? 'Starting scan…' : 'Stopping scan…',
+  },
+  bond: {
+    value: (target, state) => {
+      const device = findDevice(state, target.address);
+      const on = device?.bond === 'bonded' ? true : !device || device.bond === 'none' ? false : null;
+      return { value: { address: target.address, on }, busy: device?.bond === 'bonding' };
+    },
+    matches: (target, actual) => sameAddress(target, actual) && actual.on === target.on,
+    words: (target, actual, reason) => withReason(target.on ? `${target.name} didn't pair` : `${target.name} wasn't forgotten`, reason),
+    cue: (target) => target.on ? 'Pairing…' : 'Forgetting…',
+  },
+  // A pairing reply (accept or reject) is done once the request is gone or the device bonded.
+  pairing: {
+    value: (target, state) => ({ value: { address: target.address, on: !state.pairing || findDevice(state, target.address)?.bond === 'bonded' } }),
+    matches: (target, actual) => sameAddress(target, actual) && actual.on === true,
+    words: (target, actual, reason) => withReason(`Pairing with ${target.name} didn't finish`, reason),
+    cue: () => 'Waiting for the device…',
+  },
 };
 
 function DeviceList({ title, devices, selected, onSelect }) {
@@ -51,16 +95,30 @@ export default function BluetoothPanel({ onBack }) {
   const [error, setError] = useState(null);
   const [readError, setReadError] = useState(null);
   const panel = useRef(null);
-  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('Reading Bluetooth status…');
   const [selected, setSelected] = useState(null);
   const [forget, setForget] = useState(null);
   const [pin, setPin] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [, setRevision] = useState(0);
   const session = useRef(null);
-  const pending = useRef(null);
+  const intents = useRef(null);
+  if (!intents.current) intents.current = Object.fromEntries(Object.keys(ROWS).map((row) => [row, createSettle()]));
+  const loggedContradiction = useRef({});
+  // lastError belongs to the most recently accepted command: the bridge clears it on every accept.
+  const lastAccepted = useRef(null);
   const scanRequested = useRef(false);
   const latestState = useRef(null);
+
+  /** Logs each contradiction once, whether a reading, the window or a refusal caused it. */
+  const audit = useCallback(() => {
+    for (const [row, settle] of Object.entries(intents.current)) {
+      const view = settle.view();
+      if (view.phase !== 'contradicted' || loggedContradiction.current[row] === view.token) continue;
+      loggedContradiction.current[row] = view.token;
+      logger.warn('piano.bluetooth.intent-contradicted', { row, address: view.target?.address, target: view.target?.on ? 'on' : 'off', reason: view.reason || null });
+    }
+  }, [logger]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,27 +128,36 @@ export default function BluetoothPanel({ onBack }) {
     logger.info('piano.bluetooth.open', {});
     panel.current?.querySelector('[data-autofocus]')?.focus();
     const poll = async () => {
+      // A reading is stamped at its request's start: one begun before an accept can't settle it.
+      const startedAt = Date.now();
       try {
         const next = await client.state({ signal: controller.signal });
         if (controller.signal.aborted) return;
         latestState.current = next;
-        setState(next); setFresh(true); setNow(Date.now());
+        setState(next); setFresh(true); setMessage('');
         setReadError(null);
         const status = JSON.stringify({ enabled: next.adapter.enabled, discovering: next.adapter.discovering, devices: next.devices.map(({ address, bond, connected, profiles }) => ({ address, bond, connected, profiles })), pairing: next.pairing?.variant });
         if (status !== signature) { logger.info('piano.bluetooth.state', { enabled: next.adapter.enabled, discovering: next.adapter.discovering, devices: next.devices.length, pairing: next.pairing?.variant || null }); signature = status; }
-        if (pending.current && settled(pending.current, next)) {
-          logger.info('piano.bluetooth.observed', { action: pending.current.action });
-          pending.current = null; setMessage('Tablet status updated.');
-        } else if (pending.current && Date.now() >= pending.current.deadline) {
-          logger.warn('piano.bluetooth.wait-timeout', { action: pending.current.action });
-          pending.current = null; setMessage('No completed change reported yet. Check the device and try again.');
-        } else if (!pending.current) setMessage('');
+        const reason = errorText(next.lastError);
+        for (const [row, settle] of Object.entries(intents.current)) {
+          const view = settle.view();
+          if (view.phase !== 'pending') continue;
+          const { value, busy } = ROWS[row].value(view.target, next);
+          const error = row === lastAccepted.current ? reason : null;
+          if (settle.reading({ value, startedAt, busy, error }) === 'closed') {
+            logger.info('piano.bluetooth.intent-closed', { row, address: view.target.address, target: view.target.on ? 'on' : 'off' });
+          }
+        }
       } catch (failure) {
         if (controller.signal.aborted) return;
         setFresh(false); setReadError(failure.message || 'Couldn’t read Bluetooth status.');
         logger.warn('piano.bluetooth.read-failed', { code: failure.code || 'request_failed' });
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(poll, 1000);
+        if (!controller.signal.aborted) {
+          // The window runs out between readings too; re-render each poll so it shows.
+          audit(); setNow(Date.now());
+          timer = setTimeout(poll, 1000);
+        }
       }
     };
     poll();
@@ -103,55 +170,89 @@ export default function BluetoothPanel({ onBack }) {
         client.command('scan/stop').catch((failure) => logger.warn('piano.bluetooth.cleanup-failed', { code: failure.code || 'request_failed' }));
       }
     };
-  }, [client, logger]);
+  }, [audit, client, logger]);
 
   const pairing = state?.pairing;
   useEffect(() => { setPin(''); }, [pairing?.address, pairing?.variant, pairing?.expiresAtMs]);
-  const command = useCallback(async (action, body = {}) => {
+  /**
+   * One press = one intent on its row, sent once. A press whose target equals the row's open
+   * intent is a no-op (nothing re-sent); a different target sends and supersedes it.
+   */
+  const command = useCallback(async (row, target, action, body = {}) => {
     const controller = session.current;
-    if (!controller || controller.signal.aborted || busy) return;
-    setBusy(true); setError(null);
-    logger.info('piano.bluetooth.command', { action, address: body.address, profile: body.profile });
+    if (!controller || controller.signal.aborted) return;
+    const settle = intents.current[row];
+    const open = settle.view();
+    if (open.phase === 'pending' && sameTarget(open.target, target)) {
+      logger.debug('piano.bluetooth.press-repeat', { row, action });
+      return;
+    }
+    const { matches, words } = ROWS[row];
+    const token = settle.open(target, { matches, words, contradictAfterMs: Infinity });
+    setError(null); setRevision((value) => value + 1);
+    logger.info('piano.bluetooth.intent-opened', { row, target: action, address: body.address, profile: body.profile });
     if (action === 'scan') scanRequested.current = true;
     try {
       await client.command(action, body, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (action === 'scan/stop') scanRequested.current = false;
-      // Deliberately retain only non-secret fields. PINs never enter logs/pending state.
-      pending.current = { action, address: body.address, profile: body.profile, enabled: body.enabled, deadline: Date.now() + 30000 };
-      setMessage('Request accepted. Waiting for tablet status…');
-      logger.info('piano.bluetooth.accepted', { action });
+      settle.accepted(token, Date.now());
+      lastAccepted.current = row;
+      logger.info('piano.bluetooth.accepted', { row, action });
     } catch (failure) {
       if (controller.signal.aborted) return;
-      setError(failure.message || 'Bluetooth action failed.');
-      logger.warn('piano.bluetooth.command-failed', { action, code: failure.code || 'request_failed' });
+      const reason = failure.message || 'Bluetooth action failed.';
+      settle.rejected(token, reason);
+      setError(reason);
+      logger.warn('piano.bluetooth.command-failed', { row, action, code: failure.code || 'request_failed' });
+      audit();
     } finally {
-      if (!controller.signal.aborted) { setBusy(false); setPin(''); }
+      // PINs never enter logs or intent state, and the field clears after each send.
+      if (!controller.signal.aborted) { setPin(''); setRevision((value) => value + 1); }
     }
-  }, [busy, client, logger]);
+  }, [audit, client, logger]);
 
   const adapter = state?.adapter;
   const capabilities = state?.capabilities || {};
   const enabled = fresh && adapter?.supported && adapter.enabled;
-  const disabled = busy || !enabled;
+  const disabled = !enabled;
   const devices = state?.devices || [];
   const current = devices.find((device) => device.address === selected) || devices[0];
   const expired = pairing?.expiresAtMs > 0 && now >= pairing.expiresAtMs;
   const variant = pairing?.variant;
   const confirmation = variant === 'confirm' || variant === 'consent';
   const pairingError = errorText(pairing?.error);
-  const displayedError = readError || error || errorText(state?.lastError) || pairingError;
+
+  const views = Object.fromEntries(Object.entries(intents.current).map(([row, settle]) => [row, settle.view()]));
+  /** The row's open target, when it is about this device (or the adapter, for address-less rows). */
+  const pendingFor = (row, address) => {
+    const view = views[row];
+    return view.phase === 'pending' && view.target.address === address ? view.target : null;
+  };
+  const contradiction = Object.values(views).find((view) => view.phase === 'contradicted')?.words;
+  const pendingCue = Object.entries(views).find(([, view]) => view.phase === 'pending');
+  const displayedError = contradiction || readError || error || errorText(state?.lastError) || pairingError;
+  const named = (device) => device.name || device.address;
+
+  // A press's target comes from what the control shows: the open intent's target (a repeat, so a
+  // no-op) or the opposite of the actual.
+  const powerTarget = pendingFor('power');
+  const nextPower = powerTarget ? powerTarget.on : !adapter?.enabled;
+  const scanTarget = pendingFor('scan');
+  const nextScan = scanTarget ? scanTarget.on : !adapter?.discovering;
 
   return <section ref={panel} className="piano-bluetooth" aria-label="Bluetooth devices">
     <div className="piano-bluetooth__toolbar">
       <TransportButton icon="back" label="Back to maintenance" onPress={onBack} data-autofocus />
       <strong>{!adapter ? 'Bluetooth status unavailable' : !adapter.supported ? 'Bluetooth unavailable' : adapter.enabled ? 'Bluetooth on' : 'Bluetooth off'}</strong>
       {adapter?.name && <span className="piano-settings__note">{adapter.name}</span>}
-      <TransportButton label={adapter?.enabled ? 'Turn Bluetooth off' : 'Turn Bluetooth on'} disabled={busy || !fresh || !adapter?.supported} onPress={() => command('power', { enabled: !adapter.enabled })} />
-      <TransportButton label={adapter?.discovering ? 'Stop scan' : 'Scan for devices'} disabled={disabled || (!adapter?.discovering && !capabilities.scan)} onPress={() => command(adapter.discovering ? 'scan/stop' : 'scan', adapter.discovering ? {} : { durationMs: 12000 })} />
+      <TransportButton label={powerTarget ? ROWS.power.cue(powerTarget) : nextPower ? 'Turn Bluetooth on' : 'Turn Bluetooth off'} disabled={!fresh || !adapter?.supported}
+        onPress={() => command('power', { on: nextPower }, 'power', { enabled: nextPower })} />
+      <TransportButton label={scanTarget ? ROWS.scan.cue(scanTarget) : nextScan ? 'Scan for devices' : 'Stop scan'} disabled={disabled || (nextScan && !capabilities.scan)}
+        onPress={() => command('scan', { on: nextScan }, nextScan ? 'scan' : 'scan/stop', nextScan ? { durationMs: 12000 } : {})} />
     </div>
     <div className="piano-bluetooth__messages">
-      {displayedError ? <p role="alert" className="piano-bluetooth__error">{displayedError}</p> : <p role="status">{adapter?.discovering ? 'Scanning…' : message || 'Choose a device. Put nearby devices in pairing mode to find them.'}</p>}
+      {displayedError ? <p role="alert" className="piano-bluetooth__error">{displayedError}</p> : <p role="status">{adapter?.discovering ? 'Scanning…' : message || (pendingCue ? ROWS[pendingCue[0]].cue(pendingCue[1].target) : 'Choose a device. Put nearby devices in pairing mode to find them.')}</p>}
     </div>
     <div className="piano-bluetooth__body">
       <DeviceList title="Paired devices" devices={devices.filter((device) => device.bond === 'bonded')} selected={current?.address} onSelect={(address) => { setSelected(address); setForget(null); }} />
@@ -161,17 +262,23 @@ export default function BluetoothPanel({ onBack }) {
           <strong>{current.name || 'Unnamed device'}</strong><small>{current.address} · {current.type || 'Bluetooth'}</small>
           <p>{current.bond === 'bonding' ? 'Pairing…' : current.bond === 'bonded' ? 'Paired' : 'Not paired'} · {current.connected ? 'Device connected' : <span>Not connected</span>}</p>
           <div className="piano-bluetooth__roles">{['audio', 'midi'].map((profile) => {
-            const connected = connectedTo(current, profile);
+            const target = pendingFor(profile, current.address);
+            // While its intent is open the button shows the target, and pressing it again is a no-op.
+            const on = target ? target.on : Boolean(connectedTo(current, profile));
             // BLE MIDI can connect without a bond; A2DP audio requires pairing.
             const needsBond = profile === 'audio' && current.bond !== 'bonded';
-            return <TransportButton key={profile} label={`${connected ? 'Disconnect' : 'Connect'} ${profile === 'midi' ? 'MIDI' : 'audio'}`} disabled={disabled || !capabilities[profile] || needsBond} onPress={() => command(connected ? 'disconnect' : 'connect', { address: current.address, profile })} />;
+            const label = target ? ROWS[profile].cue(target) : `${on ? 'Disconnect' : 'Connect'} ${profile === 'midi' ? 'MIDI' : 'audio'}`;
+            const next = target ? target.on : !on;
+            return <TransportButton key={profile} label={label} disabled={disabled || !capabilities[profile] || needsBond}
+              onPress={() => command(profile, { address: current.address, name: named(current), on: next }, next ? 'connect' : 'disconnect', { address: current.address, profile })} />;
           })}</div>
-          {current.bond !== 'bonded' ? <TransportButton label={current.bond === 'bonding' ? 'Pairing…' : 'Pair'} disabled={disabled || !capabilities.pair || current.bond === 'bonding'} onPress={() => command('pair', { address: current.address })} /> : <>
+          {current.bond !== 'bonded' ? <TransportButton label={current.bond === 'bonding' || pendingFor('bond', current.address)?.on ? 'Pairing…' : 'Pair'} disabled={disabled || !capabilities.pair || current.bond === 'bonding'}
+            onPress={() => command('bond', { address: current.address, name: named(current), on: true }, 'pair', { address: current.address })} /> : <>
             {forget === current.address ? <div className="piano-bluetooth__forget" role="group" aria-label="Confirm forget device">
               <p>Forget {current.name || current.address}? Pair it again before reconnecting.</p>
-              <TransportButton emphasis="danger" label="Confirm forget" disabled={disabled || !capabilities.unpair} onPress={() => { setForget(null); command('unpair', { address: current.address }); }} />
+              <TransportButton emphasis="danger" label="Confirm forget" disabled={disabled || !capabilities.unpair} onPress={() => { setForget(null); command('bond', { address: current.address, name: named(current), on: false }, 'unpair', { address: current.address }); }} />
               <TransportButton label="Cancel" onPress={() => setForget(null)} />
-            </div> : <TransportButton emphasis="danger" label="Forget" disabled={disabled || !capabilities.unpair} onPress={() => setForget(current.address)} />}
+            </div> : <TransportButton emphasis="danger" label={pendingFor('bond', current.address)?.on === false ? 'Forgetting…' : 'Forget'} disabled={disabled || !capabilities.unpair} onPress={() => setForget(current.address)} />}
           </>}
           {!capabilities.audio && <p className="piano-settings__note">Audio controls unavailable on this tablet.</p>}
           {!capabilities.midi && <p className="piano-settings__note">MIDI controls unavailable on this tablet.</p>}
@@ -181,7 +288,7 @@ export default function BluetoothPanel({ onBack }) {
           {expired ? <p>Pairing request expired. Start pairing again.</p> : <>
             {variant === 'pin' ? <>
               <label>Pairing PIN<input aria-label="Pairing PIN" data-soft-keyboard="allow" type="password" value={pin} maxLength={16} autoComplete="off" onChange={(event) => setPin(event.target.value)} /></label>
-              <TransportButton label="Send PIN" disabled={disabled || !capabilities.pin || !pin.length} onPress={() => command('pairing', { address: pairing.address, accept: true, pin })} />
+              <TransportButton label="Send PIN" disabled={disabled || !capabilities.pin || !pin.length} onPress={() => command('pairing', { address: pairing.address, name: pairing.name || pairing.address, on: true }, 'pairing', { address: pairing.address, accept: true, pin })} />
               {!capabilities.pin && <p>This tablet cannot submit a pairing PIN.</p>}
             </> : confirmation || variant === 'display' ? <>
               {pairing.passkey != null && <output className="piano-bluetooth__passkey">{String(pairing.passkey).padStart(6, '0')}</output>}
@@ -189,11 +296,11 @@ export default function BluetoothPanel({ onBack }) {
                 <p>{variant === 'confirm' ? 'Do the codes match on both devices?' : 'Allow this device to pair?'}</p>
                 {capabilities.confirmationMode === 'system-dialog' ? <p>Approve pairing in Android’s pairing request. If it closes, cancel and pair again.</p> : <>
                   {!capabilities.confirm && <p className="piano-bluetooth__error">This tablet cannot confirm pairing through Android. Confirmation capability is unavailable.</p>}
-                  <TransportButton label="Confirm pairing" disabled={disabled || !capabilities.confirm} onPress={() => command('pairing', { address: pairing.address, accept: true })} />
+                  <TransportButton label="Confirm pairing" disabled={disabled || !capabilities.confirm} onPress={() => command('pairing', { address: pairing.address, name: pairing.name || pairing.address, on: true }, 'pairing', { address: pairing.address, accept: true })} />
                 </>}
               </>}
             </> : <p>Pairing… Waiting for the device.</p>}
-            <TransportButton label="Reject pairing" disabled={busy || !fresh} onPress={() => command('pairing', { address: pairing.address, accept: false })} />
+            <TransportButton label="Reject pairing" disabled={!fresh} onPress={() => command('pairing', { address: pairing.address, name: pairing.name || pairing.address, on: false }, 'pairing', { address: pairing.address, accept: false })} />
           </>}
         </div>}
       </div>

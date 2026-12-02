@@ -52,11 +52,82 @@ describe('Bluetooth in the piano kiosk', () => {
     await mount();
     await press('Disconnect MIDI');
     expect(sent('disconnect')[0].body).toEqual({ address, profile: 'midi' });
-    expect(screen.getByRole('button', { name: 'Disconnect MIDI' })).toBeTruthy();
+    // The button shows the intent until the bridge reports it; the device line keeps the actual.
+    expect(screen.getByRole('button', { name: 'Disconnecting MIDI…' })).toBeEnabled();
+    expect(screen.getByText(/Device connected/)).toBeTruthy();
     current.devices[0].connected = false;
     current.devices[0].profiles = [];
     await tick();
     expect(screen.getByRole('button', { name: 'Connect MIDI' })).toBeTruthy();
+  });
+
+  it('two Connect MIDI presses 5 s apart send one connect', async () => {
+    current.devices = [device({ bond: 'none', type: 'le' })];
+    await mount();
+    await press('Connect MIDI');
+    for (let i = 0; i < 5; i += 1) await tick();
+    const button = screen.getByRole('button', { name: 'Connecting MIDI…' });
+    expect(button).toBeEnabled();
+    await press('Connecting MIDI…');
+    expect(sent('connect')).toHaveLength(1);
+    expect(logs.info).toHaveBeenCalledWith('piano.bluetooth.intent-opened', expect.objectContaining({ row: 'midi', target: 'connect' }));
+  });
+
+  it('closes the intent on a status read started after the bridge accepted', async () => {
+    current.devices = [device({ bond: 'none', type: 'le' })];
+    await mount();
+    await press('Connect MIDI');
+    current.devices[0].connected = true;
+    current.devices[0].profiles = ['midi'];
+    await tick();
+    expect(screen.getByRole('button', { name: 'Disconnect MIDI' })).toBeTruthy();
+    expect(logs.info).toHaveBeenCalledWith('piano.bluetooth.intent-closed', expect.objectContaining({ row: 'midi' }));
+  });
+
+  it('an accepted connect followed by an error reading shows the bridge\'s reason', async () => {
+    current.devices = [device({ bond: 'none', type: 'le' })];
+    await mount();
+    await press('Connect MIDI');
+    current.lastError = 'MIDI device did not answer';
+    await tick();
+    expect(screen.getByRole('alert')).toHaveTextContent("MIDI didn't connect to Piano speaker: MIDI device did not answer");
+    expect(screen.getByRole('button', { name: 'Connect MIDI' })).toBeEnabled();
+    expect(logs.warn).toHaveBeenCalledWith('piano.bluetooth.intent-contradicted', expect.objectContaining({ row: 'midi', reason: 'MIDI device did not answer' }));
+  });
+
+  it('after 15 s without the bridge agreeing, shows the actual with words naming the device', async () => {
+    current.devices = [device()];
+    await mount();
+    await press('Connect audio');
+    for (let i = 0; i < 14; i += 1) await tick();
+    expect(screen.getByRole('button', { name: 'Connecting audio…' })).toBeTruthy();
+    await tick();
+    expect(screen.getByRole('button', { name: 'Connect audio' })).toBeTruthy();
+    expect(screen.getByRole('alert')).toHaveTextContent("Audio didn't connect to Piano speaker");
+    for (let i = 0; i < 4; i += 1) await tick();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a press for another device supersedes the row\'s open intent', async () => {
+    const other = '11:22:33:44:55:66';
+    current.devices = [device({ bond: 'none', type: 'le' }), device({ address: other, name: 'Keyboard', bond: 'none', type: 'le' })];
+    await mount();
+    await press('Connect MIDI');
+    fireEvent.click(screen.getByRole('button', { name: /Keyboard/ }));
+    await press('Connect MIDI');
+    expect(sent('connect').map((request) => request.body.address)).toEqual([address, other]);
+    expect(screen.getByRole('button', { name: 'Connecting MIDI…' })).toBeTruthy();
+  });
+
+  it('a power press shows the target while the adapter turns on', async () => {
+    current.adapter.enabled = false;
+    await mount();
+    await press('Turn Bluetooth on');
+    await press('Turning Bluetooth on…');
+    expect(sent('power')).toHaveLength(1);
+    current.adapter.enabled = true;
+    await tick();
+    expect(screen.getByRole('button', { name: 'Turn Bluetooth off' })).toBeTruthy();
   });
 
   it('scans asynchronously, stops, and never treats command acceptance as discovery or connection', async () => {
