@@ -28,3 +28,23 @@ describe('HubStatusBroadcaster.refreshNow', () => {
     expect(published).toHaveLength(0);
   });
 });
+
+describe('HubStatusBroadcaster read ordering', () => {
+  it('drops a read that started before one already published', async () => {
+    const published = [];
+    const pending = [];
+    const gateway = { getStatus: () => new Promise((r) => pending.push(r)) };
+    const b = new HubStatusBroadcaster({ gateway, eventPublisher: { publish: (p) => published.push(p) }, logger: { debug() {} }, sleepFn: () => new Promise(() => {}) });
+    b.start();               // loop read #1 in flight
+    const refresh = b.refreshNow(); // read #2
+    const older = new SlotStatus({ position: 5, color: 'grey', bt_connected: true, paused: false, now_playing: null,
+      volume: 10, playlist_pos: 0, playlist_count: 3, armed_source: null });
+    pending[1]([slot]);       // #2 answers first
+    await refresh;
+    pending[0]([older]);      // then the older #1
+    await new Promise((r) => setTimeout(r, 0));
+    expect(published).toHaveLength(1);
+    expect(published[0].data.devices[0].volume).toBe(30);
+    expect(b.getLastSnapshot().devices[0].volume).toBe(30);
+  });
+});

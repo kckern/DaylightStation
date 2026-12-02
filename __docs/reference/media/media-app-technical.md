@@ -1872,12 +1872,36 @@ rate is reported), `currentItem.duration` when known (both offer seeking only
 with a length), and the hub queue (the phone offers transport, next and jump
 only with queue entries). The phone also offers shuffle, repeat and queue edits
 whenever there is a queue, and the Media app offers speed for any audio item;
-those answer 422 for a speaker.
+those answer 422 for a speaker until the clients read `config.locked`.
+
+**`config.locked`** (optional, `LOCKABLE_CONTROLS` in
+`shared/contracts/media/shapes.mjs`): the controls a target refuses outright,
+from the fixed set `shuffle`, `repeat`, `queueEdit` (add, play next, remove,
+reorder, clear; jump is not a queue edit), `rate`, `subtitles`, `input` (the
+D-pad). A remote hides or disables a locked control. Absent or empty means
+nothing is locked, so screens, which do not publish it, are unchanged. A
+speaker publishes all six. Neither the Media app remote nor the phone reads it
+yet.
+
+**Claim.** Take Over (`…/session/claim`) is refused for a speaker (422). It
+could later be a stop that answers the captured snapshot, like a screen's.
+
+**No stall alert.** `PlaybackStallDetector` ignores `speaker-*` devices: a
+Bluetooth drop or a cache wait freezes a speaker's position as a matter of
+course, nobody waits in front of it, and the hub has its own reconnect ladder
+and alerts.
 
 **Refresh.** After a press lands the backend reads the hub status at once
 (`HubStatusBroadcaster.refreshNow`) and republishes `device-state:speaker-<colour>`,
-so a remote settles without waiting for the 3 s status tick. The queue is read
-at most every 15 s and again whenever the playlist position changes.
+so a remote settles without waiting for the 3 s status tick (a read older than
+one already published is dropped). The bridge publishes a speaker on a change
+of state, track, length, volume or queue, on a seek (the position moved more
+than 5 s from where playback would have taken it), and on the 10 s heartbeat,
+which carries a fresh position; a playhead moving as expected is not a change,
+since both remotes carry it forward from `meta.updatedAt`, the time that
+position was read. The queue is read at most every 15 s and again whenever the
+playlist position changes; the track id comes from the hub status
+(`track_id`, the playing cache file's name) without waiting for it.
 
 **Log events:** `playback-hub.session.command` (info on success, warn on
 failure with `error` and the hub's `cause`): `deviceId`, `kind`, `action`, `ok`,

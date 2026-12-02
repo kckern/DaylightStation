@@ -51,6 +51,9 @@ export class HubStatusBroadcaster {
   #running = false;
   #loopPromise = null;
   /** @type {Promise<boolean>|null} */ #refreshing = null;
+  /** Sequence of status reads, in start order; a read older than the last published one is dropped. */
+  #readSeq = 0;
+  #publishedSeq = 0;
   /** @type {{ devices: object[], fetchedAt: Date }|null} */ #lastSnapshot = null;
 
   /**
@@ -117,8 +120,9 @@ export class HubStatusBroadcaster {
     if (this.#refreshing) return this.#refreshing;
     this.#refreshing = (async () => {
       try {
+        const seq = ++this.#readSeq;
         const devices = await this.#gateway.getStatus();
-        this.#publish(devices);
+        this.#publish(devices, seq);
         return true;
       } catch (err) {
         this.#logger.debug?.('playback-hub.broadcaster.refresh_failed', { error: err?.message });
@@ -130,7 +134,17 @@ export class HubStatusBroadcaster {
     return this.#refreshing;
   }
 
-  #publish(devices) {
+  /**
+   * Publish one read, unless a read started after it was already published:
+   * the loop and refreshNow overlap, and an older answer would step the
+   * speakers' state back.
+   */
+  #publish(devices, seq) {
+    if (seq < this.#publishedSeq) {
+      this.#logger.debug?.('playback-hub.broadcaster.stale_read_dropped', { seq, publishedSeq: this.#publishedSeq });
+      return;
+    }
+    this.#publishedSeq = seq;
     this.#lastSnapshot = { devices: devices.map(projectSlotStatus), fetchedAt: new Date() };
     this.#eventPublisher.publish({
       topic: 'playback-hub:status',
@@ -151,8 +165,9 @@ export class HubStatusBroadcaster {
     while (this.#running) {
       const startedAt = Date.now();
       try {
+        const seq = ++this.#readSeq;
         const devices = await this.#gateway.getStatus();
-        this.#publish(devices);
+        this.#publish(devices, seq);
         this.#logger.debug?.('playback-hub.broadcaster.publish', {
           deviceCount: devices.length
         });

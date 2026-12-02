@@ -204,6 +204,14 @@ def mpv_command(sock_path, cmd):
     except Exception:
         return None
 
+def plex_id_from_path(path):
+    """The Plex id of a cache file (`<plex_id>.mp3`), or None for any other path."""
+    if not isinstance(path, str) or not path:
+        return None
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem if stem.isdigit() else None
+
+
 def queue_from_mpv_playlist(entries):
     """Turn mpv's `playlist` property into the remote's queue.
 
@@ -219,11 +227,7 @@ def queue_from_mpv_playlist(entries):
         plex_id = None
         title = None
         if isinstance(entry, dict):
-            filename = entry.get("filename")
-            if isinstance(filename, str) and filename:
-                stem = os.path.splitext(os.path.basename(filename))[0]
-                if stem.isdigit():
-                    plex_id = stem
+            plex_id = plex_id_from_path(entry.get("filename"))
             t = entry.get("title")
             if isinstance(t, str) and t:
                 title = t
@@ -472,6 +476,7 @@ def slot_status(device, bt_records=None, bt_ok=False):
     volume = None
     playlist_count = None
     paused = False
+    track_id = None       # the playing file's Plex id (cache files are <id>.mp3)
 
     if playing and sock_path.exists():
         r = mpv_command(sock_path, ["get_property", "media-title"])
@@ -498,6 +503,9 @@ def slot_status(device, bt_records=None, bt_ok=False):
         r = mpv_command(sock_path, ["get_property", "pause"])
         if r and "data" in r:
             paused = bool(r["data"])
+        r = mpv_command(sock_path, ["get_property", "path"])
+        if r and isinstance(r.get("data"), str):
+            track_id = plex_id_from_path(r["data"])
 
     # Armed state — set by scheduled fires + /api/play. Drives the
     # public-class auto-play gate.
@@ -573,6 +581,7 @@ def slot_status(device, bt_records=None, bt_ok=False):
         "now_playing": now_playing,
         "volume": volume,
         "playlist_count": playlist_count,
+        "track_id": track_id,
         "armed_source": armed_source,
         # ── Postmortem observability (Unit G) ──
         "file_playlist_count": file_count,

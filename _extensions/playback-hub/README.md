@@ -383,7 +383,8 @@ for remote control: a phone or Media-app remote pressing pause, next, previous,
 seek, volume, a queue jump or stop on a `speaker-<colour>` device goes through
 the device session API to these routes (`HubSessionControl`), and the backend
 reads `/api/queue/<slot>` (at most every 15 s, and on each track change) to list
-the speaker's tracks in its session. `slot_status` reports `now_playing` as soon
+the speaker's tracks in its session. `/api/status` carries `track_id`, the playing
+file's Plex id (its cache name `<id>.mp3`; null for anything else). `slot_status` reports `now_playing` as soon
 as a file is loaded, with `title` only once mpv has one, and `mpv_command` skips
 mpv event lines that arrive ahead of a reply.
 

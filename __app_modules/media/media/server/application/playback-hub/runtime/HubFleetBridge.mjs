@@ -33,10 +33,16 @@
  *   - config.volume        the hub volume
  *   - config.playbackRate  left out: a speaker has no speed, and the phone
  *                          offers speed only when a rate is reported.
+ *   - config.locked        every lockable control (shuffle, repeat,
+ *                          queueEdit, rate, subtitles, input): a speaker
+ *                          answers each with 422.
  *
   * Publish discipline:
  *   - Publish ONLY when the mapped snapshot materially changes
- *     (reason 'initial' on first sight of a lane, 'change' after).
+ *     (reason 'initial' on first sight of a lane, 'change' after): state,
+ *     track, duration, volume or queue. A playhead that moves as expected is
+ *     not a change (remotes carry it forward); one more than SEEK_JUMP_SEC from
+ *     where it should be (a seek) is. Each heartbeat carries a fresh position.
  *   - Re-publish a `heartbeat` for every lane every ~10s (driven by the incoming 3s status ticks — no
  *     extra timer) so DeviceLivenessService keeps the device online.
  *   - Idle lanes remain visible as idle while the hub reports them. If the
@@ -48,9 +54,20 @@
 
 import {
   createEmptyQueueSnapshot,
+  LOCKABLE_CONTROLS,
 } from '../../../../../../../shared/contracts/media/shapes.mjs';
+import { HUB_SPEAKER_ID_PREFIX } from '../../../../../../../shared/contracts/media/hubSpeaker.mjs';
 
-export const SPEAKER_DEVICE_ID_PREFIX = 'speaker-';
+export const SPEAKER_DEVICE_ID_PREFIX = HUB_SPEAKER_ID_PREFIX;
+
+/**
+ * Controls a speaker refuses (422 UNSUPPORTED), published as
+ * `config.locked` so a remote can hide them: all of them.
+ */
+export const SPEAKER_LOCKED_CONTROLS = Object.freeze([...LOCKABLE_CONTROLS]);
+
+/** A position this far (seconds) from where playback should have reached is a seek: publish it. */
+export const SEEK_JUMP_SEC = 5;
 
 const DEFAULT_HEARTBEAT_MS = 10000;
 
@@ -154,7 +171,7 @@ export function mapLaneToSnapshot(lane, nowIso, hubQueue = null) {
       position,
       queue: queueSnapshot,
       // No playbackRate: a speaker has no speed control to offer.
-      config: { shuffle: false, repeat: 'off', shader: null, volume },
+      config: { shuffle: false, repeat: 'off', shader: null, volume, locked: [...SPEAKER_LOCKED_CONTROLS] },
       meta: { ownerId: deviceId, updatedAt: nowIso },
     },
   };
@@ -183,7 +200,7 @@ export class HubFleetBridge {
 
   /**
    * Per-lane publish bookkeeping.
-   * @type {Map<string, { fingerprint: string, state: string, lastPublishedAt: number }>}
+   * @type {Map<string, { fingerprint: string, state: string, position: number, lastPublishedAt: number }>}
    */
   #lanes = new Map();
 
@@ -298,11 +315,13 @@ export class HubFleetBridge {
     }
 
     const { deviceId, snapshot } = mapped;
-    // Fingerprint everything except meta.updatedAt (which changes every tick).
+    // Fingerprint everything except meta.updatedAt and position. Both remotes
+    // carry the position forward while playing, so a moving playhead is not a
+    // change: it rides the heartbeat. A seek (the position far from where
+    // playback should have reached) is.
     const fingerprint = JSON.stringify({
       state: snapshot.state,
       currentItem: snapshot.currentItem,
-      position: snapshot.position,
       queue: snapshot.queue,
       config: snapshot.config,
     });
@@ -312,6 +331,12 @@ export class HubFleetBridge {
     if (!prev) {
       reason = 'initial';
     } else if (prev.fingerprint !== fingerprint) {
+      reason = 'change';
+    } else if (snapshot.position !== prev.position
+      && Math.abs(snapshot.position - this.#expectedPosition(prev, nowMs)) > SEEK_JUMP_SEC) {
+      // Moved, and not where playback would have taken it: a seek. (A
+      // playhead that stands still — an older hub that reports no seconds, a
+      // Bluetooth wait — is left to the heartbeat.)
       reason = 'change';
     } else if (nowMs - prev.lastPublishedAt >= this.#heartbeatMs) {
       // Idle lanes heartbeat too: the hub is always-on ambient hardware and
@@ -326,10 +351,17 @@ export class HubFleetBridge {
     this.#lanes.set(deviceId, {
       fingerprint,
       state: snapshot.state,
+      position: snapshot.position,
       lastPublishedAt: nowMs,
     });
 
     this.#safePublish({ deviceId, snapshot, reason, ts: nowIso });
+  }
+
+  /** Where the last published position should have reached by now. @private */
+  #expectedPosition(prev, nowMs) {
+    const elapsed = prev.state === 'playing' ? Math.max(0, nowMs - prev.lastPublishedAt) / 1000 : 0;
+    return prev.position + elapsed;
   }
 
   /**
@@ -349,10 +381,11 @@ export class HubFleetBridge {
     }
     let entry = this.#queues.get(key);
     if (!entry) {
-      entry = { items: [], current: null, read: false, readAt: 0, playlistPos: undefined, inFlight: false, lane: null };
+      entry = { items: [], current: null, read: false, readAt: 0, playlistPos: undefined, inFlight: false, lane: null, laneAt: 0 };
       this.#queues.set(key, entry);
     }
     entry.lane = lane;
+    entry.laneAt = nowMs;
     const due = !entry.read
       || nowMs - entry.readAt >= this.#queueRefreshMs
       || entry.playlistPos !== lane.playlist_pos;
@@ -386,10 +419,11 @@ export class HubFleetBridge {
       entry.read = true;
       entry.readAt = this.#clock.now();
       entry.playlistPos = playlistPos;
-      // Publish the lane again with what was read, if it is still current.
+      // Publish the lane again with what was read, if it is still current —
+      // at the time that lane was read, so its position is not stamped as
+      // newer than it is.
       if (this.#started && this.#queues.get(key) === entry && entry.lane) {
-        const nowMs = this.#clock.now();
-        this.#handleLane(entry.lane, nowMs, new Date(nowMs).toISOString());
+        this.#handleLane(entry.lane, entry.laneAt, new Date(entry.laneAt).toISOString());
       }
     });
   }

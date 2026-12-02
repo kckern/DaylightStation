@@ -12,11 +12,13 @@
  * @module applications/devices/services
  */
 
+import { HUB_SPEAKER_ID_PREFIX } from '#shared-contracts/media/hubSpeaker.mjs';
+
 const ROUTED = Object.freeze([
   'transport', 'queue', 'config', 'session', 'input', 'claim', 'handoff', 'adoptSnapshot',
 ]);
 
-export const isSpeakerDevice = (deviceId) => typeof deviceId === 'string' && deviceId.startsWith('speaker-');
+export const isSpeakerDevice = (deviceId) => typeof deviceId === 'string' && deviceId.startsWith(HUB_SPEAKER_ID_PREFIX);
 
 export class RoutingSessionControl {
   #screens; #speakers; #isSpeaker;

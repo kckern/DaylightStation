@@ -109,3 +109,80 @@ describe('HubFleetBridge queue reads', () => {
     expect(r.published.at(-1).snapshot.queue.items).toEqual([]);
   });
 });
+
+describe('HubFleetBridge publish cadence while playing', () => {
+  function rig() {
+    const published = [];
+    let handler;
+    const clock = { t: 0, now() { return this.t; } };
+    const bridge = new HubFleetBridge({
+      realtimeGateway: { observeHubStatus: (h) => { handler = h; return () => {}; }, publishDeviceState: (p) => published.push(p) },
+      clock, logger: { info() {}, debug() {}, warn() {}, error() {} },
+    });
+    bridge.start();
+    return { published, clock, emit: (l) => handler({ devices: [l] }) };
+  }
+
+  it('a playhead moving as expected publishes only on the 10 s heartbeat, each with a fresh position', () => {
+    const r = rig();
+    for (let t = 0; t <= 30000; t += 3000) {
+      r.clock.t = t;
+      r.emit(lane({ positionSec: 42.5 + t / 1000 }));
+    }
+    // 11 status ticks over 30 s: published at 0, then the heartbeats at 12 s and 24 s.
+    expect(r.published.map((p) => p.reason)).toEqual(['initial', 'heartbeat', 'heartbeat']);
+    expect(r.published.map((p) => p.snapshot.position)).toEqual([42.5, 54.5, 66.5]);
+    expect(r.published.at(-1).snapshot.meta.updatedAt).toBe(new Date(24000).toISOString());
+  });
+
+  it('a frozen playhead is not a seek: it rides the heartbeat', () => {
+    const r = rig();
+    for (let t = 0; t <= 9000; t += 3000) { r.clock.t = t; r.emit(lane()); }
+    expect(r.published.map((p) => p.reason)).toEqual(['initial']);
+  });
+
+  it('a seek, a pause or a volume change publishes at once', () => {
+    const r = rig();
+    r.emit(lane());
+    r.clock.t = 3000; r.emit(lane({ positionSec: 120 }));
+    r.clock.t = 6000; r.emit(lane({ positionSec: 123, paused: true }));
+    r.clock.t = 9000; r.emit(lane({ positionSec: 123, paused: true, volume: 50 }));
+    r.clock.t = 12000; r.emit(lane({ positionSec: 123, paused: true, volume: 50 }));
+    expect(r.published.map((p) => p.reason)).toEqual(['initial', 'change', 'change', 'change']);
+    expect(r.published[1].snapshot.position).toBe(120);
+  });
+
+  it('a speaker snapshot locks every lockable control', () => {
+    const { snapshot } = mapLaneToSnapshot(lane(), NOW);
+    expect(snapshot.config.locked).toEqual(['shuffle', 'repeat', 'queueEdit', 'rate', 'subtitles', 'input']);
+    expect(validateSessionSnapshot(snapshot).valid).toBe(true);
+  });
+
+  it('the track id from the hub status names the track before any queue read', () => {
+    const { snapshot } = mapLaneToSnapshot(lane({ trackId: '582033' }), NOW);
+    expect(snapshot.currentItem.contentId).toBe('plex:582033');
+  });
+});
+
+describe('HubFleetBridge queue read lands later', () => {
+  it('re-publishes the lane stamped with the time it was read, not when the queue landed', async () => {
+    const published = [];
+    let handler;
+    let resolveQueue;
+    const clock = { t: 1000, now() { return this.t; } };
+    const bridge = new HubFleetBridge({
+      realtimeGateway: { observeHubStatus: (h) => { handler = h; return () => {}; }, publishDeviceState: (p) => published.push(p) },
+      clock, logger: { info() {}, debug() {}, warn() {}, error() {} },
+      queueSource: { getQueue: () => new Promise((r) => { resolveQueue = r; }) },
+    });
+    bridge.start();
+    handler({ devices: [lane()] });
+    clock.t = 2500; // the queue answers 1.5 s later
+    resolveQueue({ ok: true, ...QUEUE });
+    await new Promise((r) => setTimeout(r, 0));
+    const last = published.at(-1);
+    expect(last.snapshot.queue.items).toHaveLength(3);
+    expect(last.snapshot.position).toBe(42.5);
+    expect(last.snapshot.meta.updatedAt).toBe(new Date(1000).toISOString());
+  });
+});

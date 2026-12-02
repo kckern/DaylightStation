@@ -135,6 +135,7 @@ with tempfile.TemporaryDirectory() as td:
         check(st["integrity_failures"] == 1,
               f"slot_status.integrity_failures == 1 (got {st.get('integrity_failures')})")
         # Existing keys preserved.
+        check(st["track_id"] is None, "not playing -> track_id None")
         for k in ("slot", "playing", "playlist_count", "armed_source", "now_playing"):
             check(k in st, f"slot_status preserves existing key {k}")
 
@@ -174,7 +175,8 @@ with tempfile.TemporaryDirectory() as td:
         sd.mkdir()
         (sd / "mpv-socket").write_text("")
         (sd / ".armed.json").write_text(json.dumps({"queue": "767429", "source": "api"}))
-        props = {"media-title": None, "playlist-pos": 2, "pause": False}
+        props = {"media-title": None, "playlist-pos": 2, "pause": False,
+                 "path": "/home/hub/playback-hub/cache/582033.mp3"}
 
         def fake_mpv(_sock, cmd):
             name = cmd[1] if len(cmd) > 1 else None
@@ -192,6 +194,10 @@ with tempfile.TemporaryDirectory() as td:
         st = web.slot_status(dev)
         check(st["now_playing"] == {"queue": {"source": "plex", "id": "767429"}, "title": "Clair de Lune"},
               f"title arrives -> carried (got {st['now_playing']})")
+        check(st["track_id"] == "582033", f"track_id from the cache file name (got {st.get('track_id')})")
+        props["path"] = "https://example.invalid/stream.m3u8"
+        check(web.slot_status(dev)["track_id"] is None, "non-cache path -> track_id None")
+        props["path"] = None
         props["media-title"] = None
         props["playlist-pos"] = -1
         st = web.slot_status(dev)

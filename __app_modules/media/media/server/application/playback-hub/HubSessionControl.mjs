@@ -37,7 +37,7 @@
  * @module media/playback-hub/application/HubSessionControl
  */
 
-const SPEAKER_PREFIX = 'speaker-';
+import { HUB_SPEAKER_ID_PREFIX as SPEAKER_PREFIX } from '../../../../../../shared/contracts/media/hubSpeaker.mjs';
 const DEFAULT_IDEMPOTENCY_TTL_MS = 60000;
 
 const TRANSPORT_TO_HUB = Object.freeze({
@@ -183,13 +183,19 @@ export class HubSessionControl {
 
   // ---------------------------------------------------------------------------
 
+  /**
+   * Where a relative seek lands: the published position is a sample taken at
+   * `meta.updatedAt` (the bridge stamps each position with the time its status
+   * was read, and publishes only on change or every ~10 s), so while playing it
+   * is carried forward from that moment.
+   */
   #relativeTarget(deviceId, delta) {
     const entry = this.getSnapshot(deviceId);
     const snap = entry?.snapshot ?? null;
     let at = isFiniteNumber(snap?.position) ? snap.position : 0;
     if (snap?.state === 'playing') {
-      const updated = Date.parse(snap?.meta?.updatedAt ?? '');
-      if (Number.isFinite(updated)) at += Math.max(0, (this.#clock.now() - updated) / 1000);
+      const sampledAt = Date.parse(snap?.meta?.updatedAt ?? '');
+      if (Number.isFinite(sampledAt)) at += Math.max(0, (this.#clock.now() - sampledAt) / 1000);
     }
     let target = Math.max(0, at + delta);
     const duration = snap?.currentItem?.duration;

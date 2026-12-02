@@ -32,6 +32,8 @@ describe('mapHubStatus remote-control fields', () => {
     expect(s.playlist_pos).toBe(1);
     expect(s.playlist_count).toBe(4);
     expect(s.trackId).toBeNull();
+    expect(mapHubStatus({ slot: 5, color: 'grey', bt_connected: true, paused: false, now_playing: null,
+      volume: 30, playlist_pos: 1, playlist_count: 4, track_id: '582033' }).trackId).toBe('582033');
   });
 
   it('leaves odd values out rather than failing the slot', () => {
