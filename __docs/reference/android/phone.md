@@ -1131,9 +1131,16 @@ and the screen remote.
   sample count, lyrics by id; "none" and an older backend's 404 are answers and are kept;
   a failure is not), and answers a kept one with `cached: true`. Now playing, the
   service's loudness level and the warm-up all ask the same sample count
-  (`TrackDetail.WAVE_SAMPLES`, 96), so they are one answer. Logcat says which:
+  (`TrackDetail.WAVE_SAMPLES`, 96), so they are one answer. The next text item in the
+  window (home's `textKind`: scripture, a talk, a poem, a hymn) also has its text asked
+  (`track-text`), one text per window and at most once per 30 minutes per item on its own
+  ledger entry; a talk asks its text only (no waveform or lyrics). The payload keeps it in
+  `DetailCache` and answers the open `from: warm`, so on a queue advance the text stage
+  replaces the text in one frame. All of it runs one ask at a time on the preloader's
+  background-priority thread, never on Now playing's own detail threads, so a slow text
+  never holds the current item's waveform or chapters. Logcat says which:
   `now playing detail: waveform in 40 ms (cached)`; the warm-up logs `preload: detail
-  warmed 5 of 5 (waveform, lyrics) in 900 ms`.
+  warmed 5 of 5 (waveform, lyrics), text 1 of 1 in 900 ms`.
 - **The screen remote** (`RemoteControlService`) asks the preloader for covers and
   detail only: the screen's next items' covers (and a video's backdrop) at both sizes and
   their waveform and lyrics whenever the screen's queue or item changes, so its Next and

@@ -292,7 +292,7 @@ final class Preloader {
         List<DetailWarm.Item> detail = new ArrayList<>();
         for (PreloadPlan.Target t : targets) {
             MediaItem item = p.getMediaItemAt(t.index);
-            detail.add(new DetailWarm.Item(item.mediaId, t.kind));
+            detail.add(new DetailWarm.Item(item.mediaId, t.kind, NodeItems.textKind(item)));
             Uri a = item.mediaMetadata.artworkUri;
             String artUrl = a == null ? "" : a.toString();
             if (!artUrl.isEmpty()) art.add(artUrl);
@@ -304,7 +304,7 @@ final class Preloader {
         wantedKeys = keys;
         List<String> dropped = jobs.replace(media);
         covers(art);
-        details(DetailWarm.candidates(detail, m));
+        details(DetailWarm.asks(detail, m));
         Log.i(TAG, "preload: window " + targets.size() + " (" + kind.name().toLowerCase(java.util.Locale.ROOT) + ", "
                 + m.name().toLowerCase(java.util.Locale.ROOT) + "): " + media.size() + " media, " + art.size() + " covers"
                 + (dropped.isEmpty() ? "" : "; dropped " + dropped.size()));
@@ -323,14 +323,15 @@ final class Preloader {
         List<DetailWarm.Item> detail = new ArrayList<>();
         for (int i : ahead) {
             MediaItem m = p.getMediaItemAt(i);
-            detail.add(new DetailWarm.Item(m.mediaId, NodeItems.isVideo(m) ? PreloadPlan.Kind.VIDEO : PreloadPlan.Kind.MUSIC));
+            detail.add(new DetailWarm.Item(m.mediaId, NodeItems.isVideo(m) ? PreloadPlan.Kind.VIDEO : PreloadPlan.Kind.MUSIC,
+                    NodeItems.textKind(m)));
             if (m.mediaMetadata.artworkUri != null) art.add(m.mediaMetadata.artworkUri.toString());
             android.os.Bundle x = m.mediaMetadata.extras;
             String backdrop = x == null ? "" : x.getString(NodeItems.EXTRA_BACKDROP, "");
             if (backdrop != null && !backdrop.isEmpty()) art.add(backdrop);
         }
         covers(art);
-        details(DetailWarm.candidates(detail, mode));
+        details(DetailWarm.asks(detail, mode));
     }
 
     /** Everything stops (the queue emptied, the service is going). */
@@ -369,27 +370,40 @@ final class Preloader {
     }
 
     /**
-     * Now playing's detail for the tracks ahead (the waveform at its sample count, the lyrics),
-     * asked of the payload, which keeps the answers (DetailCache): a change of track paints them
-     * from memory. Small, so in every mode but OFF, on the cover thread after the covers.
+     * Now playing's detail for the tracks ahead (the waveform at its sample count, the lyrics,
+     * and the next text item's text), asked of the payload, which keeps the answers
+     * (DetailCache): a change of track paints them from memory, and a queue advance on the text
+     * stage replaces the text in one frame (spec 5.8). Small, so in every mode but OFF, on the
+     * cover thread after the covers: one ask at a time at background priority, never on Now
+     * playing's own detail threads. An item the payload already holds answers from memory.
      */
-    private void details(List<String> ids) {
-        if (ids.isEmpty()) return;
+    private void details(List<DetailWarm.Ask> asks) {
+        if (asks.isEmpty()) return;
         try {
             coverIo.execute(() -> {
-                List<String> due = warmed.due(ids, SystemClock.elapsedRealtime());
+                List<DetailWarm.Ask> due = warmed.dueAsks(asks, SystemClock.elapsedRealtime());
                 if (due.isEmpty() || mode == PreloadPlan.Mode.OFF) return;
                 long t0 = SystemClock.elapsedRealtime();
-                int ok = 0;
-                for (String id : due) {
-                    try {
-                        detailMedia.trackLevels(id, TrackDetail.WAVE_SAMPLES, 8000);
-                        detailMedia.trackLyrics(id, 10000);
-                        ok++;
-                    } catch (Exception notNow) { warmed.failed(id); }
+                int detail = 0, detailOk = 0, text = 0, textOk = 0;
+                for (DetailWarm.Ask a : due) {
+                    if (a.wants(DetailWarm.LEVELS)) {
+                        detail++;
+                        try {
+                            detailMedia.trackLevels(a.id, TrackDetail.WAVE_SAMPLES, 8000);
+                            detailMedia.trackLyrics(a.id, 10000);
+                            detailOk++;
+                        } catch (Exception notNow) { warmed.failed(a.id); }
+                    }
+                    if (a.wants(DetailWarm.TEXT)) {
+                        text++;
+                        try {
+                            detailMedia.trackText(a.id, 10_000);
+                            textOk++;
+                        } catch (Exception notNow) { warmed.failedText(a.id); }
+                    }
                 }
-                Log.i(TAG, "preload: detail warmed " + ok + " of " + due.size() + " (waveform, lyrics) in "
-                        + (SystemClock.elapsedRealtime() - t0) + " ms");
+                Log.i(TAG, "preload: detail warmed " + detailOk + " of " + detail + " (waveform, lyrics), text "
+                        + textOk + " of " + text + " in " + (SystemClock.elapsedRealtime() - t0) + " ms");
             });
         } catch (RuntimeException stopping) { /* going */ }
     }
