@@ -70,6 +70,8 @@ describe('LibbyAdapter', () => {
     expect(parts.length).toBeGreaterThan(0);
     for (const p of parts) expect(p.metadata.libraryKind).toBe('books');
     expect(part.metadata.libraryKind).toBe('books');
+    // Continue listening folds a book's parts into one row by the book's id.
+    for (const p of parts) expect(p.metadata.parentId).toBe(book.id.replace(/^libby:/, ''));
   });
 
   it('resolves a durable child ID without permitting a client-controlled upstream URL', async () => {

@@ -62,7 +62,8 @@ export class LibbyAdapter {
       description: loan.description,
       metadata: {
         type: 'track', provider: 'libby', libraryKind: LIBRARY_KIND, subtitle: loan.subtitle, author: loan.author, narrator: loan.narrator,
-        parentTitle: loan.title, partIndex: part.index, loanExpiresAt: loan.expiresAt,
+        // The book, as its local id: Continue listening folds a book's parts into one row by it.
+        parentId: `loan/${parsed.cardId}/${parsed.titleId}`, parentTitle: loan.title, partIndex: part.index, loanExpiresAt: loan.expiresAt,
       },
       continuous: true,
     });
