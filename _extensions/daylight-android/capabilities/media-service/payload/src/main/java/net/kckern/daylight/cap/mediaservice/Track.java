@@ -26,6 +26,12 @@ final class Track {
     String format = "";
     /** The MIME type the player needs when the URL does not say (HLS), or null. */
     String mime;
+    /**
+     * The share job that brought this track ("s0123456789ab"), "" for none. Set on what a {@code share:<job>} request
+     * resolves to, so the phone's Starting frame knows its share has landed on a direct share's part (which plays under its
+     * own id, not the share's). Metadata only: the id alone decides what is ephemeral and what progress is reported.
+     */
+    String shareJob = "";
 
     Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
         this(id, url, title, artist, album, artUrl, listId, durationMs, "");
@@ -47,6 +53,7 @@ final class Track {
     /** This track at another stream address (a capped mint on a metered link): HLS, a video, everything else kept. */
     Track withHlsUrl(String newUrl) {
         Track t = new Track(id, newUrl, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm);
+        t.shareJob = shareJob;
         return t.video("hls_video");
     }
 
@@ -55,7 +62,14 @@ final class Track {
         Track t = new Track(newId, url, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm);
         if (video) t.video(format);
         t.mime = mime;
+        t.shareJob = shareJob;
         return t;
+    }
+
+    /** Marks this track as brought by share job {@code job} ("" or null: none). */
+    Track sharedBy(String job) {
+        shareJob = job == null ? "" : job;
+        return this;
     }
 
     Track longForm(boolean longForm) {
@@ -118,6 +132,7 @@ final class Track {
         if (video) o.put("video", true);
         if (!format.isEmpty()) o.put("format", format);
         if (mime != null) o.put("mime", mime);
+        if (!shareJob.isEmpty()) o.put("shareJob", shareJob);
         return o;
     }
 }

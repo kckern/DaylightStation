@@ -3677,7 +3677,14 @@ phone follows the screen by that, and keeps the old ids working:
 - **Landing.** A share lands when the player's current item is the share (`ShareMatch.holds`): for a
   single share, the item's share metadata names the job and its id is the share's own (when known);
   for a playlist, the metadata names the playlist (any of its items); or the legacy id (`share:<job>`,
-  `share:pl-<id>[:<i>]`: an older screen, and this phone's own player). The same video from a menu
+  `share:pl-<id>[:<i>]`: an older screen, and this phone's own player). A direct share (a Libby book,
+  own id `libby:loan/<card>/<title>`) plays as the book's parts under their own ids
+  (`libby:loan/<card>/<title>/part/<key>`): a part below the share's own id, with the metadata naming
+  the job, is the share. On this phone the payload marks each track a `p:share:<job>` request resolved
+  to with `shareJob` (`Track.shareJob`, `Resolver.shareJobOf`), the shell reads it
+  (`TrackAnswer.Track.shareJob`) and `NodeItems.tracks` puts it in `daylight.share.job`, so
+  `shareOf` names the job as it does for a screen's item. The mark is metadata only: `Ephemeral` and
+  the progress reports go by the id, so a part keeps its place. The same video from a menu
   carries no share and never lands a share. `Starting.shareMatch` holds the match; with none (a frame
   from before) the legacy rule stands. A screen on an older bundle shows the id with no share: the
   frame stays until the 45 s watch hands over, as before.
@@ -3699,7 +3706,12 @@ phone follows the screen by that, and keeps the old ids working:
   recents, keeps). The payload remembers each job's own id from the status (`ShareCanonical`, 32,
   memory only); when home no longer knows the job (`/play share:<job>` is a 404 after a restart),
   `Resolver` asks `/play <its own id>` (home's `youtube:` source: the fetched file when its file index
-  has it, else the stream) and keeps the track under the share's id.
+  has it, else the stream) and keeps the track under the share's id. A direct share's own id is a
+  container (a book): `/play` answers one of its parts, so the book is queued from that id
+  (`/queue <own id>`) under its parts' own ids, started at the part `/play` named at the queue item's
+  place (that `/play` is asked with `resume=false` and names none), each part marked with the job. The
+  same holds while home knows the job: `/play share:<job>` answers a part, and `/queue share:<job>`
+  gives the book's parts under their own ids.
 
 **The HD upgrade mark (shell 277).** A long share starts from the service's stream (often 360p)
 while its 1080p file downloads (`quickstart` and not `fileReady`), then swaps to the file

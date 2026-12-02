@@ -122,6 +122,8 @@ final class NodeItems {
             if (t.durationMs > 0) extras.putLong(EXTRA_DURATION_MS, t.durationMs);
             if (t.longForm) extras.putBoolean(EXTRA_LONG_FORM, true);
             if (t.video) extras.putBoolean(EXTRA_VIDEO, true);
+            // The share that brought it (a direct share's part, under its own id): what lands the share's Starting frame.
+            if (!t.shareJob.isEmpty()) extras.putString(ShareRef.EXTRA_JOB, t.shareJob);
             MediaMetadata.Builder meta = new MediaMetadata.Builder()
                     .setTitle(t.title)
                     .setIsBrowsable(false)

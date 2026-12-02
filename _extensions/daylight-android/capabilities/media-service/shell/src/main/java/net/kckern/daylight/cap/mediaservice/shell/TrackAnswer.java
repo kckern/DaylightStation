@@ -30,6 +30,8 @@ final class TrackAnswer {
         boolean video;
         /** The MIME type the player needs when the URL does not say (HLS), or null. */
         String mime;
+        /** The share job that brought it (the payload's "shareJob": a direct share's part), "" for none or a malformed one. */
+        String shareJob = "";
 
         Track(String id, String url, String title, String artist, String album, String artUrl, String listId, long durationMs) {
             this.id = id;
@@ -75,6 +77,8 @@ final class TrackAnswer {
             track.video = t.optBoolean("video", false);
             String mime = t.optString("mime", "");
             track.mime = track.video && !mime.isEmpty() ? mime : null;
+            ShareRef share = ShareRef.of(t.optString("shareJob", ""), null, -1);
+            track.shareJob = share == null ? "" : share.jobId;
             out.add(track);
         }
         if (out.isEmpty()) throw new BrowseAnswer.Failed("nothing to play");
