@@ -258,6 +258,41 @@ When opening in `redo` mode, recording starts automatically via `useLayoutEffect
 ### Auto-Accept Countdown
 After recording completes, review mode shows an 8-second countdown. The memo is automatically accepted unless the user interacts (mouse move, key press, touch). This prevents memos from getting stuck awaiting confirmation.
 
+### Review panel actions
+
+Review offers Keep, Redo and Delete. It has **no Retry Transcription**: a memo
+in review already has its transcript, and re-sending its recording only mints a
+second memo from the same bytes. (Until 2026-12-02 a Retry button sat beside
+Redo with a near-identical arrow; pressed twice for "record again", it turned
+one recording into three memos, two of them Whisper hallucinations.) Retry lives
+in redo mode's error row, where transcription actually failed. The recorder also
+drops its stashed copy of the audio once an upload returns a memo, so nothing
+can send a transcribed capture again.
+
+Every review action logs `playback.voice-memo` with `event: review-action` and
+`action` = `keep` | `redo` | `delete` | `close` | `auto-accept`, plus `memoId`,
+`autoAccept` and `msSinceOpen`.
+
+### Duplicate uploads
+
+`POST /voice_memo` with the same bytes (sha256) for the same session within 10
+minutes of a stored capture is a re-send, not a new memo. A capture that
+already has its transcript is returned as-is: no new artifact, no provider call,
+no second session append. One whose first attempt failed is advanced in place
+under its original ref. Logged as `fitness.voice_memo.duplicate_ignored`
+(`ref` = `existingRef`, since no new ref is minted).
+
+### Whisper prompt echo
+
+Whisper reads its bias prompt as the transcript that came before the audio and
+sometimes reads it out ("<participant>. Additional terms. YUVI. I think I
+did…"). The fitness profile's `stripPromptEcho` removes a leading run of the
+prompt's own phrases from the raw transcript before cleanup, but only when that
+run contains one of the prompt's scaffold labels ("Additional terms",
+"Participants present in this session", the opening instruction). A memo that
+merely starts with a vocabulary word or a name is kept. Logged as
+`voice-memo.prompt-echo-stripped` (lengths only).
+
 ### "[No memo]" Detection
 If transcription returns "[no memo]" or similar, the recording is automatically discarded and the user is prompted to re-record. This handles cases where the user spoke too quietly or there was no meaningful audio.
 

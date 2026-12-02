@@ -38,7 +38,7 @@ export class VoiceTranscriptionService {
    * @param {Object} config
    * @param {Object} config.openaiAdapter - OpenAIAdapter instance
    * @param {Object} config.profile - Transcription profile: `{ slug, whisperPrompt(context),
-   *   cleanupPrompt, cleanupOptions?, emptyMarker? }`. Required — see the class
+   *   cleanupPrompt, cleanupOptions?, emptyMarker?, stripPromptEcho?(raw, prompt) }`. Required — see the class
    *   comment for why a default would be dangerous.
    * @param {Object} [config.logger] - Logger instance
    * @param {Object} [config.usageTags] - Ledger attribution (`{ app, feature }`)
@@ -142,7 +142,7 @@ export class VoiceTranscriptionService {
     });
 
     // 1. Transcribe with Whisper
-    const transcriptRaw = await this.#openaiAdapter.transcribe(buffer, {
+    let transcriptRaw = await this.#openaiAdapter.transcribe(buffer, {
       sessionId,
       filename: `${slug}.${ext}`,
       contentType: mimeType || 'audio/ogg',
@@ -160,6 +160,21 @@ export class VoiceTranscriptionService {
       transcriptLength: transcriptRaw?.length ?? 0,
       audioSize: buffer.length
     });
+
+    // 1b. Whisper sometimes reads the tail of its own prompt aloud before the
+    // speech. A profile that knows its prompt's shape strips that echo here,
+    // before cleanup tidies it into something that looks said (2026-12-02).
+    if (transcriptRaw && typeof this.#profile.stripPromptEcho === 'function') {
+      const stripped = this.#profile.stripPromptEcho(transcriptRaw, whisperPrompt);
+      if (typeof stripped === 'string' && stripped !== transcriptRaw) {
+        this.#logger.info?.(`${slug}.prompt-echo-stripped`, {
+          sessionId,
+          rawLength: transcriptRaw.length,
+          strippedLength: stripped.length
+        });
+        transcriptRaw = stripped;
+      }
+    }
 
     // 2. Clean transcript with AI
     let transcriptClean = transcriptRaw;

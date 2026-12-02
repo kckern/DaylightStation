@@ -88,6 +88,57 @@ export function buildTranscriptionContext(sessionData = {}) {
   return contextParts.join('. ');
 }
 
+const normalizePhrase = (text) => String(text || '')
+  .toLowerCase()
+  .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+/**
+ * Remove a leading echo of the Whisper prompt from a raw transcript.
+ *
+ * Whisper reads its prompt as the transcript that came before the audio and
+ * occasionally keeps reading it out (2026-12-02: "<participant>. Additional
+ * terms. YUVI. I think I did…"); the cleanup pass then tidies the echo instead
+ * of removing it. The prompt is split into its phrases. The transcript's
+ * leading run of segments that are ALL prompt phrases is dropped — but only
+ * when that run contains one of the prompt's own scaffold labels ("Additional
+ * terms", "Participants present in this session", the opening instruction…).
+ * A rider who starts with a vocabulary word or a name ("Cadence. I held
+ * ninety…") said it; nobody says "Additional terms" to their workout memo.
+ *
+ * @param {string} raw - Whisper's transcript
+ * @param {string} prompt - the prompt Whisper was given
+ * @returns {string} the transcript without the echo ('' when it was all echo)
+ */
+export function stripPromptEcho(raw, prompt) {
+  if (typeof raw !== 'string' || !raw || typeof prompt !== 'string' || !prompt) return raw;
+
+  const phrases = new Set();
+  const labels = new Set();
+  // A label is the text before a colon, or a sentence of instruction (4+ words).
+  const pieces = prompt.split(/([.,:;!?]+)/);
+  for (let i = 0; i < pieces.length; i += 2) {
+    const phrase = normalizePhrase(pieces[i]);
+    if (!phrase) continue;
+    phrases.add(phrase);
+    const delimiter = pieces[i + 1] || '';
+    if (delimiter.includes(':') || phrase.split(' ').length >= 4) labels.add(phrase);
+  }
+
+  const segment = /^\s*([^.,:;!?]+)(?:[.,:;!?]+|$)\s*/;
+  let rest = raw;
+  let sawLabel = false;
+  let match;
+  while (rest && (match = segment.exec(rest))) {
+    const phrase = normalizePhrase(match[1]);
+    if (!phrases.has(phrase)) break;
+    if (labels.has(phrase)) sawLabel = true;
+    rest = rest.slice(match[0].length);
+  }
+  return sawLabel ? rest.trim() : raw;
+}
+
 const CLEANUP_SYSTEM_PROMPT = 'You clean short voice memos recorded during fitness sessions. Remove duplicated words, filler like "uh", obvious transcription glitches. Keep numeric data and intent intact. Return ONLY the cleaned text - no commentary or additions. Fix obvious mistranscriptions (eg thumbbells -> dumbbells). ONLY respond with "[No Memo]" if the audio is literally silence, static noise, or completely unintelligible gibberish. If the person said actual words - even if unrelated to fitness - return those words cleaned up.';
 
 export const fitnessTranscriptionProfile = Object.freeze({
@@ -95,6 +146,7 @@ export const fitnessTranscriptionProfile = Object.freeze({
   // 'voice-memo' so the existing log queries and dashboards keep matching.
   slug: 'voice-memo',
   whisperPrompt: buildTranscriptionContext,
+  stripPromptEcho,
   cleanupPrompt: CLEANUP_SYSTEM_PROMPT,
   cleanupOptions: Object.freeze({ temperature: 0.2, maxTokens: 1000 }),
   emptyMarker: 'no memo'

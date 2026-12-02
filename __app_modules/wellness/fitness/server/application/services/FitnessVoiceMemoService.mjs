@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import {
   ARTIFACT_STATES, classifyTranscriptionFailure, applyFailure, MAX_ATTEMPTS,
 } from "../../domain/services/voiceMemoArtifactLifecycle.mjs";
@@ -25,6 +26,12 @@ const PERSIST_RETRY_DELAY_MS = 5 * 60_000;
 
 /** Bounded wait for a session to end before the transcript is left staff-only. */
 const MAX_PERSIST_ATTEMPTS = 60;
+
+/**
+ * An identical capture for the same session inside this window is a re-send of
+ * the one already stored, not a second memo.
+ */
+const DUPLICATE_WINDOW_MS = 10 * 60_000;
 
 const NO_MEMO = '[No Memo]';
 
@@ -107,6 +114,9 @@ export class FitnessVoiceMemoService {
       return this.#transcribeWithoutArtifact(input, householdId);
     }
 
+    const duplicate = this.#recentDuplicate(householdId, sessionId, buffer);
+    if (duplicate) return this.#answerDuplicate(householdId, duplicate, buffer);
+
     let record;
     try {
       record = await this.artifacts.create({
@@ -127,6 +137,53 @@ export class FitnessVoiceMemoService {
     }
 
     return this.runAttempt(householdId, record.ref, { trigger: 'interactive', buffer });
+  }
+
+  /**
+   * The capture already stored for this session with these exact bytes, if it
+   * arrived within DUPLICATE_WINDOW_MS. 2026-12-02: the review panel re-sent
+   * one recording twice; each copy minted an artifact, paid for a transcript
+   * (two were hallucinations) and appended a memo to the session.
+   */
+  #recentDuplicate(householdId, sessionId, buffer) {
+    if (!sessionId || !buffer?.length || typeof this.artifacts.list !== 'function') return null;
+    const checksum = `sha256:${createHash('sha256').update(buffer).digest('hex')}`;
+    const since = this.clock.now() - DUPLICATE_WINDOW_MS;
+    try {
+      return this.artifacts.list(householdId, { sessionId })
+        .find((record) => record.checksum === checksum && (record.capturedAt || 0) >= since) || null;
+    } catch (error) {
+      // A failed lookup must never cost the person their memo: capture as new.
+      this.logger.warn?.('fitness.voice_memo.duplicate_check_failed', {
+        sessionId, error: error?.message,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Answer a re-upload with the memo the first upload produced. A capture that
+   * already has its transcript is returned as-is: no provider call, no second
+   * append. One that does not (its first attempt failed) is advanced in place,
+   * with the bytes just received, so a genuine retry still works — under the
+   * same ref.
+   */
+  async #answerDuplicate(householdId, existing, buffer) {
+    this.logger.info?.('fitness.voice_memo.duplicate_ignored', {
+      ref: existing.ref, existingRef: existing.ref, sessionId: existing.sessionId || null,
+      householdId: householdId || null, existingState: existing.state,
+      ageMs: this.clock.now() - (existing.capturedAt || 0), bytes: existing.bytes ?? null,
+    });
+    if (existing.transcript) {
+      return { kind: 'transcribed', memo: memoFromRecord(existing), artifact: publicView(existing) };
+    }
+    const outcome = await this.runAttempt(householdId, existing.ref, { trigger: 'interactive', buffer });
+    if (outcome.kind === 'busy') {
+      // The first upload is still being transcribed. Its answer will reach the
+      // session; this request reports the capture as saved, not as a new memo.
+      return { kind: 'transcription_failed', artifact: publicView(existing) };
+    }
+    return outcome;
   }
 
   /**

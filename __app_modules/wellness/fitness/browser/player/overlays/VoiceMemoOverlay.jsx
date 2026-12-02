@@ -38,12 +38,6 @@ const Icons = {
       <polyline points="20 6 9 17 4 12"></polyline>
     </svg>
   ),
-  Retry: () => (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="23 4 23 10 17 10"/>
-      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-    </svg>
-  ),
   Close: () => (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -134,6 +128,19 @@ const VoiceMemoOverlay = ({
       tags: options.tags || undefined
     });
   }, [effectiveSessionId]);
+
+  // One event per review-panel action (keep | redo | delete | close |
+  // auto-accept). On 2026-12-02 the panel's buttons left no trace of which one
+  // was pressed; this makes the next incident readable from the log store.
+  const logReviewAction = useCallback((action) => {
+    const startedAt = overlayState?.startedAt;
+    logVoiceMemo('review-action', {
+      action,
+      memoId: overlayState?.memoId || null,
+      autoAccept: Boolean(overlayState?.autoAccept),
+      msSinceOpen: Number.isFinite(startedAt) ? Date.now() - startedAt : null
+    });
+  }, [logVoiceMemo, overlayState?.memoId, overlayState?.autoAccept, overlayState?.startedAt]);
 
   const sortedMemos = useMemo(() => {
     return voiceMemos.slice().sort((a, b) => {
@@ -358,6 +365,7 @@ const VoiceMemoOverlay = ({
     const wasRecording = isRecording;
     const wasProcessing = isProcessing || recorderState === 'processing';
 
+    if (overlayState?.mode === 'review') logReviewAction('close');
     logVoiceMemo('overlay-close-request', {
       mode: overlayState?.mode,
       memoId: overlayState?.memoId,
@@ -388,7 +396,7 @@ const VoiceMemoOverlay = ({
     }
 
     onClose?.();
-  }, [cancelUpload, isProcessing, isRecording, logVoiceMemo, onClose, onRemoveMemo, overlayState?.mode, overlayState?.memoId, recorderState, setRecorderState, stopRecording]);
+  }, [cancelUpload, isProcessing, isRecording, logReviewAction, logVoiceMemo, onClose, onRemoveMemo, overlayState?.mode, overlayState?.memoId, recorderState, setRecorderState, stopRecording]);
 
   const handleStartRedoRecording = useCallback(() => {
     setRecorderError(null);
@@ -413,6 +421,7 @@ const VoiceMemoOverlay = ({
       if (progress >= 1 && !cancelled) {
         cancelled = true;
         logVoiceMemo('overlay-auto-accept', { memoId: overlayState?.memoId || null });
+        logReviewAction('auto-accept');
         handleAccept();
       }
     };
@@ -425,7 +434,7 @@ const VoiceMemoOverlay = ({
     // narrowed to open/mode/autoAccept/startedAt — memoId is only used in a log payload
     // when auto-accept completes, not to gate the timer
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overlayState?.open, overlayState?.mode, overlayState?.autoAccept, overlayState?.startedAt, handleAccept, autoAcceptCancelled, logVoiceMemo]);
+  }, [overlayState?.open, overlayState?.mode, overlayState?.autoAccept, overlayState?.startedAt, handleAccept, autoAcceptCancelled, logVoiceMemo, logReviewAction]);
 
   useEffect(() => {
     if (!overlayState?.open) {
@@ -764,7 +773,7 @@ const VoiceMemoOverlay = ({
               <button
                 type="button"
                 className={`voice-memo-overlay__icon-btn voice-memo-overlay__icon-btn--keep ${overlayState.autoAccept ? 'voice-memo-overlay__icon-btn--auto-accept' : ''}`}
-                onClick={handleAccept}
+                onClick={() => { logReviewAction('keep'); handleAccept(); }}
                 title={overlayState.autoAccept ? `Auto-saving in ${Math.ceil((1 - autoAcceptProgress) * VOICE_MEMO_AUTO_ACCEPT_MS / 1000)}s` : 'Keep'}
                 disabled={retrying}
               >
@@ -776,19 +785,16 @@ const VoiceMemoOverlay = ({
                   />
                 )}
               </button>
-              <button
-                type="button"
-                className="voice-memo-overlay__icon-btn voice-memo-overlay__icon-btn--retry"
-                onClick={handleRetryTranscription}
-                title="Retry Transcription"
-                disabled={retrying || !hasAudioBlob}
-              >
-                <Icons.Retry />
-              </button>
+              {/* No "Retry Transcription" here. A memo in review already has its
+                  transcript, and that button re-sent the same recording as a new
+                  memo: on 2026-12-02 it sat beside Redo with a near-identical
+                  arrow, was pressed twice for "record again", and one recording
+                  became three memos. Retry lives in redo mode's error row, where
+                  transcription actually failed. */}
               <button
                 type="button"
                 className="voice-memo-overlay__icon-btn voice-memo-overlay__icon-btn--redo"
-                onClick={() => handleRedo(currentMemo?.memoId || overlayState?.memoId)}
+                onClick={() => { logReviewAction('redo'); handleRedo(currentMemo?.memoId || overlayState?.memoId); }}
                 title="Redo"
                 disabled={retrying || !hasMemoId}
               >
@@ -797,7 +803,7 @@ const VoiceMemoOverlay = ({
               <button
                 type="button"
                 className="voice-memo-overlay__icon-btn voice-memo-overlay__icon-btn--delete"
-                onClick={handleDelete}
+                onClick={() => { logReviewAction('delete'); handleDelete(); }}
                 title="Delete"
                 disabled={retrying || !hasMemoId}
               >

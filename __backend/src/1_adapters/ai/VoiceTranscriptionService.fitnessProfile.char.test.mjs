@@ -245,6 +245,28 @@ describe('VoiceTranscriptionService + fitness profile (characterisation)', () =>
     });
   });
 
+  // 2026-12-02: Whisper read the tail of its own prompt aloud, and the echo
+  // survived cleanup into the saved memo.
+  it('strips a leading echo of the Whisper prompt before cleanup and from the saved raw text', async () => {
+    const echoed = 'Test Rider. Additional terms. YUVI. I think I did lighter weight today.';
+    const openaiAdapter = makeAdapter({ transcript: echoed, clean: 'I did lighter weight today.' });
+    const logger = makeLogger();
+    const svc = makeService({ openaiAdapter, logger });
+
+    const result = await svc.transcribeVoiceMemo({
+      audioBuffer: Buffer.alloc(10), sessionId: 's', context: { activeUsers: ['Test Rider'] }
+    });
+
+    expect(openaiAdapter.chat.mock.calls[0][0][1]).toEqual({ role: 'user', content: 'I think I did lighter weight today.' });
+    expect(result.transcriptRaw).toBe('I think I did lighter weight today.');
+    expect(result.transcriptClean).toBe('I did lighter weight today.');
+    expect(logger.info).toHaveBeenCalledWith('voice-memo.prompt-echo-stripped', {
+      sessionId: 's',
+      rawLength: echoed.length,
+      strippedLength: 'I think I did lighter weight today.'.length
+    });
+  });
+
   it('flags the [No Memo] sentinel in the cleanup log', async () => {
     const openaiAdapter = makeAdapter({ clean: '[No Memo]' });
     const logger = makeLogger();

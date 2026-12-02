@@ -478,6 +478,9 @@ const useVoiceMemoRecorder = ({
       }
 
       const memo = resp.memo || null;
+      // The capture has its transcript: the stashed copy is now only a way to
+      // send the same recording twice (2026-12-02, one memo became three).
+      if (memo) lastAudioPayloadRef.current = null;
 
       // Final abort check before triggering callback
       if (signal.aborted) {
@@ -704,6 +707,7 @@ const useVoiceMemoRecorder = ({
 
       const memo = resp.memo || null;
       if (memo) {
+        lastAudioPayloadRef.current = null;
         logVoiceMemo('retry-transcription-complete', { memoId: memo.memoId || null });
       }
       emitState('ready');

@@ -212,4 +212,21 @@ describe('useVoiceMemoRecorder cancel flow (race with overlay unmount)', () => {
     await waitFor(() => expect(DaylightAPI).toHaveBeenCalledTimes(1));
   });
 
+  // 2026-12-02: the stashed payload outlived a successful upload, so "retry"
+  // re-sent a capture that already had its transcript, minting duplicate memos.
+  it('drops the captured audio once it has been transcribed, so it cannot be sent twice', async () => {
+    const { DaylightAPI } = await import('@/lib/api.mjs');
+    DaylightAPI.mockReset().mockResolvedValue({ ok: true, memo: { memoId: 'done' } });
+    const apiRef = { current: null };
+    render(React.createElement(Host, { apiRef }));
+    await act(async () => { await apiRef.current.startRecording(); });
+    act(() => apiRef.current.stopRecording());
+    await act(async () => MockMediaRecorder.instances[0].fireStop());
+    await waitFor(() => expect(apiRef.current.uploading).toBe(false));
+    await waitFor(() => expect(DaylightAPI).toHaveBeenCalledTimes(1));
+    expect(apiRef.current.hasAudioBlob).toBe(false);
+    await expect(apiRef.current.retryTranscription()).rejects.toThrow(/No audio/);
+    expect(DaylightAPI).toHaveBeenCalledTimes(1);
+  });
+
 });
