@@ -449,3 +449,42 @@ describe('continue listening: container-shaped text keys keep their old treatmen
     expect(textCollections.containerOf).not.toHaveBeenCalled();
   });
 });
+
+describe('continue listening: text follow-ups (Section N, no legacy, carry-on)', () => {
+  const R = (contentId, over = {}) => ({ namespaceId: 'scriptures', progress: { contentId, playhead: 200, duration: 600, lastPlayed: '2026-10-02 09:00:00', ...over } });
+  function buildDc(records) {
+    const { deps } = build({ records });
+    deps.contentCatalog.getItem = vi.fn(async (_r, id) => (id.startsWith('text:')
+      ? { id, title: id === 'text:scripture/dc/doctrine-and-covenants' ? 'Doctrine and Covenants' : 'Alma', type: 'book' }
+      : { id, title: id, metadata: { type: 'readalong' } }));
+    deps.contentCatalog.getList = vi.fn(async (_r, ref) => ({
+      items: ref.startsWith('scripture/dc')
+        ? [{ id: 'readalong:scripture/dc/rex/38000', durationSec: 600, chapter: 4 }]
+        : [{ id: 'readalong:scripture/bom/sebom/34541', durationSec: 600, chapter: 32 }],
+    }));
+    const textCollections = {
+      containerOf: async (id) => (id.includes('/dc/') ? 'text:scripture/dc/doctrine-and-covenants'
+        : id.includes('34541') ? 'text:scripture/bom/alma' : null),
+    };
+    return new HouseholdMediaMemoryService({ ...deps, textCollections });
+  }
+
+  it('a Doctrine and Covenants part reads "Section N"', async () => {
+    const service = buildDc([R('readalong:scripture/dc/rex/38000', { listenedSec: 400 })]);
+    const { items } = await service.continueListening({});
+    expect(items[0]).toMatchObject({ contentId: 'text:scripture/dc/doctrine-and-covenants', partTitle: 'Section 4' });
+  });
+
+  it('text progress without listened time makes no row, no review entry, and stays in carry on', async () => {
+    const service = buildDc([R('readalong:scripture/bom/sebom/34541')]);
+    const answer = await service.continueListening({});
+    expect(answer.items).toEqual([]);
+    expect(answer.reviewCount).toBe(0);
+    expect((await service.carryOn({})).items.map((i) => i.contentId)).toEqual(['readalong:scripture/bom/sebom/34541']);
+  });
+
+  it('a text item whose collection is not found stays in carry on', async () => {
+    const service = buildDc([R('readalong:scripture/bom/sebom/99999', { listenedSec: 400 })]);
+    expect((await service.carryOn({})).items.map((i) => i.contentId)).toEqual(['readalong:scripture/bom/sebom/99999']);
+  });
+});

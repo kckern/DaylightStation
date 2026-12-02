@@ -266,16 +266,17 @@ export class HouseholdMediaMemoryService {
     // Long audio (books, talks) is Continue listening's answer, the same one the
     // phone reads: listened, one row per book. It is left out of the plain list.
     const kinds = this.#kinds();
-    // With a text source, a chapter, talk or poem is Continue's too (its book's row).
-    const textSourced = this.#hasTextSource();
-    const unfinished = (await this.#withDisplay(items, budget))
-      .filter((item) => !NOT_RESUMABLE_TYPES.has(item.type))
-      .filter((item) => !isLongFormAudio(
-        { ...item, textKind: textSourced ? continueTextKindOf(item.contentId) : null }, this.#kindOf(item, kinds)))
-      .map((item) => ({ item, at: item.spots?.[0]?.lastPlayed ?? item.lastPlayed }));
     const playing = new Set((live.list || []).map((np) => np.contentId));
     const decisions = await this.#loadDecisions(householdId);
-    const listening = (await this.#continueRows(records, removed, decisions, budget))
+    const continued = await this.#continueRows(records, removed, decisions, budget);
+    // A chapter, talk or poem leaves the plain list only when it is folded into a
+    // Continue row (its book's); otherwise it stays as it was.
+    const unfinished = (await this.#withDisplay(items, budget))
+      .filter((item) => !NOT_RESUMABLE_TYPES.has(item.type))
+      .filter((item) => !isLongFormAudio(item, this.#kindOf(item, kinds)))
+      .filter((item) => !continued.foldedTextIds.has(item.contentId))
+      .map((item) => ({ item, at: item.spots?.[0]?.lastPlayed ?? item.lastPlayed }));
+    const listening = continued
       .rows
       .filter((row) => !playing.has(row.playContentId))
       .map((row) => ({ item: this.#asCarryOnEntry(row), at: row.lastPlayed }));
@@ -633,6 +634,8 @@ export class HouseholdMediaMemoryService {
     const displays = await Promise.all(candidates.map((c) => this.#describe(c.contentId, budget)));
     const seen = new Set();
     const rows = [];
+    // Every progress id folded into a text collection's row (carry on leaves them out).
+    const foldedTextIds = new Set();
     for (let i = 0; i < candidates.length; i++) {
       const current = candidates[i];
       const display = displays[i];
@@ -658,14 +661,18 @@ export class HouseholdMediaMemoryService {
       const match = keyOf || ((id) => id);
       const keys = new Set([groupId, current.contentId, ...(parts || []).map((p) => p.id)].map(match));
       const part = textParent && Array.isArray(parts) ? parts.find((p) => match(p.id) === match(current.contentId)) : null;
+      const groupRecords = records.filter((r) => keys.has(match(r.contentId)));
       const judged = judgeContinueGroup({
         groupId,
         current,
-        // A scripture chapter's part line is "Chapter 32" (the book is the title).
-        display: textKind === 'scripture' && part?.chapter != null ? { ...display, title: `Chapter ${part.chapter}` } : display,
+        // A scripture chapter's part line is "Chapter 32" (the book is the title); the
+        // Doctrine and Covenants is numbered in sections ("Section 4").
+        display: textKind === 'scripture' && part?.chapter != null
+          ? { ...display, title: `${groupId.startsWith('text:scripture/dc/') ? 'Section' : 'Chapter'} ${part.chapter}` }
+          : display,
         parent,
         parts,
-        groupRecords: records.filter((r) => keys.has(match(r.contentId))),
+        groupRecords,
         removed,
         decisions,
         minListenedSec: settings.minListenedMin * 60,
@@ -673,9 +680,12 @@ export class HouseholdMediaMemoryService {
         textKind,
         keyOf,
       });
-      if (judged.row) rows.push(judged.row);
+      if (judged.row) {
+        rows.push(judged.row);
+        if (textKind) for (const r of groupRecords) foldedTextIds.add(r.contentId);
+      }
     }
-    return { rows, minListenedMin: settings.minListenedMin };
+    return { rows, minListenedMin: settings.minListenedMin, foldedTextIds };
   }
 
   /** A book's parts in order ({id, title, duration s}), cached like display fields. */
@@ -707,10 +717,6 @@ export class HouseholdMediaMemoryService {
     } finally {
       this.#release();
     }
-  }
-
-  #hasTextSource() {
-    try { return typeof this.#textCollections()?.containerOf === 'function'; } catch { return false; }
   }
 
   /** The text: collection (book, conference, poem collection) of a text item, or null. */

@@ -770,15 +770,17 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
   chapter's book (`text:scripture/<vol>/<book>`, from the chapter index by volume and
   first verse), a talk's conference (`text:talk/<series>/<conf>`), a poem's collection
   (`text:poem/<coll>`). The row adds `textKind`; `partTitle` is "Chapter 32" for
-  scripture, the talk or poem title otherwise; `partIndex`/`partCount` come from the
+  scripture ("Section 4" in the Doctrine and Covenants), the talk or poem title otherwise; `partIndex`/`partCount` come from the
   collection's rows. Parts match progress by `textProgressKey`, so a chapter heard in
   any text version or recording (or an older `plex:`/`narrated:` key) and a talk under
   its short or long id are one part, counted once. The 20-minute drop does not apply
-  to a text collection; the listened threshold does. Hymns never; container-shaped
+  to a text collection; the listened threshold does, from measured `listenedSec`
+  only: a text collection is never `legacy` and takes no review decision, so progress
+  from before listened time was measured never makes a text row. Hymns never; container-shaped
   older keys (`talk:ldsgc202510`, `scripture:nt`) are judged as before. Besides the
   newest 60 unfinished items, up to 24 older text items are looked at, so video and
-  music progress cannot keep every chapter out. Text items are left out of carry on's
-  plain list (they are Continue's).
+  music progress cannot keep every chapter out. A text item leaves carry on's plain
+  list only when it is folded into a Continue row; otherwise it stays there.
 - **Legacy entries** (progress from before listened time was measured) are not guessed:
   undecided they stay with `legacy: true` and are counted in `reviewCount`.
   `keep` makes one a normal entry; `clear` takes it out until it is heard for the

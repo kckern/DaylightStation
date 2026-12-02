@@ -239,3 +239,33 @@ describe('continue listening — text collections (spec 8.4, B9)', () => {
     expect(out).toEqual({ status: 'out', reason: 'finished' });
   });
 });
+
+describe('continue listening — text collections are never legacy', () => {
+  const poems = [1, 2].map((n) => ({ id: `readalong:poetry/remedy/0${n}`, duration: 60 }));
+  it('a text record without listened time is left out, not flagged legacy', () => {
+    const r = rec('readalong:poetry/remedy/02', { playhead: 30, duration: 60, listenedSec: undefined });
+    const out = judgeContinueGroup({
+      groupId: 'text:poem/remedy', current: r, parts: poems, groupRecords: [r], minListenedSec: 60, textKind: 'poem', keyOf: (id) => id,
+    });
+    expect(out).toEqual({ status: 'out', reason: 'not-listened' });
+  });
+
+  it('a keep decision does not admit a text collection below the threshold', () => {
+    const r = rec('readalong:poetry/remedy/02', { playhead: 30, duration: 60, listenedSec: 10 });
+    const out = judgeContinueGroup({
+      groupId: 'text:poem/remedy', current: r, parts: poems, groupRecords: [r], minListenedSec: 60, textKind: 'poem', keyOf: (id) => id,
+      decisions: { 'text:poem/remedy': { decision: 'keep' } },
+    });
+    expect(out.status).toBe('out');
+  });
+
+  it('unmeasured records beside measured ones do not make the row legacy', () => {
+    const old = rec('readalong:poetry/remedy/01', { playhead: 60, duration: 60, listenedSec: undefined });
+    const r = rec('readalong:poetry/remedy/02', { playhead: 30, duration: 60, listenedSec: 90 });
+    const out = judgeContinueGroup({
+      groupId: 'text:poem/remedy', current: r, parts: poems, groupRecords: [old, r], minListenedSec: 60, textKind: 'poem', keyOf: (id) => id,
+    });
+    expect(out.status).toBe('qualified');
+    expect(out.row.legacy).toBe(false);
+  });
+});

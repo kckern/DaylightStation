@@ -19,7 +19,8 @@
  *   The 20-minute drop does not apply to a text collection (a collection of
  *   1-minute poems is still a collection); the listened threshold does. Parts are
  *   matched to progress by `keyOf` (a chapter heard in any text version or recording
- *   is the same chapter). Hymns never.
+ *   is the same chapter). A text collection is never legacy: only measured listened
+ *   time admits it (no review, no keep). Hymns never.
  * - Legacy: progress recorded before listened time was measured is not guessed.
  *   Undecided, it stays in the answer flagged `legacy` and is listed for review;
  *   a person's decision ("keep" / "clear") settles it.
@@ -196,8 +197,10 @@ export function judgeContinueGroup({
     listenedById.set(k, Math.max(listenedById.get(k) ?? 0, r.listenedSec));
   }
   const listenedSec = Number([...listenedById.values()].reduce((a, b) => a + b, 0).toFixed(1));
-  const legacy = groupRecords.some(isLegacyRecord);
-  const decision = decisions?.[groupId]?.decision ?? null;
+  // A text collection is never legacy and takes no review decision: only listened
+  // time measured at home (the new ledger) admits it.
+  const legacy = !textCollection && groupRecords.some(isLegacyRecord);
+  const decision = textCollection ? null : (decisions?.[groupId]?.decision ?? null);
 
   let status;
   if (listenedSec >= minListenedSec || decision === 'keep') status = 'qualified';
