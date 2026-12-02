@@ -2398,7 +2398,10 @@ public final class MediaServiceCapability implements Capability {
             health.failed(clock.getAsLong());
             // Names, and with two or more words the kept texts themselves (readalong spec 10.6), held parsed while unchanged.
             KeptText keptTexts = keptText();
-            body = Lookup.offline(kept().list(), text, keptTexts::readCached);
+            body = Lookup.offline(kept().list(), text, new KeptTextSource() {
+                @Override public JSONObject text(String trackId) { return keptTexts.read(trackId); }
+                @Override public String stamp(String trackId) { return keptTexts.stamp(trackId); }
+            }, offlineTexts, clock);
             // Why home did not answer: the phone says "Home isn't answering", not "Offline", for a slow home.
             reason = FailureReason.of(unreachable);
             failure = unreachable.getClass().getSimpleName();
@@ -2408,6 +2411,9 @@ public final class MediaServiceCapability implements Capability {
         for (java.util.Iterator<String> k = body.keys(); k.hasNext(); ) { String key = k.next(); out.put(key, body.get(key)); }
         return new Outcome(200, out);
     }
+
+    /** Kept texts parsed for offline search, held while their files are unchanged (readalong B15). */
+    private final Lookup.TextCache offlineTexts = new Lookup.TextCache();
 
     /** How long a search waits for the text sources' half (readalong P10). */
     static final long TEXT_SEARCH_WAIT_MS = 2_500;

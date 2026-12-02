@@ -74,23 +74,22 @@ public class KeptTextTest {
         assertNull(k.read("../x"));
     }
 
-    /** Search reads kept texts on every keystroke: the parsed file is held while it is unchanged, read again once it changes. */
-    @Test public void cachedReadHoldsTheTextUntilTheFileChanges() throws Exception {
+    /** Search asks for a kept text's stamp before reading it: the same until the file is written, replaced behind its back or forgotten. */
+    @Test public void stampChangesWithEveryWrite() throws Exception {
         KeptText k = new KeptText(new File(tmp.getRoot(), "kept/text"));
-        assertNull(k.readCached(TALK));
+        assertNull(k.stamp(TALK));
         k.write(TALK, text("r1"), "\"e1\"", 42);
-        JSONObject a = k.readCached(TALK);
-        assertEquals("r1", a.getJSONObject("text").getString("rev"));
-        assertSame(a, k.readCached(TALK));
-        k.write(TALK, text("r2"), "\"e1\"", 42);   // same length: the write itself says it changed
-        JSONObject b = k.readCached(TALK);
-        assertEquals("r2", b.getJSONObject("text").getString("rev"));
-        // Changed behind its back (another length): the file's size says so.
+        String a = k.stamp(TALK);
+        assertNotNull(a);
+        assertEquals(a, k.stamp(TALK));
+        k.write(TALK, text("r2"), "\"e1\"", 42);   // same length, maybe the same millisecond: the write itself says it changed
+        String b = k.stamp(TALK);
+        assertNotEquals(a, b);
         File f = k.fileFor(TALK);
         Files.write(f.toPath(), new JSONObject().put("id", TALK).put("etag", "\"e3\"").put("text", text("r3-longer")).put("savedAt", 1)
                 .toString().getBytes(StandardCharsets.UTF_8));
-        assertEquals("r3-longer", k.readCached(TALK).getJSONObject("text").getString("rev"));
+        assertNotEquals(b, k.stamp(TALK));
         k.forget(Collections.singletonList(TALK));
-        assertNull(k.readCached(TALK));
+        assertNull(k.stamp(TALK));
     }
 }

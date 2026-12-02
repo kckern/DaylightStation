@@ -725,7 +725,9 @@ public final class BrowseActivity extends Activity {
                     .put("reason", answer != null ? net.kckern.daylight.shellkit.FailureWords.reasonOf(answer) : reason)
                     .put("branch", answer != null ? answer.optString("branch", "") : "port")
                     .put("failure", answer != null ? answer.optString("failure", "") : failed)
-                    .put("retry", planned.name().toLowerCase(java.util.Locale.ROOT)));
+                    .put("retry", planned.name().toLowerCase(java.util.Locale.ROOT))
+                    // The offline search over kept texts stopped at its row cap or time budget (readalong B15).
+                    .put("textTruncated", answer != null && answer.optBoolean("textTruncated")));
         } catch (Exception ignored) { }
     }
 

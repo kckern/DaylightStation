@@ -22,20 +22,6 @@ final class KeptText {
 
     KeptText(File dir) { this.dir = dir; }
 
-    /** At most this many kept texts are held parsed for search (a book is 63 chapters). */
-    static final int CACHED = 160;
-
-    private static final class Cached {
-        final long modified, length;
-        final JSONObject kept;
-        Cached(long modified, long length, JSONObject kept) { this.modified = modified; this.length = length; this.kept = kept; }
-    }
-
-    /** Parsed kept texts by track id, the least recently read dropped first. */
-    private final java.util.Map<String, Cached> cache = new java.util.LinkedHashMap<String, Cached>(16, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Cached> e) { return size() > CACHED; }
-    };
-
     File fileFor(String trackId) { return new File(dir, KeptCollections.fileName(trackId)); }
 
     /** The kept {id, etag, text, savedAt} for that track, or null when none is kept (or it names another id). */
@@ -53,33 +39,25 @@ final class KeptText {
         }
     }
 
+    /** How many times this instance wrote or forgot each track's text: part of its stamp, so a write never reads as unchanged. */
+    private final java.util.Map<String, Integer> generation = new java.util.HashMap<>();
+
     /**
-     * {@link #read} for search, which asks on every keystroke: the same parsed object while the
-     * file is unchanged (its time and size, and every write and forget here), read again once it
-     * changes. Callers never change what it answers. Synchronized with write and forget, so a read never holds a text a write replaced.
+     * What says whether a track's kept text changed, without reading it (offline search keeps
+     * its parse while this is the same): the file's time and size and this instance's writes and
+     * forgets of it. Null when no text is kept for it.
      */
-    synchronized JSONObject readCached(String trackId) {
+    synchronized String stamp(String trackId) {
         if (!ContentId.valid(trackId)) return null;
         File f = fileFor(trackId);
-        if (!f.isFile()) {
-            synchronized (cache) { cache.remove(trackId); }
-            return null;
-        }
-        long modified = f.lastModified(), length = f.length();
-        synchronized (cache) {
-            Cached c = cache.get(trackId);
-            if (c != null && c.modified == modified && c.length == length) return c.kept;
-        }
-        JSONObject kept = read(trackId);
-        synchronized (cache) {
-            if (kept == null) cache.remove(trackId);
-            else cache.put(trackId, new Cached(modified, length, kept));
-        }
-        return kept;
+        if (!f.isFile()) return null;
+        Integer g = generation.get(trackId);
+        return f.lastModified() + ":" + f.length() + ":" + (g == null ? 0 : g);
     }
 
-    private void uncache(String trackId) {
-        synchronized (cache) { cache.remove(trackId); }
+    private void changed(String trackId) {
+        Integer g = generation.get(trackId);
+        generation.put(trackId, g == null ? 1 : g + 1);
     }
 
     /**
@@ -102,8 +80,7 @@ final class KeptText {
             tmp.delete();
             throw new java.io.IOException("could not replace " + f.getName());
         }
-        // Again after the rename: a search between the first and the rename held the old text.
-        uncache(trackId);
+        changed(trackId);
     }
 
     /** Removes {@code .tmp} files a write left when the process died before its rename; answers how many. */
@@ -131,8 +108,8 @@ final class KeptText {
         if (deletable == null) return 0;
         for (String id : deletable) {
             if (read(id) == null) continue;
-            uncache(id);
             if (fileFor(id).delete()) gone++;
+            changed(id);
         }
         return gone;
     }

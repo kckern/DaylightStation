@@ -632,4 +632,108 @@ public class LookupTest {
                 Lookup.snippetOf(t, Arrays.asList("things", "true"), false));
         assertEquals("Short line here", Lookup.snippetOf("Short line here", Arrays.asList("short", "here"), false));
     }
+
+    // ── B15 review: a cache past a realistic keep, the injected clock, the row facts ──
+
+    /** A kept talk alone, its text one paragraph. */
+    private static JSONObject keptTalk(int n) throws Exception {
+        String id = "talk:ldsgc/ldsgc202510/" + n;
+        return new JSONObject().put("contentId", id).put("title", "Talk " + n).put("tracks", new JSONArray()
+                .put(new JSONObject().put("id", id).put("title", "Talk " + n).put("textKind", "talk")));
+    }
+
+    private static JSONObject talkText(int n, String para) throws Exception {
+        return new JSONObject().put("id", "talk:ldsgc/ldsgc202510/" + n).put("kind", "talk").put("title", "Talk " + n)
+                .put("byline", "Elder Speaker " + n).put("blocks", new JSONArray().put(new JSONObject().put("t", "para")
+                        .put("lines", new JSONArray().put(new JSONObject().put("text", para)))));
+    }
+
+    /** A source that counts its file reads; its stamp is the same until {@code stamp} changes. */
+    private static final class CountingTexts implements KeptTextSource {
+        final java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        volatile String stamp = "s1";
+        @Override public JSONObject text(String trackId) {
+            reads.incrementAndGet();
+            try {
+                int n = Integer.parseInt(trackId.substring(trackId.lastIndexOf('/') + 1));
+                return talkText(n, "Peacemaking needs faith and hope in Christ, talk " + n + ".");
+            } catch (Exception e) { throw new IllegalStateException(e); }
+        }
+        @Override public String stamp(String trackId) { return stamp; }
+    }
+
+    /** 250 kept texts (more than D&C and Alma together): the second search reads no file; a changed stamp reads again. */
+    @Test public void offlineTextsStayParsedPastARealisticKeep() throws Exception {
+        java.util.List<JSONObject> kept = new java.util.ArrayList<>();
+        for (int n = 1; n <= 250; n++) kept.add(keptTalk(n));
+        CountingTexts texts = new CountingTexts();
+        Lookup.TextCache cache = new Lookup.TextCache();
+        Lookup.offline(kept, "christ talk", texts, cache, () -> 0L);
+        assertTrue(texts.reads.get() >= 250);
+        texts.reads.set(0);
+        JSONObject again = Lookup.offline(kept, "christ talk", texts, cache, () -> 0L);
+        assertEquals(0, texts.reads.get());
+        assertEquals(50, rows(again).length());
+        texts.stamp = "s2";
+        texts.reads.set(0);
+        Lookup.offline(kept, "christ talk", texts, cache, () -> 0L);
+        assertTrue(texts.reads.get() > 0);
+        // Only what is kept is held: a keep that shrinks lets the rest go.
+        Lookup.offline(kept.subList(0, 3), "christ talk", texts, cache, () -> 0L);
+        assertEquals(3, cache.size());
+    }
+
+    /** The budget is the capability's clock: past 400 ms the texts searched so far answer, in kept order, marked cut. */
+    @Test public void offlineTextSearchStopsAtTheBudgetOnTheInjectedClock() throws Exception {
+        java.util.List<JSONObject> kept = new java.util.ArrayList<>();
+        for (int n = 1; n <= 5; n++) kept.add(keptTalk(n));
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong();
+        // Each reading of the clock is 150 ms later: the start, text 1 (150), text 2 (300), then 450 is past the budget.
+        JSONObject body = Lookup.offline(kept, "faith hope", new CountingTexts(), new Lookup.TextCache(), () -> now.getAndAdd(150));
+        JSONArray rows = rows(body);
+        assertEquals(2, rows.length());
+        assertEquals("talk:ldsgc/ldsgc202510/1", rows.getJSONObject(0).getString("contentId"));
+        assertEquals("talk:ldsgc/ldsgc202510/2", rows.getJSONObject(1).getString("contentId"));
+        assertTrue(body.getBoolean("textTruncated"));
+        assertFalse(Lookup.offline(kept, "faith hope", new CountingTexts(), new Lookup.TextCache(), () -> 0L).has("textTruncated"));
+    }
+
+    /** At most 50 rows found by the words; more is marked cut. */
+    @Test public void offlineTextRowsStopAtFifty() throws Exception {
+        java.util.List<JSONObject> kept = new java.util.ArrayList<>();
+        for (int n = 1; n <= 60; n++) kept.add(keptTalk(n));
+        JSONObject body = Lookup.offline(kept, "faith and hope", new CountingTexts(), new Lookup.TextCache(), () -> 0L);
+        assertEquals(50, rows(body).length());
+        assertTrue(body.getBoolean("textTruncated"));
+    }
+
+    /** A chapter row's line has its heading, from the kept text's first heading block, as online. */
+    @Test public void offlineChapterRowHasItsHeading() throws Exception {
+        JSONObject r = first(Lookup.offline(keptTexts(), "alma 32", TEXTS));
+        assertEquals("Chapter 32", r.getString("heading"));
+    }
+
+    /** A talk's speaker is the kept text's clean byline before the track's artist line. */
+    @Test public void offlineTalkSpeakerIsTheKeptByline() throws Exception {
+        java.util.List<JSONObject> kept = Arrays.asList(new JSONObject("{\"contentId\":\"talk:a/b/12\",\"title\":\"Blessed Are the Peacemakers\",\"tracks\":[{\"id\":\"talk:a/b/12\",\"title\":\"Blessed Are the Peacemakers\",\"artist\":\"By Elder Gary E. Stevenson \u2022 Of the Quorum\",\"textKind\":\"talk\"}]}"));
+        JSONObject r = first(Lookup.offline(kept, "peacemakers", TEXTS));
+        assertEquals("Elder Gary E. Stevenson", r.getString("speaker"));
+    }
+
+    /** A collection found by name covers its items: the text pass does not list them again. */
+    @Test public void offlineTextPassSkipsACollectionFoundByName() throws Exception {
+        java.util.List<JSONObject> kept = Arrays.asList(new JSONObject("{\"contentId\":\"text:scripture/bom/alma\",\"title\":\"Concerning Faith\",\"tracks\":[{\"id\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"textKind\":\"scripture\"}]}"));
+        JSONArray rows = rows(Lookup.offline(kept, "concerning faith", TEXTS));
+        assertEquals(1, rows.length());
+        assertEquals("c:text:scripture/bom/alma", rows.getJSONObject(0).getString("id"));
+    }
+
+    /** The snippet's phrase is home's plain join of word patterns ("rock&roll" is not "rock and roll" there): values from TextIndex.mjs. */
+    @Test public void snippetPhraseIsHomesPlainJoin() {
+        String t = "Some words to pad the start of this line so that it is long, then rock music is loud and good and the rock&roll music plays on and on until the end of the night";
+        assertEquals("\u2026it is long, then rock music is loud and good and the\u2026",
+                Lookup.snippetOf(t, Lookup.foldWords("rock and roll"), true));
+        assertEquals("rock music is loud and good and the rock&roll music",
+                Lookup.snippetOf("rock music is loud and good and the rock&roll music", Lookup.foldWords("rock and roll"), true));
+    }
 }

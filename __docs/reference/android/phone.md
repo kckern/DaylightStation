@@ -2071,16 +2071,20 @@ One screen, `BrowseActivity` (not exported), in three modes:
   "alma 32:21": book name, chapter, optional verse against kept titles, a verse row at that
   verse's block; a reference that is not kept shows nothing), then by name in kept order (a
   kept collection's title; the kept chapters, talks, hymns and poems of collections whose
-  title did not match, by title, speaker, author or "hymn 5"; numbers are whole words, so
-  never hymn 50; a book's row stands for its chapters), then, for two or more words, the
-  kept texts themselves (every word in one verse, paragraph or stanza, a phrase before
-  scattered words, one row per item at its best block, at most 50, a 400 ms budget). Text
-  rows carry the fields home's rows do (`textKind`, `match` {kind, verse?, block?,
-  snippet?}, `block`, `listId` from the track or its kept `text:` collection, the line's
-  facts), so a tap opens at the block as online. Words fold and snippets cut as home's
-  `TextIndex` (`Lookup.foldWords`, `Lookup.snippetOf`). Kept texts are read through
-  `KeptText.readCached` (held parsed while the file's time and size are unchanged, 160 at
-  most) and their blocks folded once per text object. The
+  title did not match, by title, speaker (the kept text's byline before the track's
+  artist), author or "hymn 5"; numbers are whole words, so never hymn 50; a book's row
+  stands for its chapters), then, for two or more words, the kept texts of collections not
+  found by name (every word in one verse, paragraph or stanza, a phrase before scattered
+  words, one row per item at its best block, at most 50 rows and 400 ms on the
+  capability's clock; past either the answer carries `textTruncated: true`, which the
+  offline `search.query` event counts). Text rows carry the fields home's rows do
+  (`textKind`, `match` {kind, verse?, block?, snippet?}, `block`, `listId` from the track
+  or its kept `text:` collection, a chapter's `heading` from the text's first heading
+  block, the line's facts), so a tap opens at the block as online. Words fold and snippets
+  cut as home's `TextIndex` (`Lookup.foldWords`, `Lookup.snippetOf`). Parsed texts (folded
+  blocks and row facts) are held in `Lookup.TextCache` by track id while
+  `KeptText.stamp` (file time, size and this process's writes) is the same, for every kept
+  text and no others, so a search after the first reads no file. The
   `search.query` event carries `video`, the count of film and show results. "&" and "and" are the same word
   everywhere a search compares titles: home's relevance filter (`RelevanceScoringService`
   `normalizeText`, which used to drop "&" and score "Snakes & Arrows" 0 for "snakes and
