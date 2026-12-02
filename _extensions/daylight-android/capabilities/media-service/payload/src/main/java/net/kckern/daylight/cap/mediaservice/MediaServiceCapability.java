@@ -402,6 +402,8 @@ public final class MediaServiceCapability implements Capability {
         ExecutorService k;
         synchronized (this) { k = textKeeper; textKeeper = null; }
         if (k != null) k.shutdownNow();
+        // A pass shutdownNow dropped never runs its finally: its collection must not stay running.
+        textRecheck.clearRunning();
     }
 
     /**

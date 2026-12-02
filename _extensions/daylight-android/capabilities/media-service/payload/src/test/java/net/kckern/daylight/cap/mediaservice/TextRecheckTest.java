@@ -35,6 +35,17 @@ public class TextRecheckTest {
         assertTrue("home was away: asked again at the next track change", r.begin("plex:1", 2_000L));
     }
 
+    /** stop() drops queued passes unrun (shutdownNow): none stays running, so the next start can ask again. */
+    @Test public void clearingRunningLetsADroppedPassStartAgain() {
+        TextRecheck r = new TextRecheck();
+        assertTrue(r.begin("plex:1", 1_000L));
+        r.clearRunning();
+        assertTrue("its done() never came", r.begin("plex:1", 2_000L));
+        r.done("plex:1", 2_000L, true);
+        r.clearRunning();
+        assertFalse("the hour a reached pass started stands", r.begin("plex:1", 3_000L));
+    }
+
     @Test public void aClockThatWentBackIsDueAgain() {
         TextRecheck r = new TextRecheck();
         assertTrue(r.begin("plex:1", 5_000_000L));

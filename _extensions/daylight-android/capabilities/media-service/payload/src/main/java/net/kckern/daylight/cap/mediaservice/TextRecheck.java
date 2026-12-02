@@ -26,6 +26,11 @@ final class TextRecheck {
         return true;
     }
 
+    /** The keeper was shut down (stop): passes queued then never run their done(), so none is running now. */
+    synchronized void clearRunning() {
+        running.clear();
+    }
+
     /** The pass ended; {@code reachedHome}: it got answers (the hour starts), else it stopped with home away. */
     synchronized void done(String collectionId, long now, boolean reachedHome) {
         if (collectionId == null) return;
