@@ -47,6 +47,8 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
       if (id === 's0000000000ee') return { ok: false, reason: 'too_many' };
       if (id === 's0000000000dd') return { ok: false, reason: 'busy' };
       if (id === 's0000000000cc') return { ok: false, reason: 'unplayable' };
+      if (id === 's0000000000aa') return { ok: false, reason: 'declined', declined: 'not-loaned' };
+      if (id === 's0000000000ab') return { ok: false, reason: 'declined', declined: 'unavailable' };
       if (id !== 's000000000001') return null;
       return { ok: true, summary: { kind: 'video', provider: 'example', jobId: 's000000000002', target: target || 'livingroom-tv', reused: false, previousJobId: id }, origin: { username: 'user_1', inputId: 'in_1' } };
     }),
@@ -135,6 +137,16 @@ describe('share routes', () => {
       const res = await retry(app, 's0000000000cc', { target: 'phone' });
       expect(res.status).toBe(409);
       expect(res.body).toEqual({ error: 'not playable on the phone' });
+    });
+
+    it('a retry the source now declines names why: 422, or 503 when the source could not answer', async () => {
+      const { app } = build();
+      const loan = await retry(app, 's0000000000aa', { target: 'office-tv' });
+      expect(loan.status).toBe(422);
+      expect(loan.body).toEqual({ error: 'declined', reason: 'not-loaned' });
+      const down = await retry(app, 's0000000000ab', { target: 'office-tv' });
+      expect(down.status).toBe(503);
+      expect(down.body).toEqual({ error: 'declined', reason: 'unavailable' });
     });
 
     it('writes a new job back to the ledger, so a duplicate send follows the retry', async () => {

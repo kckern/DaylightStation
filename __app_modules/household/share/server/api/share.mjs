@@ -160,6 +160,10 @@ export function createShareRouter({ endpoints, policy, router: shareRouter, targ
     if (result.reason === 'too_many') return res.status(429).json({ error: 'too many retries' });
     if (result.reason === 'unplayable') return res.status(409).json({ error: 'not playable on the phone' });
     if (result.reason === 'busy') return res.status(429).json({ error: 'too many shares running' });
+    // A direct link that no longer plays (the loan ended): say why; a source that could not answer is retried later.
+    if (result.reason === 'declined') {
+      return res.status(result.declined === 'unavailable' ? 503 : 422).json({ error: 'declined', reason: result.declined ?? null });
+    }
     if (!result.ok) return res.status(400).json({ error: 'target required' });
     // The input this share came from now answers a duplicate with the job it follows.
     if (result.origin) endpoints.remember?.(result.origin.username, result.origin.inputId, result.summary);

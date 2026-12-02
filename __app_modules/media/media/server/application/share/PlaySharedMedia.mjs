@@ -828,7 +828,7 @@ export class PlaySharedMedia {
    * stopped, the new one told to play it; `phone` wakes nothing). A failed job
    * is superseded by a new job from the stored source URL (a fresh fetch).
    *
-   * @returns {Promise<{ ok: true, summary: object }|{ ok: false, reason: 'gone'|'stale'|'no_target'|'too_many'|'busy'|'unplayable' }|null>}
+   * @returns {Promise<{ ok: true, summary: object }|{ ok: false, reason: 'gone'|'stale'|'no_target'|'too_many'|'busy'|'unplayable' }|{ ok: false, reason: 'declined', declined: string }|null>}
    *   null when this handler does not know the job
    */
   async retry(jobId, { target = null } = {}) {
@@ -869,7 +869,7 @@ export class PlaySharedMedia {
         const again = this.#recognize(job.sourceUrl);
         if (!again || !isDirectSource(again.source)) return { ok: false, reason: 'gone' };
         const summary = await this.#acceptDirect({ url: job.sourceUrl, found: again, target: next, username: job.username, inputId: job.inputId, origin: job.origin ?? null, seq });
-        if (summary.declined) return { ok: false, reason: summary.declined };
+        if (summary.declined) return { ok: false, reason: 'declined', declined: summary.declined };
         this.#jobs.noteRetry(job.id);
         this.#jobs.retriedAs(job.id, summary.jobId);
         this.#logger.info?.('share.video.retried', { jobId: job.id, newJobId: summary.jobId, target: next, reused: false, direct: true });

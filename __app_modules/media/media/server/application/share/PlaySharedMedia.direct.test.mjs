@@ -298,7 +298,7 @@ describe('PlaySharedMedia with a direct source', () => {
     const { jobId } = await useCase.accept({ url: URL_, target: 'livingroom-tv' });
     await flush();
     source.resolve.mockResolvedValueOnce({ declined: 'not-loaned' });
-    expect(await useCase.retry(jobId, { target: 'office-tv' })).toEqual({ ok: false, reason: 'not-loaned' });
+    expect(await useCase.retry(jobId, { target: 'office-tv' })).toEqual({ ok: false, reason: 'declined', declined: 'not-loaned' });
     expect(jobs.get(jobId).retries).toBe(0);
   });
 

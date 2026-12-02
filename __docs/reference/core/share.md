@@ -368,7 +368,7 @@ one exists.
 - A job still in play (downloading, ready, streaming) is REUSED, never fetched twice: the same job id moves to the new target (the old screen is stopped, the new one told to play it; `phone` wakes nothing; the same target while downloading changes nothing; the same target once ready replays it). Reply `{ kind, provider, jobId, target, reused: true, previousJobId }` with `jobId === previousJobId`.
 - A failed job is superseded by a NEW job fetched from the stored source URL (the old job stays failed; its fetch is cancelled). Reply `{ kind, provider, jobId, target, reused: false, previousJobId }`.
 - Retrying a failed job a SECOND time answers the same new job (`retriedAs`): one failed job makes one new job however often it is retried. A job takes at most 5 retries, and a person with 5 jobs still downloading cannot start another by retry: both answer `429 { error }`. The body must be `Content-Type: application/json` (`415` otherwise: a cross-site form post is refused). The input the job came from is rewritten in the ledger with the new summary, so a duplicate send of that input follows the retry.
-- `404 { state: 'gone' }` for an unknown job, or a failed one with no stored URL; `404 { state: 'gone', failure: 'stale' }` for a job older than 30 minutes; `400 { error: 'bad job id' }`, `400 { error: 'unknown target' }`, `409 { error: 'not playable on the phone' }` (see below), `400 { error: 'target required' }` (an adopted job with no target and none given).
+- `404 { state: 'gone' }` for an unknown job, or a failed one with no stored URL; `404 { state: 'gone', failure: 'stale' }` for a job older than 30 minutes; `400 { error: 'bad job id' }`, `400 { error: 'unknown target' }`, `409 { error: 'not playable on the phone' }` (see below), `400 { error: 'target required' }` (an adopted job with no target and none given), `422 { error: 'declined', reason }` (a failed direct share whose link no longer plays; `503` when the source could not answer).
 
 **Stopping a screen.** A stop reaches a screen only while its session reports this share (`currentItem.share.jobId` is the job, or `currentItem.share.playlist` is the job's playlist item; the legacy `share:<job>` id too). The same video played from a menu carries no share and is never this share; a screen that has moved on is left alone (`share.video.stop-skipped`). This covers the old screen on a retarget and the 8 s failure backstop (not scheduled for a playlist item: a stop would end the whole queue, and the queue's own abandon handles a failed item). A load still in flight for an earlier target when the job moves on (A to B to C) is ignored if it fails, and its screen is stopped if it succeeded. Jobs over the 30-job cap are evicted failed first, then finished, then downloading.
 
@@ -515,9 +515,9 @@ no stream fallback, no quickstart, no file index. Its status says `kind` = its
 `load` and `mediaKind`. The same link shared again to a screen still showing its job
 attaches (as for a video). A retry of a live direct job moves it (the old screen is
 stopped, the new one loaded); a retry of a failed one resolves the link again, as a
-new job, and when that is declined answers `{ ok: false, reason: <the decline> }`
-without counting a retry (the retry route has no answer of its own for a decline
-yet: it falls through to `400 { error: 'target required' }`). A failure notification names it in plain words ("the shared
+new job, and when that is declined answers `{ ok: false, reason: 'declined', declined: <the decline> }`
+without counting a retry; the retry route answers it `422 { error: 'declined', reason }`
+(`503` when the reason is `unavailable`). A failure notification names it in plain words ("the shared
 audiobook" for direct audio). A preview of a direct link resolves it with a 5 s deadline
 (`SHARE_DIRECT_PREVIEW_MS`): `{ kind, provider, title, channel, thumbnail,
 durationSec }`, or `{ kind: 'audio', provider, castable: false, reason }` when it is
