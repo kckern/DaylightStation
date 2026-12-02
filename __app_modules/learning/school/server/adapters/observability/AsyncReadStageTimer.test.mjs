@@ -30,7 +30,41 @@ describe('AsyncReadStageTimer', () => {
     expect(logger.info).toHaveBeenCalledWith('school.day-read.cold-stages', {
       read: 'teacher-day', learnerId: 'kid1', key: 'k', totalMs: 110, failed: false,
       stages: { a: { ms: 50, n: 2 }, b: { ms: 60, n: 1 } },
+      uptimeS: expect.any(Number), cpuMs: expect.any(Number),
     });
+  });
+
+  // 2026-12-01: most slow board reads came in the first minutes after a
+  // deploy, and every launcher's stage time read the same in a projection
+  // because each one waited on the same blocked event loop. The line says how
+  // long the process had been up, and how much CPU it used during the scope.
+  it('the line carries the process uptime and the CPU used during the scope', async () => {
+    let t = 0;
+    let cpu = { user: 1_000_000, system: 500_000 };
+    const logger = { info: vi.fn(), debug: vi.fn() };
+    const timer = createAsyncReadStageTimer({
+      logger, now: () => t, infoAtMs: 0,
+      uptime: () => 42.6,
+      cpuUsage: (prev) => (prev ? { user: cpu.user - prev.user, system: cpu.system - prev.system } : { ...cpu }),
+    });
+    await timer.run(meta, async () => {
+      t += 300;
+      cpu = { user: 1_120_000, system: 530_000 };
+    });
+    expect(logger.info.mock.calls[0][1]).toMatchObject({ totalMs: 300, uptimeS: 43, cpuMs: 150 });
+  });
+
+  it('an uptime or CPU reading that throws only drops those fields', async () => {
+    const logger = { info: vi.fn(), debug: vi.fn() };
+    const timer = createAsyncReadStageTimer({
+      logger, now: () => 0, infoAtMs: 0,
+      uptime: () => { throw new Error('no clock'); },
+      cpuUsage: () => { throw new Error('no cpu'); },
+    });
+    expect(await timer.run(meta, async () => 5)).toBe(5);
+    const line = logger.info.mock.calls[0][1];
+    expect(line.uptimeS).toBeNull();
+    expect(line.cpuMs).toBeNull();
   });
 
   it('a nested run joins the outer scope', async () => {
