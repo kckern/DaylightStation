@@ -259,25 +259,42 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   const track = coachingTask ? (timedMode && tempoChoice ? tempoChoice : null)
     : adjustable ? { stops: stages.map((item) => item.percent), ladder: stages.map((item) => item.percent), earned: [], stepPercent: configuredStagePercent, value: stage.percent,
       onChange: (percent) => { setSelectedPercent(percent); restartTake('tempo-change'); } } : null;
-  // Every touch of a take is tallied (by source and zone) and the tally is told once, as the take ends.
-  const touchTallyRef = useRef(null);
-  if (!touchTallyRef.current) touchTallyRef.current = createTouchTally();
+  // Every touch of a take cycle (the take and its result card) is tallied, split by whether the take had
+  // reached `done`, and told once: when the next take starts, on abandon, or when the lab unmounts.
+  const duringTallyRef = useRef(null);
+  const afterTallyRef = useRef(null);
+  if (!duringTallyRef.current) { duringTallyRef.current = createTouchTally(); afterTallyRef.current = createTouchTally(); }
+  const takeDoneRef = useRef(false);
   const summarisedTakeRef = useRef(null);
+  const prevTakeRef = useRef(take);
   const lastNoteAtRef = useRef(null);
+  const contextRef = useRef(null);
+  contextRef.current = controlContext;
   // Identity-stable `subscribe` (usePianoMidiNotes would re-render per note); absent outside a provider.
   const subscribeNotes = usePianoMidiOptional()?.subscribe;
   useEffect(() => subscribeNotes?.((evt) => { if (evt?.type === 'note_on') lastNoteAtRef.current = performance.now(); }), [subscribeNotes]);
-  useEffect(() => { touchTallyRef.current.reset(); summarisedTakeRef.current = null; }, [take]);
-  const summariseTouches = (outcome) => {
-    if (summarisedTakeRef.current === take) return;
-    const summary = touchTallyRef.current.summary();
-    if (summary.total === 0) return;
-    summarisedTakeRef.current = take;
-    logger.info('piano.learn.touch-summary', { ...controlContext, outcome, ...summary });
+  const summariseTouches = (outcome, endedTake) => {
+    if (summarisedTakeRef.current === endedTake) return;
+    const duringTake = duringTallyRef.current.summary();
+    const afterTake = afterTallyRef.current.summary();
+    const total = duringTake.total + afterTake.total;
+    if (total === 0) return;
+    summarisedTakeRef.current = endedTake;
+    const merge = (key) => { const out = { ...duringTake[key] }; for (const [k, n] of Object.entries(afterTake[key])) out[k] = (out[k] ?? 0) + n; return out; };
+    logger.info('piano.learn.touch-summary', { ...contextRef.current, take: endedTake, outcome: takeDoneRef.current ? 'done' : outcome,
+      total, bySource: merge('bySource'), byZone: merge('byZone'), duringTake, afterTake });
   };
+  useEffect(() => {
+    if (prevTakeRef.current !== take) summariseTouches('abandoned', prevTakeRef.current);
+    prevTakeRef.current = take;
+    duringTallyRef.current.reset(); afterTallyRef.current.reset(); takeDoneRef.current = false; summarisedTakeRef.current = null;
+  }, [take]); // eslint-disable-line react-hooks/exhaustive-deps -- fires on a new take only
+  const summariseRef = useRef(null);
+  summariseRef.current = summariseTouches;
+  useEffect(() => () => summariseRef.current?.('abandoned', prevTakeRef.current), []);
   const abandonTake = (reason) => {
     logger.info('piano.learn.take-abandoned', { ...controlContext, reason, creditOutcome: 'none' });
-    summariseTouches('abandoned');
+    summariseTouches('abandoned', take);
   };
   const restartTake = (reason) => { abandonTake(reason); if (reason === 'restart') logControl('restart'); setPaused(false); setListening(null); setTake((value) => value + 1); };
   const chooseTempo = (percent) => {
@@ -362,7 +379,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   // the result card's buttons logged nothing of their own, so an audit could only infer them. One capture-phase
   // listener names what was touched (`label`), where (`zone`) and what the drill was showing (`phase`), so the
   // log store can list every junction that sends a child to the glass.
-  useEffect(() => { if (runPhase === 'done') summariseTouches('done'); }, [runPhase]); // eslint-disable-line react-hooks/exhaustive-deps -- once per phase change
+  useEffect(() => { if (runPhase === 'done') takeDoneRef.current = true; }, [runPhase]);
   const logTouch = (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const control = target?.closest('button, [role="button"], a, input, [aria-label]');
@@ -375,7 +392,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
               : target?.closest('.piano-exercise-run__score, .piano-exercise-run__stage') ? 'score'
                 : target?.closest('.piano-learn-lab__settings') ? 'settings' : 'other';
     const detail = touchDetail(event, { lastNoteAt: lastNoteAtRef.current, now: performance.now() });
-    touchTallyRef.current.add({ source: detail.source, zone });
+    (takeDoneRef.current ? afterTallyRef : duringTallyRef).current.add({ source: detail.source, zone });
     logger.info('piano.learn.touch', { ...controlContext, ...detail, label, zone, control: control ? control.tagName.toLowerCase() : null,
       pointer: event.pointerType || null, phase: phaseShown, resultShown: Boolean(resultLabel) || runPhase === 'done',
       skill: coachingTask?.skill ?? null, depth: coachingTask?.depth ?? null, reason: coachingTask?.reason ?? null });

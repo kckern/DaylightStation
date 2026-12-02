@@ -649,6 +649,31 @@ describe('LearnLab', () => {
     expect(summaries()).toHaveLength(1);
   });
 
+  it('one touch summary per take cycle: result-card taps are counted with the take, and told when the next take starts', () => {
+    render(<LearnLab {...base} coachingTask={{ key: 'task' }} onListen={vi.fn()} onOutcome={vi.fn()} resultActions={<button type="button">Try again</button>} />);
+    phase('running');
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Pause' }));
+    phase('done');
+    const listen = screen.getByRole('button', { name: 'Listen' });
+    fireEvent.pointerDown(listen);
+    fireEvent.pointerDown(listen);
+    const summaries = () => log.info.mock.calls.filter(([name]) => name === 'piano.learn.touch-summary');
+    expect(summaries()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Listen' })); // from a finished take: a fresh run
+    expect(summaries()).toHaveLength(1);
+    expect(summaries()[0][1]).toMatchObject({ take: 0, outcome: 'done', total: 3, duringTake: { total: 1 }, afterTake: { total: 2 } });
+  });
+
+  it('closing the lab mid-take with no pause tells one abandoned summary', () => {
+    const { unmount } = render(<LearnLab {...base} />);
+    phase('running');
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Pause' }));
+    unmount();
+    const summaries = log.info.mock.calls.filter(([name]) => name === 'piano.learn.touch-summary');
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0][1]).toMatchObject({ outcome: 'abandoned', total: 1, duringTake: { total: 1 }, afterTake: { total: 0 } });
+  });
+
   // 2026-11-30: on a free step the first key starts the take, and Listen was then three taps away
   // (Pause, Start over, Listen; three such chains in the log store in a week).
   it('a free step keeps Listen beside Pause during a take, and beside Resume while paused: one tap to hear it', () => {

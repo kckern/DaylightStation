@@ -614,8 +614,11 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   Each touch also says who made it (`learnTouch.js`): `source` (`finger` for touch, `pen`, `mouse`,
   `synthetic` when the event is not trusted, else `unknown-device`), `trusted`, `pointerId`, `primary`,
   `width`/`height`/`pressure` (contact size), `x`/`y`, `targetTag`/`targetClass`, and `msSinceNote` (ms since
-  the last piano key-down, null if none yet). `piano.learn.touch-summary` (info) is told once per take, as it
-  ends (`outcome: done|abandoned`) with `total`, `bySource`, `byZone`; no summary for an untouched take.
+  the last piano key-down, null if none yet). `piano.learn.touch-summary` (info) is told once per take cycle (the take plus
+  its result card), when the next take starts, on abandon, or when the lab closes: `take` (the one that
+  ended), `outcome` (`done` once the take reached done, else `abandoned`), `total`/`bySource`/`byZone`, and
+  the same tally split as `duringTake` and `afterTake` (touches before / after the take reached done, so
+  result-card taps show up as `afterTake`); no summary for an untouched cycle.
   `_msg:"piano.learn.touch" AND _time:7d | stats by (data.source, data.zone) count()`
 - **Coins and board.** The coach rail's left zone is the piece's passages as coins
   (the path's tokens, without its caption, bars, practice mark, ladder, Listen or All), this unit
