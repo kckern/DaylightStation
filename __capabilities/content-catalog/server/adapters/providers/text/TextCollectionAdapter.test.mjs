@@ -235,8 +235,8 @@ describe('unknown ids and the cache', () => {
     expect(again.items[2].progress).toBe(0.5);
     clock += 11 * 60 * 1000;
     await adapter.getList('text:scripture/bom/alma'); // stale: answered, and rebuilt behind it
-    await new Promise(r => setTimeout(r, 0));
-    expect(f.asked.length).toBe(reads * 2);
+    // The rebuild runs in the background (its reads yield between chapters): wait for it.
+    await vi.waitFor(() => expect(f.asked.length).toBe(reads * 2));
   });
 
   it('accepts the local id the registry hands it', async () => {

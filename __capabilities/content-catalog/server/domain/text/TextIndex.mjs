@@ -80,6 +80,33 @@ export function snippetOf(text, words, phrase) {
   return `${start > 0 ? '…' : ''}${body}${end < src.length ? '…' : ''}`;
 }
 
+/** Resolves on the next turn of the event loop, after pending I/O callbacks. */
+const defaultYield = () => new Promise(resolve => setImmediate(resolve));
+
+/** Separator between two words in the original text: none needed beside an "&". */
+const SEP = '[^\\p{L}\\p{N}]+';
+const SEP_AMP = '[^\\p{L}\\p{N}]*';
+
+/**
+ * The query words as one phrase over the original text (what folding the text and
+ * looking for the folded phrase would find, without folding every candidate):
+ * apostrophes may sit inside words, "and" may be "&", words are whole.
+ */
+function phraseRegExp(words) {
+  let body = wordPattern(words[0]);
+  for (let i = 1; i < words.length; i += 1) {
+    if (words[i] === 'and') {
+      // "x and" or "x&" / "x & ".
+      body += `(?:${SEP}and|${SEP_AMP}&)`;
+    } else {
+      // After an "&" no separator is needed ("rock&roll"); after a spelled "and", one is.
+      const sep = words[i - 1] === 'and' ? `(?:(?<=&)${SEP_AMP}|${SEP})` : SEP;
+      body += sep + wordPattern(words[i]);
+    }
+  }
+  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'iu');
+}
+
 /** Sorted ascending number arrays intersected (smallest first). */
 function intersect(lists) {
   const sorted = [...lists].sort((a, b) => a.length - b.length);
@@ -158,18 +185,26 @@ export class TextIndex {
   /**
    * The blocks holding every word of the query, exact phrases first, then scattered
    * words, each in insertion order. With `onePerDoc`, a document answers once, with
-   * its best block (its first phrase hit, else its first block). Past `budgetMs`
-   * (measured with `now`) the scan stops and what was found is answered with
-   * `truncated: true`.
+   * its best block (its first phrase hit, else its first block).
+   *
+   * The scan stops as soon as the answer cannot change: `limit` phrase hits found, or,
+   * for a one-word query (no phrase possible), `limit` hits found. Past `budgetMs`
+   * (measured with `now`) it stops and answers what it found with `truncated: true`.
+   * Every `yieldEveryMs` it yields to the event loop (`yieldToLoop`), so a long scan
+   * never holds the loop for more than about that long.
    *
    * A query of fewer than two words is the caller's to refuse (spec 10.4); this answers
    * any non-empty query.
    *
    * @param {string|string[]} query - text, or words already folded
-   * @param {{limit?: number, budgetMs?: number, now?: () => number, onePerDoc?: boolean}} [options]
-   * @returns {{hits: Array<{docId: string, block: number, phrase: boolean, snippet: string, label: string|null}>, truncated: boolean}}
+   * @param {{limit?: number, budgetMs?: number, now?: () => number, onePerDoc?: boolean,
+   *   yieldEveryMs?: number, yieldToLoop?: () => Promise<void>}} [options]
+   * @returns {Promise<{hits: Array<{docId: string, block: number, phrase: boolean, snippet: string, label: string|null}>, truncated: boolean}>}
    */
-  query(query, { limit = 50, budgetMs = Infinity, now = () => 0, onePerDoc = false } = {}) {
+  async query(query, {
+    limit = 50, budgetMs = Infinity, now = () => 0, onePerDoc = false,
+    yieldEveryMs = 10, yieldToLoop = defaultYield,
+  } = {}) {
     const words = Array.isArray(query) ? query.flatMap(foldWords) : foldWords(query);
     const answer = (hits, truncated) => ({ hits, truncated });
     if (!words.length) return answer([], false);
@@ -180,32 +215,47 @@ export class TextIndex {
       lists.push(list);
     }
     const started = now();
+    let sliceStarted = started;
     const candidates = intersect(lists);
-    const phraseText = words.join(' ');
+    const phraseRe = words.length > 1 ? phraseRegExp(words) : null;
     const phrase = [];
     const scattered = [];
-    const bestOfDoc = new Map();
+    /** doc → its kept entry and whether that entry is a phrase hit */
+    const bestOfDoc = onePerDoc ? new Map() : null;
     let truncated = false;
     for (let i = 0; i < candidates.length; i += 1) {
-      if (i % BUDGET_STRIDE === BUDGET_STRIDE - 1 && now() - started > budgetMs) {
-        truncated = true;
-        break;
+      if (i % BUDGET_STRIDE === BUDGET_STRIDE - 1) {
+        const t = now();
+        if (t - started > budgetMs) {
+          truncated = true;
+          break;
+        }
+        if (t - sliceStarted >= yieldEveryMs) {
+          await yieldToLoop();
+          sliceStarted = now();
+        }
       }
       const entry = candidates[i];
-      const isPhrase = words.length > 1 && ` ${foldWords(this.#entryText[entry]).join(' ')} `.includes(` ${phraseText} `);
-      if (onePerDoc) {
+      const isPhrase = phraseRe ? phraseRe.test(this.#entryText[entry]) : false;
+      if (bestOfDoc) {
         const doc = this.#entryDoc[entry];
         const kept = bestOfDoc.get(doc);
         if (kept && (kept.phrase || !isPhrase)) continue;
-        if (kept) scattered.splice(scattered.indexOf(kept.entry), 1);
+        // A phrase hit replaces the doc's scattered one; the stale entry is dropped below.
         bestOfDoc.set(doc, { entry, phrase: isPhrase });
       }
       (isPhrase ? phrase : scattered).push(entry);
-      // Enough phrase hits to fill the answer: scattered ones can never make it in.
-      if (!onePerDoc && phrase.length >= limit) break;
+      // Enough phrase hits to fill the answer: nothing found later can make it in.
+      if (phrase.length >= limit) break;
+      // No phrase is possible: the first `limit` hits are the answer.
+      if (!phraseRe && scattered.length >= limit) break;
     }
-    const hits = [...phrase, ...scattered].slice(0, limit).map((entry) => {
-      const isPhrase = phrase.includes(entry);
+    const kept = bestOfDoc
+      ? scattered.filter(entry => bestOfDoc.get(this.#entryDoc[entry]).entry === entry)
+      : scattered;
+    const phraseSet = new Set(phrase);
+    const hits = [...phrase, ...kept].slice(0, limit).map((entry) => {
+      const isPhrase = phraseSet.has(entry);
       return {
         docId: this.#docIds[this.#entryDoc[entry]],
         block: this.#entryBlock[entry],

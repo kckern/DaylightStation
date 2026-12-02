@@ -115,6 +115,27 @@ describe('TextCollectionAdapter.search: words in the text', () => {
   });
 });
 
+describe('TextCollectionAdapter.search: text.search.slow', () => {
+  const run = async (answer) => {
+    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    const textIndex = { query: vi.fn(async () => answer), build: async () => ({}) };
+    const adapter = new TextCollectionAdapter({ registry: { get: () => null }, logger, textIndex });
+    await adapter.search({ text: 'after much labor' });
+    return logger.warn.mock.calls.filter(([e]) => e === 'text.search.slow');
+  };
+
+  it('warns when the index scan was cut short by its budget', async () => {
+    const slow = await run({ hits: [], truncated: true });
+    expect(slow).toHaveLength(1);
+    expect(slow[0][1]).toMatchObject({ truncated: true, words: 3 });
+    expect(typeof slow[0][1].ms).toBe('number');
+  });
+
+  it('does not warn for a quick scan', async () => {
+    expect(await run({ hits: [], truncated: false })).toEqual([]);
+  });
+});
+
 describe('TextCollectionAdapter.search: before and without an index', () => {
   it('answers nothing while the index is not built', async () => {
     const { adapter } = makeAdapter();
@@ -142,18 +163,18 @@ describe('TextSearchIndex: rebuilt when a collection changes', () => {
     const singalong = { source: 'singalong', textDocuments: async () => docs, textSourcesSignature: () => sig };
     const index = new TextSearchIndex({ registry: { get: (n) => (n === 'singalong' ? singalong : null) }, now: () => clock });
     await index.build();
-    expect(index.query(['gamma', 'delta']).hits).toEqual([]);
+    expect((await index.query(['gamma', 'delta'])).hits).toEqual([]);
 
     docs = [...docs, doc('singalong:hymn/2', 'gamma delta')];
     sig = 'r2';
     clock = 30_000;
-    index.query(['gamma', 'delta']);
+    await index.query(['gamma', 'delta']);
     await new Promise(r => setTimeout(r, 20));
-    expect(index.query(['gamma', 'delta']).hits).toEqual([]);
+    expect((await index.query(['gamma', 'delta'])).hits).toEqual([]);
 
     clock = 61_000;
-    index.query(['gamma', 'delta']);
+    await index.query(['gamma', 'delta']);
     await index.build();
-    expect(index.query(['gamma', 'delta']).hits.map(h => h.docId)).toEqual(['singalong:hymn/2']);
+    expect((await index.query(['gamma', 'delta'])).hits.map(h => h.docId)).toEqual(['singalong:hymn/2']);
   });
 });

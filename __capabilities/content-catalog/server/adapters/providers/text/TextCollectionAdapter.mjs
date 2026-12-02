@@ -270,7 +270,8 @@ export class TextCollectionAdapter {
    * is its chapter, talk, hymn or poem item with `metadata.match = {kind: 'phrase' |
    * 'words', block, snippet, verse?}`, one per item, exact phrases first. Answers
    * nothing until the index is built. Logs `text.search` (debug: word count, hits by
-   * kind, ms) and `text.search.slow` (warn) past 150 ms; never the query.
+   * kind, ms, indexMs) and `text.search.slow` (warn) when the index scan passed its
+   * 150 ms budget or was cut short; never the query.
    * @param {{text?: string, take?: number}} query
    * @returns {Promise<{items: Array, total: number}>}
    */
@@ -279,7 +280,7 @@ export class TextCollectionAdapter {
     if (words.length < 2 || !this.#textIndex) return { items: [], total: 0 };
     const started = performance.now();
     const take = Number(query.take) > 0 ? Number(query.take) : TEXT_SEARCH_TAKE;
-    const { hits, truncated } = this.#textIndex.query(words, { limit: take, budgetMs: TEXT_SEARCH_BUDGET_MS });
+    const { hits, truncated } = await this.#textIndex.query(words, { limit: take, budgetMs: TEXT_SEARCH_BUDGET_MS });
     const indexMs = Math.round(performance.now() - started);
     const built = await mapBounded(hits, async (hit) => {
       const item = await this.#child(childOf(hit.docId) ?? {});
@@ -300,7 +301,10 @@ export class TextCollectionAdapter {
       if (kind in counts) counts[kind] += 1;
     }
     this.#logger?.debug?.('text.search', { words: words.length, hits: counts, ms, indexMs, truncated });
-    if (ms > TEXT_SEARCH_BUDGET_MS) this.#logger?.warn?.('text.search.slow', { ms, indexMs, words: words.length });
+    // Slow is the index's own budget (spec 10.5): its scan, not the item reads after it.
+    if (indexMs > TEXT_SEARCH_BUDGET_MS || truncated) {
+      this.#logger?.warn?.('text.search.slow', { ms, indexMs, truncated, words: words.length });
+    }
     return { items, total: items.length };
   }
 

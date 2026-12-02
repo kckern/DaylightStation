@@ -113,12 +113,13 @@ export class TextSearchIndex {
    * background when a collection's folders changed (checked at most once a minute).
    * @param {string[]} words - folded query words
    * @param {{limit?: number, budgetMs?: number, now?: () => number}} [options]
-   * @returns {{hits: Array<{docId, kind, block, phrase, snippet, label}>, truncated: boolean}}
+   * The scan yields to the event loop about every 10 ms (TextIndex.query).
+   * @returns {Promise<{hits: Array<{docId, kind, block, phrase, snippet, label}>, truncated: boolean}>}
    */
-  query(words, { limit = 20, budgetMs = 150, now = () => performance.now() } = {}) {
+  async query(words, { limit = 20, budgetMs = 150, now = () => performance.now() } = {}) {
     this.#maybeRefresh();
     if (!this.#index) return { hits: [], truncated: false };
-    const { hits, truncated } = this.#index.query(words, { limit, budgetMs, now, onePerDoc: true });
+    const { hits, truncated } = await this.#index.query(words, { limit, budgetMs, now, onePerDoc: true });
     return { hits: hits.map(hit => ({ ...hit, kind: textKindOf(hit.docId) })), truncated };
   }
 
