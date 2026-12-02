@@ -762,6 +762,38 @@ describe('PlayerBridge real Player contract', () => {
     act(() => mediaElement.dispatchEvent(new Event('playing')));
     expect(controller.getSnapshot().state).toBe('playing');
   });
+
+  // The quality dialog (and the held card's Quality, which opens it) goes
+  // through LocalSessionController.quality.setOverrides -> ADOPT_SNAPSHOT.
+  // The Player-level flaw of 2026-12-01 (an adoption waiting for an observer
+  // nobody named) must not exist here: the bridge names its own observer.
+  it('a quality change at 900 s restarts the stream at 900 s through its own observer', () => {
+    const controller = makeRealController();
+    controller.queue.playNow({ contentId: 'plex:696320', title: 'Chest 1', duration: 2375, format: 'video' });
+    controller.onPlayerPositionTick(850);
+    mediaElement = document.createElement('video');
+    // The element is ahead of the last tick: the element's clock is read.
+    Object.defineProperty(mediaElement, 'currentTime', { configurable: true, writable: true, value: 900 });
+    Object.defineProperty(mediaElement, 'paused', { configurable: true, value: false });
+    mediaElement.play = vi.fn();
+    mountedContentId = 'plex:696320';
+    render(<Harness controller={controller} />);
+    beginRendererBoundary.mockClear();
+
+    let result;
+    act(() => { result = controller.quality.setOverrides({ contentId: 'plex:696320', quality: { maxResolution: '480' } }); });
+    expect(result).toMatchObject({ ok: true });
+
+    expect(controller.getSnapshot()).toMatchObject({ position: 900, currentItem: { maxResolution: '480' } });
+    expect(beginRendererBoundary).toHaveBeenCalledTimes(1);
+    expect(beginRendererBoundary).toHaveBeenCalledWith(expect.objectContaining({
+      expectedContentId: 'plex:696320', targetSeconds: 900, autoplay: true,
+      requiredObserverIds: ['media-player-bridge'], source: 'local-adopt_snapshot',
+    }));
+    // The Player is handed the new quality, and the same start for a fresh mount.
+    expect(latestPlayerProps.play).toMatchObject({ contentId: 'plex:696320', maxResolution: '480', seconds: 900 });
+    expect(mountSpy).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('PlayerBridge — sleep-timer fade (RQ-STEER-12)', () => {
