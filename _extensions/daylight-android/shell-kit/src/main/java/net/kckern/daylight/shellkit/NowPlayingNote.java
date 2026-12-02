@@ -50,6 +50,8 @@ public final class NowPlayingNote {
         public final String listId;
         /** The item shows a picture (a video): with no cover, the bar draws a video glyph, never a note. */
         public final boolean video;
+        /** Home's text kind (scripture, talk, poem, hymn) for a text item, else "": with no cover, the bar draws the book. */
+        public final String textKind;
         final long at;
 
         public Entry(String target, String targetName, String title, String artist, String artworkUrl,
@@ -81,6 +83,14 @@ public final class NowPlayingNote {
         public Entry(String target, String targetName, String title, String artist, String artworkUrl,
                      boolean playing, boolean canNext, long positionMs, long durationMs, long reportedAt,
                      Transport transport, boolean starting, String detail, String mediaId, String listId, boolean video) {
+            this(target, targetName, title, artist, artworkUrl, playing, canNext, positionMs, durationMs, reportedAt, transport, starting, detail,
+                    mediaId, listId, video, "");
+        }
+
+        public Entry(String target, String targetName, String title, String artist, String artworkUrl,
+                     boolean playing, boolean canNext, long positionMs, long durationMs, long reportedAt,
+                     Transport transport, boolean starting, String detail, String mediaId, String listId, boolean video, String textKind) {
+            this.textKind = textKind == null ? "" : textKind;
             this.video = video;
             this.mediaId = mediaId == null ? "" : mediaId;
             this.listId = listId == null ? "" : listId;

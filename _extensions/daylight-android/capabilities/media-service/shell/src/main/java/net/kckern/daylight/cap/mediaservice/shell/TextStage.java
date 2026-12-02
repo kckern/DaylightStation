@@ -33,7 +33,7 @@ import java.util.Locale;
  * Seams for later tasks: {@link Host#onBlockTap}, {@link Host#onBlockHold} and
  * {@link Host#onReadingHere} (touch and anchors), {@link #model()} and {@link #starts()} (the
  * timing a seek or an anchor is measured against), {@link #reading()} (rotation restore by block),
- * {@link #view()} (a talk's picture docks above the text).
+ * {@link #view()} (a talk's picture docks above the text). {@link #release()} when the screen goes.
  */
 final class TextStage {
     private static final String TAG = "Daylight-Media";
@@ -105,6 +105,19 @@ final class TextStage {
             if (k.isEmpty()) return Open.COVER;
             if (fromQueueAdvance) return Open.KEEP;
             return TextPrefs.stageOf(saved, k) == TextPrefs.Stage.COVER ? Open.COVER : Open.TEXT;
+        }
+
+        /** While a tapped item starts: the stage its kind opens on (the text at once for a text item, never the cover first). */
+        static Open onStart(String kind, String saved) {
+            return opening(kind, saved, false);
+        }
+
+        /**
+         * Whether a switch is remembered as the person's choice for the kind: the Text button, the
+         * cover's badge and the cover corner of the compact transport. Back only goes to the cover.
+         */
+        static boolean savesChoice(String how) {
+            return "button".equals(how) || "badge".equals(how) || "cover".equals(how);
         }
 
         /** {@code fromTextStage}: the text stage was up for the previous item and stayed for this one. */
@@ -296,8 +309,8 @@ final class TextStage {
      * so a warm answer replaces the old text in one frame.
      */
     void open(String itemId, String itemKind, long now) {
-        noteShownWithoutSound();
         cancelTimers();
+        startingKey = "";
         id = itemId == null ? "" : itemId;
         kind = TextFields.kind(itemKind);
         from = "";
@@ -324,6 +337,37 @@ final class TextStage {
         reading.postDelayed(giveUp, GIVE_UP_MS);
     }
 
+    /** The key of the start {@link #starting} last drew, so a render per frame does not redraw it. */
+    private String startingKey = "";
+
+    /**
+     * A tapped text item is starting (no player item yet): the tapped row's header and Loading
+     * in the text's place at once, never the previous text under the new name. Nothing is asked
+     * here; {@link #open} asks when the item lands. {@code key} names the start.
+     */
+    void starting(String key, String itemKind, CharSequence title, CharSequence by) {
+        if (key.equals(startingKey)) return;
+        startingKey = key;
+        cancelTimers();
+        id = "";
+        kind = TextFields.kind(itemKind);
+        phase = Phase.LOADING;
+        model = null;
+        starts = null;
+        marks = null;
+        marksFor = -1;
+        transport.setHymn("hymn".equals(kind));
+        transport.setProgress(0, 0, "", "");
+        reading.setLoading(TextWords.LOADING);
+        setHeader(title, by);
+    }
+
+    /** The screen is going: no timer may fire (a closed Now playing never says the text failed). */
+    void release() {
+        cancelTimers();
+        startingKey = "";
+    }
+
     /** Try again: ask once more, Loading meanwhile. */
     private void retry() {
         if (id.isEmpty() || kind.isEmpty()) return;
@@ -340,7 +384,11 @@ final class TextStage {
     }
 
     private void onGiveUp() {
-        if (phase == Phase.LOADING) fail("timeout");
+        if (phase != Phase.LOADING) return;
+        fail("timeout");
+        // the detail line says so too (an answer that never came sends nothing else)
+        host.note("player.detail", "text", "failed", "ms", SystemClock.elapsedRealtime() - openedAt);
+        Log.i(TAG, "now playing detail: text failed");
     }
 
     private void fail(String why) {
@@ -419,13 +467,12 @@ final class TextStage {
      * once per text and duration; the view moves only when {@code visible} (the text stage is
      * up), and a paused position does not move it.
      */
-    void tick(long positionMs, long durationMs, boolean playing, boolean visible, long now) {
+    void tick(String itemId, long positionMs, long durationMs, boolean playing, boolean visible, long now) {
+        // a tick for another item (the old one, before this render opened the new) moves nothing here
+        if (itemId == null || !itemId.equals(id)) return;
         lastPositionMs = positionMs;
         lastDurationMs = durationMs;
-        if (playing && soundAt < 0 && !id.isEmpty()) {
-            soundAt = now;
-            noteShown();
-        }
+        if (playing && soundAt < 0) soundAt = now;
         if (visible) place(positionMs, durationMs, playing);
     }
 
@@ -444,20 +491,21 @@ final class TextStage {
         if (hasText()) reading.follow(why);
     }
 
-    /** text.shown, once per item, when both the text and the sound are there (msAfterSound negative when the text came first). */
+    /**
+     * text.shown, once per item, when the text is drawn: msAfterSound is how long after this
+     * item's sound started (left out when the text came before the sound).
+     */
     private void noteShown() {
-        if (shownNoted || shownAt < 0 || soundAt < 0 || model == null) return;
-        shownNoted = true;
-        host.note("text.shown", "kind", kind, "blocks", model.blocks.size(), "timing", model.source.name().toLowerCase(Locale.ROOT),
-                "from", from, "msFromOpen", shownAt - openedAt, "msAfterSound", shownAt - soundAt);
-    }
-
-    /** The item changes before its sound started: text.shown goes without msAfterSound. */
-    private void noteShownWithoutSound() {
         if (shownNoted || shownAt < 0 || model == null) return;
         shownNoted = true;
-        host.note("text.shown", "kind", kind, "blocks", model.blocks.size(), "timing", model.source.name().toLowerCase(Locale.ROOT),
-                "from", from, "msFromOpen", shownAt - openedAt);
+        String timing = model.source.name().toLowerCase(Locale.ROOT);
+        if (soundAt >= 0) {
+            host.note("text.shown", "kind", kind, "blocks", model.blocks.size(), "timing", timing,
+                    "from", from, "msFromOpen", shownAt - openedAt, "msAfterSound", shownAt - soundAt);
+        } else {
+            host.note("text.shown", "kind", kind, "blocks", model.blocks.size(), "timing", timing,
+                    "from", from, "msFromOpen", shownAt - openedAt);
+        }
     }
 
     private void cancelTimers() {

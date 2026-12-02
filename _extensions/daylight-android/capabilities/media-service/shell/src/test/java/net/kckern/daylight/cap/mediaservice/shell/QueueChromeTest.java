@@ -30,4 +30,17 @@ public class QueueChromeTest {
         assertEquals(1000, QueueChrome.permille(200_000, 120_000));
         assertEquals(0, QueueChrome.permille(-5, 120_000));
     }
+
+    @Test public void theTextStageTakesTheDecksPlaceInOneColumnOnly() {
+        QueueChrome text = QueueChrome.of(false, true, false);
+        assertFalse(text.deck);
+        assertFalse(text.strip);
+        QueueChrome wide = QueueChrome.of(false, true, true);
+        assertTrue(wide.deck);
+        assertFalse(wide.strip);
+        assertTrue(QueueChrome.of(true, false, false).strip);
+        assertFalse(QueueChrome.of(true, false, false).deck);
+        assertTrue(QueueChrome.of(true, false, true).deck);
+        assertTrue(QueueChrome.of(false, false, false).deck);
+    }
 }

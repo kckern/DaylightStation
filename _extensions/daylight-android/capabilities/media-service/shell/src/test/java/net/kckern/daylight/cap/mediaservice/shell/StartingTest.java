@@ -265,4 +265,13 @@ public class StartingTest {
         assertTrue("an answer from before this request began does not hide its failure", Starting.refusalStands("p:plex:7|plex:3", 3_000, false));
         assertFalse("the player already holds that item", Starting.refusalStands("c:plex:9", 1_000, true));
     }
+
+    @Test public void aTappedTextItemCarriesItsTextKind() {
+        Starting s = Starting.of("local", 1_000, "p:readalong:scripture/bom/sebom/1", "Alma 32", "Book of Mormon", "", true, true, null)
+                .withTextKind("scripture");
+        assertEquals("scripture", s.textKind);
+        assertEquals("", Starting.of("local", 1_000, "p:plex:1", "Song", "", "", true, false, null).textKind);
+        assertEquals("only home's four kinds", "", Starting.of("local", 1_000, "p:plex:1", "Song", "", "", true, false, null).withTextKind("album").textKind);
+        assertEquals("", Starting.of("local", 1_000, "p:plex:1", "Song", "", "", true, false, null).withTextKind(null).textKind);
+    }
 }

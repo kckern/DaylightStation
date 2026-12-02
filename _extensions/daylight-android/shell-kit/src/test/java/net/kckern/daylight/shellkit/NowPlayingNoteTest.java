@@ -202,4 +202,14 @@ public class NowPlayingNoteTest {
         NowPlayingNote.abandonStart("local", "p:share:s0123456789ab");
         assertEquals("Y", NowPlayingNote.forTarget("local").title);
     }
+
+    @Test public void anEntryCarriesItsTextKind() {
+        NowPlayingNote.Entry text = new NowPlayingNote.Entry("local", "This phone", "Alma 32", "Book of Mormon", "", true, false, 0, -1, 0, null,
+                false, "", "readalong:scripture/bom/sebom/1", "", false, "scripture");
+        assertEquals("scripture", text.textKind);
+        NowPlayingNote.Entry plain = new NowPlayingNote.Entry("local", "This phone", "Song", "", "", true, false, 0, -1, 0, null);
+        assertEquals("", plain.textKind);
+        NowPlayingNote.Entry nulled = new NowPlayingNote.Entry("local", "", "x", "", "", true, false, 0, -1, 0, null, false, "", "", "", false, null);
+        assertEquals("", nulled.textKind);
+    }
 }

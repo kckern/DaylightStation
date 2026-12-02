@@ -103,6 +103,21 @@ public class TextStageRulesTest {
         assertFalse(TextStage.Rules.asks("", "plex:4", "scripture"));
     }
 
+    @Test public void aTappedStartOpensOnTheStageItsKindOpensOn() {
+        // while the tap is starting: the text stage at once for a text item (header, Loading), never the cover first
+        assertEquals(TextStage.Open.TEXT, TextStage.Rules.onStart("scripture", null));
+        assertEquals(TextStage.Open.TEXT, TextStage.Rules.onStart("talk", "read"));
+        assertEquals(TextStage.Open.COVER, TextStage.Rules.onStart("hymn", "cover"));
+        assertEquals(TextStage.Open.COVER, TextStage.Rules.onStart("", null));
+    }
+
+    @Test public void onlyTheTextButtonBadgeAndCornerSaveTheStage() {
+        assertTrue(TextStage.Rules.savesChoice("button"));
+        assertTrue(TextStage.Rules.savesChoice("badge"));
+        assertTrue(TextStage.Rules.savesChoice("cover"));
+        assertFalse(TextStage.Rules.savesChoice("back"));
+    }
+
     @Test public void theTextStageInOneColumnHidesTheDeckAndInTwoPanesKeepsIt() {
         QueueChrome one = QueueChrome.of(false, true, false);
         assertFalse(one.deck);

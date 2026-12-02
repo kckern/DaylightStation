@@ -175,10 +175,10 @@ final class CompactTransport extends LinearLayout {
         remaining.setText(right);
     }
 
-    /** The cover in the corner button (the playing item's art, or the theme's note when it has none). */
+    /** The cover in the corner button (the playing item's art, or the open book when it has none). */
     void setCover(Drawable d) {
         if (d == null) {
-            cover.setImageResource(R.drawable.daylight_np_note);
+            cover.setImageResource(R.drawable.daylight_np_text);   // a text item with no cover: the open book
             if (theme != null) cover.setImageTintList(ColorStateList.valueOf(theme.inkMuted));
         } else {
             cover.setImageTintList(null);

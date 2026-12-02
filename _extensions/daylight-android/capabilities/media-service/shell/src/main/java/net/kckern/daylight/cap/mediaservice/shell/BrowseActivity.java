@@ -2056,7 +2056,7 @@ public final class BrowseActivity extends Activity {
                 UiTelemetry.tag(row, "browse.open");
                 openDetail(n, k, searchGroup);
             } else if (tap == MediaKind.Tap.PLAY_FROM_HERE) {
-                play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind) || MediaKind.spoken(rowKind));
+                play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind) || MediaKind.spoken(rowKind), n.optString("textKind", ""));
             }
         });
         UiTelemetry.tag(row, browsable ? "browse.row" : "browse.track");
@@ -2104,7 +2104,7 @@ public final class BrowseActivity extends Activity {
         // A dense list: one line, 48 dp (DetailLook.COMPACT_ROW_DP), not M3's 56.
         row.setMinimumHeight(dp(DetailLook.COMPACT_ROW_DP));
         row.setPaddingRelative(row.getPaddingStart(), dp(Space.XS), row.getPaddingEnd(), dp(Space.XS));
-        row.setOnClickListener(v -> play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind)));
+        row.setOnClickListener(v -> play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind), n.optString("textKind", "")));
         attachMenu(row, menu, n);
         UiTelemetry.tag(row, "browse.track");
         row.describe(DetailLook.rowSpoken(pageKind, number, name, seconds) + (playing ? ", playing" : ""));
@@ -2233,15 +2233,15 @@ public final class BrowseActivity extends Activity {
                         () -> { action("keep_track"); KeepFlow.start(this, KeepChoices.trackKeepId(id), name); }); break;
                 case KEEP_ALBUM: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_album, KeepChoices.words(KeepChoices.ALBUM),
                         () -> { action("keep_album"); KeepFlow.start(this, id, "album".equals(MediaKind.normal(kind)) ? title : ""); }); break;
-                case PLAY_FROM_HERE: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play, "Play from here", () -> play(id, false, name, sub, cover)); break;
+                case PLAY_FROM_HERE: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play, "Play from here", () -> play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind), n.optString("textKind", ""))); break;
                 case MARK_FINISHED_UP_TO_HERE: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check, "Mark finished up to here", () -> {
                     List<String> upTo = new ArrayList<>();
                     for (String t : trackIds()) { upTo.add(t); if (t.equals(contentIdOf(id))) break; }
                     markFinished(upTo, true, "everything up to " + name, true);
                 }); break;
-                case PLAY: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play, "Play", () -> play(id, false, name, sub, cover)); break;
+                case PLAY: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play, "Play", () -> play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind), n.optString("textKind", ""))); break;
                 case PLAY_ON: sheet.row(R.drawable.daylight_np_cast, "Play on…", () -> playOn(id, name, sub, cover)); break;
-                case PLAY_FROM_START: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Play from the start", () -> play(id, false, name, sub, cover, null, 0)); break;
+                case PLAY_FROM_START: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Play from the start", () -> play(id, false, name, sub, cover, null, 0, MediaKind.spoken(kind), n.optString("textKind", ""))); break;
                 case MARK_WATCHED: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_check, "Mark watched", () -> markFinished(java.util.Collections.singletonList(contentIdOf(id)), true, name, false)); break;
                 case MARK_UNWATCHED: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, "Mark unwatched", () -> markFinished(java.util.Collections.singletonList(contentIdOf(id)), false, name, false)); break;
                 default: break;
@@ -2331,6 +2331,11 @@ public final class BrowseActivity extends Activity {
      */
     /** @param longItem a book, a talk or a part of one: Now playing's Starting frame is a book's (StartFrame) */
     private void play(String mediaId, boolean shuffle, String name, String by, String cover, String stage, long atMs, boolean longItem) {
+        play(mediaId, shuffle, name, by, cover, stage, atMs, longItem, "");
+    }
+
+    /** @param textKind the tapped row's textKind ("" for none): Now playing opens on the text stage from the tap (TextStage) */
+    private void play(String mediaId, boolean shuffle, String name, String by, String cover, String stage, long atMs, boolean longItem, String textKind) {
         // A Movies or Shows page plays as video: the explicit flag, never a guess from the id (a video is never shuffled).
         final boolean video = MediaKind.isVideo(kind) && !shuffle;
         // A second tap on the same item within a second, or while the first is starting, is dropped.
@@ -2341,6 +2346,7 @@ public final class BrowseActivity extends Activity {
                 .putExtra(NowPlayingActivity.EXTRA_TARGET, NowPlayingActivity.LOCAL)
                 .putExtra(Starting.EXTRA_LONG, longItem)
                 .putExtra(Starting.EXTRA_VIDEO, video)
+                .putExtra(Starting.EXTRA_TEXT_KIND, textKind == null ? "" : textKind)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP), mediaId, name, by, cover);
         if (stage != null) now.putExtra(NowPlayingActivity.EXTRA_STAGE, stage);
         // What plays now, said at the tap: the player may hold the tapped item before Now playing connects (Starting).

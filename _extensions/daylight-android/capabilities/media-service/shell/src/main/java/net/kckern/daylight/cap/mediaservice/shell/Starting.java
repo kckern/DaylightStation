@@ -44,6 +44,8 @@ final class Starting {
 
     /** The tapped item is long (a book, a talk): its chapter line is reserved from the first frame. */
     static final String EXTRA_LONG = "starting.long";
+    /** The tapped row's text kind (home's textKind: scripture, talk, poem, hymn): Now playing opens its text stage at once. */
+    static final String EXTRA_TEXT_KIND = "starting.textKind";
     /**
      * What this phone's player held at the tap (its media id; "" for nothing), from the
      * tapping screen when it knows (Browse's own controller). Without it, Now playing notes
@@ -73,6 +75,8 @@ final class Starting {
     boolean longForm;
     /** The tapped item is a video: a retry asks for it as one (the audio-only profile would give an mp3 copy of it). */
     boolean video;
+    /** The tapped item's text kind ("" for any other item): the text stage's header and Loading from the first frame. */
+    String textKind = "";
     private boolean failed;
 
     Starting(String target, String mediaId, String title, String subtitle, String art, long askedAt) {
@@ -260,10 +264,17 @@ final class Starting {
     /** The starting item an intent carries for {@code target}, or null when it carries none. */
     static Starting from(Intent intent, String target, long now) {
         if (intent == null) return null;
-        return of(target, now, intent.getStringExtra(EXTRA_ID), intent.getStringExtra(EXTRA_TITLE),
+        Starting s = of(target, now, intent.getStringExtra(EXTRA_ID), intent.getStringExtra(EXTRA_TITLE),
                 intent.getStringExtra(EXTRA_SUBTITLE), intent.getStringExtra(EXTRA_ART),
                 intent.getBooleanExtra(EXTRA_PLAY, false), intent.getBooleanExtra(EXTRA_LONG, false),
                 intent.hasExtra(EXTRA_PREVIOUS) ? intent.getStringExtra(EXTRA_PREVIOUS) : null);
+        return s == null ? null : s.withTextKind(intent.getStringExtra(EXTRA_TEXT_KIND));
+    }
+
+    /** Sets the tapped item's text kind: one of home's four, else "". */
+    Starting withTextKind(String kind) {
+        textKind = TextFields.kind(kind);
+        return this;
     }
 
     /**
@@ -315,6 +326,7 @@ final class Starting {
         out.putBoolean(SAVED + "failed", failed);
         out.putLong(SAVED + "budget", giveUpMs);
         out.putBoolean(SAVED + "long", longForm);
+        out.putString(SAVED + "textKind", textKind);
     }
 
     static Starting restore(android.os.Bundle saved) {
@@ -325,6 +337,7 @@ final class Starting {
         s.giveUpMs = saved.getLong(SAVED + "budget", GIVE_UP_MS);
         s.longForm = saved.getBoolean(SAVED + "long", false);
         s.previous = saved.getString(SAVED + "previous");
+        s.withTextKind(saved.getString(SAVED + "textKind"));
         return s;
     }
 
