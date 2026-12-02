@@ -864,7 +864,10 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
 
 - **Long audio only:** a `books` or `talks` library's item (`play_on_demand.library_kinds`),
   an audiobook or podcast; with no library kind known, audio of 20 min or more. Music
-  and video never.
+  and video never. An item from a source with no library declares its kind itself
+  (`metadata.libraryKind`: a Libby loan's parts are `books`); the declared kind wins
+  over the library's and is kept in the described item, so a Libby part counts as a
+  book here and in carry on. Its parts carry no parent, so each is its own row.
 - **Listened:** an entry counts at `continue.minListenedMin` (household media config,
   default 5) minutes of `listenedSec` in total across the book's parts. A seek to the
   middle never qualifies.

@@ -815,6 +815,9 @@ export class HouseholdMediaMemoryService {
       // whether it is Continue listening's (play_on_demand.library_kinds).
       librarySectionID: meta.librarySectionID ?? null,
       librarySectionTitle: meta.librarySectionTitle ?? null,
+      // A kind the item declares itself (a source with no library: Libby parts
+      // are books). Wins over the library's; only a string is kept.
+      libraryKind: typeof meta.libraryKind === 'string' ? meta.libraryKind : null,
     };
   }
 
@@ -837,7 +840,9 @@ export class HouseholdMediaMemoryService {
   }
 
   #kindOf(display, kinds) {
+    // A display described before libraryKind was kept has none: the library decides.
     return libraryKindOf({ metadata: {
+      libraryKind: display?.libraryKind ?? null,
       librarySectionID: display?.librarySectionID ?? null,
       librarySectionTitle: display?.librarySectionTitle ?? null,
     } }, kinds);
