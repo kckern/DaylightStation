@@ -86,6 +86,11 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       screens: {
         nameOf: async (id, householdId) => (screenRegistry ? screenRegistry.nameOf(id, householdId) : null),
         resolve: async (id, householdId) => (screenRegistry ? screenRegistry.resolve(id, householdId) : id),
+        // The device's devices.yml `type`: a phone or a speaker is never a Start screen.
+        typeOf: (id, householdId) => {
+          const key = /^(fleet|screen):/.test(id) ? id.replace(/^(fleet|screen):/, '') : null;
+          return key ? configService.getDeviceConfig?.(key, householdId)?.type ?? null : null;
+        },
       },
       nowLocal: nowTs24,
       logger: occasionsLogger,

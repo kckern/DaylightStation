@@ -235,18 +235,21 @@ export function usualWeekdays(evidence) {
 }
 
 const FLEET_SCREEN = /^(fleet|screen):\S+$/;
+/** Device types (devices.yml `type`) that are not screens: a personal phone, a speaker. */
+export const NON_SCREEN_TYPES = Object.freeze(new Set(['phone', 'speaker']));
 
 /**
  * The fleet screen it is usually on, merged duplicates folded in. Never a
- * browser (a laptop or a phone tab is not where an occasion is started) and
- * never a screen that belongs to an app (`appScreens`). Null when no fleet
- * screen played it: such an occasion is offered as Pick, never Start.
+ * browser (a laptop or a phone tab is not where an occasion is started), never
+ * a device whose type (`typeOf`, devices.yml `type`) is not a screen (a phone,
+ * a speaker), and never a screen that belongs to an app (`appScreens`). Null
+ * when no such screen played it: the occasion is offered as Pick, never Start.
  */
-export function usualScreen(evidence, { appScreens = {}, resolve = (id) => id } = {}) {
+export function usualScreen(evidence, { appScreens = {}, resolve = (id) => id, typeOf = () => null } = {}) {
   const days = new Map();
   for (const [id, n] of Object.entries(evidence?.screens ?? {})) {
     const screen = resolve(id) ?? id;
-    if (!FLEET_SCREEN.test(screen)) continue;
+    if (!FLEET_SCREEN.test(screen) || NON_SCREEN_TYPES.has(typeOf(screen))) continue;
     if (appScreens[screen] || appScreens[id]) continue;
     days.set(screen, (days.get(screen) ?? 0) + n);
   }

@@ -1582,8 +1582,9 @@ contexts plays come from are the things the start page offers to start.
     fails.
   - *Leads with.* **Start** for a programme or watchlist: the list sent to
     its usual screen, which is always a screen of the household's fleet,
-    never someone's browser or another app's screen (one with no such screen
-    is offered as Pick), recorded with the list as launched-from, so the play
+    never someone's browser, a phone or a speaker (by its type in
+    `devices.yml`), or another app's screen (one with no such screen is
+    offered as Pick), recorded with the list as launched-from, so the play
     reads as that occasion. **Pick** for a menu, a weekly list or a series
     pattern: opens its page. A weekly list is Pick, not Start: its steps
     include apps (Charades, Gratitude) that only the screen's own menu runs,

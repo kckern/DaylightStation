@@ -140,6 +140,13 @@ describe('review fixes', () => {
     expect(usualScreen({ screens: { [OFFICE]: 4 } }, { appScreens: { [OFFICE]: 'piano' } })).toBeNull();
   });
 
+  it('never a device whose type is not a screen (a phone, a speaker), decided by type, not id', () => {
+    const typeOf = (id) => ({ 'fleet:handset': 'phone', 'fleet:bulb': 'speaker', [LIVING]: 'shield-tv' })[id] ?? null;
+    expect(usualScreen({ screens: { 'fleet:handset': 9 } }, { typeOf })).toBeNull();
+    expect(usualScreen({ screens: { 'fleet:bulb': 9, [LIVING]: 1 } }, { typeOf })).toBe(LIVING);
+    expect(usualScreen({ screens: { 'fleet:handset': 9 } })).toBe('fleet:handset');
+  });
+
   it('fewer than 3 days is dormant only when the last play is more than 14 days old', () => {
     const recent = { days: 2, burstDays: 0, kinds: { media: 2 }, lastDay: '2026-11-28' };
     expect(hardVerdict(recent, null, { today: '2026-12-01' })).toBeNull();

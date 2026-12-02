@@ -35,7 +35,8 @@ export class OccasionsService {
    * @param {{load(hid), save(hid, doc)}} deps.store - YamlOccasionsStore
    * @param {import('#apps/common/ports/IDecisionGateway.mjs').IDecisionGateway|null} deps.decisions - scoped `{app:'media', feature:'occasions'}`
    * @param {() => Object<string,string>} [deps.appScreens] - play_reading.app_screens
-   * @param {{nameOf?(id, hid): Promise<string|null>, resolve?(id, hid): Promise<string|null>}|null} [deps.screens]
+   * @param {{nameOf?(id, hid): Promise<string|null>, resolve?(id, hid): Promise<string|null>,
+   *   typeOf?(id, hid): Promise<string|null>|string|null}|null} [deps.screens] - `typeOf`: the device's devices.yml type
    * @param {() => string} deps.nowLocal - household-local `YYYY-MM-DD HH:mm:ss`
    */
   constructor({ lists, playLedger, store, decisions = null, appScreens = () => ({}), screens = null, nowLocal,
@@ -61,11 +62,19 @@ export class OccasionsService {
   async #screenMaps(ids, householdId) {
     const names = new Map();
     const resolved = new Map();
+    const types = new Map();
+    const typeOf = async (id) => {
+      if (types.has(id)) return;
+      types.set(id, null);
+      try { types.set(id, (await this.#screens?.typeOf?.(id, householdId)) ?? null); } catch { /* unknown type */ }
+    };
     await Promise.all([...ids].map(async (id) => {
       try { names.set(id, (await this.#screens?.nameOf?.(id, householdId)) ?? null); } catch { names.set(id, null); }
       try { resolved.set(id, (await this.#screens?.resolve?.(id, householdId)) ?? id); } catch { resolved.set(id, id); }
+      await typeOf(id);
+      await typeOf(resolved.get(id));
     }));
-    return { nameOf: (id) => names.get(id) ?? null, resolve: (id) => resolved.get(id) ?? id };
+    return { nameOf: (id) => names.get(id) ?? null, resolve: (id) => resolved.get(id) ?? id, typeOf: (id) => types.get(id) ?? null };
   }
 
   /** Rebuild when the stored file is missing or older than `maxAgeMs`. */
@@ -141,7 +150,7 @@ export class OccasionsService {
         decidedBy = 'gateway';
         this.#logger.debug?.('media.occasions.decided', { candidate: candidate.id, choice: answer?.choice ?? null, confidence, verdict });
       }
-      const screen = usualScreen(evidence, { appScreens, resolve: screens.resolve });
+      const screen = usualScreen(evidence, { appScreens, resolve: screens.resolve, typeOf: screens.typeOf });
       occasions.push({
         id: candidate.id,
         name: candidate.name ?? null,

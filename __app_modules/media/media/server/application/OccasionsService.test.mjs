@@ -94,6 +94,21 @@ describe('OccasionsService.rebuild', () => {
     expect(laptop).toMatchObject({ usualScreen: null, mode: 'pick' });
   });
 
+  it('a watchlist played mostly on a phone gets no Start: it falls to Pick', async () => {
+    const lists = [{ id: 'watchlist:handset', kind: 'watchlist', title: 'Talks', entries: [{ input: 'plex:20' }] }];
+    const store = memoryStore();
+    const decisions = gateway({ choice: 'living', confidence: 0.9 });
+    const svc = new OccasionsService({
+      lists: { lists: async () => lists },
+      playLedger: { plays: async () => ROWS },
+      store, decisions, logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+      screens: { typeOf: async (id) => (id === OFFICE ? 'phone' : null) },
+      nowLocal: () => '2026-12-01 12:00:00', clock: () => NOW,
+    });
+    await svc.rebuild({ householdId: 'h1' });
+    expect(store.doc.occasions.find((o) => o.id === 'watchlist:handset')).toMatchObject({ usualScreen: null, mode: 'pick' });
+  });
+
   it('a list played on two days last week is judged by the gateway, not called dormant', async () => {
     const lists = [{ id: 'program:recent', kind: 'program', title: 'Recent', entries: [{ input: 'plex:40' }] }];
     const { svc, store, decisions } = service({ lists, decisions: gateway({ choice: 'seasonal', confidence: 0.8 }) });

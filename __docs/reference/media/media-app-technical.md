@@ -1652,7 +1652,8 @@ occasions:
     decidedBy: gateway      # or rule
     mode: pick              # start: programme or watchlist with a usual screen; pick: the rest
     usualScreen: fleet:<screen>   # most days among fleet screens (fleet:/screen:, merged duplicates
-                                  # folded in); never a browser:, never an app screen; null → pick
+                                  # folded in); never a browser:, an app screen, or a device whose
+                                  # devices.yml type is not a screen (phone, speaker); null → pick
     usualWeekdays: [Sun]    # weekdays with ≥ max(2, 20% of days)
     usualHour: 16.6         # median local start hour
     evidence: { days: 8, sittings: 21, weekdays: { Sun: 8 }, … }
