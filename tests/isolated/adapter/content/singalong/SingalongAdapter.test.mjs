@@ -157,6 +157,32 @@ describe('SingalongAdapter', () => {
     });
   });
 
+  describe('text metadata (spec 4.1, B4)', () => {
+    it('marks a hymn with textKind hymn, from the hymn list and by itself', async () => {
+      loadYamlByPrefix.mockReturnValue({ title: 'High on the Mountain Top', verses: [['A banner is unfurled']] });
+      loadContainedYaml.mockReturnValue(null);
+      findMediaFileByPrefix.mockReturnValue(null);
+
+      const item = await adapter.getItem('hymn/5');
+      expect(item.metadata.textKind).toBe('hymn');
+      expect('picture' in item.metadata).toBe(false);
+
+      listYamlFiles.mockReturnValue(['0005-high-on-the-mountain-top.yml']);
+      const list = await adapter.getList('hymn');
+      expect(list.items[0].metadata.textKind).toBe('hymn');
+      expect(list.metadata?.textKind).toBeUndefined();
+    });
+
+    it('leaves a Primary song unmarked', async () => {
+      loadYamlByPrefix.mockReturnValue({ title: 'I Am a Child of God', verses: [] });
+      loadContainedYaml.mockReturnValue(null);
+      findMediaFileByPrefix.mockReturnValue(null);
+
+      const item = await adapter.getItem('primary/2');
+      expect('textKind' in item.metadata).toBe(false);
+    });
+  });
+
   describe('getList', () => {
     it('lists collections when no localId', async () => {
       listDirs.mockReturnValue(['hymn', 'primary']);

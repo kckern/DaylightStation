@@ -73,4 +73,61 @@ public class KeepChoicesTest {
         assertTrue(KeepChoices.mobileOnceOn(10_000, 10_000));
         assertTrue(KeepChoices.mobileOnceOn(0, 5_000));
     }
+
+    // ── readalong (spec 6.1, 12) ──
+
+    @Test public void aScriptureChapterOffersTheChapterThenItsBook() {
+        String book = KeepChoices.textWhole("scripture", "readalong:scripture/bom/sebom/31103", "text:scripture/bom/alma");
+        assertEquals("text:scripture/bom/alma", book);
+        assertEquals(Arrays.asList("track", "album"), KeepChoices.ofText("scripture", book, "text:scripture/bom/alma"));
+        String name = KeepChoices.textWholeName("scripture", "Alma 32", "Book of Mormon");
+        assertEquals("Alma", name);
+        assertEquals("Keep this chapter", KeepChoices.textWords("track", "scripture", name));
+        assertEquals("Keep Alma", KeepChoices.textWords("album", "scripture", name));
+        assertEquals("Keep 1 Nephi", KeepChoices.textWords("album", "scripture", KeepChoices.textWholeName("scripture", "1 Nephi 3", "")));
+    }
+
+    @Test public void aChapterPlayingAloneOffersOnlyItselfNeverAVolume() {
+        assertEquals("", KeepChoices.textWhole("scripture", "readalong:scripture/bom/sebom/31103", ""));
+        assertEquals("", KeepChoices.textWhole("scripture", "readalong:scripture/bom/sebom/31103", "menu:fhe"));
+        assertEquals(Collections.singletonList("track"), KeepChoices.ofText("scripture", "", ""));
+    }
+
+    @Test public void aTalkOffersTheTalkThenItsConferenceWhateverListItPlaysFrom() {
+        String conf = KeepChoices.textWhole("talk", "talk:ldsgc/ldsgc202510/12", "text:talk/speaker/gary-e-stevenson");
+        assertEquals("text:talk/ldsgc/ldsgc202510", conf);
+        assertEquals(Arrays.asList("track", "album"), KeepChoices.ofText("talk", conf, ""));
+        assertEquals("Keep this talk", KeepChoices.textWords("track", "talk", "October 2025"));
+        assertEquals("Keep October 2025", KeepChoices.textWords("album", "talk", KeepChoices.textWholeName("talk", "A talk", "October 2025")));
+    }
+
+    @Test public void aPoemOffersThePoemThenTheCollection() {
+        String coll = KeepChoices.textWhole("poem", "readalong:poetry/remedy/01", "");
+        assertEquals("text:poem/remedy", coll);
+        assertEquals(Arrays.asList("track", "album"), KeepChoices.ofText("poem", coll, ""));
+        assertEquals("Keep this poem", KeepChoices.textWords("track", "poem", ""));
+        assertEquals("Keep the collection", KeepChoices.textWords("album", "poem", "Remedy"));
+    }
+
+    @Test public void aHymnIsMusicTheHymnAndItsPlaylistNeverTheHymnal() {
+        assertEquals("", KeepChoices.textWhole("hymn", "singalong:hymn/5", "text:hymn"));
+        assertEquals(Collections.singletonList("track"), KeepChoices.ofText("hymn", "", ""));
+        assertEquals(Arrays.asList("track", "list"), KeepChoices.ofText("hymn", "", "menu:sunday"));
+        assertEquals("Keep this hymn", KeepChoices.textWords("track", "hymn", ""));
+        assertEquals("Keep the playlist", KeepChoices.textWords("list", "hymn", ""));
+        assertFalse("one choice keeps at once", KeepChoices.asks(KeepChoices.ofText("hymn", "", ""), false));
+    }
+
+    /** A hymn played from home's hymnal (a text: list) never offers the playlist: it would keep every hymn. */
+    @Test public void aHymnFromTheHymnalOffersOnlyItself() {
+        assertEquals(Collections.singletonList("track"), KeepChoices.ofText("hymn", "", "text:hymn"));
+        assertEquals(Collections.singletonList("track"), KeepChoices.ofText("hymn", "", "text:hymn/favourites"));
+    }
+
+    /** Only a book's list is a scripture whole: a volume (text:scripture/bom) never is. */
+    @Test public void aVolumeIsNeverTheWholeOfAChapter() {
+        assertEquals("", KeepChoices.textWhole("scripture", "readalong:scripture/bom/sebom/31103", "text:scripture/bom"));
+        assertEquals("", KeepChoices.textWhole("scripture", "readalong:scripture/bom/sebom/31103", "text:scripture/bom/alma/x"));
+        assertEquals("text:scripture/dc/dc", KeepChoices.textWhole("scripture", "readalong:scripture/dc/rex/1", "text:scripture/dc/dc"));
+    }
 }

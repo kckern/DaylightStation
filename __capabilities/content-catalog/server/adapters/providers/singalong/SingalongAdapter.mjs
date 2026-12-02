@@ -9,9 +9,24 @@ import {
   dirExists,
   listDirs,
   listYamlFiles,
-  loadYamlFromPathAsync
+  loadYamlFromPathAsync,
+  fileSignature
 } from '#system/utils/FileIO.mjs';
 import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
+import { textMetadata } from "../../../domain/text/textMetadata.mjs";
+import { stanzaBlocks } from "../../../domain/text/textBlocks.mjs";
+import { foldWords, nameMatches } from "../../../domain/text/nameMatch.mjs";
+import { mapBounded } from "../../boundedMap.mjs";
+
+/** Reads a media file's length in seconds (0 when it cannot be read). */
+async function probeMediaSeconds(file) {
+  try {
+    const meta = await parseFile(file, { duration: true });
+    return Math.round(meta?.format?.duration) || 0;
+  } catch {
+    return 0;
+  }
+}
 
 // Friendly display titles for the on-disk collection folder keys.
 const SINGALONG_COLLECTION_TITLES = {
@@ -29,6 +44,18 @@ const SINGALONG_COLLECTION_TITLES = {
 // served while the next one builds. Songs added on disk show up within it.
 const SEARCH_INDEX_TTL_MS = 10 * 60 * 1000;
 
+/** A song's first line: the first line of its first stanza. */
+function firstLine(verses) {
+  const first = Array.isArray(verses) ? verses[0] : null;
+  return String((Array.isArray(first) ? first[0] : first) ?? '');
+}
+
+/** The song with `metadata.match` saying it matched by name (title, first line or number). */
+function withNameMatch(item) {
+  item.metadata = { ...(item.metadata || {}), match: { kind: 'name' } };
+  return item;
+}
+
 /**
  * Adapter for participatory sing-along content (hymns, primary songs).
  * Uses the 'singalong:' prefix for compound IDs.
@@ -43,11 +70,14 @@ export class SingalongAdapter {
    * @param {string} config.mediaPath - Path to media files
    * @param {Object} [config.mediaProgressMemory] - Media progress memory instance
    */
-  constructor({ dataPath, mediaPath, mediaProgressMemory, storagePaths }) {
+  constructor({ dataPath, mediaPath, mediaProgressMemory, storagePaths, probeDuration }) {
     this.dataPath = dataPath;
     this.mediaPath = mediaPath;
     this.mediaProgressMemory = mediaProgressMemory || null;
     this.storagePaths = storagePaths || {};
+    this.probeDuration = typeof probeDuration === 'function' ? probeDuration : probeMediaSeconds;
+    /** `<collection>/<number>` → seconds, read by songDurations. */
+    this._songDurations = new Map();
   }
 
   get source() {
@@ -138,7 +168,9 @@ export class SingalongAdapter {
         // frontend has a stable field regardless of the YAML key name
         // (hymn_num, song_number, etc.).  Placed after spread so it can't
         // be overwritten by collection-specific YAML fields.
-        number: /^\d+$/.test(itemId) ? parseInt(itemId) : (metadata.number ?? null)
+        number: /^\d+$/.test(itemId) ? parseInt(itemId) : (metadata.number ?? null),
+        // textKind for a hymn (spec 4.1, B4); Primary and sacred songs carry none.
+        ...textMetadata(`singalong:${localId}`, metadata, metadata.title)
       }
     });
   }
@@ -337,28 +369,41 @@ export class SingalongAdapter {
   }
 
   /**
-   * Search singalong content by text
+   * Search singalong content by text (spec 10.4). Every collection (hymns, Primary
+   * songs, sacred) unless the query narrows it with `singalong.collection` (the phone
+   * sends `hymn`: the owner left Primary and sacred songs out of the phone's search;
+   * the `primary:` / `hymn:` prefix aliases send theirs) or `collection`. A song matches by title,
+   * by its first line, or by number when the whole query is the number ("5", "hymn 5");
+   * a number is never matched inside a longer one. Titles and lines match by whole
+   * words, the last perhaps typed in part (nameMatches; "&" as "and", apostrophes dropped). Every result carries `metadata.match = {kind:
+   * 'name'}`. Empty text lists the collection, as before.
    * @param {Object} query - Search query
    * @param {string} query.text - Text to search for
-   * @param {string} [query.collection] - Limit to specific collection
+   * @param {string} [query['singalong.collection']] - Limit to one collection
+   * @param {string} [query.collection] - Limit to one collection (older form)
    * @param {number} [query.take] - Limit results
    * @returns {Promise<{items: Array, total: number}>}
    */
   async search(query) {
-    const { text, collection, take = 50 } = query;
-    const searchText = (text || '').toLowerCase();
+    const { text, take = 50 } = query;
+    const numberQuery = /^(hymn\s+)?(\d+)$/i.exec(String(text || '').trim());
+    // "hymn 5" names the hymn collection; a bare "5" is number 5 wherever it is.
+    const collection = query['singalong.collection'] || query.collection || (numberQuery?.[1] ? 'hymn' : null);
+    const tokens = foldWords(text);
+    const wanted = numberQuery ? String(Number(numberQuery[2])) : null;
     const items = [];
 
     const index = await this._searchIndex();
     for (const entry of index.entries) {
       if (collection && entry.collection !== collection) continue;
-      const titleMatch = entry.titleLower.includes(searchText);
-      const numMatch = entry.number.includes(searchText);
-      if (!(titleMatch || numMatch || !searchText)) continue;
+      const matched = !tokens.length
+        || (wanted != null ? String(Number(entry.number)) === wanted
+          : (nameMatches(entry.titleWords, tokens) || nameMatches(entry.firstLineWords, tokens)));
+      if (!matched) continue;
 
       const item = await this._indexedItem(index, entry);
       if (!item) continue;
-      items.push(item);
+      items.push(withNameMatch(item));
       if (items.length >= take) break;
     }
 
@@ -375,9 +420,109 @@ export class SingalongAdapter {
   }
 
   /**
+   * A collection's songs for browsing (the text: source, spec 8.2): id, number and
+   * title from the search index, in number order. No song is built.
+   * @param {string} collection - e.g. "hymn"
+   * @returns {Promise<Array<{id: string, number: number, title: string}>>}
+   */
+  async songEntries(collection) {
+    const index = await this._searchIndex();
+    return index.entries
+      .filter(entry => entry.collection === collection)
+      .map(entry => ({ id: `singalong:${collection}/${Number(entry.number)}`, number: Number(entry.number), title: entry.title }))
+      .sort((a, b) => a.number - b.number);
+  }
+
+  /**
+   * Reads the length of every song of a collection from its audio, four at a time and
+   * yielding between songs, and keeps it (the text: source's boot warm-up; never on a
+   * request). A song whose audio is not found, or whose length could not be read, is
+   * left unread, so a later call reads it.
+   * @param {string} collection - e.g. "hymn"
+   * @param {{limit?: number}} [options]
+   * @returns {Promise<Map<string, number>>} `<collection>/<number>` → seconds, for the songs read
+   */
+  async songDurations(collection, { limit = 4 } = {}) {
+    const manifest = this._loadManifest(collection);
+    const songs = await this.songEntries(collection);
+    const read = new Map();
+    await mapBounded(songs, async (song) => {
+      const key = `${collection}/${song.number}`;
+      if (this._songDurations.has(key)) {
+        read.set(key, this._songDurations.get(key));
+        return;
+      }
+      const file = this._findPreferredMedia(collection, manifest, song.number);
+      if (!file) return;
+      const seconds = await this.probeDuration(file);
+      // A probe that read nothing is not kept: the next warm-up reads it again.
+      if (!(seconds > 0)) return;
+      this._songDurations.set(key, seconds);
+      read.set(key, seconds);
+    }, { limit });
+    return read;
+  }
+
+  /**
+   * A collection's songs as loaders for the words-in-the-text index (TextSearchIndex,
+   * spec 10.5), in number order, by canonical id (`singalong:hymn/<n>`). `load()` reads
+   * the song's YAML asynchronously and answers its stanza blocks.
+   * @param {string} collection - e.g. "hymn"
+   * @returns {Promise<Array<{id: string, kind: string, load: () => Promise<Array>}>>}
+   */
+  async textDocuments(collection) {
+    const index = await this._searchIndex();
+    const kind = collection === 'hymn' ? 'hymn' : collection;
+    return index.entries
+      .filter(entry => entry.collection === collection && entry.file)
+      .sort((a, b) => Number(a.number) - Number(b.number))
+      .map(entry => ({
+        id: `singalong:${collection}/${Number(entry.number)}`,
+        kind,
+        load: async () => {
+          const data = await loadYamlFromPathAsync(path.join(this.dataPath, collection, entry.file));
+          return stanzaBlocks(data?.verses);
+        },
+      }));
+  }
+
+  /**
+   * The collection folder's signature (changes when a song is added, removed or
+   * renamed), or '' when it is not there.
+   * @param {string} collection
+   * @returns {string}
+   */
+  textSourcesSignature(collection) {
+    const clean = String(collection || '');
+    if (!clean || clean.startsWith('.') || clean.includes('/')) return '';
+    return fileSignature(path.join(this.dataPath, clean)) || '';
+  }
+
+  /**
+   * Whether a collection folder (hymn, primary) is in the data tree.
+   * @param {string} collection
+   * @returns {boolean}
+   */
+  hasCollection(collection) {
+    const clean = String(collection || '');
+    if (!clean || clean.startsWith('.') || clean.includes('/')) return false;
+    return dirExists(path.join(this.dataPath, clean));
+  }
+
+  /**
+   * A song's length as songDurations read it, or null. Reads nothing.
+   * @param {string} collection
+   * @param {number|string} number
+   * @returns {number|null}
+   */
+  songDuration(collection, number) {
+    return this._songDurations.get(`${collection}/${Number(number)}`) ?? null;
+  }
+
+  /**
    * The search index (see SEARCH_INDEX_TTL_MS). One build at a time, shared by
    * every caller; a stale index is served while its replacement builds.
-   * @returns {Promise<{entries: Array<{collection: string, number: string, titleLower: string}>, items: Map}>}
+   * @returns {Promise<{entries: Array<{collection: string, number: string, title: string, titleLower: string}>, items: Map}>}
    * @private
    */
   _searchIndex() {
@@ -416,7 +561,15 @@ export class SingalongAdapter {
       ));
       songs.forEach(({ number }, i) => {
         const title = metadata[i]?.title || `${coll} ${number}`;
-        entries.push({ collection: coll, number, titleLower: String(title).toLowerCase() });
+        entries.push({
+          collection: coll,
+          number,
+          file: songs[i].file,
+          title: String(title),
+          titleLower: String(title).toLowerCase(),
+          titleWords: foldWords(title),
+          firstLineWords: foldWords(firstLine(metadata[i]?.verses)),
+        });
       });
     }
     return { entries, items: new Map() };

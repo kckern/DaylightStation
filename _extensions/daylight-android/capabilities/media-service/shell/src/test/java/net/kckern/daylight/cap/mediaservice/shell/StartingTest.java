@@ -255,6 +255,14 @@ public class StartingTest {
         assertEquals(-1, Starting.playAt(true, -5));
     }
 
+    /** A verse found by search carries its block; block 0 is a block, absent or negative is none. */
+    @Test public void aSearchHitCarriesItsBlock() {
+        assertEquals(0, Starting.block(true, 0));
+        assertEquals(24, Starting.block(true, 24));
+        assertEquals(-1, Starting.block(false, 24));
+        assertEquals(-1, Starting.block(true, -1));
+    }
+
     /** Two requests for one start: a failure of the earlier one must not show once the later one was answered. */
     @Test public void aRefusalStandsOnlyWhenNothingAnsweredTheSameStartSince() {
         assertTrue("nothing answered: it stands", Starting.refusalStands("c:plex:1", 1_000, false));
@@ -264,5 +272,14 @@ public class StartingTest {
         assertTrue("another start's answer says nothing", Starting.refusalStands("c:plex:9", 1_000, false));
         assertTrue("an answer from before this request began does not hide its failure", Starting.refusalStands("p:plex:7|plex:3", 3_000, false));
         assertFalse("the player already holds that item", Starting.refusalStands("c:plex:9", 1_000, true));
+    }
+
+    @Test public void aTappedTextItemCarriesItsTextKind() {
+        Starting s = Starting.of("local", 1_000, "p:readalong:scripture/bom/sebom/1", "Alma 32", "Book of Mormon", "", true, true, null)
+                .withTextKind("scripture");
+        assertEquals("scripture", s.textKind);
+        assertEquals("", Starting.of("local", 1_000, "p:plex:1", "Song", "", "", true, false, null).textKind);
+        assertEquals("only home's four kinds", "", Starting.of("local", 1_000, "p:plex:1", "Song", "", "", true, false, null).withTextKind("album").textKind);
+        assertEquals("", Starting.of("local", 1_000, "p:plex:1", "Song", "", "", true, false, null).withTextKind(null).textKind);
     }
 }

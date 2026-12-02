@@ -107,4 +107,10 @@ public class DetailLookTest {
         }
         assertEquals("an accent that already stands apart is kept", primary, DetailLook.videoPlayFill(primary, 0xffffffff));
     }
+
+    @Test public void aTextPageCountsItsTalksPoemsAndChapters() {
+        assertEquals("33\u00A0talks · 6 h 10 min", DetailLook.countLine("talk", 33, 22200));
+        assertEquals("1\u00A0poem", DetailLook.countLine("poem", 1, 0));
+        assertEquals("63\u00A0chapters", DetailLook.countLine("chapter", 63, 0));
+    }
 }

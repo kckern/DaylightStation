@@ -98,7 +98,7 @@ public class NowPlayingActivity extends Activity {
     private static final String PREFS = "daylight.nowplaying";
     private static final int WAVE_SAMPLES = TrackDetail.WAVE_SAMPLES;
 
-    private enum Stage { ART, LYRICS, QUEUE }
+    private enum Stage { ART, LYRICS, QUEUE, TEXT }
 
     private static final class Screen {
         final String id, name, type;
@@ -118,6 +118,8 @@ public class NowPlayingActivity extends Activity {
     private final Runnable ticker = this::tickPosition;
     private final Runnable clearVolumeLine = () -> { volumeLine = ""; render(); };
     private ExecutorService io;
+    /** "The reading is here" posts, apart from io (share polling must not hold an anchor back). */
+    private ExecutorService anchorIo;
     /** Artwork on its own thread: a slow screens list must not hold a cover back. */
     private ExecutorService artIo;
     /** The waveform and lyrics: never behind a screen poll or a cover. */
@@ -163,6 +165,8 @@ public class NowPlayingActivity extends Activity {
     /** With playId: it plays as video (Starting.EXTRA_VIDEO) and, when playAt is 0 or more, from that place in ms. */
     private boolean playVideo;
     private long playAt = -1;
+    /** With playId: it is loaded at its place and left paused (a text item handed back from a paused screen). */
+    private boolean playPaused;
     /** A screen's last answer from the picker (ScreenMemory's encoding), sent with the TARGET command. */
     private String pickedSnapshot;
     /** The status line shows the sleep timer: it is refreshed with the clock. */
@@ -224,6 +228,22 @@ public class NowPlayingActivity extends Activity {
     private String lastHealNotice = "";
     /** The controller the surface is attached to (a surface binds to one at a time), or null. */
     private MediaController surfaceOn;
+    /** The surface the picture is on (the cover's or a talk's docked one); null when none is attached. */
+    private android.view.SurfaceView surfaceView;
+    /** A talk's picture docked in Watch and read (TalkPicture), and its mode (TalkStage: chosen; talkShown() is what shows). */
+    private TalkPicture talkPicture;
+    /** In two panes, a talk in Read has its cover above the deck where the picture would be (spec 7.2). */
+    private ImageView sideCover;
+    private TalkStage.Mode talkMode = TalkStage.Mode.BOTH;
+    /** Show picture, beside Aa in Read (spec 7.2). */
+    private ImageButton pictureButton;
+    /** The picture wish last sent to the service on {@link #pictureSentTo} (TalkStage.ACTION_PICTURE); resent to a new controller. */
+    private boolean pictureSent;
+    private MediaController pictureSentTo;
+    /** When Show picture asked for the picture (elapsedRealtime), until its first frame; -1 otherwise (text.picture firstFrameMs). */
+    private long pictureAskedAt = -1;
+    /** The talk whose picture could not be decoded: its track stays off and its sound goes on until Try again (TalkStage.keepsSound). */
+    private String pictureFailedFor = "";
     // Fullscreen, rotation and picture-in-picture (VideoLayout and VideoLifecycle have the rules).
     private static final String VIDEO_BACKGROUND_KEY = "videoBackground";
     private LinearLayout col, topBar;
@@ -255,6 +275,39 @@ public class NowPlayingActivity extends Activity {
     private LinearLayout pick, transport, bottom;
     private WaveformBar wave;
     private LyricsView lyricsView;
+    /** The text stage of a text item (TextStage: header, the reading view, the compact transport). */
+    private TextStage textStage;
+    /** The item a tap's start just landed on and the position it landed at (a resume when far enough in); null after loadDetail. */
+    private String landedId;
+    private long landedAtMs = -1;
+    /** Recreated with the text stage up (saved state): the first item opens on the text (TextStage.Rules.reopening). */
+    private boolean reopenText;
+    /** The text held across a recreate of this screen (not a process death): drawn again without asking home. */
+    private RetainedText retainedText;
+    /** When the item last stopped playing (elapsedRealtime), -1 while playing or never seen playing (ReadingLifecycle). */
+    private long pausedAtMs = -1;
+    private boolean wasPlaying;
+    /** The keep-screen-on flag as last set, so the tick sets the window only on a change (null: not set yet). */
+    private Boolean screenOnSet;
+
+    /** What a recreate keeps of the drawn text: the item, its text and where it came from, and the place in it. */
+    private static final class RetainedText {
+        final String id;
+        final TextModel model;
+        final String from;
+        final ReadingLayout.Anchor place;
+        /** The reader had scrolled away (held): held again after the restore. */
+        final boolean held;
+        RetainedText(String id, TextModel model, String from, ReadingLayout.Anchor place, boolean held) {
+            this.id = id; this.model = model; this.from = from; this.place = place; this.held = held;
+        }
+    }
+    /** In lyrics' slot for a text item: opens the text stage (an open book). */
+    private ImageButton textButton;
+    /** Right of the top bar, on the text stage only: the text size sheet. */
+    private TextView aaButton;
+    /** The cover's badge says Text (a text item) rather than Lyrics. */
+    private boolean badgeIsText;
     private ScrollView queueScroll;
     private LinearLayout queueBox;
     private LinearLayout queueList;
@@ -308,10 +361,11 @@ public class NowPlayingActivity extends Activity {
         net.kckern.daylight.shellkit.PlaylistArtwork.useKept(new java.io.File(getFilesDir(), "kept-art"));
         UiTelemetry.install(this);
         io = executor("Daylight-nowplaying");
+        anchorIo = executor("Daylight-nowplaying-anchor");
         padIo = executor("Daylight-nowplaying-pad");
         artIo = executor("Daylight-nowplaying-art");
-        // The waveform, chapters and lyrics are asked at the same time, never in a row.
-        detailIo = Executors.newFixedThreadPool(3, r -> {
+        // The waveform, chapters, lyrics and a text item's text are asked at the same time, never in a row.
+        detailIo = Executors.newFixedThreadPool(4, r -> {
             Thread t = new Thread(r, "Daylight-nowplaying-detail");
             t.setDaemon(true);
             return t;
@@ -322,6 +376,8 @@ public class NowPlayingActivity extends Activity {
         timeDisplay = TrackDetail.TimeDisplay.of(prefs().getString("time", ""));
         ScreenShareHint.persistTo(new java.io.File(getFilesDir(), "share-hints.json"));
         buildViews();
+        Object kept = getLastNonConfigurationInstance();
+        if (kept instanceof RetainedText) retainedText = (RetainedText) kept;
         chooseInitialTarget(getIntent(), saved);
         // A start this screen was opened for runs once: not again on a rotation, a recreation
         // after the process was stopped, or a reopen from Recents.
@@ -444,9 +500,20 @@ public class NowPlayingActivity extends Activity {
         String s = saved.getString("stage", "");
         Stage want = Stage.ART;
         for (Stage st : Stage.values()) if (st.name().equals(s)) want = st;
+        // The text stage comes back as it was, Loading until the item is here, never the cover first
+        // (the text is drawn again from what this screen held, or asked again after a process death).
+        reopenText = want == Stage.TEXT;
+        if (reopenText) textStage.reading().setLoading(TextWords.LOADING);
         // Through setStage, so the stage's views (and the queue's strip) match it after a rotation.
         stage = Stage.ART;
         if (want != Stage.ART) setStage(want);
+    }
+
+    /** A recreate (not a process death) keeps the drawn text: it is not asked of home again. */
+    @Override public Object onRetainNonConfigurationInstance() {
+        if (textStage == null || !textStage.hasText()) return null;
+        return new RetainedText(textStage.id(), textStage.model(), textStage.from(),
+                stage == Stage.TEXT ? textStage.reading().anchor() : null, !textStage.reading().following());
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -458,6 +525,10 @@ public class NowPlayingActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumedNow = true;
+        // Back to a reading paused while away: the pause moment stays what it was (or none), never a fresh minute.
+        boolean playingNow = active(controller);
+        pausedAtMs = ReadingLifecycle.pausedAt(false, playingNow, pausedAtMs, SystemClock.elapsedRealtime());
+        wasPlaying = playingNow;
         applyLayout();
     }
 
@@ -486,21 +557,24 @@ public class NowPlayingActivity extends Activity {
             note("player.pip-closed");
         }
         // `pause`: a screen lock or a call stops a playing video here too (not when it is in the small window).
-        if (VideoLifecycle.pausesOnStop(videoBackground(), active(controller), videoStage.state() != VideoStage.State.HIDDEN, inPip || isInPictureInPictureModeSafe())
+        if (VideoLifecycle.pausesOnStop(videoBackground(), active(controller), filmShown(), inPip || isInPictureInPictureModeSafe())
                 && can(Player.COMMAND_PLAY_PAUSE)) {
             controller.pause();
             note("player.stop-paused");
         }
         started = false;
         startShown = false;
+        // A text drawn with no sound yet is said now: a process killed in the background never reaches onDestroy.
+        if (textStage != null) textStage.stopped();
         pauseShare();
         // Left before the controller connected (Back at once after a tap): the start still goes out.
         // A shared video that turned ready as the person left is not played behind their back.
         if (playId != null && ShareRun.isShareRequest(playId)) playId = null;
-        if (playId != null && !remote()) handOff(playId, playShuffle, playVideo, playAt);
+        if (playId != null && !remote()) handOff(playId, playShuffle, playVideo, playAt, playPaused);
         playId = null;
         playVideo = false;
         playAt = -1;
+        playPaused = false;
         main.removeCallbacks(ticker);
         main.removeCallbacks(reconnect);
         disconnect();
@@ -524,6 +598,9 @@ public class NowPlayingActivity extends Activity {
         main.removeCallbacks(hideOverlay);
         if (guardOff != null) { guardOff.run(); guardOff = null; }
         for (ExecutorService e : new ExecutorService[] { io, artIo, padIo, detailIo, startIo }) if (e != null) e.shutdownNow();
+        // An anchor on its way still reaches the payload (it keeps it if home is away): not interrupted.
+        if (anchorIo != null) anchorIo.shutdown();
+        if (textStage != null) textStage.release();
         super.onDestroy();
     }
 
@@ -531,6 +608,7 @@ public class NowPlayingActivity extends Activity {
     @Override public void onBackPressed() {
         if (VideoLayout.backExitsFullscreen(layoutMode)) { toggleFullscreen(); return; }
         if (padShown) { showPad(false); return; }
+        // Back only goes to the cover: it is not remembered as the person's choice of stage.
         if (stage != Stage.ART) { setStage(Stage.ART); return; }
         note("player.dismiss", "how", "back");
         super.onBackPressed();
@@ -641,6 +719,7 @@ public class NowPlayingActivity extends Activity {
         boolean atTop;
         if (stage == Stage.LYRICS) atTop = !lyricsView.canScrollVertically(-1);
         else if (stage == Stage.QUEUE) atTop = chapterList() ? !queueScroll.canScrollVertically(-1) : queueStage.atTop();
+        else if (stage == Stage.TEXT) atTop = textStage.atTop();
         else atTop = true;
         return DismissGesture.mayStart(listStage, atTop, ownDrag, scrolledList);
     }
@@ -902,7 +981,7 @@ public class NowPlayingActivity extends Activity {
                             }
                             render();
                         }
-                        @Override public void onRenderedFirstFrame() { videoStage.onFirstFrame(); render(); }
+                        @Override public void onRenderedFirstFrame() { videoStage.onFirstFrame(); pictureFirstFrame(); render(); }
                         @Override public void onPlaybackStateChanged(int state) {
                             videoStage.onBuffering(state == Player.STATE_BUFFERING);
                             if (state == Player.STATE_READY) videoStage.onReady();
@@ -910,7 +989,7 @@ public class NowPlayingActivity extends Activity {
                         }
                         @Override public void onIsPlayingChanged(boolean isPlaying) { if (isPlaying) videoStage.onPlaying(); render(); }
                         @Override public void onMediaItemTransition(MediaItem item, int reason) { closeSpeedSheet(); videoStage.onTransition(); render(); }
-                        @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { videoStage.onError(); render(); }
+                        @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { videoStage.onError(); talkPictureError(error); render(); }
                         @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) { render(); }
                     });
                     // Every connect: a fresh controller has no surface (a rotation or onStart builds a new one).
@@ -951,6 +1030,8 @@ public class NowPlayingActivity extends Activity {
         if (c == null) return;
         // Detach the picture first: a surface must never stay attached to a released controller.
         detachVideoSurface(c);
+        // A talk heard with this screen gone decodes sound only (spec 7.3): the service turns its video track off.
+        sendPictureWanted(c, false);
         // Releasing the controller does not stop anything: the session keeps its player.
         if (remote() && c.isConnected()) watch(c, false);
         c.release();
@@ -965,14 +1046,21 @@ public class NowPlayingActivity extends Activity {
     private void syncVideoSurface() {
         MediaController c = controller;
         MediaItem item = c == null || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
-        videoStage.setItem(item != null && NodeItems.isVideo(item), remote(), item == null ? "" : item.mediaId);
+        // A talk's picture is wanted only in its picture stages here (TalkStage.wantsSurface); a film as always.
+        boolean talk = isTalk(item);
+        TalkStage.Mode shown = talk ? talkShown(item) : TalkStage.Mode.READ;
+        boolean picture = talk && TalkStage.wantsSurface(shown, stage == Stage.TEXT);
+        videoStage.setItem(item != null && (NodeItems.isVideo(item) || picture), remote(), item == null ? "" : item.mediaId);
+        // Watch and read draws on the docked picture's own surface; fullscreen (Watch) and a film on the cover's.
+        android.view.SurfaceView target = talk && shown == TalkStage.Mode.BOTH ? talkPicture.surface() : videoSurface;
         boolean want = VideoLayout.surfaceMayAttach(layoutApplied, videoStage.wantsSurface() && c != null && c.isConnected() && c.isCommandAvailable(Player.COMMAND_SET_VIDEO_SURFACE));
         if (want) {
-            if (surfaceOn != c) {
+            if (surfaceOn != c || surfaceView != target) {
                 detachVideoSurface(surfaceOn);
                 try {
-                    c.setVideoSurfaceView(videoSurface);
+                    c.setVideoSurfaceView(target);
                     surfaceOn = c;
+                    surfaceView = target;
                     videoStage.surfaceAttached(SystemClock.elapsedRealtime());
                     note("player.video-surface", "attached", true);
                 } catch (RuntimeException refused) {
@@ -982,18 +1070,281 @@ public class NowPlayingActivity extends Activity {
         } else if (surfaceOn != null) {
             detachVideoSurface(surfaceOn);
         }
+        syncVideoTrack(c);
     }
 
     /** Takes the picture off {@code c} (a no-op for null or a controller it is not on). */
     private void detachVideoSurface(MediaController c) {
         if (c == null || surfaceOn != c) return;
+        android.view.SurfaceView view = surfaceView != null ? surfaceView : videoSurface;
         surfaceOn = null;
+        surfaceView = null;
         try {
-            c.clearVideoSurfaceView(videoSurface);
+            c.clearVideoSurfaceView(view);
         } catch (RuntimeException gone) {
             Log.w(TAG, "now playing: video surface clear failed: " + gone.getClass().getSimpleName());
         }
         note("player.video-surface", "attached", false);
+    }
+
+    /**
+     * Tells the service whether a talk's picture is wanted here (TalkStage.pictureWanted: a picture stage shows it on
+     * an attached surface, and it has not failed). The service owns the video track (TalkStage.serviceTrackOn: off for
+     * a talk unless wanted, on for anything else). Sent after every attach or detach when the wish changed, and again
+     * to every new controller; never to a screen.
+     */
+    private void syncVideoTrack(MediaController c) {
+        if (c == null || remote() || !c.isConnected()) return;
+        MediaItem item = c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        boolean talk = isTalk(item);
+        boolean wanted = talk && TalkStage.pictureWanted(talkShown(item), surfaceOn == c, pictureFailed(item));
+        sendPictureWanted(c, wanted);
+    }
+
+    private void sendPictureWanted(MediaController c, boolean on) {
+        if (c == null || remote() || !c.isConnected()) return;
+        if (pictureSentTo == c && pictureSent == on) return;
+        boolean first = pictureSentTo != c;
+        pictureSentTo = c;
+        pictureSent = on;
+        Bundle args = new Bundle();
+        args.putBoolean(TalkStage.ARG_ON, on);
+        try {
+            c.sendCustomCommand(new SessionCommand(TalkStage.ACTION_PICTURE, Bundle.EMPTY), args);
+        } catch (RuntimeException refused) {
+            Log.w(TAG, "now playing: picture wish not sent: " + refused.getClass().getSimpleName());
+            pictureSentTo = null;
+            return;
+        }
+        if (!first || on) {
+            note("player.talk-video-track", "on", on);
+            Log.i(TAG, "now playing: a talk's picture " + (on ? "wanted" : "not wanted"));
+        }
+    }
+
+
+    // ── a conference talk's picture (spec 7) ───────────────────────────────────
+
+    /** A conference talk: home's text kind {@code talk} (its stream may be the mp4 or the sound alone). */
+    private static boolean isTalk(MediaItem item) { return TalkStage.TALK.equals(NodeItems.textKind(item)); }
+
+    private MediaItem currentItem() {
+        MediaController c = controller;
+        return c == null || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+    }
+
+    /** The talk's mode as it shows: Read wherever no picture can be shown here (TalkStage.effective). */
+    private TalkStage.Mode talkShown(MediaItem item) {
+        return TalkStage.effective(talkMode, remote(), NodeItems.hasPicture(item));
+    }
+
+    /** A talk in Watch: its picture fullscreen on the cover stage's layout. */
+    private boolean watchingTalk() {
+        MediaItem item = currentItem();
+        return isTalk(item) && talkShown(item) == TalkStage.Mode.WATCH;
+    }
+
+    /** A film's picture is up: the small window, leaving and the video screen-on rule are for it, never for a talk's (spec 7.1). */
+    private boolean filmShown() {
+        MediaItem item = currentItem();
+        return TalkStage.film(videoStage.state() != VideoStage.State.HIDDEN, NodeItems.textKind(item), NodeItems.hasPicture(item));
+    }
+
+    /** {@code player.stage}'s word: a talk's text stage is text+picture or text, its fullscreen picture-full (spec 14.1). */
+    private String stageWord(Stage s) {
+        MediaItem item = currentItem();
+        if (isTalk(item)) {
+            TalkStage.Mode shown = talkShown(item);
+            if (s == Stage.TEXT) return TalkStage.stageWord(shown == TalkStage.Mode.WATCH ? TalkStage.Mode.BOTH : shown);
+            if (s == Stage.ART && shown == TalkStage.Mode.WATCH) return TalkStage.stageWord(TalkStage.Mode.WATCH);
+        }
+        return s.name().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Each render: a talk's mode follows the window. Watch and read on the text stage goes to Watch
+     * when a phone turns to landscape (not in two panes); Watch comes back to Watch and read when it is
+     * upright with no fullscreen asked (Exit fullscreen, Back, or turned back), or when no picture can
+     * show any more (kept, a screen, the sound alone: the text, spec 7.7).
+     */
+    private void settleTalk() {
+        MediaItem item = currentItem();
+        if (!isTalk(item)) return;
+        if (talkMode == TalkStage.Mode.WATCH && talkShown(item) != TalkStage.Mode.WATCH) {
+            talkMode = TalkStage.Mode.BOTH;
+            if (stage == Stage.ART) setStage(Stage.TEXT);
+            return;
+        }
+        TalkStage.Mode next = talkMode;
+        if (talkMode == TalkStage.Mode.BOTH && stage == Stage.TEXT && talkShown(item) == TalkStage.Mode.BOTH) {
+            // Two panes win (spec 5.2): at 840 dp and wider a turn keeps the text in the main pane, the picture beside it.
+            boolean wide = WindowClass.of(getResources().getConfiguration().screenWidthDp).atLeast(WindowClass.EXPANDED);
+            next = TalkStage.onRotate(talkMode, isLandscape(), wide);
+        } else if (talkMode == TalkStage.Mode.WATCH) {
+            next = TalkStage.settle(talkMode, isLandscape(), fullscreenFlag);
+        }
+        if (next != talkMode) enterTalkMode(next, next == TalkStage.Mode.WATCH ? "fullscreen" : "exit");
+    }
+
+    /** Moves a talk to {@code next} (Watch on the cover stage's fullscreen layout, else the text stage) and says so. */
+    private void enterTalkMode(TalkStage.Mode next, String action) {
+        talkMode = next;
+        Stage want = next == TalkStage.Mode.WATCH ? Stage.ART : Stage.TEXT;
+        if (stage != want) setStage(want);
+        else noteTalkStage();
+        note("text.picture", "action", action);
+        render();
+    }
+
+    private void noteTalkStage() {
+        String word = stageWord(stage);
+        Log.i(TAG, "now playing stage " + word);
+        note("player.stage", "to", word);
+        syncPictureButton();
+    }
+
+    /** Hide picture: Read, remembered for talks; the surface goes and the video track with it at the next render. */
+    private void hidePicture() {
+        talkMode = TalkStage.Mode.READ;
+        pictureAskedAt = -1;
+        rememberTalk();
+        note("text.picture", "action", "hide");
+        noteTalkStage();
+        render();
+    }
+
+    /**
+     * Show picture: Watch and read, remembered. Over the sound alone (the rendition, a kept copy's too)
+     * the service swaps the same item to its mp4 in place, at the same place, the queue untouched;
+     * offline the words say the picture needs home (spec 12).
+     */
+    private void showPicture() {
+        MediaController c = controller;
+        MediaItem item = currentItem();
+        if (c == null || !isTalk(item) || remote()) return;
+        TalkStage.Show what = TalkStage.onShowPicture(online(), NodeItems.hasPicture(item));
+        if (what == TalkStage.Show.NEEDS_HOME) {
+            snack(TextWords.PICTURE_OFFLINE);
+            Log.i(TAG, "now playing: show picture offline on the sound alone");
+            return;
+        }
+        if (what == TalkStage.Show.SWAP) {
+            String why = DaylightMediaService.showTalkPicture(item.mediaId);
+            if (!why.isEmpty()) {
+                Log.w(TAG, "now playing: show picture: no swap (" + why + ")");
+                note("player.talk-picture-swap", "why", why);
+                return;
+            }
+        }
+        talkMode = TalkStage.Mode.BOTH;
+        rememberTalk();
+        pictureAskedAt = SystemClock.elapsedRealtime();
+        noteTalkStage();
+        render();
+    }
+
+    /** Whether the phone has a network now (Show picture over the sound alone needs home). */
+    private boolean online() {
+        android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+        if (cm == null) return true;
+        android.net.Network n = cm.getActiveNetwork();
+        android.net.NetworkCapabilities caps = n == null ? null : cm.getNetworkCapabilities(n);
+        return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    /** The picture's Fullscreen icon: Watch, asking the window to turn when it is upright. */
+    private void pictureFullscreen() {
+        talkMode = TalkStage.Mode.WATCH;
+        // The request first: the render setStage makes must see fullscreen asked, or Watch would settle straight back.
+        if (!isLandscape() && !fullscreenFlag) toggleFullscreen();
+        enterTalkMode(TalkStage.Mode.WATCH, "fullscreen");
+    }
+
+    /** {@code stage.text.talk}: both or read (never watch). */
+    private void rememberTalk() {
+        getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).edit()
+                .putString(TextPrefs.stageKey(TalkStage.TALK), TalkStage.remembered(talkMode)).apply();
+    }
+
+    private boolean pictureFailed(MediaItem item) {
+        return item != null && !pictureFailedFor.isEmpty() && pictureFailedFor.equals(item.mediaId);
+    }
+
+    /**
+     * A player error while a talk's picture shows: a decoder's, once per item, gives the picture up
+     * (its track off) and plays the sound on from where it was; the picture's place says
+     * "Couldn't play the picture · Try again" (spec 12).
+     */
+    private void talkPictureError(androidx.media3.common.PlaybackException error) {
+        MediaController c = controller;
+        MediaItem item = currentItem();
+        if (c == null || !c.isConnected() || remote() || !isTalk(item)) return;
+        boolean shown = surfaceOn == c && talkShown(item) != TalkStage.Mode.READ;
+        if (!TalkStage.keepsSound(error.errorCode, shown, pictureFailed(item))) return;
+        // The service owns the recovery (track off, then prepare): this screen only asks for it.
+        if (!DaylightMediaService.recoverTalkPicture(item.mediaId)) return;
+        pictureFailedFor = item.mediaId;
+        pictureAskedAt = -1;
+        Log.w(TAG, "now playing: a talk's picture failed (" + error.getErrorCodeName() + "); the sound goes on");
+        note("player.talk-picture-error", "code", error.getErrorCodeName());
+        syncVideoTrack(c);
+    }
+
+    /** The first frame after Show picture: {@code text.picture} with how long it took (spec 15: 1 s). */
+    private void pictureFirstFrame() {
+        if (pictureAskedAt < 0) return;
+        long ms = SystemClock.elapsedRealtime() - pictureAskedAt;
+        pictureAskedAt = -1;
+        note("text.picture", "action", "show", "firstFrameMs", ms);
+        Log.i(TAG, "now playing: picture first frame in " + ms + " ms");
+    }
+
+    /** Show picture sits beside Aa on a talk's text stage in Read, on this phone. */
+    private void syncPictureButton() {
+        if (pictureButton == null) return;
+        MediaItem item = currentItem();
+        boolean show = stage == Stage.TEXT && isTalk(item) && !remote() && talkShown(item) == TalkStage.Mode.READ;
+        pictureButton.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** The docked picture in Watch and read: in the text stage in one column, above the deck in two panes. */
+    private void renderTalkPicture(VideoStage.State state, androidx.media3.common.VideoSize size) {
+        if (talkPicture == null) return;
+        MediaItem item = currentItem();
+        boolean docked = isTalk(item) && stage == Stage.TEXT && talkShown(item) == TalkStage.Mode.BOTH;
+        talkPicture.setVisibility(docked ? View.VISIBLE : View.GONE);
+        textStage.showDock(docked && !twoPane);
+        syncPictureButton();
+        boolean cover = twoPane && isTalk(item) && stage == Stage.TEXT && talkShown(item) == TalkStage.Mode.READ;
+        if (sideCover != null) {
+            if (cover && sideCover.getDrawable() != art.getDrawable()) sideCover.setImageDrawable(art.getDrawable());
+            sideCover.setVisibility(cover ? View.VISIBLE : View.GONE);
+        }
+        if (!docked) return;
+        talkPicture.setRatio(VideoStage.frameRatio(size.width, size.height, size.pixelWidthHeightRatio));
+        talkPicture.setPoster(art.getDrawable());
+        talkPicture.render(state);
+    }
+
+    /** Puts the docked picture where the panes want it; its surface is taken off first (it attaches again on the render). */
+    private void placeTalkPicture() {
+        if (talkPicture == null) return;
+        ViewGroup want = twoPane ? side : textStage.dock();
+        if (talkPicture.getParent() == want) return;
+        if (surfaceView == talkPicture.surface()) detachVideoSurface(surfaceOn);
+        if (talkPicture.getParent() != null) ((ViewGroup) talkPicture.getParent()).removeView(talkPicture);
+        if (twoPane) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(Space.M);
+            side.addView(talkPicture, 0, lp);
+            if (sideCover.getParent() == null) {
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+                clp.bottomMargin = dp(Space.M);
+                side.addView(sideCover, 1, clp);
+            }
+        } else {
+            textStage.dock().addView(talkPicture, new FrameLayout.LayoutParams(-1, -2));
+        }
     }
 
     /** The stage's view for the state: the picture's shape, the poster, the wait and the error. Main thread. */
@@ -1034,6 +1385,8 @@ public class NowPlayingActivity extends Activity {
         androidx.media3.common.VideoSize size = c == null ? androidx.media3.common.VideoSize.UNKNOWN : c.getVideoSize();
         if (c != null) videoStage.onTick(c.isPlaying(), size.width > 0 && size.height > 0, SystemClock.elapsedRealtime());
         state = videoStage.state();
+        // A talk's picture that could not be decoded says so while its sound goes on.
+        if (state != VideoStage.State.HIDDEN && pictureFailed(c == null ? null : c.getCurrentMediaItem())) state = VideoStage.State.ERROR;
         // Gone while the error overlay is up: nothing of the picture shows round the overlay's corners.
         videoSurface.setVisibility(VideoErrors.surfaceShows(state) ? View.VISIBLE : View.GONE);
         artFrame.setRatio(remoteVideo ? (remoteArtRatio > 0 ? remoteArtRatio : remoteArtPlaceholder())
@@ -1046,7 +1399,7 @@ public class NowPlayingActivity extends Activity {
         String heal = FullscreenPill.withoutClock(VideoHeal.notice());
         lastHealNotice = heal;
         boolean healing = !heal.isEmpty() && video && !remoteVideo;
-        errorWords.setText(healing ? heal : "Couldn\u2019t play this video");
+        errorWords.setText(healing ? heal : isTalk(c == null ? null : c.getCurrentMediaItem()) ? TextWords.PICTURE_ERROR : "Couldn\u2019t play this video");
         errorRetry.setVisibility(healing ? View.GONE : View.VISIBLE);
         videoError.setVisibility(state == VideoStage.State.ERROR || healing ? View.VISIBLE : View.GONE);
         boolean gone = videoStage.hidesPoster();
@@ -1059,6 +1412,7 @@ public class NowPlayingActivity extends Activity {
             art.animate().cancel();
             art.setAlpha(1f);
         }
+        renderTalkPicture(state, size);
         if (!video && controlsDim) setControlsDim(false);
         artFrame.setContentDescription(video && !remoteVideo ? "Video. Tap to dim or show the controls"
                 : "Cover. Tap for lyrics; swipe left for next, right for previous");
@@ -1068,6 +1422,15 @@ public class NowPlayingActivity extends Activity {
     private void retryVideo() {
         MediaController c = controller;
         if (c == null || !c.isConnected()) return;
+        // A talk's picture given up while its sound went on: the track again, nothing else restarted.
+        if (pictureFailed(c.getCurrentMediaItem())) {
+            DaylightMediaService.retryTalkPicture(pictureFailedFor);
+            pictureFailedFor = "";
+            note("player.video-retry", "talk", true);
+            videoStage.tryAgain();
+            render();
+            return;
+        }
         note("player.video-retry");
         videoStage.tryAgain();
         c.prepare();
@@ -1102,12 +1465,16 @@ public class NowPlayingActivity extends Activity {
     /** A rotation does not recreate this screen (the manifest says so): the layout follows, and the theme if the system's changed. */
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // The text reflows: back to the same block and the same fraction into it, not the same pixel (a following view goes to the mark).
+        ReadingLayout.Anchor place = stage == Stage.TEXT && textStage.hasText() ? textStage.reading().anchor() : null;
         base = DaylightTheme.of(this);
         theme = base.withAccent(coverAccent);
         applyTheme();
         note("player.configuration", "landscape", isLandscape());
         applyLayout();
         applyPanes();
+        if (place != null) textStage.reading().restore(place);
+        // The render settles a talk's mode for the turned window (settleTalk: Watch and read <-> Watch).
         render();
     }
 
@@ -1150,11 +1517,15 @@ public class NowPlayingActivity extends Activity {
                 player.addView(strip, stripLp);
             }
             if (!layoutMode.hidesAllChrome()) {
-                QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, twoPane);
+                QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, stage == Stage.TEXT, twoPane);
                 deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
                 strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
             }
         }
+        // The text has the main pane in two panes (no header or compact transport of its own then).
+        textStage.setTwoPane(twoPane);
+        // A talk's picture sits above the deck in the supporting pane there, under the header in one column.
+        placeTalkPicture();
         if (twoPane) {
             // The supporting pane a column wide, the class's gutter between it and the stage.
             LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) side.getLayoutParams();
@@ -1258,7 +1629,7 @@ public class NowPlayingActivity extends Activity {
         topBar.setVisibility(m.hidesAllChrome() ? View.GONE : View.VISIBLE);
         if (m.hidesAllChrome()) { deck.setVisibility(View.GONE); strip.setVisibility(View.GONE); }
         else {
-            QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, twoPane);
+            QueueChrome chrome = QueueChrome.of(stage == Stage.QUEUE, stage == Stage.TEXT, twoPane);
             deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
             strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
         }
@@ -1293,7 +1664,7 @@ public class NowPlayingActivity extends Activity {
         for (View v : new View[] { deck, topBar, fullscreenButton }) { v.animate().cancel(); v.setAlpha(1f); }
         // The deck's own height is not known in the new window until it has been laid out once (deckFit): no flash before.
         if (over) { deckFitted = false; deck.setAlpha(0f); }
-        if (!m.hidesAllChrome() && (twoPane || stage != Stage.QUEUE)) deck.setVisibility(View.VISIBLE);
+        if (!m.hidesAllChrome() && QueueChrome.of(stage == Stage.QUEUE, stage == Stage.TEXT, twoPane).deck) deck.setVisibility(View.VISIBLE);
         if (!over) main.removeCallbacks(hideOverlay);
         hidePosted = false;
         artFrame.setBackground(null);
@@ -1320,7 +1691,7 @@ public class NowPlayingActivity extends Activity {
                 t.setShadowLayer(dp(3), 0, dp(1), 0xcc000000);
             } else t.setShadowLayer(0, 0, 0, 0);
         }
-        ImageButton[] icons = { prev, next, leftEdge, rightEdge, queueButton, lyricsButton, shuffleButton, moreButton, repeatButton, outputButton, close, padToggle };
+        ImageButton[] icons = { prev, next, leftEdge, rightEdge, queueButton, lyricsButton, textButton, shuffleButton, moreButton, repeatButton, outputButton, close, padToggle };
         if (over) for (ImageButton b : icons) if (b != null) b.setImageTintList(ColorStateList.valueOf(ink));
         if (over && targetIcon != null) { targetIcon.setImageTintList(ColorStateList.valueOf(muted)); targetCaret.setImageTintList(ColorStateList.valueOf(muted)); }
         if (over && leftEdgeNumber != null) { leftEdgeNumber.setTextColor(ink); rightEdgeNumber.setTextColor(ink); }
@@ -1516,7 +1887,14 @@ public class NowPlayingActivity extends Activity {
     /** The screen stays awake while a video plays in view (in front or in the small window), and sleeps otherwise. */
     private void updateKeepScreenOn() {
         boolean inView = started && (resumedNow || inPip);
-        boolean on = VideoLifecycle.keepsScreenOn(active(controller), videoStage.state() != VideoStage.State.HIDDEN, inView);
+        boolean playing = active(controller);
+        boolean video = VideoLifecycle.keepsScreenOn(playing, filmShown(), inView);
+        // The text in view and playing, and a minute after a pause (ReadingLifecycle; spec 5.10): one decision with the video's.
+        // A talk's picture (docked or fullscreen) is a reading stage: never the video rule (spec 7.1).
+        boolean textInView = (stage == Stage.TEXT || watchingTalk()) && started && resumedNow && !inPip;
+        boolean on = ReadingLifecycle.screenOn(video, textInView, playing, pausedAtMs, SystemClock.elapsedRealtime());
+        if (screenOnSet != null && screenOnSet == on) return;
+        screenOnSet = on;
         if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -1530,8 +1908,7 @@ public class NowPlayingActivity extends Activity {
     /** The home screen button, recents or a swipe up while a video plays: float it, pause it, or let the sound go on. */
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        VideoLifecycle.Leave what = VideoLifecycle.onLeave(videoBackground(), active(controller),
-                videoStage.state() != VideoStage.State.HIDDEN, pipAllowed());
+        VideoLifecycle.Leave what = VideoLifecycle.onLeave(videoBackground(), active(controller), filmShown(), pipAllowed());
         note("player.leave", "does", what.name().toLowerCase(Locale.ROOT));
         if (what == VideoLifecycle.Leave.PAUSE && can(Player.COMMAND_PLAY_PAUSE)) controller.pause();
         else if (what == VideoLifecycle.Leave.PIP && !isInPictureInPictureModeSafe()) enterPip();
@@ -1596,7 +1973,7 @@ public class NowPlayingActivity extends Activity {
     }
 
     private boolean pipArmedNow() {
-        return PipParams.autoEnterArmed(videoBackground(), active(controller), videoStage.state() != VideoStage.State.HIDDEN,
+        return PipParams.autoEnterArmed(videoBackground(), active(controller), filmShown(),
                 stage == Stage.ART, padShown, pipAllowed(), android.os.Build.VERSION.SDK_INT);
     }
 
@@ -1632,7 +2009,7 @@ public class NowPlayingActivity extends Activity {
      */
     private void updatePipParams() {
         if (android.os.Build.VERSION.SDK_INT < 26 || !pipAllowed()) return;
-        boolean video = videoStage.state() != VideoStage.State.HIDDEN;
+        boolean video = filmShown();
         boolean armed = pipArmedNow();
         if (!video && !inPip && !armed && !pipArmed) return;
         int[] size = videoSize();
@@ -1660,8 +2037,10 @@ public class NowPlayingActivity extends Activity {
         if (c == null || c.getMediaItemCount() == 0) return false;
         long d = c.getDuration();
         if (remote() && d == C.TIME_UNSET) return true;
-        // A video is never long-form audio: it is the third kind (see kind()).
-        return CarControls.longForm(isVideo(), NodeItems.listId(c.getCurrentMediaItem()), d);
+        // A video is never long-form audio: it is the third kind (see kind()). Home's text kind
+        // decides before the list and length rule, as the session does (a hymn is music).
+        MediaItem item = c.getCurrentMediaItem();
+        return CarControls.longForm(isVideo(), NodeItems.textKind(item), NodeItems.listId(item), d);
     }
 
     /** Whether the item playing is a video (the payload's flag, never its length). */
@@ -1741,7 +2120,7 @@ public class NowPlayingActivity extends Activity {
         shareAsked = false;
         // A play of the previous share still waiting for the controller must not start under this one.
         playId = ShareRun.supersede(playId);
-        if (playId == null) { playVideo = false; playAt = -1; }
+        if (playId == null) { playVideo = false; playAt = -1; playPaused = false; }
         long now = SystemClock.elapsedRealtime();
         share = new ShareRun(s, now);
         if (!s.target.equals(target)) switchTo(s.target, nameOf(s.target), null);
@@ -1809,6 +2188,7 @@ public class NowPlayingActivity extends Activity {
                 playShuffle = false;
                 playVideo = false;
                 playAt = -1;
+                playPaused = false;
                 playPending();
                 break;
             case SCREEN_PLAYING:
@@ -1989,6 +2369,13 @@ public class NowPlayingActivity extends Activity {
             NowPlayingNote.starting(s.target, targetName, s.title, s.subtitle, s.art, s.askedAt, s.mediaId);
         boolean play = intent.getBooleanExtra(Starting.EXTRA_PLAY, false);
         boolean shuffle = intent.getBooleanExtra(Starting.EXTRA_SHUFFLE, false);
+        // A verse or paragraph from search: the text opens there once it comes (openAtSearchBlock).
+        searchBlock = Starting.block(intent.hasExtra(Starting.EXTRA_BLOCK), intent.getIntExtra(Starting.EXTRA_BLOCK, -1));
+        searchBlockFor = searchBlock < 0 ? "" : TextIds.leafCanonical(s.tappedId());
+        // The hit's item already up with its text: no new text answer will arm it, so it is armed now.
+        boolean upNow = searchBlock >= 0 && !textStage.id().isEmpty() && TextIds.leafCanonical(textStage.id()).equals(searchBlockFor);
+        searchBlockShown = TextStage.Rules.searchBlockNow(upNow, textStage.hasText());
+        searchBlockSeen = upNow;
         s.video = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
         frame = null;
         if (play && remote()) {
@@ -2017,6 +2404,7 @@ public class NowPlayingActivity extends Activity {
             // Continue watching's resume and Play from the start: the flag and the place come with the tap.
             playVideo = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
             playAt = Starting.playAt(intent.hasExtra(Starting.EXTRA_AT), intent.getLongExtra(Starting.EXTRA_AT, -1));
+            playPaused = false;
             playPending();
         }
         render();
@@ -2033,9 +2421,11 @@ public class NowPlayingActivity extends Activity {
         boolean shuffle = playShuffle;
         boolean video = playVideo;
         long at = playAt;
+        boolean paused = playPaused;
         playId = null;
         playVideo = false;
         playAt = -1;
+        playPaused = false;
         // What the player holds before this screen's own request is, by definition, the previous item.
         if (starting != null) {
             MediaItem held = c.getCurrentMediaItem();
@@ -2048,14 +2438,15 @@ public class NowPlayingActivity extends Activity {
         if (at >= 0) c.setMediaItem(playRequest(id, shuffle, video), at);
         else c.setMediaItem(playRequest(id, shuffle, video));
         c.prepare();
-        c.play();
+        if (paused) c.pause();
+        else c.play();
     }
 
     /**
      * Sends a start on a controller of its own, for a screen closed before its controller
      * connected: the tap is never dropped because the person went Back at once.
      */
-    private void handOff(String id, boolean shuffle, boolean video, long at) {
+    private void handOff(String id, boolean shuffle, boolean video, long at, boolean paused) {
         Log.i(TAG, "now playing closed before connecting: the start goes out anyway");
         try {
             Context app = getApplicationContext();
@@ -2067,7 +2458,8 @@ public class NowPlayingActivity extends Activity {
                     if (at >= 0) c.setMediaItem(playRequest(id, shuffle, video), at);
                     else c.setMediaItem(playRequest(id, shuffle, video));
                     c.prepare();
-                    c.play();
+                    if (paused) c.pause();
+                    else c.play();
                     // The commands are sent; releasing the controller does not stop the session's player.
                     main.postDelayed(c::release, 2000);
                 } catch (Exception failed) {
@@ -2097,6 +2489,11 @@ public class NowPlayingActivity extends Activity {
         return b.build();
     }
 
+    /** Connected after the change, playing, and long enough after the tap: playing is the only sign the start landed. */
+    private boolean playingAWhile(MediaController c) {
+        return starting != null && itemChangedAt < 0 && c.isPlaying() && SystemClock.elapsedRealtime() - starting.askedAt > 1500;
+    }
+
     /**
      * Whether the player now holds what was tapped: its item changed after the tap, or its
      * title, album or artist is the tapped title (the same thing tapped again, or an item that
@@ -2115,7 +2512,7 @@ public class NowPlayingActivity extends Activity {
         }
         // Connected after the change with nothing to match by name (a playlist's first track): playing is enough,
         // unless it is still the item that played before the tap (Starting.landed).
-        boolean playingAWhile = itemChangedAt < 0 && c.isPlaying() && SystemClock.elapsedRealtime() - starting.askedAt > 1500;
+        boolean playingAWhile = playingAWhile(c);
         return starting.landed(currentId, NodeItems.listId(current), request, itemChangedAt >= starting.askedAt,
                 nameMatches, playingAWhile, starting.reloadedSinceAnswer(Math.max(connectedAt, itemChangedAt)), shareOf(current));
     }
@@ -2203,6 +2600,10 @@ public class NowPlayingActivity extends Activity {
         notePrevious(c);
         if (starting != null && hasItem && !starting.shareFailed() && startedNow(c, meta) && screenShareMayLand(c, nowMs)) {
             note("player.started", "ms", nowMs - starting.askedAt);
+            // Where the tapped item starts (home's resume position): a text item far enough in opens with the resume line.
+            landedId = c.getCurrentMediaItem() == null ? null : c.getCurrentMediaItem().mediaId;
+            // Found only by "playing a while": the position is time played, not the start (no resume line).
+            landedAtMs = TextStage.Rules.landedStartMs(Math.max(0, c.getCurrentPosition()), playingAWhile(c));
             // The shared video has landed: its run is done (no replay on a recreation, no more polling).
             if (starting.isShare() && share != null) { share.onLanded(); main.removeCallbacks(sharePoll); }
             starting = null;
@@ -2246,7 +2647,8 @@ public class NowPlayingActivity extends Activity {
             enable(playPause, playingOld);
             enable(prev, false);
             enable(next, false);
-            for (View v : new View[] { shuffleButton, repeatButton, queueButton, lyricsButton, speedButton, leftEdgeBox, rightEdgeBox }) enable(v, false);
+            for (View v : new View[] { shuffleButton, repeatButton, queueButton, lyricsButton, textButton, speedButton, leftEdgeBox, rightEdgeBox }) enable(v, false);
+            textButton.setVisibility(View.GONE);
             leftEdgeBox.setVisibility(sf.jumps ? View.VISIBLE : View.INVISIBLE);
             rightEdgeBox.setVisibility(sf.jumps ? View.VISIBLE : View.INVISIBLE);
             shuffleButton.setVisibility(sf.controls.shuffle ? View.VISIBLE : View.GONE);
@@ -2257,8 +2659,19 @@ public class NowPlayingActivity extends Activity {
                 speedButton.setTextColor(Math.abs(speed - 1f) > 0.001f ? theme.primary : theme.ink);
             }
             repeatButton.setVisibility(sf.controls.repeat ? View.VISIBLE : View.GONE);
-            lyricsButton.setVisibility(sf.controls.lyrics ? View.VISIBLE : View.GONE);
-            if (stage != Stage.ART) setStage(Stage.ART);
+            lyricsButton.setVisibility(sf.controls.lyrics && begun.textKind.isEmpty() ? View.VISIBLE : View.GONE);
+            // A tapped text item opens on its stage at once (spec 5.7: the row's header and Loading, never
+            // the cover first, and the text stage stays up when it was already); anything else on the cover.
+            if (!begun.textKind.isEmpty()) {
+                String saved = getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).getString(TextPrefs.stageKey(begun.textKind), null);
+                Stage want = TextStage.Rules.onStart(begun.textKind, saved) == TextStage.Open.TEXT ? Stage.TEXT : Stage.ART;
+                textStage.starting(begun.target + "|" + begun.mediaId + "|" + begun.askedAt, begun.textKind, sf.title, sf.by);
+                if (stage != want) setStage(want);
+                textButton.setVisibility(View.VISIBLE);
+                float speed = sf.controls.speed ? startSpeed(begun) : 1f;
+                textStage.transport().update(playingOld, playingOld, false, false, false, false, false,
+                        LongForm.speedLabel(speed), Math.abs(speed - 1f) > 0.001f);
+            } else if (stage != Stage.ART) setStage(Stage.ART);
             if (sf.quality) show(qualityLine, null);
             else { qualityLine.setText(""); qualityLine.setVisibility(View.GONE); }
             lyricsBadge.setVisibility(View.GONE);
@@ -2309,6 +2722,10 @@ public class NowPlayingActivity extends Activity {
         playCue(remote() ? remoteStatus : "");
         statusIsSleep = false;
         if (line.isEmpty() && !remote()) { line = SleepTimer.describeNow(); statusIsSleep = !line.isEmpty(); }
+        // Kept, offline, its text never fetched (readalong spec 6.2): "Offline · the text was not kept yet".
+        if (line.isEmpty() && !remote() && hasItem && textStage.notKept() && textStage.id().equals(c.getCurrentMediaItem().mediaId)) {
+            line = TextStage.Rules.statusLine(true);
+        }
         // A kept track says where it plays from (the spec's offline mark).
         boolean offlineMark = false;
         if (line.isEmpty() && !remote() && hasItem && fromPhone(c.getCurrentMediaItem())) {
@@ -2364,18 +2781,26 @@ public class NowPlayingActivity extends Activity {
                 lyrics.isEmpty() ? "No lyrics" : stage == Stage.LYRICS ? "Hide the lyrics" : "Lyrics");
         // Lyrics to be had read as ink, not the muted grey of a toggle that is off.
         if (stage != Stage.LYRICS && !lyrics.isEmpty()) lyricsButton.setImageTintList(ColorStateList.valueOf(theme.ink));
-        lyricsBadge.setText(lyrics.synced ? "Lyrics" : "Lyrics (text)");
-        lyricsBadge.setVisibility(hasItem && Chrome.showsLyrics(kind()) && !lyrics.isEmpty() && stage == Stage.ART && !jumps ? View.VISIBLE : View.GONE);
+        // A text item (home's textKind): the Text button in lyrics' slot and a Text badge on the cover (spec 5.1);
+        // their state is drawn after loadDetail below, once the text stage holds this item.
+        String textKind = hasItem ? NodeItems.textKind(c.getCurrentMediaItem()) : "";
+        boolean textItem = !textKind.isEmpty();
+        boolean lyricsBadgeShown = hasItem && !textItem && Chrome.showsLyrics(kind()) && !lyrics.isEmpty() && !jumps;
         // A book, a talk, a course or a video: no repeat and no lyrics; speed, ±30 s and sleep stay.
         repeatButton.setVisibility(set.repeat ? View.VISIBLE : View.GONE);
-        lyricsButton.setVisibility(set.lyrics ? View.VISIBLE : View.GONE);
+        lyricsButton.setVisibility(set.lyrics && !textItem ? View.VISIBLE : View.GONE);
         toggle(outputButton, remote(), true, "Play on: " + targetName);
         // Tinted like the row's other icons when off (it has no on state); the drawable itself is black.
         moreButton.setImageTintList(ColorStateList.valueOf(theme.inkMuted));
         enable(moreButton, hasItem || (!remote() && SleepTimer.isSet()));
         // The lyrics stay up across a track change while the next track's are fetched; only "none" goes back to the cover.
         if (stage == Stage.LYRICS && ((lyrics.isEmpty() && !lyricsLoading) || !set.lyrics)) setStage(Stage.ART);
-        if (!hasItem && stage != Stage.ART) setStage(Stage.ART);
+        // A non-text item after a text item (a Plex track in a mixed playlist): the cover, no snackbar (spec 5.8).
+        // Recreated with the text up and the player not connected yet: the text stage waits (Loading) for its item.
+        boolean awaitingItem = reopenText && c == null;
+        if (reopenText && c != null && !hasItem) reopenText = false;
+        if (stage == Stage.TEXT && !textItem && !awaitingItem) setStage(Stage.ART);
+        if (!hasItem && stage != Stage.ART && !awaitingItem) setStage(Stage.ART);
 
         boolean pad = padHere();
         padToggle.setVisibility(pad ? View.VISIBLE : View.GONE);
@@ -2385,8 +2810,33 @@ public class NowPlayingActivity extends Activity {
         if (padShown && SystemClock.elapsedRealtime() >= padLineUntil) padStatus.setText(line);
 
         loadDetail(hasItem ? c.getCurrentMediaItem() : null);
+        // After loadDetail: the stage holds this item's state (a new item's header never shows the last text's title).
+        // loadDetail (just above) has opened this item on the text stage: its state is this item's from the first render.
+        boolean textHere = textItem && textStage.id().equals(c.getCurrentMediaItem().mediaId);
+        boolean textNone = textHere && textStage.phase() == TextStage.Phase.NONE;
+        toggle(textButton, stage == Stage.TEXT, hasItem && textItem && !textNone, TextWords.TEXT);
+        if (textNone) textButton.setAlpha(0.38f);
+        else if (stage != Stage.TEXT && textHere && textStage.hasText()) textButton.setImageTintList(ColorStateList.valueOf(theme.ink));
+        textButton.setVisibility(textItem ? View.VISIBLE : View.GONE);
+        if (textItem != badgeIsText) {
+            badgeIsText = textItem;
+            lyricsBadge.setCompoundDrawablesRelativeWithIntrinsicBounds(textItem ? R.drawable.daylight_np_text : R.drawable.daylight_np_lyrics, 0, 0, 0);
+            lyricsBadge.setContentDescription(textItem ? "Show the text" : "Show the lyrics");
+            UiTelemetry.tag(lyricsBadge, textItem ? "cover.text-badge" : "cover.lyrics-badge");
+        }
+        lyricsBadge.setText(textItem ? TextWords.TEXT : lyrics.synced ? "Lyrics" : "Lyrics (text)");
+        boolean textBadgeShown = textHere && textStage.hasText();
+        lyricsBadge.setVisibility((lyricsBadgeShown || textBadgeShown) && stage == Stage.ART ? View.VISIBLE : View.GONE);
+        if (textItem) {
+            textStage.setHeader(meta.title != null ? meta.title : meta.displayTitle, meta.artist != null ? meta.artist : meta.albumTitle);
+            float sp = c.getPlaybackParameters().speed;
+            textStage.transport().update(playing, hasItem && can(Player.COMMAND_PLAY_PAUSE), hasItem && can(Player.COMMAND_SEEK_TO_PREVIOUS),
+                    canSkipNext() || chapterNext, jumps && can(Player.COMMAND_SEEK_BACK), jumps && can(Player.COMMAND_SEEK_FORWARD),
+                    speedOk, LongForm.speedLabel(sp), Math.abs(sp - 1f) > 0.001f);
+        }
         if (!posterGone) art.setAlpha(1f);
         renderArtwork(hasItem ? pickArt(meta) : null, hasItem);
+        settleTalk();
         syncVideoSurface();
         renderVideoStage();
         closePipWhenNothingToShow();
@@ -2856,9 +3306,19 @@ public class NowPlayingActivity extends Activity {
             else setTimes(position, duration, c.getPlaybackParameters().speed);
         }
         if (stage == Stage.LYRICS) lyricsView.setPosition(position);
+        // The text's mark from the same clock (it never waits for a player report); paused, it stays put.
+        textStage.tick(item, position, known ? duration : 0, c != null && c.isPlaying(), stage == Stage.TEXT, now);
+        if (searchBlock >= 0) playSearchBlock();
+        // The pause moment the reading's screen-on minute counts from; the minute runs out on a paused tick (1 s).
+        boolean playingNow = active(c);
+        pausedAtMs = ReadingLifecycle.pausedAt(wasPlaying, playingNow, pausedAtMs, now);
+        wasPlaying = playingNow;
+        updateKeepScreenOn();
+        if (stage == Stage.TEXT) textStage.transport().setProgress(position, known ? duration : 0, any ? clock(position) : "",
+                any && known ? timeDisplay.right(position, duration, c.getPlaybackParameters().speed) : "");
         renderChapters(position, known ? duration : 0, c == null ? 1f : c.getPlaybackParameters().speed);
         renderStrip(position, known ? duration : 0);
-        if (c != null && c.isPlaying()) main.postDelayed(ticker, stage == Stage.LYRICS ? 100 : 200);
+        if (c != null && c.isPlaying()) main.postDelayed(ticker, stage == Stage.LYRICS || stage == Stage.TEXT ? 100 : 200);
         else if (c != null) main.postDelayed(ticker, 1000);
     }
 
@@ -2875,8 +3335,13 @@ public class NowPlayingActivity extends Activity {
         String id = item == null ? "" : item.mediaId;
         if (id == null || id.indexOf(':') <= 0 || isRequest(id)) id = "";
         if (id.equals(detailFor)) return;
+        // The queue moved on (an item was here and no start was tapped: a start clears detailFor), or an item opened.
+        final boolean advance = !detailFor.isEmpty();
+        final String before = detailFor;
         detailFor = id;
         detailWant = id;
+        // A text item has its text in lyrics' place: its lyrics are never asked for.
+        final String textKind = id.isEmpty() ? "" : NodeItems.textKind(item);
         wave.setSamples(null);
         quality = "";
         showQuality();
@@ -2885,11 +3350,29 @@ public class NowPlayingActivity extends Activity {
         final boolean startingVideo = starting != null && starting.video;
         final boolean asksDetail = Chrome.asksDetail(kind(), startingVideo);
         final boolean asksChapters = Chrome.asksChapters(kind(), startingVideo);
-        lyricsLoading = !id.isEmpty() && asksDetail;
+        lyricsLoading = !id.isEmpty() && asksDetail && textKind.isEmpty();
         if (lyricsLoading && stage == Stage.LYRICS) lyricsView.setLoading("Loading lyrics…");
         else lyricsView.setLyrics(lyrics);
         chapters = Chapters.NONE;
         listedChapter = -1;
+        // A text item's stage and its text (spec 5.6 to 5.8): asked now, with the rest, only on an open or a change.
+        final boolean fromTextStage = advance && stage == Stage.TEXT;
+        long startAt = !id.isEmpty() && id.equals(landedId) ? landedAtMs : -1;
+        landedId = null;
+        landedAtMs = -1;
+        // When home heard that place (the payload's lastPlayedAt): text.resume's hours away.
+        textStage.open(id, textKind, SystemClock.elapsedRealtime(), startAt, startAt >= 0 ? NodeItems.lastPlayedAtMs(item) : 0);
+        if (!id.isEmpty()) openTextStage(textKind, advance);
+        RetainedText held = retainedText;
+        retainedText = null;
+        if (held != null && held.id.equals(id) && !textKind.isEmpty()) {
+            // The same item across a recreate of this screen: its text again from memory, at the same place.
+            if (textStage.adopt(id, held.model, held.from, SystemClock.elapsedRealtime()) != null) {
+                if (held.held) textStage.reading().holdAgain();
+                if (held.place != null) textStage.reading().restore(held.place);
+            }
+            Log.i(TAG, "now playing detail: text held across a recreate");
+        } else if (TextStage.Rules.asks(id, before, textKind)) askText(id, fromTextStage);
         if (id.isEmpty()) return;
         final String forId = id;
         final long started = SystemClock.elapsedRealtime();
@@ -2897,7 +3380,8 @@ public class NowPlayingActivity extends Activity {
         long knownMs = NodeItems.durationMs(item, mc0 == null ? C.TIME_UNSET : mc0.getDuration());
         boolean askChapters = asksChapters && !remote() && !(knownMs > 0 && knownMs < FirstTap.LONG_MS);
         if (!asksDetail) return;
-        detail(forId, () -> {
+        // A talk has no waveform asked (its stage is the picture or the text; DetailWarm skips it too).
+        if (Chrome.asksLevels(kind(), startingVideo, NodeItems.hasPicture(item), textKind)) detail(forId, () -> {
             final boolean[] cached = { false };
             JSONObject levels = ask(() -> cachedAnswer(media.trackLevels(forId, WAVE_SAMPLES, 8000), cached));
             main.post(() -> {
@@ -2927,7 +3411,7 @@ public class NowPlayingActivity extends Activity {
                 tickPosition();
             });
         });
-        detail(forId, () -> {
+        if (textKind.isEmpty()) detail(forId, () -> {
             final boolean[] cached = { false };
             JSONObject words = ask(() -> cachedAnswer(media.trackLyrics(forId, 10000), cached));
             main.post(() -> {
@@ -2942,6 +3426,261 @@ public class NowPlayingActivity extends Activity {
                 render();
             });
         });
+    }
+
+    /** The stage a text item opens on (TextStage.Rules.opening); only ever from the cover to the text, or back. */
+    private void openTextStage(String textKind, boolean advance) {
+        String saved = textKind.isEmpty() ? null : getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).getString(TextPrefs.stageKey(textKind), null);
+        boolean reopen = reopenText;
+        reopenText = false;
+        TextStage.Open open = reopen ? TextStage.Rules.reopening(textKind, saved, true) : TextStage.Rules.opening(textKind, saved, advance);
+        // A talk opens in Watch and read or Read (spec 7.2); the next talk of a queue keeps the mode that is up.
+        if (TalkStage.TALK.equals(textKind) && (reopen || !advance)) {
+            MediaController c = controller;
+            MediaItem item = c == null ? null : c.getCurrentMediaItem();
+            talkMode = TextStage.Rules.talkOpening(saved, item != null && fromPhone(item), remote());
+        }
+        switch (open) {
+            case TEXT:
+                if (stage == Stage.ART) setStage(Stage.TEXT);
+                break;
+            case COVER:
+                if (stage == Stage.TEXT) setStage(Stage.ART);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** {@code fromTextStage}: the text stage was up from the previous item (none then says so once). */
+    private boolean textFromTextStage;
+
+    /**
+     * A verse or paragraph found by search (Starting.EXTRA_BLOCK, spec 10.3): the block the text
+     * opens at and plays from once the text of {@link #searchBlockFor} is there; -1 for none.
+     * Taken once; a text that does not come drops it.
+     */
+    private int searchBlock = -1;
+    private String searchBlockFor = "";
+    /** Armed: the search hit's text is up, so the block plays once its start is known (TextStage.Rules.searchBlockStep). */
+    private boolean searchBlockShown;
+    /** The search hit's item has been up since the tap: another item after it drops the block. */
+    private boolean searchBlockSeen;
+
+    /** Asks for {@code forId}'s text (track-text); the answer is TextStage's. Never on a rotation or a stage switch. */
+    private void askText(String forId, boolean fromTextStage) {
+        textFromTextStage = fromTextStage;
+        final long opened = SystemClock.elapsedRealtime();
+        detail(forId, () -> {
+            TextStage.Answer answer;
+            long parseMs = 0;
+            try {
+                String reply = media.trackText(forId, 10_000);
+                long t0 = SystemClock.elapsedRealtime();
+                answer = TextStage.Rules.read(reply);
+                parseMs = SystemClock.elapsedRealtime() - t0;
+            } catch (Exception unavailable) {
+                answer = TextStage.Answer.failed(TextStage.Rules.failWhy(unavailable));
+            }
+            final TextStage.Answer a = answer;
+            final long parsed = parseMs;
+            main.post(() -> onTextAnswer(forId, a, parsed, opened));
+        });
+    }
+
+    private void onTextAnswer(String forId, TextStage.Answer a, long parseMs, long opened) {
+        if (!forId.equals(detailFor) || isFinishing()) return;
+        long now = SystemClock.elapsedRealtime();
+        TextStage.Show show = textStage.onAnswer(forId, a, textFromTextStage, parseMs, now);
+        if (show == null) return;
+        String word = textStage.detailWord();
+        Log.i(TAG, "now playing detail: text " + word);
+        note("player.detail", "text", word, "ms", now - opened);
+        if (show == TextStage.Show.COVER || show == TextStage.Show.COVER_WITH_SNACK) {
+            if (stage == Stage.TEXT) {
+                setStage(Stage.ART);
+                if (show == TextStage.Show.COVER_WITH_SNACK) snack(TextWords.NONE);
+            }
+        }
+        // A queued anchor home refused: TextStage dropped this phone's anchors for the item; the timing is home's again.
+        if (a.anchorRefused && show == TextStage.Show.TEXT) snack(TextWords.ANCHOR_REFUSED);
+        render();
+        openAtSearchBlock(forId, show);
+    }
+
+    /** The search hit's item has its text (or has none: the block is dropped). */
+    private void openAtSearchBlock(String forId, TextStage.Show show) {
+        if (searchBlock < 0 || !TextIds.leafCanonical(forId).equals(searchBlockFor)) return;
+        if (show != TextStage.Show.TEXT) { searchBlock = -1; return; }
+        searchBlockShown = true;
+        playSearchBlock();
+    }
+
+    /**
+     * The search hit's block, once its item's text is up and the blocks' starts are known (they
+     * need the item's duration): played from its start, washed in the accent, with the seek
+     * snackbar whose Undo goes back to where the item started (spec 10.3). Once.
+     */
+    private void playSearchBlock() {
+        if (searchBlock < 0) return;
+        String now = textStage.id().isEmpty() ? "" : TextIds.leafCanonical(textStage.id());
+        if (!now.isEmpty() && now.equals(searchBlockFor)) searchBlockSeen = true;
+        switch (TextStage.Rules.searchBlockStep(searchBlockShown, searchBlockSeen, now, searchBlockFor, textStage.starts() != null, starting != null)) {
+            case DROP:
+                searchBlock = -1;
+                searchBlockShown = searchBlockSeen = false;
+                return;
+            case PLAY: {
+                int block = searchBlock;
+                searchBlock = -1;
+                searchBlockShown = searchBlockSeen = false;
+                if (playFromBlock(block)) textStage.reading().wash(block);
+                return;
+            }
+            default:
+                return;
+        }
+    }
+
+    // ── touch on the text (spec 5.4, 4.4) ─────────────────────────────────────
+
+    /**
+     * A tap on a timed block (or Play from here): plays from its start, on this phone or the
+     * screen (an absolute seek, P16), with a tick and 6 s of "Playing from about verse 21 · Undo".
+     * Undo goes back to the position before the tap while the same item plays.
+     */
+    private boolean playFromBlock(int block) {
+        MediaController c = controller;
+        TextModel m = textStage.model();
+        long to = TextStage.Rules.seekTarget(textStage.starts(), block);
+        String words = TextStage.Rules.seekWords(m, block, textStage.hasLocalAnchors());
+        if (c == null || m == null || to < 0 || words == null || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return false;
+        final String item = textStage.id();
+        final String kind = textStage.kind();
+        final String timing = textStage.timingWord();
+        final int pct = TextStage.Rules.blockPct(block, m.blocks.size());
+        final long before = textStage.positionMs();
+        final String where = TextStage.Rules.seekTargetWord(remote());
+        seekText(c, to);
+        textStage.reading().performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "target", where, "undone", false);
+        Log.i(TAG, "text seek block " + block + " (" + pct + "%) on " + where);
+        QueueSnackbar.show(this, words, () -> {
+            MediaController cc = controller;
+            MediaItem now = cc == null ? null : cc.getCurrentMediaItem();
+            long back = TextStage.Rules.undoTarget(item, now == null ? null : now.mediaId, before);
+            if (cc == null || back < 0 || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return;
+            seekText(cc, back);
+            note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "target", where, "undone", true);
+        });
+        return true;
+    }
+
+    /** A seek from the text: held on this phone until the stream catches up, and the text follows again. */
+    private void seekText(MediaController c, long ms) {
+        if (!remote()) localSeek.ask(ms);
+        c.seekTo(ms);
+        clock.reset();
+        textStage.follow("seek");
+        tickPosition();
+    }
+
+    /** Press and hold on a timed block: a sheet titled with its name (spec 5.4). */
+    private void blockSheet(int block) {
+        TextModel m = textStage.model();
+        String title = m == null ? null : m.sheetTitle(block);
+        if (title == null || TextStage.Rules.seekTarget(textStage.starts(), block) < 0) return;
+        net.kckern.daylight.shellkit.ItemSheet.of(this, "NowPlaying")
+                .heading(title, null)
+                .row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play, TextWords.PLAY_FROM_HERE, () -> playFromBlock(block))
+                .row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_flag, TextWords.READING_IS_HERE, () -> readingHere(block))
+                .row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_copy, TextWords.COPY, () -> copyBlock(block))
+                .show();
+    }
+
+    /** Copy: the block's words and where they are from, to the clipboard. */
+    private void copyBlock(int block) {
+        TextModel m = textStage.model();
+        String text = m == null ? null : m.copyText(block);
+        android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (text == null || text.isEmpty() || clip == null) { snack(TextWords.COPY_FAILED); return; }
+        String label = m.sheetTitle(block);
+        try {
+            clip.setPrimaryClip(android.content.ClipData.newPlainText(label == null ? TextWords.COPY : label, text));
+        } catch (SecurityException denied) {
+            Log.w(TAG, "text copy: the clipboard refused (" + denied.getClass().getSimpleName() + ")");
+            snack(TextWords.COPY_FAILED);
+            return;
+        }
+        // Android 13 and later confirm a copy themselves.
+        if (android.os.Build.VERSION.SDK_INT < 33) snack(TextWords.COPIED);
+        note("text.copy", "kind", textStage.kind());
+    }
+
+    /**
+     * The reading is here (spec 4.4): the anchor applies here at once (the mark moves now), then
+     * is posted on the worker. An anchor out of order with the known ones is refused here and
+     * never posted. Home's answer decides the words, and a refusal takes the anchor back.
+     */
+    private void readingHere(int block) {
+        TextStage.Made made = textStage.makeAnchor(block);
+        if (made == null) return;
+        if (!made.accepted) {
+            snack(TextWords.ANCHOR_REFUSED);
+            note("text.anchor.result", "result", "refused", "why", "order", "local", true);
+            Log.i(TAG, "text anchor block " + block + " refused here (out of order)");
+            return;
+        }
+        Log.i(TAG, "text anchor block " + block + " delta " + made.deltaMs);
+        Runnable post = () -> {
+            TextStage.AnchorReply r;
+            try {
+                r = TextStage.Rules.anchorReply(media.textAnchor(made.id, made.block, made.positionMs, made.rev, 10_000));
+            } catch (net.kckern.daylight.api.PayloadPort.NotReadyException absent) {
+                // The request never reached a payload (none attached in time, or the wait was interrupted): nothing will send it
+                r = TextStage.Rules.anchorAbsent();
+            } catch (Exception unanswered) {
+                r = TextStage.Rules.anchorReply(null);   // the payload may still have it: it waits, never refused here
+            }
+            final TextStage.AnchorReply answer = r;
+            main.post(() -> onAnchorReply(made, answer));
+        };
+        try {
+            anchorIo.execute(post);
+        } catch (java.util.concurrent.RejectedExecutionException closing) {
+            Thread t = new Thread(post, "Daylight-nowplaying-anchor");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    private void onAnchorReply(TextStage.Made made, TextStage.AnchorReply r) {
+        textStage.onAnchorReply(made, r);
+        note("text.anchor", "kind", made.kind, "deltaMs", made.deltaMs, "sent", r.sent());
+        if (r.kind == TextStage.AnchorReply.Kind.NOW) note("text.anchor.result", "result", "ok");
+        else if (r.kind == TextStage.AnchorReply.Kind.REFUSED) note("text.anchor.result", "result", "refused", "why", r.why);
+        Log.i(TAG, "text anchor block " + made.block + " " + r.kind.name().toLowerCase(java.util.Locale.ROOT) + (r.why.isEmpty() ? "" : " (" + r.why + ")"));
+        if (!isFinishing()) snack(r.words());
+    }
+
+    /** A short line over the bottom of the screen (shell-kit Snack). */
+    private void snack(String words) {
+        View host = findViewById(android.R.id.content);
+        if (host instanceof FrameLayout && !isFinishing()) net.kckern.daylight.shellkit.Snack.show((FrameLayout) host, theme, words, null, null, 4000);
+    }
+
+    /**
+     * A stage the person chose ({@code how}: button, badge, cover): for a text item a switch
+     * between the text and the cover is remembered for its kind (TextPrefs, stage.text.<kind>).
+     */
+    private void chooseStage(Stage s, String how) {
+        MediaItem item = controller == null ? null : controller.getCurrentMediaItem();
+        String kind = NodeItems.textKind(item);
+        if (TextStage.Rules.savesChoice(how) && !kind.isEmpty() && (s == Stage.TEXT || (s == Stage.ART && stage == Stage.TEXT))) {
+            getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).edit()
+                    .putString(TextPrefs.stageKey(kind), TextStage.Rules.savedWord(kind, s == Stage.TEXT, talkMode)).apply();
+        }
+        setStage(s);
     }
 
     /** One detail question on its own thread, not sent at all when its track is no longer the one shown. */
@@ -2979,7 +3718,9 @@ public class NowPlayingActivity extends Activity {
      */
     private void renderArtwork(Uri uri, boolean hasItem) {
         boolean video = hasItem && isVideo();
-        String key = (uri == null ? "" : uri.toString()) + "|" + hasItem + "|" + target + "|" + video;
+        // A text item with no cover shows the open book (its glyph), not a music note.
+        boolean textItem = hasItem && !NodeItems.textKind(controller == null ? null : controller.getCurrentMediaItem()).isEmpty();
+        String key = (uri == null ? "" : uri.toString()) + "|" + hasItem + "|" + target + "|" + video + "|" + textItem;
         if (key.equals(shownArtwork)) return;
         shownArtwork = key;
         String url = uri == null ? "" : uri.toString();
@@ -2989,7 +3730,9 @@ public class NowPlayingActivity extends Activity {
         Bitmap seen = url.isEmpty() ? null : PlaylistArtwork.cachedAny(url, 900);
         if (seen != null) showArtwork(seen);
         else placeholder(!hasItem ? targetIcon(target)
-                : CoverFace.forItem(video, false) == CoverFace.Face.VIDEO_GLYPH ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_video : R.drawable.daylight_np_note);
+                : CoverFace.forItem(video, false) == CoverFace.Face.VIDEO_GLYPH ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_video
+                : textItem ? R.drawable.daylight_np_text
+                : R.drawable.daylight_np_note);
         if (uri == null) { setAccent(CoverColor.NONE, null); return; }
         if (seen != null && PlaylistArtwork.cached(url, 900) == seen) return;
         artIo.execute(() -> {
@@ -3022,10 +3765,12 @@ public class NowPlayingActivity extends Activity {
             artFrame.setRatio(remoteArtRatio);
         }
         art.setImageBitmap(bitmap);
+        textStage.transport().setCover(new android.graphics.drawable.BitmapDrawable(getResources(), bitmap));
         setAccent(accent, soft);
     }
 
     private void placeholder(int icon) {
+        textStage.transport().setCover(null);
         art.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         art.setImageResource(icon);
         art.setImageTintList(ColorStateList.valueOf(theme.inkMuted));
@@ -3083,9 +3828,12 @@ public class NowPlayingActivity extends Activity {
         crossfade(artFrame, s == Stage.ART);
         crossfade(lyricsView, s == Stage.LYRICS);
         crossfade(queueBox, s == Stage.QUEUE);
+        crossfade(textStage.view(), s == Stage.TEXT);
+        aaButton.setVisibility(s == Stage.TEXT ? View.VISIBLE : View.GONE);
+        syncPictureButton();
         // The queue has the whole stage: the deck gives way to the strip, and comes back when it closes
-        // (in two panes the deck stays beside it).
-        QueueChrome chrome = QueueChrome.of(s == Stage.QUEUE, twoPane);
+        // (in two panes the deck stays beside it). The text in one column has its own compact transport.
+        QueueChrome chrome = QueueChrome.of(s == Stage.QUEUE, s == Stage.TEXT, twoPane);
         deck.setVisibility(chrome.deck ? View.VISIBLE : View.GONE);
         strip.setVisibility(chrome.strip ? View.VISIBLE : View.GONE);
         if (s == Stage.LYRICS) lyricsCover.setImageDrawable(art.getDrawable());
@@ -3094,8 +3842,10 @@ public class NowPlayingActivity extends Activity {
             fillQueue();
             scrollQueueToCurrent();
         }
-        Log.i(TAG, "now playing stage " + s.name().toLowerCase(Locale.ROOT));
-        note("player.stage", "to", s.name().toLowerCase(Locale.ROOT));
+        String word = stageWord(s);
+        Log.i(TAG, "now playing stage " + word);
+        note("player.stage", "to", word);
+        updateKeepScreenOn();
         render();
     }
 
@@ -3378,6 +4128,7 @@ public class NowPlayingActivity extends Activity {
         playShuffle = shuffle;
         playVideo = false;
         playAt = -1;
+        playPaused = false;
         playPending();
         render();
     }
@@ -3399,9 +4150,7 @@ public class NowPlayingActivity extends Activity {
         startIo.execute(() -> {
             String line;
             try {
-                JSONObject request = new JSONObject().put("op", "screen-command").put("device", device)
-                        .put("command", "load").put(how, contentId);
-                if (shuffle) request.put("shuffle", true);
+                JSONObject request = ScreenCommands.load(device, how, contentId, shuffle);
                 JSONObject reply = new JSONObject(media.screenCommand(request, PlayBudget.SCREEN_MS));
                 boolean ok = reply.optBoolean("accepted", false);
                 line = startLine(reply, name);
@@ -3563,8 +4312,104 @@ public class NowPlayingActivity extends Activity {
                     if (id.equals(target)) return;
                     // This phone to a screen while it plays: the screen gets the source; this queue stays, paused.
                     if (!remote() && !LOCAL.equals(id)) QueueVerbs.handOff(this, id, media);
+                    // A screen's text item to This phone: it goes on here from the screen's place (spec 7.7).
+                    Runnable back = remote() && LOCAL.equals(id) ? handBack() : null;
                     switchTo(id, label, snapshot);
+                    if (back != null) back.run();
                 });
+    }
+
+    /**
+     * Read before leaving a screen for This phone: when the screen has a text item, the hand-back that plays it
+     * here at the screen's position (a talk in Watch and read, TalkStage.opening with no screen; spec 7.7). A
+     * playing screen is paused first, as a move to a screen pauses this phone, and the phone starts only once the
+     * screen took the pause; refused or unanswered (a speaker another phone controls), nothing starts here and the
+     * screen's own sentence says why. A paused screen's item starts here paused at its place. Null for anything else.
+     */
+    private Runnable handBack() {
+        MediaController c = controller;
+        MediaItem item = c == null || !c.isConnected() || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        String kind = NodeItems.textKind(item);
+        String playIdHere = TextStage.Rules.handBackId(item == null ? null : item.mediaId, kind);
+        if (playIdHere == null) return null;
+        long duration = c.getDuration() == C.TIME_UNSET ? 0 : c.getDuration();
+        final long at = TextStage.Rules.handBackAt(c.getCurrentPosition(), duration);
+        final boolean screenPlays = c.getPlayWhenReady();
+        final boolean canPause = can(Player.COMMAND_PLAY_PAUSE);
+        final String device = target, name = targetName;
+        MediaMetadata meta = item.mediaMetadata;
+        final String title = meta.title == null ? "" : meta.title.toString();
+        final String art = meta.artworkUri == null ? "" : meta.artworkUri.toString();
+        final boolean longForm = CarControls.longForm(false, kind, "", duration);
+        Log.i(TAG, "hand back a " + kind + " from " + device + " at " + at + " ms" + (screenPlays ? "" : ", paused"));
+        return () -> {
+            if (!screenPlays) {
+                note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", false, "result", "started");
+                playHereAt(playIdHere, title, art, longForm, kind, at, true);
+                return;
+            }
+            if (!canPause) {
+                handBackRefused(kind, at, "Could not send that to " + name);
+                return;
+            }
+            // The pause may take up to PlayBudget.SCREEN_MS: a start the person makes here meanwhile (a new Starting
+            // or a waiting playId: a tap in Now playing or in browse) stands. Known limit: a real recreate (font,
+            // locale, density, process death) inside that window drops the ack, leaving the screen paused and
+            // nothing playing here; one tap recovers.
+            final long madeThen = Starting.made();
+            final String playIdThen = playId;
+            io.execute(() -> {
+                JSONObject reply;
+                try {
+                    reply = new JSONObject(media.screenCommand(ScreenCommands.playWhenReady(device, false), PlayBudget.SCREEN_MS));
+                } catch (Exception failed) {
+                    Log.w(TAG, "hand back: pausing " + device + " failed: " + failed.getClass().getSimpleName());
+                    reply = null;
+                }
+                String refusal = TextStage.Rules.handBackRefusal(reply, name);
+                main.post(() -> {
+                    // Gone meanwhile, or the person picked a screen again: nothing starts here.
+                    if (remote() || isFinishing() || isDestroyed()) {
+                        Log.i(TAG, "hand back: not started, this screen moved on while " + device + " answered");
+                        return;
+                    }
+                    if (refusal != null) { handBackRefused(kind, at, refusal); return; }
+                    if (!TextStage.Rules.handBackStands(madeThen, playIdThen, Starting.made(), playId)) {
+                        note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", true, "screenPaused", "taken", "result", "superseded");
+                        Log.i(TAG, "hand back: not started, a start was made here while " + device + " answered");
+                        return;
+                    }
+                    note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", true, "screenPaused", "taken", "result", "started");
+                    playHereAt(playIdHere, title, art, longForm, kind, at, false);
+                });
+            });
+        };
+    }
+
+    /** The screen did not take the hand-back's pause: nothing starts here, and its own words say why. */
+    private void handBackRefused(String kind, long at, String words) {
+        note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", true, "screenPaused", "refused", "result", "refused");
+        Log.i(TAG, "hand back refused: not started here");
+        snack(words);
+    }
+
+    /** {@link #playHereNow} at a place: a text item handed back from a screen, opened on its text stage; {@code paused}: left paused there. */
+    private void playHereAt(String mediaId, String title, String art, boolean longForm, String textKind, long at, boolean paused) {
+        if (remote() || mediaId == null || mediaId.isEmpty()) return;
+        note("player.start", "how", "hand-back");
+        Starting s = new Starting(LOCAL, mediaId, title, "", art, SystemClock.elapsedRealtime()).withTextKind(textKind);
+        s.longForm = longForm;
+        s.giveUpMs = PlayBudget.giveUpMs(PayloadReady.now(PayloadMedia.PORT).ready());
+        starting = s;
+        main.postDelayed(this::render, Starting.SLOW_MS + 50);
+        main.postDelayed(this::render, s.giveUpMs + 50);
+        playId = mediaId;
+        playShuffle = false;
+        playVideo = false;
+        playAt = at;
+        playPaused = paused;
+        playPending();
+        render();
     }
 
     /** The phone home's cached screens list ({id, name, type} rows) as picker targets. */
@@ -3594,6 +4439,7 @@ public class NowPlayingActivity extends Activity {
                 .item(cover, CoverFace.glyphKind(isVideo(), longForm() ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK),
                         name, remote() ? "On " + targetName : by, kept == null ? "" : net.kckern.daylight.shellkit.KeptIndex.describeNow(kept));
         if (!remote() && (any || SleepTimer.isSet())) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_timer, "Sleep timer", SleepTimer.isSet() ? SleepTimer.describeNow() : "", this::chooseSleep);
+        if (stage == Stage.TEXT) sheet.row(R.drawable.daylight_np_text, "Text size", "", () -> textStage.showSizes(null));
         if (!remote() && !chapters.isEmpty()) sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_progress_bar, "Progress bar",
                 barMode() == BarScope.Mode.BOOK ? "Whole book" : "Chapter", this::chooseBarMode);
         // Keep on this phone: the collection now playing (its list, or the track's album).
@@ -3627,6 +4473,16 @@ public class NowPlayingActivity extends Activity {
         String id = list.contains(":") ? "c:" + list : "p:" + item.mediaId;
         note("download.keep.tap", "fromList", !list.isEmpty());
         CharSequence named = item.mediaMetadata.albumTitle != null ? item.mediaMetadata.albumTitle : item.mediaMetadata.title;
+        // A chapter, a talk, a poem or a hymn: the item or its book, conference or collection (readalong spec 6.1, 12).
+        String textKind = NodeItems.textKind(item);
+        if (!textKind.isEmpty()) {
+            String title = item.mediaMetadata.title == null ? "" : item.mediaMetadata.title.toString();
+            String album = item.mediaMetadata.albumTitle == null ? "" : item.mediaMetadata.albumTitle.toString();
+            Uri art = item.mediaMetadata.artworkUri;
+            KeepFlow.chooseText(this, item.mediaId, title, textKind, KeepChoices.textWhole(textKind, item.mediaId, list),
+                    KeepChoices.textWholeName(textKind, title, album), list, art == null ? "" : art.toString());
+            return;
+        }
         if (longForm()) { KeepFlow.start(this, id, named == null ? "" : named.toString()); return; }
         // Music: this track, or its album (or the playlist it plays from), and mobile data this time when held to Wi-Fi.
         CharSequence track = item.mediaMetadata.title;
@@ -4059,6 +4915,19 @@ public class NowPlayingActivity extends Activity {
         pick.setOnClickListener(v -> openTargets());
         pick.setContentDescription("Choose where to play");
         top.addView(pick, new LinearLayout.LayoutParams(0, -2, 1));
+        // Aa: the text size, on the text stage only (spec 5.5).
+        aaButton = new TextView(this);
+        aaButton.setText("Aa");
+        aaButton.setGravity(Gravity.CENTER);
+        aaButton.setContentDescription("Text size");
+        aaButton.setVisibility(View.GONE);
+        aaButton.setOnClickListener(v -> textStage.showSizes(v));
+        UiTelemetry.tag(aaButton, "text.aa");
+        top.addView(aaButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        // Show picture: a talk's text stage in Read (spec 7.2), beside Aa.
+        pictureButton = icon(R.drawable.daylight_np_picture_show, TextWords.SHOW_PICTURE, 0, this::showPicture);
+        pictureButton.setVisibility(View.GONE);
+        top.addView(pictureButton, top.indexOfChild(aaButton), new LinearLayout.LayoutParams(dp(48), dp(48)));
         padToggle = icon(R.drawable.daylight_np_dpad, "Remote control", 0, () -> showPad(!padShown));
         // The pad does not need the player: it may be the only way to reach the screen.
         padToggle.setOnClickListener(v -> showPad(!padShown));
@@ -4142,7 +5011,7 @@ public class NowPlayingActivity extends Activity {
         lyricsBadge.setCompoundDrawablePadding(dp(Space.S));
         lyricsBadge.setVisibility(View.GONE);
         lyricsBadge.setContentDescription("Show the lyrics");
-        lyricsBadge.setOnClickListener(v -> setStage(Stage.LYRICS));
+        lyricsBadge.setOnClickListener(v -> { if (badgeIsText) chooseStage(Stage.TEXT, "badge"); else setStage(Stage.LYRICS); });
         UiTelemetry.tag(lyricsBadge, "cover.lyrics-badge");
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, dp(36), Gravity.BOTTOM | Gravity.END);
         badgeLp.setMargins(0, 0, dp(Space.M), dp(Space.M));
@@ -4191,6 +5060,32 @@ public class NowPlayingActivity extends Activity {
         queueBox.addView(queueStage.view(), new LinearLayout.LayoutParams(-1, 0, 1));
         queueBox.setVisibility(View.GONE);
         stageBox.addView(queueBox, intoMargin());
+        // The text stage of a text item: its header, the text and (one column) the compact transport.
+        textStage = new TextStage(this, new TextStage.Host() {
+            @Override public void askText(String id) { if (id.equals(detailFor)) NowPlayingActivity.this.askText(id, textFromTextStage); }
+            @Override public void note(String name, Object... kv) { NowPlayingActivity.this.note(name, kv); }
+            @Override public void onBlockTap(int block) { playFromBlock(block); }
+            @Override public void onBlockHold(int block, View anchor) { blockSheet(block); }
+            @Override public void onReadingHere(int block) { readingHere(block); }
+            @Override public boolean playWhenReady() { MediaController c = controller; return c == null || c.getPlayWhenReady(); }
+        }, compactControls());
+        textStage.view().setVisibility(View.GONE);
+        stageBox.addView(textStage.view(), new FrameLayout.LayoutParams(-1, -1));
+        // A talk's picture in Watch and read (TalkPicture): docked in the text stage, beside it in two panes (placeTalkPicture).
+        talkPicture = new TalkPicture(this, new TalkPicture.Host() {
+            @Override public void onHide() { if (controller != null) hidePicture(); }
+            @Override public void onFullscreen() { if (controller != null) pictureFullscreen(); }
+            @Override public void onTapPicture() { if (controller != null) playPauseTapped(); }
+            @Override public void onTryAgain() { retryVideo(); }
+        });
+        talkPicture.setVisibility(View.GONE);
+        textStage.dock().addView(talkPicture, new FrameLayout.LayoutParams(-1, -2));
+        sideCover = new ImageView(this);
+        sideCover.setAdjustViewBounds(true);
+        sideCover.setMaxHeight(dp(240));
+        sideCover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        sideCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        sideCover.setVisibility(View.GONE);
         startBox = new ScrollView(this);
         startBox.setVerticalScrollBarEnabled(false);
         startList = new LinearLayout(this);
@@ -4249,6 +5144,7 @@ public class NowPlayingActivity extends Activity {
                     if (!remote()) localSeek.ask(to);
                     c.seekTo(to);
                     clock.reset();
+                    textStage.follow("seek");
                 }
             }
             @Override public void onStep(int direction) {
@@ -4316,14 +5212,10 @@ public class NowPlayingActivity extends Activity {
         transport.setGravity(Gravity.CENTER);
         leftEdgeBox = edgeBox(true);
         rightEdgeBox = edgeBox(false);
-        prev = icon(R.drawable.daylight_np_previous, "Previous", 0, () -> { if (!chapterSkip(false)) controller.seekToPrevious(); clock.reset(); });
-        playPause = icon(R.drawable.daylight_np_play, "Play", 0, () -> {
-            if (starting != null) { if (active(controller)) controller.pause(); return; }
-            if (active(controller)) controller.pause();
-            else { if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare(); controller.play(); }
-        });
+        prev = icon(R.drawable.daylight_np_previous, "Previous", 0, this::previousTapped);
+        playPause = icon(R.drawable.daylight_np_play, "Play", 0, this::playPauseTapped);
         playPause.setPadding(dp(Space.XL), dp(Space.XL), dp(Space.XL), dp(Space.XL));
-        next = icon(R.drawable.daylight_np_next, "Next", 0, () -> { skipNext(); clock.reset(); });
+        next = icon(R.drawable.daylight_np_next, "Next", 0, this::nextTapped);
         prev.setPadding(dp(Space.L), dp(Space.L), dp(Space.L), dp(Space.L));
         next.setPadding(dp(Space.L), dp(Space.L), dp(Space.L), dp(Space.L));
         // Only the play disc is a fixed size; the others share what is left, so the row fits
@@ -4345,6 +5237,9 @@ public class NowPlayingActivity extends Activity {
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         queueButton = icon(R.drawable.daylight_np_queue, "Queue", 0, () -> setStage(stage == Stage.QUEUE ? Stage.ART : Stage.QUEUE));
         lyricsButton = icon(R.drawable.daylight_np_lyrics, "Lyrics", 0, () -> setStage(stage == Stage.LYRICS ? Stage.ART : Stage.LYRICS));
+        textButton = icon(R.drawable.daylight_np_text, TextWords.TEXT, 0, () -> chooseStage(stage == Stage.TEXT ? Stage.ART : Stage.TEXT, "button"));
+        textButton.setVisibility(View.GONE);
+        UiTelemetry.tag(textButton, "player.text");
         shuffleButton = icon(R.drawable.daylight_np_shuffle, "Shuffle", 0, () -> controller.setShuffleModeEnabled(!controller.getShuffleModeEnabled()));
         moreButton = icon(R.drawable.daylight_np_more, "More", 0, this::openMore);
         speedButton = new TextView(this);
@@ -4361,6 +5256,7 @@ public class NowPlayingActivity extends Activity {
             FrameLayout slot = new FrameLayout(this);
             slot.addView(b, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
             if (b == shuffleButton) slot.addView(speedButton, new FrameLayout.LayoutParams(dp(64), dp(48), Gravity.CENTER));
+            if (b == lyricsButton) slot.addView(textButton, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
             bottom.addView(slot, new LinearLayout.LayoutParams(0, dp(52), 1));
         }
         LinearLayout.LayoutParams bottomLp = new LinearLayout.LayoutParams(-1, -2);
@@ -4387,14 +5283,63 @@ public class NowPlayingActivity extends Activity {
         return lp;
     }
 
+    // The transport's handlers: the deck's row and the text stage's compact transport run the same ones.
+
+    private void playPauseTapped() {
+        if (starting != null) { if (active(controller)) controller.pause(); return; }
+        if (active(controller)) controller.pause();
+        else { if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare(); controller.play(); }
+    }
+
+    private void previousTapped() {
+        if (!chapterSkip(false)) controller.seekToPrevious();
+        clock.reset();
+    }
+
+    private void nextTapped() {
+        skipNext();
+        clock.reset();
+    }
+
+    /** ±10 s; the text follows the reading again (spec 5.3). */
+    private void jump(boolean forward) {
+        if (forward) controller.seekForward(); else controller.seekBack();
+        clock.reset();
+        textStage.follow("seek");
+    }
+
+    /** The compact transport's buttons: the deck's handlers, behind the same guard as the deck's icons. */
+    private CompactTransport.Host compactControls() {
+        return new CompactTransport.Host() {
+            @Override public void playPause() { guarded(NowPlayingActivity.this::playPauseTapped); }
+            @Override public void back10() { if (can(Player.COMMAND_SEEK_BACK)) guarded(() -> jump(false)); }
+            @Override public void forward10() { if (can(Player.COMMAND_SEEK_FORWARD)) guarded(() -> jump(true)); }
+            @Override public void previous() { guarded(NowPlayingActivity.this::previousTapped); }
+            @Override public void next() { guarded(NowPlayingActivity.this::nextTapped); }
+            @Override public void speed(View anchor) { if (controller != null) chooseSpeed(); }
+            @Override public void cover() { chooseStage(Stage.ART, "cover"); }
+            @Override public void seekTo(long ms) {
+                MediaController c = controller;
+                if (c == null || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return;
+                if (!remote()) localSeek.ask(ms);
+                c.seekTo(ms);
+                clock.reset();
+                note("player.scrub", "from", "text");
+                textStage.follow("seek");
+            }
+        };
+    }
+
+    private void guarded(Runnable action) {
+        if (controller == null) return;
+        try { action.run(); } catch (RuntimeException e) { Log.w(TAG, "now playing: " + e.getClass().getSimpleName()); }
+    }
+
     /** Back and forward 10 s for long items: the icon with "10" over it. */
     private FrameLayout edgeBox(boolean left) {
         FrameLayout box = new FrameLayout(this);
         ImageButton b = icon(left ? R.drawable.daylight_np_replay : R.drawable.daylight_np_forward,
-                left ? "Back 10 seconds" : "Forward 10 seconds", 0, () -> {
-                    if (left) controller.seekBack(); else controller.seekForward();
-                    clock.reset();
-                });
+                left ? "Back 10 seconds" : "Forward 10 seconds", 0, () -> jump(!left));
         box.addView(b, new FrameLayout.LayoutParams(-1, -1));
         TextView number = new TextView(this);
         number.setText("10");
@@ -4564,6 +5509,11 @@ public class NowPlayingActivity extends Activity {
         qualityLine.setLetterSpacing(0.04f);
         // Status lines are muted (rule 4: the accent is not a text colour); a failure keeps attention.
         t.style(status, Type.LABEL, t.inkMuted, false);
+        // The text stage: the page's surface (paper by day, night by night), the cover's accent for the mark.
+        textStage.setTheme(base, t, coverAccent);
+        t.style(aaButton, Type.LABEL, t.ink, true);
+        if (pictureButton != null) pictureButton.setImageTintList(ColorStateList.valueOf(t.ink));
+        aaButton.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
         // The big button: a disc of the cover's color, the glyph readable on it.
         int disc = ThemeColors.mix(t.background, t.primary, t.dark ? 0.55 : 0.85);
         playPause.setBackground(DaylightTheme.round(disc, dp(42)));
@@ -4586,7 +5536,7 @@ public class NowPlayingActivity extends Activity {
         for (TextView n : new TextView[] { leftEdgeNumber, rightEdgeNumber }) {
             t.style(n, Type.CAPTION, t.ink, true);
         }
-        for (ImageButton b : new ImageButton[] { queueButton, lyricsButton, shuffleButton, moreButton, repeatButton, outputButton, padToggle, close }) {
+        for (ImageButton b : new ImageButton[] { queueButton, lyricsButton, textButton, shuffleButton, moreButton, repeatButton, outputButton, padToggle, close }) {
             b.setBackground(t.pressable(DaylightTheme.round(0x00000000, dp(24))));
         }
         // The row's icons that render() does not tint through toggle(): their vector is black.

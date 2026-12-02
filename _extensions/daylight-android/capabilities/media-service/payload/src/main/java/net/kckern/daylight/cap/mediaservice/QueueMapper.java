@@ -39,8 +39,11 @@ final class QueueMapper {
     static Track fromItem(JSONObject item, Backend backend, String session) {
         if (item == null) return null;
         String kind = Json.str(item, "mediaType");
-        boolean video = "video".equals(kind) || "hls_video".equals(kind);
-        if (!video && !"audio".equals(kind)) return null;
+        JSONObject meta = item.optJSONObject("metadata");
+        // A spoken item with a picture (a talk): its mp4 is played, but it is not a video.
+        boolean picture = isPicture(item);
+        boolean video = !picture && ("video".equals(kind) || "hls_video".equals(kind));
+        if (!picture && !video && !"audio".equals(kind)) return null;
         String id = id(item);
         String url;
         String raw = mediaUrl(item);
@@ -54,16 +57,44 @@ final class QueueMapper {
         if (url.contains(PLEX_STREAM) && !hasParam(url, "session")) {
             url += (url.indexOf('?') >= 0 ? "&" : "?") + "session=" + ContentPath.encode(session);
         }
-        JSONObject meta = item.optJSONObject("metadata");
         Track t = new Track(id, url, Json.first(Json.str(item, "title"), "Untitled"),
-                Json.first(Json.str(item, "artist"), Json.str(meta, "artist"), Json.str(item, "grandparentTitle")),
+                Json.first(Json.str(item, "artist"), Json.str(meta, "artist"), Json.str(item, "grandparentTitle"),
+                        Json.str(meta, "speaker")),
                 Json.first(Json.str(item, "album"), Json.str(meta, "album"), Json.str(item, "parentTitle")),
                 BrowseTree.art(backend, Json.str(item, "thumbnail")), Json.str(item, "listId"),
                 Json.seconds(item, "duration"), fileVersion(item)).longForm(item.optBoolean("resumable", false));
         // The item's own format, else its media type (both say "hls_video" for Plex's HLS).
         if (video) t.video(Json.first(Json.str(item, "format"), "hls_video".equals(kind) ? kind : "", Json.str(meta, "format"),
                 Json.str(meta, "contentFormat"), kind));
+        // Read from home's one field; never inferred from an id or a media type.
+        t.text(Json.str(meta, "textKind"));
+        if (picture) t.picture();
+        // When home heard its resume position (spec 5.9): only beside one.
+        if (resumeMs(item) > 0) t.lastPlayedAtMs = lastPlayedAtMs(item);
         return t;
+    }
+
+    /**
+     * An answer's {@code lastPlayedAt} as epoch ms; 0 when absent or not a time. Home always writes it ISO 8601
+     * with the household offset ({@code 2026-11-26T21:15:00-08:00}); a stamp without an offset (a bare
+     * {@code lastPlayed}) is not read, since the phone does not know home's zone.
+     */
+    static long lastPlayedAtMs(JSONObject item) {
+        String iso = Json.str(item, "lastPlayedAt");
+        if (iso.isEmpty() || iso.length() > 40) return 0;
+        try { return Math.max(0, java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()); }
+        catch (RuntimeException notATime) { return 0; }
+    }
+
+    /**
+     * Whether an item is a spoken item with a picture (a talk): {@code metadata.picture} and a
+     * progressive {@code video} media type. The media type is required on purpose: home serves a
+     * talk as its mp4 only, and {@link Track#picture()} sets the MIME {@code video/mp4}, which
+     * would be wrong on an HLS stream or an mp3 rendition.
+     */
+    static boolean isPicture(JSONObject item) {
+        JSONObject meta = item == null ? null : item.optJSONObject("metadata");
+        return meta != null && meta.optBoolean("picture", false) && "video".equals(Json.str(item, "mediaType"));
     }
 
     /**
@@ -123,10 +154,12 @@ final class QueueMapper {
      * Both are seconds. The player always seeks there itself: an audio stream is the file
      * (byte ranges), and a server-side start (an older backend's offset= on the URL, which
      * fromItem strips) would make the player's clock, and every progress report, count
-     * from 0 instead of the real place.
+     * from 0 instead of the real place. An item whose source said {@code resume: false} starts at 0.
      */
     static long resumeMs(JSONObject item) {
         if (item == null) return 0;
+        // The source said not to resume (a queue item's resume:false): the beginning, as the web Player starts it.
+        if (item.has("resume") && !item.optBoolean("resume", true)) return 0;
         long at = Json.seconds(item, "resume_position");
         if (at == 0 && item.optBoolean("resumable", false)) at = Json.seconds(item, "resumePosition");
         String mediaUrl = mediaUrl(item);

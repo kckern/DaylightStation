@@ -17,7 +17,8 @@ async function loadPrefixMap() {
       hymn: 'singalong:hymn',
       primary: 'singalong:primary',
       scripture: 'readalong:scripture',
-      talk: 'readalong:talks',
+      // talk: is its own source (local-content); readalong:talks/… answers the same item.
+      talk: 'talk:',
       poem: 'readalong:poetry'
     };
   }
@@ -35,8 +36,10 @@ export async function resolvePlayParams(params) {
   // Check legacy params
   for (const [legacyKey, canonicalPrefix] of Object.entries(prefixMap)) {
     if (params[legacyKey]) {
+      // "source:" maps the value straight on; "source:path" joins it with a slash.
+      const sep = canonicalPrefix.endsWith(':') ? '' : '/';
       return {
-        contentId: `${canonicalPrefix}/${params[legacyKey]}`
+        contentId: `${canonicalPrefix}${sep}${params[legacyKey]}`
       };
     }
   }

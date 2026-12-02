@@ -143,11 +143,14 @@ function latestPerContent(records) {
   return out;
 }
 
-function baseEntry(record) {
+function baseEntry(record, lastPlayedAt = null) {
+  const zoned = typeof lastPlayedAt === 'function' && record.lastPlayed ? lastPlayedAt(record.lastPlayed) : null;
   return {
     contentId: record.contentId,
     namespaceId: record.namespaceId ?? null,
     lastPlayed: record.lastPlayed ?? null,
+    // The same moment, ISO with the household offset (a client reads it without knowing the zone).
+    ...(zoned ? { lastPlayedAt: zoned } : {}),
     playhead: Number(record.playhead) || 0,
     duration: Number(record.duration) || 0,
     percent: spotPercent(record),
@@ -168,7 +171,12 @@ function baseEntry(record) {
  */
 export const PLAYS_PER_ENTRY = 5;
 
-export function buildHouseholdRecent(records, { removed = {}, limit = 50, plays = [] } = {}) {
+/**
+ * `lastPlayedAt`: (stored stamp) => that moment as ISO with the household offset, or null. When
+ * given, each entry carries `lastPlayedAt` beside `lastPlayed` (the phone steps back on resume by
+ * the time away, readalong spec 5.9). Absent: no entry has it.
+ */
+export function buildHouseholdRecent(records, { removed = {}, limit = 50, plays = [], lastPlayedAt = null } = {}) {
   const playsById = new Map();
   for (const row of [...(plays || [])].sort((a, b) => (Date.parse(b.startedAt) || 0) - (Date.parse(a.startedAt) || 0))) {
     if (!row?.contentId || !row.deviceId) continue;
@@ -187,7 +195,7 @@ export function buildHouseholdRecent(records, { removed = {}, limit = 50, plays 
     .slice(0, Math.max(0, limit))
     .map((r) => {
       const rows = playsById.get(r.contentId) || [];
-      const entry = { ...baseEntry(r), spots: allSpotsOf(r) };
+      const entry = { ...baseEntry(r, lastPlayedAt), spots: allSpotsOf(r) };
       if (!entry.playedOn && rows.length) entry.playedOn = playedOnOf(rows[0].deviceId);
       entry.plays = rows.slice(0, PLAYS_PER_ENTRY).map((row) => ({
         ...playedOnOf(row.deviceId),

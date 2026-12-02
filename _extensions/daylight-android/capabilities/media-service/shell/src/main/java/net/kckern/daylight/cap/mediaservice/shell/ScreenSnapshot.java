@@ -43,6 +43,20 @@ final class ScreenSnapshot {
         /** A playlist item's place (the queue item's {@code playlist:{id,index,count,title}}): count 0 when it is not one. */
         String playlistId = "", playlistTitle = "";
         int playlistIndex, playlistCount;
+        /**
+         * The item's text kind (scripture, talk, poem, hymn) or "". The snapshot carries no {@code textKind},
+         * so it is read from the id by home's own rule ({@link TextIds#kindOf}). A text item is never a video
+         * here: the phone shows its text following the screen, never a picture (spec 7.7).
+         */
+        final String textKind;
+        /** A talk: a spoken item with a picture (the screen shows it; the phone does not). */
+        final boolean picture;
+
+        /**
+         * The id the phone knows this item by: a text item's canonical id (a legacy id on the screen asks its
+         * text, and warms it, under the same id as everywhere else), any other item's own id.
+         */
+        String mediaId() { return textKind.isEmpty() ? contentId : TextIds.leafCanonical(contentId); }
 
         Entry(String queueItemId, String contentId, String title, String thumbnail, long durationMs) {
             this(queueItemId, contentId, title, thumbnail, durationMs, "", "", "");
@@ -56,7 +70,9 @@ final class ScreenSnapshot {
             this.thumbnail = thumbnail;
             this.durationMs = durationMs;
             this.format = format == null ? "" : format;
-            this.video = isVideoFormat(this.format) || (contentId != null && contentId.startsWith("share:"));
+            this.textKind = TextIds.kindOf(contentId);
+            this.picture = "talk".equals(textKind);
+            this.video = textKind.isEmpty() && (isVideoFormat(this.format) || (contentId != null && contentId.startsWith("share:")));
             this.channel = channel == null ? "" : channel;
             this.provider = provider == null ? "" : provider;
         }

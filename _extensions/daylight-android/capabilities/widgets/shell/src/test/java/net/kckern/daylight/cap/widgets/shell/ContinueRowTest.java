@@ -34,4 +34,11 @@ public class ContinueRowTest {
         assertEquals("Review 1 older item", ContinueRow.reviewLabel(1));
         assertEquals("Review 3 older items", ContinueRow.reviewLabel(3));
     }
+
+    @Test public void aTextCollectionSaysItsChapterAsThePayloadWordsIt() throws Exception {
+        JSONObject row = new JSONObject().put("title", "Alma").put("subtitle", "Book of Mormon").put("partIndex", 32).put("partCount", 63)
+                .put("remainingSec", 90_000).put("textLine", "Chapter 32 of 63 · 6 min left in chapter");
+        assertEquals("Chapter 32 of 63 · 6 min left in chapter", ContinueRow.progress(row));
+        assertEquals("Book of Mormon · Chapter 32 of 63 · 6 min left in chapter", ContinueRow.line(row));
+    }
 }

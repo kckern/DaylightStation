@@ -50,6 +50,8 @@ public final class NowPlayingNote {
         public final String listId;
         /** The item shows a picture (a video): with no cover, the bar draws a video glyph, never a note. */
         public final boolean video;
+        /** Home's text kind (scripture, talk, poem, hymn) for a text item, else "": with no cover, the bar draws the book. */
+        public final String textKind;
         final long at;
 
         public Entry(String target, String targetName, String title, String artist, String artworkUrl,
@@ -81,6 +83,14 @@ public final class NowPlayingNote {
         public Entry(String target, String targetName, String title, String artist, String artworkUrl,
                      boolean playing, boolean canNext, long positionMs, long durationMs, long reportedAt,
                      Transport transport, boolean starting, String detail, String mediaId, String listId, boolean video) {
+            this(target, targetName, title, artist, artworkUrl, playing, canNext, positionMs, durationMs, reportedAt, transport, starting, detail,
+                    mediaId, listId, video, "");
+        }
+
+        public Entry(String target, String targetName, String title, String artist, String artworkUrl,
+                     boolean playing, boolean canNext, long positionMs, long durationMs, long reportedAt,
+                     Transport transport, boolean starting, String detail, String mediaId, String listId, boolean video, String textKind) {
+            this.textKind = textKind == null ? "" : textKind;
             this.video = video;
             this.mediaId = mediaId == null ? "" : mediaId;
             this.listId = listId == null ? "" : listId;
@@ -154,7 +164,7 @@ public final class NowPlayingNote {
         if (!e.starting && e.detail.isEmpty() && before != null && !before.detail.isEmpty() && before.title.equals(e.title)
                 && before.mediaId.equals(e.mediaId)) {
             e = new Entry(e.target, e.targetName, e.title, e.artist, e.artworkUrl, e.playing, e.canNext, e.positionMs, e.durationMs,
-                    e.reportedAt, e.transport, false, before.detail, e.mediaId, e.listId);
+                    e.reportedAt, e.transport, false, before.detail, e.mediaId, e.listId, e.video, e.textKind);
         }
         Entry next = e.title.isEmpty() ? null : e;
         if (same(before, next)) return false;
@@ -287,7 +297,7 @@ public final class NowPlayingNote {
             String c = chapter == null ? "" : chapter;
             if (e == null || e.detail.equals(c)) return;
             changed = apply(new Entry(e.target, e.targetName, e.title, e.artist, e.artworkUrl, e.playing, e.canNext, e.positionMs,
-                    e.durationMs, e.reportedAt, e.transport, e.starting, c, e.mediaId, e.listId));
+                    e.durationMs, e.reportedAt, e.transport, e.starting, c, e.mediaId, e.listId, e.video, e.textKind));
         }
         if (changed) tell();
     }

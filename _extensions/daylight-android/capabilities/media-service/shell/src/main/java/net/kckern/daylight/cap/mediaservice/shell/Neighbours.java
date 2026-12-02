@@ -53,7 +53,8 @@ final class Neighbours {
             if (kind.isEmpty()) kind = defaultKind;
             if (!MediaKind.detail(kind)) continue;
             if (id.equals(at)) atFamily = family(kind);
-            all.add(new Entry(id, r.optString("title", ""), r.optString("subtitle", ""), r.optString("artUrl", ""), kind));
+            // A text library row names the page it opens by its own by-line (a book's volume), not its row line.
+            all.add(new Entry(id, r.optString("title", ""), r.optString("byline", r.optString("subtitle", "")), r.optString("artUrl", ""), kind));
         }
         if (atFamily == null) return NONE;
         List<Entry> out = new ArrayList<>();

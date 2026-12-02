@@ -3,8 +3,22 @@ import { sequenceQueue } from '../domain/utils/stationSequence.mjs';
 /** What an audio library may hold (play_on_demand.library_kinds). */
 const AUDIO_LIBRARY_KINDS = new Set(['music', 'books', 'talks']);
 
+/** How often one text collection's failure is logged. */
+const TEXT_FAILURE_LOG_MS = 60 * 1000;
+
+/** The Read along rows when play_on_demand.text_collections names none (spec 8.1). */
+const DEFAULT_TEXT_COLLECTIONS = Object.freeze([
+  { id: 'text:scripture', title: 'Scripture' },
+  { id: 'text:talk/ldsgc', title: 'General Conference' },
+  { id: 'text:hymn', title: 'Hymns' },
+  { id: 'text:poem', title: 'Poems' },
+]);
+
 /** Semantic content resolution facade for display, info, and queue queries. */
 export class ContentAccessService {
+  /** Text collection id → when its failure was last logged. */
+  #textFailureLoggedAt = new Map();
+
   /**
    * @param {Object} deps
    * @param {Object} [deps.sequenceStore] - ISequenceStore; station sequences apply only when present
@@ -99,6 +113,44 @@ export class ContentAccessService {
     });
   }
 
+  /**
+   * The phone's Read along section (spec 8.1): `play_on_demand.text_collections` (an
+   * ordered `{id, title}` list of `text:` ids; a row without a title takes the default
+   * row's) or the four defaults. A row is answered only when its level has items, with
+   * `count` = how many; one that does not resolve, is empty or fails is left out.
+   * @returns {Promise<Array<{id: string, title: string, kind: 'collection', count: number}>>}
+   */
+  async textCollections() {
+    const configured = this.audioListConfig()?.text_collections;
+    const defaults = new Map(DEFAULT_TEXT_COLLECTIONS.map(row => [row.id, row.title]));
+    const entries = Array.isArray(configured) ? configured : DEFAULT_TEXT_COLLECTIONS;
+    const rows = entries.flatMap((entry) => {
+      const id = typeof entry === 'string' ? entry : entry?.id;
+      if (typeof id !== 'string' || !id.startsWith('text:')) return [];
+      const title = (typeof entry?.title === 'string' && entry.title.trim()) || defaults.get(id);
+      return title ? [{ id, title }] : [];
+    });
+    const answered = await Promise.all(rows.map(async (row) => {
+      try {
+        const resolution = this.resolver.resolve(row.id);
+        if (!resolution) return null;
+        const list = await this.catalog.getList(resolution, row.id);
+        const items = Array.isArray(list) ? list : list?.items ?? [];
+        return items.length ? { ...row, kind: 'collection', count: items.length } : null;
+      } catch (error) {
+        // Once a minute per collection: the phone asks this on every library open.
+        const now = Date.now();
+        const last = this.#textFailureLoggedAt.get(row.id);
+        if (last == null || now - last >= TEXT_FAILURE_LOG_MS) {
+          this.#textFailureLoggedAt.set(row.id, now);
+          this.logger?.warn?.('queue.catalog.text_collection_failed', { id: row.id, error: error?.message });
+        }
+        return null;
+      }
+    }));
+    return answered.filter(Boolean);
+  }
+
   async audioListCatalog({ source, skip, take }) {
     const id = source.includes(':') ? source : `${source}:`;
     if (!this.audioListSources().some(entry => entry.id === id)) return null;
@@ -171,6 +223,13 @@ export class ContentAccessService {
   async #projectAudio(items) {
     const audioItems = [];
     for (const item of items) {
+      // A talk: spoken, with a picture (spec 7.1, B5). Kept whole (mp4 url, video,
+      // resumable) so the phone can listen and still show the picture; never an
+      // audio rendition, which would drop the resume spot.
+      if (item.metadata?.picture === true) {
+        if (item.mediaUrl) audioItems.push(item);
+        continue;
+      }
       if (item.mediaType === 'audio' && item.mediaUrl) {
         audioItems.push(item);
       } else if (['video', 'hls_video', 'dash_video'].includes(item.mediaType)) {
@@ -196,7 +255,10 @@ export class ContentAccessService {
    * never bury the jingle. Fails open: any fault returns the plain queue.
    */
   async #orderQueue(playables, source, finalId, shuffle) {
-    const plain = () => this.queueService.resolveQueue(playables, source, { shuffle });
+    // A source may mark its playables an ordered work (a scripture book, a conference:
+    // TextCollectionAdapter): kept in order with a start, whatever the library kinds say.
+    const ordered = playables?.orderedWork === true ? { ordered: true } : {};
+    const plain = () => this.queueService.resolveQueue(playables, source, { shuffle, ...ordered });
     let sequence = null;
     try {
       if (Array.isArray(playables) && playables.length) sequence = this.sequenceStore?.lookup(finalId) ?? null;

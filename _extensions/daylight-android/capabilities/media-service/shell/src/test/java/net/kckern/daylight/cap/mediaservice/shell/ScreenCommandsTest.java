@@ -153,4 +153,30 @@ public class ScreenCommandsTest {
         assertEquals("Office isn\u2019t playing anything", ScreenPlayer.commandLine(new JSONObject(
                 "{\"ok\":false,\"status\":502,\"code\":\"PLAYBACK_OWNER_UNAVAILABLE\"}"), "Office"));
     }
+
+    /** Play on for a talk sends its canonical talk: id, so the screen gets the video (spec 7.7). */
+    @Test public void aLoadKeepsATalksCanonicalId() {
+        JSONObject load = ScreenCommands.load("office-tv", "play", "talk:ldsgc/ldsgc202510/12", false);
+        assertEquals("screen-command", load.optString("op"));
+        assertEquals("office-tv", load.optString("device"));
+        assertEquals("load", load.optString("command"));
+        assertEquals("talk:ldsgc/ldsgc202510/12", load.optString("play"));
+        assertFalse(load.has("queue"));
+        assertFalse(load.has("shuffle"));
+        // An older id for the same talk goes as the canonical one; anything not text goes as it is.
+        assertEquals("talk:ldsgc/ldsgc202510/12", ScreenCommands.load("d", "play", "readalong:talks/ldsgc202510/12", false).optString("play"));
+        assertEquals("singalong:hymn/5", ScreenCommands.load("d", "play", "hymn:5", false).optString("play"));
+        assertEquals("plex:7", ScreenCommands.load("d", "play", "plex:7", false).optString("play"));
+        JSONObject list = ScreenCommands.load("d", "queue", "text:talk/ldsgc/ldsgc202510", true);
+        assertEquals("text:talk/ldsgc/ldsgc202510", list.optString("queue"));
+        assertTrue(list.optBoolean("shuffle"));
+    }
+
+    /** A text container goes to the screen as it is: only one item's id is made canonical. */
+    @Test public void aLoadPassesAContainerAsItIs() {
+        assertEquals("talk:ldsgc202510", ScreenCommands.load("d", "queue", "talk:ldsgc202510", false).optString("queue"));
+        assertEquals("scripture:nt", ScreenCommands.load("d", "queue", "scripture:nt", false).optString("queue"));
+        assertEquals("readalong:poetry/remedy", ScreenCommands.load("d", "queue", "readalong:poetry/remedy", false).optString("queue"));
+        assertEquals("talk:ldsgc/ldsgc202510", ScreenCommands.load("d", "play", "talk:ldsgc/ldsgc202510", false).optString("play"));
+    }
 }

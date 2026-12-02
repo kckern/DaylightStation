@@ -1,4 +1,10 @@
 import { createContentRouter } from "../api/content.mjs";
+import { createTextRouter } from "../api/text.mjs";
+import { TextService } from "../application/text/TextService.mjs";
+import { TextBrowseService } from "../application/text/TextBrowseService.mjs";
+import { YamlTextAnchorStore } from "../adapters/persistence/YamlTextAnchorStore.mjs";
+import { NullTextAnchorStore } from "../adapters/persistence/NullTextAnchorStore.mjs";
+import { createManifestTiming } from "../adapters/text/manifestTiming.mjs";
 import { ContentAliasCatalogService } from "../application/services/ContentAliasCatalogService.mjs";
 import { RegistryContentCatalogGateway } from "../adapters/RegistryContentCatalogGateway.mjs";
 import { ListNameCatalog } from "../adapters/providers/list/ListNameCatalog.mjs";
@@ -61,6 +67,8 @@ export function createContentQueryContext({ prefixAliases, registry, logger, con
     aliasResolver,
     deadline: new NodePromiseDeadline(),
     ...CONTENT_SEARCH_BUDGET,
+    // A text search result's book, conference or collection (metadata.listId, readalong B14).
+    textContainerOf: (id) => registry.get('text')?.containerOf?.(id) ?? null,
   });
 
   // Create SiblingsService for sibling resolution
@@ -116,4 +124,38 @@ export function createContentQueryRouter({ cacheBasePath, composePresentationUse
         logger,
         contentAliasCatalog: new ContentAliasCatalogService({ aliases: aliasResolver, discovery: contentDiscovery }),
       });
+}
+
+/**
+ * The readalong text route (`/api/v1/text`, spec 4.2, 8.2): TextService over the content
+ * catalog, anchors in the household tree (`history/text-anchors/...`), lead-in and
+ * tail from the collection manifests under `<dataPath>/content`; TextBrowseService for
+ * the browse levels of the text: source.
+ *
+ * @param {object} deps
+ * @param {object} deps.contentCatalog the content catalog gateway (createContentQueryContext)
+ * @param {{getHouseholdPath:(rel:string)=>string}} deps.configService household paths for anchors
+ * @param {string} deps.dataPath the data root (the content dir is `<dataPath>/content`)
+ * @param {object} [deps.logger]
+ */
+export function createTextApi({ contentCatalog, configService, dataPath, logger }) {
+  const textLogger = logger?.child?.({ module: 'text' }) ?? logger;
+  // With no household path there is nowhere to keep anchors: a null store answers no
+  // anchors (no warning on every read) and refuses saves (an anchor post answers failed).
+  let anchorStore;
+  if (typeof configService?.getHouseholdPath === 'function') {
+    anchorStore = new YamlTextAnchorStore({ resolvePath: (rel) => `${configService.getHouseholdPath(rel)}.yml` });
+  } else {
+    anchorStore = new NullTextAnchorStore();
+    textLogger?.warn?.('text.anchor.store-unavailable', { reason: 'no household path' });
+  }
+  const textService = new TextService({
+    contentCatalog,
+    anchorStore,
+    manifestTiming: dataPath ? createManifestTiming(path.join(dataPath, 'content'), { logger: textLogger }) : null,
+    logger: textLogger,
+  });
+  // The Read along library (spec 8.2): levels of the text: source.
+  const textBrowse = new TextBrowseService({ contentCatalog, logger: textLogger });
+  return { textService, textBrowse, textRouter: createTextRouter({ textService, textBrowse, logger: textLogger }) };
 }

@@ -1,4 +1,5 @@
 import React from "react";
+import { SCRIPTURE_MARKS, cleanScriptureLine } from "@shared-contracts/media/scriptureMarks.mjs";
 
 
 export function convertVersesToScriptureData(verses) {
@@ -60,24 +61,16 @@ export function convertVersesToScriptureData(verses) {
     }
 
     // Split the text by recognized markers
-    const tokens = text.split(/(§¶|¶|▼|◄|\/|_)/);
+    const tokens = text.split(SCRIPTURE_MARKS);
     let currentLineText = "";
     let currentLineIndent = false;
-
-    const processLine = (line) => {
-      // Handle line processing here if needed
-      line = line.trim().replace(/｢\d+｣/g, "");
-      // make uppercase whole word small caps
-      line = line.replace(/｟(.*?)｠/g, (_, match) => ` ${match.toUpperCase()}`);
-      return line;
-    }
 
     // Helper to push the current line into the block, then reset
     const pushCurrentLine = () => {
       if (currentLineText.trim().length > 0) {
         currentBlock.contents.push({
-          // Strip out bracketed references like ｢367｣
-          line: processLine(currentLineText),
+          // Footnote marks like ｢367｣ removed, small caps raised (shared rule: cleanScriptureLine)
+          line: cleanScriptureLine(currentLineText),
           indent: currentLineIndent
         });
       }
@@ -170,7 +163,7 @@ export function scriptureDataToJSX(blocks) {
           case "h4":
             return (
               <h4 key={index} className="heading">
-                {heading.replace(/｢\d+｣/g, "")}
+                {cleanScriptureLine(heading)}
               </h4>
             );
 

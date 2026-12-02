@@ -337,6 +337,85 @@ The `contentType` field determines how the frontend parses content by default: `
 
 The `resolver` and `renderer` fields are generic plugin interfaces. Scripture is the first implementation, but any readalong collection with complex ID resolution or specialized formatting can declare its own (e.g., a Shakespeare collection with act/scene reference parsing and dialogue formatting). See `features/scripture-resolver.md` for the full scripture resolver documentation including flexible content ID format, audio aliasing, and available editions/recordings.
 
+### Read along (phone text stage, library and search)
+
+Scripture, conference talks, poems and hymns are served as text that follows the audio
+(`__docs/reference/media/media-app-technical.md` §2.12, `__docs/reference/android/phone.md`
+**Read along**). What is configured for it:
+
+**Library rows.** The household media config (`<household>/media/config.yml`, read through
+`getHouseholdAppConfig(null, 'media')`) lists the phone's Read along rows under
+`play_on_demand.text_collections`, in order:
+
+```yaml
+play_on_demand:
+  text_collections:
+    - { id: text:scripture, title: Scripture }
+    - { id: text:talk/ldsgc, title: General Conference }
+    - text:hymn                  # a bare id takes its default title
+    - { id: text:poem, title: Poems }
+```
+
+Absent (not a list), the four rows above are the default. An entry is an id or `{id,
+title}`; an id not starting with `text:` is dropped, a blank title takes the default row's
+title (an unknown id with no title is dropped), an empty list shows no rows. A row whose
+level has no items (no hymns on this household) is left out, never shown empty. The config
+is read at startup like the rest of the media config.
+
+**Lead-in and tail per recording.** Each collection manifest may say how long a recording
+plays before the first timed block (`leadIn`) and after the last (`tail`), in **seconds**,
+so the phone's estimate spreads the text over the reading alone, leaving out music and pauses at either end:
+
+```yaml
+# content/readalong/scripture/manifest.yml
+timing:
+  rex: { leadIn: 3.5, tail: 2 }
+  kjv-maxmclean: { leadIn: 1.2, tail: 0.8 }
+```
+
+| Kind | Manifest | Recording key |
+|---|---|---|
+| Scripture | `content/readalong/scripture/manifest.yml` | the chapter's resolved audio recording (`rex`, `kjv-maxmclean`, …) |
+| Talks | `content/readalong/talks/manifest.yml` | `default` |
+| Poems | `content/readalong/poetry/manifest.yml` | `default` |
+| Hymns | `content/singalong/hymn/manifest.yml` | `default` |
+
+The entry for the recording is used, else `timing.default`, else 0 and 0; zero, negative or
+missing values are 0. Manifests are read on every text request (no restart). A manifest
+that does not parse logs `text.timing.manifest-unreadable` and counts as none; one that
+cannot be read logs `text.timing.manifest-failed`, and the text is served with 0 and 0.
+No recording has measured values yet.
+
+**A talk's session.** A talk's own YAML may carry `session:` ("Saturday Morning"); it is
+shown on the talk's library row, in its text's `context` and as `metadata.session`. Nothing
+derives a session from the file number, and the conference's `index.yaml` is not read for
+it (its speaker names are mis-encoded). With no session, a conference is one list in file
+order.
+
+**Non-talks.** Items of a conference that are not talks are left out of the library, the
+conference's queue (the `text:` conference, and a `talk:` conference queued through
+local-content), speaker pages and talk search, and are never the talk picked from a
+`talk:<series>/<conf>` id (which plays one unwatched talk); each still plays by its own id.
+They are the titles
+starting with "Sustaining of", "The Church Audit", "Church Auditing" or "Statistical
+Report", and the title "Introduction", compared without case. The one list is
+`isNonTalkTitle` in `__capabilities/content-catalog/server/domain/text/textIds.mjs`.
+
+**Canonical ids.** Each text item has one id, which the text route, search, Continue and the
+phone use (`canonicalTextId`, same file); older forms answer as it:
+
+| Kind | Canonical | Also accepted |
+|---|---|---|
+| Scripture chapter | `readalong:scripture/<vol>/<version>/<firstVerseId>` | `scripture:<…>` |
+| Talk | `talk:<series>/<conf>/<n>` (`talk:ldsgc/ldsgc202510/12`) | `readalong:talks/<…>`, `talk:ldsgc202510/12` |
+| Poem | `readalong:poetry/<collection>/<nn>` | `poem:<…>` |
+| Hymn | `singalong:hymn/<n>` | `hymn:<n>`, leading zeros |
+
+Primary songs (`singalong:primary/…`) and `singalong:sacred/…` have no text kind and are
+not part of read along. Collections are addressed as `text:` ids (`text:scripture/bom/alma`,
+`text:talk/ldsgc/ldsgc202510`, `text:hymn`, `text:poem/remedy`); a pinned media action or a
+link may name one.
+
 ### File Extension Support
 
 Content files use both `.yml` and `.yaml` extensions. Talks use `.yaml`; hymns and scriptures use `.yml`. The filesystem driver supports both.

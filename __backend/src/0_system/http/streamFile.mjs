@@ -42,6 +42,32 @@ export function createLocalFileResource(filePath, { mimeType = 'application/octe
 }
 
 /**
+ * A local-file resource with its size and mtime read now (one stat), so
+ * `streamMediaResourceWithRanges` emits ETag and Last-Modified for it and a
+ * replaced file gets a new validator. Throws the stat error (ENOENT, EACCES).
+ *
+ * @param {string} filePath
+ * @param {object} [options]
+ * @param {string} [options.mimeType]
+ * @returns {{size: number, mtimeMs: number, mimeType: string, open: Function}}
+ */
+export function statLocalFileResource(filePath, { mimeType = 'application/octet-stream' } = {}) {
+  const { size, mtimeMs } = fs.statSync(filePath);
+  const resource = Object.freeze({
+    size,
+    mtimeMs,
+    mimeType,
+    open(options) {
+      return options === undefined
+        ? fs.createReadStream(filePath)
+        : fs.createReadStream(filePath, options);
+    },
+  });
+  localFilePaths.set(resource, filePath);
+  return resource;
+}
+
+/**
  * Send an opaque local-file resource with Express' exact `sendFile` behavior.
  *
  * This deliberately delegates range parsing, conditional requests, ETags,

@@ -19,6 +19,8 @@ final class ContinueRow {
 
     /** "Part 2 of 5 · 1 h 30 min left", or the time left alone for a single item. */
     static String progress(JSONObject row) {
+        // A text collection's own words, from the payload ("Chapter 32 of 63 · 6 min left in chapter", readalong spec 8.4).
+        if (!row.optString("textLine", "").isEmpty()) return row.optString("textLine");
         // No length known (no remaining time and no duration): no time is said, never "under a minute".
         boolean known = row.has("remainingSec") || row.optLong("duration") > 0;
         String left = known ? PhoneHomeActivity.timeLeft(leftSeconds(row)) : "";

@@ -65,6 +65,8 @@ public class DaylightMediaService extends MediaLibraryService {
     private MediaLibrarySession session;
     private LibraryCallback callback;
     private LongFormPolicy longFormPolicy;
+    /** The session's start step backs from home's place, so a pause before one is not stepped back again (ResumeStepBack). */
+    final ResumeStepBack.Ledger stepBacks = new ResumeStepBack.Ledger();
     /** The queue in regions (QueueController): the one writer of the player's list. */
     private QueueController queue;
     private volatile float levelVolume = 1f, fadeVolume = 1f, crossfadeGain = 1f;
@@ -175,7 +177,10 @@ public class DaylightMediaService extends MediaLibraryService {
      */
     private void level(MediaItem item) {
         String id = item == null ? null : item.mediaId;
-        if (id == null || id.indexOf(':') <= 0) { levelVolume = 1f; applyVolume(); return; }
+        // A talk's level is not asked (its mp4 or its sound alone): full volume, as for an item with none.
+        if (id == null || id.indexOf(':') <= 0 || !Chrome.asksLevel(NodeItems.hasPicture(item), NodeItems.textKind(item))) {
+            levelVolume = 1f; applyVolume(); return;
+        }
         Float known = levels.get(id);
         if (known != null) { levelVolume = known; applyVolume(); return; }
         fetchLevel(id, true);
@@ -196,7 +201,8 @@ public class DaylightMediaService extends MediaLibraryService {
         for (int next : PreloadPlan.order(p.getCurrentMediaItemIndex(), Preloader.nextOf(p),
                 Math.max(1, preloader.limits().musicCount), p.getMediaItemCount())) {
             MediaItem item = p.getMediaItemAt(next);
-            if (item.mediaId != null && item.mediaId.indexOf(':') > 0 && !levels.containsKey(item.mediaId)) fetchLevel(item.mediaId, false);
+            if (item.mediaId != null && item.mediaId.indexOf(':') > 0 && !levels.containsKey(item.mediaId)
+                    && Chrome.asksLevel(NodeItems.hasPicture(item), NodeItems.textKind(item))) fetchLevel(item.mediaId, false);
         }
     }
 
@@ -234,6 +240,99 @@ public class DaylightMediaService extends MediaLibraryService {
             levelsAsked.remove(id);
         }
     }
+    /** Now playing has a talk's picture on a surface (TalkStage.ACTION_PICTURE). Main thread. */
+    private boolean pictureWanted;
+    /** The talk whose picture could not be decoded: its track stays off and its sound plays on (recoverTalkPicture). */
+    private String pictureFailedFor = "";
+    /** The item the last transition arrived at (TalkStage.isSwap). Main thread. */
+    private String transitionedFrom = "";
+    /** A talk is being swapped to its picture: the playlist change it makes is not a new queue. Main thread. */
+    private boolean swapping;
+
+    /**
+     * The player's video track (TalkStage.serviceTrackOn): off for a talk unless its picture is wanted,
+     * on for every other item. Set only when it differs; logged on every change. Main thread.
+     */
+    private void applyVideoTrack(String why) {
+        ExoPlayer p = player;
+        if (p == null) return;
+        MediaItem item = p.getCurrentMediaItem();
+        boolean talk = item != null && (NodeItems.hasPicture(item) || TalkStage.TALK.equals(NodeItems.textKind(item)));
+        String id = item == null ? "" : item.mediaId;
+        if (!pictureFailedFor.isEmpty() && !pictureFailedFor.equals(id)) pictureFailedFor = "";
+        boolean on = TalkStage.serviceTrackOn(talk, pictureWanted, !pictureFailedFor.isEmpty());
+        androidx.media3.common.TrackSelectionParameters now = p.getTrackSelectionParameters();
+        if (now.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO) != on) return;
+        p.setTrackSelectionParameters(now.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !on).build());
+        Log.i(TAG, "video track " + (on ? "on" : "off") + " (" + why + (talk ? ", a talk" : "") + ")");
+    }
+
+    /**
+     * Show picture over a talk's sound alone (its rendition, a kept copy's too): the same item as its mp4, swapped in
+     * place in the queue (QueueController.replaceNow) at the place it was, so the queue stays as it is. The mp4's
+     * address is the rendition's without {@code stream=audio} (TalkStage.pictureUrl), its cache key its own. Returns
+     * "" when swapped, else why not. Main thread.
+     */
+    static String showTalkPicture(String mediaId) {
+        DaylightMediaService service = current;
+        if (service == null || service.player == null || service.queue == null) return "no-service";
+        return service.swapToPicture(mediaId);
+    }
+
+    private String swapToPicture(String mediaId) {
+        ExoPlayer m = player;
+        MediaItem cur = m.getCurrentMediaItem();
+        if (cur == null || mediaId == null || !mediaId.equals(cur.mediaId)) return "moved";
+        if (NodeItems.hasPicture(cur)) return "already";
+        if (seamless != null && seamless.busy()) return "busy";
+        MediaItem.LocalConfiguration lc = cur.localConfiguration;
+        String mp4 = lc == null ? "" : TalkStage.pictureUrl(lc.uri.toString());
+        if (mp4.isEmpty()) return "no-rendition";
+        android.os.Bundle extras = cur.mediaMetadata.extras == null ? new android.os.Bundle() : new android.os.Bundle(cur.mediaMetadata.extras);
+        extras.putBoolean(TextFields.EXTRA_PICTURE, true);
+        MediaItem item = cur.buildUpon().setUri(Uri.parse(mp4)).setMimeType(androidx.media3.common.MimeTypes.VIDEO_MP4)
+                .setCustomCacheKey(TalkStage.cacheKey(KeepStore.playKey(mediaId), true))
+                .setMediaMetadata(cur.mediaMetadata.buildUpon().setExtras(extras).build())
+                .build();
+        long at = Math.max(0, m.getCurrentPosition());
+        boolean swapped;
+        swapping = true;
+        try { swapped = queue.replaceNow(item, at); } finally { swapping = false; }
+        if (!swapped) return "moved";
+        Log.i(TAG, "talk: the sound alone swapped for its picture at " + at / 1000 + " s");
+        return "";
+    }
+
+    /**
+     * A talk's picture could not be decoded (Now playing saw the decoder error while it showed): the service gives the
+     * picture up for that item (its video track off) and prepares again, so the sound plays on from where it was.
+     * Once per item; false when it is not the item playing, not a picture, or already given up. Main thread.
+     */
+    static boolean recoverTalkPicture(String mediaId) {
+        DaylightMediaService service = current;
+        return service != null && service.recoverPicture(mediaId);
+    }
+
+    private boolean recoverPicture(String mediaId) {
+        ExoPlayer p = player;
+        MediaItem cur = p == null ? null : p.getCurrentMediaItem();
+        if (cur == null || mediaId == null || !mediaId.equals(cur.mediaId) || !NodeItems.hasPicture(cur)
+                || mediaId.equals(pictureFailedFor)) return false;
+        pictureFailedFor = mediaId;
+        applyVideoTrack("picture-failed");
+        p.prepare();
+        Log.w(TAG, "talk: the picture failed; the sound plays on");
+        return true;
+    }
+
+    /** Try again on a talk's failed picture: its video track may come back (when Now playing wants it). Main thread. */
+    static void retryTalkPicture(String mediaId) {
+        DaylightMediaService service = current;
+        if (service == null || mediaId == null || !mediaId.equals(service.pictureFailedFor)) return;
+        service.pictureFailedFor = "";
+        service.applyVideoTrack("picture-retry");
+    }
+
     /** The layout the car was last given; null before the first. */
     private Boolean carLongForm;
     private PlaybackEvents events;
@@ -428,6 +527,9 @@ public class DaylightMediaService extends MediaLibraryService {
         PayloadMedia.meteredLink = () -> {
             try { return KeepStore.get(this).meteredNow(); } catch (RuntimeException noStore) { return false; }
         };
+        // A talk whose picture the person hid starts as its sound alone (spec 7.5).
+        PayloadMedia.talkAudio = () -> TalkStage.asksRendition(getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE)
+                .getString(TextPrefs.stageKey(TalkStage.TALK), null));
         player = new ExoPlayer.Builder(this, renderers)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
@@ -471,7 +573,8 @@ public class DaylightMediaService extends MediaLibraryService {
                     CharSequence album = item.mediaMetadata.albumTitle;
                     return LongForm.speedKey(NodeItems.listId(item), album == null ? null : album.toString());
                 },
-                getSharedPreferences(LongFormPolicy.PREFS, MODE_PRIVATE), SystemClock::elapsedRealtime);
+                getSharedPreferences(LongFormPolicy.PREFS, MODE_PRIVATE), SystemClock::elapsedRealtime,
+                stepBacks);
         player.addListener(longFormPolicy);
         // Kept automatically while you listen (spec §3.10): see AutoKeeper.
         player.addListener(new AutoKeeper(this, player));
@@ -479,11 +582,20 @@ public class DaylightMediaService extends MediaLibraryService {
         // sleep timer's fade; the two meet here so neither undoes the other.
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                String arrivedId = item == null ? "" : item.mediaId;
+                String before = transitionedFrom;
+                transitionedFrom = arrivedId;
+                // A talk swapped to its picture (Show picture) is the same item playing on: only its video track follows.
+                if (TalkStage.isSwap(reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED, before, arrivedId)) {
+                    applyVideoTrack("swap");
+                    return;
+                }
                 // A new item starts the ladder over; the sessions of what was left are stopped.
                 videoLadder.reset();
                 preferSoftwareDecoders = false;
                 widgetUpdates.removeCallbacks(retryVideo);
                 stopPlexSessions(plexSessions.leaving(item == null ? "" : item.mediaId));
+                applyVideoTrack("item");
                 audioKind(item);
                 level(item);
                 loadChapters(item);
@@ -531,7 +643,7 @@ public class DaylightMediaService extends MediaLibraryService {
             }
 
             @Override public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
-                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !swapping) {
                     cancelRadioHandoff();
                     playedQueue = false;
                 }
@@ -593,6 +705,8 @@ public class DaylightMediaService extends MediaLibraryService {
             }
         });
 
+        // A talk decodes sound only until Now playing wants its picture (spec 7.1); the service owns the default.
+        applyVideoTrack("built");
         queue = new QueueController(this, player, queueHost(), io);
         Player sessionPlayer = new QueuePlayer(player, queue) {
             // A chaptered book: the subtitle names the chapter (notification, lock screen, car).
@@ -721,8 +835,11 @@ public class DaylightMediaService extends MediaLibraryService {
         });
         callback = new LibraryCallback(media, io, getPackageName(), new AndroidPackageFacts(getPackageManager()),
                 () -> SurfaceCache.get(this, ControllerPins.KEY), DaylightMediaService::stopPlayback)
-                .withDrivingRadio(radio, this::cancelRadioHandoff);
+                .withDrivingRadio(radio, this::cancelRadioHandoff)
+                .withStepBacks(stepBacks);
         callback.sleep.setFadeSink(v -> { fadeVolume = v; applyVolume(); });
+        // onCustomCommand is on the main thread: the wish is applied before anything after it (a prepare) runs.
+        callback.pictureWanted = on -> { pictureWanted = on; applyVideoTrack("wish"); };
         // "At the end of this": ExoPlayer pauses at the item's end, before the next one makes a sound.
         callback.sleep.setPauseAtEndSink(on -> { if (player != null) player.setPauseAtEndOfMediaItems(on); });
         MediaLibrarySession.Builder builder = new MediaLibrarySession.Builder(this, sessionPlayer, callback);
@@ -784,8 +901,9 @@ public class DaylightMediaService extends MediaLibraryService {
                     ExoPlayer player = service.player;
                     player.pause();
                     // A new source through the queue: what you queued stays (QueueController).
-                    service.queue.newSource(items, answer.startIndex, answer.startPositionMs > 0
-                            ? answer.startPositionMs : C.TIME_UNSET);
+                    // Home's place, stepped back by the time away (ResumeStepBack, spec 5.9).
+                    long at = ResumeStepBack.start(answer, service.stepBacks, System.currentTimeMillis(), SystemClock.elapsedRealtime());
+                    service.queue.newSource(items, answer.startIndex, at > 0 ? at : C.TIME_UNSET);
                     player.prepare();
                     player.play();
                 } catch (RuntimeException failure) {
@@ -832,7 +950,8 @@ public class DaylightMediaService extends MediaLibraryService {
     /** Whether what is playing is long-form audio (talks, scripture, courses). See CarControls. */
     private boolean longForm() {
         MediaItem item = player.getCurrentMediaItem();
-        return item != null && CarControls.longForm(NodeItems.isVideo(item), NodeItems.listId(item), NodeItems.durationMs(item, player.getDuration()));
+        return item != null && CarControls.longForm(NodeItems.isVideo(item), NodeItems.textKind(item), NodeItems.listId(item),
+                NodeItems.durationMs(item, player.getDuration()));
     }
 
     /** Whether the item playing shows a picture: no fade on a skip, and a skip is a real next item. */

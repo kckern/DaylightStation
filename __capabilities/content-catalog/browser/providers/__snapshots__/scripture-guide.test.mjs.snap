@@ -1,0 +1,80 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`convertVersesToScriptureData (web output pinned) > keeps its block grouping, footnote stripping and marks 1`] = `
+[
+  {
+    "e": "h4",
+    "heading": "Some Success｢9｣",
+  },
+  {
+    "contents": [
+      {
+        "indent": false,
+        "line": "And it came to pass that they did go forth.",
+      },
+      {
+        "indent": false,
+        "line": "And after much labor",
+      },
+    ],
+    "e": "p",
+    "verse_ids": [
+      "1",
+      "2",
+    ],
+    "verses": [
+      "1",
+      "2",
+    ],
+  },
+  {
+    "contents": [
+      {
+        "indent": false,
+        "line": "Now, as Alma was teaching",
+      },
+    ],
+    "e": "p",
+    "verse_ids": [
+      "2",
+    ],
+    "verses": [
+      "2",
+    ],
+  },
+  {
+    "contents": [
+      {
+        "indent": false,
+        "line": "The Lord is my shepherd;",
+      },
+      {
+        "indent": true,
+        "line": "I shall not want.",
+      },
+    ],
+    "e": "blockquote",
+    "verse_ids": [
+      "3",
+    ],
+    "verses": [
+      "3",
+    ],
+  },
+  {
+    "contents": [
+      {
+        "indent": false,
+        "line": "Alma₂ said  LORD unto them",
+      },
+    ],
+    "e": "p",
+    "verse_ids": [
+      "4",
+    ],
+    "verses": [
+      "4",
+    ],
+  },
+]
+`;

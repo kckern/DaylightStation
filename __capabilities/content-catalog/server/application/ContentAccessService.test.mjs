@@ -31,6 +31,19 @@ describe('ContentAccessService', () => {
     expect(queueService.resolveQueue).toHaveBeenCalledWith({ items: ['raw'], audio: { mode: 'stereo' } }, 'query', { shuffle: true });
   });
 
+  it('asks for an ordered queue when the source marks its playables an ordered work', async () => {
+    const chapters = Object.assign([{ id: 'readalong:scripture/bom/sebom/33578' }], { orderedWork: true });
+    const queueService = { resolveQueue: vi.fn().mockResolvedValue(Object.assign([...chapters], { startIndex: 0 })) };
+    const service = new ContentAccessService({
+      contentIdResolver: { resolve: () => ({ source: 'text', localId: 'scripture/bom/alma' }) },
+      contentCatalog: { getItem: vi.fn(), resolvePlayables: async () => chapters },
+      queueService,
+    });
+    const result = await service.queue({ compoundId: 'text:scripture/bom/alma', shuffle: true });
+    expect(queueService.resolveQueue).toHaveBeenCalledWith(chapters, 'text', { shuffle: true, ordered: true });
+    expect(result.startId).toBe('readalong:scripture/bom/sebom/33578');
+  });
+
   it('projects mixed lists to native audio and declared audio renditions', async () => {
     const audio = { id: 'files:a', mediaType: 'audio', mediaUrl: '/audio' };
     const video = { id: 'files:v', mediaType: 'video', mediaUrl: '/video',
@@ -49,6 +62,47 @@ describe('ContentAccessService', () => {
       metadata: { ...video.metadata, contentFormat: 'mp3' },
     }]);
     expect((await service.queue(args)).items).toEqual([audio, video, image, silent]);
+  });
+
+  describe('a spoken item with a picture (a talk) in the audio-only profile', () => {
+    const talk = { id: 'talk:ldsgc/ldsgc202410/12', mediaType: 'video',
+      mediaUrl: '/api/v1/proxy/local-content/stream/talk/ldsgc/ldsgc202410/12',
+      resumable: true, resumePosition: 120, metadata: { textKind: 'talk', picture: true } };
+    const build = (items, audioRendition) => new ContentAccessService({
+      contentIdResolver: { resolve: () => ({ source: 'talk', localId: 'ldsgc/ldsgc202410' }) },
+      contentCatalog: { getItem: vi.fn(), resolvePlayables: async () => items, ...(audioRendition && { audioRendition }) },
+      queueService: { resolveQueue: async items => items },
+    });
+
+    it('keeps the talk whole (mp4 url, video, resumable) and still drops a picture-less video with no rendition', async () => {
+      const film = { id: 'plex:9', mediaType: 'video', mediaUrl: '/v/9', metadata: {} };
+      const out = await build([talk, film]).queue({ compoundId: 'talk:ldsgc/ldsgc202410', profile: 'audio-only' });
+      expect(out.items).toEqual([talk]);
+    });
+
+    it('does not ask for an audio rendition of a talk, but still renders a Plex video as audio', async () => {
+      const film = { id: 'plex:9', mediaType: 'video', mediaUrl: '/v/9', resumable: true, resumePosition: 30, metadata: {} };
+      const audioRendition = vi.fn(async () => ({ mediaUrl: '/v/9?audio', format: 'mp3' }));
+      const out = await build([talk, film], audioRendition).queue({ compoundId: 'x', profile: 'audio-only' });
+      expect(audioRendition).toHaveBeenCalledTimes(1);
+      expect(audioRendition).toHaveBeenCalledWith(film);
+      expect(out.items).toEqual([talk, {
+        ...film, mediaType: 'audio', mediaUrl: '/v/9?audio', resumable: false, resumePosition: null,
+        metadata: { contentFormat: 'mp3' },
+      }]);
+    });
+
+    it('leaves the queue untouched outside the audio-only profile', async () => {
+      const film = { id: 'plex:9', mediaType: 'video', mediaUrl: '/v/9', metadata: {} };
+      const out = await build([talk, film]).queue({ compoundId: 'x' });
+      expect(out.items).toEqual([talk, film]);
+    });
+
+    it('drops a picture item with no media url', async () => {
+      const bare = { ...talk, mediaUrl: null };
+      const out = await build([bare]).queue({ compoundId: 'x', profile: 'audio-only' });
+      expect(out.items).toEqual([]);
+    });
   });
 
   describe('station sequences', () => {

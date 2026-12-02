@@ -206,4 +206,80 @@ public class MediaKindTest {
     @Test public void aVideoIsNeverKeptOnThePhone() {
         assertFalse(MediaKind.keepable(MediaKind.VIDEO));
     }
+
+    // ── text kinds (readalong spec 10.1, 10.3) ──
+
+    @Test public void textKindsAreSpokenExceptHymns() {
+        assertTrue(MediaKind.spoken("chapter")); assertTrue(MediaKind.spoken("verse"));
+        assertTrue(MediaKind.spoken("poem")); assertTrue(MediaKind.spoken("lecture"));
+        assertTrue(MediaKind.spoken("scripture-book"));
+        assertFalse(MediaKind.spoken("hymn"));
+        assertEquals(MediaKind.Tap.PLAY_FROM_HERE, MediaKind.rowTap("book", false, true));
+        assertEquals("Last chapter", MediaKind.edgeWord("chapter", false));
+        assertEquals("First poem", MediaKind.edgeWord("poem", true));
+    }
+
+    /** Home's speaker row (text:talk/speaker/<slug>) is a plain list of talks: no person page, no Continue. */
+    @Test public void aTalkSpeakerIsAListOfTalksNotAPersonPage() {
+        assertFalse(MediaKind.detail("talk-speaker"));
+        assertFalse(MediaKind.aboutPerson("talk-speaker"));
+        assertFalse(MediaKind.hasBooks("talk-speaker"));
+        assertNull(MediaKind.actions("talk-speaker", true).primary);
+        assertFalse(MediaKind.actions("talk-speaker", true).has(Action.CONTINUE));
+        assertTrue(MediaKind.listsRows("talk-speaker"));
+        assertTrue(MediaKind.spoken("talk-speaker"));
+        assertEquals(MediaKind.Tap.PLAY_FROM_HERE, MediaKind.rowTap("talk-speaker", false, true));
+        assertEquals("lecture", MediaKind.childKind("talk-speaker", "p:talk:ldsgc/ldsgc202510/13"));
+        assertEquals("Last speaker", MediaKind.edgeWord("talk-speaker", false));
+        assertTrue(MediaKind.searchRowMenu("talk-speaker", "talk").isEmpty());
+        assertEquals("talk-speaker", MediaKind.normal("talk-speaker"));
+    }
+
+    @Test public void aTextSearchRowHoldsTheSpecsVerbs() {
+        assertEquals(Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK, RowAction.KEEP_ALBUM, RowAction.GO_TO_ALBUM),
+                MediaKind.searchRowMenu("chapter", "scripture"));
+        assertEquals(Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.COPY, RowAction.GO_TO_ALBUM),
+                MediaKind.searchRowMenu("verse", "scripture"));
+        assertEquals(Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK, RowAction.GO_TO_ALBUM),
+                MediaKind.searchRowMenu("lecture", "talk"));
+        assertEquals(Arrays.asList(RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON, RowAction.KEEP_TRACK),
+                MediaKind.searchRowMenu("hymn", "hymn"));
+        assertEquals(Arrays.asList(RowAction.PLAY_ON, RowAction.KEEP_TRACK), MediaKind.searchRowMenu("poem", "poem"));
+        // A Plex lecture still has none; a book or a speaker opens its page (no hold).
+        assertTrue(MediaKind.searchRowMenu("lecture", "").isEmpty());
+        assertTrue(MediaKind.searchRowMenu("lecture").isEmpty());
+        assertTrue(MediaKind.searchRowMenu("scripture-book", "scripture").isEmpty());
+        assertEquals(MediaKind.searchRowMenu("track"), MediaKind.searchRowMenu("track", ""));
+    }
+
+    @Test public void aTextLibraryCollectionIsAListPageNotAnAlbum() {
+        assertEquals("collection", MediaKind.normal("collection"));
+        assertFalse(MediaKind.detail("collection"));
+        assertTrue(MediaKind.listsRows("collection"));
+        assertEquals(MediaKind.Tap.OPEN, MediaKind.rowTap("collection", true, false));
+        assertEquals(MediaKind.Tap.PLAY_FROM_HERE, MediaKind.rowTap("collection", false, true));
+    }
+
+    @Test public void aScriptureBookHasNoChaptersButtonItsGridIsTheChapters() {
+        MediaKind.ActionSet text = MediaKind.actions("book", false, true);
+        assertEquals(Action.PLAY, text.primary);
+        assertEquals(Arrays.asList(Action.PLAY_ON, Action.KEEP, Action.SPEED), text.secondary);
+        assertEquals(Action.RESUME, MediaKind.actions("book", true, true).primary);
+        assertTrue("an audiobook keeps its chapters", MediaKind.actions("book", true, false).secondary.contains(Action.CHAPTERS));
+        assertEquals(MediaKind.actions("series", false).secondary, MediaKind.actions("series", false, true).secondary);
+    }
+
+    @Test public void aTextRowOnItsPageHasTheSearchVerbsWithoutGoToAlbum() {
+        assertEquals(Arrays.asList(RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON, RowAction.KEEP_TRACK), MediaKind.textRowMenu("hymn"));
+        assertEquals(Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK), MediaKind.textRowMenu("lecture"));
+        assertEquals(Arrays.asList(RowAction.PLAY_ON, RowAction.KEEP_TRACK), MediaKind.textRowMenu("poem"));
+        assertTrue(MediaKind.textRowMenu("track").isEmpty());
+    }
+
+    @Test public void aScriptureBookFromSearchIsTheLibrarysBookPage() {
+        assertEquals("book", MediaKind.normal("scripture-book"));
+        assertTrue(MediaKind.detail("scripture-book"));
+        assertTrue(ChapterGrid.isTextBook("c:text:scripture/bom/alma", "scripture-book"));
+        assertEquals(MediaKind.actions("book", false, true).secondary, MediaKind.actions("scripture-book", false, true).secondary);
+    }
 }

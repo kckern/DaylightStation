@@ -22,7 +22,7 @@ const FIXTURE = {
     '33578-alma-1', '34541-alma-32', '36050-3-nephi-1', '36835-4-nephi-1'
   ],
   'dc/readers': ['37707-doctrine-and-covenants-1', '37769-doctrine-and-covenants-4'],
-  'pgp/lds': ['41361-moses-1', '41717-abraham-1']
+  'pgp/lds': ['41361-moses-1', '41717-abraham-1', '41853-joseph-smith-matthew-1', '41908-joseph-smith-history-1']
 };
 
 const DEFAULTS = {
@@ -120,5 +120,71 @@ describe('ScriptureResolver.search — the Bible still works, and the version ap
   it('falls back to chapter headings', () => {
     // Fixture heading titles read "<slug> heading"; no book slug holds "heading".
     expect(ids(search('abraham-1 heading'))).toEqual(['scripture/pgp/lds/41717']);
+  });
+
+  // scripture-guide's parser backtracks for seconds on a word-hyphen-number followed by
+  // more words ("abraham-1 heading" took 6.6 s, holding the event loop); the hyphen is
+  // read as a space before the reference is parsed.
+  it('a word-hyphen-number query answers in well under a second', () => {
+    const started = Date.now();
+    expect(ids(search('abraham-1 heading'))).toEqual(['scripture/pgp/lds/41717']);
+    expect(ids(search('1-nephi-2'))).toEqual(['scripture/bom/sebom/31123']);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+// The reference parser is asked only about text shaped like a reference, and every dash
+// between a word and a number reads as a space (2026-12-01 review: an em dash slipped
+// past the hyphen-only rule).
+describe('ScriptureResolver.search — only reference-shaped text reaches the parser', () => {
+  it('text with words after the number answers fast', () => {
+    for (const q of ['abraham 1—heading', 'x—1 y', 'abraham–1 heading', 'foo-1 bar baz', 'a b c d e f 1 g']) {
+      const started = Date.now();
+      search(q);
+      expect(Date.now() - started, q).toBeLessThan(200);
+    }
+  });
+
+  it('references in every form still parse', () => {
+    expect(ids(search('John 3:16–18'))).toEqual(['scripture/nt/nirv/26122']);
+    expect(ids(search('1-nephi-2'))).toEqual(['scripture/bom/sebom/31123']);
+    expect(ids(search('alma-32'))).toEqual(['scripture/bom/sebom/34541']);
+    expect(ids(search('d&c-4'))).toEqual(['scripture/dc/readers/37769']);
+    expect(ids(search('1 ne 2 7'))).toEqual(['scripture/bom/sebom/31123']);
+    expect(ids(search('alma—32'))).toEqual(['scripture/bom/sebom/34541']);
+  });
+});
+
+describe('ScriptureResolver.search — headings match by whole words', () => {
+  it('"in" is not the letters inside "heading"; a heading word, typed in part at the end, matches', () => {
+    expect(search('in')).toEqual([]);
+    expect(ids(search('abraham-1 head'))).toEqual(['scripture/pgp/lds/41717']);
+    expect(ids(search('eading'))).toEqual([]);
+  });
+});
+
+describe('ScriptureResolver.search — Joseph Smith—History and —Matthew short forms', () => {
+  it('"js-h 1:15" and "js—m 1:4" reach the parser as jsh / jsm', () => {
+    expect(ids(search('js-h 1:15'))).toEqual(['scripture/pgp/lds/41908']);
+    expect(ids(search('JS—H 1:15'))).toEqual(['scripture/pgp/lds/41908']);
+    expect(ids(search('js–m 1:4'))).toEqual(['scripture/pgp/lds/41853']);
+  });
+});
+
+describe('ScriptureResolver.warmHeadings', () => {
+  it('reads every chapter heading ahead of the first heading search, yielding between chapters', async () => {
+    const yields = [];
+    const n = await ScriptureResolver.warmHeadings(dataPath, { defaults: DEFAULTS, yieldToLoop: async () => { yields.push(1); } });
+    expect(n).toBeGreaterThan(5);
+    expect(yields.length).toBe(n);
+    // Warmed: an in-place edit (no folder change) is not read again.
+    const file = path.join(dataPath, 'pgp/lds/41361-moses-1.yml');
+    const before = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, before.replace('moses-1 heading', 'renamed in place'));
+    try {
+      expect(ids(search('moses-1 heading', null))).toEqual(['scripture/pgp/lds/41361']);
+    } finally {
+      fs.writeFileSync(file, before);
+    }
   });
 });

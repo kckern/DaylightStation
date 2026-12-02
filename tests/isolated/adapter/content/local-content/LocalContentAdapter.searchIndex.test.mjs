@@ -3,6 +3,10 @@
 // local-content keystroke parsed every talk, every hymn and every primary song
 // (with a directory scan per song to find its file): ~2,100 synchronous file
 // calls per keystroke on the data mount, blocking every other source's answer.
+//
+// Merged with the phone readalong search (spec 10.2, 10.5): local-content
+// searches conference talks only (hymns and Primary songs come from singalong,
+// poems from readalong), so the index holds talks and a talk needs its video.
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,6 +23,12 @@ function write(rel, text) {
   fs.writeFileSync(file, text);
 }
 
+function writeVideo(rel) {
+  const file = path.join(mediaPath, 'video/readalong/talks', rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'x');
+}
+
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-content-index-'));
   dataPath = path.join(root, 'data');
@@ -31,6 +41,10 @@ beforeAll(() => {
   write('singalong/primary/0005-gentle-friend.yml', 'title: A Gentle Friend\n');
   write('readalong/talks/conf202404/talk1.yml', 'title: Faith in Hard Times\nspeaker: Speaker Gentle\n');
   write('readalong/talks/conf202404/talk2.yml', 'title: Other Talk\nspeaker: Speaker Two\n');
+  write('readalong/talks/conf202310/talk1.yml', 'title: Gentle Answers\nspeaker: Speaker Three\n');
+  writeVideo('conf202404/talk1.mp4');
+  writeVideo('conf202404/talk2.mp4');
+  writeVideo('conf202310/talk1.mp4');
   write('readalong/poetry/remedy/01.yml', 'title: A Gentle Poem\nauthor: Poet One\n');
 });
 
@@ -59,33 +73,30 @@ describe('LocalContentAdapter search index', () => {
     expect(calls()).toBe(0);
   });
 
-  it('finds talks, hymns, primary songs and poems, in that order', async () => {
+  it('finds talks only, newest conference first; no hymn, Primary song or poem', async () => {
     const adapter = new LocalContentAdapter({ dataPath, mediaPath });
     const result = await adapter.search({ text: 'gentle' });
     expect(result.items.map((item) => item.id)).toEqual([
       'talk:conf202404/talk1',
-      'hymn:120',
-      'primary:5',
-      'poem:remedy/01',
+      'talk:conf202310/talk1',
     ]);
   });
 
-  it('matches a song number by prefix and honours mediaType', async () => {
+  it('a song number finds nothing here, and only a video search reaches the talks', async () => {
     const adapter = new LocalContentAdapter({ dataPath, mediaPath });
-    const byNumber = await adapter.search({ text: '12' });
-    expect(byNumber.items.map((item) => item.id)).toEqual(['hymn:12', 'hymn:120']);
+    expect((await adapter.search({ text: '12' })).items).toEqual([]);
     const videoOnly = await adapter.search({ text: 'gentle', mediaType: 'video' });
-    expect(videoOnly.items.map((item) => item.id)).toEqual(['talk:conf202404/talk1']);
-    const audioOnly = await adapter.search({ text: 'gentle', mediaType: 'audio' });
-    expect(audioOnly.items.map((item) => item.id)).toEqual(['hymn:120', 'primary:5', 'poem:remedy/01']);
+    expect(videoOnly.items.map((item) => item.id)).toEqual(['talk:conf202404/talk1', 'talk:conf202310/talk1']);
+    expect((await adapter.search({ text: 'gentle', mediaType: 'audio' })).items).toEqual([]);
   });
 
-  it('a song added on disk shows up once the index is past its lifetime', async () => {
+  it('a talk added on disk shows up once the index is past its lifetime', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-02T04:00:00Z'));
     const adapter = new LocalContentAdapter({ dataPath, mediaPath });
     expect((await adapter.search({ text: 'winter snow' })).items).toEqual([]);
-    write('singalong/hymn/0200-winter-snow.yml', 'title: Winter Snow\n');
+    write('readalong/talks/conf202404/talk3.yml', 'title: Winter Snow\nspeaker: Speaker Four\n');
+    writeVideo('conf202404/talk3.mp4');
     try {
       // Inside the lifetime the index is reused as it was.
       vi.setSystemTime(new Date('2026-12-02T04:05:00Z'));
@@ -94,9 +105,10 @@ describe('LocalContentAdapter search index', () => {
       vi.setSystemTime(new Date('2026-12-02T04:11:00Z'));
       await adapter.search({ text: 'winter snow' });
       await adapter.prepareSearch();
-      expect((await adapter.search({ text: 'winter snow' })).items.map((item) => item.id)).toEqual(['hymn:200']);
+      expect((await adapter.search({ text: 'winter snow' })).items.map((item) => item.id)).toEqual(['talk:conf202404/talk3']);
     } finally {
-      fs.rmSync(path.join(dataPath, 'singalong/hymn/0200-winter-snow.yml'));
+      fs.rmSync(path.join(dataPath, 'readalong/talks/conf202404/talk3.yml'));
+      fs.rmSync(path.join(mediaPath, 'video/readalong/talks/conf202404/talk3.mp4'));
     }
   });
 
@@ -104,7 +116,7 @@ describe('LocalContentAdapter search index', () => {
     const adapter = new LocalContentAdapter({ dataPath, mediaPath });
     const [a, b] = await Promise.all([adapter.prepareSearch(), adapter.prepareSearch()]);
     expect(a).toEqual(b);
-    expect(a.entries).toBe(30 + 1 + 1 + 2 + 1);
+    expect(a.entries).toBe(3);
   });
 });
 
@@ -125,7 +137,7 @@ describe('LocalContentAdapter search index failures', () => {
       adapter._buildSearchIndex = () => Promise.reject(new Error('mount gone'));
       vi.setSystemTime(start + 11 * 60 * 1000);
       const result = await adapter.search({ text: 'gentle' });
-      expect(result.items.map((item) => item.id)).toContain('hymn:120');
+      expect(result.items.map((item) => item.id)).toContain('talk:conf202404/talk1');
       await new Promise((resolve) => setTimeout(resolve, 10));
       expect(logger.warn).toHaveBeenCalledWith('local-content.search-index.failed', { error: 'mount gone', stale: true });
       expect(unhandled).not.toHaveBeenCalled();
@@ -135,16 +147,16 @@ describe('LocalContentAdapter search index failures', () => {
   });
 
   it('a folder that cannot be read is skipped; the rest of the index is built', async () => {
-    const hymnDir = path.join(dataPath, 'singalong/hymn');
-    const realList = fs.readdirSync;
-    vi.spyOn(fs, 'readdirSync').mockImplementation((dir, ...rest) => {
-      if (String(dir) === hymnDir) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    const confDir = path.join(dataPath, 'readalong/talks/conf202404');
+    const realList = fs.promises.readdir;
+    vi.spyOn(fs.promises, 'readdir').mockImplementation((dir, ...rest) => {
+      if (String(dir) === confDir) return Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
       return realList(dir, ...rest);
     });
     const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
     const adapter = new LocalContentAdapter({ dataPath, mediaPath, logger });
     const result = await adapter.search({ text: 'gentle' });
-    expect(result.items.map((item) => item.id)).toEqual(['talk:conf202404/talk1', 'primary:5', 'poem:remedy/01']);
-    expect(logger.warn).toHaveBeenCalledWith('local-content.search-index.folder-skipped', expect.objectContaining({ folder: hymnDir, error: 'EACCES' }));
+    expect(result.items.map((item) => item.id)).toEqual(['talk:conf202310/talk1']);
+    expect(logger.warn).toHaveBeenCalledWith('local-content.search-index.folder-skipped', expect.objectContaining({ folder: confDir, error: 'EACCES' }));
   });
 });

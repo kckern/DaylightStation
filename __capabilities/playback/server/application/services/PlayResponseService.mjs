@@ -3,6 +3,7 @@
 import { MediaProgress } from "../../../../content-catalog/server/progress.mjs";
 import { normalizePlaybackQuality } from '#shared/contracts/media/playbackQuality.mjs';
 import { isResumeWorthy } from '../../domain/services/isResumeWorthy.mjs';
+import { stampIso } from '../../domain/stampEpoch.mjs';
 
 /**
  * PlayResponseService
@@ -32,6 +33,7 @@ export class PlayResponseService {
   #surroundStore;
   #surroundLogger;
   #now;
+  #timeZone;
 
   /**
    * @param {Object} deps
@@ -41,14 +43,17 @@ export class PlayResponseService {
    * @param {import('#apps/content/ports/ISurroundStore.mjs').ISurroundStore} [deps.surroundStore]
    *   Surround sidecar lookup. Optional: when absent, play responses are built
    *   exactly as before. Depended on as the port, never as a concrete store.
+   * @param {string} [deps.timeZone] - The household zone: what a bare stored `lastPlayed` means and
+   *   the offset `lastPlayedAt` is written with
    * @param {Object} [deps.logger] - Logger instance
    */
-  constructor({ mediaProgressMemory, progressSyncService, progressSyncSources, surroundStore, now = () => Date.now(), logger }) {
+  constructor({ mediaProgressMemory, progressSyncService, progressSyncSources, surroundStore, now = () => Date.now(), timeZone = 'UTC', logger }) {
     this.#mediaProgressMemory = mediaProgressMemory;
     this.#progressSyncService = progressSyncService ?? null;
     this.#progressSyncSources = progressSyncSources ?? null;
     this.#surroundStore = surroundStore ?? null;
     this.#now = now;
+    this.#timeZone = timeZone;
     // Surround gets its own subsystem identity so its events are queryable
     // apart from the generic content-api stream.
     this.#surroundLogger = logger?.child?.({ app: 'surround', module: 'play-response' }) ?? logger ?? null;
@@ -114,6 +119,10 @@ export class PlayResponseService {
       if (progress) {
         response.resume_position = progress.playhead;
         response.resume_percent = progress.percent;
+        // When that place was heard, ISO with the household offset: the phone steps back by the
+        // time away (readalong spec 5.9). Only beside a resume position, and only when known.
+        const lastPlayedAt = stampIso(progress.lastPlayed, this.#timeZone);
+        if (lastPlayedAt) response.lastPlayedAt = lastPlayedAt;
 
         // For Plex DASH (video) streams, append offset so Plex starts transcoding at
         // the resume position — avoids client-side seeking which corrupts buffers.

@@ -265,7 +265,7 @@ Unified non-streaming search.
 | Param | Type | Notes |
 |---|---|---|
 | `text` | string | Minimum 2 characters. |
-| `source` | string | Source/provider filter. |
+| `source` | string | Source/provider filter; a comma list asks several (`readalong,singalong,local,text`, §2.12). |
 | `mediaType` | string | `video` \| `audio` \| `image`. |
 | `capability` | string | `playable` \| `displayable` \| `readable`. |
 | `person` | string | Canonical name; adapters translate. |
@@ -838,7 +838,12 @@ a `HouseholdEntry` plus `plays`: that item's ledger starts from the last 14
 days, newest first, up to 5, each `{deviceId, kind, screenId, startedAt, origin}`. `playedOn` is the
 screen that last reported progress, else the screen that last started it.
 Items the ledger saw but progress never stored are included. Removed items
-are hidden.
+are hidden. Each recent entry also carries `lastPlayedAt`: the same moment as
+`lastPlayed`, ISO 8601 with the household offset (`2026-11-26T21:15:00-08:00`),
+read in the zone progress stamps are written in (`progressTimeZone`, injected
+in `composition/api-runtime.mjs`); left out when `lastPlayed` is not a time.
+The phone uses it to step back on resuming a kept item at home's place
+(readalong spec 5.9); the web Media app does not read it.
 
 **Response:** `{ "items": [HouseholdEntry], "degraded": false }` — `degraded: true` when a
 catalog lookup ran out of time or failed, so some display fields are missing (not "not found");
@@ -896,13 +901,35 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
   scheduled (a routine's bedtime story) and occasion (a talk from a household list)
   plays keep it. Progress is read fresh on every call, so a finish or a hide shows at
   once.
+- **Text collections** (read-along spec 8.4, B9): a scripture chapter, a conference
+  talk and a poem are long audio whatever their length and collapse into their `text:`
+  collection, found by the `text:` source (`TextCollectionAdapter.containerOf`): a
+  chapter's book (`text:scripture/<vol>/<book>`, from the chapter index by volume and
+  first verse), a talk's conference (`text:talk/<series>/<conf>`), a poem's collection
+  (`text:poem/<coll>`). The row adds `textKind`; `partTitle` is "Chapter 32" for
+  scripture ("Section 4" in the Doctrine and Covenants), the talk or poem title otherwise; `partIndex`/`partCount` come from the
+  collection's rows. Parts match progress by `textProgressKey`, so a chapter heard in
+  any text version or recording (or an older `plex:`/`narrated:` key) and a talk under
+  its short or long id are one part, counted once. The 20-minute drop does not apply
+  to a text collection; the listened threshold does, from measured `listenedSec`
+  only: a text collection is never `legacy` and takes no review decision, so progress
+  from before listened time was measured never makes a text row. Hymns never; container-shaped
+  older keys (`talk:ldsgc202510`, `scripture:nt`) are judged as before. Besides the
+  newest 60 unfinished items, up to 24 older text items are looked at, so video and
+  music progress cannot keep every chapter out. A text item leaves carry on's plain
+  list only when it is folded into a Continue row; otherwise it stays there.
 - **Legacy entries** (progress from before listened time was measured) are not guessed:
   undecided they stay with `legacy: true` and are counted in `reviewCount`.
   `keep` makes one a normal entry; `clear` takes it out until it is heard for the
   threshold again.
 
+Both settings are read from the household media config, `<household>/media/config.yml`
+(`getHouseholdAppConfig(null, 'media').continue`, wired in
+`__app_modules/media/media/server/composition/api-runtime.mjs`; defaults from
+`continueSettings` in `domain/continueListening.mjs`):
+
 ```yaml
-# household config/media.yml
+# <household>/media/config.yml
 continue:
   minListenedMin: 5   # default
   unplayedDays: 90    # default
@@ -1866,6 +1893,166 @@ Audiobook chapters for one track (one file). `TrackChaptersService`.
   miss for 1. Audiobookshelf calls time out after 8 s each.
 - Multi-file books (a Plex album of parts) answer none: their parts are the queue.
 - Spec: ops:docs/superpowers/specs/2026-11-26-phone-audiobook-chapters.md.
+
+### 2.12 Text routes (read along)
+
+Scripture chapters, General Conference talks, poems and hymns as text that follows the
+audio: the phone's text stage, library and search (`__docs/reference/android/phone.md`,
+**Read along**; spec ops:docs/superpowers/specs/2026-12-01-phone-readalong-design.md).
+Configuration (the catalog rows, lead-in and tail per recording, canonical ids, non-talk
+titles): `__docs/reference/content/content-configuration.md`, **Read along**.
+
+**A text item.** Every answer that carries one (queue, play, list, info, search) has
+`metadata.textKind`: `scripture`, `talk`, `poem` or `hymn`, on playable items only (never a
+container). A talk also has `metadata.picture: true` and `speaker` (the clean name),
+`office` (when the speaker line has one), `conference` ("October 2025") and `session` (only
+when the talk's own YAML has a `session:`); a scripture chapter has `reference`
+("Alma 32"). `toQueueItem` (`__capabilities/playback/server/api/queue.mjs`) passes
+`textKind`, `picture` (only when `true`), `speaker`, `office`, `conference`, `session` and
+`reference` (each only when set), and only when `textKind` is set; nothing else of the text
+(`listId`, `match`) rides on a queue item.
+
+**Talks in the audio-only profile.** `ContentAccessService.#projectAudio` passes an item
+with `metadata.picture === true` through whole: `mediaType: video`, its mp4 `mediaUrl`
+(`/api/v1/proxy/local-content/stream/talk/<series>/<conf>/<n>`), `resumable` and its
+resume position kept. Without a `mediaUrl` it is left out. It never becomes an audio
+rendition; every other video still does (mp3, `resumable: false`). The talk's sound alone
+is the same URL with `?stream=audio` (`audio/mp4`, a stream copy cached under
+`<mediaBasePath>/_derived/talk-audio/`, ranges, ETag): see
+`__docs/reference/core/content-api.md`, `?stream=audio`. Code:
+`__capabilities/content-catalog/server/adapters/text/TalkAudioRendition.mjs`.
+
+#### `GET /api/v1/text/item/:source/*`
+
+One item's text in one shape for all four kinds
+(`__capabilities/content-catalog/server/api/text.mjs`, `application/text/TextService.mjs`).
+
+```
+200 {
+  id, kind,            // scripture | talk | poem | hymn
+  title, byline,       // scripture: the volume; talk: the speaker without "By " or the office; poem: author; hymn: "Hymn 5"
+  context,             // scripture {volume, book, chapter, version, recording}; talk {conference, session?, date, office?}; hymn {number}; poem {}
+  blocks: [            // heading {text} · note {text, role: summary|background|headnote|section|subtitle} · verse {n, lines, chars} · para {lines, chars} · stanza {n, lines, chars}
+  ],
+  timing: { source: "estimated" | "anchored", leadInMs, tailMs, starts? },  // starts: one per block (null for heading and note), only when anchored
+  rev                  // 12 hex of sha1(blocks): the words alone
+}
+```
+
+- Headers: `Cache-Control: private, max-age=3600`; `ETag` (16 hex of sha1 of `rev` and the
+  timing), so a new anchor changes the ETag and not `rev`. `If-None-Match` → `304`.
+- `204`: a playable item with no timed blocks. `404 {error:'not_found'}`: not a text kind,
+  unknown, a container, or a talk id that resolves to another talk. `400`: no id. `502
+  {error:'failed'}`: the catalog could not be read.
+- Timed blocks are `verse`, `para`, `stanza`; `chars` counts letters and digits. Scripture
+  marks (paragraph, poetry, prose, breaks, indents, footnotes, small caps) are read by
+  `shared/contracts/media/scriptureMarks.mjs`, the web scroller's own copy. Legacy ids
+  answer as their canonical item.
+- Home sends `estimated` or `anchored` only; `measured` is reserved for a future alignment
+  job (clients handle it).
+
+#### `POST /api/v1/text/anchors/:source/*`
+
+"The reading is here": body `{block, positionMs, rev}` (whole numbers ≥ 0, a digits-only
+string accepted; `rev` a non-empty string; JSON up to 4 kB).
+
+- `200 {timing}` with the new `ETag`: the merged timing, `source: anchored`.
+- `409 {error:'refused', why}`: `not-timed` (the block is a heading or note, or not a
+  number), `rev` (not the current text), `position`, `order` (the merged starts would not
+  increase block by block).
+- `400` bad body or no id; `404` unknown, a container, or no text; `502` the catalog or the
+  anchor file could not be read (a damaged file is never overwritten) or the save failed.
+- **Store** (`adapters/persistence/YamlTextAnchorStore.mjs`): one YAML per item and
+  recording under the household directory,
+  `history/text-anchors/<source>/<local id path>/<recording>.yml`, holding
+  `{anchors: [{block, positionMs, rev}], updatedAt}`, written atomically. Every path segment
+  is `[A-Za-z0-9_.-]`, 1 to 80 characters. The recording is a scripture chapter's resolved
+  audio recording (`metadata.resolved.audioRecording`), else `default`. One anchor per block
+  (the newest), sorted by block, anchors of another `rev` dropped on save. Only anchors of
+  the current `rev` are applied to `GET /text/item`. A household without a path gets a store
+  that keeps nothing (`text.anchor.store-unavailable`).
+
+#### `GET /api/v1/text/browse/*`
+
+One level of the read-along library: the path is a `text:` id without its prefix
+(`scripture/bom`, `talk/ldsgc/ldsgc202510`, `talk/speaker/gary-e-stevenson`, `hymn`,
+`poem/remedy`). `200 {id, title, kind, parents: [{id, title}], items: [{id, title, line2,
+kind, playable, browsable, listId?, durationSec?, progress?, session?, number?, chapter?}],
+total}`; `progress` is 0 to 1 (0.9 and over is finished), present only above 0. `404` for an
+empty path or anything that is not a `text:` level; `502` when the level cannot be built. No
+cache headers.
+
+The levels are the `text` content source (`adapters/providers/text/TextCollectionAdapter.mjs`,
+registered after `readalong` and `singalong`):
+
+| Id | Rows |
+|---|---|
+| `text:scripture` | Volumes in canon order (ot, nt, bom, dc, pgp; those with books), "66 books" |
+| `text:scripture/<vol>` | Books in order, kind `book`, "22 chapters" |
+| `text:scripture/<vol>/<book>` | Chapters in the volume's default text version, `chapter`, `listId` the book |
+| `text:talk/<series>` | Conferences newest first, "33 talks"; a conference with none is left out |
+| `text:talk/<series>/<conf>` | Talks in file-number order, only those with their video, non-talks left out; `session` when known |
+| `text:talk/speaker/<slug>` | One speaker's talks, newest conference first |
+| `text:hymn` | Hymns by number, `number`; `durationSec` once the boot warm-up read the audio. Not queueable as a whole |
+| `text:poem`, `text:poem/<coll>` | Collections A to Z, then poems in file-number order |
+
+Levels are cached 10 minutes (stale while rebuilding; a failed or empty one retried after
+60 s); progress is read on every request. A book, conference, collection or speaker level
+queues like any container (`/api/v1/queue/text/<path>?profile=audio-only`), in order
+(`orderedWork`), each item with `metadata.listId` the level, so a start id plays from there
+with the rest after it. `containerOf(id)` maps a chapter to its book, a talk to its
+conference and a poem to its collection (search's `listId`, Continue's rows).
+
+Continue listening folds chapters, talks and poems into these collections (§2.4,
+`GET /household/continue`, **Text collections**).
+
+#### `GET /api/v1/queue/catalog/text-collections?profile=audio-only`
+
+The library's Read along rows: `{items: [{id, title, kind: 'collection', count}]}`, from
+`ContentAccessService.textCollections()` and the household media config's
+`play_on_demand.text_collections` (defaults Scripture, General Conference, Hymns, Poems).
+A row whose level has no items is left out; a row that fails is left out and logged
+`queue.catalog.text_collection_failed {id, error}` (warn, once a minute per id). `count` is
+the level's row count (volumes, conferences, hymns, collections). Any other `profile` is
+`400`.
+
+#### Search
+
+`source` on `GET /api/v1/content/query/search` takes a comma list
+(`ContentSourceRegistry.resolveSource`: each part resolved as a source, then a provider,
+then a category, in order, without duplicates); the phone sends
+`source=readalong,singalong,local,text&singalong.collection=hymn`. Text results carry
+`metadata.match` (`reference`, `book`, `heading`, `name`, `phrase`, `words`) and, for a
+playable chapter, talk or poem, `metadata.listId`. The rules, the text index (built at
+boot, 150 ms query budget, rebuilt when a collection's signature changes) and the ranks are
+in `__docs/reference/content/content-sources.md` (**Text search across sources**).
+
+#### Log events
+
+| Event | Level | Data |
+|---|---|---|
+| `text.item.served` | debug, sampled (30 a minute) | `source`, `kind`, `blocks`, `timing`, `ms` |
+| `text.item.none` | info | `source`, `id` (an item with no text) |
+| `text.item.failed` | warn | `source`, `id`, `error` |
+| `text.anchor.saved` | info | `source`, `id`, `block`, `recording`, `deltaMs` |
+| `text.anchor.refused` | warn | `source`, `id`, `block`, `why` |
+| `text.anchor.failed` / `text.anchor.load-failed` | warn | `source?`, `id`, `recording`, `error` |
+| `text.anchor.store-unavailable` | warn | `reason` |
+| `text.timing.manifest-failed` / `text.timing.manifest-unreadable` | warn | `kind`, `recording?`, `error` (timing falls back to 0) |
+| `text.browse.served` | debug | `path`, `items`, `ms` |
+| `text.browse.failed` / `text.browse.build-failed` | warn | `path`, `error` |
+| `text.browse.empty-level` | warn | `id` |
+| `text.browse.warmed` | info | `levels`, `hymnLengths`, `ms` |
+| `text.browse.hymn-lengths-failed`, `text.headings.warm-failed`, `text.index.failed` | warn | `error` |
+| `text.search` | debug | `words`, `hits` by kind, `ms`, `indexMs`, `truncated` (never the query) |
+| `text.search.slow` | warn | `ms`, `indexMs`, `truncated`, `words` |
+| `text.index.built` | info | `collections`, `entries`, `docs`, `words`, `ms`, `bytes`, `failed` |
+| `text.index.changed` | info | (a rebuild started) |
+| `text.index.empty` / `text.index.kept-previous` / `text.index.source-failed` | warn | `ms`, `failed` / `kind`, `docs` / `source`, `error` |
+| `text.rendition.made` / `text.rendition.failed` | info / warn | `id`, `ms`, `bytes` / `error` |
+| `queue.catalog.text_collection_failed` | warn | `id`, `error` |
+
+The text source logs under `context.module: text-collections`, the router under `text`.
 
 ---
 

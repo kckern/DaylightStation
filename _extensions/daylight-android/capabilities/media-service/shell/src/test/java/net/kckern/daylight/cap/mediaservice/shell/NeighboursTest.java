@@ -52,4 +52,13 @@ public class NeighboursTest {
         Neighbours book = Neighbours.fromRows(group, "c:plex:10", "author");
         assertFalse(book.pages());   // the only book in the group
     }
+
+    @Test public void aTextLibraryRowPagesWithItsBylineNotItsRowLine() throws Exception {
+        List<JSONObject> rows = Arrays.asList(
+                new JSONObject().put("id", "c:text:scripture/bom/alma").put("title", "Alma").put("kind", "book").put("subtitle", "63 chapters").put("byline", "Book of Mormon"),
+                new JSONObject().put("id", "c:text:scripture/bom/helaman").put("title", "Helaman").put("kind", "book").put("subtitle", "16 chapters").put("byline", "Book of Mormon"));
+        Neighbours n = Neighbours.fromRows(rows, "c:text:scripture/bom/alma", "book");
+        assertTrue(n.pages());
+        assertEquals("Book of Mormon", n.current().subtitle);
+    }
 }

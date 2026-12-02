@@ -373,6 +373,17 @@ final class QueueController implements QueueModel.Sink<MediaItem> {
         return true;
     }
 
+    /**
+     * The item playing in another form (a talk's sound alone swapped for its mp4: Show picture), played on
+     * at {@code positionMs}: one swap on the player, the queue, its regions and its history untouched.
+     * False when the item playing is another one. Main thread.
+     */
+    boolean replaceNow(MediaItem item, long positionMs) {
+        boolean ok = model.replaceNow(item, positionMs);
+        if (ok) { event("queue.swap-now"); changed(); }
+        return ok;
+    }
+
     /** The first tap's list arrived after its track: the rest of the list becomes the source. */
     boolean splice(List<MediaItem> list, int at) {
         boolean ok = model.spliceSource(list, at);
@@ -507,6 +518,15 @@ final class QueueController implements QueueModel.Sink<MediaItem> {
     @Override public void seek(int index) {
         // Not guarded: the transition that follows is the model's own onTransition.
         player.seekToDefaultPosition(index);
+    }
+
+    @Override public void swap(int index, MediaItem item, long positionMs) {
+        applying = true;
+        try {
+            // The player's own replace (add the new form, drop the old): it moves to the new form; then back to the place.
+            player.replaceMediaItem(index, item);
+            player.seekTo(index, positionMs);
+        } finally { applying = false; }
     }
 
     @Override public void repeatOne(boolean on) {

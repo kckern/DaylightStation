@@ -351,4 +351,41 @@ public class BrowseTreeTest {
         assertEquals("https://kiosk.example/api/v1/share/jobs/s0123456789ab/thumbnail", t.artUrl);
         assertTrue(t.toJson().getString("artUrl").endsWith("/thumbnail"));
     }
+
+    /** The car (readalong spec 10.7): a talk plays though it is a video; a snippet by words is for reading, not the car; a reference leads. */
+    @Test public void carSearchAdmitsTalksButNotTextSnippetsAndPutsAReferenceFirst() throws Exception {
+        org.json.JSONObject r = new org.json.JSONObject("{\"items\":[" +
+            "{\"id\":\"talk:a/b/1\",\"title\":\"T\",\"mediaType\":\"video\",\"mediaUrl\":\"/t.mp4\",\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}," +
+            "{\"id\":\"plex:9\",\"title\":\"F\",\"mediaType\":\"video\",\"mediaUrl\":\"/f\"}," +
+            "{\"id\":\"readalong:scripture/x/1\",\"title\":\"A\",\"mediaType\":\"audio\",\"mediaUrl\":\"/a\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"phrase\"}}}," +
+            "{\"id\":\"readalong:scripture/x/3\",\"title\":\"W\",\"mediaType\":\"audio\",\"mediaUrl\":\"/w\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"words\"}}}," +
+            "{\"id\":\"singalong:primary/2\",\"title\":\"P\",\"mediaType\":\"audio\",\"mediaUrl\":\"/p\",\"metadata\":{\"textKind\":\"hymn\"}}," +
+            "{\"id\":\"talk:a/b/2\",\"title\":\"No stream\",\"mediaType\":\"video\",\"metadata\":{\"textKind\":\"talk\"}}," +
+            "{\"id\":\"readalong:scripture/x/2\",\"title\":\"Alma 32\",\"mediaType\":\"audio\",\"mediaUrl\":\"/b\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"reference\"}}}]}");
+        List<MediaNode> nodes = BrowseTree.fromSearch(r, backend, 10);
+        assertEquals(2, nodes.size());
+        assertTrue(nodes.get(0).id.contains("readalong:scripture/x/2"));
+        assertTrue(nodes.get(1).id.contains("talk:a/b/1"));
+        assertEquals("p:readalong:scripture/x/2", BrowseTree.best(nodes));
+    }
+
+    /** Home's speaker row (a list of their talks) is a container the car can open. */
+    @Test public void carSearchKeepsASpeakersListOfTalks() throws Exception {
+        org.json.JSONObject r = new org.json.JSONObject("{\"items\":[{\"id\":\"text:talk/speaker/gary-e-stevenson\",\"title\":\"Gary E. Stevenson\",\"itemType\":\"container\",\"type\":\"speaker\","
+            + "\"metadata\":{\"type\":\"speaker\",\"textKind\":\"talk\",\"talks\":2,\"match\":{\"kind\":\"name\",\"field\":\"speaker\"}}}]}");
+        List<MediaNode> nodes = BrowseTree.fromSearch(r, backend, 10);
+        assertEquals(1, nodes.size());
+        assertEquals("c:text:talk/speaker/gary-e-stevenson", nodes.get(0).id);
+        assertTrue(nodes.get(0).browsable);
+    }
+
+    /** A reference found past the limit still leads: the list is cut after it is put first. */
+    @Test public void aReferencePastTheLimitStillLeads() throws Exception {
+        StringBuilder s = new StringBuilder("{\"items\":[");
+        for (int i = 0; i < 5; i++) s.append("{\"id\":\"plex:").append(i).append("\",\"title\":\"T\",\"itemType\":\"container\"},");
+        s.append("{\"id\":\"readalong:scripture/x/2\",\"title\":\"Alma 32\",\"mediaType\":\"audio\",\"mediaUrl\":\"/b\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"reference\"}}}]}");
+        List<MediaNode> nodes = BrowseTree.fromSearch(new org.json.JSONObject(s.toString()), backend, 3);
+        assertEquals(3, nodes.size());
+        assertEquals("p:readalong:scripture/x/2", nodes.get(0).id);
+    }
 }

@@ -36,4 +36,16 @@ public class CoverFaceTest {
         assertEquals("a browse page of a video kind has the video glyph too", CoverGlyph.Kind.VIDEO, CoverGlyph.of("movie"));
         assertEquals(CoverGlyph.Kind.ALBUM, CoverGlyph.of("album"));
     }
+
+    @Test public void aTextItemWithoutArtShowsTheOpenBook() {
+        assertEquals(CoverFace.Face.BOOK_GLYPH, CoverFace.forItem(false, false, "scripture"));
+        assertEquals(CoverFace.Face.BOOK_GLYPH, CoverFace.forItem(false, false, "hymn"));
+        assertEquals(CoverFace.Face.ART, CoverFace.forItem(false, true, "talk"));
+        assertEquals(CoverFace.Face.NOTE, CoverFace.forItem(false, false, ""));
+        assertEquals(CoverFace.Face.NOTE, CoverFace.forItem(false, false, null));
+        assertEquals(CoverFace.Face.VIDEO_GLYPH, CoverFace.forItem(true, false, ""));
+        assertEquals(CoverGlyph.Kind.BOOK, CoverFace.glyphKind(false, "poem", CoverGlyph.Kind.ALBUM));
+        assertEquals(CoverGlyph.Kind.ALBUM, CoverFace.glyphKind(false, "", CoverGlyph.Kind.ALBUM));
+        assertEquals(CoverGlyph.Kind.VIDEO, CoverFace.glyphKind(true, "", CoverGlyph.Kind.ALBUM));
+    }
 }

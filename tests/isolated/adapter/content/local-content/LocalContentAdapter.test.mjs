@@ -1,4 +1,6 @@
 // tests/unit/adapters/content/local-content/LocalContentAdapter.test.mjs
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { LocalContentAdapter } from "../../../../../__capabilities/content-catalog/server/adapters/providers/local-content/LocalContentAdapter.mjs";
@@ -377,6 +379,40 @@ describe('LocalContentAdapter', () => {
     it('returns empty array for nonexistent item', async () => {
       const playables = await adapter.resolvePlayables('talk:nonexistent');
       expect(playables).toEqual([]);
+    });
+  });
+
+  describe('talk text metadata (spec 4.1, B4)', () => {
+    let root;
+    let talkAdapter;
+    beforeEach(() => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'lca-talk-'));
+      const dir = path.join(root, 'data', 'readalong', 'talks', 'ldsgc', 'ldsgc202510');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, '12.yaml'),
+        'title: Blessed Are the Peacemakers\nspeaker: By Elder Gary E. Stevenson • Of the Quorum of the Twelve Apostles\nduration: 780\ncontent:\n  - Welcome.\n');
+      fs.mkdirSync(path.join(root, 'media'), { recursive: true });
+      talkAdapter = new LocalContentAdapter({ dataPath: path.join(root, 'data'), mediaPath: path.join(root, 'media') });
+    });
+    afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    it('marks a talk: textKind, picture, byline, conference; no session in the data, none shown', async () => {
+      const item = await talkAdapter.getItem('talk:ldsgc/ldsgc202510/12');
+      expect(item.id).toBe('talk:ldsgc/ldsgc202510/12');
+      expect(item.metadata).toMatchObject({
+        textKind: 'talk', picture: true, speaker: 'Elder Gary E. Stevenson', conference: 'October 2025',
+      });
+      expect('session' in item.metadata).toBe(false);
+    });
+
+    it('keeps the speaker line as written in the subtitle', async () => {
+      const item = await talkAdapter.getItem('talk:ldsgc/ldsgc202510/12');
+      expect(item.subtitle).toBe('By Elder Gary E. Stevenson • Of the Quorum of the Twelve Apostles');
+    });
+
+    it('names the conference, not the series, as the parent of a series/conference/talk id', async () => {
+      const item = await talkAdapter.getItem('talk:ldsgc/ldsgc202510/12');
+      expect(item.metadata.parentTitle).toBe('General Conference October 2025');
     });
   });
 });

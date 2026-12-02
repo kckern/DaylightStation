@@ -2,7 +2,7 @@ import { createCatalogProxyServices } from "../../../../__capabilities/content-c
 import { createContentQueryRouter } from '../../../../__capabilities/content-catalog/server/composition/api-context.mjs';
 import { createPlaybackQueueRouter } from '../../../../__capabilities/playback/server/composition/content-api.mjs';
 import { createLocalMediaRouter } from '../../../../__app_modules/media/media/server/composition/content-api.mjs';
-import { createContentQueryContext, createContentBrowseOperations, createLegacyContentOperations } from '../../../../__capabilities/content-catalog/server/composition/api-context.mjs';
+import { createContentQueryContext, createContentBrowseOperations, createLegacyContentOperations, createTextApi } from '../../../../__capabilities/content-catalog/server/composition/api-context.mjs';
 import { createPlaybackSurroundContext, createPlaybackProgressOperations, createPlaybackReadOperations } from '../../../../__capabilities/playback/server/composition/content-api.mjs';
 import { createMediaResourceOperations, createMediaBrowseState } from '../../../../__app_modules/media/media/server/composition/content-api.mjs';
 // __backend/src/5_composition/modules/contentApi.mjs
@@ -111,6 +111,8 @@ export function createApiRouters(config) {
   const { proxyLogger, proxyMediaService, mintPlaybackStream, getSubtitleSidecar, compositeHeroService, dynamicStreamService, remoteThumbnailService } = createCatalogProxyServices({ logger, mediaBasePath, registry, proxyService, configService, retroarchProxy });
   const passthroughHandlers = createProxyPassthroughHandlers(proxyService);
   const { legacyLocalContentService } = createLegacyContentOperations({ registry, dataPath, mediaBasePath, mediaProgressMemory, logger });
+  // Readalong text for the phone (blocks + timing + anchors): /api/v1/text.
+  const { textRouter } = createTextApi({ contentCatalog, configService, dataPath, logger });
 
   return {
     routers: {
@@ -128,6 +130,7 @@ export function createApiRouters(config) {
         logger: proxyLogger,
       }),
       localContent: createLocalContentRouter({ localContentService: legacyLocalContentService }),
+      text: textRouter,
       play: createPlayRouter({ recordPlaybackProgress, playbackReadService, logger }),
       // POST /playback/outcomes: what the client quality ladder learned (risk memory).
       ...(playbackRiskMemory?.outcomesRouter ? { playback: playbackRiskMemory.outcomesRouter } : {}),

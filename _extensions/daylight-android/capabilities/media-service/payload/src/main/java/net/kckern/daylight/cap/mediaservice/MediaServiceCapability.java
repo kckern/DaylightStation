@@ -315,6 +315,7 @@ public final class MediaServiceCapability implements Capability {
             for (JSONObject body : pending().waiting()) pending().sent(body.optString("assetId"));
         }
         announceIdentity();
+        sweepKeptTextTmp();
         // Progress kept while offline goes out as soon as the payload runs with a backend.
         ExecutorService w0 = worker;
         if (w0 != null) w0.execute(this::flushPending);
@@ -398,6 +399,11 @@ public final class MediaServiceCapability implements Capability {
         ExecutorService w = worker;
         worker = null;
         if (w != null) w.shutdownNow();
+        ExecutorService k;
+        synchronized (this) { k = textKeeper; textKeeper = null; }
+        if (k != null) k.shutdownNow();
+        // A pass shutdownNow dropped never runs its finally: its collection must not stay running.
+        textRecheck.clearRunning();
     }
 
     /**
@@ -601,6 +607,367 @@ public final class MediaServiceCapability implements Capability {
         return null;
     }
 
+    // ── text (readalong: ops:docs/superpowers/specs/2026-12-01-phone-readalong-design.md 4.2, 4.4, 5.7, 6.2, 8) ──
+
+    private KeptText keptText;
+    private PendingAnchors anchors;
+    /** Items whose waiting anchor home refused since the shell last asked for their text: it refits from home's timing. */
+    private final java.util.Set<String> anchorsRefused = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** When an item's text was last asked of home, per item: a background check at most once a minute. */
+    private final java.util.Map<String, Long> textChecked = new java.util.concurrent.ConcurrentHashMap<>();
+    static final long TEXT_CHECK_MS = 60_000;
+    /**
+     * The last text home sent per item ({text, etag}), kept past DetailCache's hour so a fetch
+     * after it expires still sends If-None-Match (a 304 reuses this). An LRU of 64.
+     */
+    private final java.util.Map<String, JSONObject> textSeen = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<String, JSONObject>(16, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, JSONObject> e) { return size() > 64; }
+            });
+
+    synchronized KeptText keptText() {
+        if (keptText == null) keptText = new KeptText(new java.io.File(new java.io.File(stateDir(), "kept"), "text"));
+        return keptText;
+    }
+
+    /** Fetches kept texts one at a time, off the worker (a book is 63 chapters): created at the first keep with text. */
+    private ExecutorService textKeeper;
+    /** Track ids whose text is being kept now (a second keep of the same book asks nothing twice). */
+    private final java.util.Set<String> textKeeping = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** The automatic keep over a manual one rechecks the collection's kept texts once an hour at most (B16 review). */
+    private final TextRecheck textRecheck = new TextRecheck();
+
+    private synchronized ExecutorService textKeeper() {
+        if (textKeeper == null) {
+            textKeeper = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "daylight-kept-text");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return textKeeper;
+    }
+
+    /** A kept text half-written when the process died ({@code .tmp}) is removed, on the text keeper's thread. */
+    private void sweepKeptTextTmp() {
+        try { textKeeper().execute(() -> keptText().sweep()); }
+        catch (java.util.concurrent.RejectedExecutionException stopping) { /* the next start */ }
+    }
+
+    /** The text keeping asked so far has run (tests). */
+    void awaitKeptTexts() throws Exception {
+        textKeeper().submit(() -> { }).get(30, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    /**
+     * Keeps the text of each text item in a kept collection's {@code tracks} (spec 6.1), in the
+     * background. Each is asked of home with the kept copy's ETag (If-None-Match): a 304 keeps it,
+     * a new answer replaces it (the ETag changes with the text or its timing, unlike {@code rev}).
+     * A refusal, or home having no text now, leaves what is kept as it was and the next item is
+     * asked; unreachable stops the pass (the next sync asks again).
+     */
+    private void keepTexts(JSONArray tracks) { keepTexts(tracks, null); }
+
+    /**
+     * Keeps the texts of {@code tracks}' text items. {@code recheck}: the collection an automatic
+     * keep over a manual one names, paced by {@link TextRecheck} (asked only when it has text
+     * tracks; the hour counts only from a pass that reached home).
+     */
+    private void keepTexts(JSONArray tracks, String recheck) {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; tracks != null && i < tracks.length(); i++) {
+            JSONObject t = tracks.optJSONObject(i);
+            if (t != null && Track.isTextKind(t.optString("textKind")) && ContentId.valid(t.optString("id"))) ids.add(t.optString("id"));
+        }
+        if (ids.isEmpty()) return;
+        if (recheck != null && !textRecheck.begin(recheck, clock.getAsLong())) return;
+        try {
+            textKeeper().execute(() -> {
+                boolean reached = false;
+                try { reached = keepTextsNow(ids); }
+                finally { if (recheck != null) textRecheck.done(recheck, clock.getAsLong(), reached); }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException stopping) {
+            if (recheck != null) textRecheck.done(recheck, clock.getAsLong(), false);   // the next sync
+        }
+    }
+
+    /** Asks home for each text; false when it stopped because home could not be reached. */
+    private boolean keepTextsNow(List<String> ids) {
+        int written = 0, same = 0, failed = 0;
+        boolean reached = true;
+        for (String id : ids) {
+            if (!textKeeping.add(id)) continue;
+            try {
+                JSONObject kept = keptText().read(id);
+                String tag = kept == null ? "" : kept.optString("etag", "");
+                MediaApi.TextReply r = api.text(id, tag.isEmpty() ? null : tag);
+                health.answered();
+                if (r == null || r.text == null) { same++; continue; }   // 304, or no text now: what is kept stays
+                // Removed while its text was on the way: no text is kept for what no keep holds.
+                if (kept().holding(id) == null) continue;
+                keptText().write(id, r.text, r.etag, clock.getAsLong());
+                written++;
+            } catch (MediaApi.Refused refused) {
+                // Home answered for this one (none, or failed on it): the others are still asked.
+                if (refused.status >= 500) health.failed(clock.getAsLong());
+                failed++;
+            } catch (java.io.IOException unreachable) {
+                health.failed(clock.getAsLong());
+                failed++;
+                reached = false;
+                break;
+            } catch (Exception notNow) {
+                failed++;
+            } finally {
+                textKeeping.remove(id);
+            }
+        }
+        if (core != null && (written > 0 || failed > 0)) {
+            core.shell().note("MEDIA", "keep: text kept " + written + ", unchanged " + same + ", not now " + failed);
+        }
+        return reached;
+    }
+
+    synchronized PendingAnchors anchors() {
+        if (anchors == null) anchors = new PendingAnchors(new java.io.File(stateDir(), "pending-anchors.json"));
+        return anchors;
+    }
+
+    /**
+     * One track's text for Now playing: {ok, text, etag, from: kept|warm|network} or {ok,
+     * none:true} (home has none, or does not know the item), with {@code routeMissing} when
+     * home is older than the route. A kept copy answers at once; with home answering, the
+     * route is asked on the worker (If-None-Match its ETag) only to learn a newer text or
+     * timing, which is kept in memory and shown at the next open, never under a reader.
+     * {@code anchorRefused}: an anchor made here and sent later was refused by home.
+     * {@code warm: true} (the phone's preloader, for an item ahead): the same answer and the
+     * same keeping, but nothing said once is taken; the item's real open still hears it.
+     */
+    private Outcome trackText(JSONObject request) throws Exception {
+        String id = Json.str(request, "id");
+        boolean ahead = request.optBoolean("warm");
+        if (!ContentId.valid(id)) return failure(400, "bad_request");
+        String key = DetailCache.textKey(id);
+        JSONObject warm = details.get(key);
+        JSONObject kept = keptText().read(id);
+        boolean reachable = !health.down(clock.getAsLong());
+        if (kept != null) {
+            String keptTag = kept.optString("etag", "");
+            // A newer text learnt in the background over this kept one: this open shows it.
+            if (warm != null && warm.optJSONObject("text") != null && warm.has("replaces") && keptTag.equals(warm.optString("replaces"))) {
+                if (reachable) checkText(id, warm.optString("etag", ""), keptTag);
+                return textReply(id, warm, "warm", ahead);
+            }
+            if (reachable) checkText(id, keptTag, keptTag);
+            return textReply(id, kept, "kept", ahead);
+        }
+        if (warm != null) {
+            if (reachable && warm.optJSONObject("text") != null) checkText(id, warm.optString("etag", ""), warm.optString("replaces", null));
+            return textReply(id, warm, "warm", ahead);
+        }
+        JSONObject seen = textSeen.get(id);
+        String seenTag = seen == null ? "" : seen.optString("etag", "");
+        JSONObject found;
+        try {
+            MediaApi.TextReply r = api.text(id, seenTag.isEmpty() ? null : seenTag);
+            if (r != null && r.notModified && seen != null) found = new JSONObject(seen.toString());
+            else found = r == null || r.text == null ? new JSONObject().put("none", true)
+                    : new JSONObject().put("text", r.text).put("etag", r.etag);
+        } catch (MediaApi.Refused refused) {
+            // 404: an unknown item (none), or a home without the route (none, said once by the shell).
+            if (refused.status != 404) throw refused;
+            found = new JSONObject().put("none", true);
+            if (refused.routeMissing) found.put("routeMissing", true);
+        } catch (java.io.IOException offline) {
+            health.failed(clock.getAsLong());
+            // Kept, its text not fetched yet (spec 6.2): the cover, the Text button faded and "Offline ·
+            // the text was not kept yet", not a failure. Nothing is remembered: the next open asks again.
+            if (kept().holding(id) != null) {
+                JSONObject out = Replies.ok().put("from", "kept").put("none", true).put("notKept", true);
+                if (!ahead && anchorsRefused.remove(id)) out.put("anchorRefused", true);
+                return new Outcome(200, out);
+            }
+            throw offline;
+        }
+        health.answered();
+        checkDue(id);   // just asked: the background check waits its minute
+        remember(id, found);
+        flushSoon();
+        return textReply(id, found, "network", ahead);
+    }
+
+    /** Holds an item's text answer in memory (and, when it is a text, as the last one seen for If-None-Match). */
+    private void remember(String id, JSONObject held) {
+        details.put(DetailCache.textKey(id), held);
+        if (held.optJSONObject("text") != null) textSeen.put(id, held);
+    }
+
+    /** How many items' checks are remembered (tests: entries a minute old are dropped). */
+    int textCheckedSize() { return textChecked.size(); }
+
+    /** Whether an item's text is due a check with home (and, if so, marks it checked now). Entries a minute old are dropped. */
+    private boolean checkDue(String id) {
+        long now = clock.getAsLong();
+        textChecked.values().removeIf(at -> now - at >= TEXT_CHECK_MS || now < at);
+        return textChecked.putIfAbsent(id, now) == null;
+    }
+
+    /** {@code ahead}: a warm ask, which leaves the one-time refusal for the item's real open. */
+    private Outcome textReply(String id, JSONObject held, String from, boolean ahead) throws Exception {
+        JSONObject out = Replies.ok().put("from", from);
+        if (held.optJSONObject("text") == null) {
+            out.put("none", true);
+            if (held.optBoolean("routeMissing")) out.put("routeMissing", true);
+        } else {
+            out.put("text", held.getJSONObject("text")).put("etag", held.optString("etag", ""));
+        }
+        if (!ahead && anchorsRefused.remove(id)) out.put("anchorRefused", true);
+        return new Outcome(200, out);
+    }
+
+    /**
+     * An item's text asked of home again on the worker, If-None-Match {@code etag}, at most once
+     * a minute: a newer text or timing is held in memory and shown at the next open, never under
+     * a reader. {@code replaces}: the kept copy's ETag when there is one (the newer one stands
+     * in for it), else null. A 304, or none now, changes nothing.
+     */
+    private void checkText(String id, String etag, String replaces) {
+        if (!checkDue(id)) return;
+        ExecutorService w = worker;
+        if (w == null) return;
+        try {
+            w.execute(() -> {
+                try {
+                    MediaApi.TextReply r = api.text(id, etag == null || etag.isEmpty() ? null : etag);
+                    health.answered();
+                    if (r == null || r.notModified || r.text == null) return;
+                    JSONObject next = new JSONObject().put("text", r.text).put("etag", r.etag);
+                    if (replaces != null) next.put("replaces", replaces);
+                    remember(id, next);
+                } catch (MediaApi.Refused refused) {
+                    if (refused.status >= 500) health.failed(clock.getAsLong());
+                } catch (java.io.IOException unreachable) {
+                    health.failed(clock.getAsLong());
+                } catch (Exception notNow) { /* what is held stays */ }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException stopping) { }
+    }
+
+    /**
+     * "The reading is here" (spec 4.4): {ok, sent:"now", timing} when home took it,
+     * {ok:false, error:"refused", refused:true, why} when home refused it (the shell refits
+     * from home's timing), {ok, sent:"queued"} when home could not be reached (sent later).
+     */
+    private Outcome textAnchor(JSONObject request) throws Exception {
+        String id = Json.str(request, "id");
+        Object block = request.opt("block"), position = request.opt("positionMs");
+        String rev = Json.str(request, "rev");
+        if (!ContentId.valid(id) || !(block instanceof Number) || !(position instanceof Number)
+                || ((Number) block).intValue() < 0 || ((Number) position).longValue() < 0
+                || rev.isEmpty() || rev.length() > 200) return failure(400, "bad_request");
+        // An anchor is the household's: an emulator not opted in sends none (EmulatorProgress).
+        if (!writesHousehold()) return failure(403, EMULATOR_READ_ONLY);
+        JSONObject anchor = new JSONObject().put("id", id).put("block", ((Number) block).intValue())
+                .put("positionMs", ((Number) position).longValue()).put("rev", rev).put("observedAt", clock.getAsLong());
+        try {
+            JSONObject answer = sendAnchor(anchor);
+            JSONObject timing = answer.optJSONObject("timing");
+            return new Outcome(200, Replies.ok().put("sent", "now").put("timing", timing == null ? JSONObject.NULL : timing));
+        } catch (MediaApi.Refused refused) {
+            if (refused.status == 409) {
+                anchors().sent(id, anchor.getInt("block"));
+                return new Outcome(200, Replies.err("refused").put("refused", true).put("why", refused.why));
+            }
+            // Any other refusal (400, 403, 404): not queued, and its status said so the phone can name it.
+            if (refused.status < 500) return new Outcome(refused.status, Replies.err(refused.status == 404 ? "not_found" : "backend_refused")
+                    .put("status", refused.status).put("reason", FailureReason.ofStatus(refused.status)));
+        } catch (net.kckern.daylight.core.backend.Http.NotSentException notSent) {
+            health.failed(clock.getAsLong());
+        } catch (java.io.IOException maybeSent) {
+            // Sent and not answered in time: home may have taken it. It is queued all the same: home keeps
+            // the newest anchor per block, so the same anchor again changes nothing (spec 4.4).
+            health.failed(clock.getAsLong());
+            anchors().keep(anchor);
+            return new Outcome(200, Replies.ok().put("sent", "queued").put("maybeSent", true));
+        }
+        anchors().keep(anchor);
+        return new Outcome(200, Replies.ok().put("sent", "queued"));
+    }
+
+    /** Posts one anchor; on success the text held in memory takes home's merged timing and new ETag. */
+    private JSONObject sendAnchor(JSONObject anchor) throws Exception {
+        String id = anchor.getString("id");
+        int block = anchor.getInt("block");
+        JSONObject answer = api.textAnchor(id, new JSONObject().put("block", block)
+                .put("positionMs", anchor.getLong("positionMs")).put("rev", anchor.getString("rev")));
+        health.answered();
+        anchors().sent(id, block);
+        JSONObject timing = answer == null ? null : answer.optJSONObject("timing");
+        // Home took it. What follows only refreshes the text held in memory: nothing in it may turn the anchor into a failure.
+        if (timing != null) {
+            try {
+                JSONObject warm = details.get(DetailCache.textKey(id));
+                JSONObject kept = keptText().read(id);
+                JSONObject base = warm != null && warm.optJSONObject("text") != null ? warm : kept;
+                if (base != null && base.optJSONObject("text") != null) {
+                    JSONObject text = new JSONObject(base.getJSONObject("text").toString()).put("timing", timing);
+                    JSONObject next = new JSONObject().put("text", text).put("etag", answer.optString("etag", ""));
+                    // Over a kept copy, the newer one in memory is what the next open shows (the kept file is refreshed by the keeper).
+                    String replaces = kept != null ? kept.optString("etag", "") : (warm != null ? warm.optString("replaces", null) : null);
+                    if (replaces != null) next.put("replaces", replaces);
+                    remember(id, next);
+                }
+            } catch (Exception cacheOnly) {
+                // the held text stays as it was; the next open asks home (If-None-Match) and learns the new timing
+            }
+        }
+        return answer == null ? new JSONObject() : answer;
+    }
+
+    /** Anchors made while home was away, oldest first; a refused one (4xx) is dropped and reported; offline or 5xx stops. */
+    private void flushAnchorsOnce() {
+        for (JSONObject anchor : anchors().waiting()) {
+            String id = anchor.optString("id");
+            int block = anchor.optInt("block", -1);
+            try {
+                sendAnchor(anchor);
+            } catch (MediaApi.Refused refused) {
+                if (refused.status >= 500) return;
+                anchors().sent(id, block);
+                if (refused.status == 409) anchorsRefused.add(id);
+            } catch (Exception stillOffline) {
+                return;
+            }
+        }
+    }
+
+    /** One level of the text library (GET /text/browse/<path>), as home answers it; held a minute, the last answer offline. */
+    private Outcome textBrowse(JSONObject request) throws Exception {
+        String path = Json.str(request, "path");
+        BackendMediaApi.browsePath(path);   // plain segments only (IllegalArgumentException: 400)
+        return textLevel(BrowseCache.TEXT_PREFIX + path, () -> api.textBrowse(path));
+    }
+
+    private Outcome textLevel(String key, BrowseCache.JsonLoader loader) throws Exception {
+        JSONObject answer = cache.getJson(key, clock.getAsLong(), () -> {
+            try {
+                JSONObject a = loader.load();
+                health.answered();
+                return a;
+            } catch (MediaApi.Refused refused) {
+                if (refused.status >= 500) health.failed(clock.getAsLong());
+                throw refused;
+            } catch (java.io.IOException offline) {
+                health.failed(clock.getAsLong());
+                throw offline;
+            }
+        });
+        JSONObject out = Replies.ok();
+        for (java.util.Iterator<String> k = answer.keys(); k.hasNext(); ) { String key2 = k.next(); out.put(key2, answer.get(key2)); }
+        return new Outcome(200, out);
+    }
+
     // ── the one entry for the port and the routes ─────────────────────────────
 
     Outcome call(JSONObject request) {
@@ -769,6 +1136,10 @@ public final class MediaServiceCapability implements Capability {
             if ("track-levels".equals(op)) return trackDetail(request, true);
             if ("track-lyrics".equals(op)) return trackDetail(request, false);
             if ("track-chapters".equals(op)) return trackChapters(request);
+            if ("track-text".equals(op)) return trackText(request);
+            if ("text-anchor".equals(op)) return textAnchor(request);
+            if ("text-browse".equals(op)) return textBrowse(request);
+            if ("text-collections".equals(op)) return textLevel(BrowseCache.TEXT_PREFIX + "*collections", api::textCollections);
             if ("share-status".equals(op)) return shareStatus(request);
             if ("share-item-play".equals(op)) return shareItemPlay(request);
             if ("share-retry".equals(op)) return shareRetry(request);
@@ -835,6 +1206,7 @@ public final class MediaServiceCapability implements Capability {
         final int pageSize = (Integer) core.settings().get(PAGE_SIZE);
         final String videoKind = VideoLevels.of(Json.str(request, "kind"));
         List<MediaNode> nodes;
+        JSONObject textSummary = null;
         // A level is one page and, in a long container, an entry that leads to the next.
         // A browser's own paging has nothing further to show.
         if (request.optInt("page", 0) > 0) {
@@ -845,6 +1217,10 @@ public final class MediaServiceCapability implements Capability {
             nodes = cache.get(BrowseCache.VIDEO_PREFIX + videoKind + "|" + parent, clock.getAsLong(), () -> loadVideo(id, videoKind, pageSize));
         } else if (id.kind == MediaId.Kind.ROOT) {
             nodes = BrowseTree.roots((String) core.settings().get(ROOTS));
+        } else if (id.kind == MediaId.Kind.CONTAINER && BrowseTree.isTextLevel(id.contentId)) {
+            TextPage page = textLevelPage(id, pageSize);
+            nodes = page.nodes;
+            textSummary = page.summary;
         } else if (!BrowseCache.cacheable(id.kind)) {
             nodes = load(id, pageSize);
         } else {
@@ -852,7 +1228,10 @@ public final class MediaServiceCapability implements Capability {
         }
         JSONArray items = new JSONArray();
         for (MediaNode n : nodes) items.put(n.toJson());
-        return new Outcome(200, Replies.ok().put("parent", parent).put("items", items));
+        JSONObject reply = Replies.ok().put("parent", parent).put("items", items);
+        // A text level's whole, for a page that shows a part of it (the book header, Resume).
+        if (textSummary != null) reply.put("level", textSummary);
+        return new Outcome(200, reply);
     }
 
     /** A video level from home: a library's movies or shows, a show's seasons, a season's episodes (with expand). */
@@ -1033,6 +1412,8 @@ public final class MediaServiceCapability implements Capability {
         boolean auto = "keep".equals(mode) && request.optBoolean("auto", false);
         JSONObject existing = kept().tombstoned(cid) ? null : kept().get(cid);
         if (auto && existing != null && !KeptCollections.auto(existing)) {
+            // Sent at every track change while listening: the texts are asked again once an hour at most.
+            keepTexts(existing.optJSONArray("tracks"), cid);
             return new Outcome(200, keepAnswer(cid, existing.optString("title"), existing.optString("art", null),
                     existing.optJSONArray("tracks"), false, existing.optString("kind")).put("manual", true));
         }
@@ -1042,7 +1423,8 @@ public final class MediaServiceCapability implements Capability {
         if (!manualOnly.isEmpty() && "keep".equals(mode) && existing != null) {
             List<String> had = KeptCollections.only(existing);
             if (had.isEmpty()) {
-                // Already kept whole: nothing narrower to do.
+                // Already kept whole: nothing narrower to do (its texts are asked again all the same).
+                keepTexts(existing.optJSONArray("tracks"));
                 return new Outcome(200, keepAnswer(cid, existing.optString("title"), existing.optString("art", null),
                         existing.optJSONArray("tracks"), false, existing.optString("kind")));
             }
@@ -1066,7 +1448,9 @@ public final class MediaServiceCapability implements Capability {
             cut = memo.cut; tracks = memo.tracks; title = memo.title; art = memo.art; kind = memo.kind;
         } else {
             JSONObject asked = api.queue(cid, false);
-            List<Track> all = QueueMapper.fromAudioQueue(asked, backend, "daylight-" + core.deviceId());
+            // A talk is kept as its sound alone (spec 6.1, 7.6): the .m4a rendition, never the mp4
+            // picture, on every path that comes through here (Keep, automatic keeps, a kept list, a re-sync).
+            List<Track> all = withRenditions(QueueMapper.fromAudioQueue(asked, backend, "daylight-" + core.deviceId()));
             // A container of only video is not kept (plays from home): say so, and write nothing.
             if (all.isEmpty() && !QueueMapper.fromQueue(asked, backend, "daylight-" + core.deviceId()).isEmpty()) {
                 Outcome none = failure(404, "not_found");
@@ -1140,12 +1524,16 @@ public final class MediaServiceCapability implements Capability {
             if (had > 0 && dropped.size() > had * MAX_RELEASE_SHARE) {
                 // Half a list gone at once is more likely a short answer than an edit: keep it all.
                 if (core != null) core.shell().note("MEDIA", "keep: download.release_refused (" + dropped.size() + " of " + had + ")");
+                keepTexts(before.optJSONArray("tracks"));
                 return new Outcome(200, keepAnswer(cid, title, art, before.optJSONArray("tracks"), cut, kind)
                         .put("releaseRefused", dropped.size()));
             }
             if (!kept().refreshIfKept(cid, title, art, tracks, now, kind)) return failure(409, "not_kept");
             kept().release(cid, dropped, now);
         }
+        // The text of each chapter, talk, poem and hymn kept goes with it (spec 6.1), fetched after
+        // this answer: the keep is ready on its audio, and a text that fails waits for the next sync.
+        if ("keep".equals(mode) || "refresh".equals(mode)) keepTexts(tracks);
         JSONObject answer = keepAnswer(cid, title, art, tracks, cut, kind);
         if (auto) answer.put("auto", true);
         String member = KeptCollections.groupOf(kept().get(cid));
@@ -1426,9 +1814,19 @@ public final class MediaServiceCapability implements Capability {
     private Outcome keptList() throws Exception {
         JSONArray items = new JSONArray();
         for (JSONObject k : kept().list()) {
+            JSONArray tracks = new JSONArray();
+            long textBytes = 0;
+            JSONArray held = k.optJSONArray("tracks");
+            for (int i = 0; held != null && i < held.length(); i++) {
+                JSONObject t = held.optJSONObject(i);
+                if (t == null) continue;
+                tracks.put(keptAsSound(t));
+                if (Track.isTextKind(t.optString("textKind"))) textBytes += keptText().bytes(t.optString("id"));
+            }
             JSONObject o = new JSONObject().put("contentId", k.optString("contentId")).put("title", k.optString("title"))
-                    .put("tracks", k.optJSONArray("tracks") == null ? new JSONArray() : k.optJSONArray("tracks"))
-                    .put("keptAt", k.optLong("keptAt"));
+                    .put("tracks", tracks).put("keptAt", k.optLong("keptAt"));
+            // The kept size line counts the text (spec 11).
+            if (textBytes > 0) o.put("textBytes", textBytes);
             if (k.has("art")) o.put("art", k.optString("art"));
             if (!k.optString("kind").isEmpty()) o.put("kind", k.optString("kind"));
             if (KeptCollections.auto(k)) {
@@ -1448,10 +1846,19 @@ public final class MediaServiceCapability implements Capability {
         // kept file could not be read, nothing may be (the shell is told why).
         JSONArray deletable = new JSONArray();
         List<String> bad = kept().quarantined();
-        if (bad.isEmpty()) for (String t : kept().deletable()) deletable.put(t);
+        if (bad.isEmpty()) {
+            java.util.Set<String> released = kept().deletable();
+            for (String t : released) deletable.put(t);
+            // A track's kept text goes by the audio's own rule, and by no other (spec 6.1).
+            int gone = keptText().forget(released);
+            if (gone > 0 && core != null) core.shell().note("MEDIA", "keep: text removed with its audio (" + gone + ")");
+        }
         return new Outcome(200, Replies.ok().put("items", items).put("deletable", deletable)
                 .put("quarantined", new JSONArray(bad)).put("groups", groups));
     }
+
+    /** The flush, on the caller's thread (tests). */
+    void flushPendingNow() { flushPending(); }
 
     /**
      * Sends progress kept while offline, oldest first; stops at the first that still cannot
@@ -1487,23 +1894,37 @@ public final class MediaServiceCapability implements Capability {
             at = 0;
         } else if (!health.down(clock.getAsLong())) {
             String id = tracks.get(start).id;
-            Long home = homePlace(id);
+            HomePlace home = homePlace(id);
             if (home != null && pending().get(id) == null) {
                 long dur = tracks.get(start).durationMs;
-                at = dur > 0 && home * 1000 >= dur - 1000 ? 0 : home * 1000;
+                at = dur > 0 && home.seconds * 1000 >= dur - 1000 ? 0 : home.seconds * 1000;
+                // Home's place, with home's time when its row says one (else none: no step back).
+                tracks.set(start, tracks.get(start).copy());
+                tracks.get(start).lastPlayedAtMs = home.lastPlayedAtMs;
             }
         }
         flushSoon();
         return new Resolver.Resolved(tracks, start, Math.max(0, at), true);
     }
 
+    /** Home's place for an item: seconds, and when it was heard (epoch ms; 0 when its row does not say, with an offset). */
+    static final class HomePlace {
+        final long seconds;
+        final long lastPlayedAtMs;
+
+        HomePlace(long seconds, long lastPlayedAtMs) {
+            this.seconds = seconds;
+            this.lastPlayedAtMs = lastPlayedAtMs;
+        }
+    }
+
     /**
      * Home's place for one item in seconds, if it answers within {@link #PLACE_WAIT_MS};
      * null otherwise. A later answer is kept as the phone's place for the next play.
      */
-    private Long homePlace(String contentId) {
+    private HomePlace homePlace(String contentId) {
         if (Ephemeral.isShare(contentId)) return null;
-        java.util.concurrent.CompletableFuture<Long> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+        java.util.concurrent.CompletableFuture<HomePlace> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
                 JSONObject recent = api.recent(100);
                 health.answered();
@@ -1516,7 +1937,7 @@ public final class MediaServiceCapability implements Capability {
                         positions().keep(new JSONObject().put("assetId", contentId).put("seconds", seconds)
                                 .put("observedAt", clock.getAsLong()).put("fromHome", true));
                     }
-                    return seconds >= 0 ? seconds : null;
+                    return seconds >= 0 ? new HomePlace(seconds, QueueMapper.lastPlayedAtMs(it)) : null;
                 }
                 return null;
             } catch (Exception unreachable) {
@@ -1531,7 +1952,7 @@ public final class MediaServiceCapability implements Capability {
     /** Off the caller's thread: a play never waits on old reports going out. */
     private void flushSoon() {
         ExecutorService w = worker;
-        if (w != null && !pending().waiting().isEmpty()) {
+        if (w != null && (!pending().waiting().isEmpty() || !anchors().isEmpty())) {
             try { w.execute(this::flushPending); } catch (java.util.concurrent.RejectedExecutionException stopping) { }
         }
     }
@@ -1548,12 +1969,22 @@ public final class MediaServiceCapability implements Capability {
         long ms = Math.max(0, unsent.optLong("seconds", 0)) * 1000;
         long dur = r.tracks.get(r.startIndex).durationMs;
         if (ms <= 0 || (dur > 0 && ms >= dur - 1000)) return r;
-        return new Resolver.Resolved(r.tracks, r.startIndex, ms, r.selectionResolved);
+        // The phone's place, with the time the phone heard it (the shell's step back, spec 5.9).
+        List<Track> tracks = new ArrayList<>(r.tracks);
+        Track start = tracks.get(r.startIndex).copy();
+        start.lastPlayedAtMs = Math.max(0, unsent.optLong("observedAt", 0));
+        tracks.set(r.startIndex, start);
+        return new Resolver.Resolved(tracks, r.startIndex, ms, r.selectionResolved);
     }
 
     private void flushPendingOnce() {
         // An emulator not opted in sends nothing it kept from before (EmulatorProgress).
         if (!writesHousehold()) return;
+        if (flushProgressOnce()) flushAnchorsOnce();
+    }
+
+    /** Sends the waiting play reports, oldest first; false when one still cannot go (offline, 5xx). */
+    private boolean flushProgressOnce() {
         for (JSONObject body : pending().waiting()) {
             try {
                 body.put("sentAt", clock.getAsLong());
@@ -1562,11 +1993,12 @@ public final class MediaServiceCapability implements Capability {
             } catch (MediaApi.Refused refused) {
                 // A 4xx is a refusal to keep it: it will never be accepted. A 5xx: later.
                 if (refused.status < 500) { pending().sent(body.optString("assetId")); continue; }
-                return;
+                return false;
             } catch (Exception stillOffline) {
-                return;
+                return false;
             }
         }
+        return true;
     }
 
     /** Whether play/log said the report was older than what it has. */
@@ -1634,6 +2066,13 @@ public final class MediaServiceCapability implements Capability {
                 r = offline;
             }
         }
+        // The person hid a talk's picture: its sound alone (the .m4a rendition), decided at this start only (spec 7.5).
+        // A kept talk is always its rendition: the phone plays its own copy (kept under the content id's key).
+        if (request.optBoolean("talkAudio")) r = withRenditions(r);
+        else if (anyPicture(r)) {
+            final java.util.Set<String> keptIds = keptTrackIds();
+            r = withRenditions(r, t -> keptIds.contains(t.id));
+        }
         // A metered link caps a Plex video (a cap makes the server transcode, so never on any other link).
         if (request.optBoolean("metered")) {
             List<Track> capped = new ArrayList<>();
@@ -1654,6 +2093,52 @@ public final class MediaServiceCapability implements Capability {
         if (first != null && first.startsWith("c:") && !r.tracks.isEmpty()) rememberList(first.substring(2));
         return new Outcome(200, Replies.ok().put("tracks", tracks).put("startIndex", r.startIndex)
                 .put("startPositionMs", r.startPositionMs).put("selectionResolved", r.selectionResolved));
+    }
+
+    /** Every talk's picture swapped for its sound alone (Track.withRendition); anything else as it is. */
+    static Resolver.Resolved withRenditions(Resolver.Resolved r) {
+        return withRenditions(r, t -> true);
+    }
+
+    /** The talks {@code swap} names swapped for their sound alone; everything else as it is. */
+    static Resolver.Resolved withRenditions(Resolver.Resolved r, java.util.function.Predicate<Track> swap) {
+        List<Track> out = new ArrayList<>(r.tracks.size());
+        for (Track t : r.tracks) out.add(t.picture && swap.test(t) ? t.withRendition() : t);
+        return new Resolver.Resolved(out, r.startIndex, r.startPositionMs, r.selectionResolved);
+    }
+
+    /** Every talk in a list as its sound alone (what Keep downloads); anything else as it is. */
+    static List<Track> withRenditions(List<Track> tracks) {
+        List<Track> out = new ArrayList<>(tracks.size());
+        for (Track t : tracks) out.add(t.picture ? t.withRendition() : t);
+        return out;
+    }
+
+    /**
+     * A kept track as the shell should download it: one kept as a talk's picture (a record written
+     * before talks were kept by their sound, or restored from the shell) is answered as its
+     * rendition, so the shell finds its copy stale and fetches the sound (KeepRules.staleCopy).
+     */
+    static JSONObject keptAsSound(JSONObject t) throws org.json.JSONException {
+        if (t == null || !t.optBoolean("picture", false)) return t;
+        JSONObject o = new JSONObject(t.toString());
+        o.remove("picture");
+        o.put("url", Track.renditionUrl(t.optString("url"))).put("mime", "audio/mp4");
+        return o;
+    }
+
+    static boolean anyPicture(Resolver.Resolved r) {
+        for (Track t : r.tracks) if (t.picture) return true;
+        return false;
+    }
+
+    /** Every track id of every collection kept on this phone (asked only when a resolve holds a talk's picture). */
+    private java.util.Set<String> keptTrackIds() {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        try {
+            for (JSONObject c : kept().list()) ids.addAll(KeptCollections.trackIds(c));
+        } catch (RuntimeException unreadable) { /* nothing known kept: the picture stays */ }
+        return ids;
     }
 
     private QueueCache queueCache;
@@ -1881,8 +2366,17 @@ public final class MediaServiceCapability implements Capability {
             for (java.util.Iterator<String> k = remembered.keys(); k.hasNext(); ) { String key = k.next(); out.put(key, remembered.get(key)); }
             return new Outcome(200, out);
         }
+        boolean textLate = false, plexLate = false;
         try {
-            JSONObject found = api.search(text, 60);
+            Halves halves = searchHalves(text, 60, 60);
+            textLate = halves.textLate;
+            if (halves.plexFailed != null) {
+                // Both halves failed: home is not answering (the offline answer below). Only Plex: the text half alone.
+                if (halves.textFound == null) throw halves.plexFailed;
+                plexLate = true;
+                if (core != null) core.shell().note("MEDIA", "search: Plex did not answer (" + FailureReason.of(halves.plexFailed) + "): the text sources only");
+            }
+            JSONObject found = halves.merged();
             branch = "kinds";
             LibraryKinds kinds = kinds();
             branch = "groups";
@@ -1903,7 +2397,10 @@ public final class MediaServiceCapability implements Capability {
                     if (listed != null) Lookup.prependBooks(body, Lookup.booksOf(listed, authors.get(i)[1], backend, 8));
                 } catch (Exception oneAuthor) { /* the author row still leads to them */ }
             }
-            lookups.put(surface + "|" + text, body, clock.getAsLong());
+            // An answer missing a half is not remembered: the next ask tries both again.
+            if (textLate) body.put("textLate", true);
+            if (plexLate) body.put("plexLate", true);
+            if (!textLate && !plexLate) lookups.put(surface + "|" + text, body, clock.getAsLong());
             JSONArray listed = body.optJSONArray("groups");
             for (int g = 0; listed != null && g < listed.length(); g++) {
                 JSONArray its = listed.getJSONObject(g).optJSONArray("items");
@@ -1915,7 +2412,12 @@ public final class MediaServiceCapability implements Capability {
             throw bad;
         } catch (Exception unreachable) {
             health.failed(clock.getAsLong());
-            body = Lookup.offline(kept().list(), text);
+            // Names, and with two or more words the kept texts themselves (readalong spec 10.6), held parsed while unchanged.
+            KeptText keptTexts = keptText();
+            body = Lookup.offline(kept().list(), text, new KeptTextSource() {
+                @Override public JSONObject text(String trackId) { return keptTexts.read(trackId); }
+                @Override public String stamp(String trackId) { return keptTexts.stamp(trackId); }
+            }, offlineTexts, clock);
             // Why home did not answer: the phone says "Home isn't answering", not "Offline", for a slow home.
             reason = FailureReason.of(unreachable);
             failure = unreachable.getClass().getSimpleName();
@@ -1924,6 +2426,95 @@ public final class MediaServiceCapability implements Capability {
         if (reason != null) out.put("reason", reason).put("branch", branch).put("failure", failure);
         for (java.util.Iterator<String> k = body.keys(); k.hasNext(); ) { String key = k.next(); out.put(key, body.get(key)); }
         return new Outcome(200, out);
+    }
+
+    /** Plex's half and the text sources' half of one search (readalong P10). */
+    private static final class Halves {
+        JSONObject plexFound, textFound;
+        Exception plexFailed;
+        /** The text half did not answer in time, or failed: the answer goes on without it. */
+        boolean textLate;
+
+        /** Plex's items, then the text sources' (mergeSearch). */
+        JSONObject merged() throws Exception {
+            return mergeSearch(plexFound == null ? new JSONObject().put("items", new JSONArray()) : plexFound, textFound);
+        }
+    }
+
+    /**
+     * Asks Plex and the text sources at once: the text half on its own threads (textSearchers),
+     * never waited on past TEXT_SEARCH_WAIT_MS; a late text answer is dropped (never read). Plex
+     * failing is said in {@code plexFailed}, for the caller to decide; a bad request is thrown.
+     */
+    private Halves searchHalves(String text, int plexTake, int textTake) throws Exception {
+        Halves h = new Halves();
+        long askedAt = System.nanoTime();
+        java.util.concurrent.CompletableFuture<JSONObject> textHalf = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try { return api.searchText(text, textTake); }
+            catch (Exception failed) { throw new java.util.concurrent.CompletionException(failed); }
+        }, textSearchers);
+        try {
+            h.plexFound = api.search(text, plexTake);
+        } catch (IllegalArgumentException bad) {
+            throw bad;
+        } catch (Exception failed) {
+            h.plexFailed = failed;
+        }
+        long leftMs = TEXT_SEARCH_WAIT_MS - (System.nanoTime() - askedAt) / 1_000_000;
+        try {
+            h.textFound = textHalf.get(Math.max(0, leftMs), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Exception lateOrFailed) {
+            if (lateOrFailed instanceof InterruptedException) Thread.currentThread().interrupt();
+            textHalf.cancel(false);
+            h.textLate = true;
+            Throwable why = lateOrFailed.getCause() == null ? lateOrFailed : lateOrFailed.getCause();
+            String said = lateOrFailed instanceof java.util.concurrent.TimeoutException ? "late"
+                    : lateOrFailed instanceof InterruptedException ? "interrupted" : FailureReason.of(why);
+            if (core != null) core.shell().note("MEDIA", "search: the text sources did not answer (" + said + ")");
+        }
+        return h;
+    }
+
+    /** Kept texts parsed for offline search, held while their files are unchanged (readalong B15). */
+    private final Lookup.TextCache offlineTexts = new Lookup.TextCache();
+
+    /** How long a search waits for the text sources' half (readalong P10). */
+    static final long TEXT_SEARCH_WAIT_MS = 2_500;
+
+    /**
+     * The text sources' searches run here, never on the common pool the author fan-out uses: two
+     * threads and four waiting; past that the oldest waiting search is dropped (its lookup has
+     * moved on: it reads as late). A slow home holds these threads, nothing else.
+     */
+    private final java.util.concurrent.ThreadPoolExecutor textSearchers = boundedPool(2, 4, TEXT_SEARCH_THREAD);
+
+    /** {@code threads} daemon threads named {@code name}, {@code waiting} queued; past that the oldest waiting is dropped. */
+    private static java.util.concurrent.ThreadPoolExecutor boundedPool(int threads, int waiting, String name) {
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(
+                threads, threads, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<Runnable>(waiting), r -> {
+                    Thread t = new Thread(r, name);
+                    t.setDaemon(true);
+                    return t;
+                }, new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
+        // Idle threads end: a payload replaced by a newer one leaves none behind.
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
+    static final String TEXT_SEARCH_THREAD = "daylight-text-search";
+
+    /** Plex's items, then the text sources' (hymns only: Lookup.groups drops other songs by Lookup.listed). */
+    static JSONObject mergeSearch(JSONObject plex, JSONObject textHalf) throws Exception {
+        JSONArray more = textHalf == null ? null : textHalf.optJSONArray("items");
+        if (more == null || more.length() == 0) return plex;
+        JSONObject out = new JSONObject(plex == null ? "{}" : plex.toString());
+        JSONArray items = out.optJSONArray("items");
+        if (items == null) { items = new JSONArray(); out.put("items", items); }
+        for (int i = 0; i < more.length(); i++) {
+            JSONObject item = more.optJSONObject(i);
+            if (item != null && Lookup.listed(Json.str(item, "id"))) items.put(item);
+        }
+        return out;
     }
 
     /** Home's answers to the last searches, for a minute (audit: no lookup cache). */
@@ -2265,6 +2856,12 @@ public final class MediaServiceCapability implements Capability {
     private Outcome library(JSONObject request) throws Exception {
         // A caller that names no surface gets audio only (LibraryKinds.visibleIn); the phone names itself.
         final String surface = Json.str(request, "surface");
+        // The text catalog (Read along, readalong spec 8.1) is asked beside the audio libraries;
+        // a home without the route, a failure or a late answer leaves the section out.
+        long askedAt = System.nanoTime();
+        java.util.concurrent.CompletableFuture<JSONObject> textHalf = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try { return textCollectionsOrNone(); } catch (Exception none) { return null; }
+        }, textCatalog);
         try {
             JSONObject libraries, plexLibraries = null;
             try {
@@ -2277,6 +2874,16 @@ public final class MediaServiceCapability implements Capability {
                 libraries = plexLibraries = api.libraries();
             }
             JSONArray items = Lookup.libraryRoot(libraries, api.audioSources(), kinds());
+            JSONObject collections = null;
+            try {
+                long leftMs = TEXT_LIBRARY_WAIT_MS - (System.nanoTime() - askedAt) / 1_000_000;
+                collections = textHalf.get(Math.max(0, leftMs), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Exception lateOrFailed) {
+                // Late: left out this time (the answer still lands in the minute cache for the next open).
+                if (lateOrFailed instanceof InterruptedException) Thread.currentThread().interrupt();
+                if (core != null) core.shell().note("MEDIA", "library: the text catalog did not answer in time");
+            }
+            items = Lookup.withReadAlong(items, Lookup.readAlong(collections));
             // Movies and Shows (Phase B1): by the Plex section type, for the phone only. Home not
             // listing its libraries costs the video entries, never the audio ones.
             if (LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES)) {
@@ -2290,9 +2897,82 @@ public final class MediaServiceCapability implements Capability {
             return new Outcome(200, Replies.ok().put("items", items).put("offline", false));
         } catch (Exception unreachable) {
             health.failed(clock.getAsLong());
-            JSONArray items = new JSONArray();
-            for (MediaNode n : BrowseTree.keptNodes(kept().list(), 200, null)) items.put(n.toJson().put("kind", "kept"));
+            // What is kept, the text under Read along (readalong spec 8.3).
+            JSONArray items = Lookup.offlineLibrary(kept().list(), 200);
             return new Outcome(200, Replies.ok().put("items", items).put("offline", true).put("reason", FailureReason.of(unreachable)));
+        }
+    }
+
+    /**
+     * The library's text catalog call runs here, never on the common pool: one thread and one
+     * waiting; an older waiting call is dropped (the library it was for has its answer by then,
+     * without the section). A slow home holds this thread, nothing else.
+     */
+    private final java.util.concurrent.ThreadPoolExecutor textCatalog = boundedPool(1, 1, TEXT_CATALOG_THREAD);
+
+    static final String TEXT_CATALOG_THREAD = "daylight-text-catalog";
+
+    /** How long the library waits for the text catalog beside the audio libraries. */
+    static final long TEXT_LIBRARY_WAIT_MS = 2_500;
+
+    /** Home's text catalog, held a minute (the text-collections op's key); null when home has no such route (404). */
+    private JSONObject textCollectionsOrNone() throws Exception {
+        try {
+            return cache.getJson(BrowseCache.TEXT_PREFIX + "*collections", clock.getAsLong(), api::textCollections);
+        } catch (MediaApi.Refused refused) {
+            if (refused.status == 404) return null;
+            throw refused;
+        }
+    }
+
+    /**
+     * One level of the text library (readalong spec 8.2), read by GET /text/browse rather than
+     * the list route, as browse nodes (BrowseTree.fromTextBrowse): the whole level, no pages.
+     * A failure is thrown, so the minute cache serves the last answer.
+     */
+    /**
+     * One page of a text level: the whole level is read once and held a minute (the last answer
+     * offline), then paged as any level is (BrowseTree.textPage). Home known to be away and the
+     * level never read: a kept text collection opens from the phone at once, as load() does.
+     */
+    /** One page of a text level, with the whole level's summary (null for a kept copy). */
+    private static final class TextPage {
+        final List<MediaNode> nodes;
+        final JSONObject summary;
+        TextPage(List<MediaNode> nodes, JSONObject summary) { this.nodes = nodes; this.summary = summary; }
+    }
+
+    private TextPage textLevelPage(MediaId id, int pageSize) throws Exception {
+        String key = BrowseCache.TEXT_PREFIX + "level|" + id.contentId;
+        JSONObject k = kept().get(id.contentId);
+        if (k != null && health.down(clock.getAsLong()) && !cache.has(key)) return new TextPage(BrowseTree.keptTracks(k, id.skip, pageSize), null);
+        List<MediaNode> whole;
+        try {
+            whole = cache.get(key, clock.getAsLong(), () -> loadText(id));
+        } catch (IllegalArgumentException bad) {
+            throw bad;
+        } catch (Exception unreachable) {
+            // Never read and home away: a kept text collection opens from the phone.
+            if (k == null || (unreachable instanceof MediaApi.Refused && ((MediaApi.Refused) unreachable).status < 500)) throw unreachable;
+            return new TextPage(BrowseTree.keptTracks(k, id.skip, pageSize), null);
+        }
+        return new TextPage(BrowseTree.textPage(new BrowseTree.Level(whole, whole.size(), whole.size()), id.contentId, id.skip, pageSize),
+                BrowseTree.textSummary(whole));
+    }
+
+    private List<MediaNode> loadText(MediaId id) throws Exception {
+        String path = id.contentId.substring(BrowseTree.TEXT.length());
+        BackendMediaApi.browsePath(path);
+        try {
+            List<MediaNode> nodes = BrowseTree.fromTextBrowse(api.textBrowse(path)).nodes;
+            health.answered();
+            return nodes;
+        } catch (MediaApi.Refused refused) {
+            if (refused.status >= 500) health.failed(clock.getAsLong());
+            throw refused;
+        } catch (java.io.IOException offline) {
+            health.failed(clock.getAsLong());
+            throw offline;
         }
     }
 
@@ -2305,7 +2985,23 @@ public final class MediaServiceCapability implements Capability {
         if (text.isEmpty()) {
             nodes = cache.get(MediaId.RECENT, clock.getAsLong(), () -> load(MediaId.parse(MediaId.RECENT), pageSize));
         } else {
-            nodes = cache.get("s|" + text, clock.getAsLong(), () -> BrowseTree.fromSearch(api.search(text, pageSize), backend, pageSize));
+            // The car's voice search asks the text sources beside Plex too (readalong spec 10.7): "play Alma 32",
+            // "play hymn 5". An answer missing a half is not held for the minute: the next ask tries both again.
+            final boolean[] partial = { false };
+            nodes = cache.get("s|" + text, clock.getAsLong(), () -> {
+                Halves halves = searchHalves(text, pageSize, pageSize);
+                // A name said aloud ("hymn 5", a talk's title) plays ahead of Plex (BrowseTree.fromSearch with the query).
+                List<MediaNode> found = BrowseTree.fromSearch(halves.merged(), backend, pageSize, text);
+                if (halves.plexFailed != null) {
+                    // Plex failing with no row the car can use (none found, or only by-words rows, Primary songs, rows
+                    // with no sound) is the failure it always was (404, unreachable): the last answer stands in, if any.
+                    if (found.isEmpty()) throw halves.plexFailed;
+                    if (core != null) core.shell().note("MEDIA", "search: Plex did not answer (" + FailureReason.of(halves.plexFailed) + "): the text sources only");
+                }
+                partial[0] = halves.textLate || halves.plexFailed != null;
+                return found;
+            });
+            if (partial[0]) cache.forget("s|" + text);
         }
         if (nodes.size() > pageSize) nodes = new ArrayList<>(nodes.subList(0, pageSize));
         JSONArray items = new JSONArray();
@@ -2473,7 +3169,7 @@ public final class MediaServiceCapability implements Capability {
     /** A kept collection's kind that plays as long audio (a book, a talk): Now playing's Starting frame is a book's. */
     static boolean longKind(String kind) {
         switch (kind == null ? "" : kind) {
-            case "book": case "books": case "part": case "author": case "series": case "speaker": case "lecture": case "talks":
+            case "book": case "books": case "part": case "author": case "series": case "speaker": case "lecture": case "talks": case "talk-speaker":
                 return true;
             default:
                 return false;

@@ -61,6 +61,16 @@ describe('buildHouseholdRecent (RQ-FIND-11)', () => {
   ];
   const removed = markRemoved({}, 'plex:gone', '2026-10-02T23:00:00');
 
+  it('says when each was last played, zoned, through the injected writer; nothing without one', () => {
+    const iso = (stamp) => (stamp ? `${stamp.replace(' ', 'T')}-07:00` : null);
+    const out = buildHouseholdRecent(records, { removed, limit: 10, lastPlayedAt: iso });
+    expect(out[0].lastPlayedAt).toBe('2026-10-02T08:00:00-07:00');
+    expect(out[0].lastPlayed).toBe('2026-10-02 08:00:00');
+    const none = buildHouseholdRecent(records, { removed, limit: 10, lastPlayedAt: () => null });
+    expect('lastPlayedAt' in none[0]).toBe(false);
+    expect('lastPlayedAt' in buildHouseholdRecent(records, { removed, limit: 10 })[0]).toBe(false);
+  });
+
   it('lists items played on any screen, newest first, each labelled with where it played', () => {
     const out = buildHouseholdRecent(records, { removed, limit: 10 });
     expect(out.map((e) => e.contentId)).toEqual(['plex:kid', 'plex:tv', 'plex:old']);

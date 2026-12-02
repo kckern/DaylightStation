@@ -25,6 +25,16 @@ public class LibraryKindsTest {
         assertFalse(LibraryKinds.visibleIn("car", "shows"));
     }
 
+    /** Scripture, talks, hymns and poems are audio: every surface lists them (readalong spec 10.7, B17); a film or a show never in the car. */
+    @Test public void theTextKindsAreAudioOnEverySurface() {
+        for (String kind : new String[] { "chapter", "verse", "lecture", "hymn", "poem", "scripture-book" }) {
+            assertTrue(kind, LibraryKinds.visibleIn("car", kind));
+            assertTrue(kind, LibraryKinds.visibleIn("phone", kind));
+            assertTrue(kind, LibraryKinds.visibleIn(null, kind));
+        }
+        assertFalse(LibraryKinds.visibleIn("car", LibraryKinds.MOVIES));
+    }
+
     @Test public void anUnknownSurfaceIsTreatedAsTheCar() {
         assertFalse("never show video where the surface is not known", LibraryKinds.visibleIn("watch", "movies"));
         assertFalse(LibraryKinds.visibleIn(null, "shows"));

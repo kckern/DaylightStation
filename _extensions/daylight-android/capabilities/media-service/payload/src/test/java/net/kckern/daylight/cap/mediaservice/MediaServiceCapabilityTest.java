@@ -202,6 +202,49 @@ public class MediaServiceCapabilityTest {
         cap.keptReadyForTest(id -> id.equals("plex:50"));
     }
 
+    private JSONObject resolvedStart(String id) throws Exception {
+        JSONObject body = cap.call(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put(id))).body;
+        return body.getJSONArray("tracks").getJSONObject(body.optInt("startIndex", 0));
+    }
+
+    /** Readalong spec 5.9: a kept book offline says when the phone heard its place, so the shell steps back. */
+    @Test public void aKeptItemOfflineCarriesWhenThePhoneHeardItsPlace() throws Exception {
+        keptStartedBook();
+        api.down = true;
+        JSONObject t = resolvedStart("c:plex:50");
+        assertEquals("plex:501", t.getString("id"));
+        assertEquals(7, t.getLong("lastPlayedAtMs"));
+    }
+
+    /** Home's place wins for a kept book: its time comes from home's recent row, when it says one. */
+    @Test public void aKeptItemTakesHomesTimeWithHomesPlace() throws Exception {
+        keptStartedBook();
+        // A household recent row as home writes it: the stored stamp and the same moment zoned.
+        api.responses.put("recent 100", "{\"items\":[{\"contentId\":\"plex:501\",\"playhead\":900,"
+                + "\"lastPlayed\":\"2026-11-26 21:15:00\",\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"}]}");
+        JSONObject body = cap.call(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("c:plex:50"))).body;
+        assertEquals(900_000, body.getLong("startPositionMs"));
+        assertEquals(java.time.OffsetDateTime.parse("2026-11-26T21:15:00-08:00").toInstant().toEpochMilli(),
+                body.getJSONArray("tracks").getJSONObject(body.getInt("startIndex")).getLong("lastPlayedAtMs"));
+        // A row with no zoned time (a bare stamp): home's place, no time, no step back.
+        api.responses.put("recent 100", "{\"items\":[{\"contentId\":\"plex:501\",\"playhead\":900,"
+                + "\"lastPlayed\":\"2026-11-26 21:15:00\"}]}");
+        body = cap.call(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("c:plex:50"))).body;
+        assertEquals(900_000, body.getLong("startPositionMs"));
+        assertFalse(body.getJSONArray("tracks").getJSONObject(body.getInt("startIndex")).has("lastPlayedAtMs"));
+    }
+
+    /** A place heard here and not yet sent wins over home's: its time is when the phone heard it. */
+    @Test public void anUnsentPlaceCarriesWhenThePhoneHeardIt() throws Exception {
+        api.responses.put("play plex:99", "{\"id\":\"plex:99\",\"title\":\"Loose\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/99\","
+                + "\"duration\":600,\"resume_position\":30,\"resumable\":true,\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"}");
+        api.logStatus = 503;
+        cap.pending().keep(new JSONObject().put("assetId", "plex:99").put("seconds", 120).put("observedAt", 1_800_000_000_000L));
+        JSONObject body = cap.call(new JSONObject().put("op", "resolve").put("ids", new org.json.JSONArray().put("p:plex:99"))).body;
+        assertEquals(120_000, body.getLong("startPositionMs"));
+        assertEquals(1_800_000_000_000L, body.getJSONArray("tracks").getJSONObject(0).getLong("lastPlayedAtMs"));
+    }
+
     @Test public void continueFallsBackOfflineOnAServerErrorAndOnATransportFailureButNotOnA404() throws Exception {
         keptStartedBook();
         api.continueStatus = 500;
@@ -979,6 +1022,7 @@ public class MediaServiceCapabilityTest {
     @Test public void aKeptBookOpensNowPlayingWithABooksStartingFrame() {
         assertTrue(MediaServiceCapability.longKind("book"));
         assertTrue(MediaServiceCapability.longKind("series"));
+        assertTrue(MediaServiceCapability.longKind("talk-speaker"));
         assertFalse(MediaServiceCapability.longKind("album"));
         assertFalse(MediaServiceCapability.longKind("playlist"));
         assertFalse(MediaServiceCapability.longKind(null));

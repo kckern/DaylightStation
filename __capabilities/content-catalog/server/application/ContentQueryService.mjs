@@ -34,10 +34,13 @@ export class ContentQueryService extends IContentQueryPort {
    */
   #clock;
   #unwatchedCache = new Map();
+  /** (id) → the text: container a text item plays in, or null (TextCollectionAdapter.containerOf). */
+  #textContainerOf = null;
 
-  constructor({ contentCatalog, mediaProgressMemory = null, prefixAliases = {}, logger = console, aliasResolver = null, adapterTimeoutMs = 3000, sourceTimeoutsMs = {}, deadline = { run: work => work }, clock = () => Date.now() }) {
+  constructor({ contentCatalog, mediaProgressMemory = null, prefixAliases = {}, logger = console, aliasResolver = null, adapterTimeoutMs = 3000, sourceTimeoutsMs = {}, deadline = { run: work => work }, clock = () => Date.now(), textContainerOf = null }) {
     super();
     this.#clock = clock;
+    this.#textContainerOf = typeof textContainerOf === 'function' ? textContainerOf : null;
     if (!contentCatalog?.search) throw new Error('ContentQueryService requires contentCatalog');
     this.#contentCatalog = contentCatalog;
     this.#mediaProgressMemory = mediaProgressMemory;
@@ -199,8 +202,9 @@ export class ContentQueryService extends IContentQueryPort {
 
       gatekeeper = resolved.gatekeeper;
 
-      // Update query text to use just the term (without prefix)
-      query = { ...query, text: term };
+      // Update query text to use just the term (without prefix); an alias may
+      // narrow its source too (`primary:` → `singalong.collection: primary`).
+      query = { ...query, ...(resolved.params || {}), text: term };
     } else {
       sources = this.#contentCatalog.sourcesFor(query.source);
     }
@@ -273,6 +277,13 @@ export class ContentQueryService extends IContentQueryPort {
     }
 
     perf.mergeMs = Math.round(performance.now() - mergeStart);
+
+    // Each text result's list (metadata.listId), timed apart in the perf line.
+    if (this.#textContainerOf && merged.items?.length) {
+      const listStart = performance.now();
+      merged = { ...merged, items: await this.#withTextLists(merged.items) };
+      perf.textListMs = Math.round(performance.now() - listStart);
+    }
     perf.totalMs = Math.round(performance.now() - searchStart);
 
     // Log performance summary
@@ -298,6 +309,24 @@ export class ContentQueryService extends IContentQueryPort {
     }
 
     return { ...merged, _perf: perf };
+  }
+
+  /**
+   * Each playable text result (a chapter, a talk, a poem; never a hymn or a container)
+   * with `metadata.listId`: the text: container it plays in, so a caller queues the rest
+   * of the book, conference or collection after it (readalong B14). Only the page being
+   * answered is looked up; a failed lookup leaves the row as it was.
+   */
+  async #withTextLists(items) {
+    if (!this.#textContainerOf) return items;
+    return Promise.all(items.map(async (item) => {
+      const meta = item?.metadata;
+      if (!meta?.textKind || meta.textKind === 'hymn' || meta.listId || !item.id) return item;
+      if (item.itemType === 'container' || String(item.id).startsWith('text:')) return item;
+      let listId = null;
+      try { listId = await this.#textContainerOf(item.id); } catch { listId = null; }
+      return listId ? { ...item, metadata: { ...meta, listId } } : item;
+    }));
   }
 
   /**
@@ -365,8 +394,9 @@ export class ContentQueryService extends IContentQueryPort {
 
       gatekeeper = resolved.gatekeeper;
 
-      // Update query text to use just the term (without prefix)
-      query = { ...query, text: term };
+      // Update query text to use just the term (without prefix); an alias may
+      // narrow its source too (`primary:` → `singalong.collection: primary`).
+      query = { ...query, ...(resolved.params || {}), text: term };
     } else {
       // Standard resolution through registry
       sources = this.#contentCatalog.sourcesFor(query.source);
@@ -556,6 +586,14 @@ export class ContentQueryService extends IContentQueryPort {
       const key = `${source}|${item?.id}`;
       if (emittedIds.has(key)) return false;
       emittedIds.add(key);
+      // A text item that says how it matched is one row across sources (a chapter by
+      // its heading from readalong and by a verse's words from text): the first to
+      // arrive is kept; a stream cannot take a row back to rerank it.
+      if (item?.metadata?.match?.kind && item.id) {
+        const matchKey = `match|${item.id}`;
+        if (emittedIds.has(matchKey)) return false;
+        emittedIds.add(matchKey);
+      }
       return true;
     });
 
@@ -737,6 +775,15 @@ export class ContentQueryService extends IContentQueryPort {
       }
       // Sort by match quality, with category breaking ties
       items = this.#sortByRelevance(items, query.text);
+      // A text item matched two ways (a chapter by its heading and by the words of a
+      // verse, from two sources) is one row: the first, best-ranked match is kept.
+      const matchedIds = new Set();
+      items = items.filter((item) => {
+        if (!item?.metadata?.match?.kind || !item.id) return true;
+        if (matchedIds.has(item.id)) return false;
+        matchedIds.add(item.id);
+        return true;
+      });
     }
 
     // Generic secondary ranking. Callers declare a list of weighted factors

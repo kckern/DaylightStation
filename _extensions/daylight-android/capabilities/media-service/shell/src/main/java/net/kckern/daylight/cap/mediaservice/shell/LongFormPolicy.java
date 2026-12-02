@@ -18,7 +18,8 @@ import java.util.function.LongSupplier;
  * <li>a long item plays at the listener's long-form speed (remembered); music always at 1x,
  *     whoever asks otherwise;</li>
  * <li>resuming a long item after a pause steps back a little (LongForm.resumeRewindMs); a
- *     seek while paused, or a new item, cancels that.</li>
+ *     seek while paused, or a new item, cancels that, and so does a start that already stepped
+ *     back from home's place for that pause (ResumeStepBack: one step back per resume).</li>
  * </ul>
  */
 final class LongFormPolicy implements Player.Listener {
@@ -33,13 +34,21 @@ final class LongFormPolicy implements Player.Listener {
     private final Supplier<String> speedKey;
     private final LongForm.SpeedMemory memory;
     private final LongSupplier clock;
+    /** The session's start step backs (ResumeStepBack): a pause before one has had its step back. */
+    private final ResumeStepBack.Ledger stepBacks;
     private long pausedAt;
     private boolean applying;
     /** The speed this policy set last: its own change, heard back later, is not a choice. */
     private float applied = 1f;
 
     LongFormPolicy(Player player, BooleanSupplier longForm, BooleanSupplier video, Supplier<String> speedKey, SharedPreferences prefs, LongSupplier clock) {
+        this(player, longForm, video, speedKey, prefs, clock, null);
+    }
+
+    LongFormPolicy(Player player, BooleanSupplier longForm, BooleanSupplier video, Supplier<String> speedKey, SharedPreferences prefs,
+                   LongSupplier clock, ResumeStepBack.Ledger stepBacks) {
         this.player = player;
+        this.stepBacks = stepBacks;
         this.longForm = longForm;
         this.video = video;
         this.speedKey = speedKey;
@@ -93,11 +102,18 @@ final class LongFormPolicy implements Player.Listener {
         long was = pausedAt;
         pausedAt = 0;
         if (was <= 0 || !(longForm.getAsBoolean() || video.getAsBoolean())) return;
+        // A start since this pause stepped back from home's place already: one step back per resume.
+        if (stepBacks != null && stepBacks.remoteSince(currentId(), was)) return;
         long back = LongForm.resumeRewindMs(clock.getAsLong() - was, video.getAsBoolean());
         if (back <= 0) return;
         long to = Math.max(0, player.getCurrentPosition() - back);
         player.seekTo(to);
         Log.i(TAG, "resume rewind " + back / 1000 + " s");
+    }
+
+    private String currentId() {
+        MediaItem item = player.getCurrentMediaItem();
+        return item == null ? "" : item.mediaId;
     }
 
     @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {

@@ -13,6 +13,19 @@ function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
+/** The text fields of a text item's metadata (spec 4.1, B4); called only when textKind is set. */
+function textFields(md) {
+  return {
+    textKind: md.textKind,
+    ...(md.picture === true && { picture: true }),
+    ...(md.speaker && { speaker: md.speaker }),
+    ...(md.office && { office: md.office }),
+    ...(md.conference && { conference: md.conference }),
+    ...(md.session && { session: md.session }),
+    ...(md.reference && { reference: md.reference }),
+  };
+}
+
 export function toQueueItem(item) {
   const qi = {
     // Identity
@@ -37,6 +50,9 @@ export function toQueueItem(item) {
     resumable: item.resumable,
     resumePosition: item.resumePosition,
     watchProgress: item.watchProgress,
+    // When that place was last heard (ISO with the household offset): only beside a resume
+    // position on a resumable item. The phone steps back by the time away (readalong spec 5.9).
+    ...(item.lastPlayedAt && item.resumable && item.resumePosition > 0 ? { lastPlayedAt: item.lastPlayedAt } : {}),
 
     // Behavior flags
     shuffle: item.shuffle || false,
@@ -99,6 +115,10 @@ export function toQueueItem(item) {
       ...(item.metadata.localDateTime && { localDateTime: item.metadata.localDateTime }),
       ...(item.metadata.captureTimeZone && { captureTimeZone: item.metadata.captureTimeZone }),
       ...(item.metadata.location && { location: item.metadata.location }),
+      // Text items (spec 4.1, B4): the phone reads textKind once; a talk has a picture.
+      // Only a text item carries these keys (as toListItem): a Plex item's own speaker
+      // or reference never reaches the phone as text fields.
+      ...(item.metadata.textKind && textFields(item.metadata)),
     };
   }
 
@@ -128,6 +148,12 @@ export function createQueueRouter(config) {
   router.get('/catalog/audio-libraries', asyncHandler(async (req, res) => {
     if (req.query.profile !== 'audio-only') return res.status(400).json({ error: 'Unknown playback profile' });
     return res.json({ items: await contentAccessService.audioLibraries(), default: 'music' });
+  }));
+
+  // The Read along section (spec 8.1): text collections with their counts.
+  router.get('/catalog/text-collections', asyncHandler(async (req, res) => {
+    if (req.query.profile !== 'audio-only') return res.status(400).json({ error: 'Unknown playback profile' });
+    return res.json({ items: await contentAccessService.textCollections() });
   }));
 
   router.get('/catalog/audio-lists', asyncHandler(async (req, res) => {

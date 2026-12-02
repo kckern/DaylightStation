@@ -55,4 +55,24 @@ export function stampEpoch(stamp, timeZone = 'UTC') {
   return wall - offsetMinutes(wall, timeZone) * 60000;
 }
 
+/**
+ * A stored timestamp as ISO 8601 with the household zone's offset
+ * (`2026-11-26T12:00:00-08:00`), whatever shape it was stored in: what an answer
+ * sends so a client can read the instant without knowing the household zone.
+ * Null when it is not a timestamp.
+ *
+ * @param {string|number|Date|null} stamp
+ * @param {string} [timeZone] IANA zone (for bare stamps and for the offset written)
+ * @returns {string|null}
+ */
+export function stampIso(stamp, timeZone = 'UTC') {
+  const at = stampEpoch(stamp, timeZone);
+  if (at === null) return null;
+  const off = offsetMinutes(at, timeZone);
+  const wall = new Date(Math.floor(at / 1000) * 1000 + off * 60000).toISOString().slice(0, 19);
+  const abs = Math.abs(off);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${wall}${off < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
 export default stampEpoch;

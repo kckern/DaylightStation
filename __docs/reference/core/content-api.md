@@ -23,7 +23,7 @@ All items use compound IDs:
 - `singalong:hymn/2` - Hymn by number
 - `singalong:primary/5` - Primary song by number
 - `readalong:scripture/bom/sebom/31103` - Scripture chapter
-- `readalong:talks/general/1` - Talk
+- `talk:ldsgc/ldsgc202510/12` - Talk (the legacy `readalong:talks/…` id answers this same item)
 - `readalong:poetry/remedy/01` - Poetry item
 
 **Note:** Legacy IDs (e.g., `hymn:113`) are supported via prefix mapping in the unified query interface.
@@ -54,9 +54,14 @@ Get playable item information with media URL.
   "duration": 7200,
   "resumable": true,
   "resume_position": 3600,
+  "lastPlayedAt": "2026-11-26T21:15:00-08:00",
   "thumbnail": "/proxy/plex/thumb/12345"
 }
 ```
+
+`lastPlayedAt` (when the resume position was last heard, ISO 8601 with the
+household offset) is present only beside `resume_position`, and only when a
+time is recorded.
 
 ---
 
@@ -243,6 +248,33 @@ Get thumbnail image.
 Stream local content media.
 
 **Type values:** `scripture`, `hymn`, `primary`, `talk`, `poem`
+
+**`?stream=audio` (talks only):** the talk's sound alone, as `audio/mp4`. The mp4's
+first audio track is stream-copied (no re-encode) into an `.m4a`, so it shares the
+mp4's timeline (resume positions, text anchors and timings carry over). Because the
+codec is copied, the source audio must be one the mp4 muxer accepts (AAC in practice).
+
+- Made once, on the first request, into
+  `<mediaBasePath>/_derived/talk-audio/<series>/<conference>/<n>.m4a` (temp file, then
+  rename). Staleness is by mtime: an `.m4a` older than its mp4 is made again.
+- Requests for one talk that arrive while it is being answered share that answer (one
+  ffmpeg run). At most two ffmpeg runs at once across talks; others wait.
+- A failed build is remembered for that mp4 (by its mtime) for 10 minutes: until the
+  mp4 changes or the time passes, the talk answers 503 without running ffmpeg again.
+- Temp files left by a killed build (older than the 120 s ffmpeg timeout) are removed
+  the next time that talk is built.
+- Served with ranges, `ETag` and `Last-Modified` (a rebuilt file gets a new `ETag`)
+  and `Cache-Control: private, no-cache`: clients may store it but revalidate every time.
+
+Answers: `422 {error:'no_audio_rendition'}` for any other type, `400
+{error:'invalid_talk_id'}` for an id that is not plain `[A-Za-z0-9_-]` segments, `404`
+when the talk has no video, `503 {error:'rendition_failed'}` (with `Retry-After: 30`)
+when it cannot be made (for a remembered failure, `Retry-After` is the seconds left
+in the failure memory). Logs `text.rendition.made {id, ms, bytes}` /
+`text.rendition.failed {id, ms, error}` per build, and `proxy.talk-audio.failed {type,
+path, code, error}` for every 503: warn, or debug when the code is
+`RENDITION_FAILED_RECENTLY` (already logged when it failed).
+Code: `__capabilities/content-catalog/server/adapters/text/TalkAudioRendition.mjs`.
 
 ---
 

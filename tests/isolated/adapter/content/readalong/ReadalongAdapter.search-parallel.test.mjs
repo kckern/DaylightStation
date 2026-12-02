@@ -7,6 +7,7 @@ vi.mock('#system/utils/FileIO.mjs', () => ({
   loadYamlByPrefix: vi.fn(), loadContainedYaml: vi.fn(), findMediaFileByPrefix: vi.fn(),
   fileExists: vi.fn(() => false), dirExists: vi.fn(() => true), listDirs: vi.fn(() => []),
   listYamlFiles: vi.fn(() => []), listEntries: vi.fn(() => []), getStats: vi.fn(() => null),
+  fileSignature: vi.fn(() => null),
 }));
 
 const { ReadalongAdapter } = await import("../../../../../__capabilities/content-catalog/server/adapters/providers/readalong/ReadalongAdapter.mjs");

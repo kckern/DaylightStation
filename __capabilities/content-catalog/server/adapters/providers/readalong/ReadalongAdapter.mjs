@@ -2,6 +2,7 @@
 import path from 'path';
 import { parseFile } from 'music-metadata';
 import {
+  buildContainedPath,
   loadYamlByPrefix,
   loadContainedYaml,
   findMediaFileByPrefix,
@@ -9,12 +10,90 @@ import {
   dirExists,
   listDirs,
   listEntries,
-  listYamlFiles
+  listYamlFiles,
+  readDirectoryAsync,
+  fileExistsAsync,
+  loadYamlFromPathAsync,
+  fileSignature
 } from '#system/utils/FileIO.mjs';
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { PlayableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
+import { textMetadata } from "../../../domain/text/textMetadata.mjs";
+import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
+import { scriptureBlocks, talkBlocks, stanzaBlocks } from "../../../domain/text/textBlocks.mjs";
+import { bookTitle } from "../../../domain/text/scriptureBooks.mjs";
+import { foldWords, nameMatches } from "../../../domain/text/nameMatch.mjs";
 import { generateReference } from 'scripture-guide';
+
+/**
+ * True when an item path has an empty, `.` or `..` segment. The scripture resolver
+ * copies id segments into the text and audio paths (a version, a recording), so such
+ * an id could move a read; it answers no item, checked once before the resolver runs.
+ */
+function hasUnsafeSegment(itemPath) {
+  return itemPath.split('/').some(seg => seg === '' || seg === '.' || seg === '..');
+}
+
+/** How long the scripture chapter index is reused before it is read again. */
+const SCRIPTURE_INDEX_TTL_MS = 10 * 60 * 1000;
+
+/** How long a collection's thumbnail url is reused before its cover is looked up again. */
+const THUMBNAIL_TTL_MS = 10 * 60 * 1000;
+
+/** A dated conference folder (`ldsgc202510`). */
+const CONFERENCE_FOLDER = /^[a-z]+\d{6}$/;
+
+/** File-number order ("2" before "12"); names that are not numbers after them, by name. */
+function byFileNumber(a, b) {
+  const na = /^\d+$/.test(a) ? Number(a) : NaN;
+  const nb = /^\d+$/.test(b) ? Number(b) : NaN;
+  if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+  if (!Number.isNaN(na)) return -1;
+  if (!Number.isNaN(nb)) return 1;
+  return a.localeCompare(b);
+}
+
+/** Listed YAML file names (without extension) that are collection or conference files, not items. */
+const NON_ITEM_FILES = new Set(['manifest', 'index']);
+
+/**
+ * A folder in the readalong tree that holds content. Hidden folders (`.claude`), tooling
+ * (`_ingest`, `_backups`, `_deleteme`), dependencies and a `manifest` folder are not listed.
+ */
+function isContentFolder(name) {
+  return !name.startsWith('.') && !name.startsWith('_') && name !== 'node_modules' && name !== 'manifest';
+}
+
+/** The item with `metadata.match` added. */
+function withMatch(item, match) {
+  item.metadata = { ...(item.metadata || {}), match };
+  return item;
+}
+
+/**
+ * A scripture search match as `metadata.match`. A reference that names a verse carries
+ * the verse number and the index of its block (scriptureBlocks over the chapter's
+ * verses, as the text route builds them).
+ */
+function scriptureMatch(match, item) {
+  const kind = match.matchKind || 'reference';
+  if (kind !== 'reference' || match.verseId == null) return { kind };
+  const verses = Array.isArray(item?.content?.data) ? item.content.data : [];
+  const entry = verses.find(v => Number(v?.verse_id) === Number(match.verseId));
+  if (!entry) return { kind };
+  const verse = String(entry.verse ?? '');
+  const block = scriptureBlocks(verses).findIndex(b => b.t === 'verse' && b.n === verse);
+  return { kind, verse, ...(block >= 0 ? { block } : {}) };
+}
+
+/**
+ * The text fields (spec 4.1, B4) of a built readalong item. Talks never get here: a
+ * readalong talk id answers the talk: item (spec B7), so no readalong item has a picture.
+ */
+function readalongTextMetadata(id, metadata, title) {
+  return textMetadata(id, Array.isArray(metadata) ? {} : metadata, title);
+}
 
 /**
  * Adapter for follow-along readalong content (scripture, talks, poetry).
@@ -30,13 +109,17 @@ export class ReadalongAdapter {
    * @param {string} config.mediaPath - Default path to media files
    * @param {Object<string, string>} [config.mediaPathMap] - Optional per-collection media base paths
    * @param {Object} [config.mediaProgressMemory] - Media progress memory instance
+   * @param {(localId: string) => Promise<Object|null>} [config.resolveTalk] - A talk's one item
+   *   (`talk:<localId>`, its mp4 stream) for a `readalong:talks/<localId>` id (spec B7). Without
+   *   it a talk id answers no item, never a `/stream/readalong/talks/…` url that 404s.
    */
-  constructor({ dataPath, mediaPath, mediaPathMap, mediaProgressMemory, storagePaths }) {
+  constructor({ dataPath, mediaPath, mediaPathMap, mediaProgressMemory, storagePaths, resolveTalk }) {
     this.dataPath = dataPath;
     this.mediaPath = mediaPath;
     this.mediaPathMap = mediaPathMap || {};
     this.mediaProgressMemory = mediaProgressMemory || null;
     this.storagePaths = storagePaths || {};
+    this.resolveTalk = typeof resolveTalk === 'function' ? resolveTalk : null;
     this.resolvers = {};
   }
 
@@ -84,8 +167,14 @@ export class ReadalongAdapter {
   async getItem(id) {
     // Strip source prefix if present (router passes compound ID)
     const localId = id.replace(/^readalong:/, '');
+    // The whole id, collection included: "readalong:../decoy/secret" read outside the tree.
+    if (!localId || hasUnsafeSegment(localId)) return null;
     const [collection, ...rest] = localId.split('/');
     let itemPath = rest.join('/');
+    // One talk id (spec B7): a readalong talk is the talk: item and its mp4 stream.
+    if (collection === 'talks' && itemPath) {
+      return this.resolveTalk ? ((await this.resolveTalk(itemPath)) ?? null) : null;
+    }
     const collectionPath = path.join(this.dataPath, collection);
     const mediaCollectionPath = path.join(this._getMediaBasePath(collection), collection);
 
@@ -151,7 +240,8 @@ export class ReadalongAdapter {
     // content (poetry, talks), use exact path matching.
     let metadata;
     if (resolvedMeta?.verseId) {
-      const parentDir = path.join(collectionPath, path.dirname(textPath));
+      const parentDir = buildContainedPath(path.resolve(collectionPath), path.dirname(textPath));
+      if (!parentDir) return null;
       metadata = loadYamlByPrefix(parentDir, resolvedMeta.verseId);
     } else {
       metadata = loadContainedYaml(collectionPath, textPath);
@@ -231,7 +321,8 @@ export class ReadalongAdapter {
         parentTitle: volumeTitle,
         librarySectionTitle: collectionTitle,
         ...(resolvedMeta && { resolved: resolvedMeta }),
-        ...(Array.isArray(metadata) ? {} : metadata)
+        ...(Array.isArray(metadata) ? {} : metadata),
+        ...readalongTextMetadata(canonicalId, metadata, title)
       }
     });
   }
@@ -446,6 +537,19 @@ export class ReadalongAdapter {
    * @private
    */
   _collectionThumbnail(collection, subPath) {
+    // Looked up once per collection and volume for THUMBNAIL_TTL_MS: the cover walk is
+    // up to forty file checks on the media mount, and every chapter of a book asked it.
+    if (!this._thumbnailCache) this._thumbnailCache = new Map();
+    const key = `${collection}|${subPath || ''}`;
+    const hit = this._thumbnailCache.get(key);
+    if (hit && Date.now() - hit.at < THUMBNAIL_TTL_MS) return hit.url;
+    const url = this._lookupCollectionThumbnail(collection, subPath);
+    this._thumbnailCache.set(key, { url, at: Date.now() });
+    return url;
+  }
+
+  /** @private */
+  _lookupCollectionThumbnail(collection, subPath) {
     // Prefer cover.jpg from media directory
     const cover = this.resolveCoverImage(collection, subPath);
     if (cover) {
@@ -518,9 +622,15 @@ export class ReadalongAdapter {
    * @returns {Promise<Object>}
    */
   async getList(localId) {
+    // The list router passes the compound id ("readalong:poetry", and "readalong:" for
+    // the root); without stripping it a collection named "readalong:poetry" listed nothing.
+    localId = (localId || '').replace(/^readalong:/, '').replace(/\/+$/, '');
+    if (localId && hasUnsafeSegment(localId)) {
+      return { id: `readalong:${localId}`, source: 'readalong', category: 'readalong', itemType: 'container', items: [] };
+    }
     if (!localId) {
       // List all collections
-      const collections = listDirs(this.dataPath);
+      const collections = listDirs(this.dataPath).filter(isContentFolder);
       return {
         id: 'readalong:',
         source: 'readalong',
@@ -547,9 +657,9 @@ export class ReadalongAdapter {
 
       const items = [];
 
-      // Add subfolders as containers (skip manifest folder)
+      // Add subfolders as containers
       for (const dir of dirs) {
-        if (dir !== 'manifest') {
+        if (isContentFolder(dir)) {
           items.push({
             id: `readalong:${collection}/${dir}`,
             source: 'readalong',
@@ -560,10 +670,11 @@ export class ReadalongAdapter {
         }
       }
 
-      // Add files as items (skip manifest.yml)
+      // Add files as items (skip the manifest)
       for (const file of files) {
-        if (file !== 'manifest.yml') {
-          const item = await this.getItem(`${collection}/${file.replace('.yml', '')}`);
+        const name = file.replace(/\.ya?ml$/, '');
+        if (!NON_ITEM_FILES.has(name)) {
+          const item = await this.getItem(`${collection}/${name}`);
           if (item) items.push(item);
         }
       }
@@ -580,7 +691,7 @@ export class ReadalongAdapter {
 
     // Subfolder listing
     const subfolderPath = path.join(collectionPath, subPath);
-    const subDirs = listDirs(subfolderPath);
+    const subDirs = listDirs(subfolderPath).filter(isContentFolder);
     const files = listYamlFiles(subfolderPath);
     const items = [];
 
@@ -594,9 +705,29 @@ export class ReadalongAdapter {
       });
     }
 
-    // Add files as items
+    // A conference: its talks only, in file-number order. Non-talks (a sustaining, a
+    // session introduction) and talks whose video is missing are left out: they would
+    // reach an audio-only queue as a picture with an mp4 that does not exist.
+    if (collection === 'talks') {
+      for (const entry of await this.talkEntries(subPath)) {
+        const item = await this.getItem(`talks/${entry.localId}`);
+        if (item) items.push(item);
+      }
+      return {
+        id: `readalong:${localId}`,
+        source: 'readalong',
+        category: 'readalong',
+        collection,
+        itemType: 'container',
+        items
+      };
+    }
+
+    // Add files as items (a conference's index.yaml is not a talk)
     for (const file of files) {
-      const item = await this.getItem(`${collection}/${subPath}/${file.replace('.yml', '')}`);
+      const name = file.replace(/\.ya?ml$/, '');
+      if (NON_ITEM_FILES.has(name)) continue;
+      const item = await this.getItem(`${collection}/${subPath}/${name}`);
       if (item) items.push(item);
     }
 
@@ -610,6 +741,297 @@ export class ReadalongAdapter {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // Text browsing (the text: source, TextCollectionAdapter; spec 8.2)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The scripture chapter index of every volume in its default text version
+   * (manifest `defaults[vol].text`), in verse-id order, and the volume titles.
+   * Built once and reused for SCRIPTURE_INDEX_TTL_MS; an index with no chapters is not kept.
+   * @returns {Promise<{chapters: Array<{volume, textVersion, verseId, book, chapter, localId}>, volumeTitles: Object}>}
+   */
+  async scriptureIndex() {
+    const cached = this._scriptureIndex;
+    if (cached && Date.now() - cached.builtAt < SCRIPTURE_INDEX_TTL_MS) return cached.index;
+    const manifest = this._loadManifest('scripture') || {};
+    const resolver = await this._loadResolver(manifest.resolver || 'scripture');
+    const chapters = typeof resolver?.buildChapterIndex === 'function'
+      ? resolver.buildChapterIndex(path.join(this.dataPath, 'scripture'), undefined, manifest.defaults || {})
+      : [];
+    const index = { chapters, volumeTitles: { ...(manifest.volumeTitles || {}) } };
+    // An index with no chapters is a tree not there (a mount away), never kept.
+    this._scriptureIndex = chapters.length ? { index, builtAt: Date.now() } : null;
+    return index;
+  }
+
+  /**
+   * A conference's talks as browse entries, in file-number order, read from each talk's
+   * own YAML (the conference index.yaml is not read: its text is mojibake, and one
+   * conference's index is broken). Non-talks (isNonTalkTitle) and talks whose video is
+   * missing are left out. `session` only when the talk's YAML names one (plan P2).
+   * @param {string} folder - the conference under talks/, e.g. "ldsgc/ldsgc202510"
+   * @returns {Promise<Array<{localId: string, number: number|null, title: string, speaker?: string, session?: string}>>}
+   */
+  async talkEntries(folder) {
+    const clean = String(folder || '').replace(/^\/+|\/+$/g, '');
+    if (!clean || hasUnsafeSegment(clean)) return [];
+    // hasUnsafeSegment refused `.`, `..` and empty segments, so the joins stay inside.
+    const folderPath = path.join(this.dataPath, 'talks', clean);
+    const videoBase = path.join(this._getMediaBasePath('talks'), 'talks');
+    let files;
+    try {
+      files = (await readDirectoryAsync(folderPath)).filter(f => /\.ya?ml$/.test(f) && !f.startsWith('.'));
+    } catch {
+      return [];
+    }
+    const named = files.map(file => ({ file, name: file.replace(/\.ya?ml$/, '') }))
+      .filter(({ name }) => !NON_ITEM_FILES.has(name))
+      .sort((a, b) => byFileNumber(a.name, b.name));
+    // One talk at a time, each read asynchronously (the video check can be a network
+    // mount; the YAML holds the whole talk), so the loop is never held for a conference.
+    const entries = [];
+    for (const { file, name } of named) {
+      const localId = `${clean}/${name}`;
+      let hasVideo = false;
+      try { hasVideo = await fileExistsAsync(path.join(videoBase, `${localId}.mp4`)); } catch { hasVideo = false; }
+      if (!hasVideo) continue;
+      const meta = await loadYamlFromPathAsync(path.join(folderPath, file));
+      if (!meta || Array.isArray(meta)) continue;
+      const title = meta.title ? String(meta.title) : name;
+      if (isNonTalkTitle(title)) continue;
+      entries.push({
+        localId,
+        number: /^\d+$/.test(name) ? Number(name) : null,
+        title,
+        ...(meta.speaker ? { speaker: String(meta.speaker) } : {}),
+        ...(meta.session ? { session: String(meta.session) } : {}),
+      });
+    }
+    return entries;
+  }
+
+  /**
+   * Whether any conference of a talk series has a video (an mp4) on the media mount.
+   * False with the mount away; read asynchronously, stopping at the first video.
+   * @param {string} series - e.g. "ldsgc"
+   * @returns {Promise<boolean>}
+   */
+  async talkVideosPresent(series) {
+    const clean = String(series || '');
+    if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return false;
+    const seriesVideo = path.join(this._getMediaBasePath('talks'), 'talks', clean);
+    let folders;
+    try { folders = await readDirectoryAsync(seriesVideo); } catch { return false; }
+    for (const folder of folders) {
+      if (folder.startsWith('.')) continue;
+      let files;
+      try { files = await readDirectoryAsync(path.join(seriesVideo, folder)); } catch { continue; }
+      if (files.some(f => f.endsWith('.mp4'))) return true;
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Text documents (the words-in-the-text index, TextSearchIndex; spec 10.5)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Every readalong text the search index holds, as loaders: the chapters of each
+   * volume's default text version (scriptureIndex, one per first verse), each talk of
+   * every conference (talkEntries: non-talks and talks without their video left out)
+   * and every poem. `load()` reads the one file asynchronously and answers its text
+   * blocks, built as the text route builds them. Nothing is read until a loader runs.
+   * @returns {Promise<Array<{id: string, kind: 'scripture'|'talk'|'poem', load: () => Promise<Array>}>>}
+   */
+  async textDocuments() {
+    const docs = [];
+    const index = await this.scriptureIndex();
+    const plain = (slug) => /^[a-z0-9-]+$/.test(slug);
+    const byId = new Map();
+    for (const ch of index?.chapters || []) {
+      const kept = byId.get(ch.localId);
+      // The KJV files Song of Solomon twice (`song-of-solomon`, `solomon_s_song`): one chapter per id.
+      if (!kept || (!plain(kept.book) && plain(ch.book))) byId.set(ch.localId, ch);
+    }
+    for (const ch of byId.values()) {
+      if (!ch.versionDir || !ch.file) continue;
+      docs.push({
+        id: `readalong:${ch.localId}`,
+        kind: 'scripture',
+        load: async () => {
+          // The chapter index lists file names without their extension.
+          const base = path.join(ch.versionDir, ch.file);
+          const data = /\.ya?ml$/.test(ch.file)
+            ? await loadYamlFromPathAsync(base)
+            : (await loadYamlFromPathAsync(`${base}.yml`)) ?? (await loadYamlFromPathAsync(`${base}.yaml`));
+          return scriptureBlocks(Array.isArray(data) ? data : data?.verses);
+        },
+      });
+    }
+
+    for (const name of this.talkSeries()) {
+      for (const conf of this.talkConferences(name)) {
+        for (const entry of await this.talkEntries(`${name}/${conf}`)) {
+          docs.push({
+            id: `talk:${entry.localId}`,
+            kind: 'talk',
+            load: async () => {
+              const meta = await this._loadTextYaml('talks', entry.localId);
+              return talkBlocks(meta?.content);
+            },
+          });
+        }
+      }
+    }
+
+    for (const { collection } of this.poemCollections()) {
+      for (const id of this.poemIds(collection)) {
+        const localId = id.replace(/^readalong:poetry\//, '');
+        docs.push({
+          id,
+          kind: 'poem',
+          load: async () => {
+            const meta = await this._loadTextYaml('poetry', localId);
+            return stanzaBlocks(meta?.verses);
+          },
+        });
+      }
+    }
+    return docs;
+  }
+
+  /**
+   * What the text documents come from, as one string that changes when the index should
+   * be built again: the scripture manifest (a new default version), each default
+   * scripture version folder, each talk series and conference folder, whether each
+   * series' talk videos are there (a media mount away hides every talk), the poetry
+   * folder and its collections. Folder signatures change when a file is added, removed
+   * or renamed; an in-place edit of a file changes nothing here and is picked up at the
+   * next rebuild or restart. A changed scripture manifest is read again (and the chapter
+   * index with it), so the rebuild sees the new defaults.
+   * A handful of stats and one video check per series; the search index calls it at
+   * most once a minute.
+   * @returns {Promise<string>}
+   */
+  async textSourcesSignature() {
+    const manifestPath = path.join(this.dataPath, 'scripture', 'manifest.yml');
+    const manifestSig = fileSignature(manifestPath) || fileSignature(path.join(this.dataPath, 'scripture', 'manifest.yaml')) || '';
+    if (this._scriptureManifestSig !== undefined && this._scriptureManifestSig !== manifestSig) {
+      this._manifestCache?.delete('scripture');
+      this._scriptureIndex = null;
+    }
+    this._scriptureManifestSig = manifestSig;
+
+    const parts = [`manifest=${manifestSig}`];
+    const dirs = [];
+    const manifest = this._loadManifest('scripture') || {};
+    for (const [vol, def] of Object.entries(manifest.defaults || {}).sort()) {
+      if (def?.text) dirs.push(path.join(this.dataPath, 'scripture', vol, String(def.text)));
+    }
+    const talksPath = path.join(this.dataPath, 'talks');
+    if (dirExists(talksPath)) {
+      dirs.push(talksPath);
+      for (const name of this.talkSeries()) {
+        dirs.push(path.join(talksPath, name));
+        for (const conf of this.talkConferences(name)) dirs.push(path.join(talksPath, name, conf));
+        let videos = false;
+        try { videos = await this.talkVideosPresent(name); } catch { videos = false; }
+        parts.push(`videos:${name}=${videos}`);
+      }
+    }
+    const poetryPath = path.join(this.dataPath, 'poetry');
+    if (dirExists(poetryPath)) {
+      dirs.push(poetryPath);
+      for (const c of listDirs(poetryPath).filter(isContentFolder).sort()) dirs.push(path.join(poetryPath, c));
+    }
+    return [...parts, ...dirs.map(d => `${d}=${fileSignature(d) || ''}`)].join('|');
+  }
+
+  /**
+   * Reads every scripture chapter heading of the default versions into the resolver's
+   * heading cache (boot warm-up, bounded and yielding; see ScriptureResolver.warmHeadings).
+   * @returns {Promise<number>} chapters read
+   */
+  async warmHeadingCache() {
+    const dataPath = path.join(this.dataPath, 'scripture');
+    if (!dirExists(dataPath)) return 0;
+    const manifest = this._loadManifest('scripture') || {};
+    const resolver = await this._loadResolver(manifest.resolver || 'scripture');
+    if (typeof resolver?.warmHeadings !== 'function') return 0;
+    return resolver.warmHeadings(dataPath, { defaults: manifest.defaults || {} });
+  }
+
+  /** A talk or poem YAML (`.yaml`, else `.yml`) read asynchronously, or null. */
+  async _loadTextYaml(collection, localId) {
+    if (!localId || hasUnsafeSegment(localId)) return null;
+    const base = path.join(this.dataPath, collection, localId);
+    const data = (await loadYamlFromPathAsync(`${base}.yaml`)) ?? (await loadYamlFromPathAsync(`${base}.yml`));
+    return data && !Array.isArray(data) ? data : null;
+  }
+
+  /**
+   * Whether a collection folder (scripture, talks, poetry) is in the data tree.
+   * @param {string} name
+   * @returns {boolean}
+   */
+  hasCollection(name) {
+    const clean = String(name || '');
+    if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return false;
+    return dirExists(path.join(this.dataPath, clean));
+  }
+
+  /**
+   * The talk series folders (e.g. "ldsgc"), by name.
+   * @returns {string[]}
+   */
+  talkSeries() {
+    const talksPath = path.join(this.dataPath, 'talks');
+    return dirExists(talksPath) ? listDirs(talksPath).filter(isContentFolder).sort() : [];
+  }
+
+  /**
+   * The dated conference folders of a talk series, newest first.
+   * @param {string} series - e.g. "ldsgc"
+   * @returns {string[]}
+   */
+  talkConferences(series) {
+    const clean = String(series || '');
+    if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return [];
+    const seriesPath = path.join(this.dataPath, 'talks', clean);
+    if (!dirExists(seriesPath)) return [];
+    return listDirs(seriesPath)
+      .filter(name => CONFERENCE_FOLDER.test(name))
+      .sort((a, b) => b.slice(-6).localeCompare(a.slice(-6)) || a.localeCompare(b));
+  }
+
+  /**
+   * The poem collections and how many poems each holds.
+   * @returns {Array<{collection: string, count: number}>}
+   */
+  poemCollections() {
+    const poetryPath = path.join(this.dataPath, 'poetry');
+    if (!dirExists(poetryPath)) return [];
+    return listDirs(poetryPath).filter(isContentFolder).sort()
+      .map(collection => ({ collection, count: this.poemIds(collection).length }));
+  }
+
+  /**
+   * A poem collection's poem ids, in file order.
+   * @param {string} collection - e.g. "remedy"
+   * @returns {string[]}
+   */
+  poemIds(collection) {
+    const clean = String(collection || '');
+    if (!clean || hasUnsafeSegment(clean) || clean.includes('/')) return [];
+    const collectionPath = path.join(this.dataPath, 'poetry', clean);
+    if (!dirExists(collectionPath)) return [];
+    return listYamlFiles(collectionPath).map(f => f.replace(/\.ya?ml$/, ''))
+      .filter(name => !NON_ITEM_FILES.has(name))
+      .sort(byFileNumber)
+      .map(name => `readalong:poetry/${clean}/${name}`);
+  }
+
   /**
    * Search capabilities for content query service.
    * @returns {Object}
@@ -619,46 +1041,145 @@ export class ReadalongAdapter {
   }
 
   /**
-   * Search readalong content (scripture, etc.) by text.
-   * Delegates to collection-specific resolvers for search logic.
+   * Search readalong content: scripture (reference, book name, chapter heading) and
+   * poems (title or author). Every result says how it matched in `metadata.match`
+   * (spec 10.5): `{kind: 'reference', verse?, block?}`, `{kind: 'book'}`,
+   * `{kind: 'heading'}` or, for a poem, `{kind: 'name'}`. A reference that names a
+   * verse answers the chapter with the verse number and the index of that verse's
+   * block in the text route's blocks (scriptureBlocks), so phone and route agree.
+   *
+   * Only each volume's default text version is searched unless the query asks for one
+   * (`version` / `readalong.version`), so a verse is never returned in five translations.
    * @param {Object} query
    * @param {string} query.text - Search text
    * @param {number} [query.take=20] - Max results
-   * @param {string} [query.version] - Preferred text version (e.g., 'nirv')
+   * @param {string} [query.version] - Text version to prefer where a volume has it
    * @returns {Promise<{items: Array, total: number}>}
    */
   async search(query = {}) {
     const { text, take = 20 } = query;
     if (!text) return { items: [], total: 0 };
 
-    const items = [];
+    const [scripture, poems] = await Promise.all([
+      this._searchScripture(query, take),
+      this._searchPoems(String(text), take),
+    ]);
+    const items = [...scripture, ...poems].slice(0, take);
+    return { items, total: items.length };
+  }
 
-    // Search scripture collection if resolver is available
+  /** Scripture chapters for a search, each with `metadata.match`. */
+  async _searchScripture(query, take) {
     const scriptureDataPath = path.join(this.dataPath, 'scripture');
-    if (dirExists(scriptureDataPath)) {
-      const manifest = this._loadManifest('scripture');
-      const resolver = await this._loadResolver('scripture');
-      if (resolver?.search) {
-        const preferredVersion = query.version || query['readalong.version'] || 'nirv';
-        const matches = resolver.search(text, scriptureDataPath, {
-          version: preferredVersion,
-          defaults: manifest?.defaults || {},
-          audioDefaults: manifest?.audioDefaults || {},
-          mediaPath: path.join(this._getMediaBasePath('scripture'), 'scripture'),
-          take
-        });
+    if (!dirExists(scriptureDataPath)) return [];
+    const manifest = this._loadManifest('scripture');
+    const resolver = await this._loadResolver('scripture');
+    if (!resolver?.search) return [];
+    const preferredVersion = query.version || query['readalong.version'] || null;
+    // A bare book name ("alma", "nephi") is one row per book (spec 10.2), the text:
+    // book container, never its chapters one by one; chapters whose heading holds the
+    // text follow ("faith": Articles of Faith, then the chapters about faith).
+    let bookRows = [];
+    if (typeof resolver.searchBooks === 'function') {
+      const books = resolver.searchBooks(query.text, scriptureDataPath, {
+        version: preferredVersion, defaults: manifest?.defaults || {},
+      });
+      bookRows = books.slice(0, take).map(b => this._bookSearchItem(b, manifest));
+    }
+    if (bookRows.length >= take) return bookRows;
+    const matches = resolver.search(query.text, scriptureDataPath, {
+      ...(bookRows.length ? { headingsOnly: true } : {}),
+      version: preferredVersion,
+      defaults: manifest?.defaults || {},
+      audioDefaults: manifest?.audioDefaults || {},
+      mediaPath: path.join(this._getMediaBasePath('scripture'), 'scripture'),
+      take: take - bookRows.length
+    });
 
-        // Resolve each match to a full PlayableItem, all at once: each one
-        // reads its chapter and looks for its audio, and on a cold data mount
-        // twenty of those in a row passed the 6 s search timeout (2026-11-27).
-        const resolved = await Promise.all(matches.slice(0, take).map(async (match) => {
-          try { return await this.getItem(match.localId); } catch { return null; /* skip failed items */ }
-        }));
-        for (const item of resolved) if (item) items.push(item);
+    // Resolve each match to a full PlayableItem, all at once: each one
+    // reads its chapter and looks for its audio, and on a cold data mount
+    // twenty of those in a row passed the 6 s search timeout (2026-11-27).
+    const resolved = await Promise.all(matches.slice(0, take).map(async (match) => {
+      try {
+        const item = await this.getItem(match.localId);
+        return item ? withMatch(item, scriptureMatch(match, item)) : null;
+      } catch { return null; /* skip failed items */ }
+    }));
+    return [...bookRows, ...resolved.filter(Boolean)].slice(0, take);
+  }
+
+  /**
+   * A book search row: the text: source's book container (`text:scripture/<vol>/<book>`),
+   * titled with the book, its chapter count and volume title in metadata.
+   */
+  _bookSearchItem(book, manifest) {
+    const volumeTitle = manifest?.volumeTitles?.[book.volume] || null;
+    return {
+      id: `text:scripture/${book.volume}/${book.book}`,
+      source: 'text',
+      title: bookTitle(book.firstVerseId, book.book),
+      itemType: 'container',
+      type: 'book',
+      childCount: book.chapters,
+      thumbnail: this._collectionThumbnail('scripture', book.volume),
+      metadata: {
+        type: 'book',
+        textKind: 'scripture',
+        chapters: book.chapters,
+        ...(volumeTitle ? { volumeTitle, parentTitle: volumeTitle } : {}),
+        match: { kind: 'book' },
+      },
+    };
+  }
+
+  /**
+   * Poems whose title or author holds every word of the query (the last word may be
+   * typed in part). Title matches lead, then author matches, each in file order.
+   */
+  async _searchPoems(text, take) {
+    const tokens = foldWords(text);
+    if (!tokens.length) return [];
+    const hits = [];
+    for (const poem of this._poemNames()) {
+      const inTitle = nameMatches(poem.titleWords, tokens);
+      if (inTitle || nameMatches(poem.allWords, tokens)) hits.push({ poem, rank: inTitle ? 0 : 1 });
+    }
+    hits.sort((a, b) => a.rank - b.rank);
+    const items = await Promise.all(hits.slice(0, take).map(async ({ poem }) => {
+      try {
+        const item = await this.getItem(poem.localId);
+        return item ? withMatch(item, { kind: 'name' }) : null;
+      } catch { return null; }
+    }));
+    return items.filter(Boolean);
+  }
+
+  /**
+   * Every poem's title and author, read once and kept until the poetry folder or one of
+   * its collection folders changes (one stat each per search; adding or renaming a
+   * poem changes its folder's signature, as with the scripture heading cache).
+   * @returns {Array<{localId: string, titleWords: string[], allWords: string[]}>}
+   */
+  _poemNames() {
+    const poetryPath = path.join(this.dataPath, 'poetry');
+    if (!dirExists(poetryPath)) return [];
+    const collections = listDirs(poetryPath).filter(isContentFolder).sort();
+    const signature = [poetryPath, ...collections.map(c => path.join(poetryPath, c))]
+      .map(p => fileSignature(p) || '').join('|');
+    if (this._poemNameCache?.signature === signature) return this._poemNameCache.poems;
+    const poems = [];
+    for (const collection of collections) {
+      for (const id of this.poemIds(collection)) {
+        const localId = id.replace(/^readalong:/, '');
+        let data = null;
+        try { data = loadContainedYaml(path.join(this.dataPath, 'poetry'), localId.slice('poetry/'.length)); } catch { data = null; }
+        if (!data || Array.isArray(data)) continue;
+        const titleWords = foldWords(data.title);
+        poems.push({ localId, titleWords, allWords: [...titleWords, ...foldWords(data.author)] });
       }
     }
-
-    return { items, total: items.length };
+    this._poemNameCache = { signature, poems };
+    return poems;
   }
 
   /**
@@ -689,6 +1210,7 @@ export class ReadalongAdapter {
   async resolvePlayables(localId) {
     // Strip source prefix if present
     const cleanId = localId.replace(/^readalong:/, '');
+    if (cleanId && hasUnsafeSegment(cleanId)) return [];
     const [collection, ...rest] = cleanId.split('/');
     const itemPath = rest.join('/');
 
@@ -715,6 +1237,14 @@ export class ReadalongAdapter {
           }
         }
       }
+    }
+
+    // A talks folder (a conference) is its talks, in order: never one talk picked from
+    // it (getItem answers the talk: item, which for a folder picks one, perhaps a
+    // sustaining). getList leaves out non-talks and talks without their video.
+    if (collection === 'talks' && itemPath && dirExists(path.join(this.dataPath, 'talks', itemPath))) {
+      const list = await this.getList(cleanId);
+      return list?.items?.filter(i => i.mediaUrl) || [];
     }
 
     // Standard item resolution (use cleanId — getItem strips prefix but getList does not)
@@ -973,6 +1503,7 @@ export class ReadalongAdapter {
    */
   async _loadFullItem(id, manifest) {
     const localId = id.replace(/^readalong:/, '');
+    if (!localId || hasUnsafeSegment(localId)) return null;
     const [collection, ...rest] = localId.split('/');
     const itemPath = rest.join('/');
     const collectionPath = path.join(this.dataPath, collection);
@@ -1010,7 +1541,8 @@ export class ReadalongAdapter {
     // Load item metadata (prefix-based for scripture, exact for others)
     let metadata;
     if (resolvedMeta?.verseId) {
-      const parentDir = path.join(collectionPath, path.dirname(textPath));
+      const parentDir = buildContainedPath(path.resolve(collectionPath), path.dirname(textPath));
+      if (!parentDir) return null;
       metadata = loadYamlByPrefix(parentDir, resolvedMeta.verseId);
     } else {
       metadata = loadContainedYaml(collectionPath, textPath);
@@ -1061,7 +1593,8 @@ export class ReadalongAdapter {
         parentTitle: volumeTitle,
         librarySectionTitle: collectionTitle,
         ...(resolvedMeta && { resolved: resolvedMeta }),
-        ...(Array.isArray(metadata) ? {} : metadata)
+        ...(Array.isArray(metadata) ? {} : metadata),
+        ...readalongTextMetadata(canonicalId, metadata, title)
       }
     };
   }

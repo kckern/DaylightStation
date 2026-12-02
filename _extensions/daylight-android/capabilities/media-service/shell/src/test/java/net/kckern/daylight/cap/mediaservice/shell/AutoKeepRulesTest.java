@@ -328,4 +328,13 @@ public class AutoKeepRulesTest {
         assertEquals(Arrays.asList("autoPending.plex:1", "autoPending.plex:2"), AutoKeepRules.pendingKeysFor(Arrays.asList("plex:1", "plex:2")));
         assertTrue(AutoKeepRules.pendingKeysFor(null).isEmpty());
     }
+
+    @Test public void aHymnIsMusicAndNeverKeptByTheListRule() {
+        assertFalse("a hymn from a list, even a long one", AutoKeepRules.eligible(false, "hymn", "text:hymn", 9 * MIN));
+        assertTrue("a talk from a conference", AutoKeepRules.eligible(false, "talk", "text:talk/ldsgc/ldsgc202510", 13 * MIN));
+        assertTrue("a chapter from a book", AutoKeepRules.eligible(false, "scripture", "text:scripture/bom/alma", 10 * MIN));
+        assertFalse("a single short talk is not a book's length", AutoKeepRules.eligible(false, "talk", "", 13 * MIN));
+        assertFalse("a shared item never", AutoKeepRules.eligible("share:s0123456789ab", false, "talk", "x", 30 * MIN));
+        assertTrue("no text kind: unchanged", AutoKeepRules.eligible("plex:1", false, "", "talks", 15 * MIN));
+    }
 }

@@ -57,6 +57,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     static final String EXTRA_SHUFFLE = "daylight.shuffle";
     /** A play request from a Movies or Shows page: resolved as video (the payload asks for the unfiltered queue). */
     static final String EXTRA_VIDEO = "daylight.video";
+    /**
+     * A play request that places itself (a search hit's verse or paragraph, Starting.EXTRA_BLOCK): home's
+     * place is not stepped back (ResumeStepBack), as Now playing moves to the block.
+     */
+    static final String EXTRA_NO_STEP_BACK = "daylight.noStepBack";
     /** The track-alone question of a first tap (FirstTap), apart from the list's. */
     private final ExecutorService firstIo = java.util.concurrent.Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "Daylight-media-first");
@@ -77,6 +82,8 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     /** The sleep timer: set by its own session command, held here for the session's life. */
     final SleepTimer sleep = new SleepTimer();
     private DrivingRadio radio;
+    /** The session's step backs (ResumeStepBack); null steps back nothing (as before). */
+    private ResumeStepBack.Ledger stepBacks;
     private Runnable cancelHandoff = () -> {};
     private final AtomicBoolean waitingForPayload = new AtomicBoolean();
 
@@ -88,6 +95,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         this.facts = facts;
         this.pinCache = pinCache;
         this.stopPlayback = stopPlayback;
+    }
+
+    LibraryCallback withStepBacks(ResumeStepBack.Ledger ledger) {
+        stepBacks = ledger;
+        return this;
     }
 
     LibraryCallback withDrivingRadio(DrivingRadio drivingRadio, Runnable cancel) {
@@ -154,12 +166,24 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         SessionCommands.Builder commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon();
         for (String action : CarControls.ACTIONS) commands.add(new SessionCommand(action, Bundle.EMPTY));
         commands.add(new SessionCommand(SleepTimer.ACTION, Bundle.EMPTY));
+        commands.add(new SessionCommand(TalkStage.ACTION_PICTURE, Bundle.EMPTY));
         return commands.build();
     }
+
+    /** Who last said a talk's picture is wanted (Now playing), and where the wish goes (the service's video track). */
+    private MediaSession.ControllerInfo pictureFrom;
+    java.util.function.Consumer<Boolean> pictureWanted = on -> { };
 
     @Override
     public ListenableFuture<SessionResult> onCustomCommand(MediaSession session, MediaSession.ControllerInfo controller,
                                                             SessionCommand command, Bundle arguments) {
+        if (TalkStage.ACTION_PICTURE.equals(command.customAction)) {
+            // Now playing's picture wish for a talk (attached a surface, or detached): the service sets the video track.
+            boolean on = arguments.getBoolean(TalkStage.ARG_ON, false);
+            pictureFrom = on ? controller : null;
+            pictureWanted.accept(on);
+            return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+        }
         if (SleepTimer.ACTION.equals(command.customAction)) {
             sleep.set(session, arguments.getInt(SleepTimer.ARG_MINUTES, 0), arguments.getLong(SleepTimer.ARG_AT_MS, -1));
             return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
@@ -172,6 +196,8 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     @Override
     public void onDisconnected(MediaSession session, MediaSession.ControllerInfo controller) {
         legacyFollowers.removeAll(controller);
+        // The screen that wanted a talk's picture went without saying so (it died): no picture is wanted.
+        if (controller.equals(pictureFrom)) { pictureFrom = null; pictureWanted.accept(false); }
         if (DrivingRadio.isCar(controller)) cancelHandoff.run();
     }
 
@@ -332,7 +358,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         final SettableFuture<List<MediaItem>> future = SettableFuture.create();
         try {
             io.execute(() -> {
-                try { future.set(NodeItems.tracks(forController(controller, resolve(requested, C.INDEX_UNSET, C.TIME_UNSET)).tracks)); }
+                try { future.set(NodeItems.tracks(forController(controller, resolve(requested, C.INDEX_UNSET, C.TIME_UNSET, false, false, isCar(controller))).tracks)); }
                 catch (Throwable e) { future.setException(failure(e)); abandon(requested); }
             });
         } catch (RuntimeException stopping) {
@@ -376,9 +402,11 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         try {
             io.execute(() -> {
                 try {
-                    TrackAnswer r = forController(controller, resolve(requested, startIndex, startPositionMs, shuffle, video));
-                    long defaultPosition = r.startPositionMs > 0 ? r.startPositionMs : C.TIME_UNSET;
-                    long position = r.selectionResolved && startPositionMs >= 0 ? startPositionMs : defaultPosition;
+                    TrackAnswer r = forController(controller, resolve(requested, startIndex, startPositionMs, shuffle, video, isCar(controller)));
+                    // A caller's own place is used as given; only home's place is stepped back.
+                    boolean explicit = r.selectionResolved && startPositionMs >= 0;
+                    long home = explicit ? 0 : homeStart(r, requested);
+                    long position = explicit ? startPositionMs : home > 0 ? home : C.TIME_UNSET;
                     // The start item carries the source's name to the queue (QueueTag).
                     answer(session, future, new MediaSession.MediaItemsWithStartPosition(
                             QueueTag.tag(NodeItems.tracks(r.tracks), r.startIndex, requested, shuffle), r.startIndex, position),
@@ -486,20 +514,20 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             io.execute(() -> {
                 TrackAnswer list = null;
                 Throwable why = null;
-                try { list = forCar(car, resolveIds(Collections.singletonList(leafId), C.INDEX_UNSET, false, false)); }
+                try { list = forCar(car, resolveIds(Collections.singletonList(leafId), C.INDEX_UNSET, false, false, false, car)); }
                 catch (Throwable e) { why = e; }
                 FirstTap.Use use = tap.full(list != null);
                 Log.i(TAG, "first tap: the list in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms -> " + use);
                 TrackAnswer whole = list;
                 switch (use) {
                     case FULL:
-                        answer(session, future, items(whole, requested), ownOrder);
+                        answer(session, future, items(whole, requested, homeStart(whole, requested)), ownOrder);
                         break;
                     case SPLICE:
                         main.post(() -> splice(session, whole));
                         break;
                     case SINGLE:
-                        answer(session, future, items(alone.get(), requested), ownOrder);
+                        answer(session, future, items(alone.get(), requested, homeStart(alone.get(), requested)), ownOrder);
                         break;
                     case FAIL:
                         refused(session, future, why == null ? new IllegalStateException("nothing to play") : why, requested, t0);
@@ -509,7 +537,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
             });
             firstIo.execute(() -> {
                 TrackAnswer one = null;
-                try { one = forCar(car, resolveIds(Collections.singletonList(FirstTap.alone(leafId)), C.INDEX_UNSET, false, false)); }
+                try { one = forCar(car, resolveIds(Collections.singletonList(FirstTap.alone(leafId)), C.INDEX_UNSET, false, false, false, car)); }
                 catch (Throwable notAlone) { /* the list's answer decides */ }
                 alone.set(one);
                 boolean music = one != null && !one.tracks.isEmpty()
@@ -517,7 +545,7 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
                 FirstTap.Use use = tap.single(one != null, music);
                 Log.i(TAG, "first tap: the track alone in " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms"
                         + (music ? "" : " (long or with a place: waits for the list)") + " -> " + use);
-                if (use == FirstTap.Use.SINGLE) answer(session, future, items(one, requested), ownOrder);
+                if (use == FirstTap.Use.SINGLE) answer(session, future, items(one, requested, homeStart(one, requested)), ownOrder);
                 else if (use == FirstTap.Use.FAIL) refused(session, future, new IllegalStateException("nothing to play"), requested, t0);
             });
         } catch (RuntimeException stopping) {
@@ -526,8 +554,36 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         }
     }
 
-    private static MediaSession.MediaItemsWithStartPosition items(TrackAnswer r, List<MediaItem> requested) {
-        long position = r.startPositionMs > 0 ? r.startPositionMs : C.TIME_UNSET;
+    /**
+     * Where an answer starts when the caller named no place: home's place, stepped back by the time away
+     * (ResumeStepBack, spec 5.9), unless the request places itself (EXTRA_NO_STEP_BACK). 0 for the beginning.
+     */
+    private long homeStart(TrackAnswer r, List<MediaItem> requested) {
+        if (r == null) return 0;
+        if (noStepBackAsked(requested)) return Math.max(0, r.startPositionMs);
+        return ResumeStepBack.start(r, stepBacks, System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime());
+    }
+
+    /** {@code request}, asking that home's place not be stepped back (EXTRA_NO_STEP_BACK); its other extras kept. */
+    static MediaItem withoutStepBack(MediaItem request) {
+        MediaItem.RequestMetadata m = request.requestMetadata;
+        Bundle extras = m == null || m.extras == null ? new Bundle() : new Bundle(m.extras);
+        extras.putBoolean(EXTRA_NO_STEP_BACK, true);
+        return request.buildUpon().setRequestMetadata(new MediaItem.RequestMetadata.Builder()
+                .setMediaUri(m == null ? null : m.mediaUri)
+                .setSearchQuery(m == null ? null : m.searchQuery)
+                .setExtras(extras).build()).build();
+    }
+
+    /** Whether one of this app's pages asked that home's place not be stepped back (EXTRA_NO_STEP_BACK). */
+    static boolean noStepBackAsked(List<MediaItem> requested) {
+        if (requested == null || requested.size() != 1) return false;
+        MediaItem.RequestMetadata m = requested.get(0).requestMetadata;
+        return m != null && m.extras != null && m.extras.getBoolean(EXTRA_NO_STEP_BACK, false);
+    }
+
+    private static MediaSession.MediaItemsWithStartPosition items(TrackAnswer r, List<MediaItem> requested, long homeStartMs) {
+        long position = homeStartMs > 0 ? homeStartMs : C.TIME_UNSET;
         return new MediaSession.MediaItemsWithStartPosition(
                 QueueTag.tag(NodeItems.tracks(r.tracks), r.startIndex, requested, false), r.startIndex, position);
     }
@@ -586,15 +642,13 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         return answer;
     }
 
-    private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs) throws Exception {
-        return resolve(requested, startIndex, startPositionMs, false);
-    }
-
-    private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs, boolean shuffle) throws Exception {
-        return resolve(requested, startIndex, startPositionMs, shuffle, false);
-    }
-
-    private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs, boolean shuffle, boolean video) throws Exception {
+    /**
+     * {@code car}: a car asked. Every talk it is given is its sound alone (readalong spec 7.4:
+     * PayloadMedia's soundOnly), on every path a car starts by: a tap, a tap in a list (both
+     * halves of the race), an add, a resumption, a voice search, a kept copy offline.
+     */
+    private TrackAnswer resolve(List<MediaItem> requested, int startIndex, long startPositionMs, boolean shuffle, boolean video,
+                                boolean car) throws Exception {
         List<String> ids = new ArrayList<>();
         List<String> queries = new ArrayList<>();
         for (MediaItem item : requested) {
@@ -621,25 +675,22 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         }
         int selected = startIndex >= 0 && startIndex < ids.size() ? startIndex : C.INDEX_UNSET;
         boolean explicitPosition = startPositionMs >= 0 && (startIndex == C.INDEX_UNSET || selected >= 0);
-        return resolveIds(ids, selected, explicitPosition, shuffle, video);
+        return resolveIds(ids, selected, explicitPosition, shuffle, video, car);
     }
 
     /**
      * Off the main thread (the io executor). A backend restarting (a deploy) answers
      * nothing for a few seconds: one more try after RETRY_MS rather than a failed play.
      */
-    private TrackAnswer resolveIds(List<String> ids, int selected, boolean explicitPosition, boolean shuffle) throws Exception {
-        return resolveIds(ids, selected, explicitPosition, shuffle, false);
-    }
-
-    private TrackAnswer resolveIds(List<String> ids, int selected, boolean explicitPosition, boolean shuffle, boolean video) throws Exception {
+    private TrackAnswer resolveIds(List<String> ids, int selected, boolean explicitPosition, boolean shuffle, boolean video,
+                                   boolean car) throws Exception {
         try {
-            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, video, PLAY_WAIT_MS));
+            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, video, car, PLAY_WAIT_MS));
         } catch (BrowseAnswer.Failed failed) {
             if (!RETRYABLE.contains(failed.getMessage())) throw failed;
             Log.i(TAG, "play request: " + failed.getMessage() + ", trying once more");
             Thread.sleep(RETRY_MS);
-            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, video, PLAY_WAIT_MS));
+            return TrackAnswer.parse(media.resolve(ids, selected, explicitPosition, shuffle, video, car, PLAY_WAIT_MS));
         }
     }
 

@@ -12,6 +12,7 @@ vi.mock('#system/utils/FileIO.mjs', () => ({
   listYamlFiles: vi.fn(() => []),
   listEntries: vi.fn(() => []),
   getStats: vi.fn(() => null),
+  buildContainedPath: vi.fn((base, rel) => `${base}/${rel}`),
 }));
 
 // Mock domains/content index for ItemSelectionService
@@ -115,16 +116,16 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue('/mock/media/readalong/talks/ldsgc202410/smith.mp3');
 
-      const item = await adapter.getItem('talks/ldsgc202410/smith');
+      const item = await adapter.getItem('lectures/ldsgc202410/smith');
 
-      expect(item.id).toBe('readalong:talks/ldsgc202410/smith');
+      expect(item.id).toBe('readalong:lectures/ldsgc202410/smith');
       expect(item.content.type).toBe('paragraphs');
     });
 
     it('returns null when item not found', async () => {
       loadContainedYaml.mockReturnValue(null);
 
-      const item = await adapter.getItem('talks/nonexistent');
+      const item = await adapter.getItem('lectures/nonexistent');
 
       expect(item).toBeNull();
     });
@@ -139,7 +140,7 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue(null);
 
-      const item = await adapter.getItem('talks/test');
+      const item = await adapter.getItem('lectures/test');
 
       expect(item.content).toEqual({
         type: 'paragraphs',
@@ -173,7 +174,7 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue(null);
 
-      const item = await adapter.getItem('talks/test');
+      const item = await adapter.getItem('lectures/test');
 
       expect(item.style).toEqual({
         fontFamily: 'sans-serif',
@@ -199,7 +200,7 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue(null);
 
-      const item = await adapter.getItem('talks/styled');
+      const item = await adapter.getItem('lectures/styled');
 
       expect(item.style.fontFamily).toBe('Georgia');
       expect(item.style.lineHeight).toBe('1.8');
@@ -217,7 +218,7 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue(null);
 
-      const item = await adapter.getItem('talks/test');
+      const item = await adapter.getItem('lectures/test');
 
       expect(item.subtitle).toBe('Elder Smith');
     });
@@ -248,9 +249,9 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue('/mock/media/talks/test.mp3');
 
-      const item = await adapter.getItem('talks/ldsgc202410/smith');
+      const item = await adapter.getItem('lectures/ldsgc202410/smith');
 
-      expect(item.mediaUrl).toBe('/api/v1/stream/readalong/talks/ldsgc202410/smith');
+      expect(item.mediaUrl).toBe('/api/v1/stream/readalong/lectures/ldsgc202410/smith');
     });
 
     it('includes videoUrl when videoFile metadata present', async () => {
@@ -264,9 +265,9 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue(null);
 
-      const item = await adapter.getItem('talks/video-talk');
+      const item = await adapter.getItem('lectures/video-talk');
 
-      expect(item.videoUrl).toBe('/api/v1/stream/readalong/talks/video-talk/video');
+      expect(item.videoUrl).toBe('/api/v1/stream/readalong/lectures/video-talk/video');
     });
 
     it('includes ambientUrl when manifest enables ambient', async () => {
@@ -299,11 +300,61 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue(null);
 
-      const item = await adapter.getItem('talks/test');
+      const item = await adapter.getItem('lectures/test');
 
       expect(item.metadata.speaker).toBe('Elder Smith');
       expect(item.metadata.customField).toBe('custom value');
       expect(item.duration).toBe(1234);
+    });
+  });
+
+  describe('text metadata (spec 4.1, B4)', () => {
+    it('marks a scripture chapter with textKind and its reference', async () => {
+      loadContainedYaml.mockImplementation((basePath, name) => (name === 'manifest'
+        ? { resolver: 'scripture', titleGenerator: 'scripture-reference' } : null));
+      loadYamlByPrefix.mockReturnValue([{ verse_id: 34541, text: 'And now...' }]);
+      findMediaFileByPrefix.mockReturnValue(null);
+      adapter.resolvers.scripture = {
+        resolve: () => ({ textPath: 'bom/sebom/34541', audioPath: 'bom/sebom/34541', volume: 'bom', textVersion: 'sebom', audioRecording: 'sebom', verseId: '34541' }),
+      };
+
+      const item = await adapter.getItem('scripture/bom/sebom/34541');
+
+      expect(item.title).toBe('Alma 32');
+      expect(item.metadata.textKind).toBe('scripture');
+      expect(item.metadata.reference).toBe('Alma 32');
+      expect('picture' in item.metadata).toBe(false);
+    });
+
+    it('never builds a talk: a readalong talk id is the talk: item (spec B7)', async () => {
+      const talk = { id: 'talk:ldsgc/ldsgc202510/12', metadata: { textKind: 'talk' } };
+      const withTalks = new ReadalongAdapter({
+        dataPath: '/mock/data/content/readalong', mediaPath: '/mock/media/readalong',
+        resolveTalk: async (lid) => (lid === 'ldsgc/ldsgc202510/12' ? talk : null)
+      });
+
+      expect(await withTalks.getItem('talks/ldsgc/ldsgc202510/12')).toBe(talk);
+      expect(await adapter.getItem('talks/ldsgc/ldsgc202510/12')).toBeNull();
+      expect(loadContainedYaml).not.toHaveBeenCalled();
+    });
+
+    it('marks a poem with textKind only', async () => {
+      loadContainedYaml.mockImplementation((basePath, name) => (name === 'manifest' ? null
+        : { title: 'A Poem', author: 'Someone', content: [] }));
+      findMediaFileByPrefix.mockReturnValue(null);
+
+      const item = await adapter.getItem('poetry/remedy/01');
+
+      expect(item.metadata.textKind).toBe('poem');
+      expect('reference' in item.metadata).toBe(false);
+    });
+
+    it('never marks a container listing', async () => {
+      listDirs.mockReturnValue(['ldsgc']);
+      listYamlFiles.mockReturnValue([]);
+      const list = await adapter.getList('talks');
+      expect(list.metadata?.textKind).toBeUndefined();
+      expect(list.items[0].metadata?.textKind).toBeUndefined();
     });
   });
 
@@ -400,7 +451,7 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue(null);
 
-      const result = await adapter.getList('talks');
+      const result = await adapter.getList('lectures');
 
       expect(result.items).toHaveLength(2);
     });
@@ -456,10 +507,10 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue('/mock/media/readalong/talks/test.mp3');
 
-      const items = await adapter.resolvePlayables('talks/test-talk');
+      const items = await adapter.resolvePlayables('lectures/test-talk');
 
       expect(items).toHaveLength(1);
-      expect(items[0].id).toBe('readalong:talks/test-talk');
+      expect(items[0].id).toBe('readalong:lectures/test-talk');
       expect(items[0].mediaUrl).toBeTruthy();
     });
 
@@ -476,7 +527,7 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue('/mock/media/talks/talk.mp3');
 
-      const items = await adapter.resolvePlayables('talks');
+      const items = await adapter.resolvePlayables('lectures');
 
       expect(items).toHaveLength(2);
       expect(items.every(i => i.mediaUrl)).toBe(true);
@@ -494,7 +545,7 @@ describe('ReadalongAdapter', () => {
       });
       findMediaFileByPrefix.mockReturnValue(null);
 
-      const items = await adapter.resolvePlayables('talks');
+      const items = await adapter.resolvePlayables('lectures');
 
       expect(items.length).toBeGreaterThanOrEqual(0);
     });

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import {
-  continueCandidates, continueSettings, isLongFormAudio, judgeContinueGroup, isLegacyRecord, totalSeconds,
+  continueCandidates, continueSettings, isLongFormAudio, collapsesIntoParent, judgeContinueGroup, isLegacyRecord, totalSeconds,
 } from './continueListening.mjs';
 
 const NOW = Date.parse('2026-11-26T12:00:00Z');
@@ -161,6 +161,112 @@ describe('continue listening — too short to continue', () => {
     const many = Array.from({ length: 10 }, (_, i) => ({ id: `plex:1${i}`, duration: 300 }));
     expect(judge({ parts: many, current: rec('plex:11'), groupRecords: [rec('plex:11')] }).status).toBe('qualified');
     expect(totalSeconds({ standalone: false, current: rec('plex:1', { duration: 60 }), parts: null })).toBeNull();
+  });
+});
+
+describe('continue listening — text collections (spec 8.4, B9)', () => {
+  it('a scripture chapter, a talk and a poem are long-form whatever their length; a hymn never', () => {
+    expect(isLongFormAudio({ type: 'chapter', duration: 63, textKind: 'poem' }, null)).toBe(true);
+    expect(isLongFormAudio({ type: 'talk', duration: 600, textKind: 'talk' }, null)).toBe(true);
+    expect(isLongFormAudio({ type: 'readalong', duration: 300, textKind: 'scripture' }, null)).toBe(true);
+    expect(isLongFormAudio({ type: 'track', duration: 3000, textKind: 'hymn' }, null)).toBe(false);
+    // Without a text kind nothing changed: a talk video and a 63 s poem were never long audio.
+    expect(isLongFormAudio({ type: 'talk', duration: 600 }, null)).toBe(false);
+    expect(isLongFormAudio({ type: 'chapter', duration: 63 }, null)).toBe(false);
+  });
+
+  it('text items collapse into their collection; hymns do not', () => {
+    expect(collapsesIntoParent(null, 'scripture')).toBe(true);
+    expect(collapsesIntoParent(null, 'talk')).toBe(true);
+    expect(collapsesIntoParent(null, 'poem')).toBe(true);
+    expect(collapsesIntoParent(null, 'hymn')).toBe(false);
+    expect(collapsesIntoParent('books')).toBe(true);
+    expect(collapsesIntoParent(null)).toBe(false);
+  });
+
+  const poems = [1, 2, 3].map((n) => ({ id: `readalong:poetry/remedy/0${n}`, title: `Poem ${n}`, duration: 60 }));
+  const poemRec = (id, over = {}) => rec(id, { playhead: 30, duration: 60, listenedSec: 60, ...over });
+
+  it('keeps a 3-minute poem collection with 2 minutes heard (no 20-minute drop for a text collection)', () => {
+    const out = judgeContinueGroup({
+      groupId: 'text:poem/remedy', current: poemRec('readalong:poetry/remedy/02'),
+      display: { title: 'Poem 2', type: 'poem' }, parent: { title: 'Remedy', type: 'series' }, parts: poems,
+      groupRecords: [poemRec('readalong:poetry/remedy/01', { playhead: 60 }), poemRec('readalong:poetry/remedy/02')],
+      minListenedSec: 60, textKind: 'poem',
+    });
+    expect(out.status).toBe('qualified');
+    expect(out.row).toMatchObject({ contentId: 'text:poem/remedy', title: 'Remedy', partTitle: 'Poem 2', partIndex: 2, partCount: 3, textKind: 'poem' });
+  });
+
+  it('the listened threshold still applies to a text collection', () => {
+    const out = judgeContinueGroup({
+      groupId: 'text:poem/remedy', current: poemRec('readalong:poetry/remedy/02', { listenedSec: 20 }),
+      display: { title: 'Poem 2' }, parts: poems, groupRecords: [poemRec('readalong:poetry/remedy/02', { listenedSec: 20 })],
+      minListenedSec: 300, textKind: 'poem',
+    });
+    expect(out).toEqual({ status: 'out', reason: 'not-listened' });
+  });
+
+  it('matches parts by key, so a chapter heard in another version is found and counted once', () => {
+    const chapters = [1, 2, 3].map((n) => ({ id: `readalong:scripture/bom/sebom/${n}`, title: `Alma ${n}`, duration: 600 }));
+    const keyOf = (id) => `scripture:${String(id).split('/').pop()}`;
+    const current = rec('readalong:scripture/bom/rex/2', { playhead: 200, duration: 0, listenedSec: 200 });
+    const out = judgeContinueGroup({
+      groupId: 'text:scripture/bom/alma', current, display: { title: 'Alma 2' }, parent: { title: 'Alma', type: 'book' },
+      parts: chapters, keyOf, textKind: 'scripture', minListenedSec: 300,
+      groupRecords: [
+        rec('readalong:scripture/bom/sebom/1', { playhead: 600, listenedSec: 500 }),
+        rec('readalong:scripture/bom/rex/1', { playhead: 600, listenedSec: 550 }),
+        current,
+      ],
+    });
+    expect(out.status).toBe('qualified');
+    // chapter 1 heard twice counts its higher measure once: 550 + 200
+    expect(out.row).toMatchObject({ partIndex: 2, partCount: 3, playContentId: 'readalong:scripture/bom/rex/2', listenedSec: 750, duration: 600 });
+    // 400 left in chapter 2 (its length from the part) + chapter 3
+    expect(out.row.remainingSec).toBe(400 + 600);
+  });
+
+  it('a text collection is finished when every part is finished in some version', () => {
+    const chapters = [1, 2].map((n) => ({ id: `readalong:scripture/bom/sebom/${n}`, duration: 600 }));
+    const keyOf = (id) => `scripture:${String(id).split('/').pop()}`;
+    const done = (id) => rec(id, { playhead: 600, duration: 600, percent: 100, completedAt: '2026-11-26T10:00:00Z' });
+    const out = judgeContinueGroup({
+      groupId: 'text:scripture/bom/x', current: rec('readalong:scripture/bom/rex/2'), parts: chapters, keyOf, textKind: 'scripture',
+      groupRecords: [done('readalong:scripture/bom/rex/1'), done('readalong:scripture/bom/sebom/2'), rec('readalong:scripture/bom/rex/2')],
+      minListenedSec: 0,
+    });
+    expect(out).toEqual({ status: 'out', reason: 'finished' });
+  });
+});
+
+describe('continue listening — text collections are never legacy', () => {
+  const poems = [1, 2].map((n) => ({ id: `readalong:poetry/remedy/0${n}`, duration: 60 }));
+  it('a text record without listened time is left out, not flagged legacy', () => {
+    const r = rec('readalong:poetry/remedy/02', { playhead: 30, duration: 60, listenedSec: undefined });
+    const out = judgeContinueGroup({
+      groupId: 'text:poem/remedy', current: r, parts: poems, groupRecords: [r], minListenedSec: 60, textKind: 'poem', keyOf: (id) => id,
+    });
+    expect(out).toEqual({ status: 'out', reason: 'not-listened' });
+  });
+
+  it('a keep decision does not admit a text collection below the threshold', () => {
+    const r = rec('readalong:poetry/remedy/02', { playhead: 30, duration: 60, listenedSec: 10 });
+    const out = judgeContinueGroup({
+      groupId: 'text:poem/remedy', current: r, parts: poems, groupRecords: [r], minListenedSec: 60, textKind: 'poem', keyOf: (id) => id,
+      decisions: { 'text:poem/remedy': { decision: 'keep' } },
+    });
+    expect(out.status).toBe('out');
+  });
+
+  it('unmeasured records beside measured ones do not make the row legacy', () => {
+    const old = rec('readalong:poetry/remedy/01', { playhead: 60, duration: 60, listenedSec: undefined });
+    const r = rec('readalong:poetry/remedy/02', { playhead: 30, duration: 60, listenedSec: 90 });
+    const out = judgeContinueGroup({
+      groupId: 'text:poem/remedy', current: r, parts: poems, groupRecords: [old, r], minListenedSec: 60, textKind: 'poem', keyOf: (id) => id,
+    });
+    expect(out.status).toBe('qualified');
+    expect(out.row.legacy).toBe(false);
   });
 });
 

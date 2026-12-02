@@ -18,6 +18,8 @@ final class NodeItems {
     static final String EXTRA_LONG_FORM = "longForm";
     /** Set on a film, an episode or a clip (TrackAnswer.Track.video): the third kind, never music or spoken. */
     static final String EXTRA_VIDEO = "video";
+    /** When home last heard the item's resume position (epoch ms): the resume line's time away (spec 5.9, text.resume). */
+    static final String EXTRA_LAST_PLAYED_AT = "lastPlayedAtMs";
     /** A video's landscape art (a backdrop, an episode's still), when the source has one. */
     static final String EXTRA_BACKDROP = "backdrop";
 
@@ -96,7 +98,23 @@ final class NodeItems {
         return item != null && item.mediaMetadata.extras != null && item.mediaMetadata.extras.getBoolean(EXTRA_VIDEO, false);
     }
 
-    /** A finite original can supply duration even if the encoded stream has no index. */
+    /** Home's text kind for this item ("scripture", "talk", "poem", "hymn"), or "". */
+    static String textKind(MediaItem item) {
+        if (item == null || item.mediaMetadata.extras == null) return "";
+        return TextFields.kind(item.mediaMetadata.extras.getString(TextFields.EXTRA_TEXT));
+    }
+
+    /** When home last heard this item's resume position (epoch ms), 0 when not known. */
+    static long lastPlayedAtMs(MediaItem item) {
+        if (item == null || item.mediaMetadata.extras == null) return 0;
+        return Math.max(0, item.mediaMetadata.extras.getLong(EXTRA_LAST_PLAYED_AT, 0));
+    }
+
+    /** Whether this item is spoken with a picture (a talk): it is never {@link #isVideo}. */
+    static boolean hasPicture(MediaItem item) {
+        return item != null && item.mediaMetadata.extras != null && item.mediaMetadata.extras.getBoolean(TextFields.EXTRA_PICTURE, false);
+    }
+
     /** Whether the payload called this item long-form by its kind (a book's part, a talk, a lecture). */
     static boolean longFormKind(MediaItem item) {
         return item != null && item.mediaMetadata.extras != null && item.mediaMetadata.extras.getBoolean(EXTRA_LONG_FORM, false);
@@ -110,6 +128,7 @@ final class NodeItems {
 
     static long durationMs(MediaItem item, long playerDurationMs) {
         if (playerDurationMs > 0 || item == null || item.mediaMetadata.extras == null) return playerDurationMs;
+        // A finite original can supply duration even if the encoded stream has no index.
         long declared = item.mediaMetadata.extras.getLong(EXTRA_DURATION_MS, 0);
         return declared > 0 ? declared : playerDurationMs;
     }
@@ -123,6 +142,9 @@ final class NodeItems {
         if (t.video) x.put(EXTRA_VIDEO, true);
         // The share that brought it (a direct share's part, under its own id): what lands the share's Starting frame.
         if (!t.shareJob.isEmpty()) x.put(ShareRef.EXTRA_JOB, t.shareJob);
+        if (!t.textKind.isEmpty()) x.put(TextFields.EXTRA_TEXT, t.textKind);
+        if (t.picture) x.put(TextFields.EXTRA_PICTURE, true);
+        if (t.lastPlayedAtMs > 0) x.put(EXTRA_LAST_PLAYED_AT, t.lastPlayedAtMs);
         return x;
     }
 
@@ -150,7 +172,8 @@ final class NodeItems {
             // The media id is the content id: it is what progress reports are keyed by.
             // The cache key is the content id, not the URL (whose session may differ): a track
             // kept on this phone is found in the download cache however it was resolved.
-            MediaItem.Builder item = new MediaItem.Builder().setMediaId(t.id).setUri(t.url).setCustomCacheKey(KeepStore.playKey(t.id))
+            // A talk's mp4 has a key of its own (TalkStage.cacheKey): its rendition, what Keep downloads, keeps the content id's.
+            MediaItem.Builder item = new MediaItem.Builder().setMediaId(t.id).setUri(t.url).setCustomCacheKey(TalkStage.cacheKey(KeepStore.playKey(t.id), t.picture))
                     .setMediaMetadata(meta.build());
             // Plex HLS has no extension on its URL: the player needs to be told.
             String mime = VideoFields.mimeFor(t);

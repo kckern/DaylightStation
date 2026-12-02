@@ -1611,6 +1611,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     play: contentRouters.play,
     playback: contentRouters.playback,
     localContent: contentRouters.localContent,
+    // Readalong text (blocks + timing) for the phone
+    text: contentRouters.text,
     // Local media browsing and streaming
     local: contentRouters.local,
     // Stream router for singalong/readalong content

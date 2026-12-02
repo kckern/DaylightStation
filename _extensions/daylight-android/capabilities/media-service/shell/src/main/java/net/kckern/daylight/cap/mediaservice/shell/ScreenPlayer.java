@@ -402,15 +402,36 @@ final class ScreenPlayer extends SimpleBasePlayer {
                 meta.setStation(upgradeStamp(e.share));
             }
             meta.setExtras(extras);
+        } else {
+            // A text item carries its kind (and a talk its picture) as the phone's own queue does: Now playing shows
+            // its text following the screen, and the preloader warms that text (spec 7.7).
+            java.util.Map<String, Object> text = textExtras(e);
+            if (!text.isEmpty()) {
+                android.os.Bundle extras = new android.os.Bundle();
+                for (java.util.Map.Entry<String, Object> x : text.entrySet()) {
+                    if (x.getValue() instanceof Boolean) extras.putBoolean(x.getKey(), (Boolean) x.getValue());
+                    else extras.putString(x.getKey(), String.valueOf(x.getValue()));
+                }
+                meta.setExtras(extras);
+            }
         }
         String art = ScreenShareHint.art(e);
         if (art.startsWith("https://")) meta.setArtworkUri(Uri.parse(art));
-        MediaItem media = new MediaItem.Builder().setMediaId(e.contentId).setMediaMetadata(meta.build()).build();
+        MediaItem media = new MediaItem.Builder().setMediaId(e.mediaId()).setMediaMetadata(meta.build()).build();
         return new MediaItemData.Builder(e.queueItemId)
                 .setMediaItem(media)
                 .setDurationUs(e.durationMs > 0 ? e.durationMs * 1000 : C.TIME_UNSET)
                 .setIsSeekable(e.durationMs > 0)
                 .build();
+    }
+
+    /** A screen item's text extras ({@link TextFields}): its kind, and the picture for a talk; empty for anything else. Pure. */
+    static java.util.Map<String, Object> textExtras(ScreenSnapshot.Entry e) {
+        java.util.Map<String, Object> x = new java.util.LinkedHashMap<>();
+        if (e == null || e.textKind.isEmpty()) return x;
+        x.put(TextFields.EXTRA_TEXT, e.textKind);
+        if (e.picture) x.put(TextFields.EXTRA_PICTURE, true);
+        return x;
     }
 
     /** A share's upgrade as a compared metadata value: null with none, else its whole percent (or "?" when unknown). Pure. */

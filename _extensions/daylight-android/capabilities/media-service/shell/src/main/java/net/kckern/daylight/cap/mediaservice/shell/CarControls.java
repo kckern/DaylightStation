@@ -54,6 +54,16 @@ final class CarControls {
         return !video && longForm(listId, durationMs);
     }
 
+    /**
+     * As above, and by home's text kind: scripture, a talk and a poem are spoken and long-form
+     * however short (a 63 s poem keeps speed and order); a hymn is music, even from a list.
+     */
+    static boolean longForm(boolean video, String textKind, String listId, long durationMs) {
+        if (video || "hymn".equals(textKind)) return false;
+        if ("scripture".equals(textKind) || "talk".equals(textKind) || "poem".equals(textKind)) return true;
+        return longForm(listId, durationMs);
+    }
+
     static boolean longForm(String listId, long durationMs) {
         return (listId != null && !listId.isEmpty()) || durationMs >= LONG_FORM_MS;
     }

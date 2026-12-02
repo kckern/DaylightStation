@@ -15,19 +15,18 @@ import net.kckern.daylight.shellkit.DaylightTheme;
  * Lyrics in place of the cover. Synced lyrics follow the song: the line being sung is
  * full ink and bold and sits a third of the way down, the rest are dimmed, and a tap on
  * a line seeks there. Unsynced lyrics are plain text to read and scroll. After the user
- * scrolls, the view leaves the position alone for HOLD_MS before following again
- * (as Plexamp and Spotify do).
+ * scrolls, the view leaves the position alone for FollowScroll.HOLD_TIMER_MS (4 s) after
+ * the last touch before following again (as Plexamp and Spotify do).
  */
 final class LyricsView extends ScrollView {
     interface SeekTo { void seekTo(long ms); }
 
-    private static final long HOLD_MS = 4000;
+    private final FollowScroll follow = new FollowScroll(FollowScroll.Hold.TIMER);
     private final LinearLayout column;
     private TrackDetail.Lyrics lyrics = TrackDetail.Lyrics.NONE;
     private DaylightTheme theme;
     private SeekTo seek;
     private int current = -2;
-    private long heldUntil;
 
     LyricsView(Context context) {
         super(context);
@@ -95,14 +94,14 @@ final class LyricsView extends ScrollView {
         if (now == current) return;
         current = now;
         restyle();
-        if (now >= 0 && SystemClock.elapsedRealtime() >= heldUntil) {
+        if (now >= 0 && follow.following(SystemClock.elapsedRealtime())) {
             View line = column.getChildAt(now);
             if (line != null) smoothScrollTo(0, Math.max(0, line.getTop() - getHeight() / 3));
         }
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        heldUntil = SystemClock.elapsedRealtime() + HOLD_MS;
+        follow.userScrolled(SystemClock.elapsedRealtime());
         return super.onTouchEvent(e);
     }
 

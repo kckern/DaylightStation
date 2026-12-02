@@ -877,8 +877,9 @@ queue-add event's `kind` follows the same rule. What it changes:
   `ProgressGuard` is the other switch, and stops more: in a debuggable build only it keeps the
   player from handing the payload any position at all (`noProgress` true in the `daylight.player`
   prefs, or the file `files/noprogress`); a release build ignores both.
-- **Screen on.** `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in front, or
-  in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`).
+- **Screen on.** For video, `FLAG_KEEP_SCREEN_ON` is set only while a video is playing and in view (in
+  front, or in the small window) and cleared otherwise (`VideoLifecycle.keepsScreenOn`). A text stage
+  has its own rule beside it (`ReadingLifecycle`, see **Read along**); either keeps the screen on.
 - **Surface lifecycle.** The picture is attached with `MediaController.setVideoSurfaceView`
   (through the queue player) by `syncVideoSurface`: right after every successful connect and on
   every render while a video is current, and only when the controller offers
@@ -892,6 +893,305 @@ queue-add event's `kind` follows the same rule. What it changes:
 - **The mini player and the notification** carry a video's title and cover like any item;
   `NowPlayingNote.Entry` has no lyrics or waveform fields, so there is nothing music-only to
   claim.
+
+### Read along: scripture, talks, poems and hymns
+
+A scripture chapter, a General Conference talk, a poem or a hymn plays on the phone (and the
+game tablet) with its text in Now playing: the text follows the reading, a tap plays from a
+block, and the text is there offline, in search, in the library, in the car's lists and when a
+screen is the target (ops:docs/superpowers/specs/2026-12-01-phone-readalong-design.md; home's
+side is `__docs/reference/media/media-app-technical.md` §2.12 **Text routes**). School
+companions are not played here: a chapter that is also part of a child's companion plays as
+any chapter and earns no school credit (spec 13).
+
+**Text items and a talk's picture.** Home marks a scripture chapter, a conference talk, a
+poem and a hymn with `metadata.textKind` (`scripture`, `talk`, `poem`, `hymn`); `QueueMapper`
+copies that one field to `Track.textKind` (any other value is dropped) and nothing infers a
+text kind from an id, a library title or a media type. The shell carries it as the `text`
+extra (`NodeItems.textKind`) and the saved queue as `tk` (`TextFields`). An item with
+`metadata.picture: true` (a talk, whose stream is the mp4) is a spoken item with a picture:
+`Track.picture`, the `picture` extra (`NodeItems.hasPicture`), saved as `pc`, MIME
+`video/mp4`, long-form, and **not** `video`, so it is kept, goes to a car as sound and takes the
+spoken rules. Scripture, a talk and a poem are long-form however short
+(`CarControls.longForm(video, textKind, listId, durationMs)`: a 63 s poem keeps speed and
+order); a hymn is music and never long-form by its list. The same text-kind rule is used by
+Now playing's controls, the preload kind (`Preloader.kindOf`: a single talk is long-form, a hymn
+from a list is music), crossfade (`Crossfade.longForm`: a hymn crossfades) and automatic keep
+(`AutoKeepRules.eligible`: a hymn is never kept by the list rule). A kept collection's browse rows
+(`BrowseTree.fromAudioQueue`) admit a talk by the same test as `QueueMapper` (`QueueMapper.isPicture`:
+`metadata.picture` with media type `video`).
+
+**A talk's picture stages** (`TalkStage`, `TalkPicture`; spec 7). A talk's text stage has three
+modes: **Watch and read** (default: the picture 16:9 docked under the text stage's header on its
+own `SurfaceView`, the text below, the compact transport; in two panes the picture sits above the
+deck in the supporting pane), **Read** (the text stage alone, **Show picture** beside Aa; in two
+panes the cover above the deck) and **Watch** (the picture fullscreen in the video layout,
+`VideoLayout` and `OverlayTimer` as for a film, entered by the picture's **Fullscreen** icon or by
+turning a phone to landscape in Watch and read; upright again, or Exit fullscreen or Back, returns
+to Watch and read). The picture's corner has **Hide picture** (`text.picture.hide`) and
+**Fullscreen** (`text.picture.full`); a tap on it is play/pause. The mode is remembered as
+`stage.text.talk` = `both` or `read` (never Watch); a screen target and any copy that is the sound
+alone (the rendition, which a kept talk always plays) show Read. The surface rules are the film's (`syncVideoSurface`, detach on every stop and for a
+screen), but a talk is never a film: no picture-in-picture, no `VideoLifecycle` pause or screen-on
+rule (the reading rule keeps the screen on, Watch included). Two panes win over the landscape
+rule (spec 5.2): at 840 dp and wider, turning keeps the text in the main pane and the picture
+beside it. **The service owns the video track** (`TalkStage.serviceTrackOn`): `DaylightMediaService`
+sets `TrackSelectionParameters.setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, …)` when the player is
+built and at every item change, off for a talk and on for every other item, so a talk started
+from the car or the notification decodes sound only too. Now playing sends the session command
+`TalkStage.ACTION_PICTURE` (`on`) after it attaches a surface for a talk's picture and `off` on
+detach and before it lets its controller go (`TalkStage.pictureWanted`); the service turns the
+track on only while it is wanted, and a controller that disconnects without saying so counts as
+`off`. Now playing logs `player.talk-video-track {on}` when its wish changes. A decoder failure while the picture shows gives
+the picture up for that item ("Couldn't play the picture · Try again") and plays the sound on
+(`TalkStage.keepsSound`, `player.talk-picture-error`): Now playing asks, and the service gives the
+picture up (`DaylightMediaService.recoverTalkPicture`: its track off, then a prepare) until Try again
+(`retryTalkPicture`). The swap to the picture is not a new start: the service skips its item-change
+work and the playlist-change reset on that same-id transition (`TalkStage.isSwap`). With Read remembered, the next start of a
+talk asks for its sound alone: the resolve request carries `talkAudio` (`PayloadMedia.talkAudio`
+from the remembered stage) and the payload swaps each picture track for
+`Track.withRendition()` (the same URL with `?stream=audio`, MIME `audio/mp4`, no picture); never
+mid-talk. A kept talk always resolves to its rendition (the payload swaps every picture track whose
+id is in a kept collection), so the phone plays its own copy. **Cache keys:** the rendition keeps
+the content id's key (`KeepStore.playKey`, what Keep downloads); a talk's mp4 has its own,
+`playKey + "#picture"` (`TalkStage.cacheKey`), so the two are never read in front of each other and
+both may be preloaded. **Show picture over the sound alone**, with a network, swaps the same item to
+its mp4 in place (`DaylightMediaService.showTalkPicture`: the mp4 address is the rendition's without
+`stream=audio`, `TalkStage.pictureUrl`; `QueueController.replaceNow` and `QueueModel.replaceNow` make
+one swap on the player at the same position, the queue, its regions and history untouched;
+`QueuePlayer.replaceMediaItem(s)` goes through the same op). Offline it says "The picture needs
+home. This copy has the sound and the text." A talk's waveform and loudness level are never asked
+(`Chrome.asksLevels`, `Chrome.asksLevel`). Telemetry: `player.stage` `text+picture`,
+`text`, `picture-full`; `text.picture {action: hide | show | fullscreen | exit, firstFrameMs}`
+(`firstFrameMs` with show, from the tap to the first frame).
+
+**A screen as the target of a text item** (spec 7.7). The screen plays it with its own scroller
+(a talk with its picture). The screen's session snapshot carries the item's id and format but no
+`textKind`, so `ScreenSnapshot.Entry` reads the kind from the id (`TextIds.kindOf`: home's
+`canonicalTextId`, then the shape of one item's id as home's `continueTextKindOf` and
+`scriptureProgressKey` read it: scripture `readalong:scripture/<ot|nt|bom|dc|pgp>/<ver>/<n>`, a talk
+three parts after `talk:`, a poem two after `readalong:poetry/`, a hymn `singalong:hymn/<n>`; a
+container such as `talk:ldsgc/ldsgc202510` or `scripture:nt` has none; the only place the phone
+infers a text kind). `ScreenPlayer` puts the `text` extra (and `picture` for a talk) on the item,
+never `video`, and knows it by its canonical id (`Entry.mediaId()`), so a legacy id on a screen asks
+and warms its text under the same id as everywhere else. Now playing then shows the text stage in Read (no picture, no surface),
+the mark following the screen's position through `PositionClock`; a tap on a block is
+`controller.seekTo`, which `ScreenPlayer` sends as `seekAbs`, with the same snackbar and Undo, and
+`text.seek` carries `target: screen | local`. `Preloader.screenAhead` warms the next screen
+items' detail (a text item's text first, as spoken, `Preloader.screenKind`) with wanted sets of
+its own, so this phone's queue and a screen's never drop each other's warms (`stop()` clears both). **Play on** builds
+its `load` with `ScreenCommands.load`, which sends one text item's canonical id (a talk as
+`talk:<series>/<conf>/<n>`, so the screen gets the video); a container goes as it is. **Back to This phone:** picking This
+phone while a screen has a text item plays it here at the screen's position
+(`TextStage.Rules.handBackId`, `handBackAt`; a talk in Watch and read unless the picture was hidden).
+A playing screen is paused first, as a move to a screen pauses this phone, and the phone starts only
+once the screen took the pause; refused or unanswered (a speaker another phone controls), nothing
+starts here and the screen's own sentence shows (`TextStage.Rules.handBackRefusal`, the
+`ScreenPlayer.commandLine` words). A paused screen's item starts here paused at its place.
+The pause can take up to `PlayBudget.SCREEN_MS`. A start the person makes through Now playing
+or browse meanwhile (a new `Starting`, counted by `Starting.made()`, or a new waiting `playId`)
+stands, and the ack plays nothing over it (`TextStage.Rules.handBackStands`). Known limit: a
+real recreate of Now playing inside that window (a font, locale or density change, process
+death) drops the ack, so the screen is left paused and nothing plays here; one tap recovers.
+Telemetry `player.hand-back {kind, atMs, screenPlayed, screenPaused: taken | refused, result:
+started | refused | superseded}`. Anything else switches as before: the phone shows its own queue.
+
+**The text and its timing.** The payload's `track-text` op asks `GET /api/v1/text/item/<id>`
+(`MediaApi.text`): one shape for all four kinds (blocks of `heading`, `note`, `verse`, `para`,
+`stanza`, each timed block with `chars`; a `timing` of `estimated`, `anchored` or `measured`;
+`rev` for the words alone), parsed by `TextModel`. It answers `{ok, text, etag, from}` with
+`from` `kept` (the phone's copy, see **Kept text** below), `warm` (`DetailCache`, filled by the
+preloader or an earlier open) or `network`, or `{ok, none: true}` (204, an unknown item, or a
+home without the route: `routeMissing`). A kept or warm answer is drawn at once; with home
+answering, the route is asked again in the background with `If-None-Match` at most once a minute
+per item, and a newer text or timing is held for the item's next open (never swapped under a
+reader). The last text seen per item (64 items) keeps its ETag past the detail cache's hour, so
+a later ask can be a 304. Where each block starts is the phone's own (`TextTiming`, shell, pure):
+home's `starts` where it has them (measured, or its anchors), and between them, or for the whole
+item when estimated, each block's share of the span `leadInMs` to duration − `tailMs` by its
+`chars` plus a pause (12 after a verse or paragraph, 30 after a heading); a hymn's stanzas share
+equally. The duration is the player's. A block under 1.5 s is marked with the next, and the
+mark moves 250 ms early.
+
+**The text stage** (`TextStage`, `ReadingView`, `CompactTransport`; spec 5). A fourth stage of
+Now playing beside the cover, lyrics and the queue. In one column: the header (title, byline;
+the text's own once it arrives), the text, and a **compact transport** two rows tall (a plain
+position bar with its times, then back 10 · play · forward 10 · speed · cover; a hymn has
+previous · play · next · cover). The cover corner (or Back) returns to the cover stage, where the
+icon row's **Text** button (lyrics' slot, an open book) and a **Text** badge on the cover lead
+back. In two panes (840 dp and wider, `NowPlayingPanes.twoPane`) the text takes the main pane and
+the full deck sits beside it, with no header or compact transport. The page is the theme's
+surface (paper in light, night in dark), the accent from the cover. Scripture, talks and poems
+are set in the system serif (`Typeface.SERIF`), hymns, headings, numbers and notes in Roboto
+Condensed; verse numbers hang in a left gutter, a wrapped poem or hymn line gets a hanging
+indent, and the column is no wider than `WindowClass.READABLE_MAX_DP`.
+
+- **Marking, not spotlighting.** The block being read has an accent bar in the margin and its
+  number in the accent; nothing is bolded or dimmed. Its top sits a third of the way down,
+  gliding there over 300 ms when the mark moves; a block taller than half the view also moves
+  within itself in step with its time. Nothing is marked in the lead-in. Paused, the view stays.
+  The position comes from `PositionClock`.
+- **Following and the chip** (`FollowScroll`). A scroll by hand stops following, with no timer:
+  a chip at the bottom says **↓ Back to the reading** (↑ when the mark is above). The chip,
+  scrolling the marked block's top back into view, a seek (the bar, ±10, a block tap) or a new
+  item follows again.
+- **Touch** (spec 5.4). A tap on a timed block plays from its start, with a haptic tick and 6 s of
+  **Playing from about verse 21 · Undo** ("Playing from verse 21" only when home's timing is
+  measured and no anchor here moved it; "paragraph 8", "stanza 2" by kind); Undo returns to the
+  position before the tap while the same item plays. A tap within 300 ms of a scroll's end is a
+  finger stopping a fling and does nothing. A heading or note does nothing. Press and hold a
+  timed block: a sheet titled with its name ("Alma 32:21") with **Play from here**, **The reading
+  is here** and **Copy** (its words and reference to the clipboard; "Copied" below Android 13,
+  which confirms a copy itself; "Couldn't copy that" when nothing reached the clipboard). TalkBack
+  reads each block as one element with the actions Play from here and The reading is here; the
+  marked one starts "Now reading".
+- **The reading is here** (`TextAnchors`, `TextAnchorState`, payload `PendingAnchors`). Records
+  `{block, positionMs, rev}` for the item, re-fits the marks at once and posts it through the
+  `text-anchor` op (`POST /api/v1/text/anchors/<id>`). An anchor that would put blocks out of
+  order with this phone's or home's anchors is refused where it is made. Home took it: "Got it.
+  The text follows from here." and home's merged timing replaces the text's. Home away:
+  "Got it. Home will hear about it later.", kept in `pending-anchors.json` (newest per item and
+  block, at most 200) and sent when home answers; meanwhile the shell keeps its own copy in the
+  playback prefs (`text.anchors`, up to 50 items) so a restart keeps it. Refused by home (409,
+  or later when a queued one is sent): "Home did not take that. The text follows as before.", the
+  anchor is dropped and home's timing stands. An emulator that is not opted in sends none
+  (`emulator_read_only`).
+- **Aa** (`TextStage.showSizes`, also **Text size** in the ⋮ sheet while the text is up). A sheet
+  titled **Text** with five "A"s: body 15, 17, 19 (default), 22, 26 sp, line height 1.45. One
+  setting for every text item on the device, `text.size` (1 to 5) in `daylight.playback`. The
+  reflow keeps the marked block where it was on the screen.
+- **Which stage opens** (`TextStage.Rules.opening`, `TextPrefs`). A text item opened from
+  anywhere opens on the text stage unless the person last left that kind on the cover:
+  `stage.text.<kind>` in `daylight.playback`, `text` or `cover` (a talk: `both`, `read` or
+  `cover`; Watch is never saved). It is saved when the person switches with the Text button, the
+  badge or the compact transport's cover corner; Back goes to the cover without saving. An item
+  arriving as the next of a queue keeps the stage that is up; a non-text item returns to the
+  cover. After Now playing is recreated, a text stage that was up stays up.
+- **Loading, none, failed** (spec 5.7, `TextWords`). Until the text comes, the header is drawn
+  from what the tapped row knew and the text's place says **Loading the text…**; the sound is
+  never held for it. It arrives with a 150 ms cross-fade, already at the block for the position.
+  No answer in 10 s, a network error or a 5xx: **Couldn't load the text · Try again**. Home has
+  none (204): back to the cover, the Text button faded and no badge, and **No text for this one**
+  when the text stage was up from the previous item. A home without the route reads as none and
+  logs `text.route-missing` once per process. On a queue advance the old text stays 120 ms for a
+  warm answer to replace it in one frame before Loading shows; the view starts at the top,
+  following.
+- **Resume** (spec 5.9). A start 2 s or more into a scripture chapter, talk or poem opens at the
+  block for that place with **Resumed near verse 14** (or "at", measured) under the header for
+  4 s; hymns start at the beginning. The step back on resume (`ResumeStepBack`, see the long-form
+  bullet under **Now playing and the screen remote**) applies before it. Progress is the ordinary
+  `POST /api/v1/play/log`; nothing about reading (scroll, size) goes to home.
+- **Screen on** (`ReadingLifecycle`). While a text stage is in view and the item plays, and for
+  60 s after a pause, `FLAG_KEEP_SCREEN_ON` is set; either this or the video rule keeps the
+  screen on. Rotation does not recreate Now playing; the text reflows and the view is restored
+  by block (the first block in view and the offset into it), following state kept.
+- **Elsewhere.** The lock screen, notification and mini player show the title and byline as any
+  item (the session subtitle never names a verse); controls follow the kind (±10 for spoken,
+  previous and next for a hymn). The sleep timer's **End of chapter** is the end of the item for
+  a chapter or a talk.
+
+**The library: Read along** (spec 8; `Lookup.readAlong`, `BrowseTree.fromTextBrowse`). Browse
+library has a **Read along** heading between the audio libraries and the list sources, from
+`GET /api/v1/queue/catalog/text-collections?profile=audio-only` (the `text-collections` op,
+held a minute, asked on its own thread and waited on 2.5 s beside the audio libraries):
+**Scripture** ("5 volumes"), **General Conference** ("12 conferences"), **Hymns**, **Poems**, in
+home's order. A home without the route, or one with no rows, draws no heading. Each level is
+`GET /api/v1/text/browse/<path>` (`text-browse`, held a minute, the last answer served when home
+is away; a `text:` id is one more container family, `MediaId.container("text:…")`). A scripture
+book is a page with a **number grid** of chapters (`ChapterGrid`: 56 dp cells, filled once heard
+to 90 %, ringed while started; a cell plays that chapter with the rest of the book queued after
+it). A conference lists its talks (under session headings only when home sends `session`); a tap
+plays the talk with the rest of the conference queued. Hymns are rows "5 · High on the Mountain
+Top · 4 min" under a **Hymn number** field that scrolls to the typed number, loading later pages
+as needed (`HymnNumber`); a hymn plays alone. A poem plays with its collection queued after it.
+There is no version picker: home's default text and recording per volume. Offline the library
+lists what is kept, the text among it under the Read along heading (`Lookup.offlineLibrary`),
+and a kept text collection opens from the phone when its level was never read.
+
+**Search** (spec 10; `Lookup.groups`, `TextRows`). The phone's `lookup` asks home twice at once:
+Plex (`source=plex`) and the text sources (`source=readalong,singalong,local,text` with
+`singalong.collection=hymn`), the text half on its own threads and never waited on past 2.5 s
+(`TEXT_SEARCH_WAIT_MS`); a late text answer is dropped and the result is Plex's alone (logged).
+Text rows go in two groups, **Scripture** (chapters, verses, books) and **Hymns and poems**,
+between Talks and courses and Albums; a conference talk is in **Talks and courses**. A scripture
+reference ("alma 32", "john 3:16") is one row above every group with no heading
+(`reference` in the answer) and is not repeated in Scripture. Rows say how they matched
+(`metadata.match.kind` `reference`, `book`, `heading`, `name`, `phrase`, `words`): a chapter
+"Book of Mormon · Some Success among the Poor · 11 min", a verse its first words or the words
+around the match, a book "Book of Mormon · 63 chapters" (its page), a speaker "2 conference
+talks" (their talks newest first), a hymn "Hymn 5 · 4 min" or a matched line, a poem its author.
+Words in the text are searched only for two or more words. A tap carries the row's block
+(`Starting.EXTRA_BLOCK`), so a verse or paragraph hit plays from that block and opens the text
+there, the block washed in the accent for 1.5 s; a hit with a `listId` queues the rest of its
+book, conference or collection after it. Press and hold offers Play from the start, Play on…,
+the keeps, **Go to** the book or conference and, for a verse, **Copy**. `search.query` counts
+`text`, `reference` and `textMatches`. Offline search over kept texts is described under
+**Lookup and browse**; the car's voice search under **Voice search in the car**.
+
+**Keep and kept text** (spec 6; `KeepChoices.ofText`, payload `KeptText`, `TextRecheck`). Keep
+offers **Keep this chapter** · **Keep Alma** (the book), **Keep this talk** · **Keep October
+2025** (the conference), **Keep this poem** · **Keep the collection**, and **Keep this hymn**
+(and **Keep the playlist** when it plays from a household list, never the hymnal). No whole
+volume. A talk is kept as its sound: its track names the `?stream=audio` rendition, the copy
+plays under the content id's own cache key, and a talk kept as its mp4 before that is fetched
+again as sound beside it (`<key>@<version>~audio`, `KeepRules.SOUND_MARK`), the mp4 playing
+until the sound is whole. The text of every chapter, talk, poem and hymn kept is one file per
+track, `<stateDir>/kept/text/<KeptCollections.fileName(trackId)>`, holding
+`{id, etag, text, savedAt}`: home's answer as received with its ETag (the ETag, unlike `rev`,
+changes with the timing too), written beside, synced and renamed. It is fetched after the keep's
+answer, one item at a time on its own thread: the keep is ready on its audio, and a text not
+there yet waits for the next sync. Every pass asks with `If-None-Match` the kept ETag: a 304 or
+no text now keeps what is there, a refusal moves on to the next item, home unreachable stops
+the pass. Passes run at a keep, at every refresh (the daily re-sync of kept items, a retry) and,
+for an automatic keep over a manual one (sent at each track change while listening), at most
+once an hour per collection (`TextRecheck`, counted from a pass that reached home). A kept text
+is deleted only for a track the audio's own rule releases (`KeptCollections.deletable()`), never
+because a fetch failed; stray `.tmp` files are swept at start. The kept size line counts the
+text. Playing a kept item, its text is read from the phone first, with or without home; offline
+with its text never fetched, Now playing stays on the cover with the Text button faded and the
+status line **Offline · the text was not kept yet**.
+
+**The car.** Text items are listed and played in Android Auto as audio, with no text; a talk is
+always its sound alone. See **Voice search in the car**.
+
+**Telemetry** (`UiTelemetry.event`; never a title or a word of text; spec 14.1 plus the events
+this build added):
+
+| Event | Data |
+|---|---|
+| `player.stage` | `to` gains `text`, `text+picture`, `picture-full` |
+| `player.detail` | `text`: `none`, `estimated`, `anchored`, `measured`, `kept`, `failed`; `ms` |
+| `text.shown` | `kind`, `blocks`, `timing`, `from` (`network`, `warm`, `kept`), `msFromOpen`, then one of: `msAfterSound` (said when the sound starts; negative when the text came first), `paused: true` (drawn over a paused item before any sound: said at once, no `msAfterSound`), or neither (the item or the screen went before any sound: said then, including from `onStop`). Once per item |
+| `text.failed` | `why` (`offline`, `timeout`, `http_<n>`), `retry` |
+| `text.follow` | `state` (`held`, `resumed`), `how`, `heldMs` on resumed |
+| `text.seek` | `kind`, `timing`, `blockPct`, `target` (`local`, `screen`), `undone` |
+| `text.anchor` | `kind`, `deltaMs`, `sent` (`now`, `queued`, `none`) |
+| `text.anchor.result` | `result` (`ok`, `refused`), `why` on refused (home's `order`, `rev`, `not-timed`, `position`; `queued` for a waiting one refused later; `order` with `local: true` when refused on the phone) |
+| `text.size` | `step` (1 to 5) |
+| `text.picture` | `action` (`hide`, `show`, `fullscreen`, `exit`), `firstFrameMs` on show |
+| `text.copy` | `kind` |
+| `text.resume` | `kind`, `timing`, `awayHours` (when the time is known) |
+| `text.route-missing` | once per process |
+| `player.hand-back` | `kind`, `atMs`, `screenPlayed`, `screenPaused` (`taken`, `refused`), `result` (`started`, `refused`, `superseded`) |
+| `player.talk-video-track` | `on` |
+| `player.talk-picture-swap` | `why` (Show picture made no swap) |
+| `player.talk-picture-error` | `code` (the decoder error's name) |
+| `search.query` | gains `text`, `reference`, `textMatches` |
+| `ui.tap` tags | `text.block`, `text.chip`, `text.aa`, `text.size`, `text.bar`, `text.cover`, `text.picture.hide`, `text.picture.full`, `player.text` |
+
+Logcat (`Daylight-Media`): `now playing stage text`, `now playing detail: text <word>`,
+`text: <n> blocks in <ms> ms (<from>)`, `text anchor block <i> delta <ms>`, `keep: text kept
+<n>, unchanged <n>, not now <n>`.
+
+**What is unverified** (spec 16). Nothing here has been checked against a recording: the
+estimate's accuracy (no chapter, talk, hymn or poem has been timed by ear), every recording's
+lead-in and tail (0 until measured), whether hymn recordings play every stanza once in order,
+whether turning a talk's video track off and on is heard as a gap on Media3 1.1.1, an mp4
+played as a spoken item with no surface in the car, the `?stream=audio` rendition's timeline
+against the mp4's, the text index's size and build time on the household's host, the `type`
+values `readalong`, `talk` and `singalong` on the phone's `POST /play/log`, and all Android Auto
+behaviour. Talk sessions are shown only from data (none carries one today), so the file-number
+guess of spec 16.7 is not used.
 
 ### Who does what
 
@@ -1202,9 +1502,20 @@ and the screen remote.
   sample count, lyrics by id; "none" and an older backend's 404 are answers and are kept;
   a failure is not), and answers a kept one with `cached: true`. Now playing, the
   service's loudness level and the warm-up all ask the same sample count
-  (`TrackDetail.WAVE_SAMPLES`, 96), so they are one answer. Logcat says which:
+  (`TrackDetail.WAVE_SAMPLES`, 96), so they are one answer. The next text item in the
+  window (home's `textKind`: scripture, a talk, a poem, a hymn) has its text asked first
+  (`track-text` with `warm: true`), one text per window and at most once per 30 minutes
+  per item on its own ledger entry. A text item never asks lyrics (Now playing does not
+  show them for one): text then waveform, and a talk its text only. `warm: true` leaves
+  anything the payload says once (`anchorRefused`) for the item's real open. The payload
+  keeps the text in `DetailCache` and answers the open `from: warm`, so on a queue advance
+  the text stage replaces the text in one frame. All of it runs one ask at a time on the
+  preloader's background-priority thread, never on Now playing's own detail threads, so a
+  slow text never holds the current item's waveform or chapters; a queued warm whose window
+  has moved on is dropped (it would repeat Now playing's own ask), and with no network
+  nothing is asked or marked. Logcat says which:
   `now playing detail: waveform in 40 ms (cached)`; the warm-up logs `preload: detail
-  warmed 5 of 5 (waveform, lyrics) in 900 ms`.
+  warmed 5 of 5 (waveform, lyrics), text 1 of 1 in 900 ms`.
 - **The screen remote** (`RemoteControlService`) asks the preloader for covers and
   detail only: the screen's next items' covers (and a video's backdrop) at both sizes and
   their waveform and lyrics whenever the screen's queue or item changes, so its Next and
@@ -1326,7 +1637,16 @@ and the screen remote.
   more) after the audiobookshelf app: the shuffle slot becomes the **speed** (the speed
   sheet, 0.5× to 3×); remaining time is counted at that speed; resuming after a pause steps back a
   little (under 10 s none, under a minute 3 s, under 5 minutes 10 s, under 30 minutes
-  20 s, else 30 s). The speed is kept in the phone's session (`LongFormPolicy`, prefs
+  20 s, else 30 s). A start from a resume position steps back by the same table for the
+  time since that place was heard (`ResumeStepBack`; a video at most 5 s, as its pause): home's
+  place uses the answer's `lastPlayedAt`; a kept copy's own place (offline, or a place heard here
+  and not yet sent) uses when the phone heard it; home's place for a kept copy uses home's recent
+  row's `lastPlayedAt` when the row has one with an offset, else none. Once per resume: a start
+  that stepped back is noted in the session's ledger and `LongFormPolicy` adds nothing for a pause
+  before it. Never below 0; never on a position the caller names (Play from the start, which is
+  never raced (`FirstTap.races` refuses any position of 0 or more), a search hit's verse or
+  paragraph: `LibraryCallback.EXTRA_NO_STEP_BACK`); an item with no known time starts at its
+  place as before. The speed is kept in the phone's session (`LongFormPolicy`, prefs
   `daylight.playback`), so the notification and the car follow it: remembered per
   collection (its household list, else its album) with the latest choice as the default
   for a new one, and **never applied to music**, whoever asks.
@@ -1715,9 +2035,9 @@ Read from the backend's code; the app has never called them.
 |---|---|---|
 | `GET /api/v1/list/` | The `catalog` tab | `items[]`: `id`, `title` or `label`, `itemType` (`container`), `thumbnail` |
 | `GET /api/v1/list/<source>/<localId>?take=&skip=` | One page of a container | `total`; `items[]`: `id`, `title` or `label`, `itemType`, `play` (an object when the item has a stream), `artist`, `grandparentTitle`, `parentTitle`, `thumbnail`. The route sends no `metadata` object and turns a string of digits into a number |
-| `GET /api/v1/queue/<source>/<localId>` | Everything playable in a container | `items[]`: `contentId` or `id`, `title`, `mediaUrl`, `mediaType` (`audio` only), `duration` (seconds), `thumbnail`, `artist`, `album`, `parentTitle`, `grandparentTitle`, `listId`, `resumable`, `resumePosition` |
-| `GET /api/v1/play/<source>/<localId>` | One item | `id` or `assetId`, `mediaUrl`, `mediaType`, `title`, `duration`, `thumbnail`, `parentTitle`, `grandparentTitle`, `metadata.artist`, `metadata.album`, `resume_position` (seconds, only for a resumable item in progress). A container answers with its first playable item; the id in the answer then differs and the container is queued |
-| `GET /api/v1/media/household/recent?limit=` | The `recent` tab | `items[]`: `contentId`, `title`, `thumbnail`, `parentTitle`, `grandparentTitle`; an entry with no title is left out |
+| `GET /api/v1/queue/<source>/<localId>` | Everything playable in a container | `items[]`: `contentId` or `id`, `title`, `mediaUrl`, `mediaType` (`audio` only), `duration` (seconds), `thumbnail`, `artist`, `album`, `parentTitle`, `grandparentTitle`, `listId`, `resumable`, `resumePosition`, `lastPlayedAt` (ISO with offset, only beside a resume position) |
+| `GET /api/v1/play/<source>/<localId>` | One item | `id` or `assetId`, `mediaUrl`, `mediaType`, `title`, `duration`, `thumbnail`, `parentTitle`, `grandparentTitle`, `metadata.artist`, `metadata.album`, `resume_position` (seconds, only for a resumable item in progress), `lastPlayedAt` (beside it, when home recorded the time). A container answers with its first playable item; the id in the answer then differs and the container is queued |
+| `GET /api/v1/media/household/recent?limit=` | The `recent` tab; home's place for a kept item | `items[]`: `contentId`, `title`, `thumbnail`, `parentTitle`, `grandparentTitle`; an entry with no title is left out. For a kept item's place: `playhead`, `lastPlayedAt` (ISO with offset; the step back's time) |
 | `GET /api/v1/content/query/search?text=&take=` | Voice search from a car | `items[]`: `id` (a content id, `<source>:<localId>`), `title`, `itemType` (`container` on a listable item), `mediaType`, `mediaUrl` (on a playable item), `metadata.type`, `subtitle`, `thumbnail`; `metadata.artist` is read when present (unverified that a source sets it). A 400 (validation), 501 (no query service) or 500 is a failure |
 | `POST /api/v1/play/log` | Progress | Sends `type` (the content's source), `assetId` (the content id), `seconds`, `percent`, `title`, `listId` (null when none): the web player's fields, plus `sessionId` (`phone-<8 hex>`, one per payload run) and `rate`. Sent with `X-Daylight-Device`. An emulator sends none unless opted in; every media-service request from an emulator carries `fleet:<id>-emulator`, and its reports `phone-emulator-<8 hex>` (see **Testing without touching the household**) |
 
@@ -1771,6 +2091,35 @@ admitted by `ControllerPolicy` (see "Who may connect").
   media type is not plainly something the player cannot play (video, image, photo,
   movie, episode, show, season, clip, a book). What plays is still the backend's
   answer to the play and queue routes for that id.
+- **Scripture, talks, hymns and poems** (readalong spec 7.4, 10.7). The payload's `search`
+  asks home twice at once, as the phone's `lookup` does: Plex (`source=plex`) and the text
+  sources (`MediaApi.searchText`: `source=readalong,singalong,local,text`, hymns only), the
+  text half on its own threads and never waited on past 2.5 s (`TEXT_SEARCH_WAIT_MS`); Plex's
+  items come first, then the text ones. Plex failing with a row the car can use answers the
+  text alone; Plex failing with none (nothing found, or only rows found by their words, Primary
+  songs, rows with no sound) is the failure it was, and the last answer stands in. An answer
+  missing a half is not held for the minute (`BrowseCache.forget`). `BrowseTree.fromSearch`
+  admits a talk (a `video` mediaType with `textKind`) and any text container (a scripture book,
+  a speaker's talks), and leaves out rows found by their words (`match.kind` `phrase` or `words`:
+  they are for reading). **What "play <name>" plays:** given the query, it moves one playable
+  text row ahead of Plex, the first of the strongest kind: a reference match ("play Alma 32");
+  else a hymn whose number the query names ("hymn 5", or "5" when the whole query is a number);
+  else a row whose title, folded as home folds words ("&" is "and"), is the query ("play Blessed
+  Are the Peacemakers"); else, below every item, a scripture book (`match.kind` `book`, "play
+  Alma") or a speaker's talks (`text:talk/speaker/…`) whose name, folded the same way, is the
+  query, played from its first item (`BrowseTree.best`). Any other text row stays after Plex's.
+  The car shows no text; its now-playing card is title and byline.
+- **A talk in the car is its sound alone.** Every resolve a car starts (a tap, both halves of
+  a tap in a list, an add, a resumption, a play-from-search, Driving Radio) carries the
+  payload's `talkAudio` (`PayloadMedia.resolve(..., soundOnly)`), whatever the phone's
+  remembered talk stage, so a talk plays its `?stream=audio` rendition under the content id's
+  own cache key, and a kept talk offline plays the phone's copy. `CarPolicy` has nothing to
+  refuse: a talk is a spoken item with a picture, never `video`. Text levels open in the car
+  like any level (paged with a More entry; a conference's session headings are left out).
+  Driving Radio's resolves are always sound-only, so a talk on its playlists plays as its sound
+  even when the phone keeps playing through them. `LibraryKinds.visibleIn` (library kinds) hides
+  only Movies and Shows from the car; a film, show, season or episode in a search answer is kept
+  out by `fromSearch`'s audio filter.
 - The query is never written to a log or a note: the installed service logs
   "search, <n> characters, <m> results" and "play from search, <n> characters".
   The payload keeps it in memory for a minute as the key of the cached answer.
@@ -1953,8 +2302,9 @@ One screen, `BrowseActivity` (not exported), in three modes:
 - **Search**: the box at the top of the Play tab. The search screen's field is its top bar,
   next to Back, with a clear (✕) button once something is typed (Material 3's open search);
   there is no "Search" title over it. Results as you type (250 ms after the
-  last key), grouped **Books · Movies · Shows · Talks and courses · Albums · Artists ·
-  Playlists · Tracks**, five each with "N more". Movies and Shows are the phone's alone
+  last key), grouped **Books · Movies · Shows · Talks and courses · Scripture · Hymns and poems ·
+  Albums · Artists · Playlists · Tracks**, five each with "N more", and a scripture reference
+  ("alma 32", "john 3:16") as one row above every group (see **Read along**: Search). Movies and Shows are the phone's alone
   (the shell's `lookup` names `surface: phone`; a caller that names none, and the car's
   voice search, stay audio only: `LibraryKinds.visibleIn`, and `BrowseTree.fromSearch`
   drops shows and seasons as it drops films). A film (hub search's `metadata.type: movie`)
@@ -1962,18 +2312,38 @@ One screen, `BrowseActivity` (not exported), in three modes:
   "year · library" (for example "2011 · Films"), and a tap opens its page, which has Play;
   episodes and seasons are not listed, they are reached through their show; a film or show found in
   a library the phone does not list as video (a concert video in Music) is not offered, since it
-  has no page to open (when home's libraries answer is unavailable, all are offered). Tracks is music only: a book part is under Books and
-  a lecture under Talks and courses. An author is in Books (with their books first), a
+  has no page to open (when home's libraries answer is unavailable, all are offered). Tracks is music only: a book part is under Books,
+  a lecture and a conference talk under Talks and courses, a hymn or a poem under Hymns and
+  poems (never under Tracks). An author is in Books (with their books first), a
   speaker in Talks and courses; Artists is music artists. The last ten searches show under
   an empty box (kept on the phone; Clear recent searches). No home: the kept collections
   whose title holds every word, under "Offline · searching what's on this phone" or
   "Home isn't answering · searching what's on this phone", and the line ends "movies and
-  shows need a connection" (video is never kept, so the offline search holds none). The
+  shows need a connection" (video is never kept, so the offline search holds none). Kept
+  text (readalong spec 10.6, `Lookup.offline` with a `KeptTextSource`) is searched too, all
+  under **On this phone**: first a kept chapter the query names as a reference ("alma 32",
+  "alma 32:21": book name, chapter, optional verse against kept titles, a verse row at that
+  verse's block; a reference that is not kept shows nothing), then by name in kept order (a
+  kept collection's title; the kept chapters, talks, hymns and poems of collections whose
+  title did not match, by title, speaker (the kept text's byline before the track's
+  artist), author or "hymn 5"; numbers are whole words, so never hymn 50; a book's row
+  stands for its chapters), then, for two or more words, the kept texts of collections not
+  found by name (every word in one verse, paragraph or stanza, a phrase before scattered
+  words, one row per item at its best block, at most 50 rows and 400 ms on the
+  capability's clock; past either the answer carries `textTruncated: true`, which the
+  offline `search.query` event counts). Text rows carry the fields home's rows do
+  (`textKind`, `match` {kind, verse?, block?, snippet?}, `block`, `listId` from the track
+  or its kept `text:` collection, a chapter's `heading` from the text's first heading
+  block, the line's facts), so a tap opens at the block as online. Words fold and snippets
+  cut as home's `TextIndex` (`Lookup.foldWords`, `Lookup.snippetOf`). Parsed texts (folded
+  blocks and row facts) are held in `Lookup.TextCache` by track id while
+  `KeptText.stamp` (file time, size and this process's writes) is the same, for every kept
+  text and no others, so a search after the first reads no file. The
   `search.query` event carries `video`, the count of film and show results. "&" and "and" are the same word
   everywhere a search compares titles: home's relevance filter (`RelevanceScoringService`
   `normalizeText`, which used to drop "&" and score "Snakes & Arrows" 0 for "snakes and
   arrows" although Plex returned it), Plex playlist titles (`PlexAdapter` `andFold`) and the
-  phone's offline search (`Lookup.fold`).
+  phone's offline search (`Lookup.foldWords`).
 - **Library** (Play tab → Browse library): every audio Plex library, then the household's
   list sources (Plex's audio playlists as **Playlists**, programs, watchlists, custom
   lists). Offline: what is kept, "Offline · showing what's on this phone" (or "Home
@@ -2016,7 +2386,10 @@ One screen, `BrowseActivity` (not exported), in three modes:
 - **A video is never resolved through the audio-only profile.** Home's audio-only queue
   (`?profile=audio-only`) answers a video season or film as **mp3 renditions** of its episodes
   (`mediaType: audio`, `format: mp3`, `/proxy/audio/plex/<id>?stream=audio`, `resumable: false`, no
-  place). A request that did not say "video" (Play next, a Starting retry, a first tap) took that
+  place). A conference talk is the exception: an item with `metadata.picture: true` passes through
+  the audio-only profile whole (`mediaType: video`, its mp4 `mediaUrl`, `resumable` and its resume
+  position kept), and the phone maps it as a spoken item with a picture, never `video` (see
+  **Read along**). A request that did not say "video" (Play next, a Starting retry, a first tap) took that
   answer: the episode played as music at the audiobook speed (23 minutes counts as long-form), Next
   became a 10 s jump (`CarControls.longForm`), and its place was lost. Now the payload remembers every
   id it listed as video (a Movies or Shows level, Continue watching rows and their seasons, search
@@ -2586,6 +2959,10 @@ reports its item again (`onStartCommand`), and the bar comes back.
 | `browse` `{parent}` | a level, as the car's, each row with `year`, `durationSec`, `trackCount`, `artist`, `kind` when home gives them | `GET /api/v1/list/…`, the audio-lists catalog |
 | `about` `{id, books}` | `{about:{portrait, summary, countries, genres, styles, children, totalSec, books, continue}}` | `GET /api/v1/info/<id>`, `GET /api/v1/list/<id>/allLeaves`, `GET /api/v1/media/household/recent` |
 | `parents` `{id}` | `{parents:{album?, artist?}}` with their kinds | `GET /api/v1/info/<id>` |
+| `track-text` `{id, warm?}` | `{text, etag, from: kept\|warm\|network}` or `{none: true, routeMissing?, notKept?}`, `anchorRefused` once after a queued anchor was refused (see **Read along**) | `GET /api/v1/text/item/<id>` (`If-None-Match`) |
+| `text-anchor` `{id, block, positionMs, rev}` | `{sent: now, timing}`, `{sent: queued}` or `{refused: true, why}` | `POST /api/v1/text/anchors/<id>` |
+| `text-browse` `{path}` | One Read along level, as home answers it (held a minute) | `GET /api/v1/text/browse/<path>` |
+| `text-collections` | The Read along rows (held a minute) | `GET /api/v1/queue/catalog/text-collections?profile=audio-only` |
 | `progress` `{ids}` | `{progress:{id:{playhead, duration, finished}}}` | `GET /api/v1/media/household/recent` |
 | `mark-finished` `{ids, finished}` | `{marked}` | `POST /api/v1/media/household/watched` |
 | `continue` `{limit}` | Continue listening (one row per book: `contentId` the book, `id` the play node of `playContentId`, `partIndex`/`partCount`, `remainingSec`, `legacy`) and `reviewCount`, without the phone's unsent hides | `GET /api/v1/media/household/continue` (an older home: `GET /api/v1/media/household/recent`) |
@@ -2650,7 +3027,8 @@ lowered limit deletes kept audio.
 the album** (from Now playing's ⋮ through **Keep on this phone**, which opens a keep sheet,
 and directly in a track row's sheet on an album or playlist page and in search; playing
 from a household list, the second choice is **Keep the playlist**). A book, a talk or a
-course is always kept whole, and a page's own Keep keeps its album, book or list. One
+course is always kept whole (a scripture chapter, a conference talk, a poem or a hymn
+offers itself and its book, conference or collection instead: see **Read along**), and a page's own Keep keeps its album, book or list. One
 track is a manual keep scoped to that track: the payload's `keep` op takes `only` for a
 manual keep too (`KeptCollections.saveManual` writes `only` without `auto`), a refresh
 keeps the scope, a later one-track keep adds to it, and **Keep the album** widens it to the

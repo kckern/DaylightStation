@@ -38,6 +38,59 @@ final class KeepChoices {
         }
     }
 
+    // ── scripture, talks, poems and hymns (readalong spec 6.1, 12) ──────────────
+
+    /**
+     * What Keep offers for a text item playing now: the item ("Keep this chapter", "Keep this talk",
+     * "Keep this poem", "Keep this hymn"), then its whole when one is known ({@code wholeId}: the
+     * book, the conference, the collection). A hymn is music: the hymn, and the playlist it plays
+     * from ({@code playlistId}), never the hymnal. No whole volume is offered.
+     */
+    static List<String> ofText(String textKind, String wholeId, String playlistId) {
+        if ("hymn".equals(textKind)) {
+            // home's hymnal (a text: list) is never "the playlist": it would keep every hymn
+            boolean playlist = playlistId != null && playlistId.contains(":") && !playlistId.startsWith("text:");
+            return playlist ? Arrays.asList(TRACK, LIST) : Collections.singletonList(TRACK);
+        }
+        return wholeId != null && !wholeId.isEmpty() ? Arrays.asList(TRACK, ALBUM) : Collections.singletonList(TRACK);
+    }
+
+    /** A scripture book's list: {@code text:scripture/<vol>/<book>}, never a volume or anything deeper. */
+    private static final java.util.regex.Pattern BOOK_LIST = java.util.regex.Pattern.compile("^text:scripture/[^/]+/[^/]+$");
+
+    /** A text item's row words: "Keep this chapter" · "Keep Alma" · "Keep October 2025" · "Keep the collection" · "Keep the playlist". */
+    static String textWords(String choice, String textKind, String wholeName) {
+        switch (choice) {
+            case TRACK: return TextRows.keepOneWords(textKind);
+            case LIST: return words(LIST);
+            default: return TextRows.keepWholeWords("poem".equals(textKind) ? "" : wholeName);
+        }
+    }
+
+    /**
+     * The whole a text item is kept with: a scripture chapter's book (the {@code text:scripture/…}
+     * list it plays from; none when it plays alone), a talk's conference and a poem's collection
+     * (from the item's own id, whatever list it plays from: a speaker's talks are not a
+     * conference). A hymn has none. "" for none.
+     */
+    static String textWhole(String textKind, String mediaId, String listId) {
+        switch (textKind == null ? "" : textKind) {
+            case "scripture": return listId != null && BOOK_LIST.matcher(listId).matches() ? listId : "";
+            case "talk":
+            case "poem": return TextRows.container(mediaId);
+            default: return "";
+        }
+    }
+
+    /** The whole's name in "Keep Alma", "Keep October 2025": a chapter's book from its title, a talk's conference (its album). */
+    static String textWholeName(String textKind, String title, String album) {
+        if ("scripture".equals(textKind)) {
+            try { return TextRows.bookName(new org.json.JSONObject().put("title", title == null ? "" : title)); }
+            catch (org.json.JSONException never) { return ""; }
+        }
+        return "talk".equals(textKind) && album != null ? album : "";
+    }
+
     /** The sheet offers "Download now on mobile data (this time)": on mobile data, with keeps held to Wi-Fi. */
     static boolean offerMobileOnce(boolean onMobile, boolean mobileAllowed) {
         return onMobile && !mobileAllowed;

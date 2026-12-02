@@ -72,7 +72,7 @@ export function createPlaybackSurroundContext({ dataPath, logger, configService,
   const { enforceOrder: surroundEnforceOrder } = new SurroundConfigProjection({ configService }).read();
 
   // Create PlayResponseService for play response building and watch state reconciliation
-  const playResponseService = new PlayResponseService({ mediaProgressMemory, progressSyncService, progressSyncSources, surroundStore, logger });
+  const playResponseService = new PlayResponseService({ mediaProgressMemory, progressSyncService, progressSyncSources, surroundStore, timeZone: DEFAULT_TIMEZONE, logger });
 
   return { surroundStore, surroundEnforceOrder, playResponseService };
 }
@@ -124,7 +124,7 @@ export function createPlaybackReadOperations({ contentCatalog, contentIdResolver
   // rule (play_on_demand.library_kinds) decides what is a book, it ignores shuffle,
   // and a play starts where the queue would (QueueService.orderedStart).
   const orderedWorks = new QueueService({
-    mediaProgressMemory,
+    mediaProgressMemory, timeZone: DEFAULT_TIMEZONE,
     libraryKinds: () => configService?.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds,
   });
   const playbackReadService = new PlaybackReadService({
@@ -152,7 +152,7 @@ export function createPlaybackQueueRouter({ contentIdResolver, contentCatalog, m
           contentCatalog,
           audioListConfig: () => configService?.getHouseholdAppConfig?.(null, 'media')?.play_on_demand,
           queueService: new QueueService({
-            mediaProgressMemory, random: Math.random,
+            mediaProgressMemory, random: Math.random, timeZone: DEFAULT_TIMEZONE,
             libraryKinds: () => configService?.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds,
           }),
           sequenceStore: resolvedSequenceStore,

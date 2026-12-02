@@ -223,6 +223,11 @@ describe('ContentSourceRegistry', () => {
         const result = registry.resolveSource('nonexistent');
         expect(result).toHaveLength(0);
       });
+
+      test('a comma list is each part resolved, in order, once each', () => {
+        const result = registry.resolveSource('plex, gallery,nonexistent,immich,,readable');
+        expect(result).toEqual([mockPlexAdapter, mockImmichAdapter, mockImmichFamilyAdapter, mockAbsAdapter]);
+      });
     });
 
     test('getEntry returns adapter with metadata', () => {

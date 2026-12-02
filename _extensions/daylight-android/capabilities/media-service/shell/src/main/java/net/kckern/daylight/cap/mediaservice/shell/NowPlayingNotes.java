@@ -58,7 +58,7 @@ final class NowPlayingNotes {
                     }
                 }, false, "", item == null ? "" : item.mediaId,
                 item == null ? "" : listOf(NodeItems.listId(item), item.localConfiguration == null ? null : item.localConfiguration.tag),
-                NodeItems.isVideo(item));
+                NodeItems.isVideo(item), NodeItems.textKind(item));
     }
 
     /**

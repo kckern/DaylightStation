@@ -202,4 +202,31 @@ public class NowPlayingNoteTest {
         NowPlayingNote.abandonStart("local", "p:share:s0123456789ab");
         assertEquals("Y", NowPlayingNote.forTarget("local").title);
     }
+
+    @Test public void anEntryCarriesItsTextKind() {
+        NowPlayingNote.Entry text = new NowPlayingNote.Entry("local", "This phone", "Alma 32", "Book of Mormon", "", true, false, 0, -1, 0, null,
+                false, "", "readalong:scripture/bom/sebom/1", "", false, "scripture");
+        assertEquals("scripture", text.textKind);
+        NowPlayingNote.Entry plain = new NowPlayingNote.Entry("local", "This phone", "Song", "", "", true, false, 0, -1, 0, null);
+        assertEquals("", plain.textKind);
+        NowPlayingNote.Entry nulled = new NowPlayingNote.Entry("local", "", "x", "", "", true, false, 0, -1, 0, null, false, "", "", "", false, null);
+        assertEquals("", nulled.textKind);
+    }
+
+    @Test public void aChapterLineRebuildKeepsTheVideoFlagAndTheTextKind() {
+        NowPlayingNote.report(new NowPlayingNote.Entry("local", "This phone", "A talk", "Elder X", "", true, false, 0, -1, 1, null,
+                false, "", "talk:ldsgc/ldsgc202510/12", "", true, "talk"));
+        NowPlayingNote.detail("local", "Part 2");
+        NowPlayingNote.Entry withLine = NowPlayingNote.forTarget("local");
+        assertEquals("Part 2", withLine.detail);
+        assertTrue(withLine.video);
+        assertEquals("talk", withLine.textKind);
+        // the service's next report does not know the line: the line stays, and so do the flag and the kind
+        NowPlayingNote.report(new NowPlayingNote.Entry("local", "This phone", "A talk", "Elder X", "", true, false, 5_000, -1, 2, null,
+                false, "", "talk:ldsgc/ldsgc202510/12", "", true, "talk"));
+        NowPlayingNote.Entry kept = NowPlayingNote.forTarget("local");
+        assertEquals("Part 2", kept.detail);
+        assertTrue(kept.video);
+        assertEquals("talk", kept.textKind);
+    }
 }

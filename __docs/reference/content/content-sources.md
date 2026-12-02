@@ -234,8 +234,8 @@ Reads files from the local filesystem. Behavior varies by `content_format` confi
   timed out at 3 s only while a walk ran). Excluded by default: `video/fitness/` and `fitness/` (workout footage and session
   snapshots); `files.includeExcluded=true` searches them with a direct walk. Override the list with `mediaSearchExcludePaths`.
 - **Index at boot**: boot calls `ContentQueryService.prepareSearch()` without waiting; every adapter with a `prepareSearch()` (`files`, `singalong`, `local-content`, `readalong`, `abs`, the immich sources) builds its index then, logged as `content-query.search-index.ready` `{source, buildMs, entries}` (or `.failed`). A `files` search that arrives during the first build waits up to 1.5 s, then matches the names walked so far and returns `partial: true` — never a timeout.
-- **Search (`singalong` source)**: matches titles and numbers in an index of `{collection, number, title}` (TTL 10 minutes, stale served while rebuilding); only the matches are built with `getItem`, each once per index. Building every song per search (~650 YAML + audio scans + MP3 header reads) took ~1 s alone and 8 s (its budget) beside the other sources.
-- **Search (`local-content` source)**: matches an index of every talk's title and speaker, every hymn and primary song's number and title, and every poem's title and author (`readalong/poetry`, where poems are read from) — TTL 10 minutes, stale served while rebuilding, read with asynchronous file reads. Only the matches are built (songs and poems once per index; talks per search, since they carry watch progress). It used to parse every talk and song per keystroke, with a directory scan per song to find its file: ~2,100 synchronous file calls per keystroke on the data mount, which held the event loop while every other source of an everything search waited (2026-12-02: 6–9 s). Poems are searchable again: the old search looked for them in `poetry/`, which does not exist.
+- **Search (`singalong` source)**: matches titles, first lines and numbers in an index of `{collection, number, title, first line}` (TTL 10 minutes, stale served while rebuilding); only the matches are built with `getItem`, each once per index. Every collection unless the query narrows it with `singalong.collection` (the phone sends `hymn`: Primary and sacred songs are left out of the phone's search only) or a prefix alias (`primary:<text>`, `hymn:<text>`: `ContentQueryAliasResolver` passes the alias's collection as `<source>.collection`); a number matches only when it is the whole query ("5", "hymn 5"). Building every song per search (~650 YAML + audio scans + MP3 header reads) took ~1 s alone and 8 s (its budget) beside the other sources.
+- **Search (`local-content` source)**: conference talks only (hymns and Primary songs come from `singalong`, poems from `readalong`). Matches an index of every talk's folded title and speaker words (non-talks and talks without their video left out) — TTL 10 minutes, stale served while rebuilding, one build shared by every caller, a failed build logged as `local-content.search-index.failed` and an unreadable folder as `local-content.search-index.folder-skipped`. A rebuild re-reads only the conferences whose data or video folder changed (folder signature), with asynchronous reads that yield between talks; an in-place edit of a talk file is seen once its folder changes or after a restart. A keystroke inside the index lifetime reads no files until something matches, and only the matches are built (per search, since talks carry watch progress). It used to parse every talk and song per keystroke, with a directory scan per song to find its file: ~2,100 synchronous file calls per keystroke on the data mount, which held the event loop while every other source of an everything search waited (2026-12-02: 6–9 s).
 
 #### Data/Media Path Split
 
@@ -345,15 +345,80 @@ through `scripture-guide` to the chapter holding those verses. A book name, with
 without a chapter ("Nephi", "1 Nephi", "Alma 32", "Doctrine and Covenants", "D&C",
 "Moses"), matches the book slugs in the chapter file names (`<firstVerseId>-<book>-<chapter>.yml`),
 whole word or a 3+ letter word prefix; when several books match, each one's first
-chapter leads. Otherwise chapter headings are searched. The chapter list and the
-headings are cached for 10 minutes (the version folder's signature is checked once per
-window, not once per chapter) and read ahead at boot by `ReadalongAdapter.prepareSearch()`
-with asynchronous reads; a keystroke that matches nothing touches no files. Before
-2026-12-02 every keystroke listed each volume and stat'ed the folder once per chapter
-(~1,600 synchronous stats).
+chapter leads. Otherwise chapter headings are searched, by whole words with the last
+perhaps typed in part. The chapter list and the headings are cached for 10 minutes (the
+version folder's signature is checked once per window, not once per chapter; a changed
+folder is re-read in the background, 16 files at a time, while the known headings keep
+answering) and read ahead at boot by `ReadalongAdapter.prepareSearch()` and the `text`
+source's warm-up, with asynchronous reads; a keystroke that matches nothing touches no
+files. Before 2026-12-02 every keystroke listed each volume and stat'ed the folder once
+per chapter (~1,600 synchronous stats). "JS-H" and "JS-M" (any dash) are read as
+"jsh" / "jsm", and only text shaped like a reference reaches the reference parser.
 A requested `version` (the Media Scripture scope sends `readalong.version=nirv`)
 applies only to volumes that have it; any other volume reads its manifest default,
-then its first folder. A version never drops a volume.
+then its first folder. A version never drops a volume. With no version asked for, each
+volume's manifest default is searched, so a verse never comes back in five translations.
+A hyphen between a word and a number ("abraham-1") is read as a space before the
+reference is parsed: `scripture-guide` backtracked for seconds on such text.
+
+Names (song titles and first lines, talk titles, speakers without their office title,
+poem titles and authors, scripture chapter headings) match by whole words, the last word perhaps typed in part
+(`domain/text/nameMatch.mjs`): "in" does not find "The Morning Breaks", "elder" finds no
+speaker.
+
+`ReadalongAdapter.search` also searches poems by title and author (`readalong/poetry`,
+titles and authors cached until a poetry folder changes). Every result says how it
+matched in `metadata.match`: `{kind: 'reference', verse?, block?}` (a reference naming a
+verse carries the verse number and the index of its block in the text route's blocks),
+`{kind: 'book'}`, `{kind: 'heading'}`, or `{kind: 'name'}` for a poem.
+
+**Text search across sources** (phone readalong, spec B8). Each text item is returned
+by one source with one id: talks by `local-content` (talks only: subtitle is the cleaned
+speaker, `metadata.conference`, non-talks left out, `match {kind:'name'}`), hymns by
+`singalong` (`singalong:hymn/<n>`; all collections unless `singalong.collection` narrows
+it; title, first line, or a number when it is the whole query: "5", "hymn 5"), scripture and poems by
+`readalong`, and words in the text by `text` (`TextCollectionAdapter.search`). A bare
+book name ("alma", "nephi") answers one row per book, the `text:scripture/<vol>/<book>`
+container (title the book, `metadata.chapters`, `metadata.volumeTitle`, `match
+{kind:'book'}`), followed by the chapters whose heading holds the text ("faith":
+Articles of Faith, then chapters about faith); a book with a chapter ("alma 32") is still
+the chapter. A talk row's
+`match.field` is `title` or `speaker`; when two or more talks match on one speaker, a
+speaker row leads them: `text:talk/speaker/<slug>` (title the name without its office,
+`metadata.talks`, `match {kind:'name', field:'speaker'}`), which the `text` source
+answers as a list (and queue) of that speaker's talks, newest conference first. The `text`
+source answers only a query of two or more words, every word in one verse, talk
+paragraph or stanza, one row per item with `metadata.match = {kind: 'phrase'|'words',
+block, snippet, verse?}`, exact phrases first. Its index (`TextSearchIndex` over the
+domain `TextIndex`) is built at boot by the `text` source's `prepareSearch`, from each
+volume's default text version, talks with their video, hymns and poems; it is rebuilt
+in the background when a source's signature changes (checked at most once a minute on a
+query): a collection folder gaining, losing or renaming a file, the scripture manifest
+(a new default version), or a talk series' videos appearing or going away. An in-place
+edit of a file is not detected until a folder changes or a restart. A collection that
+had documents and builds empty (a media mount away) keeps its previous documents
+(`text.index.kept-previous`). The index query has a 150 ms budget, past which it answers what it found.
+Logged: `text.index.built {collections, entries, docs, words, ms, bytes, failed}`,
+`text.index.changed` (a rebuild started), `text.index.empty`, `text.index.source-failed`,
+`text.index.failed`, `text.search {words, hits, ms, indexMs, truncated}` (debug, never the
+query), `text.search.slow` (the 150 ms passed or the answer was cut short). The full list of
+`text.*` events is in `__docs/reference/media/media-app-technical.md` §2.12.
+
+`ContentQueryService.search` (the non-streaming route) then gives each playable text
+result on the page it answers, a chapter, a talk or a poem, `metadata.listId`: the
+`text:` container it plays in (`text:scripture/<vol>/<book>`, `text:talk/<series>/<conf>`,
+`text:poem/<coll>`), from `TextCollectionAdapter.containerOf` (injected as
+`textContainerOf` in `api-context.mjs`). Hymns, containers and other items get none; a
+failed lookup leaves the row without it. The phone queues the rest of the book,
+conference or collection after a tapped result with it, and opens it for Go to. The
+step's time is `perf.textListMs` in `content-query.search.perf`.
+
+`RelevanceScoringService` passes any result carrying `metadata.match.kind` with that
+kind's rank (reference 3000; book 1950, heading and name 1900, all below an exact
+title and above any partial title; phrase 900, words 700), so
+"john 3:16" is not dropped against the title "John 3".
+An item matched two ways (a chapter by its heading and by a verse's words) is one row in
+`ContentQueryService.search`: the best-ranked match is kept.
 
 **Multi-version support**: The manifest's `defaults` section maps collection sections to preferred text and audio versions. The resolver produces separate `textPath` and `audioPath`, allowing different text and audio recordings for the same content (e.g., read KJV text while listening to a dramatized NRSV recording).
 
@@ -392,7 +457,7 @@ The renderer interface:
 | `scripture` | Verse-numbered prose/poetry with headings, section markers, and `scripture-guide.generateReference()` for title generation |
 | (default) | Generic verse arrays or paragraph blocks based on `contentType` |
 
-The scripture renderer uses `scripture-guide.generateReference()` on the frontend to convert verse IDs back to human-readable references (e.g., `25065` → "John 3:16") for display titles. It also parses verse-level formatting markers (`§¶`, poetry/prose detection) into structured JSX.
+The scripture renderer uses `scripture-guide.generateReference()` on the frontend to convert verse IDs back to human-readable references (e.g., `25065` → "John 3:16") for display titles. It also parses verse-level formatting markers (`§¶`, poetry/prose detection) into structured JSX. The marker rules (paragraph, poetry, prose, line break and indent marks, footnote removal, small caps) have one copy, `shared/contracts/media/scriptureMarks.mjs`; server code that reads scripture text imports the same module rather than repeating them.
 
 **This pattern is generic.** A Shakespeare renderer could format act/scene headings, stage directions, and character dialogue with appropriate CSS classes — all declared in the registry, triggered by `renderer: shakespeare` in the manifest.
 

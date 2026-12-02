@@ -12,6 +12,8 @@ import { ImmichAdapter } from "../adapters/providers/gallery/immich/ImmichAdapte
 import { AudiobookshelfAdapter } from "../adapters/providers/readable/audiobookshelf/AudiobookshelfAdapter.mjs";
 import { SingalongAdapter } from "../adapters/providers/singalong/SingalongAdapter.mjs";
 import { ReadalongAdapter } from "../adapters/providers/readalong/ReadalongAdapter.mjs";
+import { TextCollectionAdapter } from "../adapters/providers/text/TextCollectionAdapter.mjs";
+import { TextSearchIndex } from "../application/text/TextSearchIndex.mjs";
 import { KomgaAdapter } from "../adapters/providers/readable/komga/KomgaAdapter.mjs";
 import { QueryAdapter } from "../adapters/providers/query/QueryAdapter.mjs";
 import { SavedQueryService } from "../application/SavedQueryService.mjs";
@@ -24,6 +26,7 @@ import immichManifest from "../adapters/providers/gallery/immich/manifest.mjs";
 import listManifest from "../adapters/providers/list/manifest.mjs";
 import singalongManifest from "../adapters/providers/singalong/manifest.mjs";
 import readalongManifest from "../adapters/providers/readalong/manifest.mjs";
+import textManifest from "../adapters/providers/text/manifest.mjs";
 import komgaManifest from "../adapters/providers/readable/komga/manifest.mjs";
 import absManifest from "../adapters/providers/readable/audiobookshelf/manifest.mjs";
 import queryManifest from "../adapters/providers/query/manifest.mjs";
@@ -210,7 +213,7 @@ export function registerRemoteCatalogSources(registry, config, httpClient) {
 
 }
 
-export function registerTextCatalogSources(registry, config, mediaProgressMemory) {
+export function registerTextCatalogSources(registry, config, mediaProgressMemory, logger = null) {
   // Register SingalongAdapter for participatory sing-along content (hymns, primary songs)
   if (config.singalong?.dataPath && config.singalong?.mediaPath) {
     registry.register(
@@ -232,9 +235,28 @@ export function registerTextCatalogSources(registry, config, mediaProgressMemory
         mediaPath: config.readalong.mediaPath,
         mediaPathMap: config.readalong.mediaPathMap || null,
         mediaProgressMemory,
-        storagePaths: config.storagePaths
+        storagePaths: config.storagePaths,
+        // readalong:talks/<id> is the talk:<id> item (spec B7). Looked up per call, so the
+        // order local-content is registered in does not matter.
+        resolveTalk: (localId) => registry.get('local-content')?.getItem(`talk:${localId}`) ?? null
       }),
       { category: readalongManifest.capability, provider: readalongManifest.provider }
+    );
+  }
+
+  // Register the text: source last (plan P12): the phone's Read along library, built
+  // from the readalong and singalong sources it looks up in the registry per call.
+  // Its warm-up also builds the words-in-the-text index its search answers from (spec 10.5).
+  if (registry.get('readalong') || registry.get('singalong')) {
+    const textLogger = logger?.child?.({ module: 'text-collections' }) ?? logger;
+    registry.register(
+      new TextCollectionAdapter({
+        registry,
+        mediaProgressMemory,
+        logger: textLogger,
+        textIndex: new TextSearchIndex({ registry, logger: textLogger }),
+      }),
+      { category: textManifest.capability, provider: textManifest.provider }
     );
   }
 

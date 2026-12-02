@@ -45,6 +45,8 @@ const logger = createLogger({
  * @property {string} [originalPrefix] - The original prefix that was resolved
  * @property {boolean} [isBuiltIn] - Whether resolved from built-in alias
  * @property {boolean} [isUserDefined] - Whether resolved from user config
+ * @property {Object<string, string>} [params] - Query keys the alias adds (a prefix
+ *   alias's collection as `<source>.collection`)
  */
 
 export class ContentQueryAliasResolver {
@@ -337,7 +339,7 @@ export class ContentQueryAliasResolver {
     // 4. Check content-prefixes.yml aliases (e.g., primary → singalong:primary)
     const prefixMapping = this.#prefixAliases[prefix];
     if (prefixMapping) {
-      const [source] = prefixMapping.split(':');
+      const [source, collection] = prefixMapping.split(':');
       if (this.#contentCatalog.hasSource(source)) {
         logger.debug('content-query-alias.resolve.prefixAlias', {
           prefix,
@@ -350,7 +352,10 @@ export class ContentQueryAliasResolver {
           gatekeeper: null,
           libraryFilter: {},
           originalPrefix: prefix,
-          isPrefixAlias: true
+          isPrefixAlias: true,
+          // The alias's collection travels as a source-namespaced query key
+          // (`primary:` → `singalong.collection: primary`), as `readalong.version` does.
+          params: collection ? { [`${source}.collection`]: collection } : {}
         };
       }
     }

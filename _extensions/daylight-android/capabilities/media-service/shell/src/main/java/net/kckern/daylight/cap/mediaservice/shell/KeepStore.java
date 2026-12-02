@@ -1101,7 +1101,7 @@ final class KeepStore {
             if (old != null && d.state == Download.STATE_COMPLETED && whole(d)) {
                 // The new file at home is whole here: the player moves to it, the old copy goes.
                 String cid = trackOf(id);
-                setKey(cid, id, id.contains("@") ? id.substring(id.indexOf('@') + 1) : "");
+                setKey(cid, id, KeepRules.recordedVersion(id));
                 delete(old, "replaced");
                 event("keep.replaced", null);
                 continue;
@@ -1147,8 +1147,12 @@ final class KeepStore {
                     JSONArray tracks = fresh.optJSONArray("tracks");
                     for (int i = 0; tracks != null && i < tracks.length(); i++) {
                         JSONObject t = tracks.getJSONObject(i);
-                        String key = keyFor(t.optString("id"));
-                        if (!retryDue.contains(key)) continue;
+                        String cur = keyFor(t.optString("id"));
+                        List<String> keys = new ArrayList<>();
+                        for (Map.Entry<String, String> r : replacing.entrySet()) if (cur.equals(r.getValue())) keys.add(r.getKey());
+                        keys.add(cur);
+                        String key = KeepRules.retryKey(retryDue, keys);
+                        if (key.isEmpty()) continue;
                         prefs.edit().putBoolean("reresolved." + key, true).apply();
                         fetchAgain(key, t.optString("url"), prefs.getString("reason." + key, ""));
                     }
@@ -1172,6 +1176,16 @@ final class KeepStore {
             String k = versionedKey(id, v);
             setKey(id, k, v);
             return k;
+        }
+        // A talk kept as its mp4 before talks were kept by their sound: the sound is fetched beside
+        // it and replaces it once whole (KeepRules.staleCopy); the mp4 plays until then.
+        Download have = all.get(cur);
+        if (have != null && KeepRules.staleCopy(have.request.uri.toString(), t.optString("url"))) {
+            String sound = versionedKey(id, v + KeepRules.SOUND_MARK);
+            if (!sound.equals(cur)) {
+                replacing.put(sound, cur);
+                return sound;
+            }
         }
         if (v.isEmpty() || v.equals(recorded)) return cur;
         if (recorded == null || recorded.isEmpty()) {
@@ -2323,6 +2337,10 @@ final class KeepStore {
                         if (reason.isEmpty()) reason = prefs.getString("reason." + key, KeepRules.UNKNOWN);
                     } else if (d.state == Download.STATE_DOWNLOADING) f.moving++;
                 }
+                // The text kept with chapters, talks, poems and hymns is on the phone too: the size line counts it (readalong spec 11).
+                long textBytes = Math.max(0, k.optLong("textBytes", 0));
+                bytes += textBytes;
+                if (expected > 0) expected += textBytes;
                 f.removing = prefs.getBoolean("removing." + cid, false);
                 f.needsRoom = prefs.contains("needroom." + cid);
                 f.notAvailable = KeepRules.SD_MISSING.equals(location);

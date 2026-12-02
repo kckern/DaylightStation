@@ -1,3 +1,5 @@
+import { isNonTalkTitle } from "../domain/text/textIds.mjs";
+
 /** Semantic read operations used by the deprecated local-content surface. */
 export class LegacyLocalContentService {
   constructor({ repository, logger = console }) {
@@ -63,6 +65,10 @@ export class LegacyLocalContentService {
         if (conferenceId) children = (await this.repository.getList(`talk:${conferenceId}`))?.children || [];
       }
       children = this.repository.filterPlayableTalks(children);
+      // Never a non-talk (the sustaining, the audit report) while the conference has talks
+      // (as LocalContentAdapter._selectFromFolder); all of them only when there are none.
+      const talks = children.filter(child => !isNonTalkTitle(child.title));
+      if (talks.length > 0) children = talks;
       let selected = null;
       const progress = await this.repository.getTalkProgress();
       if (progress !== null && children.length > 0) {
@@ -99,7 +105,9 @@ export class LegacyLocalContentService {
     }
     const duration = item.duration || await this.repository.resolveTalkDuration(item) || 0;
     return { kind: 'found', value: {
-      title: item.title, speaker: item.metadata?.speaker, assetId: item.id, mediaUrl: item.mediaUrl,
+      title: item.title,
+      // The speaker line as written ("By Elder … • Of the …"); metadata.speaker is the byline alone.
+      speaker: item.subtitle ?? item.metadata?.speaker, assetId: item.id, mediaUrl: item.mediaUrl,
       duration, date: item.metadata?.date, description: item.metadata?.description, content: item.metadata?.content || [],
     } };
   }

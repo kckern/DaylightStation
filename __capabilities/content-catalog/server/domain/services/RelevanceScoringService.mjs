@@ -44,6 +44,32 @@ const MATCH_TOKENS_SUBSTRING = 600;   // every token appears somewhere
  */
 const CROSS_FIELD_FACTOR = 0.45;
 
+/**
+ * Results that say how they matched (`metadata.match.kind`, set by the text
+ * adapters: readalong, singalong, local-content talks, the words-in-the-text
+ * index) pass with the rank their kind gives, whatever their title. "john
+ * 3:16" shares only "john" with the chapter titled "John 3", and a verse found
+ * by its words shares nothing with its chapter's title: scored by title they
+ * would be dropped, the way "Snakes & Arrows" once was.
+ *
+ * A reference sits above an exact title (2000); a book, a heading and a name match
+ * (a song, talk, speaker or poem) sit just below an exact title and above any partial
+ * title match; the two
+ * text kinds (phrase, then scattered words) sit below a name prefix (1600) so
+ * names rank above text within a group (spec 10.4).
+ * An unknown kind falls through to title scoring.
+ */
+const MATCH_RANK = Object.freeze({
+  reference: 3000,
+  // Book, heading and name sit below an exact title (2000) and above every partial
+  // title match (at most ~1715); a book row leads the chapters a heading matched.
+  book: 1950,
+  heading: 1900,
+  name: 1900,
+  phrase: 900,
+  words: 700,
+});
+
 /** Ceiling for the coverage bonus (see #coverageBonus). */
 const MAX_COVERAGE_BONUS = 100;
 
@@ -166,6 +192,9 @@ export class RelevanceScoringService {
   static score(item, searchText = '') {
     // ID match always wins
     if (item._idMatch) return ID_MATCH_SCORE;
+
+    const matchKind = item?.metadata?.match?.kind;
+    if (matchKind && Object.hasOwn(MATCH_RANK, matchKind)) return MATCH_RANK[matchKind];
 
     const childCount = item.childCount || item.metadata?.childCount || 0;
     const childBonus = childCount > 0

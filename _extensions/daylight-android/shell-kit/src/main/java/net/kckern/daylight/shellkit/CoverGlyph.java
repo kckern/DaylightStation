@@ -13,7 +13,7 @@ import android.widget.ImageView;
  * Set as the ImageView's background, so the cover draws over it when it comes.
  */
 public final class CoverGlyph {
-    public enum Kind { BOOK, ALBUM, PLAYLIST, PERSON, TRACK, DEVICE, VIDEO }
+    public enum Kind { BOOK, ALBUM, PLAYLIST, PERSON, TRACK, DEVICE, VIDEO, HYMN }
 
     private CoverGlyph() { }
 
@@ -23,8 +23,12 @@ public final class CoverGlyph {
         if (CoverFace.isVideo(false, kind)) return Kind.VIDEO;
         switch (kind) {
             case "book": case "books": case "part": case "series": case "lecture": case "talks": case "library-books": case "library-talks":
+            // scripture and poems (readalong spec 10.2): an open book
+            case "chapter": case "verse": case "scripture-book": case "poem":
                 return Kind.BOOK;
-            case "author": case "artist": case "speaker": case "artists":
+            case "hymn":
+                return Kind.HYMN;
+            case "author": case "artist": case "speaker": case "artists": case "talk-speaker":
                 return Kind.PERSON;
             case "playlist": case "playlists": case "station": case "lists":
                 return Kind.PLAYLIST;
@@ -43,6 +47,7 @@ public final class CoverGlyph {
             case TRACK: return R.drawable.daylight_ic_music;
             case DEVICE: return R.drawable.daylight_ic_tv;
             case VIDEO: return R.drawable.daylight_ic_video;
+            case HYMN: return R.drawable.daylight_ic_hymn;
             default: return R.drawable.daylight_ic_album;
         }
     }

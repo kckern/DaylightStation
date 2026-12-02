@@ -118,4 +118,13 @@ public class AnswersTest {
         assertFalse(a.tracks.get(2).video);
         assertNull(a.tracks.get(2).mime);
     }
+
+    @Test public void aSessionHeadingIsNeverHandedToTheCar() throws Exception {
+        String answer = "{\"ok\":true,\"items\":["
+                + "{\"id\":\"h:1\",\"title\":\"Saturday Morning\",\"browsable\":false,\"playable\":false,\"kind\":\"section\"},"
+                + "{\"id\":\"p:talk:ldsgc/ldsgc202510/1|text:talk/ldsgc/ldsgc202510\",\"title\":\"Talk 1\",\"browsable\":false,\"playable\":true}]}";
+        java.util.List<BrowseAnswer.Entry> entries = BrowseAnswer.parse(answer);
+        assertEquals(1, entries.size());
+        assertEquals("p:talk:ldsgc/ldsgc202510/1|text:talk/ldsgc/ldsgc202510", entries.get(0).id);
+    }
 }

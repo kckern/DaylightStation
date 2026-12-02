@@ -162,6 +162,133 @@ final class BrowseTree {
         return new Level(out, received, total);
     }
 
+    /** The content-id prefix of home's text library (readalong P12): {@code text:scripture/bom}, {@code text:hymn}. */
+    static final String TEXT = "text:";
+
+    /** Whether a content id is a level of home's text library, read by GET /text/browse rather than the list route. */
+    static boolean isTextLevel(String contentId) {
+        return contentId != null && contentId.startsWith(TEXT) && contentId.length() > TEXT.length();
+    }
+
+    /**
+     * The phone's kind for a row of a text level (readalong spec 8.2), by home's row kind:
+     * collection, book (a scripture book) and series (a conference, a speaker's talks, a poem
+     * collection) are pages; a playable scripture chapter, talk, hymn or poem is chapter,
+     * lecture, hymn or poem (MediaKind's words). Null for a kind home did not document.
+     */
+    static String textRowKind(String homeKind) {
+        switch (homeKind == null ? "" : homeKind) {
+            case "collection": return "collection";
+            case "book": return "book";
+            case "series": return "series";
+            case "scripture": return "chapter";
+            case "talk": return "lecture";
+            case "hymn": return "hymn";
+            case "poem": return "poem";
+            default: return null;
+        }
+    }
+
+    /**
+     * One level of the text library (GET /api/v1/text/browse/&lt;path&gt;: {id, title, kind,
+     * parents, items:[{id, title, line2, kind, playable, browsable, durationSec?, progress?,
+     * chapter?, number?, session?, listId?}], total}) as browse nodes, the whole level (a book
+     * is at most 176 chapters; the phone draws Psalms as one grid). A container row opens
+     * (c:); a playable row plays from itself with the rest of its list after it (p:&lt;id&gt;|&lt;listId&gt;,
+     * readalong P11), a hymn alone (home gives it no list). Each node's facts: kind (the
+     * phone's, {@link #textRowKind}), textKind on a playable row (home's kind), durationSec,
+     * progress (0..1), chapter, number, session; a container row's {@code byline} is this
+     * level's title (a book's page names its volume). Where the rows carry a session, a
+     * heading node (h:&lt;n&gt;, kind section, neither browsable nor playable) goes before each
+     * session's first row (plan P2: none today). Rows that are not what home documents are
+     * left out.
+     */
+    static Level fromTextBrowse(JSONObject response) {
+        List<MediaNode> out = new ArrayList<>();
+        JSONArray items = response == null ? null : response.optJSONArray("items");
+        int received = items == null ? 0 : items.length();
+        String levelTitle = response == null ? "" : Json.str(response, "title");
+        String session = null;
+        int headings = 0;
+        for (int i = 0; i < received; i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            String id = Json.str(item, "id"), title = Json.str(item, "title");
+            String homeKind = Json.str(item, "kind");
+            String kind = textRowKind(homeKind);
+            boolean playable = item.optBoolean("playable"), browsable = item.optBoolean("browsable");
+            if (!ContentId.valid(id) || title.isEmpty() || kind == null || playable == browsable) continue;
+            String listId = Json.str(item, "listId");
+            if (!listId.isEmpty() && !ContentId.valid(listId)) listId = "";
+            MediaNode n = browsable
+                    ? new MediaNode(MediaId.container(id), title, Json.str(item, "line2"), null, true, false)
+                    : new MediaNode(MediaId.leaf(id, listId.isEmpty() ? null : listId), title, Json.str(item, "line2"), null, false, true);
+            try {
+                JSONObject f = new JSONObject().put("kind", kind);
+                if (playable) f.put("textKind", homeKind);
+                else if (!levelTitle.isEmpty()) f.put("byline", levelTitle);
+                long duration = item.optLong("durationSec", 0);
+                if (duration > 0) f.put("durationSec", duration);
+                double progress = item.optDouble("progress", 0);
+                if (progress > 0 && !Double.isNaN(progress)) f.put("progress", Math.min(1.0, progress));
+                if (item.optInt("chapter", 0) > 0) f.put("chapter", item.optInt("chapter"));
+                if (item.optInt("number", 0) > 0) f.put("number", item.optInt("number"));
+                String its = Json.str(item, "session");
+                if (!its.isEmpty()) {
+                    f.put("session", its);
+                    if (!its.equals(session)) {
+                        MediaNode heading = new MediaNode("h:" + (++headings), its, "", null, false, false);
+                        heading.facts = new JSONObject().put("kind", "section");
+                        out.add(heading);
+                        session = its;
+                    }
+                }
+                n.facts = f;
+            } catch (JSONException impossible) {
+                continue;
+            }
+            out.add(n);
+        }
+        int total = response != null && response.opt("total") instanceof Number ? response.optInt("total", -1) : -1;
+        return new Level(out, received, total);
+    }
+
+    /**
+     * What a whole text level holds, for a page that shows only part of it (readalong spec 8.2:
+     * "150 chapters · 9 h 40 min", Resume or Play): {total: its playable rows, totalDurationSec,
+     * started: any row begun}. Where Resume starts is home's to say (the queue's most recently
+     * heard part), so Resume plays the book itself.
+     */
+    static JSONObject textSummary(List<MediaNode> whole) {
+        int total = 0;
+        long seconds = 0;
+        boolean started = false;
+        for (MediaNode n : whole) {
+            if (!n.playable || n.facts == null) continue;
+            total++;
+            seconds += Math.max(0, n.facts.optLong("durationSec", 0));
+            double p = n.facts.optDouble("progress", 0);
+            if (!Double.isNaN(p) && p > 0) started = true;
+        }
+        JSONObject out = new JSONObject();
+        try {
+            out.put("total", total).put("totalDurationSec", seconds).put("started", started);
+        } catch (JSONException impossible) { }
+        return out;
+    }
+
+    /**
+     * One page of a whole text level, as every other level is paged: at most {@code pageSize}
+     * nodes from {@code skip}, then a More node (m:&lt;next&gt;|&lt;contentId&gt;) while the level holds
+     * more. A car pages by it; the phone appends the next page as it scrolls to it.
+     */
+    static List<MediaNode> textPage(Level whole, String contentId, int skip, int pageSize) {
+        int size = whole.nodes.size();
+        int from = Math.max(0, Math.min(skip, size));
+        List<MediaNode> slice = new ArrayList<>(whole.nodes.subList(from, Math.min(size, from + pageSize)));
+        return paged(new Level(slice, slice.size(), size), contentId, from, pageSize);
+    }
+
     /**
      * A list item's facts for a phone row (year, durationSec, trackCount, artist), so the
      * shell never guesses them; null when it has none. The list route copies metadata onto
@@ -247,7 +374,8 @@ final class BrowseTree {
         int end = Math.min(count, skip + pageSize);
         for (int index = skip; index < end; index++) {
             JSONObject item = items.optJSONObject(index);
-            if (item == null || !"audio".equals(Json.str(item, "mediaType"))) continue;
+            // Audio, and a talk (a spoken item with a picture: the same rule as QueueMapper.fromItem).
+            if (item == null || !("audio".equals(Json.str(item, "mediaType")) || QueueMapper.isPicture(item))) continue;
             String id = QueueMapper.id(item);
             String title = Json.str(item, "title");
             if (!id.isEmpty() && !title.isEmpty()) {
@@ -345,6 +473,14 @@ final class BrowseTree {
             if (item.optInt("partIndex", 0) > 0 && item.optInt("partCount", 0) > 1) {
                 o.put("partIndex", item.optInt("partIndex")).put("partCount", item.optInt("partCount"));
             }
+            // A text collection (a scripture book, a conference, a poem collection: readalong spec 8.4)
+            // says its part as the reading does ("Chapter 32 of 63 · 6 min left in chapter").
+            String textKind = Json.str(item, "textKind");
+            if (!textKind.isEmpty()) {
+                o.put("textKind", textKind);
+                if (!part.isEmpty()) o.put("partTitle", part);
+                o.put("textLine", textContinueLine(o));
+            }
             String art = art(backend, Json.str(item, "thumbnail"));
             if (art != null) o.put("art", art);
             out.put(o);
@@ -378,6 +514,8 @@ final class BrowseTree {
     }
 
     static boolean listening(JSONObject item) {
+        // A text collection is long audio whatever its parts' lengths (home's rule, readalong spec 8.4).
+        if (!Json.str(item, "textKind").isEmpty()) return true;
         String type = Json.str(item, "type").toLowerCase(java.util.Locale.ROOT);
         String kind = Json.str(item, "kind").toLowerCase(java.util.Locale.ROOT);
         if (NOT_LISTENING_KINDS.contains(kind) || VIDEO_TYPES.contains(type)) return false;
@@ -388,6 +526,7 @@ final class BrowseTree {
 
     /** "Part 2 of 5 · 1 h 10 min left" for a book's row, or the time left alone. */
     static String continueLine(JSONObject row) {
+        if (row.has("textLine")) return row.optString("textLine");
         long left = row.has("remainingSec") ? row.optLong("remainingSec")
                 : Math.max(0, row.optLong("duration") - row.optLong("playhead"));
         // The phone's one form for "left" (shell-kit TimeLeft): the whole book from its place, at 1×.
@@ -396,6 +535,29 @@ final class BrowseTree {
                 : minutes > 0 ? minutes + " min left" : "Under a minute left";
         int n = row.optInt("partIndex", 0), of = row.optInt("partCount", 0);
         return n > 0 && of > 1 ? "Part " + n + " of " + of + " · " + leftText : leftText;
+    }
+
+    /**
+     * A text collection's Continue line (readalong spec 8.4): the part as the reading names it
+     * and what is left in that part, "Chapter 32 of 63 · 6 min left in chapter" (a D&amp;C section
+     * "Section 4 of 138 · … in section"), "Talk 3 of 33 · 8 min left in talk", "Poem 2 of 10 ·
+     * 1 min left in poem". Home's partTitle names a scripture part; a talk's or a poem's is its
+     * title, so those are counted instead.
+     */
+    static String textContinueLine(JSONObject row) {
+        String kind = row.optString("textKind", "");
+        String part = row.optString("partTitle", "");
+        int n = row.optInt("partIndex", 0), of = row.optInt("partCount", 0);
+        String noun = "talk".equals(kind) ? "talk" : "poem".equals(kind) ? "poem"
+                : part.toLowerCase(java.util.Locale.ROOT).startsWith("section") ? "section" : "chapter";
+        String which;
+        if ("scripture".equals(kind) && !part.isEmpty()) which = of > 1 ? part + " of " + of : part;
+        else if (n > 0 && of > 1) which = Character.toUpperCase(noun.charAt(0)) + noun.substring(1) + " " + n + " of " + of;
+        else which = part;
+        long minutes = (Math.max(0, row.optLong("duration") - row.optLong("playhead")) + 30) / 60;
+        String left = minutes >= 60 ? (minutes / 60) + " h " + (minutes % 60) + " min left in " + noun
+                : minutes > 0 ? minutes + " min left in " + noun : "Under a minute left in " + noun;
+        return which.isEmpty() ? left : which + " · " + left;
     }
 
     /**
@@ -502,19 +664,77 @@ final class BrowseTree {
      * would refuse it). Fields read: items[].id, title, itemType, mediaType, mediaUrl,
      * metadata.type, metadata.artist, subtitle, thumbnail (read from the backend's code;
      * the route has never been called by the app).
+     *
+     * <p>A text item (metadata.textKind: scripture, talk, hymn, poem) is audio to the car even
+     * when it is a talk's video, so it is let in by its stream; a match by the words in the text
+     * (match.kind phrase or words) is for reading and is left out; the first scripture
+     * reference goes first, so {@link #best} plays it (readalong spec 10.7). Of home's songs
+     * only hymns are listed (Lookup.listed).
      */
     static List<MediaNode> fromSearch(JSONObject response, Backend backend, int max) {
+        return fromSearch(response, backend, max, null);
+    }
+
+    /**
+     * How strongly a text row answers what was said: a reference, then a hymn's number, then an
+     * item's exact title, then a book or a speaker named exactly (below every item).
+     */
+    private static final int LEAD_REFERENCE = 4, LEAD_HYMN_NUMBER = 3, LEAD_TITLE = 2, LEAD_NAMED_LIST = 1;
+
+    /**
+     * The hymn number a query names: "hymn 5", or "5" when the whole query is a number
+     * (readalong spec 10.4); 0 for any other query.
+     */
+    static int queryHymnNumber(List<String> folded) {
+        String n = folded.size() == 1 ? folded.get(0)
+                : folded.size() == 2 && "hymn".equals(folded.get(0)) ? folded.get(1) : "";
+        if (n.isEmpty() || n.length() > 6 || !n.chars().allMatch(Character::isDigit)) return 0;
+        return Integer.parseInt(n);
+    }
+
+    /**
+     * {@link #fromSearch(JSONObject, Backend, int)} for the car's "play &lt;query&gt;" (readalong
+     * spec 10.7): the first playable text row that answers {@code query} by name is put first, so
+     * {@link #best} plays it ahead of Plex. A reference match first of all; then a hymn whose
+     * number the query names; then a row whose title, folded as home folds words ("&amp;" is
+     * "and"), is the query; then a book ("play Alma") or a speaker's talks whose name, folded the
+     * same way, is the query ({@link #best} plays such a container from its first item). Any other
+     * text row keeps its place after Plex's. A null query: only a reference is put first.
+     */
+    static List<MediaNode> fromSearch(JSONObject response, Backend backend, int max, String query) {
         List<MediaNode> out = new ArrayList<>();
+        List<String> said = query == null ? java.util.Collections.<String>emptyList() : Lookup.foldWords(query);
+        int saidHymn = queryHymnNumber(said);
+        MediaNode lead = null;
+        int leadRank = 0;
         JSONArray items = response == null ? null : response.optJSONArray("items");
-        for (int i = 0; items != null && i < items.length() && out.size() < max; i++) {
+        for (int i = 0; items != null && i < items.length() && (out.size() < max || leadRank < LEAD_REFERENCE); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
             String id = Json.str(item, "id");
             String title = Json.str(item, "title");
-            if (!ContentId.valid(id) || title.isEmpty()) continue;
+            if (!ContentId.valid(id) || title.isEmpty() || !Lookup.listed(id)) continue;
             JSONObject meta = item.optJSONObject("metadata");
             String subtitle = Json.first(meta == null ? "" : Json.str(meta, "artist"), Json.str(item, "subtitle"));
             String art = art(backend, Json.str(item, "thumbnail"));
+            String textKind = meta == null ? "" : Json.str(meta, "textKind");
+            if (!textKind.isEmpty()) {
+                String match = Lookup.matchKind(item);
+                if ("phrase".equals(match) || "words".equals(match)) continue;
+                boolean container = "container".equals(Json.str(item, "itemType"));
+                if (!container && Json.str(item, "mediaUrl").isEmpty()) continue;
+                MediaNode node = container ? new MediaNode(MediaId.container(id), title, subtitle, art, true, false)
+                        : new MediaNode(MediaId.leaf(id, null), title, subtitle, art, false, true);
+                int rank = container ? (namedList(item, id, match) && !said.isEmpty() && said.equals(Lookup.foldWords(title)) ? LEAD_NAMED_LIST : 0)
+                        : "reference".equals(match) ? LEAD_REFERENCE
+                        : saidHymn > 0 && Lookup.hymnNumber(id) == saidHymn ? LEAD_HYMN_NUMBER
+                        : !said.isEmpty() && said.equals(Lookup.foldWords(title)) ? LEAD_TITLE : 0;
+                // Every row keeps its place; the lead (one row, the strongest seen) is moved first at the end.
+                if (out.size() < max) out.add(node);
+                if (rank > leadRank) { lead = node; leadRank = rank; }
+                continue;
+            }
+            if (out.size() >= max) continue;   // only looking for a reference now
             if ("container".equals(Json.str(item, "itemType"))) {
                 // The car plays no video (D3): a show or a season is not offered; the phone's search is Lookup's.
                 String videoKind = VideoRows.kindOf(item);
@@ -526,7 +746,20 @@ final class BrowseTree {
             if (Json.str(item, "mediaUrl").isEmpty() || NOT_AUDIO.contains(type)) continue;
             out.add(new MediaNode(MediaId.leaf(id, null), title, subtitle, art, false, true));
         }
+        if (lead != null) {
+            out.remove(lead);
+            out.add(0, lead);
+            if (out.size() > max) out.remove(out.size() - 1);
+        }
         return out;
+    }
+
+    /** A book row (match.kind book) or a speaker's talks (text:talk/speaker/…, matched by the speaker): a list a name plays. */
+    private static boolean namedList(JSONObject item, String id, String match) {
+        if ("book".equals(match)) return true;
+        JSONObject meta = item.optJSONObject("metadata");
+        JSONObject m = meta == null ? null : meta.optJSONObject("match");
+        return id.startsWith("text:talk/speaker/") || (m != null && "speaker".equals(Json.str(m, "field")));
     }
 
     /** What "play <query>" plays: the first entry, as an item (a container plays from its first item), or null. */

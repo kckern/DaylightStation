@@ -217,6 +217,26 @@ class QueuePlayer extends ForwardingPlayer {
     }
     @Override public void clearMediaItems() { leave(); queue.clearEverything(); }
 
+    /**
+     * A controller's replace: the item playing in another form (the same id) is swapped in place
+     * (QueueController.replaceNow, playing on where it was). Anything else is approximate: remove,
+     * then add with queue semantics (the add lands where the queue puts a controller's add, as Play
+     * next or Add to queue, not necessarily at {@code fromIndex}). Never the player's raw replace,
+     * which the queue would not know about.
+     */
+    @Override public void replaceMediaItem(int index, MediaItem item) { replaceMediaItems(index, index + 1, Collections.singletonList(item)); }
+
+    @Override public void replaceMediaItems(int fromIndex, int toIndex, List<MediaItem> items) {
+        if (toIndex - fromIndex == 1 && items.size() == 1 && fromIndex == getCurrentMediaItemIndex()
+                && queue.replaceNow(items.get(0), getCurrentPosition())) {
+            resyncControllers();
+            return;
+        }
+        queue.removeFromController(fromIndex, toIndex);
+        queue.addFromController(fromIndex, new ArrayList<>(items));
+        resyncControllers();
+    }
+
     // ── shuffle and repeat ─────────────────────────────────────────────────
 
     @Override public boolean getShuffleModeEnabled() { return queue.model().shuffled(); }

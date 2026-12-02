@@ -6,6 +6,7 @@ import net.kckern.daylight.core.CoreRuntime;
 import net.kckern.daylight.core.backend.Backend;
 import net.kckern.daylight.core.testing.TestCore;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Rule;
@@ -145,5 +146,146 @@ public class QueueMapperTest {
         List<Track> audio = QueueMapper.fromAudioQueue(response, backend, "s");
         assertEquals("a kept collection and the car never get a video", 1, audio.size());
         assertEquals("plex:1", audio.get(0).id);
+    }
+
+    @Test public void aTextItemCarriesItsKind() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"mediaType\":\"audio\","
+                + "\"mediaUrl\":\"/api/v1/stream/readalong/scripture/bom/rex/34541\",\"duration\":635,\"metadata\":{\"textKind\":\"scripture\"}}");
+        Track t = QueueMapper.fromItem(item, backend, "daylight-phone");
+        assertEquals("scripture", t.textKind);
+        assertFalse(t.picture);
+        assertTrue("a chapter keeps its place and its order, whatever its length", t.longForm);
+        assertEquals("scripture", t.toJson().getString("textKind"));
+        assertFalse(t.toJson().has("picture"));
+    }
+
+    @Test public void aTalkIsSpokenWithAPictureNotAVideo() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"talk:ldsgc/ldsgc202510/12\",\"title\":\"Blessed Are the Peacemakers\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/api/v1/proxy/local-content/stream/talk/ldsgc/ldsgc202510/12\",\"duration\":796,"
+                + "\"metadata\":{\"textKind\":\"talk\",\"picture\":true,\"speaker\":\"Elder Gary E. Stevenson\"}}");
+        Track t = QueueMapper.fromItem(item, backend, "daylight-phone");
+        assertNotNull(t);
+        assertFalse(t.video);
+        assertTrue(t.picture);
+        assertTrue(t.longForm);
+        assertEquals("talk", t.textKind);
+        assertEquals("video/mp4", t.mime);
+        assertEquals("", t.format);
+        assertEquals("Elder Gary E. Stevenson", t.artist);
+        JSONObject j = t.toJson();
+        assertTrue(j.getBoolean("picture"));
+        assertEquals("talk", j.getString("textKind"));
+        assertFalse(j.has("video"));
+    }
+
+    @Test public void aHymnIsTextButNotLongFormByItsKind() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"mediaType\":\"audio\","
+                + "\"mediaUrl\":\"/api/v1/stream/singalong/hymn/5\",\"duration\":140,\"metadata\":{\"textKind\":\"hymn\"}}");
+        Track t = QueueMapper.fromItem(item, backend, "daylight-phone");
+        assertEquals("hymn", t.textKind);
+        assertFalse(t.longForm);
+    }
+
+    @Test public void anUnknownTextKindIsNotCarriedAndNothingIsInferred() throws Exception {
+        JSONObject odd = new JSONObject("{\"contentId\":\"readalong:x/1\",\"title\":\"X\",\"mediaType\":\"audio\","
+                + "\"mediaUrl\":\"/x.mp3\",\"duration\":60,\"metadata\":{\"textKind\":\"comic\"}}");
+        assertEquals("", QueueMapper.fromItem(odd, backend, "s").textKind);
+        JSONObject plain = new JSONObject("{\"contentId\":\"talk:ldsgc/ldsgc202510/12\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/x.mp4\",\"duration\":60}");
+        Track t = QueueMapper.fromItem(plain, backend, "s");
+        assertEquals("no kind from an id prefix", "", t.textKind);
+        assertTrue("without picture:true it is a video", t.video);
+        assertFalse(t.picture);
+    }
+
+    @Test public void anAudioOnlyQueueKeepsATalk() throws Exception {
+        JSONObject q = new JSONObject().put("items", new JSONArray().put(new JSONObject("{\"contentId\":\"talk:a/b/1\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/x.mp4\",\"duration\":60,\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}")));
+        List<Track> kept = QueueMapper.fromAudioQueue(q, backend, "daylight-phone");
+        assertEquals(1, kept.size());
+        assertTrue(kept.get(0).picture);
+    }
+
+    @Test public void anotherIdKeepsTheTextKindAndThePicture() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"talk:a/b/1\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/x.mp4\",\"duration\":60,\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}");
+        Track t = QueueMapper.fromItem(item, backend, "s").withId("talk:a/b/2");
+        assertEquals("talk", t.textKind);
+        assertTrue(t.picture);
+        assertFalse(t.video);
+        assertEquals("video/mp4", t.mime);
+    }
+
+    @Test public void aKeptTrackReadBackKeepsItsTextKindAndPicture() throws Exception {
+        JSONObject item = new JSONObject("{\"contentId\":\"talk:a/b/1\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/x.mp4\",\"duration\":60,\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}");
+        Track back = Offline.tracks(new JSONArray().put(QueueMapper.fromItem(item, backend, "s").toJson())).get(0);
+        assertEquals("talk", back.textKind);
+        assertTrue(back.picture);
+        assertTrue(back.longForm);
+        assertFalse(back.video);
+    }
+
+    @Test public void aKeptCollectionsRowsIncludeATalkButNotAVideo() throws Exception {
+        JSONObject q = new JSONObject().put("items", new JSONArray()
+                .put(new JSONObject("{\"contentId\":\"talk:a/b/1\",\"title\":\"A talk\",\"mediaType\":\"video\",\"mediaUrl\":\"/x.mp4\","
+                        + "\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}"))
+                .put(new JSONObject("{\"contentId\":\"plex:9\",\"title\":\"A film\",\"mediaType\":\"video\",\"mediaUrl\":\"/y\"}"))
+                .put(new JSONObject("{\"contentId\":\"plex:8\",\"title\":\"A clip\",\"mediaType\":\"hls_video\",\"mediaUrl\":\"/z\","
+                        + "\"metadata\":{\"picture\":true}}"))
+                .put(new JSONObject("{\"contentId\":\"plex:7\",\"title\":\"A song\",\"mediaType\":\"audio\",\"mediaUrl\":\"/w\"}")));
+        List<MediaNode> rows = BrowseTree.fromAudioQueue(q, "text:talk/ldsgc/x", 0, 50, backend);
+        assertEquals(2, rows.size());
+        assertEquals("A talk", rows.get(0).title);
+        assertEquals("A song", rows.get(1).title);
+    }
+    @Test public void aResumedItemCarriesWhenItsPlaceWasHeard() throws Exception {
+        long at = java.time.OffsetDateTime.parse("2026-11-26T21:15:00-08:00").toInstant().toEpochMilli();
+        Track queued = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"readalong:scripture/bom/sebom/1\",\"title\":\"Alma 32\","
+                + "\"mediaType\":\"audio\",\"mediaUrl\":\"/s/1\",\"duration\":600,\"resumable\":true,\"resumePosition\":240,"
+                + "\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\",\"metadata\":{\"textKind\":\"scripture\"}}"), backend, "s");
+        assertEquals("a queue item's lastPlayedAt, as epoch ms", at, queued.lastPlayedAtMs);
+        Track played = QueueMapper.fromItem(new JSONObject("{\"id\":\"readalong:scripture/bom/sebom/1\",\"title\":\"Alma 32\","
+                + "\"mediaType\":\"audio\",\"mediaUrl\":\"/s/1\",\"duration\":600,\"resumable\":true,\"resume_position\":240,"
+                + "\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"}"), backend, "s");
+        assertEquals("a play response's too", at, played.lastPlayedAtMs);
+        assertEquals("kept across another form", at, played.withId("readalong:scripture/bom/sebom/1").lastPlayedAtMs);
+        assertEquals(at, played.toJson().getLong("lastPlayedAtMs"));
+    }
+
+    @Test public void noPlaceOrNoTimeOrNonsenseMeansNoLastPlayed() throws Exception {
+        String base = "{\"contentId\":\"plex:7\",\"title\":\"T\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/7\",\"duration\":600,\"resumable\":true";
+        assertEquals("no resume position", 0, QueueMapper.fromItem(new JSONObject(base
+                + ",\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"}"), backend, "s").lastPlayedAtMs);
+        assertEquals("no time", 0, QueueMapper.fromItem(new JSONObject(base + ",\"resumePosition\":90}"), backend, "s").lastPlayedAtMs);
+        assertEquals("not a time", 0, QueueMapper.fromItem(new JSONObject(base
+                + ",\"resumePosition\":90,\"lastPlayedAt\":\"yesterday\"}"), backend, "s").lastPlayedAtMs);
+        Track none = QueueMapper.fromItem(new JSONObject(base + ",\"resumePosition\":90}"), backend, "s");
+        assertFalse("left out of the answer", none.toJson().has("lastPlayedAtMs"));
+    }
+    /** A queue item whose source said resume:false starts at 0, as on the web: no place, no time, no step back. */
+    @Test public void resumeFalseStartsAtTheBeginning() throws Exception {
+        String base = "{\"contentId\":\"plex:7\",\"title\":\"T\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/7\",\"duration\":1800,"
+                + "\"resumable\":true,\"resumePosition\":900,\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"";
+        JSONObject off = new JSONObject(base + ",\"resume\":false}");
+        assertEquals(0, QueueMapper.resumeMs(off));
+        assertEquals(0, QueueMapper.fromItem(off, backend, "s").lastPlayedAtMs);
+        JSONObject on = new JSONObject(base + ",\"resume\":true}");
+        assertEquals(900_000, QueueMapper.resumeMs(on));
+        assertTrue(QueueMapper.fromItem(on, backend, "s").lastPlayedAtMs > 0);
+        JSONObject unsaid = new JSONObject(base + "}");
+        assertEquals(900_000, QueueMapper.resumeMs(unsaid));
+        assertTrue(QueueMapper.fromItem(unsaid, backend, "s").lastPlayedAtMs > 0);
+    }
+
+    @Test public void aCopyIsTheSameTrackApart() throws Exception {
+        Track t = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"talk:ldsgc/x/1\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/s/1\",\"duration\":900,\"resumable\":true,\"resumePosition\":90,"
+                + "\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\",\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}"), backend, "s");
+        Track c = t.copy();
+        assertNotSame(t, c);
+        assertEquals(t.toJson().toString(), c.toJson().toString());
+        c.lastPlayedAtMs = 1;
+        assertTrue(t.lastPlayedAtMs > 1);
     }
 }

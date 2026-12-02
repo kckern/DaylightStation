@@ -28,7 +28,7 @@ test('the phone is a personal build that lists quick-input and car-actions', () 
     'media-service', 'android-auto', 'quick-input', 'car-actions']);
 });
 
-test('the phone asks for exactly these seventeen permissions', () => {
+test('the phone asks for exactly these eighteen permissions', () => {
   const names = new Set([...BASE.map((p) => `android.permission.${p}`), ...permissionsFor(phone, capabilities).map((p) => p.name),
     ...(phone.permissions || [])]);
   assert.deepEqual([...names].sort(), [
@@ -49,6 +49,8 @@ test('the phone asks for exactly these seventeen permissions', () => {
     'android.permission.RECEIVE_BOOT_COMPLETED',
     'android.permission.RECORD_AUDIO',
     'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+    // One-tap actions: the emulator install screen hands a native emulator's APK to the system installer.
+    'android.permission.REQUEST_INSTALL_PACKAGES',
     'android.permission.WAKE_LOCK',
   ]);
 });
@@ -184,7 +186,8 @@ test('a pinned media shortcut is recorded through one closed receiver, a game sh
   const own = Object.entries(EXPECTED_COMPONENTS).filter(([key]) => key.includes('.cap.onetap.'));
   assert.deepEqual(own.filter(([, row]) => !row.exported).map(([key, row]) => `${key} permission=${row.permission}`),
     ['receiver net.kckern.daylight.cap.onetap.shell.PinResultReceiver permission=null',
-      'activity net.kckern.daylight.cap.onetap.shell.GameLaunchActivity permission=null']);
+      'activity net.kckern.daylight.cap.onetap.shell.GameLaunchActivity permission=null',
+      'activity net.kckern.daylight.cap.onetap.shell.EmulatorInstallActivity permission=null']);
   assert.equal(own.filter(([, row]) => row.exported).length, 4);
 });
 
@@ -204,6 +207,7 @@ test('playing with no window adds one service of media-service, not exported, an
     'service net.kckern.daylight.cap.mediaservice.shell.KeepService exported=false permission=null',
     'service net.kckern.daylight.cap.mediaservice.shell.PlayActionService exported=false permission=null',
     'service net.kckern.daylight.cap.mediaservice.shell.RemoteControlService exported=false permission=null',
+    'service net.kckern.daylight.cap.mediaservice.shell.SpeakerStartService exported=false permission=null',
   ]);
   assert.deepEqual(EXPECTED_COMPONENTS['service net.kckern.daylight.cap.mediaservice.shell.RemoteControlService'].foregroundServiceType,
     ['mediaPlayback']);

@@ -44,6 +44,17 @@ final class Starting {
 
     /** The tapped item is long (a book, a talk): its chapter line is reserved from the first frame. */
     static final String EXTRA_LONG = "starting.long";
+    /** The tapped row's text kind (home's textKind: scripture, talk, poem, hymn): Now playing opens its text stage at once. */
+    static final String EXTRA_TEXT_KIND = "starting.textKind";
+    /**
+     * A verse or a paragraph found by search (readalong spec 10.3): its block. Now playing opens
+     * the text at it once the text is there and plays from its start, with the block washed in
+     * the accent and the seek snackbar (Undo: where the item started).
+     */
+    static final String EXTRA_BLOCK = "starting.block";
+
+    /** The block an intent carries for its item, or -1 for none. */
+    static int block(boolean hasExtra, int value) { return hasExtra && value >= 0 ? value : -1; }
     /**
      * What this phone's player held at the tap (its media id; "" for nothing), from the
      * tapping screen when it knows (Browse's own controller). Without it, Now playing notes
@@ -73,9 +84,22 @@ final class Starting {
     boolean longForm;
     /** The tapped item is a video: a retry asks for it as one (the audio-only profile would give an mp3 copy of it). */
     boolean video;
+    /** The tapped item's text kind ("" for any other item): the text stage's header and Loading from the first frame. */
+    String textKind = "";
     private boolean failed;
 
+    /**
+     * How many starts were made in this process: a hand-back's pause ack plays nothing over one made since.
+     * Trap for whoever moves the hand-back into the service: {@link #restore} (a recreated Now playing) also
+     * counts, though nobody tapped anything; today the ack's activity is gone by then, so it does not matter.
+     */
+    private static final java.util.concurrent.atomic.AtomicLong MADE = new java.util.concurrent.atomic.AtomicLong();
+
+    /** The count of starts made so far (TextStage.Rules.handBackStands). */
+    static long made() { return MADE.get(); }
+
     Starting(String target, String mediaId, String title, String subtitle, String art, long askedAt) {
+        MADE.incrementAndGet();
         this.target = nz(target);
         this.mediaId = nz(mediaId);
         this.title = nz(title);
@@ -260,10 +284,17 @@ final class Starting {
     /** The starting item an intent carries for {@code target}, or null when it carries none. */
     static Starting from(Intent intent, String target, long now) {
         if (intent == null) return null;
-        return of(target, now, intent.getStringExtra(EXTRA_ID), intent.getStringExtra(EXTRA_TITLE),
+        Starting s = of(target, now, intent.getStringExtra(EXTRA_ID), intent.getStringExtra(EXTRA_TITLE),
                 intent.getStringExtra(EXTRA_SUBTITLE), intent.getStringExtra(EXTRA_ART),
                 intent.getBooleanExtra(EXTRA_PLAY, false), intent.getBooleanExtra(EXTRA_LONG, false),
                 intent.hasExtra(EXTRA_PREVIOUS) ? intent.getStringExtra(EXTRA_PREVIOUS) : null);
+        return s == null ? null : s.withTextKind(intent.getStringExtra(EXTRA_TEXT_KIND));
+    }
+
+    /** Sets the tapped item's text kind: one of home's four, else "". */
+    Starting withTextKind(String kind) {
+        textKind = TextFields.kind(kind);
+        return this;
     }
 
     /**
@@ -315,6 +346,7 @@ final class Starting {
         out.putBoolean(SAVED + "failed", failed);
         out.putLong(SAVED + "budget", giveUpMs);
         out.putBoolean(SAVED + "long", longForm);
+        out.putString(SAVED + "textKind", textKind);
     }
 
     static Starting restore(android.os.Bundle saved) {
@@ -325,6 +357,7 @@ final class Starting {
         s.giveUpMs = saved.getLong(SAVED + "budget", GIVE_UP_MS);
         s.longForm = saved.getBoolean(SAVED + "long", false);
         s.previous = saved.getString(SAVED + "previous");
+        s.withTextKind(saved.getString(SAVED + "textKind"));
         return s;
     }
 

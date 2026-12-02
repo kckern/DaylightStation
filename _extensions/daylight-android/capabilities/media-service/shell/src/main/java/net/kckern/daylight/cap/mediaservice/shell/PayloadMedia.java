@@ -23,6 +23,13 @@ final class PayloadMedia {
      */
     static volatile java.util.function.BooleanSupplier meteredLink = () -> false;
 
+    /**
+     * Whether a talk started now asks for its sound alone (the service sets it: the remembered
+     * talk stage is Read, TalkStage.asksRendition). Read at every resolve, so it changes only at
+     * the next start of a talk, never mid-talk (spec 7.5).
+     */
+    static volatile java.util.function.BooleanSupplier talkAudio = () -> false;
+
     /** The payload's media-service capability attaches to a port of this name. */
     static final String PORT = "media";
 
@@ -45,7 +52,12 @@ final class PayloadMedia {
     }
 
     TrackAnswer resolveShortcut(String mediaId, boolean shuffle, long waitMs) throws Exception {
-        return TrackAnswer.parse(resolve(Collections.singletonList(mediaId), C.INDEX_UNSET, false, shuffle, waitMs));
+        return resolveShortcut(mediaId, shuffle, false, waitMs);
+    }
+
+    /** {@code soundOnly}: for a car (Driving Radio): a talk is its sound alone, as {@link #resolve} says. */
+    TrackAnswer resolveShortcut(String mediaId, boolean shuffle, boolean soundOnly, long waitMs) throws Exception {
+        return TrackAnswer.parse(resolve(Collections.singletonList(mediaId), C.INDEX_UNSET, false, shuffle, false, soundOnly, waitMs));
     }
 
     String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, long waitMs) throws Exception {
@@ -58,12 +70,24 @@ final class PayloadMedia {
 
     /** {@code video}: the caller says "play this as video" (a Movies or Shows page): the payload asks for the unfiltered queue directly. */
     String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, boolean shuffle, boolean video, long waitMs) throws Exception {
+        return resolve(mediaIds, startIndex, explicitPosition, shuffle, video, false, waitMs);
+    }
+
+    /**
+     * {@code soundOnly}: a car asked (readalong spec 7.4): every talk in the answer is its sound
+     * alone (the payload's {@code talkAudio}: the {@code ?stream=audio} rendition, kept under the
+     * content id's own cache key), whatever the phone's remembered talk stage. A car never shows
+     * a picture, so it never fetches one.
+     */
+    String resolve(List<String> mediaIds, int startIndex, boolean explicitPosition, boolean shuffle, boolean video,
+                   boolean soundOnly, long waitMs) throws Exception {
         JSONObject request = new JSONObject().put("op", "resolve").put("ids", new JSONArray(mediaIds));
         if (startIndex >= 0) request.put("startIndex", startIndex);
         if (explicitPosition) request.put("explicitPosition", true);
         if (shuffle) request.put("shuffle", true);
         if (video) request.put("video", true);
         if (meteredLink.getAsBoolean()) request.put("metered", true);
+        if (soundOnly || talkAudio.getAsBoolean()) request.put("talkAudio", true);
         return port.call(request.toString(), waitMs);
     }
 
@@ -328,6 +352,39 @@ final class PayloadMedia {
     /** One track's chapters: {ok, chapters:{chapters:[{startMs,endMs,title}], durationMs, provider}} or {ok, none:true}. */
     String trackChapters(String contentId, long waitMs) throws Exception {
         return port.call(new JSONObject().put("op", "track-chapters").put("id", contentId).toString(), waitMs);
+    }
+
+    /**
+     * One track's text (readalong): {ok, text, etag, from: kept|warm|network}, or {ok, none:true}
+     * (with routeMissing for a home older than the route); anchorRefused when a waiting anchor
+     * for it was refused by home.
+     */
+    String trackText(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "track-text").put("id", contentId).toString(), waitMs);
+    }
+
+    /**
+     * The preloader's warm of an item ahead: the payload fetches and keeps the text as for
+     * {@link #trackText}, but leaves anything said once (anchorRefused) for the item's real open.
+     */
+    String warmTrackText(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "track-text").put("id", contentId).put("warm", true).toString(), waitMs);
+    }
+
+    /** "The reading is here": {ok, sent:"now", timing}, {ok, sent:"queued"} or {ok:false, refused:true, why}. */
+    String textAnchor(String contentId, int block, long positionMs, String rev, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "text-anchor").put("id", contentId).put("block", block)
+                .put("positionMs", positionMs).put("rev", rev).toString(), waitMs);
+    }
+
+    /** One level of the text library ({@code path} is a text: id without its prefix): home's answer with ok. */
+    String textBrowse(String path, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "text-browse").put("path", path).toString(), waitMs);
+    }
+
+    /** The text library's first level: {ok, items:[{id, title, kind, count}]}. */
+    String textCollections(long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "text-collections").toString(), waitMs);
     }
 
     /** Waits for a payload to attach. True as soon as one has. */

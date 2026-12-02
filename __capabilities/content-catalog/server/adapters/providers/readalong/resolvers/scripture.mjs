@@ -2,6 +2,7 @@
 import { lookupReference, generateReference } from 'scripture-guide';
 import { listDirs, dirExists, listYamlFiles, loadContainedYaml, fileSignature, loadYamlFromPathAsync } from '#system/utils/FileIO.mjs';
 import path from 'path';
+import { foldWords, nameMatches } from '../../../../domain/text/nameMatch.mjs';
 
 /**
  * Volume to verse_id range mapping
@@ -227,6 +228,22 @@ function slugify(text) {
     .replace(/^-+|-+$/g, '');
 }
 
+/** Longest text sent to the reference parser. */
+const REFERENCE_MAX_CHARS = 40;
+
+/**
+ * A reference's shape: an optional book number, up to five book words, a chapter, an
+ * optional verse (":", "." or a space before it) and an optional range ("1 ne 3 7",
+ * "john 3:16–18", "doctrine and covenants 4", "genesis 1-3").
+ */
+const REFERENCE_SHAPE = /^(?:[1-4]\s*)?[\p{L}&][\p{L}&.'’\p{Pd}]*(?:\s+[\p{L}&][\p{L}&.'’\p{Pd}]*){0,4}\s*\d{1,3}(?:\s*[:.\s]\s*\d{1,3})?(?:\s*\p{Pd}\s*\d{1,3}(?:\s*:\s*\d{1,3})?)?$/u;
+
+/** Whether text may be a scripture reference (the parser is asked about nothing else). */
+function looksLikeReference(text) {
+  const t = String(text || '').trim();
+  return t.length > 0 && t.length <= REFERENCE_MAX_CHARS && REFERENCE_SHAPE.test(t);
+}
+
 /** Short forms people type for a book whose slug spells it out. */
 const BOOK_ALIASES = {
   'd-and-c': 'doctrine-and-covenants',
@@ -432,8 +449,8 @@ function headingDirCache(versionDir) {
 function headingEntry(data) {
   const firstVerse = Array.isArray(data) ? data[0] : data;
   return {
-    title: String(firstVerse?.headings?.title || '').toLowerCase(),
-    heading: String(firstVerse?.headings?.heading || '').toLowerCase()
+    titleWords: foldWords(firstVerse?.headings?.title),
+    headingWords: foldWords(firstVerse?.headings?.heading)
   };
 }
 
@@ -445,15 +462,19 @@ function chapterHeadings(chapter, dirCache = headingDirCache(chapter.versionDir)
   return entry;
 }
 
-/** Last resort: chapter heading titles that contain the query. */
+/**
+ * Last resort: chapters whose heading title or heading holds the query's words (whole
+ * words, the last perhaps typed in part: "in" is not the letters inside "Cain").
+ */
 function searchHeadings(index, text, take) {
-  const queryLower = text.toLowerCase();
+  const tokens = foldWords(text);
+  if (!tokens.length) return [];
   const results = [];
   const dirCaches = new Map();
   for (const chapter of index) {
     if (!dirCaches.has(chapter.versionDir)) dirCaches.set(chapter.versionDir, headingDirCache(chapter.versionDir));
-    const { title, heading } = chapterHeadings(chapter, dirCaches.get(chapter.versionDir));
-    if (title.includes(queryLower) || heading.includes(queryLower)) {
+    const { titleWords, headingWords } = chapterHeadings(chapter, dirCaches.get(chapter.versionDir));
+    if (nameMatches(titleWords, tokens) || nameMatches(headingWords, tokens)) {
       results.push(toResult(chapter));
       if (results.length >= take) break;
     }
@@ -626,42 +647,111 @@ export const ScriptureResolver = {
    * @param {string} [options.version] - Preferred text version (e.g., 'nirv')
    * @param {Object} [options.defaults] - Per-volume defaults from manifest
    * @param {number} [options.take=20] - Max results
-   * @returns {Array<{localId: string, title: string, volume: string}>}
+   * @param {boolean} [options.headingsOnly] - Search the chapter headings only
+   * @returns {Array<{localId: string, title: string, volume: string,
+   *   matchKind: 'reference'|'book'|'heading', verseId?: number}>} `verseId` only on the
+   *   first chapter of a reference that names a verse.
    */
   search(query, dataPath, options = {}) {
-    const { version, defaults = {}, take = 20 } = options;
+    const { version, defaults = {}, take = 20, headingsOnly = false } = options;
     const text = String(query || '').trim();
     if (!text) return [];
 
     const index = cachedChapterIndex(dataPath, version, defaults);
+    // The chapter headings alone (they follow the book rows of a book-name match).
+    if (headingsOnly) return searchHeadings(index, text, take).map(r => ({ ...r, matchKind: 'heading' }));
 
-    // 1. A full reference (scripture-guide only answers when a chapter is given,
-    // so words without a digit skip it: it costs ~30 ms of CPU per keystroke).
-    // A slug-style "abraham-1" is read as "abraham 1": followed by more words
-    // ("abraham-1 heading") the library spent ~11 s on it, synchronously.
+    // 1. A full reference. scripture-guide only answers when a chapter is given and
+    // costs ~30 ms of CPU per keystroke, so text without a reference's shape skips it.
     let ref = null;
-    if (/\d/.test(text)) {
-      try { ref = lookupReference(text.replace(/([a-z])-(\d)/gi, '$1 $2')); } catch { ref = null; }
+    // Any dash between a word and a number is read as a space ("alma-32", "1-nephi-3",
+    // "d&c—4"); ranges ("3:16–18") are digit-dash-digit and stay. Then the parser is
+    // asked only about text shaped like a reference: scripture-guide backtracks for
+    // seconds on other text ("abraham-1 heading" took 6.6 s, the event loop held).
+    // "JS-H" / "JS—M" are the parser's "jsh" / "jsm" (it knows no dashed form).
+    const refText = text
+      .replace(/(?<![\p{L}\p{N}])js\s*\p{Pd}\s*([hm])(?![\p{L}\p{N}])/giu, 'js$1')
+      .replace(/(\p{L})\p{Pd}(\d)/gu, '$1 $2').replace(/(\d)\p{Pd}(\p{L})/gu, '$1 $2');
+    if (looksLikeReference(refText)) {
+      try { ref = lookupReference(refText); } catch { ref = null; }
     }
     if (ref?.verse_ids?.length > 0) {
+      // A reference that names a verse ("John 3:16", "1 Nephi 3:7"): scripture-guide's
+      // canonical form carries a colon only then. The first chapter carries the verse id
+      // so the adapter can say which verse (and which text block) the result opens at.
+      const namesVerse = String(ref.ref || '').includes(':');
+      const firstVerseId = Number(ref.verse_ids[0]);
       const seen = new Set();
       const results = [];
       for (const verseId of ref.verse_ids) {
         const chapter = chapterContaining(index, Number(verseId));
         if (!chapter || seen.has(chapter.localId)) continue;
         seen.add(chapter.localId);
-        results.push(toResult(chapter));
+        const result = { ...toResult(chapter), matchKind: 'reference' };
+        if (namesVerse && results.length === 0 && Number(verseId) === firstVerseId) result.verseId = firstVerseId;
+        results.push(result);
         if (results.length >= take) break;
       }
       if (results.length > 0) return results;
     }
 
-    // 2. Book name, optionally followed by a chapter number.
+    // 2. Book name, optionally followed by a chapter number ("alma 32" when the
+    //    reference parser did not answer counts as a reference too).
     const byBook = searchByBookName(index, text);
-    if (byBook.length > 0) return byBook.slice(0, take).map(toResult);
+    if (byBook.length > 0) {
+      const kind = /\d\s*$/.test(text) ? 'reference' : 'book';
+      return byBook.slice(0, take).map(c => ({ ...toResult(c), matchKind: kind }));
+    }
 
     // 3. Fallback: chapter headings (handles non-standard references).
-    return searchHeadings(index, text, take);
+    return searchHeadings(index, text, take).map(r => ({ ...r, matchKind: 'heading' }));
+  },
+
+  /**
+   * The books a bare book name matches ("alma", "nephi"), one entry per book in canon
+   * order, with its chapter count in the searched version (spec 10.2 book row). Empty
+   * when the text names a chapter or no book.
+   * @param {string} query
+   * @param {string} dataPath
+   * @param {{version?: string, defaults?: Object}} [options]
+   * @returns {Array<{volume: string, book: string, textVersion: string, firstVerseId: number, chapters: number}>}
+   */
+  searchBooks(query, dataPath, options = {}) {
+    const { version, defaults = {} } = options;
+    const text = String(query || '').trim();
+    if (!text || /\d\s*$/.test(text)) return [];
+    const index = cachedChapterIndex(dataPath, version, defaults);
+    const books = new Map();
+    for (const ch of searchByBookName(index, text)) {
+      const key = `${ch.volume}/${ch.book}`;
+      const kept = books.get(key);
+      if (kept) {
+        kept.chapters += 1;
+        kept.firstVerseId = Math.min(kept.firstVerseId, ch.verseId);
+      } else {
+        books.set(key, { volume: ch.volume, book: ch.book, textVersion: ch.textVersion, firstVerseId: ch.verseId, chapters: 1 });
+      }
+    }
+    return [...books.values()].sort((a, b) => a.firstVerseId - b.firstVerseId);
+  },
+
+  /**
+   * Reads every chapter heading of the searched versions into the heading cache ahead of
+   * the first heading search (the text: source's boot warm-up), one chapter at a time,
+   * yielding after each: a cold heading search otherwise reads ~1,600 chapter files in
+   * one go on the request path.
+   * @param {string} dataPath
+   * @param {{version?: string, defaults?: Object, yieldToLoop?: () => Promise<void>}} [options]
+   * @returns {Promise<number>} chapters read
+   */
+  async warmHeadings(dataPath, options = {}) {
+    const { version, defaults = {}, yieldToLoop = () => new Promise(resolve => setImmediate(resolve)) } = options;
+    const index = cachedChapterIndex(dataPath, version, defaults);
+    for (const chapter of index) {
+      try { chapterHeadings(chapter); } catch { /* an unreadable chapter is skipped */ }
+      await yieldToLoop();
+    }
+    return index.length;
   },
 
   /**
@@ -691,6 +781,7 @@ export const ScriptureResolver = {
 
   VOLUME_RANGES,
   WATCHED_THRESHOLD,
+  buildChapterIndex,
   getVolumeFromVerseId,
   selectVersion,
   buildVersionedStorageKey

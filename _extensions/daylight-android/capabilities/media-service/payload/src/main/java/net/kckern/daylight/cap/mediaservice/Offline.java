@@ -45,6 +45,12 @@ final class Offline {
             if (whole && start + 1 < tracks.size()) start++;
             startMs = 0;
         }
+        // The phone's own place says when it was heard (the shell steps back by the time away, spec 5.9);
+        // home's place kept here for the next play (fromHome) carries no time of the phone's.
+        if (startMs > 0) {
+            JSONObject b = positions.get(tracks.get(start).id);
+            if (b != null && !b.optBoolean("fromHome", false)) tracks.get(start).lastPlayedAtMs = Math.max(0, b.optLong("observedAt", 0));
+        }
         return new Resolver.Resolved(tracks, start, Math.max(0, startMs), true);
     }
 
@@ -69,7 +75,8 @@ final class Offline {
             out.add(new Track(t.optString("id"), t.optString("url"), t.optString("title", "Untitled"),
                     t.optString("artist", ""), t.optString("album", ""), t.has("artUrl") ? t.optString("artUrl") : null,
                     t.optString("listId", ""), t.optLong("durationMs", 0), t.optString("fileVersion", ""))
-                    .longForm(t.optBoolean("longForm", false)));
+                    .longForm(t.optBoolean("longForm", false)).text(t.optString("textKind", "")));
+            if (t.optBoolean("picture", false)) out.get(out.size() - 1).picture();
         }
         return out;
     }

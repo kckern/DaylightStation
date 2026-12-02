@@ -1,6 +1,6 @@
 import express from 'express';
 import { asyncHandler, errorHandlerMiddleware } from '#system/http/middleware/index.mjs';
-import { streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
+import { statLocalFileResource, streamMediaResourceWithRanges } from '#system/http/streamFile.mjs';
 import { sendPlaceholderSvg } from '#system/proxy/placeholders.mjs';
 import { splatPath } from '#api/utils/wildcard.mjs';
 import { parseStreamParams } from '#shared-contracts/media/playerFeatures.mjs';
@@ -299,6 +299,7 @@ export function createProxyRouter(config = {}) {
   router.get('/local-content/stream/:type/*splat', asyncHandler(async (req, res) => {
     const type = req.params.type;
     const relativePath = splatPath(req);
+    if (req.query.stream === 'audio') return sendLocalContentAudio(req, res, type, relativePath);
     const result = await proxyMediaService.getLocalContentMedia({ type, mediaRef: relativePath });
     if (result.kind === 'unconfigured') {
       return res.status(503).json({ error: 'LocalContent adapter not configured' });
@@ -319,6 +320,38 @@ export function createProxyRouter(config = {}) {
       'Access-Control-Allow-Origin': '*',
     });
   }));
+
+  // A talk's sound alone (spec 7.6): the mp4's audio track stream-copied into a
+  // cached .m4a, same timeline as the mp4, served with ranges (Keep downloads it,
+  // Read plays it). Only talks have one.
+  async function sendLocalContentAudio(req, res, type, relativePath) {
+    if (type !== 'talk') return res.status(422).json({ error: 'no_audio_rendition' });
+    let resource = null;
+    try {
+      const file = await proxyMediaService.getLocalContentAudio({ type, mediaRef: relativePath });
+      if (file) resource = statLocalFileResource(file, { mimeType: 'audio/mp4' });
+    } catch (error) {
+      if (error?.code === 'INVALID_TALK_ID') return res.status(400).json({ error: 'invalid_talk_id' });
+      const fields = { type, path: relativePath, code: error?.code ?? null, error: error?.message || String(error) };
+      if (error?.code === 'RENDITION_FAILED_RECENTLY') {
+        // Already logged as text.rendition.failed when it failed; say when it will be tried again.
+        logger.debug?.('proxy.talk-audio.failed', fields);
+        res.set('Retry-After', String(Math.max(1, Math.ceil((Number(error.retryAfterMs) || 0) / 1000))));
+      } else {
+        logger.warn?.('proxy.talk-audio.failed', fields);
+        res.set('Retry-After', '30');
+      }
+      return res.status(503).json({ error: 'rendition_failed' });
+    }
+    if (!resource) return res.status(404).json({ error: 'Media file not found', type, path: relativePath });
+    return streamMediaResourceWithRanges(req, res, resource, {
+      // Derived and rebuilt when its mp4 changes: store, but always revalidate (ETag).
+      'Cache-Control': 'private, no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Access-Control-Allow-Origin': '*',
+    });
+  }
 
   router.use('/plex', resizePlexThumbnail, requiredPassthrough(
     passthroughHandlers.plex,
