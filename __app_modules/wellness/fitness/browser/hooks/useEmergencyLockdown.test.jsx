@@ -274,3 +274,75 @@ it('registers and clears an explicit unlock context before accepting its scan',a
   await act(async()=>{await result.current.clearUnlockContext();});
   expect(DaylightAPI).toHaveBeenCalledWith('api/v1/supervision/identity-context/unlock-context',{},'DELETE');
 });
+
+
+describe('useEmergencyLockdown read ordering', () => {
+  beforeEach(() => {
+    DaylightAPI.mockReset();
+    wsCallbacks.length = 0;
+    setSearch('');
+  });
+  afterEach(() => { vi.useRealTimers(); setSearch(ORIGINAL_SEARCH); });
+
+  it('release arrives while the mount GET is in flight -> stays released', async () => {
+    let resolveGet;
+    DaylightAPI.mockImplementation(() => new Promise((r) => { resolveGet = r; }));
+    const { result } = renderHook(() => useEmergencyLockdown());
+    await waitFor(() => expect(DaylightAPI).toHaveBeenCalled());
+    act(() => { emit({ topic: 'fitness.emergency.released', by: 'x', at: 1 }); });
+    const future = Math.floor(Date.now() / 1000) + 1800;
+    await act(async () => { resolveGet({ locked: true, lockedUntil: future, lockedBy: 'x' }); });
+    expect(result.current.phase).toBe('normal');
+    expect(result.current.lockedUntil).toBe(null);
+  });
+
+  it('a commit network failure plus a failed reconcile does not drop to normal, and keeps reading', async () => {
+    setSearch('?emergency=triggering');
+    vi.useFakeTimers();
+    const future = Math.floor(Date.now() / 1000) + 1800;
+    DaylightAPI
+      .mockRejectedValueOnce(new Error('network')) // commit POST
+      .mockRejectedValueOnce(new Error('network')) // reconcile GET
+      .mockRejectedValueOnce(new Error('network')) // retry 1
+      .mockResolvedValueOnce({ locked: true, lockedUntil: future, lockedBy: 'a' }); // retry 2
+    const { result } = renderHook(() => useEmergencyLockdown());
+    await act(async () => { await result.current.commit(); });
+    expect(result.current.phase).toBe('unconfirmed');
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(result.current.phase).toBe('unconfirmed');
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(result.current.phase).toBe('locked');
+    expect(result.current.lockedBy).toBe('a');
+  });
+
+  it('stops retrying on unmount', async () => {
+    setSearch('?emergency=triggering');
+    vi.useFakeTimers();
+    DaylightAPI.mockRejectedValue(new Error('network'));
+    const { result, unmount } = renderHook(() => useEmergencyLockdown());
+    await act(async () => { await result.current.commit(); });
+    const calls = DaylightAPI.mock.calls.length;
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    expect(DaylightAPI.mock.calls.length).toBe(calls);
+  });
+
+  it('a rejecting retry after a broadcast settled the state does not reschedule', async () => {
+    setSearch('?emergency=triggering');
+    vi.useFakeTimers();
+    let rejectRetry;
+    DaylightAPI
+      .mockRejectedValueOnce(new Error('network')) // commit POST
+      .mockRejectedValueOnce(new Error('network')) // reconcile GET
+      .mockImplementationOnce(() => new Promise((_, rej) => { rejectRetry = rej; })); // retry in flight
+    const { result } = renderHook(() => useEmergencyLockdown());
+    await act(async () => { await result.current.commit(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(DaylightAPI).toHaveBeenCalledTimes(3);
+    act(() => { emit({ topic: 'fitness.emergency.released', by: 'x', at: 1 }); });
+    await act(async () => { rejectRetry(new Error('late')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    expect(DaylightAPI).toHaveBeenCalledTimes(3);
+    expect(result.current.phase).toBe('normal');
+  });
+});

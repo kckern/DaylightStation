@@ -47,6 +47,17 @@ export default function EmergencyLockdownOverlay() {
   const { phase, lockedUntil, commit, dismissCeremony, release } = useIdentity();
 
   if (phase === 'normal') return null;
+  if (phase === 'unconfirmed') {
+    return (
+      <div className="emergency-overlay" role="alert" aria-label="Lock not confirmed">
+        <div className="emergency-vignette" />
+        <div className="emergency-stack">
+          <div className="emergency-headline">Couldn't confirm the lock</div>
+          <div className="emergency-subline">Checking again…</div>
+        </div>
+      </div>
+    );
+  }
   if (phase === 'triggering') {
     return (
       <TriggeringScreen

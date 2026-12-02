@@ -64,6 +64,19 @@ If the Home Assistant call fails, the lock does not strand the user behind a `LO
 while the equipment runs on: the failure compensates by clearing the lock and returning every
 screen to normal, and the failure is surfaced to the caller.
 
+### Read order and an unconfirmed commit
+
+The kiosk's reads of server state (mount, expiry re-check, commit reconcile) are
+ordered against live broadcasts: any `fitness.emergency.locked` / `released` event
+(or a confirmed local commit/release) that arrives while a read is in flight wins,
+and the late answer is dropped (log `emergency.stale_read_dropped`). So a release
+that lands during the mount read keeps the kiosk released.
+
+If `commit` fails on the network and the follow-up read fails too, the commit may
+still have landed, so the phase becomes `unconfirmed` (never `normal`): the overlay
+reads "Couldn't confirm the lock" and the hook re-reads every 3 s until a read
+answers (locked or normal) or a broadcast settles it. Retries stop on unmount.
+
 A lockdown is also a **session end**. The normal end-of-session path never runs while the kiosk
 is locked out, so committing a lockdown finalizes every active workout session and fires each
 session's recap — done in the background so it never delays the screens flipping to `LOCKED`.

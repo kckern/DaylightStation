@@ -19,6 +19,11 @@ const TOPICS = [
 export const PHASE_NORMAL = 'normal';
 export const PHASE_TRIGGERING = 'triggering';
 export const PHASE_LOCKED = 'locked';
+// A commit was sent but neither it nor the follow-up read answered: the server
+// may or may not be locked. Never shown as normal; re-read until something answers.
+export const PHASE_UNCONFIRMED = 'unconfirmed';
+export const UNCONFIRMED_WORDS = "Couldn't confirm the lock";
+const RECONCILE_RETRY_MS = 3000;
 
 /**
  * Read the dev/test seam from the URL: ?emergency=triggering|locked forces the
@@ -66,6 +71,28 @@ export function useEmergencyLockdown() {
 
   // Mirror phase into a ref so async callbacks read the latest value without
   // being re-created on every transition.
+  // Read ordering: every WS lock/release (and confirmed local action) bumps this
+  // counter. A read remembers the value when it was issued and is dropped if the
+  // counter moved while it was in flight — the newer event outranks its answer.
+  const eventSeqRef = useRef(0);
+  const reconcileTimerRef = useRef(null);
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      if (reconcileTimerRef.current) clearTimeout(reconcileTimerRef.current);
+    };
+  }, []);
+  const stopReconcile = useCallback(() => {
+    if (reconcileTimerRef.current) { clearTimeout(reconcileTimerRef.current); reconcileTimerRef.current = null; }
+  }, []);
+  const markEvent = useCallback((source) => {
+    eventSeqRef.current += 1;
+    stopReconcile();
+    return source;
+  }, [stopReconcile]);
+
   const phaseRef = useRef(phase);
   useEffect(() => { phaseRef.current = phase; }, [phase]);
 
@@ -128,10 +155,15 @@ export function useEmergencyLockdown() {
       return;
     }
     let cancelled = false;
+    const startSeq = eventSeqRef.current;
     (async () => {
       try {
         const res = await DaylightAPI(EMERGENCY_PATH);
         if (cancelled) return;
+        if (eventSeqRef.current !== startSeq) {
+          logger().info('emergency.stale_read_dropped', { source: 'mount', locked: !!res?.locked });
+          return;
+        }
         if (res?.persistent) setSupervisionEnabled(true);
         if (res && res.locked) {
           setPhase(PHASE_LOCKED);
@@ -155,9 +187,11 @@ export function useEmergencyLockdown() {
       if (!msg || !msg.topic) return;
       switch (msg.topic) {
         case 'fitness.emergency.locked':
+          markEvent('ws-locked');
           enterLocked(msg.lockedUntil ?? null, msg.lockedBy ?? null);
           break;
         case 'fitness.emergency.released':
+          markEvent('ws-released');
           logger().info('emergency.released', { by: msg.by ?? null, at: msg.at ?? null });
           enterNormal('ws-released');
           break;
@@ -170,7 +204,7 @@ export function useEmergencyLockdown() {
       }
     });
     return () => { try { unsub(); } catch { /* noop */ } };
-  }, [enterLocked, enterNormal, triggerCeremony]);
+  }, [enterLocked, enterNormal, triggerCeremony, markEvent]);
 
   // --- Locked expiry timer --------------------------------------------------
   useEffect(() => {
@@ -181,8 +215,13 @@ export function useEmergencyLockdown() {
     const MAX_DELAY = 2147483647;
     const ms = Math.min(MAX_DELAY, Math.max(0, lockedUntil * 1000 - Date.now()));
     const t = setTimeout(async () => {
+      const startSeq = eventSeqRef.current;
       try {
         const res = await DaylightAPI(EMERGENCY_PATH);
+        if (eventSeqRef.current !== startSeq) {
+          logger().info('emergency.stale_read_dropped', { source: 'expiry', locked: !!res?.locked });
+          return;
+        }
         if (!res || !res.locked) {
           logger().info('emergency.expired', { lockedUntil });
           enterNormal('expiry');
@@ -202,10 +241,39 @@ export function useEmergencyLockdown() {
   }, [phase, lockedUntil, enterNormal]);
 
   // --- Actions --------------------------------------------------------------
+  // Keep re-reading the server until one read answers (or a WS event settles it).
+  const reconcileUntilKnown = useCallback(() => {
+    stopReconcile();
+    const attempt = async () => {
+      reconcileTimerRef.current = null;
+      if (unmountedRef.current) return;
+      const startSeq = eventSeqRef.current;
+      try {
+        const st = await DaylightAPI(EMERGENCY_PATH);
+        if (unmountedRef.current) return;
+        if (eventSeqRef.current !== startSeq) {
+          logger().info('emergency.stale_read_dropped', { source: 'reconcile', locked: !!st?.locked });
+          return; // a WS event arrived and already settled the state
+        }
+        if (st && st.locked) {
+          enterLocked(st.lockedUntil ?? null, st.lockedBy ?? null);
+        } else {
+          enterNormal('reconciled');
+        }
+      } catch (err) {
+        if (unmountedRef.current || eventSeqRef.current !== startSeq) return; // settled by a broadcast
+        logger().warn('emergency.reconcile_retry', { message: err?.message ?? null, retryMs: RECONCILE_RETRY_MS });
+        if (!unmountedRef.current) reconcileTimerRef.current = setTimeout(attempt, RECONCILE_RETRY_MS);
+      }
+    };
+    reconcileTimerRef.current = setTimeout(attempt, RECONCILE_RETRY_MS);
+  }, [enterLocked, enterNormal, stopReconcile]);
+
   const commit = useCallback(async () => {
     try {
       const res = await DaylightAPI(`${EMERGENCY_PATH}/commit`, {}, 'POST');
       if (res && res.locked) {
+        markEvent('commit');
         enterLocked(res.lockedUntil ?? null, res.lockedBy ?? null);
         logger().info('emergency.committed', { lockedUntil: res.lockedUntil, lockedBy: res.lockedBy });
         return { locked: true };
@@ -216,19 +284,26 @@ export function useEmergencyLockdown() {
       // Don't blindly drop to normal: the server-side abuse fallback may have
       // already locked. Reconcile against authoritative server state first.
       logger().warn('emergency.commit_failed', { message: err?.message ?? null });
+      const startSeq = eventSeqRef.current;
       try {
         const st = await DaylightAPI(EMERGENCY_PATH);
+        if (eventSeqRef.current !== startSeq) return { locked: phaseRef.current === PHASE_LOCKED };
         if (st && st.locked) {
           enterLocked(st.lockedUntil ?? null, st.lockedBy ?? null);
           return { locked: true };
         }
       } catch (reconcileErr) {
         logger().warn('emergency.commit_reconcile_failed', { message: reconcileErr?.message ?? null });
+        // Unknown: the commit may have landed. Never claim normal; keep reading.
+        setPhase(PHASE_UNCONFIRMED);
+        logger().warn('emergency.unconfirmed', { words: UNCONFIRMED_WORDS });
+        reconcileUntilKnown();
+        return { locked: false, unconfirmed: true };
       }
       enterNormal('commit-failed');
       return { locked: false };
     }
-  }, [enterLocked, enterNormal]);
+  }, [enterLocked, enterNormal, markEvent, reconcileUntilKnown]);
 
   const abort = useCallback(async () => {
     try {
@@ -253,6 +328,7 @@ export function useEmergencyLockdown() {
       const res = await DaylightAPI(`${EMERGENCY_PATH}/release`, {}, 'POST');
       const released = !!(res && res.released);
       if (released) {
+        markEvent('release');
         logger().info('emergency.released', { by: 'local-scan' });
         enterNormal('release-confirmed');
       } else {
@@ -263,7 +339,7 @@ export function useEmergencyLockdown() {
       logger().warn('emergency.release_failed', { message: err?.message ?? null });
       return { released: false };
     }
-  }, [enterNormal]);
+  }, [enterNormal, markEvent]);
 
   const beginUnlockContext = useCallback(async () => {
     const context = await DaylightAPI('api/v1/supervision/identity-context', {purpose:'unlock'}, 'POST');
