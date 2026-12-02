@@ -57,6 +57,15 @@ function shownTo(userId, assignments) {
 /** A piece as the desk answers it: its own queue stays on the server (the child's review line carries it). */
 const strip = ({ dueReviews: _queue, ...piece }) => piece;
 
+const isPlain = (value) => value != null && typeof value === 'object' && !Array.isArray(value);
+/** Config layers merge deeply, as the kiosk's resolveLearnPlan does: a piece's partial `silver` keeps the household's other keys. */
+function deepMerge(base, layer) {
+  if (!isPlain(layer)) return base;
+  const out = { ...base };
+  for (const [key, value] of Object.entries(layer)) out[key] = isPlain(value) && isPlain(out[key]) ? deepMerge(out[key], value) : value;
+  return out;
+}
+
 /**
  * A child's due reviews across pieces for today: each piece's queue oldest due day first, the pieces in order of their
  * oldest due day, taken one from each in turn (round robin) and capped at `left` (what remains of the household day's two).
@@ -105,11 +114,14 @@ export class GetPianoDesk {
     if (!segments.length) return null;
     const sheetmusic = this.#configProjection.raw?.()?.sheetmusic;
     const learn = sheetmusic?.learn;
-    // The learner's own testOutFirst (`sheetmusic.learners.<id>`, Stage 6) over the household's, as the kiosk layers it.
-    const own = learnerCertification(sheetmusic?.learners, userId);
-    const certification = own ? { ...(learn?.certification ?? {}), ...own } : learn?.certification;
-    // The Gold ladder's speeds, household then piece (`pieces.<scoreId>`), as the kiosk resolves them.
+    // Certification layers as the kiosk merges them: household, then the piece (`pieces.<scoreId>`), then the
+    // learner's own testOutFirst (`sheetmusic.learners.<id>`). The kiosk's category layer is keyed by the score
+    // listing's category, which a saved record does not carry, so a category-level certification is not seen here.
     const piece = learn?.pieces?.[scoreId];
+    const own = learnerCertification(sheetmusic?.learners, userId);
+    const layered = [learn?.certification, piece?.certification, own].filter(Boolean);
+    const certification = layered.length ? layered.reduce(deepMerge, {}) : undefined;
+    // The Gold ladder's speeds, household then piece, as the kiosk resolves them.
     const goldLadder = { tempos: piece?.goldTempos ?? learn?.goldTempos, minBpm: piece?.minBpm ?? learn?.minBpm };
     // Freshness's rollout day: household-only, as the kiosk resolves it.
     const freshness = learn?.freshness;

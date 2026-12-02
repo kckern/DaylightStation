@@ -754,7 +754,10 @@ miss (or any earlier take on it) opens the ladder at the right hand, left hand, 
 then the check. `sheetmusic.learn.certification.testOutFirst: false` restores the old
 order. **Per learner** (Stage 6): `sheetmusic.learners.<id>.testOutFirst: true | false` sets it for one learner, over
 the household and the piece (`learnerCertification` in `shared/music/learnCoach.mjs`, fed to `resolveLearnPlan` as its
-`user` layer by `learnUserLayer`; the home desk applies the same entry, so its next step agrees with the drill). A
+`user` layer by `learnUserLayer`; the home desk applies the same entry over the household and the piece
+(`pieces.<scoreId>.certification`, merged deeply), so its next step agrees with the drill. The desk cannot see a
+category-level certification: the kiosk keys `categories.<name>` by the score listing's category, which a saved record
+does not carry, so set a learner- or piece-level value when the desk must agree). A
 learner who reads slowly or is new to the hands together opens every new passage on the right hand. **Why not
 placement:** the durable PianoChallenge profile (`PianoChallengeProfileService`, `pianoChallenge.startLevel` in the
 learner's piano preferences) holds one id from the household's game-gate repertoire, written by the PianoChallenge

@@ -58,6 +58,17 @@ test('the next untouched passage opens where the learner\'s own testOutFirst say
   assert.equal(theirs.next.skill, 'right');
 });
 
+test('a piece-level certification reaches the desk, deep-merged under the learner\'s own, as the kiosk layers it', () => {
+  const r = record({ learn: { segments, passages: { 'm0-4': { complete: true } } } });
+  const learn = { certification: { silver: { passage: { cleanliness: 1, checkPasses: 2 } } },
+    pieces: { [SCORE]: { certification: { testOutFirst: false, silver: { stallSeconds: 40 } } } } };
+  const viaPiece = deskFor({ a: [{ scoreKey: KEY, record: r }] }, { sheetmusic: { learn } }).execute().players[0].piece;
+  assert.equal(viaPiece.next.skill, 'right');
+  // The learner's own testOutFirst still wins over the piece's.
+  const learnerWins = deskFor({ a: [{ scoreKey: KEY, record: r }] }, { sheetmusic: { learn, learners: { A: { testOutFirst: true } } } }).execute().players[0].piece;
+  assert.equal(learnerWins.next.skill, 'silver');
+});
+
 test('skips records that have no passage plan or no known score', () => {
   const noPlan = { scoreKey: KEY, record: record({ learn: {} }) };
   const unknown = { scoreKey: 'files-gone-mxl', record: record({ updatedAt: '2027-01-01T00:00:00Z' }) };
