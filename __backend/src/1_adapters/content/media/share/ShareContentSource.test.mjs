@@ -280,6 +280,16 @@ describe('a direct share (a Libby book): the container plays its own resumable p
     expect(await src.resolvePlayables('share:s0123456789ab')).toEqual([parts[1]]);
   });
 
+  it('a one-playable stream whose source throws on listing it still plays that item (a container that throws stays empty)', async () => {
+    const leaf = make({ stream: parts[1] });
+    leaf.resolvePlayables.mockRejectedValue(new Error('not a container'));
+    expect(await leaf.src.resolvePlayables('share:s0123456789ab')).toEqual([parts[1]]);
+    expect(leaf.logger.warn).toHaveBeenCalledWith('share.stream.resolve-failed', expect.objectContaining({ jobId: 's0123456789ab' }));
+    const shelf = make();
+    shelf.resolvePlayables.mockRejectedValue(new Error('loan returned'));
+    expect(await shelf.src.resolvePlayables('share:s0123456789ab')).toEqual([]);
+  });
+
   it('an audio stream on the phone is not refused (the phone guard is for fetched jobs)', async () => {
     const { src, logger } = make({ stream: parts[0] });
     expect(await src.getItem('share:s0123456789ab')).toBe(parts[0]);

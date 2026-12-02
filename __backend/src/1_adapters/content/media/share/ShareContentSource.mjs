@@ -227,8 +227,9 @@ export class ShareContentSource {
     try {
       playables = (await this.#resolvePlayables(job.streamContentId)) ?? [];
     } catch (error) {
+      // A source may throw when asked to list a single item; the stream item itself still decides below
+      // (a container that throws there too stays empty).
       this.#logger.warn?.('share.stream.resolve-failed', { jobId: job.id, error: error.message });
-      return [];
     }
     if (playables.length) return playables;
     const stream = await this.#streamOf(job);
