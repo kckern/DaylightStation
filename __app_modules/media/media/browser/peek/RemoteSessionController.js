@@ -36,9 +36,9 @@ const ACTUAL_TICK_MS = 1000;
 // the receiver has accepted the Play (media-app-technical §§4.3, 6.4).
 const PLAY_PUBLICATION_WINDOW_MS = 5_500;
 const QUEUE_PUBLICATION_WINDOW_MS = 5_500;
-// How long a queue edit stays undoable from the shown order (the outcome's
-// Undo is offered for 10 s; a little slack for the round trip).
-const QUEUE_EDIT_LOG_MS = 15_000;
+// How long an item action (and so a queue edit) can be undone: the outcome's
+// Undo window, and how long an edit stays in the log its Undo is shown from.
+const UNDO_WINDOW_MS = 10_000;
 // Intents that belong to the item playing, reset when it changes.
 const ITEM_SCOPED_CONTROLS = ['seek', 'tracks', 'quality'];
 
@@ -428,17 +428,18 @@ export function createRemoteSessionController({
   // reports that order. Each edit steps from the open intent's order and each
   // is sent (not serialized: every move counts).
   const QUEUE_EDITS = new Set(['reorder', 'remove', 'clear']);
-  // The recent edits, oldest first: `{ operationId, base, edit, at }`, `base`
-  // being the order each stepped from. An Undo replays the screen's own
+  // The recent edits, oldest first: `{ operationId, base, edit, expiresAt }`,
+  // `base` being the order each stepped from. An Undo replays the screen's own
   // undo (it restores the queue before that edit, then re-applies the later
   // ones, session/undoLedger.js + itemActionOwner.js): the order shown is that
-  // edit's base with the later edits applied again. Kept for the undo window.
+  // edit's base with the later edits applied again. Each is kept for its Undo
+  // window (`expiresAt`, the outcome's: tappedAt + UNDO_WINDOW_MS).
   let editLog = [];
-  const openQueueEdit = (edit, post, operationId = null) => {
+  const openQueueEdit = (edit, post, operationId = null, expiresAt = nowFn() + UNDO_WINDOW_MS) => {
     const snap = snapshot();
     const base = store.valueOr(deviceId, 'queue', queueOf(snap));
     const at = nowFn();
-    editLog = [...editLog.filter((e) => at - e.at < QUEUE_EDIT_LOG_MS), { operationId, base, edit, at }];
+    editLog = [...editLog.filter((e) => e.expiresAt > at), { operationId, base, edit, expiresAt }];
     return store.open(deviceId, 'queue', { ...CONTROL_SPECS.queue, value: queueEditTarget(snap, base, edit), send: post });
   };
   // An insertion or a replacement this controller sends (Add, Play next, Play
@@ -449,8 +450,10 @@ export function createRemoteSessionController({
     store.reset(deviceId, 'queue');
     return post();
   };
-  // The order an Undo of the logged edit at `index` leaves, rebasing the later
-  // edits onto it (they then step from the order without the undone edit).
+  // The order an Undo of the logged edit at `index` leaves, and the log as it
+  // would be once the screen takes it (the later edits rebased onto that
+  // order). Nothing changes here: the caller commits `log` only when the
+  // screen accepts the Undo, so a refused one leaves every base as it was.
   const undoTarget = (index) => {
     const snap = snapshot();
     const undone = editLog[index];
@@ -460,9 +463,12 @@ export function createRemoteSessionController({
       order = queueEditTarget(snap, order, e.edit);
       return rebased;
     });
-    editLog = [...editLog.slice(0, index), ...later];
-    // The restored row (a removed or moved one) carries the intent ring.
-    return { ...order, edited: undone.edit.kind === 'clear' ? null : (undone.edit.queueItemId ?? undone.edit.from ?? null) };
+    return {
+      // The restored row (a removed or moved one) carries the intent ring.
+      value: { ...order, edited: undone.edit.kind === 'clear' ? null : (undone.edit.queueItemId ?? undone.edit.from ?? null) },
+      undone,
+      log: [...editLog.slice(0, index), ...later],
+    };
   };
 
   const observeQueueAdd = (input) => {
@@ -548,13 +554,14 @@ export function createRemoteSessionController({
       const post = () => send('POST', `${base}/queue/item-action`, {
         kind: command.kind, item: command.item, collectionItems: command.collectionItems,
         operationId: command.operationId, tappedAt: command.tappedAt, clearRest: command.clearRest, queueItemId: command.queueItemId,
-      }, 'item-action').then(result => ({ ...result, operationId: command.operationId, expiresAt: command.tappedAt + 10000 }));
+      }, 'item-action').then(result => ({ ...result, operationId: command.operationId, expiresAt: command.tappedAt + UNDO_WINDOW_MS }));
       // A queue edit through the item-action route (Remove, Clear, with its Undo) is a queue intent too.
       if (!QUEUE_EDITS.has(command?.kind)) return queueChange(post);
       return openQueueEdit(
         { kind: command.kind, queueItemId: command.queueItemId, from: command.from, to: command.to, items: command.items },
         post,
         command.operationId ?? null,
+        Number.isFinite(command.tappedAt) ? command.tappedAt + UNDO_WINDOW_MS : nowFn() + UNDO_WINDOW_MS,
       );
     },
     undo: (operationId) => {
@@ -570,17 +577,22 @@ export function createRemoteSessionController({
       // once and any later edit still holds; it closes on the screen's report
       // of that order. A screen that refuses (a later edit already applied:
       // UNDO_SUPERSEDED) contradicts it, which puts its order back with words.
-      const value = undoTarget(index);
+      const plan = undoTarget(index);
+      const logAtUndo = editLog;
       const result = run();
       store.open(deviceId, 'queue', {
         ...CONTROL_SPECS.queue,
-        value,
+        value: plan.value,
         send: () => result.then((r) => {
           if (r?.ok === false) {
             const error = new Error(r.reason ?? r.code ?? 'undo-refused');
             if (r.code) error.code = r.code;
             throw error;
           }
+          // Taken: the later edits now step from the order without the undone
+          // one. (Should an edit have been logged meanwhile, only the undone
+          // entry is dropped.)
+          editLog = editLog === logAtUndo ? plan.log : editLog.filter((e) => e !== plan.undone);
           return r;
         }),
       }).catch(() => { /* the Undo's caller gets `result` itself */ });

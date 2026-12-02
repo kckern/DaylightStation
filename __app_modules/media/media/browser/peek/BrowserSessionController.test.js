@@ -213,4 +213,27 @@ describe('BrowserSessionController queue edits (intent store)', () => {
     ]);
     intentStore.destroy();
   });
+
+  it('an insertion sent from here ends an open edit quietly', async () => {
+    const { createIntentStore } = await import('./intent.js');
+    const correlator = { send: vi.fn(() => new Promise(() => {})) };
+    const items = ['One', 'Two', 'Three'].map((title, i) => ({ queueItemId: `q${i + 1}`, contentId: `plex:${i + 1}`, title }));
+    const fleet = fleetStore({ state: 'playing', currentItem: { contentId: 'plex:1' }, queue: { items, currentIndex: 0 }, config: {} });
+    const intentStore = createIntentStore({ fleetStore: fleet, nameOf: () => 'Phone', setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    const controller = createBrowserSessionController({
+      deviceId: 'browser:target', callerDeviceId: 'browser:caller', fleetStore: fleet, correlator, intentStore,
+    });
+    for (const insert of [
+      () => controller.queue.playNext({ contentId: 'plex:9' }),
+      () => controller.queue.addUpNext({ contentId: 'plex:9' }),
+      () => controller.queue.add({ contentId: 'plex:9' }),
+      () => controller.queue.playNow({ contentId: 'plex:9' }),
+    ]) {
+      controller.queue.reorder({ from: 'q2', to: 'q3' });
+      expect(intentStore.view('browser:target', 'queue').showIntent).toBe(true);
+      insert();
+      expect(intentStore.view('browser:target', 'queue')).toMatchObject({ showIntent: false, state: 'idle', cue: null });
+    }
+    intentStore.destroy();
+  });
 });

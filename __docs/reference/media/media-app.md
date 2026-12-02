@@ -330,7 +330,9 @@ send, words })`; adopting another control is that call plus its tolerance.
     change" (Android `afterMove` / `afterRemove`). Remove and Clear still go
     through the item-action route and the one outcome system with its Undo.
     **An Undo of an edit is itself the newest queue intent**: the controller
-    keeps the recent edits (15 s, each with the order it stepped from) and
+    keeps the recent edits (each for its Undo window, tap + 10 s, with the
+    order it stepped from; the log is rebased only once the screen takes an
+    Undo, so a refused one leaves it as it was) and
     shows what the screen's undo does: that edit's starting order with the
     later edits applied again (`session/undoLedger.js` restores, the owner
     re-applies). Remove q3, Remove q4, Undo q3 shows q3 back and q4 still gone

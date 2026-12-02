@@ -46,7 +46,7 @@ function withReportedCurrent(asked, reported) {
   return at < 0 || at === asked.currentIndex ? asked : { ...asked, currentIndex: at };
 }
 
-const REPEAT_NEXT ={ off: 'all', all: 'one', one: 'off' };
+const REPEAT_NEXT = { off: 'all', all: 'one', one: 'off' };
 const REPEAT_LABEL = { off: 'Repeat off', all: 'Repeat all', one: 'Repeat one' };
 
 // Remote queue/config ops resolve on the device-ack and can reject on ack

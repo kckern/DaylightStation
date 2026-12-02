@@ -256,6 +256,33 @@ describe('Remove and Clear (M20)', () => {
     expect(screen.getByTestId('queue-edit-words')).toHaveTextContent("Office didn't take that change");
   });
 
+  it('after a refused Undo of the older Remove, an Undo of the newer closes with no words', async () => {
+    renderQueue();
+    press('remove', 'q3');
+    press('remove', 'q4');
+    await flush();
+    await ack('cmd-1', T0 + 50);
+    await ack('cmd-2', T0 + 60);
+    await report({ items: byIds('q1', 'q2', 'q5') }, T0 + 80);
+    const older = outcomes.recordLocal.mock.calls[0][0].undo;
+    await act(async () => { older.run(older.operationId).catch(() => {}); });
+    await flush();
+    await ack('cmd-3', T0 + 100, false);
+    await flush();
+    await report({ items: byIds('q1', 'q2', 'q5') }, T0 + 200);
+    // The refusal leaves the record of what each edit stepped from untouched,
+    // so the newer Undo shows only its own row back.
+    const newer = outcomes.recordLocal.mock.calls[1][0].undo;
+    await act(async () => { newer.run(newer.operationId).catch(() => {}); });
+    expect(rowIds()).toEqual(['q1', 'q2', 'q4', 'q5']);
+    await flush();
+    await ack('cmd-4', T0 + 300);
+    await report({ items: byIds('q1', 'q2', 'q4', 'q5') }, T0 + 400);
+    expect(intents.view('office', 'queue').state).toBe('idle');
+    expect(screen.queryByTestId('queue-edit-words')).toBeNull();
+    expect(rowIds()).toEqual(['q1', 'q2', 'q4', 'q5']);
+  });
+
   it('a refused Remove puts the row back with words', async () => {
     renderQueue();
     press('remove', 'q3');
