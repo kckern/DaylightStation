@@ -219,8 +219,10 @@ class QueuePlayer extends ForwardingPlayer {
 
     /**
      * A controller's replace: the item playing in another form (the same id) is swapped in place
-     * (QueueController.replaceNow, playing on where it was); anything else is a remove and an add
-     * through the queue. Never the player's raw replace, which the queue would not know about.
+     * (QueueController.replaceNow, playing on where it was). Anything else is approximate: remove,
+     * then add with queue semantics (the add lands where the queue puts a controller's add, as Play
+     * next or Add to queue, not necessarily at {@code fromIndex}). Never the player's raw replace,
+     * which the queue would not know about.
      */
     @Override public void replaceMediaItem(int index, MediaItem item) { replaceMediaItems(index, index + 1, Collections.singletonList(item)); }
 

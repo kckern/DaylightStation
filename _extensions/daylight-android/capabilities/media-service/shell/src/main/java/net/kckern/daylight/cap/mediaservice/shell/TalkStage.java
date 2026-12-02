@@ -101,7 +101,21 @@ final class TalkStage {
      * the wish changes.
      */
     static boolean serviceTrackOn(boolean talk, boolean pictureWanted) {
-        return !talk || pictureWanted;
+        return serviceTrackOn(talk, pictureWanted, false);
+    }
+
+    /** As above; {@code pictureFailed}: the talk's picture could not be decoded, so its sound plays on alone until Try again. */
+    static boolean serviceTrackOn(boolean talk, boolean pictureWanted, boolean pictureFailed) {
+        return !talk || (pictureWanted && !pictureFailed);
+    }
+
+    /**
+     * Whether a transition is a talk swapped to another form of itself (Show picture over the sound
+     * alone: QueueController.replaceNow): the playlist changed and the item is the one that was
+     * playing. Not a new start: no preload meter, no radio handoff reset, no new queue.
+     */
+    static boolean isSwap(boolean playlistChanged, String previousId, String newId) {
+        return playlistChanged && previousId != null && !previousId.isEmpty() && previousId.equals(newId);
     }
 
     /** What Now playing tells the service: its picture is wanted while a picture stage shows it on an attached surface. */

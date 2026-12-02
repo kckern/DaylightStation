@@ -1276,13 +1276,13 @@ public class NowPlayingActivity extends Activity {
         if (c == null || !c.isConnected() || remote() || !isTalk(item)) return;
         boolean shown = surfaceOn == c && talkShown(item) != TalkStage.Mode.READ;
         if (!TalkStage.keepsSound(error.errorCode, shown, pictureFailed(item))) return;
+        // The service owns the recovery (track off, then prepare): this screen only asks for it.
+        if (!DaylightMediaService.recoverTalkPicture(item.mediaId)) return;
         pictureFailedFor = item.mediaId;
         pictureAskedAt = -1;
         Log.w(TAG, "now playing: a talk's picture failed (" + error.getErrorCodeName() + "); the sound goes on");
         note("player.talk-picture-error", "code", error.getErrorCodeName());
         syncVideoTrack(c);
-        c.prepare();
-        c.play();
     }
 
     /** The first frame after Show picture: {@code text.picture} with how long it took (spec 15: 1 s). */
@@ -1419,6 +1419,7 @@ public class NowPlayingActivity extends Activity {
         if (c == null || !c.isConnected()) return;
         // A talk's picture given up while its sound went on: the track again, nothing else restarted.
         if (pictureFailed(c.getCurrentMediaItem())) {
+            DaylightMediaService.retryTalkPicture(pictureFailedFor);
             pictureFailedFor = "";
             note("player.video-retry", "talk", true);
             videoStage.tryAgain();

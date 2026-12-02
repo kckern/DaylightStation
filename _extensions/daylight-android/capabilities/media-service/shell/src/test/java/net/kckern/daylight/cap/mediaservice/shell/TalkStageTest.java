@@ -159,4 +159,18 @@ public class TalkStageTest {
         assertEquals(androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, TalkStage.DECODER_FIRST);
         assertEquals(androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, TalkStage.DECODER_LAST);
     }
+
+    @Test public void aPictureThatFailedKeepsItsTrackOffUntilTryAgain() {
+        assertFalse(TalkStage.serviceTrackOn(true, true, true));
+        assertTrue(TalkStage.serviceTrackOn(true, true, false));
+        assertTrue("a film is never a talk's failure", TalkStage.serviceTrackOn(false, false, true));
+    }
+
+    @Test public void theSwapIsTheSameItemOnAChangedPlaylist() {
+        assertTrue(TalkStage.isSwap(true, "talk:a/b/1", "talk:a/b/1"));
+        assertFalse("the next item", TalkStage.isSwap(true, "talk:a/b/1", "talk:a/b/2"));
+        assertFalse("a seek back to the same item, or repeat", TalkStage.isSwap(false, "talk:a/b/1", "talk:a/b/1"));
+        assertFalse("nothing played before", TalkStage.isSwap(true, "", ""));
+        assertFalse(TalkStage.isSwap(true, null, "talk:a/b/1"));
+    }
 }

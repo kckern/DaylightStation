@@ -668,7 +668,10 @@ detach and before it lets its controller go (`TalkStage.pictureWanted`); the ser
 track on only while it is wanted, and a controller that disconnects without saying so counts as
 `off`. Now playing logs `player.talk-video-track {on}` when its wish changes. A decoder failure while the picture shows gives
 the picture up for that item ("Couldn't play the picture · Try again") and plays the sound on
-(`TalkStage.keepsSound`, `player.talk-picture-error`). With Read remembered, the next start of a
+(`TalkStage.keepsSound`, `player.talk-picture-error`): Now playing asks, and the service gives the
+picture up (`DaylightMediaService.recoverTalkPicture`: its track off, then a prepare) until Try again
+(`retryTalkPicture`). The swap to the picture is not a new start: the service skips its item-change
+work and the playlist-change reset on that same-id transition (`TalkStage.isSwap`). With Read remembered, the next start of a
 talk asks for its sound alone: the resolve request carries `talkAudio` (`PayloadMedia.talkAudio`
 from the remembered stage) and the payload swaps each picture track for
 `Track.withRendition()` (the same URL with `?stream=audio`, MIME `audio/mp4`, no picture); never
