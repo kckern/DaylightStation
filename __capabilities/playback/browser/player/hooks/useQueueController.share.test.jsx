@@ -39,4 +39,23 @@ describe('useQueueController and a share', () => {
     await waitFor(() => expect(result.current.playQueue).toHaveLength(3));
     expect(result.current.playQueue.every((i) => i.share === undefined)).toBe(true);
   });
+
+  it('a shared book from a cold screen (queue= with shareJob, no op): the whole container, resuming where it was', async () => {
+    const parts = ['1', '2', '3'].map((n) => ({ id: `libby:part/${n}`, contentId: `libby:part/${n}`, mediaType: 'audio' }));
+    DaylightAPI.mockResolvedValueOnce({ items: parts, startIndex: 1 });
+    const { result } = renderHook(() => useQueueController({ queue: { contentId: 'libby:loan/1/2', shareJob: 's000000000001', shareResume: '1' } }));
+    // From the part the book is at (the queue's startIndex), never the one item a single share would be.
+    await waitFor(() => expect(result.current.playQueue.map((i) => i.contentId)).toEqual(['libby:part/2', 'libby:part/3']));
+    expect(DaylightAPI).toHaveBeenCalledWith('api/v1/queue/libby:loan/1/2');
+    expect(result.current.playQueue.map((i) => i.share)).toEqual([0, 0].map(() => expect.objectContaining({ jobId: 's000000000001', playlist: null })));
+    expect(result.current.playQueue.some((i) => 'resume' in i)).toBe(false);   // each part keeps its own resume
+  });
+
+  it('a shared book through a play-now with clearRest (no Player was there): the whole container', async () => {
+    const parts = ['1', '2'].map((n) => ({ id: `libby:part/${n}`, contentId: `libby:part/${n}`, mediaType: 'audio' }));
+    DaylightAPI.mockResolvedValueOnce({ items: parts });
+    const { result } = renderHook(() => useQueueController({ queue: { contentId: 'libby:loan/1/2', op: 'play-now', clearRest: true, shareJob: 's000000000001', shareResume: '1' } }));
+    await waitFor(() => expect(result.current.playQueue).toHaveLength(2));
+    expect(result.current.playQueue.some((i) => i.resume === false)).toBe(false);
+  });
 });

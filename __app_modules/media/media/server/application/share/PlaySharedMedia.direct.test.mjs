@@ -81,7 +81,8 @@ describe('PlaySharedMedia with a direct source', () => {
     expect(load).toHaveBeenCalledTimes(1);
     // clearRest: an awake screen gets the load as play-now, and only clearRest makes its Player queue the whole
     // container (without it a share with a jobId is taken for ONE shared video).
-    expect(load).toHaveBeenCalledWith('livingroom-tv', { queue: 'libby:loan/1/2', clearRest: true }, { origin: { kind: 'share', device: 'phone' }, share: { jobId: out.jobId } });
+    // resume: a book plays from its playhead (each part keeps its own resume), where a shared video plays from 0.
+    expect(load).toHaveBeenCalledWith('livingroom-tv', { queue: 'libby:loan/1/2', clearRest: true }, { origin: { kind: 'share', device: 'phone' }, share: { jobId: out.jobId, resume: true } });
   });
 
   it('wakes no screen for the phone', async () => {
@@ -143,7 +144,7 @@ describe('PlaySharedMedia with a direct source', () => {
     expect(r).toMatchObject({ ok: true, summary: { jobId, target: 'office-tv', reused: true, kind: 'audio' } });
     expect(jobs.get(jobId).target).toBe('office-tv');
     expect(stop).toHaveBeenCalledWith('livingroom-tv');
-    expect(load).toHaveBeenLastCalledWith('office-tv', { queue: 'libby:loan/1/2', clearRest: true }, expect.objectContaining({ share: { jobId } }));
+    expect(load).toHaveBeenLastCalledWith('office-tv', { queue: 'libby:loan/1/2', clearRest: true }, expect.objectContaining({ share: { jobId, resume: true } }));
     expect(source.resolve).toHaveBeenCalledTimes(1);
     expect(source.fetch).toBeUndefined();
   });
@@ -159,7 +160,7 @@ describe('PlaySharedMedia with a direct source', () => {
     expect(r).toMatchObject({ ok: true, summary: { kind: 'audio', direct: true, target: 'office-tv', reused: false, previousJobId: jobId } });
     expect(r.summary.jobId).not.toBe(jobId);
     expect(jobs.get(r.summary.jobId)).toMatchObject({ state: 'streaming', direct: true });
-    expect(load).toHaveBeenLastCalledWith('office-tv', { queue: 'libby:loan/1/2', clearRest: true }, expect.objectContaining({ share: { jobId: r.summary.jobId } }));
+    expect(load).toHaveBeenLastCalledWith('office-tv', { queue: 'libby:loan/1/2', clearRest: true }, expect.objectContaining({ share: { jobId: r.summary.jobId, resume: true } }));
   });
 
   it('status reports it streaming, with its content id and no quickstart', async () => {

@@ -1390,7 +1390,8 @@ export class PlaySharedMedia {
       const play = job.direct && job.load === 'queue'
         ? { queue: canonical, clearRest: true }
         : { play: canonical || `share:${job.id}` };
-      const share = canonical ? { share: { jobId: job.id } } : {};
+      // A direct job keeps its items' own resume (a shared book plays from its playhead); a shared video from 0.
+      const share = canonical ? { share: { jobId: job.id, ...(job.direct ? { resume: true } : {}) } } : {};
       let result = await this.#screens.load(target, play, { origin: this.#originOf(job), ...share });
       // A screen still on an older bundle rejects `origin.kind: share`: once more with a
       // routine origin, which it understands and which still reads as a name.
