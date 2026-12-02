@@ -30,7 +30,7 @@
  * capped at what is left of the two. When its first entry is in a piece other than
  * the card's, `reviewPiece` is that piece, for the strip's Quick check card.
  */
-import { passageProgress, reviewsPlayedOn, REVIEWS_PER_SITTING } from '#shared/music/learnCoach.mjs';
+import { learnerCertification, passageProgress, reviewsPlayedOn, REVIEWS_PER_SITTING } from '#shared/music/learnCoach.mjs';
 import { projectRecord, recordFingerprint, recordSegments } from '../coachRecordProjection.mjs';
 import { practiceKeyOfScore } from '../../../portable/music/practiceKey.mjs';
 import { inTrack, resolveDeskAssignments } from '../deskAssignment.mjs';
@@ -85,14 +85,17 @@ export class GetPianoDesk {
     return new Intl.DateTimeFormat('en-CA', { timeZone: this.#timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
   }
 
-  #piece({ scoreKey, record }, scoreIds, dayKey, reviewedElsewhere = 0) {
+  #piece({ scoreKey, record }, scoreIds, dayKey, reviewedElsewhere = 0, userId = null) {
     const scoreId = record?.learnCoach?.scoreId ?? scoreIds().get(scoreKey);
     const fingerprint = recordFingerprint(record);
     if (!scoreId || !fingerprint) return null;
     const segments = recordSegments(record, this.#learnSegments?.(scoreId, fingerprint));
     if (!segments.length) return null;
-    const learn = this.#configProjection.raw?.()?.sheetmusic?.learn;
-    const certification = learn?.certification;
+    const sheetmusic = this.#configProjection.raw?.()?.sheetmusic;
+    const learn = sheetmusic?.learn;
+    // The learner's own testOutFirst (`sheetmusic.learners.<id>`, Stage 6) over the household's, as the kiosk layers it.
+    const own = learnerCertification(sheetmusic?.learners, userId);
+    const certification = own ? { ...(learn?.certification ?? {}), ...own } : learn?.certification;
     // The Gold ladder's speeds, household then piece (`pieces.<scoreId>`), as the kiosk resolves them.
     const piece = learn?.pieces?.[scoreId];
     const goldLadder = { tempos: piece?.goldTempos ?? learn?.goldTempos, minBpm: piece?.minBpm ?? learn?.minBpm };
@@ -148,7 +151,7 @@ export class GetPianoDesk {
     const seen = new Set();
     for (const [index, entry] of records.entries()) {
       let piece = null;
-      try { piece = this.#piece(entry, scoreIds, dayKey, total - played[index]); } catch (error) {
+      try { piece = this.#piece(entry, scoreIds, dayKey, total - played[index], userId); } catch (error) {
         this.#logger.warn?.('piano.desk.record_skipped', { userId, scoreKey: entry.scoreKey, error: error.message });
       }
       // Two records can name one score (an older key beside a coached one): the newer wins.

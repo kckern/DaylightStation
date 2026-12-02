@@ -48,7 +48,7 @@ import usePieceGemOffer from './usePieceGemOffer.js';
 import LearnLaunchpad from './LearnLaunchpad.jsx';
 import { buildRungLaunch, creditEligibleRung, learnLaunchpadProjection } from './learnLaunch.js';
 import ScorePassage from '../Exercises/ScorePassage.jsx';
-import { resolveLearnPlan } from './resolveLearnPlan.js';
+import { learnUserLayer, resolveLearnPlan } from './resolveLearnPlan.js';
 import { buildEngravedMeasureRects, measureAtPosition, passageNumberPlacements, passageNumberHeadroom, PASSAGE_NUMBER_HALO } from './focusRangeGeometry.js';
 import { completeBarSelection, moveBarEdge, validBarRange } from './learnBarSelection.js';
 import {
@@ -2291,18 +2291,20 @@ export default function ScorePlayer({ score: scoreMeta }) {
     () => (learnFileMatches ? { segments: learnFileSegments } : undefined),
     [learnFileMatches, learnFileSegments],
   );
+  // The player, for their own Learn layer (`sheetmusic.learners.<id>.testOutFirst`, Stage 6): the coach's profile is the same user.
+  const { currentUser: learnUserId } = usePianoUser();
   const learnPlan = useMemo(() => resolveLearnPlan({
     defaults: config?.sheetmusic?.learn,
     category: config?.sheetmusic?.learn?.categories?.[scoreMeta.category],
     scoreFile,
     piece: config?.sheetmusic?.learn?.pieces?.[scoreMeta.id],
-    user: config?.user?.piano?.learn,
+    user: learnUserLayer({ user: config?.user?.piano?.learn, learners: config?.sheetmusic?.learners, userId: learnUserId ?? null }),
     userPiece: config?.user?.piano?.learn?.pieces?.[scoreMeta.id],
     score: {
       id: scoreMeta.id, measures: layout.measures, steps: layout.steps, sections,
       tempoMap: layout.tempoEntries, tempo: parsed?.tempo,
     },
-  }), [config, layout.measures, layout.steps, layout.tempoEntries, parsed?.tempo, scoreFile, scoreMeta.category, scoreMeta.id, sections]);
+  }), [config, learnUserId, layout.measures, layout.steps, layout.tempoEntries, parsed?.tempo, scoreFile, scoreMeta.category, scoreMeta.id, sections]);
   const coachPlan = useMemo(() => createCoachPlan({ scoreId: scoreMeta.id, fingerprint,
     segments: learnPlan.segments, authoredLadder: learnPlan.authoredLadder, tempoMap: learnPlan.tempoMap, certification: learnPlan.certification, goldLadder: learnPlan.goldLadder, freshness: learnPlan.freshness }),
     [scoreMeta.id, fingerprint, learnPlan]);

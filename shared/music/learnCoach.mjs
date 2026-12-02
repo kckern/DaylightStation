@@ -20,6 +20,21 @@ export const CERTIFICATION_DEFAULTS = Object.freeze({
   testOutFirst: true,
 });
 export const FLOWER_AFTER = Object.freeze(['both-hands', 'together', 'first-step']);
+
+/**
+ * WHERE A NEW PIECE OPENS, PER LEARNER (Stage 6, Task 19): the learner's own `certification` layer from their
+ * `sheetmusic.learners.<id>` entry (looked up by trimmed, case-folded id, as `learnerAssist.js` and the home desk read it),
+ * today only `testOutFirst` (a boolean; anything else is no layer). False opens an untouched passage on its hands steps,
+ * true on its hints-off check. The durable PianoChallenge profile is not read: it names a game-gate repertoire level
+ * (`startLevel`), which says nothing about reading a score or the hands together. Returns `{ testOutFirst }` or null.
+ */
+export function learnerCertification(learners, userId) {
+  if (!learners || typeof learners !== 'object' || typeof userId !== 'string' || !userId.trim()) return null;
+  const wanted = userId.trim().toLowerCase();
+  const key = Object.keys(learners).find((id) => id.trim().toLowerCase() === wanted);
+  const value = key == null ? undefined : learners[key]?.testOutFirst;
+  return typeof value === 'boolean' ? { testOutFirst: value } : null;
+}
 const LEGACY_STEP_PASSES = 6;
 /**
  * Due reviews recommended in one sitting (a household day), the reviews already played that day counted (owner,

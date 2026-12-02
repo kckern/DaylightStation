@@ -752,7 +752,15 @@ recommends C). A drill in progress continues on whatever unit it belongs to. `pi
 (*Play it on your own*); passing it is the metal, with the steps behind it shown done. A
 miss (or any earlier take on it) opens the ladder at the right hand, left hand, together,
 then the check. `sheetmusic.learn.certification.testOutFirst: false` restores the old
-order. Two misses on a whole join drill the hand that broke (when one hand is clearly
+order. **Per learner** (Stage 6): `sheetmusic.learners.<id>.testOutFirst: true | false` sets it for one learner, over
+the household and the piece (`learnerCertification` in `shared/music/learnCoach.mjs`, fed to `resolveLearnPlan` as its
+`user` layer by `learnUserLayer`; the home desk applies the same entry, so its next step agrees with the drill). A
+learner who reads slowly or is new to the hands together opens every new passage on the right hand. **Why not
+placement:** the durable PianoChallenge profile (`PianoChallengeProfileService`, `pianoChallenge.startLevel` in the
+learner's piano preferences) holds one id from the household's game-gate repertoire, written by the PianoChallenge
+placement run and read only by the Games gate as its entry level. It names an ask level (single keys up to notation
+drills), not how a child reads a score or coordinates the hands, so Learn does not map it onto where a piece opens;
+the learner's own setting does that job. Two misses on a whole join drill the hand that broke (when one hand is clearly
 worse) across the whole join, or **the join** (the last bar of the first unit and the first
 bar of the next) when the seam's bars are worse than every bar away from it. Otherwise, when
 the misses sit inside **one half** (it carries at least three quarters of the missed and wrong
@@ -2782,6 +2790,7 @@ sheetmusic:
       piece: files:docs/sheet-music/<folder>/<file> # their piece: the home strip's card (home-desk.md)
       keyboardHints: always                         # always | after-wrong | never
       wrongNoteGhosts: false                        # default: on for free note steps
+      testOutFirst: false                           # a new passage opens on the hands, not the check (Test out first)
 ```
 
 Each entry is that one learner's; a key off the roster (or a catch-all like `*`) is refused.

@@ -49,6 +49,15 @@ test('counts Silver and Gold from the same rules as Learn', () => {
   assert.equal(piece.next.passageId, 'm5-8');
 });
 
+test('the next untouched passage opens where the learner\'s own testOutFirst says (Stage 6, Task 19)', () => {
+  const r = record({ learn: { segments, passages: { 'm0-4': { complete: true } } } });
+  const household = deskFor({ a: [{ scoreKey: KEY, record: r }] }).execute().players[0].piece;
+  assert.equal(household.next.passageId, 'm5-8');
+  assert.equal(household.next.skill, 'silver');
+  const theirs = deskFor({ a: [{ scoreKey: KEY, record: r }] }, { sheetmusic: { learners: { A: { testOutFirst: false } } } }).execute().players[0].piece;
+  assert.equal(theirs.next.skill, 'right');
+});
+
 test('skips records that have no passage plan or no known score', () => {
   const noPlan = { scoreKey: KEY, record: record({ learn: {} }) };
   const unknown = { scoreKey: 'files-gone-mxl', record: record({ updatedAt: '2027-01-01T00:00:00Z' }) };

@@ -3,6 +3,7 @@ import { applicableLearnLadder, buildLearnPassages } from './learnRoadmap.js';
 import { resolveSheetMusicConfig, SHEET_MUSIC_DEFAULTS } from './sheetMusicConfig.js';
 import { normalizeSkipping } from '../../../../../../../shared/music/learnSkipping.mjs';
 import { normalizeFreshness } from '../../../../../../../shared/music/learnFreshness.mjs';
+import { learnerCertification } from '../../../../../../../shared/music/learnCoach.mjs';
 import { partIdForStaff } from '../../../performance/partIdentity.js';
 
 const BLOCKED_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
@@ -145,6 +146,18 @@ const behaviorRung = (rung) => ({
   completion: rung.completion, tempoPercent: rung.tempoPercent, mastery: rung.mastery,
   tempoPercents: rung.tempoPercents,
 });
+
+/**
+ * The `user` layer of `resolveLearnPlan` for one learner: the per-user Learn config (`user`, when a host has one) with the
+ * learner's own `sheetmusic.learners.<id>` certification over it (`learnerCertification`, today `testOutFirst`). The
+ * layer order is unchanged, so a learner's value beats the household's and the piece's, and a userPiece layer beats it.
+ * Undefined when there is nothing to layer.
+ */
+export function learnUserLayer({ user, learners, userId } = {}) {
+  const own = learnerCertification(learners, userId);
+  if (!own) return user;
+  return mergeSafe(isObject(user) ? user : {}, { certification: own });
+}
 
 /**
  * Resolve every Learn configuration layer into the one immutable UI/runtime plan.
