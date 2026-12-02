@@ -1020,7 +1020,7 @@ export function VideoPlayer({
       }
 
       logger.info('playback.fps_stats',
-        buildFpsStatsPayload(snap, { estimatedFps })
+        buildFpsStatsPayload(snap, { estimatedFps, elementRate: mediaEl?.playbackRate })
       );
     }, 10000); // 10 seconds
 
@@ -1040,10 +1040,10 @@ export function VideoPlayer({
   const bitrateCapKbps = Number.isFinite(media?.maxVideoBitrate) ? Number(media.maxVideoBitrate) : null;
 
   // Keep refs up to date with latest values for use in interval callback
-  const latestDataRef = useRef({ seconds, currentMaxKbps: bitrateCapKbps, duration, media, isDash, shader });
+  const latestDataRef = useRef({ seconds, currentMaxKbps: bitrateCapKbps, duration, media, isDash, shader, playbackRate });
   useEffect(() => {
-    latestDataRef.current = { seconds, currentMaxKbps: bitrateCapKbps, duration, media, isDash, shader };
-  }, [seconds, bitrateCapKbps, duration, media, isDash, shader]);
+    latestDataRef.current = { seconds, currentMaxKbps: bitrateCapKbps, duration, media, isDash, shader, playbackRate };
+  }, [seconds, bitrateCapKbps, duration, media, isDash, shader, playbackRate]);
 
   const percent = duration ? ((seconds / duration) * 100).toFixed(1) : 0;
     

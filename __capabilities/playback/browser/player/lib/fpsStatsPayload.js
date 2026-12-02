@@ -15,14 +15,23 @@
  * — the interval callback no longer captures stale values from its
  * outer closure.
  */
-export function buildFpsStatsPayload(snapshot, { estimatedFps } = {}) {
+const firstPositive = (...values) => {
+  for (const v of values) {
+    const n = Number(v);
+    if (v != null && Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+};
+
+export function buildFpsStatsPayload(snapshot, { estimatedFps, elementRate } = {}) {
   const {
     seconds,
     currentMaxKbps,
     duration,
     media,
     isDash,
-    shader
+    shader,
+    playbackRate
   } = snapshot || {};
 
   const safeRound = (n) => (Number.isFinite(n) ? Math.round(n * 10) / 10 : null);
@@ -36,7 +45,10 @@ export function buildFpsStatsPayload(snapshot, { estimatedFps } = {}) {
     duration: safeRound(duration),
     bitrateCapKbps: currentMaxKbps ?? null,
     estimatedFps: estimatedFps ?? null,
-    playbackRate: media?.playbackRate || 1,
+    // What the element plays at, then the controlled rate, then the item's own
+    // metadata rate. Reading only media.playbackRate said 1 while a remote Speed
+    // change played the office screen at 1.5x (2026-12-02).
+    playbackRate: firstPositive(elementRate, playbackRate, media?.playbackRate) ?? 1,
     isDash: Boolean(isDash),
     shader: shader ?? null
   };

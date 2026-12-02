@@ -17,7 +17,7 @@ import { readContentPosition } from '../player/lib/recovery/contentTimeline.js';
 //
 // The bridge runs a single poll (default 1s): it registers/unregisters with
 // the registry as the handle appears/disappears, and fires the player/queue
-// subscriber callbacks only on actual state or item-identity changes (so the
+// subscriber callbacks only on actual state, item-identity or config changes (so the
 // publisher's 500ms-debounced `change` publishes stay quiet during steady
 // playback; the 5s heartbeat carries position updates).
 //
@@ -866,7 +866,10 @@ export function createPlayerSessionBridge({
       const item = getCurrentItem();
       // A held share's fetch state is part of the item (progress rides the heartbeat).
       // The provisional frame coming or going is part of it too (its progress rides the heartbeat).
-      const itemKey = item ? `${item.contentId}|${item.title ?? ''}|${item.share?.jobId ?? ''}|${item.share?.state ?? ''}|${item.share?.upgrade ? 'upgrade' : ''}` : null;
+      // The config (rate, volume, shuffle, repeat, shader) is part of it as well:
+      // a remote Speed or volume change otherwise waited for the 5s heartbeat, and
+      // a controller reading the stale rate sent the same step again.
+      const itemKey = `${item ? `${item.contentId}|${item.title ?? ''}|${item.share?.jobId ?? ''}|${item.share?.state ?? ''}|${item.share?.upgrade ? 'upgrade' : ''}` : ''}#${JSON.stringify(getConfig())}`;
       if (itemKey !== lastItemKey) {
         lastItemKey = itemKey;
         emitQueue();

@@ -52,4 +52,19 @@ describe('buildFpsStatsPayload', () => {
     expect(out.bitrateCapKbps).toBeNull();
     expect(out.isDash).toBe(false);
   });
+
+  // 2026-12-02: a remote Speed change on the office screen played at 1.25x,
+  // then 1.5x, then 2x (currentTime advanced 15, then 20, per 10 s line) while
+  // every fps_stats line said playbackRate: 1. The field read the item's
+  // metadata rate, not what the element plays at.
+  it('reports the rate the element actually plays at, not the item metadata rate', () => {
+    const out = buildFpsStatsPayload(baseSnapshot, { elementRate: 1.5 });
+    expect(out.playbackRate).toBe(1.5);
+  });
+
+  it('falls back to the controlled rate, then the item rate, when no element is readable', () => {
+    expect(buildFpsStatsPayload({ ...baseSnapshot, playbackRate: 1.25 }).playbackRate).toBe(1.25);
+    expect(buildFpsStatsPayload({ ...baseSnapshot, media: { ...baseSnapshot.media, playbackRate: 2 } }).playbackRate).toBe(2);
+    expect(buildFpsStatsPayload(baseSnapshot).playbackRate).toBe(1);
+  });
 });

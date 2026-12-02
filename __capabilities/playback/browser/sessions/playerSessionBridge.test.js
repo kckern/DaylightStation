@@ -597,6 +597,39 @@ describe('createPlayerSessionBridge', () => {
     bridge.stop();
   });
 
+  // 2026-12-02: a Speed press from the Media app peek view changed the
+  // office screen's rate at once, but the published snapshot kept the old
+  // rate until the next 5 s heartbeat, so the peek's Speed item still showed
+  // 1x and the next press sent 1.25 again. A config change publishes like an
+  // item change.
+  it('emits a change when only the config (rate or volume) changes', () => {
+    const el = makeMediaEl();
+    const meta = { id: 'plex:1', title: 'A' };
+    let rate = 1;
+    let volume = 0.4;
+    const handle = { ...makeHandle({ el, meta }), getPlaybackRate: () => rate, getVolume: () => volume };
+    const bridge = startBridge(() => handle);
+    const queueEvents = vi.fn();
+    bridge.queueController.subscribe(queueEvents);
+    vi.advanceTimersByTime(3000);
+    const steady = queueEvents.mock.calls.length;
+    vi.advanceTimersByTime(3000);
+    expect(queueEvents.mock.calls.length).toBe(steady);
+
+    rate = 1.25;
+    vi.advanceTimersByTime(1000);
+    expect(queueEvents.mock.calls.length).toBe(steady + 1);
+    expect(bridge.player.getConfig().playbackRate).toBe(1.25);
+
+    volume = 0.6;
+    vi.advanceTimersByTime(1000);
+    expect(queueEvents.mock.calls.length).toBe(steady + 2);
+
+    vi.advanceTimersByTime(3000);
+    expect(queueEvents.mock.calls.length).toBe(steady + 2);
+    bridge.stop();
+  });
+
   it('a throwing handle getter degrades to unregistered, never throws', () => {
     const bridge = startBridge(() => { throw new Error('ref gone'); });
     expect(() => vi.advanceTimersByTime(2000)).not.toThrow();
