@@ -362,7 +362,7 @@ Stored in `data/household/auth/fullykiosk.yml`. Used by `FullyKioskContentAdapte
 
 ### Android 11 Foreground Service Mic Restriction
 
-On Shield TV (API 30), **foreground services started from a background context cannot access the microphone**. FKB's kiosk mode kills any activity we launch (~28ms), so `startForeground()` always runs from background. **Fix: AudioBridge runs as a regular started service** (no `startForeground()`), which is NOT subject to this restriction. Uses `NotificationManager.notify()` for a persistent notification instead. Shield TV is always plugged in, so the service won't be killed for battery.
+On Shield TV (API 30), **a foreground service whose start is requested from the background is denied the microphone** (`allowWhileInUsePermissionInFgs=false`, `AudioRecord init failed`). Android decides this when the start is requested, and FKB's kiosk mode kills any activity we launch (~28ms). **Fix: an overlay anchor.** AudioBridge is a real foreground service (`startForeground()` with type `microphone|location`; the device shows `isForeground=true`). Before requesting the start, the caller (`BootReceiver`, `MainActivity`) shows `OverlayAnchor`, a 1x1 transparent overlay window, and the start follows 400 ms later, so it counts as a foreground start. This needs `SYSTEM_ALERT_WINDOW` (`appops set net.kckern.audiobridge SYSTEM_ALERT_WINDOW allow`), granted once. The DaylightStation Android Shield build's `mic-bridge` does the same with its own anchor (`MicAnchorProvider`, `SYSTEM_ALERT_WINDOW` granted at the cutover).
 
 ### AudioBridge Design Doc
 

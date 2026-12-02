@@ -85,7 +85,9 @@ is checked in stage 2:
 - **The old helpers keep their hardware.** Every coexistence switch in the device
   file is off (`hid.enabled`, `volumeKeys.enabled`, `presence.enabled` on the
   Portal; `midi.enabled`, `speaker.enabled` on the piano tablet; `mic.enabled`,
-  `lease.enabled` on the Shield). They are turned on in stage 10, one at a time.
+  `lease.enabled`, `webview.launchOnBoot` on the Shield). They are turned on in
+  stage 10, one at a time; the Shield's `lease.enabled` stays off until the lease
+  is provisioned.
 - **Lockdown is off**, and with it the watcher that would recall this app over Fully.
 
 Stage 10 is the switch. Stage 11 is the way back, and it must be read before
@@ -625,7 +627,9 @@ the device and time to spare. Stage 8 is complete on this device.
        would have no exit. The Shield has no touch screen and gets none.
 3. [ ] Save the device’s original `content_control` and `volume` blocks. Keep the
        device host, set `content_control.provider: daylight-android`, `port: 8780`
-       and `auth_ref: daylight-android`, and select `volume.provider: daylight-android`.
+       and `auth_ref: daylight-android`, and select `volume.provider: daylight-android`
+       (not on the Shield: its TV volume goes through Home Assistant and it gets no
+       `volume:` block; see the Shield runbook, step 8).
        Volume inherits the content endpoint unless its own host, port or auth reference
        overrides it. Verify all three resolve to this same device. Restart the backend (the device adapters are built at
        start; a config reload does not switch them). The admin console's actions now
@@ -639,7 +643,9 @@ the device and time to spare. Stage 8 is complete on this device.
        - Piano tablet: `dd settings set midi.enabled true` (`dd post /loopback`
          echoes), `dd settings set speaker.enabled true` (`dd get /speaker`).
        - Shield: `dd settings set mic.enabled true` (`dd get /mic/status`:
-         `running: true`), `dd settings set lease.enabled true`.
+         `running: true`), and at the home switch `dd settings set webview.launchOnBoot true`.
+         `lease.enabled` stays false: the lease is not provisioned at the cutover
+         (Shield runbook, step 11).
        `dd status` shows each under `switches` with `active: true`. A switch that
        reads `setting: true`, `active: false` carries an `error`: the old helper
        still holds the part.
