@@ -85,3 +85,27 @@ it('remote held Retry preserves pause and visit and rejects an old duplicate-tit
   await expect(remote.transport.retry(target)).resolves.toMatchObject({ ok: false, code: 'PLAYBACK_CHANGED' });
   expect(reloads).toBe(1);
 });
+
+describe('BrowserSessionController Stop cancels a queued play/pause (Ser)', () => {
+  it('pause in flight, play queued, stop pressed, pause acked: pause, stop and never a trailing play', async () => {
+    const { createIntentStore } = await import('./intent.js');
+    const finishers = [];
+    const correlator = { send: vi.fn(({ command }) => new Promise((r) => finishers.push(() => r({ ok: true, commandId: command.commandId })))) };
+    const fleet = fleetStore();
+    const intentStore = createIntentStore({ fleetStore: fleet, setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    let n = 0;
+    const controller = createBrowserSessionController({
+      deviceId: 'browser:target', callerDeviceId: 'browser:caller', fleetStore: fleet, correlator,
+      randomUuid: () => `c-${++n}`, intentStore,
+    });
+    const pause = controller.transport.pause();
+    const play = controller.transport.play();
+    const stop = controller.transport.stop();
+    finishers.splice(0).forEach((f) => f());
+    await pause; await stop; await play;
+    await Promise.resolve(); await Promise.resolve();
+    finishers.splice(0).forEach((f) => f());
+    expect(correlator.send.mock.calls.map(([{ command }]) => command.params.action)).toEqual(['pause', 'stop']);
+    intentStore.destroy();
+  });
+});

@@ -85,3 +85,41 @@ describe('useSpaceToggle', () => {
     expect(event.defaultPrevented).toBe(false);
   });
 });
+
+describe('Space on a screen runs on its play/pause intent', () => {
+  it('two quick Space presses send pause then play (toggle from the intent, not the snapshot)', async () => {
+    const { createFleetStore } = await import('../fleet/fleetStore.js');
+    const { createAckRouter } = await import('../peek/ackRouter.js');
+    const { createIntentStore } = await import('../peek/intent.js');
+    const { createRemoteSessionController } = await import('../peek/RemoteSessionController.js');
+    const fleetStore = createFleetStore();
+    const ackRouter = createAckRouter();
+    const http = vi.fn(async () => ({ ok: true }));
+    let n = 0;
+    const intents = createIntentStore({ fleetStore });
+    const ctl = createRemoteSessionController({ deviceId: 'office-tv', fleetStore, ackRouter, http, randomUuid: () => `cmd-${++n}`, intentStore: intents });
+    fleetStore.receive({ deviceId: 'office-tv', snapshot: { state: 'playing', currentItem: { contentId: 'plex:1' } } });
+    aim = { targetIds: ['office-tv'] };
+    const view = render(
+      <FleetContext.Provider value={{ store: fleetStore, devices: [] }}>
+        <PeekContext.Provider value={{ getController: () => ctl, intents }}>
+          <LocalSessionContext.Provider value={{ controller: local }}>
+            <Shell />
+          </LocalSessionContext.Provider>
+        </PeekContext.Provider>
+      </FleetContext.Provider>,
+    );
+    space(view.getByTestId('page'));
+    space(view.getByTestId('page'));
+    expect(intents.view('office-tv', 'playState')).toMatchObject({ value: 'playing', showIntent: true });
+    ackRouter.resolve({ commandId: 'cmd-1', ok: true });
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    expect(http.mock.calls.map(([, body]) => body.action)).toEqual(['pause', 'play']);
+    ctl.destroy(); intents.destroy();
+  });
+
+  it('spaceTarget reads the asked state over the snapshot', () => {
+    const entryFor = () => ({ snapshot: { state: 'playing', currentItem: {} } });
+    expect(spaceTarget({ aimIds: ['tv'], entryFor, playStateFor: () => 'paused' })).toEqual({ target: 'screen', deviceId: 'tv', action: 'play' });
+  });
+});

@@ -204,7 +204,11 @@ send, words })`; adopting another control is that call plus its tolerance.
   flight per screen and control; of the presses made meanwhile only the newest
   is sent once it settles, and one queued longer than 5 s is dropped: its
   intent reads "Too slow to send; try again". Play/pause and the music's
-  play/pause use it (volume and toggles will).
+  play/pause use it (volume and toggles will). A Stop cancels a play/pause
+  still waiting in the lane (`serialize.cancel`), so a Resume queued behind a
+  Pause never goes out after the Stop. Space on an aimed screen decides from
+  the open intent (`valueOr`) and sends `transport.toggle()`, so two quick
+  presses send pause then play.
 - **Wired** for seek (drag and keyboard), the ±10 s steps (they step from the
   held target, `intent.value ?? actual`), speed, and:
   - **Play/pause** (`playState`, `'playing' | 'paused'`; equal, with buffering

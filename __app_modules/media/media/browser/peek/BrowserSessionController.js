@@ -61,6 +61,8 @@ export function createBrowserSessionController({
   };
   const stop = () => {
     if (!intentStore) return transport('stop');
+    // A play/pause still waiting behind one in flight must not go out after the Stop.
+    serialize.cancel(deviceId, 'playState');
     intentStore.reset(deviceId, 'playState');
     return intentStore.open(deviceId, 'stop', {
       ...CONTROL_SPECS.stop, value: true,

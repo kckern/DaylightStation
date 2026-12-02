@@ -146,3 +146,20 @@ describe('createSerializer (Ser)', () => {
     expect(store.view('tv', 'playState')).toMatchObject({ state: 'contradicted', cue: 'Too slow to send; try again' });
   });
 });
+
+describe('serialize.cancel', () => {
+  it('drops the queued press as superseded and leaves the in-flight one alone', async () => {
+    const serialize = createSerializer();
+    let finish;
+    const first = vi.fn(() => new Promise((r) => { finish = r; }));
+    const queued = vi.fn(async () => ({ ok: true }));
+    const pa = serialize('tv', 'playState', first);
+    const pq = serialize('tv', 'playState', queued);
+    serialize.cancel('tv', 'playState');
+    await expect(pq).resolves.toMatchObject({ superseded: true });
+    finish({ ok: true });
+    await expect(pa).resolves.toMatchObject({ ok: true });
+    await Promise.resolve();
+    expect(queued).not.toHaveBeenCalled();
+  });
+});

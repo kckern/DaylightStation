@@ -77,7 +77,7 @@ function droppedError() {
 export function createSerializer({ nowFn = () => Date.now(), dropAfterMs = INTENT_SER_DROP_MS } = {}) {
   const lanes = new Map();
 
-  return function serialize(deviceId, control, fn) {
+  function serialize(deviceId, control, fn) {
     const key = `${deviceId}\u0000${control}`;
     let lane = lanes.get(key);
     if (!lane) {
@@ -102,10 +102,25 @@ export function createSerializer({ nowFn = () => Date.now(), dropAfterMs = INTEN
     if (!lane.busy) return start(fn);
     lane.queued?.resolve({ ok: true, superseded: true });
     return new Promise((resolve, reject) => { lane.queued = { fn, at: nowFn(), resolve, reject }; });
+  }
+
+  /**
+   * Drop the press waiting in a lane (it resolves as superseded, never sent);
+   * the one in flight is left to settle. A Stop calls this for play/pause, so
+   * a Resume queued behind a Pause cannot go out after the Stop.
+   */
+  serialize.cancel = (deviceId, control) => {
+    const lane = lanes.get(`${deviceId}\u0000${control}`);
+    const job = lane?.queued;
+    if (!job) return;
+    lane.queued = null;
+    job.resolve({ ok: true, superseded: true });
   };
+
+  return serialize;
 }
 
-/** The shared Ser for callers without their own (one lane per screen and control). */
+/** The shared Ser for callers without their own (one lane per screen and control; `serialize.cancel`). */
 export const serialize = createSerializer();
 
 export default CONTROL_SPECS;

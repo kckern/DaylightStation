@@ -875,3 +875,19 @@ describe('RemoteSessionController', () => {
     await expect(p).resolves.toMatchObject({ ok: true });
   });
 });
+
+describe('Stop cancels a queued play/pause (Ser)', () => {
+  it('pause in flight, play queued, stop pressed, pause acked: pause, stop and never a trailing play', async () => {
+    const { fleetStore, ackRouter, http, ctl } = setup();
+    fleetStore.receive({ deviceId: 'tv', snapshot: { sessionId: 's', state: 'playing', currentItem: { contentId: 'plex:1' } } });
+    const pause = ctl.transport.pause();
+    const play = ctl.transport.play();
+    const stop = ctl.transport.stop();
+    ackRouter.resolve({ commandId: 'cmd-1', ok: true });
+    ackRouter.resolve({ commandId: 'cmd-2', ok: true });
+    await pause; await stop; await play;
+    await Promise.resolve(); await Promise.resolve();
+    expect(http.mock.calls.map(([, body]) => body.action)).toEqual(['pause', 'stop']);
+    ctl.destroy();
+  });
+});

@@ -361,6 +361,8 @@ export function createRemoteSessionController({
     store.valueOr(deviceId, 'playState', playStateOf(snapshot()?.state)) === PLAYING ? 'paused' : PLAYING,
   );
   const stopIntent = (opts) => {
+    // A play/pause still waiting behind one in flight must not go out after the Stop.
+    serialize.cancel(deviceId, 'playState');
     store.reset(deviceId, 'playState');
     return store.open(deviceId, 'stop', {
       ...CONTROL_SPECS.stop,
