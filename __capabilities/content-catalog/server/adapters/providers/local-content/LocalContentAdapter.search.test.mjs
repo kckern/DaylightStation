@@ -29,6 +29,8 @@ beforeAll(() => {
   const media = path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202510');
   for (const n of ['11', '12', '13']) write(path.join(media, `${n}.mp4`), 'x');
   write(path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202504/21.mp4'), 'x');
+  // A talk by the same speaker whose video is not there: neither a row nor counted.
+  write(path.join(content, 'readalong/talks/ldsgc/ldsgc202504/22.yaml'), 'title: No Video Yet\nspeaker: By Elder Gary E. Stevenson\ncontent: [p]\n');
   write(path.join(content, 'singalong/hymn/0005-high-on-the-mountain-top.yml'), 'title: High on the Mountain Top\nverses: [[High on the mountain top]]\n');
   write(path.join(content, 'singalong/primary/0005-child.yml'), 'title: High Child\nverses: [[x]]\n');
   write(path.join(content, 'poetry/remedy/01.yaml'), 'title: High Peace\nauthor: Wendell Berry\nverses: [[x]]\n');
@@ -98,5 +100,28 @@ describe('LocalContentAdapter.search: no hymn, Primary song or poem twins', () =
   it('a word in a hymn, a Primary song and a poem returns none of them', async () => {
     expect(await search('high')).toEqual([]);
     expect(await search('wendell')).toEqual([]);
+  });
+});
+
+describe('LocalContentAdapter.search: the talk names are read once per conference folder', () => {
+  it('a talk whose video is missing is neither a row nor in the speaker count', async () => {
+    const items = await search('gary stevenson');
+    expect(items[0].metadata.talks).toBe(2);
+    expect(items.map(i => i.id)).not.toContain('talk:ldsgc/ldsgc202504/22');
+    expect(await search('no video yet')).toEqual([]);
+  });
+
+  it('a second search answers from the names already read (an in-place edit waits for a folder change)', async () => {
+    const file = path.join(root, 'content/readalong/talks/ldsgc/ldsgc202510/13.yaml');
+    await search('peace in');
+    fs.writeFileSync(file, 'title: Renamed in Place\nspeaker: By Sister Ana Reyes\nduration: 600\ncontent: [p]\n');
+    expect((await search('peace in')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
+    expect(await search('renamed in place')).toEqual([]);
+    // A file added to the folder changes its signature: the folder is read again.
+    await new Promise(r => setTimeout(r, 20));
+    write(path.join(root, 'content/readalong/talks/ldsgc/ldsgc202510/14.yaml'), 'title: Brand New Talk\nspeaker: By Elder Q\ncontent: [p]\n');
+    write(path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202510/14.mp4'), 'x');
+    expect((await search('brand new')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/14']);
+    expect((await search('renamed in place')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
   });
 });

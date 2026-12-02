@@ -6,7 +6,6 @@ import { ListableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
-import { talkByline } from "../../../domain/text/textBlocks.mjs";
 import { speakerName, speakerSlug } from "../../../domain/text/speakers.mjs";
 import { foldWords, nameMatches } from "../../../domain/text/nameMatch.mjs";
 import { conferenceTitle } from "../../../domain/text/conferenceNames.mjs";
@@ -24,7 +23,11 @@ import {
   dirExists,
   fileExists,
   getFileStats,
-  findMediaFileByPrefix
+  findMediaFileByPrefix,
+  readDirectoryAsync,
+  fileExistsAsync,
+  loadYamlFromPathAsync,
+  fileSignature
 } from '#system/utils/FileIO.mjs';
 
 // Threshold for considering an item "watched" (90%)
@@ -1530,8 +1533,8 @@ export class LocalContentAdapter {
    * `{kind: 'name', field: 'title'|'speaker'}` (a title match wins). When two or more
    * talks match on one speaker, a speaker row leads them: `text:talk/speaker/<slug>`
    * (the text: source's list of their talks), titled with the name, `talks` = the count.
-   * Conferences are read newest first; every talk is read (one sync YAML each, yielding
-   * every 20) so a speaker's count is whole, and only the first `limit` rows are built.
+   * Matched against the talk-name cache (_talkNames: newest conference first); only the
+   * first `limit` rows are built.
    * @param {string} searchText - Search text as typed
    * @param {number} limit - Max results
    * @returns {Promise<Array>}
@@ -1542,84 +1545,131 @@ export class LocalContentAdapter {
     const query = foldWords(searchText);
     if (!query.length) return [];
 
-    const basePath = path.resolve(this.dataPath, 'readalong', 'talks');
-    const mediaBasePath = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
-    if (!dirExists(basePath)) return [];
-
-    /** @type {Array<{talkPath: string, field: 'title'|'speaker', speaker: string}>} */
+    let names = [];
+    try { names = await this._talkNames(); } catch { names = []; }
     const matches = [];
-    try {
-      // Every talk is a SYNC YAML load+parse — hundreds back-to-back block
-      // the event loop for seconds, starving every concurrent adapter's HTTP
-      // response into a false timeout (2026-07-14 "bluey" no-results). Yield
-      // every 20 files so the loop breathes; total work unchanged.
-      let scanned = 0;
-      const searchFolder = async (folderId, folderPath) => {
-        for (const talkId of listYamlFiles(folderPath)) {
-          if (++scanned % 20 === 0) {
-            await new Promise((resolve) => setImmediate(resolve));
-          }
-          const talkPath = `${folderId}/${talkId}`;
-          const metadata = loadContainedYaml(basePath, talkPath);
-          if (!metadata) continue;
-          // Sustainings, audits, reports and introductions are not talks (P3).
-          if (isNonTalkTitle(metadata.title)) continue;
-
-          const { byline } = talkByline(metadata.speaker);
-          // A speaker matches by name only: "elder" or "sister" is an office, no one's name.
-          const field = nameMatches(foldWords(metadata.title), query) ? 'title'
-            : (nameMatches(foldWords(speakerName(metadata.speaker)), query) ? 'speaker' : null);
-          if (field) matches.push({ talkPath, field, speaker: byline });
-        }
-      };
-
-      // Search nested structure (series → conferences, newest first)
-      if (dirExists(mediaBasePath)) {
-        const conferencePattern = /^[a-z]+\d{6}$/i;
-        for (const entry of listEntries(mediaBasePath)) {
-          if (entry.startsWith('.') || entry.startsWith('_')) continue;
-          const entryPath = path.join(mediaBasePath, entry);
-          if (!getFileStats(entryPath).isDirectory()) continue;
-          const conferences = listEntries(entryPath)
-            .filter(e => conferencePattern.test(e))
-            .sort((x, y) => y.slice(-6).localeCompare(x.slice(-6)) || x.localeCompare(y));
-          for (const confEntry of conferences) {
-            const confDataPath = path.join(basePath, entry, confEntry);
-            if (dirExists(confDataPath)) await searchFolder(`${entry}/${confEntry}`, confDataPath);
-          }
-        }
-      }
-
-      // Search flat conference folders in data path
-      const dataEntries = readDirectory(basePath, { withFileTypes: true });
-      for (const e of dataEntries) {
-        if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('_')) continue;
-        await searchFolder(e.name, path.join(basePath, e.name));
-      }
-    } catch (err) {
-      // Ignore errors, return what we found
+    for (const talk of names) {
+      const field = nameMatches(talk.titleWords, query) ? 'title'
+        // A speaker matches by name only: "elder" or "sister" is an office, no one's name.
+        : (nameMatches(talk.nameWords, query) ? 'speaker' : null);
+      if (field) matches.push({ talk, field });
     }
 
     // One speaker row per person with two or more talks matched on the speaker.
     const bySpeaker = new Map();
     for (const m of matches) {
-      if (m.field !== 'speaker') continue;
-      const slug = speakerSlug(m.speaker);
-      if (!slug) continue;
-      if (!bySpeaker.has(slug)) bySpeaker.set(slug, []);
-      bySpeaker.get(slug).push(m);
+      if (m.field !== 'speaker' || !m.talk.speakerSlug) continue;
+      if (!bySpeaker.has(m.talk.speakerSlug)) bySpeaker.set(m.talk.speakerSlug, []);
+      bySpeaker.get(m.talk.speakerSlug).push(m);
     }
     const speakerRows = [...bySpeaker.entries()]
       .filter(([, talks]) => talks.length >= 2)
-      .map(([slug, talks]) => speakerSearchItem(slug, speakerName(talks[0].speaker), talks.length));
+      .map(([slug, talks]) => speakerSearchItem(slug, speakerName(talks[0].talk.speaker), talks.length));
 
     const results = speakerRows.slice(0, limit);
     for (const m of matches) {
       if (results.length >= limit) break;
-      const item = await this._getTalk(m.talkPath);
+      const item = await this._getTalk(m.talk.talkPath);
       if (item) results.push(asTalkSearchResult(item, m.field));
     }
     return results;
+  }
+
+  /**
+   * Every talk's title and speaker, for search: newest conference first, each in
+   * file-number order. Non-talks (isNonTalkTitle) and talks whose video is not there
+   * are left out once, here, so a speaker row's count is the speaker page's count (the
+   * text: source reads the same talks through ReadalongAdapter.talkEntries).
+   *
+   * Kept per conference until that conference's data folder or video folder changes
+   * (fileSignature: a file added, removed or renamed). An in-place edit of a talk file
+   * does not change its folder and is not seen until the folder changes or a restart.
+   * Read asynchronously, yielding between talks; one read at a time is shared.
+   * @returns {Promise<Array<{talkPath: string, titleWords: string[], nameWords: string[], speakerSlug: string, speaker: string}>>}
+   * @private
+   */
+  _talkNames() {
+    if (!this._talkNamesReading) {
+      this._talkNamesReading = this._readTalkNames().finally(() => { this._talkNamesReading = null; });
+    }
+    return this._talkNamesReading;
+  }
+
+  /** @private */
+  async _readTalkNames() {
+    const basePath = path.resolve(this.dataPath, 'readalong', 'talks');
+    const videoBase = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
+    if (!dirExists(basePath)) return [];
+    if (!this._talkNameCache) this._talkNameCache = new Map();
+    const conferencePattern = /^[a-z]+\d{6}$/i;
+
+    // Conference folders: <series>/<conf> and, from before series folders, <conf>.
+    const folders = [];
+    for (const entry of readDirectory(basePath, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.startsWith('_')) continue;
+      if (conferencePattern.test(entry.name)) {
+        folders.push({ folderId: entry.name, conf: entry.name });
+        continue;
+      }
+      for (const sub of listEntries(path.join(basePath, entry.name))) {
+        if (conferencePattern.test(sub) && dirExists(path.join(basePath, entry.name, sub))) {
+          folders.push({ folderId: `${entry.name}/${sub}`, conf: sub });
+        }
+      }
+    }
+    folders.sort((a, b) => b.conf.slice(-6).localeCompare(a.conf.slice(-6)) || a.folderId.localeCompare(b.folderId));
+
+    const all = [];
+    const seen = new Set();
+    for (const { folderId } of folders) {
+      seen.add(folderId);
+      const dataDir = path.join(basePath, folderId);
+      const videoDir = path.join(videoBase, folderId);
+      const signature = `${fileSignature(dataDir) || ''}|${fileSignature(videoDir) || ''}`;
+      const cached = this._talkNameCache.get(folderId);
+      if (cached && cached.signature === signature) {
+        all.push(...cached.talks);
+        continue;
+      }
+      const talks = await this._readConferenceNames(folderId, dataDir, videoDir);
+      this._talkNameCache.set(folderId, { signature, talks });
+      all.push(...talks);
+    }
+    for (const key of this._talkNameCache.keys()) if (!seen.has(key)) this._talkNameCache.delete(key);
+    return all;
+  }
+
+  /** One conference's talk names (non-talks and talks without video left out). @private */
+  async _readConferenceNames(folderId, dataDir, videoDir) {
+    let files = [];
+    try { files = await readDirectoryAsync(dataDir); } catch { return []; }
+    const names = files.filter(f => /\.ya?ml$/.test(f) && !f.startsWith('.'))
+      .map(f => ({ file: f, name: f.replace(/\.ya?ml$/, '') }))
+      .filter(({ name }) => name !== 'index' && name !== 'manifest')
+      .sort((a, b) => {
+        const na = /^\d+$/.test(a.name) ? Number(a.name) : NaN;
+        const nb = /^\d+$/.test(b.name) ? Number(b.name) : NaN;
+        if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+        return a.name.localeCompare(b.name);
+      });
+    const talks = [];
+    for (const { file, name } of names) {
+      await new Promise((resolve) => setImmediate(resolve));
+      let hasVideo = false;
+      try { hasVideo = await fileExistsAsync(path.join(videoDir, `${name}.mp4`)); } catch { hasVideo = false; }
+      if (!hasVideo) continue;
+      const meta = await loadYamlFromPathAsync(path.join(dataDir, file));
+      if (!meta || Array.isArray(meta) || isNonTalkTitle(meta.title)) continue;
+      const speaker = meta.speaker ? String(meta.speaker) : '';
+      talks.push({
+        talkPath: `${folderId}/${name}`,
+        titleWords: foldWords(meta.title || name),
+        nameWords: foldWords(speakerName(speaker)),
+        speakerSlug: speakerSlug(speaker),
+        speaker,
+      });
+    }
+    return talks;
   }
 
   /**
