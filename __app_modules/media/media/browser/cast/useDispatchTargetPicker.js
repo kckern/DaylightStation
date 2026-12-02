@@ -8,7 +8,7 @@
 // row among the screens: it is `here` (offered last), and choosing it runs the
 // item on the local session itself. A `snapshot` source dispatches in adopt
 // mode (hand-off).
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useFleetContext } from "../fleet/useFleetContext.js";
 import { useDispatch } from "./useDispatch.js";
 import { useCastTarget } from "./useCastTarget.js";
@@ -53,7 +53,26 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
   const handOff = useHandOff();
   const { targetIds: defaultTargets, mode: defaultMode, setMode: rememberMode } = useCastTarget();
   const local = useContext(LocalSessionContext)?.controller ?? null;
-  const [selected, setSelected] = useState(() => new Set(defaultTargets));
+  // What is being sent decides which devices can take it. Kind is read first so
+  // a film never keeps a sound-only device selected (an aim set earlier for music).
+  const sourceItem = source?.itemAction?.item ?? source?.item
+    ?? (source?.getSnapshot ? null : source?.snapshot?.currentItem) ?? null;
+  const kind = itemKind(sourceItem);
+  const audioOutputsDisabled = kind === 'video';
+  const audioOnlyIds = useMemo(
+    () => new Set((fleet.devices ?? []).filter(isAudioOnlyDevice).map((d) => d.id)),
+    [fleet.devices],
+  );
+  // `phone#<installId>` rows belong to the `phone` device.
+  const isBlockedId = useCallback(
+    (id) => audioOutputsDisabled && audioOnlyIds.has(String(id).split('#')[0]),
+    [audioOutputsDisabled, audioOnlyIds],
+  );
+  const [selectedRaw, setSelected] = useState(() => new Set(defaultTargets));
+  const selected = useMemo(
+    () => (audioOutputsDisabled ? new Set([...selectedRaw].filter((id) => !isBlockedId(id))) : selectedRaw),
+    [selectedRaw, audioOutputsDisabled, isBlockedId],
+  );
   const [multi, setMulti] = useState(() => defaultTargets.length > 1);
   // A play/queue source has no session to move, so it can only ever fork.
   const noSnapshotSource = !!(source?.play || source?.queue) && !(source?.getSnapshot || source?.snapshot);
@@ -101,9 +120,6 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
   // habit, not from a sticky This device: choosing here must not hide the
   // usual screen in Play on….
   const { destinationFor, recordPlay, screenWeightsFor } = usePlayDestination({ here: false });
-  const sourceItem = source?.itemAction?.item ?? source?.item
-    ?? (source?.getSnapshot ? null : source?.snapshot?.currentItem) ?? null;
-  const kind = itemKind(sourceItem);
   const learnedFirst = sourceItem ? destinationFor(sourceItem) : null;
   const preferredIds = learnedFirst && learnedFirst.source !== 'here' ? learnedFirst.targetIds : [];
   const localId = fleet.identity?.deviceId ?? null;
@@ -127,8 +143,6 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
     rankScreens(soundOnly, { preferredIds, weights }),
     phoneViews, isPhone,
   );
-  // A film cannot be sent to one: there is no path for only its sound.
-  const audioOutputsDisabled = kind === 'video';
   const canTop = screenCanTop({ preferredIds, weights });
   // "Usual" is only ever a learned habit, never the current aim.
   const usualIds = learnedFirst?.source === 'learned' ? learnedFirst.targetIds : [];
@@ -146,7 +160,7 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
   // what already plays here has nothing to do on this device).
   const here = intent === 'destination'
     ? { device: localDevice }
-    : (!source?.brief && !hasMoveSnapshot && (canRunHere || (fleetLocal && playable.some(isLocalDevice))))
+    : (!source?.brief && !hasMoveSnapshot && (canRunHere || (fleetLocal && fleetDevices.some(device => canPlayOn(device, kind) && isLocalDevice(device)))))
       ? { device: localDevice }
       : null;
   const [pendingId, setPendingId] = useState(null);
@@ -172,6 +186,7 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
   // Tap a row: in single mode it sends (or asks to replace); in multi mode it
   // toggles that screen into the selection the confirm button sends.
   const select = useCallback((id) => {
+    if (isBlockedId(id)) return;
     if (multi) {
       setPendingId(null);
       setSelected((prev) => {
@@ -190,7 +205,7 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
     }
     setPendingId(null);
     submitRef.current?.([id]);
-  }, [multi, pendingId, asksBeforeReplacing, fleet.store]);
+  }, [multi, pendingId, asksBeforeReplacing, fleet.store, isBlockedId]);
 
   /** The row's own "Play here instead": sends to the screen it asked about. */
   const confirmReplace = useCallback((id) => {
@@ -205,15 +220,16 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
   const toggleMulti = useCallback(() => {
     setPendingId(null);
     setMulti((wasMulti) => {
-      if (wasMulti) setSelected((prev) => new Set([...prev].slice(0, 1)));
+      if (wasMulti) setSelected((prev) => new Set([...prev].filter((id) => !isBlockedId(id)).slice(0, 1)));
       return !wasMulti;
     });
-  }, []);
+  }, [isBlockedId]);
 
   const canSubmit = selected.size > 0;
 
   const submit = useCallback(async (idsOverride) => {
-    const chosen = Array.isArray(idsOverride) ? idsOverride : Array.from(selected);
+    // A film never goes to a sound-only device, whatever asked for it.
+    const chosen = (Array.isArray(idsOverride) ? idsOverride : Array.from(selected)).filter((id) => !isBlockedId(id));
     if (chosen.length === 0) return;
     if (moveBlockedFor(chosen.length)) {
       setDispatchError(hasMoveSnapshot

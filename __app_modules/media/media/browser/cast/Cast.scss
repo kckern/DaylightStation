@@ -106,7 +106,8 @@
     cursor: default;
     &:hover, &:active { background: none; }
   }
-  &--disabled .cast-row__name { color: var(--media-muted, var(--mantine-color-dark-1)); }
+  &--disabled .cast-row__name,
+  &--disabled .cast-row__icon { color: var(--media-muted, var(--mantine-color-dark-1)); }
 }
 
 .cast-row__spinner { flex-shrink: 0; }

@@ -24,7 +24,8 @@ import React from 'react';
 import { ActionIcon, Button, Loader, Switch, UnstyledButton } from '@mantine/core';
 import {
   IconBrowser, IconCheck, IconDeviceDesktop, IconDeviceLaptop, IconDeviceMobile,
-  IconDeviceTablet, IconDeviceTv, IconSpeakerphone, IconAlertCircle, IconMinus, IconPlus, IconChevronDown, IconChevronRight,
+  IconDeviceTablet, IconDeviceTv, IconSpeakerphone, IconAlertCircle, IconMinus, IconPlus,
+  IconChevronDown, IconChevronRight,
 } from '@tabler/icons-react';
 import { useDispatchTargetPicker, HERE_ID } from "./useDispatchTargetPicker.js";
 import { useDevice } from "../fleet/useDevice.js";
@@ -277,12 +278,14 @@ function DriftWarning({ targetIds, devices }) {
  * aimed, asking, or the usual one for this item. For a film the rows stay
  * disabled: there is no path for only a film's sound.
  */
-function SpeakersSection({ outputs, disabled, kind, autoOpen, renderRow }) {
+function SpeakersSection({ outputs, disabled, kind, autoOpen, holdsSelection, renderRow }) {
   const [userOpen, setUserOpen] = React.useState(null);
-  const open = userOpen ?? (autoOpen && !disabled);
+  // Never closed over a selection the person has made.
+  const open = holdsSelection || (userOpen ?? (autoOpen && !disabled));
   const listId = React.useId();
   if (outputs.length === 0) return null;
   const toggle = () => {
+    if (open && holdsSelection) return;
     const next = !open;
     setUserOpen(next);
     mediaLog.pickerSpeakersToggled({ open: next, count: outputs.length, kind: kind ?? 'unknown', disabled });
@@ -389,6 +392,7 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
         disabled={audioOutputsDisabled}
         kind={kind}
         autoOpen={speakersAutoOpen}
+        holdsSelection={audioOutputs.some((d) => selected.has(d.id))}
         renderRow={(d) => (
           <DeviceRow
             key={d.id}

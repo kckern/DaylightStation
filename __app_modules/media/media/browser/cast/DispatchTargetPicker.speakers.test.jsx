@@ -167,4 +167,43 @@ describe('DispatchTargetPicker — Speakers and headphones', () => {
     render(<DispatchTargetPicker source={src(song)} />);
     expect(screen.queryByTestId('picker-speakers-toggle')).toBeNull();
   });
+
+  it('film with a speaker aimed: the speaker is not selected and Confirm never sends to it', () => {
+    castTargetState = { targetIds: ['speaker-red', 'office-tv'], mode: 'fork' };
+    render(<DispatchTargetPicker source={src(film)} />); // two aimed: multi-select starts on
+    fireEvent.click(screen.getByTestId('picker-speakers-toggle'));
+    expect(screen.getByTestId('picker-device-speaker-red')).not.toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('picker-submit'));
+    expect(dispatchToTarget).toHaveBeenCalled();
+    for (const call of dispatchToTarget.mock.calls) expect(call[0].targetIds).not.toContain('speaker-red');
+  });
+
+  it('film with only a speaker aimed: Confirm is not offered as a send', () => {
+    castTargetState = { targetIds: ['speaker-red'], mode: 'fork' };
+    render(<DispatchTargetPicker source={src(film)} />);
+    fireEvent.click(screen.getByTestId('picker-multi-toggle'));
+    expect(screen.getByTestId('picker-submit')).toBeDisabled();
+    expect(dispatchToTarget).not.toHaveBeenCalled();
+  });
+
+  it('music: a speaker and a screen can be chosen together', async () => {
+    render(<DispatchTargetPicker source={src(song)} />);
+    fireEvent.click(screen.getByTestId('picker-multi-toggle'));
+    fireEvent.click(screen.getByTestId('picker-device-office-tv'));
+    fireEvent.click(screen.getByTestId('picker-speakers-toggle'));
+    fireEvent.click(screen.getByTestId('picker-device-speaker-grey'));
+    fireEvent.click(screen.getByTestId('picker-submit'));
+    await waitFor(() => expect(dispatchToTarget).toHaveBeenCalled());
+    expect([...dispatchToTarget.mock.calls[0][0].targetIds].sort()).toEqual(['office-tv', 'speaker-grey']);
+  });
+
+  it('music: the section stays open while it holds a selection, even if the person tries to close it', () => {
+    render(<DispatchTargetPicker source={src(song)} />);
+    fireEvent.click(screen.getByTestId('picker-multi-toggle'));
+    fireEvent.click(screen.getByTestId('picker-speakers-toggle'));
+    fireEvent.click(screen.getByTestId('picker-device-speaker-grey'));
+    fireEvent.click(screen.getByTestId('picker-speakers-toggle'));
+    expect(screen.getByTestId('picker-speakers-toggle')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('picker-speakers-toggle')).toHaveTextContent('(2)');
+  });
 });
