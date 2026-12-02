@@ -16,7 +16,7 @@ describe('guided musical progression', () => {
   it('offers a concrete first hand task and omits impossible hand stages for single-part music', () => {
     const plan = planOf();
     expect(projection(plan).recommended).toMatchObject({ skill: 'silver', assist: 'none', mode: 'free', parts: ['rh', 'lh'], range: { start: 0, end: 3 } });
-    expect(plan.tasks.filter((task) => task.passageId === 'answer').map((task) => task.skill)).toEqual(['notes', 'silver', 'rhythm', 'timed-50', 'timed-70', 'timed-85', 'mastery']);
+    expect(plan.tasks.filter((task) => task.passageId === 'answer').map((task) => task.skill)).toEqual(['notes', 'nearly', 'silver', 'rhythm', 'timed-50', 'timed-70', 'timed-85', 'mastery']);
   });
 
   it('advances the Gold path after two passes among three equivalent takes and never removes that achievement', () => {
@@ -496,13 +496,13 @@ describe('one hand at a time with the beat (2026-11-22), at the first speed only
   it('puts one-hand beat rungs after the rhythm and before both hands at the first speed', () => {
     const plan = planOf();
     expect(plan.tasks.filter((task) => task.passageId === 'opening').map((task) => task.skill)).toEqual(
-      ['right', 'left', 'together', 'silver', 'rhythm', 'timed-50-rh', 'timed-50-lh', 'timed-50', 'timed-70', 'timed-85', 'mastery']);
+      ['right', 'left', 'together', 'nearly', 'silver', 'rhythm', 'timed-50-rh', 'timed-50-lh', 'timed-50', 'timed-70', 'timed-85', 'mastery']);
     expect(choose(plan, 'timed-50-rh')).toMatchObject({ parts: ['rh'], mode: 'cued', tempoPercent: 50, track: 'gold', label: 'Right hand with the beat' });
     expect(choose(plan, 'timed-50-lh')).toMatchObject({ parts: ['lh'], mode: 'cued', tempoPercent: 50, track: 'gold', label: 'Left hand with the beat' });
   });
   it('adds no one-hand rungs to a one-part passage', () => {
     expect(planOf().tasks.filter((task) => task.passageId === 'answer').map((task) => task.skill))
-      .toEqual(['notes', 'silver', 'rhythm', 'timed-50', 'timed-70', 'timed-85', 'mastery']);
+      .toEqual(['notes', 'nearly', 'silver', 'rhythm', 'timed-50', 'timed-70', 'timed-85', 'mastery']);
   });
   it('a both-hands proof covers the one-hand rungs at or below its tempo', () => {
     const plan = planOf();

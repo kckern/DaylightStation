@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCoachEvent, coachFeedback, coachSummary, createCoachPlan, normalizeCertification, projectCoach, silverBarProgress, silverBarTake, silverBarWords } from './learnCoach.mjs';
+import { applyCoachEvent, CERTIFICATION_DEFAULTS, coachFeedback, coachSummary, createCoachPlan, normalizeCertification, passageProgress, projectCoach, silverBarProgress, silverBarTake, silverBarWords } from './learnCoach.mjs';
 import { OLD_SILVER_POLICY } from './__fixtures__/oldSilverPolicy.mjs';
 import { passageAccess, stepAccess } from './learnSkipping.mjs';
 
@@ -20,7 +20,7 @@ const FAIL = take(0.5);
 describe('Silver bars by unit size: a passage needs two checks, and one of them clean', () => {
   it('carries the unit kind, its bar and its allowance on the check', () => {
     const plan = planOf(1);
-    expect(check(plan, 'p1')).toMatchObject({ unitKind: 'passage', required: 2, criteria: { completeness: 1, cleanliness: 1 }, allowance: { after: 5, cleanliness: 0.95 } });
+    expect(check(plan, 'p1')).toMatchObject({ unitKind: 'passage', required: 2, criteria: { completeness: 1, cleanliness: 1 }, allowance: { after: 3, cleanliness: 0.95 } });
   });
   it('one clean check does not certify; two clean checks do', () => {
     const plan = planOf(1);
@@ -37,14 +37,14 @@ describe('Silver bars by unit size: a passage needs two checks, and one of them 
     expect(state.silverBar?.p1).toBeUndefined();
     expect(state.silverFails.p1).toEqual({ dayKey: DAY, count: 2 });
   });
-  it('after 5 failed checks in a day, a take at 0.95 or better counts as one of the two', () => {
+  it('after 3 failed checks in a day, a take at 0.95 or better counts as one of the two', () => {
     const plan = planOf(1);
-    let state = times(undefined, plan, 'p1', FAIL, 4);
-    // Four fails: the allowance is not open yet.
+    let state = times(undefined, plan, 'p1', FAIL, 2);
+    // Two fails: the allowance is not open yet.
     state = play(state, plan, check(plan, 'p1'), take(0.96));
     expect(state.silverBar?.p1).toBeUndefined();
     expect(view(plan, state).segments[0].silverBar.allowanceOpen).toBe(true);
-    // The fifth fail was the 0.96 above; now it is open, and a 0.96 counts.
+    // The third fail was the 0.96 above; now it is open, and a 0.96 counts.
     state = play(state, plan, check(plan, 'p1'), take(0.96));
     expect(state.silverBar.p1).toMatchObject({ clean: 0, allowed: 1 });
     state = play(state, plan, check(plan, 'p1'), take(1));
@@ -52,7 +52,7 @@ describe('Silver bars by unit size: a passage needs two checks, and one of them 
   });
   it('two allowance passes do not certify: one of the two must be fully clean', () => {
     const plan = planOf(1);
-    let state = times(undefined, plan, 'p1', FAIL, 5);
+    let state = times(undefined, plan, 'p1', FAIL, 3);
     state = times(state, plan, 'p1', take(0.96), 2);
     // The second allowance take cannot count (one of the two must be clean): it is close, not a second pass.
     expect(state.silverBar.p1).toMatchObject({ clean: 0, allowed: 1 });
@@ -62,14 +62,14 @@ describe('Silver bars by unit size: a passage needs two checks, and one of them 
   });
   it('the allowance is judged at its own threshold, and a take under it still fails', () => {
     const plan = planOf(1);
-    let state = times(undefined, plan, 'p1', FAIL, 5);
+    let state = times(undefined, plan, 'p1', FAIL, 3);
     state = play(state, plan, check(plan, 'p1'), take(0.9));
     expect(state.silverBar?.p1).toBeUndefined();
-    expect(state.silverFails.p1.count).toBe(6);
+    expect(state.silverFails.p1.count).toBe(4);
   });
   it('failed checks are counted per day: a new day starts the count again', () => {
     const plan = planOf(1);
-    let state = times(undefined, plan, 'p1', FAIL, 5);
+    let state = times(undefined, plan, 'p1', FAIL, 3);
     expect(view(plan, state).segments[0].silverBar.allowanceOpen).toBe(true);
     expect(view(plan, state, '2026-12-02').segments[0].silverBar.allowanceOpen).toBe(false);
     state = play(state, plan, check(plan, 'p1'), take(0.96), '2026-12-02');
@@ -78,7 +78,7 @@ describe('Silver bars by unit size: a passage needs two checks, and one of them 
   });
   it('while the allowance is open the check is judged at the lower threshold, so the verdict agrees with the count', () => {
     const plan = planOf(1);
-    let state = times(undefined, plan, 'p1', FAIL, 5);
+    let state = times(undefined, plan, 'p1', FAIL, 3);
     const open = view(plan, state).segments[0].skills.find((t) => t.assist === 'none');
     expect(open.criteria.cleanliness).toBe(0.95);
     expect(view(plan, state, '2026-12-02').segments[0].skills.find((t) => t.assist === 'none').criteria.cleanliness).toBe(1);
@@ -93,7 +93,7 @@ describe('Silver bars by unit size: a passage needs two checks, and one of them 
   });
 });
 
-describe('Silver bars: a pair needs one clean check, or one at 0.95 after five failures', () => {
+describe('Silver bars: a pair needs one clean check, or one at 0.95 after three failures', () => {
   const plan = planOf(4);
   const pair = 'join:p1:p2';
   it('one clean check certifies the pair', () => {
@@ -101,10 +101,12 @@ describe('Silver bars: a pair needs one clean check, or one at 0.95 after five f
     const state = play(undefined, plan, check(plan, pair), take(1));
     expect(silverOf(plan, state, pair)).toMatchObject({ provenance: 'check' });
   });
-  it('0.96 counts only after five failed checks that day', () => {
+  it('0.96 counts only after three failed checks that day', () => {
     let state = play(undefined, plan, check(plan, pair), take(0.96));
     expect(silverOf(plan, state, pair)).toBeNull();
-    state = times(state, plan, pair, FAIL, 4);
+    state = times(state, plan, pair, FAIL, 1);
+    expect(view(plan, state).segments.find((s) => s.id === pair).silverBar.allowanceOpen).toBe(false);
+    state = times(state, plan, pair, FAIL, 1);
     state = play(state, plan, check(plan, pair), take(0.96));
     expect(silverOf(plan, state, pair)).toMatchObject({ provenance: 'check' });
     expect(state.silverBar[pair]).toMatchObject({ clean: 0, allowed: 1 });
@@ -183,7 +185,7 @@ describe('Silver bars: the words of a counted take', () => {
   const bar = (state, dayKey = DAY) => silverBarProgress(check(plan, 'p1'), state, dayKey);
   it('says one check of two counts, and the allowance in its own words', () => {
     expect(coachFeedback(take(1), check(plan, 'p1'), { bar: bar(undefined) })).toMatchObject({ reason: 'silver-count', title: 'That one counts' });
-    const open = times(undefined, plan, 'p1', FAIL, 5);
+    const open = times(undefined, plan, 'p1', FAIL, 3);
     expect(coachFeedback(take(0.96), check(plan, 'p1'), { bar: bar(open) })).toMatchObject({ reason: 'silver-allowed', title: 'Close enough: that one counts' });
     const almost = play(undefined, plan, check(plan, 'p1'), take(1));
     expect(coachFeedback(take(1), check(plan, 'p1'), { bar: bar(almost) })).toMatchObject({ reason: 'silver' });
@@ -199,7 +201,7 @@ describe('Silver bars: the words of a counted take', () => {
 describe('Silver bars: configuration', () => {
   it('nested overrides merge over the defaults, per unit and per field', () => {
     const silver = normalizeCertification({ silver: { passage: { checkPasses: 3 }, pair: { allowance: { after: 8 } } } }).silver;
-    expect(silver.passage).toEqual({ cleanliness: 1, checkPasses: 3, allowance: { after: 5, cleanliness: 0.95 } });
+    expect(silver.passage).toEqual({ cleanliness: 1, checkPasses: 3, allowance: { after: 3, cleanliness: 0.95 } });
     expect(silver.pair.allowance).toEqual({ after: 8, cleanliness: 0.95 });
     expect(silver.wide).toEqual({ cleanliness: 0.9, checkPasses: 1, allowance: null });
   });
@@ -210,8 +212,8 @@ describe('Silver bars: configuration', () => {
   });
   it('invalid values fall back to the defaults', () => {
     const silver = normalizeCertification({ silver: { passage: { cleanliness: 4, checkPasses: 2.5, allowance: { after: 0, cleanliness: -1 } }, pair: 'x', wide: { cleanliness: 'a' } } }).silver;
-    expect(silver.passage).toEqual({ cleanliness: 1, checkPasses: 2, allowance: { after: 5, cleanliness: 0.95 } });
-    expect(silver.pair).toEqual({ cleanliness: 1, checkPasses: 1, allowance: { after: 5, cleanliness: 0.95 } });
+    expect(silver.passage).toEqual({ cleanliness: 1, checkPasses: 2, allowance: { after: 3, cleanliness: 0.95 } });
+    expect(silver.pair).toEqual({ cleanliness: 1, checkPasses: 1, allowance: { after: 3, cleanliness: 0.95 } });
     expect(silver.wide.cleanliness).toBe(0.9);
   });
   it('an explicit null allowance turns it off', () => {
@@ -222,7 +224,7 @@ describe('Silver bars: configuration', () => {
 describe('Silver bars: edge cases', () => {
   it('an allowance take counts only while it moves a passage toward met; then it is close, not a failure', () => {
     const plan = planOf(1);
-    let state = times(undefined, plan, 'p1', FAIL, 5);
+    let state = times(undefined, plan, 'p1', FAIL, 3);
     state = play(state, plan, check(plan, 'p1'), take(0.96));
     expect(state.silverBar.p1).toMatchObject({ allowed: 1 });
     const before = view(plan, state).segments[0];
@@ -242,7 +244,7 @@ describe('Silver bars: edge cases', () => {
   it('a pair that needs two checks may be met by the allowance alone, since it has no clean-check rule', () => {
     const plan = planOf(4, { silver: { pair: { checkPasses: 2 } } });
     const id = 'join:p1:p2';
-    let state = times(undefined, plan, id, FAIL, 5);
+    let state = times(undefined, plan, id, FAIL, 3);
     state = play(state, plan, check(plan, id), take(0.96));
     expect(silverOf(plan, state, id)).toBeNull();
     state = play(state, plan, check(plan, id), take(0.96));
@@ -259,8 +261,8 @@ describe('Silver bars: edge cases', () => {
     expect(drill.unitKind).toBeUndefined();
     expect(drill.allowance).toBeUndefined();
     state = play(state, plan, drill, take(1));
-    state = times(state, plan, 'p1', take(0.5, 0.5), 3);
-    expect(state.silverFails.p1.count).toBe(5);
+    state = times(state, plan, 'p1', take(0.5, 0.5), 1);
+    expect(state.silverFails.p1.count).toBe(3);
     expect(view(plan, state).segments[0].silverBar.allowanceOpen).toBe(true);
   });
 
@@ -296,5 +298,85 @@ describe('Silver bars: edge cases', () => {
     state = play(state, plan, check(plan, 'p1'), take(1));
     const segment = view(plan, state).segments[0];
     expect(coachFeedback(take(1), check(plan, 'p1'), { bar: segment.silverBar })).toMatchObject({ reason: 'gold-open', title: 'Gold is open' });
+  });
+});
+
+// "Almost on your own" (2026-12-02, owner): a child passed `together` at 80% with 8 wrong notes, then faced two checks with no
+// wrong key over 39 notes; his best was 94%. A free step at 95%, notes still shown, bridges the two, and the allowance opens sooner.
+describe('Almost on your own: a 95% step before the Silver check', () => {
+  const skillsOf = (plan, id) => plan.segments.find((s) => s.id === id).tasks.map((t) => t.skill);
+  const stepOf = (plan, id, skill) => plan.segments.find((s) => s.id === id).tasks.find((t) => t.skill === skill);
+  const good = take(1);
+  it('a passage ladder runs together → nearly → silver; a pair has it, a wide join does not', () => {
+    const plan = planOf(4);
+    const skills = skillsOf(plan, 'p1');
+    expect(skills.slice(skills.indexOf('together'), skills.indexOf('together') + 3)).toEqual(['together', 'nearly', 'silver']);
+    expect(stepOf(plan, 'p1', 'nearly')).toMatchObject({ label: 'Almost on your own', mode: 'free', track: 'silver', parts: ['rh', 'lh'],
+      criteria: { completeness: 1, cleanliness: 0.95 }, required: 1 });
+    expect(stepOf(plan, 'p1', 'nearly').assist).toBeUndefined();
+    const pair = skillsOf(plan, 'join:p1:p2');
+    expect(pair.slice(pair.indexOf('together'), pair.indexOf('together') + 3)).toEqual(['together', 'nearly', 'silver']);
+    expect(skillsOf(plan, 'join:p1:p4')).not.toContain('nearly');
+    expect(skillsOf(planOf(2), 'join:p1:p2')).not.toContain('nearly');
+  });
+  it('a one-part passage runs notes → nearly → silver', () => {
+    const plan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: [{ id: 'm1-4', inMeasure: 0, outMeasure: 3, playableParts: ['rh'] }],
+      tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 } });
+    expect(skillsOf(plan, 'm1-4').slice(0, 3)).toEqual(['notes', 'nearly', 'silver']);
+  });
+  it('a unit whose Silver bar is not 1.0 gets no nearly step; an authored ladder is left alone', () => {
+    expect(skillsOf(planOf(1, { silver: { passage: { cleanliness: 0.9 } } }), 'p1')).not.toContain('nearly');
+    const authored = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', authoredLadder: true, tempoMap: [{ onsetQuarter: 0, bpm: 100 }],
+      segments: [{ ...seg(1), ladder: [{ id: 'together', label: 'Together', effectiveParts: ['rh', 'lh'], mode: 'free', sets: 1, reps: 1, completes: 'passage' }] }] });
+    expect(skillsOf(authored, 'p1')).toEqual(['together']);
+  });
+  it('a learner past together lands on nearly and keeps his record', () => {
+    const plan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: [{ id: 'm9-12', inMeasure: 8, outMeasure: 11, playableParts: ['rh', 'lh'] }],
+      tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 } });
+    // Together passed at 80% clean (8 wrong notes of 40): enough for the step, not for nearly.
+    const hands = [['right', 1], ['left', 1], ['together', 0.8]].reduce((s, [skill, clean]) => play(s, plan, stepOf(plan, 'm9-12', skill), take(clean)), undefined);
+    expect(hands.achievements[stepOf(plan, 'm9-12', 'nearly').key]).toBeUndefined();
+    const state = { ...hands, silverFails: { 'm9-12': { dayKey: DAY, count: 2 } } };
+    const before = structuredClone(state);
+    const p = view(plan, state);
+    expect(p.recommended).toMatchObject({ skill: 'nearly', passageId: 'm9-12' });
+    expect(state.achievements).toEqual(before.achievements);
+    expect(state.silverFails).toEqual(before.silverFails);
+    expect(Object.keys(state.achievements)).toContain(stepOf(plan, 'm9-12', 'together').key);
+    // Passing it at 95% leads to the check, the failed checks still counted toward the allowance.
+    const after = play(state, plan, stepOf(plan, 'm9-12', 'nearly'), take(0.96));
+    expect(view(plan, after).recommended).toMatchObject({ skill: 'silver', passageId: 'm9-12' });
+    expect(after.silverFails).toEqual(before.silverFails);
+    expect(after.achievements[stepOf(plan, 'm9-12', 'together').key]).toEqual(before.achievements[stepOf(plan, 'm9-12', 'together').key]);
+  });
+  it('a take under 95% does not pass nearly', () => {
+    const plan = planOf(1);
+    const hands = [['right', 1], ['left', 1], ['together', 0.8]].reduce((s, [skill, clean]) => play(s, plan, stepOf(plan, 'p1', skill), take(clean)), undefined);
+    const state = play(hands, plan, stepOf(plan, 'p1', 'nearly'), take(0.9));
+    expect(state.achievements[stepOf(plan, 'p1', 'nearly').key]).toBeUndefined();
+    expect(view(plan, state).segments[0].skills.find((t) => t.skill === 'nearly').ready).toBe(false);
+  });
+  it('a together take at 95% or better proves nearly too: the child goes straight to the check', () => {
+    const plan = planOf(1);
+    const state = [['right', 1], ['left', 1], ['together', 1]].reduce((s, [skill, clean]) => play(s, plan, stepOf(plan, 'p1', skill), take(clean)), undefined);
+    expect(state.achievements[stepOf(plan, 'p1', 'nearly').key]).toBeTruthy();
+    expect(view(plan, state).recommended).toMatchObject({ skill: 'silver', passageId: 'p1' });
+  });
+  it('a unit already Silver gains no open step', () => {
+    const plan = planOf(1);
+    const state = times(undefined, plan, 'p1', good, 2);
+    const p = view(plan, state);
+    const progress = passageProgress(p.segments[0]);
+    expect(progress.state).toBe('silver');
+    expect(progress.steps.done).toBe(progress.steps.total);
+    expect(p.segments[0].skills.find((t) => t.skill === 'nearly').ready).toBe(true);
+    expect(p.recommended?.skill).not.toBe('nearly');
+  });
+  it('the passage and pair allowances open after 3 failed checks', () => {
+    expect(CERTIFICATION_DEFAULTS.silver.passage.allowance.after).toBe(3);
+    expect(CERTIFICATION_DEFAULTS.silver.pair.allowance.after).toBe(3);
+    const plan = planOf(1);
+    expect(silverBarProgress(check(plan, 'p1'), times(undefined, plan, 'p1', FAIL, 2), DAY).allowanceOpen).toBe(false);
+    expect(silverBarProgress(check(plan, 'p1'), times(undefined, plan, 'p1', FAIL, 3), DAY).allowanceOpen).toBe(true);
   });
 });

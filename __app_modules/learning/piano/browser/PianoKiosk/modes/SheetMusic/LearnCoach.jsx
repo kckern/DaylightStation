@@ -25,7 +25,7 @@ import './LearnCoach.scss';
 const EMPTY = {};
 const EMPTY_LIST = Object.freeze([]);
 /** What a step is called under its pills: a set label, not a sentence. */
-const SET_NAMES = Object.freeze({ right: 'Right hand', left: 'Left hand', together: 'Together', notes: 'Notes', silver: 'On your own',
+const SET_NAMES = Object.freeze({ right: 'Right hand', left: 'Left hand', together: 'Together', notes: 'Notes', nearly: 'Almost on your own', silver: 'On your own',
   rhythm: 'Rhythm', pulse: 'Beat', mastery: '100%' });
 // A timed step's speed is the plan's (`timed-<percent>`, `timed-<percent>-rh|lh`), never a fixed list: the ladder
 // is configured (`sheetmusic.learn.goldTempos`) and lifted to a bpm floor.
@@ -46,6 +46,8 @@ const SET_ICONS = Object.freeze({
   // Both hands are always drawn, in their places; the one that rests is unlit.
   right: <><Icon name="hand-left" className="is-resting" /><Icon name="hand-right" /></>, left: <><Icon name="hand-left" /><Icon name="hand-right" className="is-resting" /></>,
   together: <><Icon name="hand-left" /><Icon name="hand-right" /></>, notes: <Icon name="quarter-note" />,
+  // "Almost on your own" (95%, notes shown) is the hands together once more, closer to the check.
+  nearly: <><Icon name="hand-left" /><Icon name="hand-right" /></>,
   silver: <PassageCoin state="silver" />, pulse: <Icon name="metronome" />, mastery: <PassageCoin state="gold" />,
 });
 const iconOf = (skill) => {
@@ -184,7 +186,8 @@ export function passageDrill(passage, task, { access = EMPTY, showLocks = false,
     const reps = Math.max(1, skill.required ?? 2);
     const banked = skill.ready ? reps : Math.min(reps - 1, skill.successes ?? 0);
     const locked = access[skill.key] === 'locked' && skill.key !== current;
-    const icon = iconOf(skill.skill);
+    // A one-part unit's "Almost on your own" follows its notes step, so it keeps the notes picture, not two hands.
+    const icon = iconOf(skill.skill === 'nearly' && (skill.parts?.length ?? 0) < 2 ? 'notes' : skill.skill);
     return { id: skill.key, title: locked ? `${skill.label} (locked)` : skill.label,
       display: { key: setName(skill), hand: null, hand_label: null, icon: locked && showLocks ? lockedIcon(icon ?? <b>{setName(skill)}</b>) : icon },
       requirement: { required_passes: reps }, pass_count: banked, passed: Boolean(skill.ready),

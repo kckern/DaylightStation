@@ -20,8 +20,8 @@ const unassisted = ({ assist: _assist, key: _key, ...rest }) => rest;
 
 describe('certification policy', () => {
   it('defaults and rejects invalid values', () => {
-    const bars = { passage: { cleanliness: 1, checkPasses: 2, allowance: { after: 5, cleanliness: 0.95 } },
-      pair: { cleanliness: 1, checkPasses: 1, allowance: { after: 5, cleanliness: 0.95 } }, wide: { cleanliness: 0.9, checkPasses: 1, allowance: null } };
+    const bars = { passage: { cleanliness: 1, checkPasses: 2, allowance: { after: 3, cleanliness: 0.95 } },
+      pair: { cleanliness: 1, checkPasses: 1, allowance: { after: 3, cleanliness: 0.95 } }, wide: { cleanliness: 0.9, checkPasses: 1, allowance: null } };
     expect(normalizeCertification()).toEqual({ silver: { stepPasses: 1, stallSeconds: 30, ...bars }, flower: { after: 'both-hands' }, testOutFirst: true, goldHoldOvernight: false });
     expect(normalizeCertification({ silver: { stepPasses: 0, checkPasses: 2.5, cleanliness: 4, stallSeconds: -1 } }).silver)
       .toEqual({ stepPasses: 1, stallSeconds: 30, ...bars });

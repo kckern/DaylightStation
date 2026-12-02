@@ -43,6 +43,18 @@ describe('LearnCoach', () => {
   // Two rails (2026-11-24): the coin beside the steps is the unit's, the level word the ladder's.
   expect(projection.head).toBeUndefined();
  });
+ it('draws "Almost on your own" between Together and the check, with the hands picture (a one-part unit keeps the notes picture)', () => {
+  const barred = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: { testOutFirst: false }, segments: [
+    { id: 'a', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }, { id: 'b', inMeasure: 4, outMeasure: 7, playableParts: ['rh'] }] });
+  const [two, one] = projectCoach({ plan: barred }).segments;
+  const drill = passageDrill(two, two.skills[0]);
+  expect(drill.projection.steps.map((step) => step.display.key)).toEqual(['Right hand', 'Left hand', 'Together', 'Almost on your own', 'On your own']);
+  const shown = render(<>{drill.projection.steps[2].display.icon}</>).container.innerHTML;
+  expect(render(<>{drill.projection.steps[3].display.icon}</>).container.innerHTML).toBe(shown);
+  const single = passageDrill(one, one.skills[0]).projection.steps;
+  expect(single.map((step) => step.display.key)).toEqual(['Notes', 'Almost on your own', 'On your own']);
+  expect(render(<>{single[1].display.icon}</>).container.innerHTML).toBe(render(<>{single[0].display.icon}</>).container.innerHTML);
+ });
  it('draws the Gold lap\'s steps for a Gold task: rhythm, one hand at the first speed, the plan speeds', () => {
   const segment = projectCoach({ plan }).segments[0];
   const rhythm = segment.skills.find((skill) => skill.skill === 'rhythm');

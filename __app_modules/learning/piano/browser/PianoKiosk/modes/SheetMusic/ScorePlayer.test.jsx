@@ -368,7 +368,7 @@ describe('ScorePlayer — guided Learn composition', () => {
   setup(); renderPlayer('/?learnPassage=m0-1&learnRung=right');
   expect(h.learnLabProps.coachingTask).toMatchObject({ passageId: 'm0-1', skill: 'right' });
   expect(h.learnLabProps.segment.barLabel).toBe('Bars 1–2');
-  expect(h.learnLabProps.drill.projection.steps).toHaveLength(4);
+  expect(h.learnLabProps.drill.projection.steps).toHaveLength(5); // right, left, together, almost on your own, the check
   expect(screen.getByRole('navigation', { name: 'Passages in this piece' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Start practice/ })).not.toBeInTheDocument();
  });

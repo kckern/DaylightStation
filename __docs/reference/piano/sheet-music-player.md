@@ -781,7 +781,7 @@ recommends C). A drill in progress continues on whatever unit it belongs to. `pi
 **Test out first.** A passage or join nobody has touched opens on its hints-off check
 (*Play it on your own*); passing it is the metal, with the steps behind it shown done. A
 miss (or any earlier take on it) opens the ladder at the right hand, left hand, together,
-then the check. `sheetmusic.learn.certification.testOutFirst: false` restores the old
+*Almost on your own* (`nearly`, below), then the check. `sheetmusic.learn.certification.testOutFirst: false` restores the old
 order. **Per learner** (Stage 6): `sheetmusic.learners.<id>.testOutFirst: true | false` sets it for one learner, over
 the household and the piece (`learnerCertification` in `shared/music/learnCoach.mjs`, fed to `resolveLearnPlan` as its
 `user` layer by `learnUserLayer`; the home desk applies the same entry over the household and the piece
@@ -847,9 +847,24 @@ permissive, and an allowance keeps anyone from being walled in. The check's bar 
 
 | Unit | Bar | Checks needed | Allowance |
 |---|---|---|---|
-| `passage` (one passage; Bronze. A one-passage piece's passage too) | 1.0, zero wrong keys | 2 passing checks, not necessarily in a row, across takes and days | After 5 *failed* checks of that unit in one household day, a check at 0.95 or better counts as **one** of the two. At least one of the two must be fully clean. |
-| `pair` (a non-final join of exactly two passages) | 1.0 | 1 | After 5 failed checks in one day, a check at 0.95 or better counts. |
+| `passage` (one passage; Bronze. A one-passage piece's passage too) | 1.0, zero wrong keys | 2 passing checks, not necessarily in a row, across takes and days | After 3 *failed* checks of that unit in one household day, a check at 0.95 or better counts as **one** of the two. At least one of the two must be fully clean. |
+| `pair` (a non-final join of exactly two passages) | 1.0 | 1 | After 3 *failed* checks in one day, a check at 0.95 or better counts. |
 | `wide` (every other join, and the final join always, even over two passages) | 0.9 | 1 | None. |
+
+**Almost on your own** (`nearly`, 2026-12-02; the allowance moved from 5 failed checks to 3 the same day). Between the
+note steps (80% clean) and a check with no wrong key at all sits one free step at 95% clean, notes and lit keys still
+shown (no `assist: 'none'`), all playable parts: `{ skill: 'nearly', label: 'Almost on your own', mode: 'free', track:
+'silver', criteria: { completeness: 1, cleanliness: 0.95 } }`, one pass (`stepPasses`). It is in the generated ladder
+right after `together` (or `notes` for a one-part unit) and before `silver`, only when the unit's Silver bar is 1.0
+(passages and pairs with the defaults; never a `wide` join). Authored ladders are left alone. Its key carries its
+criteria, so it is its own step; a `together` take at 95% or better proves it too (the credit any passing take gives the
+steps it meets), so a clean child goes straight on to the check. A learner already past `together` keeps every
+achievement and failed-check count and lands on `nearly`; a unit with Silver shows it done (certified units' Silver
+steps are all ready), so no unit gains an open step. The home desk's step count (`passageProgress` `steps.total`) grows
+by one; the flower (`FLOWER_AFTER`) is unchanged, since it already comes from `together`. On the kiosk the step uses
+together's two-hands picture (the notes picture on a one-part unit) with the set name "Almost on your own". Why: a child
+passed `together` at 80% with 8 wrong notes, then faced two takes with zero wrong keys over 39 notes; his best was 94%.
+Tests: `shared/music/learnCoach.silverBars.test.mjs` ("Almost on your own").
 
 The progress is additive saved state, never the capped evidence: `state.silverBar[unit] = { clean, allowed,
 lastDay }` and `state.silverFails[unit] = { dayKey, count }` (failed checks per household day, reset on a new
@@ -887,8 +902,8 @@ sheetmusic:
       silver:
         stepPasses: 1      # clean takes per step before the check
         stallSeconds: 30   # time without a new correct note
-        passage: { cleanliness: 1,   checkPasses: 2, allowance: { after: 5, cleanliness: 0.95 } }
-        pair:    { cleanliness: 1,   checkPasses: 1, allowance: { after: 5, cleanliness: 0.95 } }
+        passage: { cleanliness: 1,   checkPasses: 2, allowance: { after: 3, cleanliness: 0.95 } }
+        pair:    { cleanliness: 1,   checkPasses: 1, allowance: { after: 3, cleanliness: 0.95 } }
         wide:    { cleanliness: 0.9, checkPasses: 1 }
       flower:
         after: both-hands  # when a passage is partway: both-hands | together | first-step
@@ -1187,6 +1202,7 @@ The standard path is:
 | Find the right-hand notes | Pitch, RH | Unpaced |
 | Find the left-hand notes | Pitch, LH | Unpaced |
 | Join the hands / Find the notes | Pitch, all playable parts | Unpaced |
+| Almost on your own (`nearly`; only before a check whose bar is 1.0: passages and pairs) | Pitch, all playable parts, 95% clean, notes still shown | Unpaced |
 | Play it on your own (Silver) | Pitch, all playable parts, no hints | Unpaced |
 | Tap the rhythm | Timing only, any key | 100% (stepped down by the slower-beat recovery) |
 | Right / left hand with the beat | Pitch and placement, one hand | The first speed (50%) |
@@ -2704,8 +2720,8 @@ on day two the first stop is the warm-up, then the Gold step) and `LearnCoach.si
 
 **R5, the hands warm-up before rejoining the hands on a later day** (2026-12-02). A passage that learned each hand
 on an earlier household day and comes back to join them plays each hand once first. It applies when the passage's
-next Bronze-lap step (`nextStep`) is a both-hands step (`together`, or a later both-hands step while `together` has
-no achievement), every hand step (`right`, `left`) has an achievement from an EARLIER household day, and no take of
+next Bronze-lap step (`nextStep`) is a both-hands step (`together`, or a later both-hands step such as `nearly` or the
+check while `together` has no achievement), every hand step (`right`, `left`) has an achievement from an EARLIER household day, and no take of
 either hand on that passage was judged today. The recommendation is then a hands warm-up: `reason` and `skill`
 `'hands-warm-up'`, labelled "Warm up: right hand" (`parts ['rh']`), then "Warm up: left hand" (`parts ['lh']`), free,
 `track 'silver'`, depth 0, the whole passage's bars. The step itself follows. It is produced where the Bronze lap

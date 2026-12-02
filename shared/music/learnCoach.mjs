@@ -8,10 +8,11 @@ const TIMED = Object.freeze({ ...PITCH, placement: 0.8 });
 export const CERTIFICATION_DEFAULTS = Object.freeze({
   // Silver bars by unit size (2026-12-02): the smallest units error-free, bigger ones more permissive, and an
   // allowance so nobody is walled in. `passage` is one passage (Bronze), `pair` a join of two passages, `wide`
-  // any other join (the final one included). `stepPasses` and `stallSeconds` stay flat.
+  // any other join (the final one included). `stepPasses` and `stallSeconds` stay flat. The allowance opens after 3 failed
+  // checks in a day (was 5 until 2026-12-02); a unit whose bar is 1.0 also gets the "Almost on your own" step (`nearlyStep`).
   silver: Object.freeze({ stepPasses: 1, stallSeconds: 30,
-    passage: Object.freeze({ cleanliness: 1, checkPasses: 2, allowance: Object.freeze({ after: 5, cleanliness: 0.95 }) }),
-    pair: Object.freeze({ cleanliness: 1, checkPasses: 1, allowance: Object.freeze({ after: 5, cleanliness: 0.95 }) }),
+    passage: Object.freeze({ cleanliness: 1, checkPasses: 2, allowance: Object.freeze({ after: 3, cleanliness: 0.95 }) }),
+    pair: Object.freeze({ cleanliness: 1, checkPasses: 1, allowance: Object.freeze({ after: 3, cleanliness: 0.95 }) }),
     wide: Object.freeze({ cleanliness: 0.9, checkPasses: 1, allowance: null }) }),
   // When an uncertified passage counts as partway: `both-hands` (each hand alone, or the
   // hands together), `together` (the hands together only) or `first-step` (any note step).
@@ -108,7 +109,7 @@ function normalizeSilverBar(raw, fallback, flat = null) {
   const own = isRecord(raw) ? raw : {};
   const source = flat ?? {};
   const allowance = own.allowance === null ? null
-    : isRecord(own.allowance) ? { after: wholeIn(own.allowance.after, fallback.allowance?.after ?? 5), cleanliness: barOf(own.allowance.cleanliness, fallback.allowance?.cleanliness ?? 0.95) }
+    : isRecord(own.allowance) ? { after: wholeIn(own.allowance.after, fallback.allowance?.after ?? 3), cleanliness: barOf(own.allowance.cleanliness, fallback.allowance?.cleanliness ?? 0.95) }
       : fallback.allowance ? { ...fallback.allowance } : null;
   return { cleanliness: barOf(own.cleanliness ?? source.cleanliness, fallback.cleanliness), checkPasses: wholeIn(own.checkPasses ?? source.checkPasses, fallback.checkPasses), allowance };
 }
@@ -249,6 +250,11 @@ export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredL
   const plan = { version: COACH_VERSION, scoreId, fingerprint: content, authoredLadder, tempoMap, criteria: { ...criteria }, certification: policy,
     goldLadder: ladderPolicy, goldTempos, freshness: normalizeFreshness(freshness), segments: [], tasks: [] };
   const noteStep = { track: 'silver', required: policy.silver.stepPasses, legacyRequired: LEGACY_STEP_PASSES };
+  // "ALMOST ON YOUR OWN" (2026-12-02, owner): between the note steps (80% clean) and a check with no wrong key at all, one free
+  // step at 95% with the notes still shown, so the jump to the check is not 80% to 100% at once. Only a unit whose Silver bar
+  // is 1.0 (a passage, a pair; never a wide join); authored ladders are left alone. Its own key (its criteria), no assist.
+  const nearlyStep = (bar, parts) => (bar.cleanliness === 1 ? [{ skill: 'nearly', label: 'Almost on your own', parts, mode: 'free', ...noteStep,
+    criteria: { completeness: 1, cleanliness: 0.95 } }] : []);
   // Joins are derived, never input: a plan handed back to this function (the kiosk posts its plan to the
   // server, which rebuilds it) must not turn its own joins into passages.
   for (const segment of segments.filter((item) => item.kind !== 'join' && !String(item.id).startsWith('join:'))) {
@@ -277,6 +283,7 @@ export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredL
       ...(parts.length > 1 ? parts.map((part) => ({ skill: part === 'rh' ? 'right' : part === 'lh' ? 'left' : `notes-${part}`,
         label: part === 'rh' ? 'Find the right-hand notes' : part === 'lh' ? 'Find the left-hand notes' : 'Find these notes', parts: [part], mode: 'free', ...noteStep })) : []),
       { skill: parts.length > 1 ? 'together' : 'notes', label: parts.length > 1 ? 'Join the hands' : 'Find the notes', parts, mode: 'free', ...noteStep },
+      ...nearlyStep(policy.silver.passage, parts),
       { skill: 'silver', label: 'Play it on your own', parts, mode: 'free', track: 'silver', assist: 'none', required: policy.silver.passage.checkPasses, stallSeconds: policy.silver.stallSeconds,
         criteria: { completeness: 1, cleanliness: policy.silver.passage.cleanliness }, unitKind: 'passage', allowance: policy.silver.passage.allowance },
       // The rhythm alone first (any key, X noteheads, a woodblock), at score tempo: tapping is easier than
@@ -312,6 +319,7 @@ export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredL
       ...(parts.length > 1 ? parts.map((part) => ({ skill: part === 'rh' ? 'right' : part === 'lh' ? 'left' : `notes-${part}`,
         label: part === 'rh' ? 'Find the right-hand notes' : part === 'lh' ? 'Find the left-hand notes' : 'Find these notes', parts: [part], mode: 'free', ...noteStep })) : []),
       { skill: parts.length > 1 ? 'together' : 'notes', label: parts.length > 1 ? 'Join the hands' : 'Find the notes', parts, mode: 'free', ...noteStep },
+      ...(joinKind === 'wide' ? [] : nearlyStep(joinBar, parts)),
       { skill: 'silver', label: 'Play it on your own', parts, mode: 'free', track: 'silver', assist: 'none', required: joinBar.checkPasses, stallSeconds: policy.silver.stallSeconds,
         criteria: { completeness: 1, cleanliness: joinBar.cleanliness }, unitKind: joinKind, allowance: joinBar.allowance },
       // A join's Gold is the whole span played in time, both hands, at the ladder's speeds (never the rhythm

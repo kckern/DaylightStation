@@ -140,4 +140,18 @@ describe('R5: rejoining the hands on a later day starts with each hand', () => {
     const p = view(plan, handsThenMiss(undefined, plan, 'tail'));
     expect(p.handsWarmUp.tail?.key).toBe(p.recommended.key);
   });
+
+  it('nearly ("Almost on your own") is a both-hands step: it waits behind the warm-up while together has no achievement', () => {
+    // The default bars (a passage's check at 1.0) give the ladder its nearly step.
+    const plan = createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: one, tempoMap: [{ onsetQuarter: 0, bpm: 50 }] });
+    expect(plan.segments[0].tasks.map((t) => t.skill).slice(0, 5)).toEqual(['right', 'left', 'together', 'nearly', 'silver']);
+    const state = play(play(undefined, plan, step(plan, 'tail', 'right'), good, EARLIER), plan, step(plan, 'tail', 'left'), good, EARLIER);
+    // Together carried by the old ladder's record (no achievement), so nearly is the next step.
+    const legacy = { learn: { passages: { tail: { rungs: { together: { passCount: 6 } } } } } };
+    const p = projectCoach({ plan, state, legacy, dayKey: TODAY });
+    expect(p.segments[0].skills.find((t) => t.skill === 'together').ready).toBe(true);
+    expect(p.recommended).toMatchObject({ skill: 'hands-warm-up', parts: ['rh'] });
+    const warmed = play(play(state, plan, p.recommended, good, TODAY), plan, { ...p.recommended, ...projectCoach({ plan, state: play(state, plan, p.recommended, good, TODAY), legacy, dayKey: TODAY }).recommended }, good, TODAY);
+    expect(projectCoach({ plan, state: warmed, legacy, dayKey: TODAY }).recommended).toMatchObject({ skill: 'nearly', passageId: 'tail' });
+  });
 });
