@@ -1872,13 +1872,18 @@ admitted by `ControllerPolicy` (see "Who may connect").
   asks home twice at once, as the phone's `lookup` does: Plex (`source=plex`) and the text
   sources (`MediaApi.searchText`: `source=readalong,singalong,local,text`, hymns only), the
   text half on its own threads and never waited on past 2.5 s (`TEXT_SEARCH_WAIT_MS`); Plex's
-  items come first, then the text ones. Plex failing with text found answers the text alone;
-  Plex failing with no text found is the failure it was. An answer missing a half is not held
-  for the minute (`BrowseCache.forget`). `BrowseTree.fromSearch` admits a talk (a `video`
-  mediaType with `textKind`) and any text container (a scripture book, a speaker's talks),
-  leaves out rows found by their words (`match.kind` `phrase` or `words`: they are for reading),
-  and puts a reference match first, so "play Alma 32" plays the chapter. The car shows no text;
-  its now-playing card is title and byline.
+  items come first, then the text ones. Plex failing with a row the car can use answers the
+  text alone; Plex failing with none (nothing found, or only rows found by their words, Primary
+  songs, rows with no sound) is the failure it was, and the last answer stands in. An answer
+  missing a half is not held for the minute (`BrowseCache.forget`). `BrowseTree.fromSearch`
+  admits a talk (a `video` mediaType with `textKind`) and any text container (a scripture book,
+  a speaker's talks), and leaves out rows found by their words (`match.kind` `phrase` or `words`:
+  they are for reading). **What "play <name>" plays:** given the query, it moves one playable
+  text row ahead of Plex, the first of the strongest kind: a reference match ("play Alma 32");
+  else a hymn whose number the query names ("hymn 5", or "5" when the whole query is a number);
+  else a row whose title, folded as home folds words ("&" is "and"), is the query ("play Blessed
+  Are the Peacemakers"). Any other text row stays after Plex's. The car shows no text; its
+  now-playing card is title and byline.
 - **A talk in the car is its sound alone.** Every resolve a car starts (a tap, both halves of
   a tap in a list, an add, a resumption, a play-from-search, Driving Radio) carries the
   payload's `talkAudio` (`PayloadMedia.resolve(..., soundOnly)`), whatever the phone's
@@ -1886,9 +1891,10 @@ admitted by `ControllerPolicy` (see "Who may connect").
   own cache key, and a kept talk offline plays the phone's copy. `CarPolicy` has nothing to
   refuse: a talk is a spoken item with a picture, never `video`. Text levels open in the car
   like any level (paged with a More entry; a conference's session headings are left out).
-  `LibraryKinds.visibleIn` lists the text kinds (`chapter`, `verse`, `lecture`, `hymn`,
-  `poem`, `scripture-book`) on every surface and keeps a film, show, season or episode out of
-  the car.
+  Driving Radio's resolves are always sound-only, so a talk on its playlists plays as its sound
+  even when the phone keeps playing through them. `LibraryKinds.visibleIn` (library kinds) hides
+  only Movies and Shows from the car; a film, show, season or episode in a search answer is kept
+  out by `fromSearch`'s audio filter.
 - The query is never written to a log or a note: the installed service logs
   "search, <n> characters, <m> results" and "play from search, <n> characters".
   The payload keeps it in memory for a minute as the key of the cached answer.

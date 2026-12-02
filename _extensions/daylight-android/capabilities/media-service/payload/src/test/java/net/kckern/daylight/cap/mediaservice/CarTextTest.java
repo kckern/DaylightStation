@@ -117,6 +117,79 @@ public class CarTextTest {
         assertEquals(502, cap.call(new JSONObject().put("op", "search").put("query", "y")).status);
     }
 
+    /** Plex failing with no row the car can use (a Primary song, a by-words row, no mediaUrl) is still Plex's failure. */
+    @Test public void plexFailingWithNothingTheCarCanUseIsAFailureAndTheLastAnswerStandsIn() throws Exception {
+        JSONObject noUrl = textRow("singalong:hymn/7", "No Sound", "hymn", "name", false);
+        noUrl.remove("mediaUrl");
+        String useless = new JSONObject().put("items", new JSONArray()
+                .put(textRow("singalong:primary/2", "A Primary Song", "hymn", "name", false))
+                .put(textRow(ALMA_32, "Alma 32", "scripture", "phrase", false))
+                .put(noUrl)).toString();
+        api.plexDown = true;
+        api.responses.put("search-text faith hope", useless);
+        assertEquals(502, cap.call(new JSONObject().put("op", "search").put("query", "faith hope")).status);
+        // A whole answer a minute old stands in when Plex fails and the text half has nothing to add.
+        api.plexDown = false;
+        api.responses.put("search faith 50", PLEX_SONG);
+        assertEquals(java.util.Arrays.asList("p:plex:101"), ids(search("faith")));
+        now += 61_000;
+        api.plexDown = true;
+        api.responses.put("search-text faith", useless);
+        assertEquals("the last answer, not a failure", java.util.Arrays.asList("p:plex:101"), ids(search("faith")));
+    }
+
+    // ── what "play <name>" plays (spec 10.7): a name the car said, ahead of Plex ──
+
+    private static final String PLEX_TWO = "{\"items\":["
+            + "{\"id\":\"plex:201\",\"title\":\"Hymn 5 (Live)\",\"mediaType\":\"audio\",\"mediaUrl\":\"/api/v1/proxy/plex/201\"},"
+            + "{\"id\":\"plex:202\",\"title\":\"Peacemakers\",\"mediaType\":\"audio\",\"mediaUrl\":\"/api/v1/proxy/plex/202\"}]}";
+
+    @Test public void playHymnFivePlaysTheHymnAheadOfPlex() throws Exception {
+        api.responses.put("search hymn 5 50", PLEX_TWO);
+        api.responses.put("search-text hymn 5", new JSONObject().put("items", new JSONArray()
+                .put(textRow("singalong:hymn/50", "Come, Thou Fount", "hymn", "name", false))
+                .put(textRow("singalong:hymn/5", "High on the Mountain Top", "hymn", "name", false))).toString());
+        JSONObject r = search("hymn 5");
+        assertEquals("p:singalong:hymn/5", r.getString("best"));
+        assertEquals(java.util.Arrays.asList("p:singalong:hymn/5", "p:plex:201", "p:plex:202", "p:singalong:hymn/50"), ids(r));
+        api.responses.put("search 5 50", PLEX_TWO);
+        api.responses.put("search-text 5", new JSONObject().put("items", new JSONArray()
+                .put(textRow("singalong:hymn/5", "High on the Mountain Top", "hymn", "name", false))).toString());
+        assertEquals("a number alone is a hymn number", "p:singalong:hymn/5", search("5").getString("best"));
+    }
+
+    @Test public void anExactTalkTitlePlaysTheTalkAheadOfPlex() throws Exception {
+        api.responses.put("search blessed are the peacemakers 50", PLEX_TWO);
+        api.responses.put("search-text blessed are the peacemakers", new JSONObject().put("items", new JSONArray()
+                .put(textRow(TALK2, "Blessed Are the Peacekeepers", "talk", "name", false))
+                .put(textRow(TALK, "Blessed Are the Peacemakers", "talk", "name", false))).toString());
+        JSONObject r = search("blessed are the peacemakers");
+        assertEquals("p:" + TALK, r.getString("best"));
+        assertEquals("p:" + TALK, ids(r).get(0));
+        api.responses.put("search faith & works 50", PLEX_TWO);
+        api.responses.put("search-text faith & works", new JSONObject().put("items", new JSONArray()
+                .put(textRow(TALK, "Faith and Works", "talk", "name", false))).toString());
+        assertEquals("\"&\" is \"and\"", "p:" + TALK, search("faith & works").getString("best"));
+    }
+
+    @Test public void aNameThatIsNotExactStaysBehindPlex() throws Exception {
+        api.responses.put("search peacemakers 50", PLEX_TWO);
+        api.responses.put("search-text peacemakers", new JSONObject().put("items", new JSONArray()
+                .put(textRow(TALK, "Blessed Are the Peacemakers", "talk", "name", false))
+                .put(textRow("singalong:hymn/5", "High on the Mountain Top", "hymn", "name", false))).toString());
+        JSONObject r = search("peacemakers");
+        assertEquals("p:plex:201", r.getString("best"));
+        assertEquals(java.util.Arrays.asList("p:plex:201", "p:plex:202", "p:" + TALK, "p:singalong:hymn/5"), ids(r));
+    }
+
+    @Test public void aReferenceComesBeforeAnExactTitleOrAHymnNumber() throws Exception {
+        api.responses.put("search alma 32 50", PLEX_TWO);
+        api.responses.put("search-text alma 32", new JSONObject().put("items", new JSONArray()
+                .put(textRow(TALK, "Alma 32", "talk", "name", false))
+                .put(textRow(ALMA_32, "Alma 32", "scripture", "reference", false))).toString());
+        assertEquals("p:" + ALMA_32, search("alma 32").getString("best"));
+    }
+
     @Test public void aLateTextHalfIsDroppedAndNotHeldForTheMinute() throws Exception {
         api.responses.put("search alma 32 50", PLEX_SONG);
         api.responses.put("search-text alma 32", new JSONObject().put("items", new JSONArray()

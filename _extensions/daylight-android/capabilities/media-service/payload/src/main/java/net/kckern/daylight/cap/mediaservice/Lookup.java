@@ -925,7 +925,7 @@ final class Lookup {
         return hay;
     }
 
-    private static int hymnNumber(String id) {
+    static int hymnNumber(String id) {
         java.util.regex.Matcher m = HYMN_ID.matcher(id == null ? "" : id);
         if (!m.matches()) return 0;
         try { return Integer.parseInt(m.group(1)); } catch (NumberFormatException tooLong) { return 0; }

@@ -98,19 +98,14 @@ final class LibraryKinds {
 
     static boolean isVideo(String kind) { return MOVIES.equals(kind) || SHOWS.equals(kind); }
 
-    /** A film, a show, a season or an episode: what a row or a page of video is called (not a library kind). */
-    private static final java.util.Set<String> VIDEO_ITEMS = new java.util.HashSet<>(
-            java.util.Arrays.asList("movie", "show", "season", "episode"));
-
     /**
-     * Whether a surface lists a kind of library or of row. The phone lists them all; the car
-     * (Android Auto does not allow video) only audio, and any surface not known is treated as
-     * the car. Scripture chapters and verses, talks (lecture), hymns, poems and scripture books
-     * are audio, so every surface lists them (readalong spec 10.7): a talk's picture is never
-     * shown in a car, which plays its sound alone.
+     * Whether a surface lists a kind of library. The phone lists them all; the car (Android
+     * Auto does not allow video) only audio, and any surface not known is treated as the car.
+     * Scripture, talks, hymns and poems are audio, so every surface lists them (readalong spec
+     * 10.7); a talk's picture is never shown in a car, which plays its sound alone.
      */
     static boolean visibleIn(String surface, String kind) {
-        return "phone".equals(surface) || !(isVideo(kind) || VIDEO_ITEMS.contains(kind));
+        return "phone".equals(surface) || !isVideo(kind);
     }
 
     /** The section id of a "plex:library/sections/<n>/all" id, or "". */

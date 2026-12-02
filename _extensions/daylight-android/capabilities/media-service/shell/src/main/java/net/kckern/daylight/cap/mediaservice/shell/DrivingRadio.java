@@ -146,10 +146,14 @@ final class DrivingRadio {
         return mediaId.startsWith(STAPLE_PREFIX);
     }
 
+    /**
+     * Driving Radio's resolves ({@link #resolveStaple}, {@link #resolve}) are always sound-only
+     * (PayloadMedia's soundOnly): a talk on its playlists plays as its sound, also when the phone
+     * keeps playing through them (QueueController's radio), never as its picture.
+     */
     TrackAnswer resolveStaple(String mediaId) throws Exception {
         String id = mediaId.substring(STAPLE_PREFIX.length());
         if (!settings.isStaged(id)) throw new IllegalArgumentException("Playlist is no longer staged");
-        // The car's: a talk on the playlist is its sound alone (readalong spec 7.4).
         return media.resolveShortcut("c:" + id, settings.shuffle(id), true, 8000);
     }
 

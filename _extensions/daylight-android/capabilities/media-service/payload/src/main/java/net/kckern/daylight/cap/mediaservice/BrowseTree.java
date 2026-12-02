@@ -672,10 +672,39 @@ final class BrowseTree {
      * only hymns are listed (Lookup.listed).
      */
     static List<MediaNode> fromSearch(JSONObject response, Backend backend, int max) {
+        return fromSearch(response, backend, max, null);
+    }
+
+    /** How strongly a text row answers what was said: a reference, then a hymn's number, then its exact title. */
+    private static final int LEAD_REFERENCE = 3, LEAD_HYMN_NUMBER = 2, LEAD_TITLE = 1;
+
+    /**
+     * The hymn number a query names: "hymn 5", or "5" when the whole query is a number
+     * (readalong spec 10.4); 0 for any other query.
+     */
+    static int queryHymnNumber(List<String> folded) {
+        String n = folded.size() == 1 ? folded.get(0)
+                : folded.size() == 2 && "hymn".equals(folded.get(0)) ? folded.get(1) : "";
+        if (n.isEmpty() || n.length() > 6 || !n.chars().allMatch(Character::isDigit)) return 0;
+        return Integer.parseInt(n);
+    }
+
+    /**
+     * {@link #fromSearch(JSONObject, Backend, int)} for the car's "play &lt;query&gt;" (readalong
+     * spec 10.7): the first playable text row that answers {@code query} by name is put first, so
+     * {@link #best} plays it ahead of Plex. A reference match first of all; then a hymn whose
+     * number the query names; then a row whose title, folded as home folds words ("&amp;" is
+     * "and"), is the query. Any other text row keeps its place after Plex's. A null query: only
+     * a reference is put first.
+     */
+    static List<MediaNode> fromSearch(JSONObject response, Backend backend, int max, String query) {
         List<MediaNode> out = new ArrayList<>();
-        MediaNode reference = null;
+        List<String> said = query == null ? java.util.Collections.<String>emptyList() : Lookup.foldWords(query);
+        int saidHymn = queryHymnNumber(said);
+        MediaNode lead = null;
+        int leadRank = 0;
         JSONArray items = response == null ? null : response.optJSONArray("items");
-        for (int i = 0; items != null && i < items.length() && (out.size() < max || reference == null); i++) {
+        for (int i = 0; items != null && i < items.length() && (out.size() < max || leadRank < LEAD_REFERENCE); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
             String id = Json.str(item, "id");
@@ -692,8 +721,13 @@ final class BrowseTree {
                 if (!container && Json.str(item, "mediaUrl").isEmpty()) continue;
                 MediaNode node = container ? new MediaNode(MediaId.container(id), title, subtitle, art, true, false)
                         : new MediaNode(MediaId.leaf(id, null), title, subtitle, art, false, true);
-                if (reference == null && !container && "reference".equals(match)) reference = node;
-                else if (out.size() < max) out.add(node);
+                int rank = container ? 0
+                        : "reference".equals(match) ? LEAD_REFERENCE
+                        : saidHymn > 0 && Lookup.hymnNumber(id) == saidHymn ? LEAD_HYMN_NUMBER
+                        : !said.isEmpty() && said.equals(Lookup.foldWords(title)) ? LEAD_TITLE : 0;
+                // Every row keeps its place; the lead (one row, the strongest seen) is moved first at the end.
+                if (out.size() < max) out.add(node);
+                if (rank > leadRank) { lead = node; leadRank = rank; }
                 continue;
             }
             if (out.size() >= max) continue;   // only looking for a reference now
@@ -708,8 +742,9 @@ final class BrowseTree {
             if (Json.str(item, "mediaUrl").isEmpty() || NOT_AUDIO.contains(type)) continue;
             out.add(new MediaNode(MediaId.leaf(id, null), title, subtitle, art, false, true));
         }
-        if (reference != null) {
-            out.add(0, reference);
+        if (lead != null) {
+            out.remove(lead);
+            out.add(0, lead);
             if (out.size() > max) out.remove(out.size() - 1);
         }
         return out;

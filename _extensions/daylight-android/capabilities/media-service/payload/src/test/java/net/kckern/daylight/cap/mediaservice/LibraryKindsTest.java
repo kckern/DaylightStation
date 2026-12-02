@@ -32,10 +32,7 @@ public class LibraryKindsTest {
             assertTrue(kind, LibraryKinds.visibleIn("phone", kind));
             assertTrue(kind, LibraryKinds.visibleIn(null, kind));
         }
-        for (String kind : new String[] { "movie", "show", "season", "episode" }) {
-            assertFalse(kind, LibraryKinds.visibleIn("car", kind));
-            assertTrue(kind, LibraryKinds.visibleIn("phone", kind));
-        }
+        assertFalse(LibraryKinds.visibleIn("car", LibraryKinds.MOVIES));
     }
 
     @Test public void anUnknownSurfaceIsTreatedAsTheCar() {

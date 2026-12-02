@@ -2396,11 +2396,6 @@ public final class MediaServiceCapability implements Capability {
         JSONObject merged() throws Exception {
             return mergeSearch(plexFound == null ? new JSONObject().put("items", new JSONArray()) : plexFound, textFound);
         }
-
-        int textItems() {
-            JSONArray items = textFound == null ? null : textFound.optJSONArray("items");
-            return items == null ? 0 : items.length();
-        }
     }
 
     /**
@@ -2952,13 +2947,16 @@ public final class MediaServiceCapability implements Capability {
             final boolean[] partial = { false };
             nodes = cache.get("s|" + text, clock.getAsLong(), () -> {
                 Halves halves = searchHalves(text, pageSize, pageSize);
+                // A name said aloud ("hymn 5", a talk's title) plays ahead of Plex (BrowseTree.fromSearch with the query).
+                List<MediaNode> found = BrowseTree.fromSearch(halves.merged(), backend, pageSize, text);
                 if (halves.plexFailed != null) {
-                    // Plex failing with nothing from the text sources is the failure it always was (404, unreachable).
-                    if (halves.textItems() == 0) throw halves.plexFailed;
+                    // Plex failing with no row the car can use (none found, or only by-words rows, Primary songs, rows
+                    // with no sound) is the failure it always was (404, unreachable): the last answer stands in, if any.
+                    if (found.isEmpty()) throw halves.plexFailed;
                     if (core != null) core.shell().note("MEDIA", "search: Plex did not answer (" + FailureReason.of(halves.plexFailed) + "): the text sources only");
                 }
                 partial[0] = halves.textLate || halves.plexFailed != null;
-                return BrowseTree.fromSearch(halves.merged(), backend, pageSize);
+                return found;
             });
             if (partial[0]) cache.forget("s|" + text);
         }
