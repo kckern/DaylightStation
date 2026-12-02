@@ -91,6 +91,8 @@ final class Preloader {
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile Set<String> wantedKeys = Collections.emptySet();
     private volatile Set<String> wantedArt = Collections.emptySet();
+    /** The ids the latest window's detail asks are for: a queued warm for anything else is dropped. */
+    private volatile Set<String> wantedDetail = Collections.emptySet();
     private volatile long limitBytes;
     private volatile PreloadPlan.Mode mode = PreloadPlan.Mode.FULL;
     private volatile long conditionsAt = -CONDITIONS_MS;
@@ -338,6 +340,7 @@ final class Preloader {
     void stop() {
         wantedKeys = Collections.emptySet();
         wantedArt = Collections.emptySet();
+        wantedDetail = Collections.emptySet();
         jobs.clear();
     }
 
@@ -378,29 +381,44 @@ final class Preloader {
      * playing's own detail threads. An item the payload already holds answers from memory.
      */
     private void details(List<DetailWarm.Ask> asks) {
+        Set<String> want = new HashSet<>();
+        for (DetailWarm.Ask a : asks) want.add(a.id);
+        wantedDetail = want;
         if (asks.isEmpty()) return;
         try {
             coverIo.execute(() -> {
-                List<DetailWarm.Ask> due = warmed.dueAsks(asks, SystemClock.elapsedRealtime());
-                if (due.isEmpty() || mode == PreloadPlan.Mode.OFF) return;
+                // The window may have moved on while this waited behind the covers: only what it still holds.
+                List<DetailWarm.Ask> due = warmed.dueAsks(DetailWarm.stillWanted(asks, wantedDetail),
+                        SystemClock.elapsedRealtime(), mode);
+                if (due.isEmpty()) return;
                 long t0 = SystemClock.elapsedRealtime();
                 int detail = 0, detailOk = 0, text = 0, textOk = 0;
                 for (DetailWarm.Ask a : due) {
-                    if (a.wants(DetailWarm.LEVELS)) {
-                        detail++;
-                        try {
-                            detailMedia.trackLevels(a.id, TrackDetail.WAVE_SAMPLES, 8000);
-                            detailMedia.trackLyrics(a.id, 10000);
-                            detailOk++;
-                        } catch (Exception notNow) { warmed.failed(a.id); }
+                    boolean gone = !wantedDetail.contains(a.id) || mode == PreloadPlan.Mode.OFF;
+                    boolean hasDetail = a.wants(DetailWarm.LEVELS) || a.wants(DetailWarm.LYRICS);
+                    if (gone) {
+                        // Not asked after all: the next window may ask it again.
+                        if (a.wants(DetailWarm.TEXT)) warmed.failedText(a.id);
+                        if (hasDetail) warmed.failed(a.id);
+                        continue;
                     }
-                    if (a.wants(DetailWarm.TEXT)) {
-                        text++;
-                        try {
-                            detailMedia.trackText(a.id, 10_000);
-                            textOk++;
-                        } catch (Exception notNow) { warmed.failedText(a.id); }
+                    boolean detailFailed = false;
+                    if (hasDetail) detail++;
+                    if (a.wants(DetailWarm.TEXT)) text++;
+                    for (String part : a.what) {
+                        if (DetailWarm.TEXT.equals(part)) {
+                            try {
+                                detailMedia.warmTrackText(a.id, 10_000);
+                                textOk++;
+                            } catch (Exception notNow) { warmed.failedText(a.id); }
+                        } else if (!detailFailed) {
+                            try {
+                                if (DetailWarm.LEVELS.equals(part)) detailMedia.trackLevels(a.id, TrackDetail.WAVE_SAMPLES, 8000);
+                                else detailMedia.trackLyrics(a.id, 10000);
+                            } catch (Exception notNow) { warmed.failed(a.id); detailFailed = true; }
+                        }
                     }
+                    if (hasDetail && !detailFailed) detailOk++;
                 }
                 Log.i(TAG, "preload: detail warmed " + detailOk + " of " + detail + " (waveform, lyrics), text "
                         + textOk + " of " + text + " in " + (SystemClock.elapsedRealtime() - t0) + " ms");

@@ -339,6 +339,14 @@ final class PayloadMedia {
         return port.call(new JSONObject().put("op", "track-text").put("id", contentId).toString(), waitMs);
     }
 
+    /**
+     * The preloader's warm of an item ahead: the payload fetches and keeps the text as for
+     * {@link #trackText}, but leaves anything said once (anchorRefused) for the item's real open.
+     */
+    String warmTrackText(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "track-text").put("id", contentId).put("warm", true).toString(), waitMs);
+    }
+
     /** "The reading is here": {ok, sent:"now", timing}, {ok, sent:"queued"} or {ok:false, refused:true, why}. */
     String textAnchor(String contentId, int block, long positionMs, String rev, long waitMs) throws Exception {
         return port.call(new JSONObject().put("op", "text-anchor").put("id", contentId).put("block", block)

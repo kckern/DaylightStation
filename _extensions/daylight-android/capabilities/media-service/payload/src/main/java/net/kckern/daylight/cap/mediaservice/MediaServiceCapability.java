@@ -636,9 +636,12 @@ public final class MediaServiceCapability implements Capability {
      * route is asked on the worker (If-None-Match its ETag) only to learn a newer text or
      * timing, which is kept in memory and shown at the next open, never under a reader.
      * {@code anchorRefused}: an anchor made here and sent later was refused by home.
+     * {@code warm: true} (the phone's preloader, for an item ahead): the same answer and the
+     * same keeping, but nothing said once is taken; the item's real open still hears it.
      */
     private Outcome trackText(JSONObject request) throws Exception {
         String id = Json.str(request, "id");
+        boolean ahead = request.optBoolean("warm");
         if (!ContentId.valid(id)) return failure(400, "bad_request");
         String key = DetailCache.textKey(id);
         JSONObject warm = details.get(key);
@@ -649,14 +652,14 @@ public final class MediaServiceCapability implements Capability {
             // A newer text learnt in the background over this kept one: this open shows it.
             if (warm != null && warm.optJSONObject("text") != null && warm.has("replaces") && keptTag.equals(warm.optString("replaces"))) {
                 if (reachable) checkText(id, warm.optString("etag", ""), keptTag);
-                return textReply(id, warm, "warm");
+                return textReply(id, warm, "warm", ahead);
             }
             if (reachable) checkText(id, keptTag, keptTag);
-            return textReply(id, kept, "kept");
+            return textReply(id, kept, "kept", ahead);
         }
         if (warm != null) {
             if (reachable && warm.optJSONObject("text") != null) checkText(id, warm.optString("etag", ""), warm.optString("replaces", null));
-            return textReply(id, warm, "warm");
+            return textReply(id, warm, "warm", ahead);
         }
         JSONObject seen = textSeen.get(id);
         String seenTag = seen == null ? "" : seen.optString("etag", "");
@@ -679,7 +682,7 @@ public final class MediaServiceCapability implements Capability {
         checkDue(id);   // just asked: the background check waits its minute
         remember(id, found);
         flushSoon();
-        return textReply(id, found, "network");
+        return textReply(id, found, "network", ahead);
     }
 
     /** Holds an item's text answer in memory (and, when it is a text, as the last one seen for If-None-Match). */
@@ -698,7 +701,8 @@ public final class MediaServiceCapability implements Capability {
         return textChecked.putIfAbsent(id, now) == null;
     }
 
-    private Outcome textReply(String id, JSONObject held, String from) throws Exception {
+    /** {@code ahead}: a warm ask, which leaves the one-time refusal for the item's real open. */
+    private Outcome textReply(String id, JSONObject held, String from, boolean ahead) throws Exception {
         JSONObject out = Replies.ok().put("from", from);
         if (held.optJSONObject("text") == null) {
             out.put("none", true);
@@ -706,7 +710,7 @@ public final class MediaServiceCapability implements Capability {
         } else {
             out.put("text", held.getJSONObject("text")).put("etag", held.optString("etag", ""));
         }
-        if (anchorsRefused.remove(id)) out.put("anchorRefused", true);
+        if (!ahead && anchorsRefused.remove(id)) out.put("anchorRefused", true);
         return new Outcome(200, out);
     }
 

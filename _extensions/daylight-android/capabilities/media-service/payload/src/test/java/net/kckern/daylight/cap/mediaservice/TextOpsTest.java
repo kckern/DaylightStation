@@ -219,6 +219,22 @@ public class TextOpsTest {
         assertFalse("said once", trackText(TALK).has("anchorRefused"));
     }
 
+    @Test public void aWarmAskLeavesTheRefusalForTheNextRealOpen() throws Exception {
+        api.down = true;
+        anchor(3, 4000);
+        api.down = false;
+        api.anchorStatus = 409;
+        cap.flushPendingNow();
+        api.responses.put("text " + TALK, TEXT);
+        // The preloader's warm: the text is fetched and kept, the one-time flag is not taken.
+        JSONObject warm = call(new JSONObject().put("op", "track-text").put("id", TALK).put("warm", true));
+        assertFalse(warm.has("anchorRefused"));
+        JSONObject open = trackText(TALK);
+        assertEquals("warm", open.getString("from"));
+        assertTrue("the real open hears it", open.getBoolean("anchorRefused"));
+        assertFalse("said once", trackText(TALK).has("anchorRefused"));
+    }
+
     @Test public void aBadAnchorIsRefusedHere() throws Exception {
         assertEquals(400, cap.call(new JSONObject().put("op", "text-anchor").put("id", TALK).put("block", -1).put("positionMs", 1).put("rev", "r")).status);
         assertEquals(400, cap.call(new JSONObject().put("op", "text-anchor").put("id", TALK).put("block", 1).put("positionMs", 1)).status);
