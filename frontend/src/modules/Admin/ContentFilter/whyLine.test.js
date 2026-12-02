@@ -53,5 +53,24 @@ describe('whyLine', () => {
     const lines = [whyLine(row({ unsure: ['refine-giveup'] })).text, whyLine(row({ unsure: ['safe-window'], timing: 'safe-window', in: 0, out: 3 })).text];
     for (const l of lines) { expect(l).toMatch(/[Dd]rag the handles/); expect(l).not.toMatch(/nudge/); }
   });
+  it('the subtitle pass says what Jev made of the word', () => {
+    const sub = (reason) => whyLine(row({ timing: 'rough', unsure: [reason] })).text;
+    expect(sub('subtitles-innocent')).toBe('Jev thinks this word is innocent here');
+    expect(sub('subtitles-unjudged')).toBe('Jev did not judge this word');
+    expect(sub('subtitles-unsure')).toBe('Jev was not sure about this');
+  });
+  it('a word Jev reads as another group names that group; the list still decides the effect', () => {
+    expect(whyLine(row({ timing: 'rough', unsure: ['subtitles-differs'], jevGroup: 'childish' })).text)
+      .toBe('Jev reads it as childish; your word list keeps its own group');
+  });
+  it('a subtitles doubt keeps what refine found, joined', () => {
+    expect(whyLine(row({ unsure: ['subtitles-unsure', 'refine-giveup'] })).text)
+      .toBe('Jev was not sure about this. Refine could not find this word in the audio, so the rough time is kept. Check it by ear and drag the handles.');
+    expect(whyLine(row({ unsure: ['subtitles-innocent', 'safe-window'], timing: 'safe-window', in: 0, out: 3 })).text)
+      .toBe('Jev thinks this word is innocent here. Muted over a wider 3.0 s window that is sure to cover the word. Drag the handles to narrow it.');
+    const long = whyLine(row({ effect: 'skip-card', in: 2664, out: 2670, unsure: ['subtitles-unjudged', 'exchange-by-length'], timing: 'rough' }));
+    expect(long.text).toBe('Jev did not judge this word. Rough timing makes this a 6.0 s part, too long to bleep, so it is skipped for now. Refine pins the word so it becomes a short bleep.');
+    expect(long.refine).toBe(true);
+  });
   it('no row, no line', () => { expect(whyLine(null)).toEqual({ text: '', refine: false, tried: false }); });
 });

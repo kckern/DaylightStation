@@ -24,6 +24,7 @@ import { isRefinedEdl } from '../../../../../shared/contracts/content-filter/ref
 import { reviewRows, REVIEW_ROWS_VERSION } from './reviewRows.mjs';
 import { certify } from '../../server/domain/content-filter/refine/certification.mjs';
 import { isHouseholdFilm, householdCertification } from '../../server/domain/content-filter/householdFilm.mjs';
+import { passConfig } from '../../server/domain/content-filter/subtitleCues.mjs';
 
 export const AUDIT_USAGE = 'Usage: contentfilter audit <ratingKey> [--profile <name>] [--part <id>] [--json]\n\n'
   + 'Resolve the title as the player does and report: tone cap, channel match, region-track share,\n'
@@ -44,7 +45,7 @@ const uniq = (a) => [...new Set(a)];
  * Pure: measure one title. `resolve` is injectable so the hard checks can be exercised
  * with output the real resolver would never produce.
  */
-export function computeAudit({ edl, profile, override, part = null, refineReview = null, resolve = resolveEffectiveCues }) {
+export function computeAudit({ edl, profile, override, part = null, refineReview = null, resolve = resolveEffectiveCues, subtitleMinConfidence = undefined }) {
   const overrides = override?.cueOverrides || {};
   const sourceCues = [...(edl?.cues || []), ...(override?.addCues || [])];
   const info = new Map();
@@ -163,7 +164,7 @@ export function computeAudit({ edl, profile, override, part = null, refineReview
     certification: { level: cert.level || 'none', ...(cert.blocking?.length ? { blocking: cert.blocking } : {}) },
     language,
     // The Admin review list: one row per moment, as the household gets it (reviewRows.mjs).
-    rows: reviewRows({ cues, source: sourceCues, refined: edl, override, refineReview }),
+    rows: reviewRows({ cues, source: sourceCues, refined: edl, override, refineReview, ...(subtitleMinConfidence != null ? { minConfidence: subtitleMinConfidence } : {}) }),
     rowsVersion: REVIEW_ROWS_VERSION,
   };
 }
@@ -215,12 +216,15 @@ export function loadCascade({ rk, flags = {}, mediaFilterDir, dataFilterDir }) {
   const profile = mergeProfilePatch(readYaml(profilePath), override.profilePatch);
   const reviewPath = path.join(dataFilterDir, 'review', `${rk}.refine.yml`);
   const refineReview = existsSync(reviewPath) ? readYaml(reviewPath) : null;
-  return { edl, profile, override, refineReview, name, refined: edl !== raw };
+  // The household's subtitle-pass threshold: a subtitle part under it is unsure in the review list.
+  const passPath = path.join(dataFilterDir, 'subtitle-pass.yml');
+  const subtitleMinConfidence = passConfig(existsSync(passPath) ? readYaml(passPath) : null).minConfidence;
+  return { edl, profile, override, refineReview, name, refined: edl !== raw, subtitleMinConfidence };
 }
 
 /** Load the cascade, then audit. Read-only. */
 export function runAudit({ rk, flags = {}, mediaFilterDir, dataFilterDir }) {
-  const { edl, profile, override, refineReview, name } = loadCascade({ rk, flags, mediaFilterDir, dataFilterDir });
-  const report = computeAudit({ edl, profile, override, part: flags.part ?? null, refineReview });
+  const { edl, profile, override, refineReview, name, subtitleMinConfidence } = loadCascade({ rk, flags, mediaFilterDir, dataFilterDir });
+  const report = computeAudit({ edl, profile, override, part: flags.part ?? null, refineReview, subtitleMinConfidence });
   return { ...report, rk, profile: name };
 }

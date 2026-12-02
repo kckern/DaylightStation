@@ -25,6 +25,8 @@ import { filmStage } from '../../../domain/content-filter/filmStage.mjs';
 import { filmMatch } from '../../../domain/content-filter/plexMatch.mjs';
 import { countReviewed, railCounts } from './ContentFilterReview.mjs';
 import { isHouseholdFilm, handPartsOf, householdCertification, HAND_SOURCE } from '../../../domain/content-filter/householdFilm.mjs';
+import { pickSubtitleStreams, audioLanguageOf } from '../../../domain/content-filter/subtitleSource.mjs';
+import { SUBTITLE_PENDING_STATUSES } from '../../../domain/content-filter/subtitleCues.mjs';
 
 /** Movies a "Start a filter" search lists at most. */
 export const PLEX_SEARCH_LIMIT = 20;
@@ -35,6 +37,14 @@ export const isUntouched = (f) => f.stage === 'rough' && !f.reviewed && !f.job;
 export const INDEX_TTL_MS = 10 * 60 * 1000;
 /** Past this a snapshot is not served while it refreshes: the read waits for the sweep. */
 export const STALE_MAX_MS = 60 * 60 * 1000;
+const OPEN = new Set(['queued', 'running']);
+/** A film with no cue list whose latest run is its subtitles being read (or that read ending badly). */
+const pendingSubtitlesRun = (run) => run?.kind === 'subtitles' && SUBTITLE_PENDING_STATUSES.has(run.status);
+/** Why a film's subtitles cannot be read (pickSubtitleStreams' reason), as the Admin shows it. */
+const PICK_TEXT = Object.freeze({
+  'picture-only': 'This film has only picture subtitles; add its parts by hand.',
+  none: 'This film has no subtitles in Plex.',
+});
 // A Plex failure is remembered briefly: a blip must not hide linkage for a whole TTL.
 const FAILED_LIVE_TTL_MS = 30 * 1000;
 
@@ -75,7 +85,14 @@ export class ContentFilterLibrary {
       .sort((a, b) => String(a[1].title).localeCompare(String(b[1].title)) || (a[1].year ?? 0) - (b[1].year ?? 0))
       .slice(0, PLEX_SEARCH_LIMIT);
     const movies = [];
-    for (const [rk, m] of hits) movies.push({ ratingKey: rk, title: m.title, year: m.year, hasFilter: !!(await this.#repo.getEdl(rk)) });
+    for (const [rk, m] of hits) {
+      const hasFilter = !!(await this.#repo.getEdl(rk));
+      // Its subtitles are being read (or the read ended without a list): the row links to the film.
+      const latest = hasFilter ? null : ((await this.#jobs.record(rk))?.runs || []).at(-1);
+      const reading = !hasFilter && pendingSubtitlesRun(latest);
+      // How the read stands (queued, running, failed, interrupted): a failed read is not "being read".
+      movies.push({ ratingKey: rk, title: m.title, year: m.year, hasFilter, reading, ...(reading ? { readStatus: latest.status } : {}) });
+    }
     return { movies };
   }
 
@@ -87,6 +104,12 @@ export class ContentFilterLibrary {
   async startFilm({ ratingKey, by = null }) {
     const rk = String(ratingKey);
     if (await this.#repo.getEdl(rk)) throw Object.assign(new Error('This film already has a filter.'), { status: 409 });
+    const latest = ((await this.#jobs.record(rk))?.runs || []).at(-1);
+    // Any open run is refused: a make export writes this film's first cue list too.
+    if (latest && OPEN.has(latest.status)) {
+      throw Object.assign(new Error(latest.kind === 'subtitles' ? 'Its subtitles are being read. Wait for that, or stop it.'
+        : 'A run is open on this film. Wait for it, or stop it.'), { status: 409 });
+    }
     const movie = (await this.#liveMovies({ fresh: true }))?.get(rk);
     if (!movie) throw Object.assign(new Error('That is not a film in Plex.'), { status: 404 });
     await this.#repo.saveEdl(rk, { contentId: `plex:${rk}`, title: movie.title ?? null, year: movie.year ?? null, source: HAND_SOURCE,
@@ -97,6 +120,45 @@ export class ContentFilterLibrary {
     this.#facts.delete(rk);
     this.#logger.info?.('content-filter.film.started', { ratingKey: rk, title: movie.title ?? null, year: movie.year ?? null, by });
     return { ratingKey: rk, title: movie.title ?? null, year: movie.year ?? null };
+  }
+
+  /**
+   * Start a filter from a film's text subtitles: a `subtitles` run (the filter worker reads them and
+   * writes the film's first cue list). Refused (409) when the film has a cue list or a parked one,
+   * 404 when it is not a live Plex movie, 409 when it has no text subtitles or a run is open. The
+   * film is listed from the moment the run is queued.
+   */
+  async startFromSubtitles({ ratingKey, by = null }) {
+    const rk = String(ratingKey);
+    const refuse = (status, message, reason) => {
+      this.#logger.info?.('content-filter.subtitles.refused', { ratingKey: rk, reason });
+      return Object.assign(new Error(message), { status });
+    };
+    const parked = typeof this.#repo.getParkedEdl === 'function' ? await this.#repo.getParkedEdl(rk) : null;
+    if ((await this.#repo.getEdl(rk)) || parked) throw refuse(409, 'This film already has a filter.', 'has-edl');
+    const movie = (await this.#liveMovies({ fresh: true }))?.get(rk);
+    if (!movie) throw refuse(404, 'That is not a film in Plex.', 'not-in-plex');
+    const { streams, reason } = await this.#subtitleStreams(rk);
+    if (!streams.length) throw refuse(409, PICK_TEXT[reason] || PICK_TEXT.none, reason || 'none');
+    const streamIds = streams.map((st) => Number(st.id));
+    let run;
+    try {
+      run = await this.#jobs.enqueue({ ratingKey: rk, kind: 'subtitles', subtitle: { streamIds }, by });
+    } catch (e) {
+      if (e?.status === 409) this.#logger.info?.('content-filter.subtitles.refused', { ratingKey: rk, reason: 'open-run' });
+      throw e;
+    }
+    if (this.#index && !this.#index.has(rk)) this.#index.set(rk, { kind: 'subtitles', title: movie.title ?? null });
+    this.#facts.delete(rk);
+    this.#logger.info?.('content-filter.subtitles.queued', { ratingKey: rk, streams: streamIds, by });
+    return { ratingKey: rk, title: movie.title ?? null, year: movie.year ?? null, run };
+  }
+
+  /** The film's usable text subtitle streams, best first (Plex metadata; pickSubtitleStreams). */
+  async #subtitleStreams(rk) {
+    const meta = (await this.#plex.getContainer(`/library/metadata/${rk}`))?.MediaContainer?.Metadata?.[0];
+    const part = meta?.Media?.[0]?.Part?.[0] || null;
+    return pickSubtitleStreams(part, { audioLanguage: audioLanguageOf(part) });
   }
 
   /** Forget one film's facts (or everything, with no key: the index too). */
@@ -132,6 +194,10 @@ export class ContentFilterLibrary {
         const edl = await this.#repo.getEdl(rk);
         if (edl && edl.sourceRef?.workId == null) out.set(String(rk), { kind: 'edl', title: null });
       }
+    }
+    // A film started from its subtitles has no cue list yet: listed from its run.
+    if (typeof this.#jobs.subtitleFilms === 'function') {
+      for (const { ratingKey } of await this.#jobs.subtitleFilms()) if (!out.has(String(ratingKey))) out.set(String(ratingKey), { kind: 'subtitles', title: null });
     }
     this.#index = out;
     this.#workAt = workAt;
@@ -207,6 +273,7 @@ export class ContentFilterLibrary {
         certificationLevel: household ? householdCertification(override).level : refined?.certification?.level ?? 'none', job: run,
       }),
       ...(household ? { household: true, parts: handPartsOf(override).length } : {}),
+      ...(!raw && !refined && pendingSubtitlesRun(run) ? { pendingSubtitles: true } : {}),
       job: run ? { status: run.status, step: run.step ?? null, error: failedStep?.error ?? null, ...runShape(run) } : null,
       reviewed: counts ? { n: counts.reviewed, m: counts.total } : null,
       rail,
@@ -229,13 +296,15 @@ export class ContentFilterLibrary {
     for (const [rk, entry] of titles) {
       const f = await this.#entry(rk, entry, live);
       // Only films with a rough (VidAngel) or refined EDL: the rest have nothing to refine yet.
-      if (!f.hasEdl) continue;
+      if (!f.hasEdl && !f.pendingSubtitles) continue;
       total += 1;
       if (f.linked === false) unlinked += 1;
       if (f.match === 'verified') verified += 1;
       if (stage && f.stage !== stage) continue;
       if (needle && !String(f.title || '').toLowerCase().includes(needle)) continue;
       // An unmatched film with a run open stays listed: the page polls on it and says when no worker runs.
+      // A film whose subtitles are being read (or failed to be) is work in hand: never deferred.
+      if (f.pendingSubtitles) { films.push(f); continue; }
       if (activeOnly && f.match !== 'verified' && !(f.job && (f.job.status === 'queued' || f.job.status === 'running'))) { deferred.unmatched += 1; continue; }
       if (activeOnly && isUntouched(f)) { deferred.rough += 1; continue; }
       films.push(f);

@@ -8,6 +8,7 @@
  * (Task 9, owner ruling 2026-11-07). executor 'inline': runs here.
  */
 import { foldProgress, parseRefineLine } from '../../../domain/content-filter/refine/refineProgress.mjs';
+import { GAINED_EDL_TEXT, SUBTITLE_PENDING_STATUSES } from '../../../domain/content-filter/subtitleCues.mjs';
 
 const PROGRESS_MIN_MS = 2000;
 const int = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(100000, Math.floor(Number(v)))) : null);
@@ -24,13 +25,13 @@ export class JobConflict extends Error {
   constructor(message = 'This film already has a run queued or running.') { super(message); this.name = 'JobConflict'; this.status = 409; }
 }
 
-export const STEP_TIMEOUT_MS = { preflight: 60e3, export: 5 * 60e3, refine: 6 * 3600e3, scenes: 2 * 3600e3, audit: 2 * 60e3 };
+export const STEP_TIMEOUT_MS = { preflight: 60e3, export: 5 * 60e3, refine: 6 * 3600e3, scenes: 2 * 3600e3, subtitles: 30 * 60e3, audit: 2 * 60e3 };
 export const STAGES = ['export', 'refine', 'scenes', 'cards', 'audit'];
 export const HEARTBEAT_MS = 20e3;
 export const STALE_MS = 60e3;
 export const WATCH_MS = 10e3;
 export const WORKER_ALIVE_MS = 30e3;
-const WRITING = new Set(['export', 'refine', 'scenes']);
+const WRITING = new Set(['export', 'refine', 'scenes', 'subtitles']);
 const LIGHT_STAGES = new Set(['audit', 'cards']);
 /** Steps the app always runs itself (no Python): after a remote worker's results land. */
 const APP_STEPS = new Set(['cards', 'audit']);
@@ -38,17 +39,19 @@ const OPEN = new Set(['queued', 'running']);
 const TAIL = 500;
 
 export class ContentFilterJobs {
-  #store; #cli; #film; #digestOf; #draftCards; #clearNudges; #logPath; #logger; #now; #executor; #debounceMs; #schedule; #inputsOf; #applyResults;
+  #store; #cli; #film; #digestOf; #draftCards; #clearNudges; #logPath; #logger; #now; #executor; #debounceMs; #schedule; #inputsOf; #applyResults; #recordUsage;
   #queue = []; #heavy = null; #audits = new Map(); #auditChain = Promise.resolve(); #locks = new Map(); #settled = new Set(); #audited = new Set(); #auditing = new Set();
 
   constructor({ store, cli, film, digestOf, draftCards = null, clearNudges = async () => {}, logPath = () => null,
     logger = console, now = () => new Date(), executor = 'worker', auditDebounceMs = 2000, schedule,
-    inputsOf = async () => null, applyResults = async () => {} }) {
+    inputsOf = async () => null, applyResults = async () => {}, recordUsage = async () => {} }) {
     if (!store || !cli || !film || !digestOf || !schedule) throw new Error('ContentFilterJobs requires store, cli, film, digestOf and schedule');
     /** schedule(fn, ms): the composition's timer (application code holds no global timers). */
     this.#schedule = schedule;
     /** Remote worker: what a claimed run gets (inputsOf) and how its results are saved (applyResults). */
     this.#inputsOf = inputsOf; this.#applyResults = applyResults;
+    /** recordUsage(rk, rows): a failed worker run's AI spend (a done run's goes through applyResults). */
+    this.#recordUsage = recordUsage;
     this.#store = store; this.#cli = cli; this.#film = film; this.#digestOf = digestOf; this.#draftCards = draftCards;
     this.#clearNudges = clearNudges; this.#logPath = logPath; this.#logger = logger; this.#now = now; this.#bootAt = now().getTime();
     this.#executor = executor; this.#debounceMs = auditDebounceMs;
@@ -71,20 +74,26 @@ export class ContentFilterJobs {
     } finally { release(); }
   }
 
-  async enqueue({ ratingKey, kind, cues = null, stage = null, reasons = null, by = null }) {
+  async enqueue({ ratingKey, kind, cues = null, stage = null, reasons = null, subtitle = null, by = null }) {
     const rk = String(ratingKey);
-    if (!['make', 'send-back', 'stage'].includes(kind)) throw Object.assign(new Error(`Unknown run kind: ${kind}`), { status: 400 });
+    if (!['make', 'send-back', 'stage', 'subtitles'].includes(kind)) throw Object.assign(new Error(`Unknown run kind: ${kind}`), { status: 400 });
+    // A subtitles run reads the streams the admin chose, in order (contentfilter subtitles --streams).
+    const ids = kind === 'subtitles' && Array.isArray(subtitle?.streamIds) ? subtitle.streamIds : [];
+    const numeric = (id) => (typeof id === 'number' ? Number.isInteger(id) && id >= 0 : /^\d+$/.test(String(id ?? '')));
+    if (kind === 'subtitles' && !(ids.length && ids.every(numeric))) throw Object.assign(new Error('subtitles needs stream ids'), { status: 400 });
+    const streamIds = ids.map(Number);
     if (kind === 'stage' && !STAGES.includes(stage)) throw Object.assign(new Error(`Unknown stage: ${stage}`), { status: 400 });
     if (kind === 'send-back' && !(Array.isArray(cues) && cues.length)) throw Object.assign(new Error('send-back needs cue ids'), { status: 400 });
     const run = await this.#withRecord(rk, (rec) => {
       if (rec.runs.some((r) => OPEN.has(r.status))) throw new JobConflict();
       const at = this.#now().toISOString();
       const r = { id: `${at.replace(/\D/g, '').slice(0, 14)}-${Math.random().toString(36).slice(2, 6)}`, kind,
-        ...(cues ? { cues } : {}), ...(stage ? { stage } : {}), ...(reasons && Object.keys(reasons).length ? { reasons } : {}), status: 'queued', step: null, steps: [], requestedBy: by, queuedAt: at };
+        ...(cues ? { cues } : {}), ...(stage ? { stage } : {}), ...(kind === 'subtitles' ? { subtitle: { streamIds } } : {}), ...(reasons && Object.keys(reasons).length ? { reasons } : {}), status: 'queued', step: null, steps: [], requestedBy: by, queuedAt: at };
       rec.runs.push(r);
       return r;
     });
-    this.#logger.info?.('content-filter.job.queued', { ratingKey: rk, runId: run.id, kind, stage, cues: cues?.length ?? null, reasons: reasons ? Object.keys(reasons).length : 0, by });
+    this.#logger.info?.('content-filter.job.queued', { ratingKey: rk, runId: run.id, kind, stage, cues: cues?.length ?? null, reasons: reasons ? Object.keys(reasons).length : 0,
+      ...(kind === 'subtitles' ? { streamIds } : {}), by });
     // Audit and card drafts need no Python: they run here at once, whoever executes heavy runs.
     if (kind === 'stage' && LIGHT_STAGES.has(stage)) {
       this.runNext(rk).catch((e) => this.#logger.warn?.('content-filter.job.crashed', { ratingKey: rk, error: e.message }));
@@ -105,6 +114,8 @@ export class ContentFilterJobs {
   #plan(run) {
     // Every run that spawns pipeline work checks the machine first (preflight writes nothing).
     if (run.kind === 'send-back') return ['preflight', 'refine', 'audit'];
+    // No preflight: reading subtitles needs Jev, not refine's Python stack.
+    if (run.kind === 'subtitles') return ['subtitles', 'audit'];
     if (run.kind === 'stage') return run.stage === 'audit' ? ['audit'] : run.stage === 'cards' ? ['cards', 'audit'] : ['preflight', run.stage, 'audit'];
     return ['preflight', 'export', 'refine', 'scenes', 'cards', 'audit'];
   }
@@ -168,23 +179,23 @@ export class ContentFilterJobs {
   async #cliStep(rk, run, command, args) {
     // Inline refine reports its measured count like the worker does (workerCommand.mjs).
     let prog = null; let sentAt = -Infinity;
-    const onLine = command !== 'refine' ? null : (line) => {
+    const onLine = command !== 'refine' && command !== 'subtitles' ? null : (line) => {
       const parsed = parseRefineLine(line);
       if (!parsed) return;
       const phaseChanged = parsed.phase !== prog?.phase;
       const t = this.#now().getTime();
       prog = foldProgress(prog, parsed, new Date(t).toISOString());
-      const edge = parsed.phase === 'measure' && (parsed.done === 1 || parsed.done === parsed.total);
+      const edge = (parsed.phase === 'measure' || parsed.phase === 'read') && (parsed.done === 1 || parsed.done === parsed.total);
       if (!phaseChanged && !edge && t - sentAt < PROGRESS_MIN_MS) return;
       sentAt = t;
-      this.#step(rk, run.id, { name: 'refine', progress: cleanProgress(prog) }).catch(() => {});
+      this.#step(rk, run.id, { name: command, progress: cleanProgress(prog) }).catch(() => {});
     };
     const r = await this.#cli.run(command, args, { logPath: this.#logPath(rk, run.id), timeoutMs: STEP_TIMEOUT_MS[command] ?? 0, ...(onLine ? { onLine } : {}) });
     return r.code === 0 ? { status: 'done', stdout: r.stdout } : { status: 'failed', error: r.stderrTail || `exit ${r.code}` };
   }
 
   async #runStep(rk, run, name) {
-    const film = name === 'export' || name === 'scenes' ? await this.#film(rk) : null;
+    const film = name === 'export' || name === 'scenes' || name === 'subtitles' ? await this.#film(rk) : null;
     switch (name) {
       case 'preflight': return this.#cliStep(rk, run, 'preflight', [rk]);
       case 'export':
@@ -197,6 +208,13 @@ export class ContentFilterJobs {
       case 'scenes':
         if (run.kind === 'make' && film?.hasScenes) return { status: 'skipped' };
         return this.#cliStep(rk, run, 'scenes', [rk, '--write']);
+      case 'subtitles':
+        // The film gained a cue list since the read was asked for: never write over it.
+        if (film?.hasEdl) {
+          this.#logger.warn?.('content-filter.subtitles.save-refused', { ratingKey: rk, runId: run.id, reason: 'has-edl' });
+          return { status: 'failed', error: GAINED_EDL_TEXT };
+        }
+        return this.#cliStep(rk, run, 'subtitles', [rk, '--streams', run.subtitle.streamIds.join(','), '--write']);
       case 'cards': {
         // The worker has no card writer: the app drafts them when it sees the run settle (watchOnce).
         if (!this.#draftCards) return { status: 'skipped', note: run.worker ? 'worker' : 'No card writer configured' };
@@ -306,12 +324,25 @@ export class ContentFilterJobs {
       const r = rec.runs.find((x) => x.status === 'queued');
       if (!r) return null;
       const at = this.#now().toISOString();
+      if (r.kind === 'subtitles' && film?.hasEdl) {
+        // The film gained a cue list while the run waited: settled here, the worker never sees it.
+        Object.assign(r, { status: 'failed', startedAt: at, endedAt: at, step: 'subtitles', worker: owner, ...(build ? { build: str(build, 40) } : {}) });
+        r.steps.push({ name: 'subtitles', status: 'failed', error: GAINED_EDL_TEXT, endedAt: at });
+        return { refused: structuredClone(r) };
+      }
       Object.assign(r, { status: 'running', startedAt: at, worker: owner, heartbeatAt: at, step: 'claimed', remote: true, ...(build ? { build: str(build, 40) } : {}) });
       if (r.kind === 'make' && film?.hasEdl) r.steps.push({ name: 'export', status: 'skipped', endedAt: at });
       if (r.kind === 'make' && film?.hasScenes) r.steps.push({ name: 'scenes', status: 'skipped', endedAt: at });
       return structuredClone(r);
     });
     if (!run) return null;
+    if (run.refused) {
+      const r = run.refused;
+      this.#logger.warn?.('content-filter.subtitles.save-refused', { ratingKey: rk, runId: r.id, reason: 'has-edl', worker: owner });
+      this.#logger.warn?.('content-filter.job.failed', { ratingKey: rk, runId: r.id, step: 'subtitles', error: GAINED_EDL_TEXT, remote: true, build: r.build ?? null });
+      for (const fn of this.#settled) { try { fn({ ratingKey: rk, runId: r.id, status: 'failed' }); } catch { /* listener */ } }
+      return null;
+    }
     const skipped = new Set(run.steps.map((x) => x.name));
     const steps = this.#plan(run).filter((n) => !APP_STEPS.has(n) && !skipped.has(n));
     this.#logger.info?.('content-filter.job.started', { ratingKey: rk, runId: run.id, kind: run.kind, worker: owner, remote: true });
@@ -362,6 +393,12 @@ export class ContentFilterJobs {
     // "not saved" that was (review 2026-11-12).
     const run = await this.#mine(rk, runId, owner, (r) => { r.saving = true; return structuredClone(r); });
     let failed = status === 'done' ? null : { step: step || run.step, error: String(error || 'The filter worker reported a failure.').slice(-TAIL) };
+    // A failed run's spend was billed all the same: it is recorded, never dropped with the run.
+    if (failed && Array.isArray(results?.aiUsage) && results.aiUsage.length) {
+      try { await this.#recordUsage(rk, results.aiUsage); } catch (e) {
+        this.#logger.warn?.('content-filter.job.usage-record-failed', { ratingKey: rk, runId: run.id, error: e.message });
+      }
+    }
     if (!failed) {
       try { await this.#applyResults(rk, results || {}); } catch (e) { failed = { step: 'save', error: e.message }; }
     }
@@ -389,6 +426,28 @@ export class ContentFilterJobs {
     else this.#logger.info?.('content-filter.job.done', { ratingKey: rk, runId: run.id, remote: true });
     for (const fn of this.#settled) { try { fn({ ratingKey: rk, runId: run.id, status: failed ? 'failed' : 'done' }); } catch { /* listener */ } }
     return { status: failed ? 'failed' : 'done' };
+  }
+
+  /**
+   * A stopped (cancelled) or interrupted run's AI spend, from the worker that held it: the run never
+   * completes, but its Jev calls were billed. Recorded once per run (`usageReported`), only from the
+   * run's own worker, and never for a run still open (its spend comes with `complete`).
+   */
+  async reportUsage({ ratingKey, runId, owner, aiUsage = [] }) {
+    const rk = String(ratingKey);
+    await this.#withRecord(rk, (rec) => {
+      const r = rec.runs.find((x) => x.id === runId);
+      if (!r || r.worker !== owner) throw new JobConflict('This run is no longer yours.');
+      if (r.status !== 'cancelled' && r.status !== 'interrupted') throw new JobConflict('This run is still open: its usage comes with its results.');
+      if (r.usageReported) throw new JobConflict('This run\'s usage is already recorded.');
+      r.usageReported = true;
+    });
+    const rows = Array.isArray(aiUsage) ? aiUsage : [];
+    try { await this.#recordUsage(rk, rows); } catch (e) {
+      this.#logger.warn?.('content-filter.job.usage-record-failed', { ratingKey: rk, runId, error: e.message });
+    }
+    this.#logger.info?.('content-filter.job.usage', { ratingKey: rk, runId, worker: owner, rows: rows.length });
+    return { recorded: rows.length };
   }
 
   /** Worker: claim the oldest queued run (atomic across workers via store.claim). Returns its film or null. */
@@ -515,6 +574,20 @@ export class ContentFilterJobs {
     const rec = await this.#store.load(String(ratingKey));
     const open = (rec?.runs || []).filter((r) => r.status === 'running');
     return open.length > 0 && open.every((r) => r.remote && !r.saving);
+  }
+
+  /**
+   * Films started from their subtitles that the library still shows as such: the latest run is a
+   * subtitles run that is queued, running, failed or interrupted (a cancelled or finished one is not).
+   * @returns {Promise<Array<{ ratingKey: string, run: object }>>}
+   */
+  async subtitleFilms() {
+    const out = [];
+    for (const rec of await this.#store.list()) {
+      const run = (rec.runs || []).at(-1);
+      if (run?.kind === 'subtitles' && SUBTITLE_PENDING_STATUSES.has(run.status)) out.push({ ratingKey: String(rec.ratingKey), run: structuredClone(run) });
+    }
+    return out;
   }
 
   record(ratingKey) { return this.#store.load(String(ratingKey)); }

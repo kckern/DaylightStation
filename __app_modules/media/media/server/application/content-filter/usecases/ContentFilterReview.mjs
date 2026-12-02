@@ -12,6 +12,7 @@ import { filmStage } from '../../../domain/content-filter/filmStage.mjs';
 import { createTitleQueue } from '../titleQueue.mjs';
 import { REVIEW_ROWS_VERSION } from '../../../domain/content-filter/reviewRowsVersion.mjs';
 import { HAND_SOURCE, isHouseholdFilm, handPartsOf, householdCertification } from '../../../domain/content-filter/householdFilm.mjs';
+import { SUBTITLE_PENDING_STATUSES } from '../../../domain/content-filter/subtitleCues.mjs';
 
 export class ReviewError extends Error {
   constructor(message, status, extra = {}) { super(message); this.name = 'ReviewError'; this.status = status; Object.assign(this, extra); }
@@ -179,6 +180,19 @@ export class ContentFilterReview {
 
   /** Is this a film started from scratch (EDL source household)? */
   async isHouseholdFilm(ratingKey) { return isHouseholdFilm(await this.#repo.getEdl(ratingKey)); }
+
+  /**
+   * A film with no cue list whose subtitles are being read, or whose read ended without one
+   * (failed, interrupted): `{ job }` for the pending page, else null.
+   */
+  async pendingSubtitles(ratingKey) {
+    if (await this.#repo.getEdl(ratingKey)) return null;
+    const run = ((await this.#jobs.record(ratingKey))?.runs || []).at(-1);
+    if (run?.kind !== 'subtitles' || !SUBTITLE_PENDING_STATUSES.has(run.status)) return null;
+    const failedStep = run.status === 'failed' || run.status === 'interrupted' ? (run.steps || []).find((st) => st.name === run.step) : null;
+    return { job: { id: run.id, kind: run.kind, status: run.status, step: run.step ?? null, steps: run.steps || [],
+      error: failedStep?.error ?? null, ...(run.worker ? { remote: true } : {}) } };
+  }
 
   /**
    * Add a part by hand: `{ kind, category, label, in, out, effect }` (local seconds). It is saved
@@ -495,7 +509,14 @@ export class ContentFilterReview {
     }
     // Review on rough timing is allowed, but approval needs measured timing (review 2026-11-21: a
     // parent who reviewed every part first met a sign-off card that named nothing).
-    if (household && !handParts) missing.push('No parts yet: press / at a moment to add one');
+    // Same words the page shows in its empty state (ReviewPage SUBTITLES_EMPTY) for a film read from its subtitles.
+    // A read whose listed words were skipped (another language) never says "nothing to flag".
+    const wordsSkipped = raw?.subtitles?.words?.read === false;
+    if (household && !handParts) {
+      missing.push(!raw?.subtitles ? 'No parts yet: press / at a moment to add one'
+        : wordsSkipped ? `Its subtitles were read for situations only (${raw.subtitles.words.why || 'words not read'}). Press / at a moment to add a part.`
+          : 'Its subtitles had nothing to flag. Press / at a moment to add a part.');
+    }
     else if (!refined && !household) missing.push('Refine the filtered parts first: approval needs their measured timing');
     if (audit && audit.ok === false) missing.push('The final check found a problem');
     if (!fresh) missing.push(auditing ? 'The check is still running' : 'The check is out of date. It runs again when this page is open.');
@@ -517,6 +538,8 @@ export class ContentFilterReview {
       title: raw?.title ?? null,
       hasRefined: !!refined,
       ...(household ? { household: true } : {}),
+      // A film started from its subtitles: what was read (the page says when nothing was flagged, and names unread minutes).
+      ...(raw?.subtitles ? { subtitles: raw.subtitles } : {}),
       certification: { level: cert.level, ...(cert.blocking ? { blocking: cert.blocking } : {}) },
       audit: audit ? { ok: audit.ok, at: audit.at, fresh, running: auditing, failures: audit.failures || [] } : null,
       wordRulings: override.profilePatch?.languageWords || {},

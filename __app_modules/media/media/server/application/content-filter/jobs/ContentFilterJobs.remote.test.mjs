@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ContentFilterJobs, JobConflict } from './ContentFilterJobs.mjs';
+import { GAINED_EDL_TEXT } from '../../../domain/content-filter/subtitleCues.mjs';
 
 const memStore = () => {
   const m = new Map(); const claims = new Set();
@@ -10,11 +11,12 @@ const memStore = () => {
 const cli = () => { const calls = []; return { calls, run: async (cmd, args) => { calls.push([cmd, ...args]); return { code: 0, stdout: '{"ok":true,"rows":[{"id":"cue:a"}]}', stderrTail: '' }; } }; };
 const make = (o = {}) => new ContentFilterJobs({
   store: o.store || memStore(), cli: o.cli || cli(), executor: 'worker', auditDebounceMs: 0, schedule: (fn, ms) => setTimeout(fn, ms),
-  film: async () => ({ hasEdl: true, hasScenes: false }), digestOf: async () => 'd',
+  film: o.film || (async () => ({ hasEdl: true, hasScenes: false })), digestOf: async () => 'd',
   draftCards: o.draftCards ?? (async () => ({ drafted: 1 })),
   inputsOf: async (rk) => ({ ratingKey: rk, override: { sync: {} } }),
   applyResults: o.applyResults || (async () => {}),
-  logPath: () => null, logger: { info() {}, warn() {}, debug() {} },
+  ...(o.recordUsage ? { recordUsage: o.recordUsage } : {}),
+  logPath: () => null, logger: o.logger || { info() {}, warn() {}, debug() {} },
 });
 
 describe('remote filter worker API', () => {
@@ -29,6 +31,59 @@ describe('remote filter worker API', () => {
     expect(run.steps).toContainEqual(expect.objectContaining({ name: 'export', status: 'skipped' }));
     expect(await jobs.busyWriting('1')).toBe(true);
     expect(await jobs.claimRemote({ owner: 'w2' })).toBeNull();
+  });
+  it('claim hands a subtitles run only the subtitles step', async () => {
+    const jobs = make({ film: async () => ({ hasEdl: false }) });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5, 2] } });
+    const c = await jobs.claimRemote({ owner: 'w1' });
+    expect(c.steps).toEqual(['subtitles']);
+    expect(c.run.subtitle).toEqual({ streamIds: [5, 2] });
+  });
+  it('claim refuses a subtitles run whose film gained an EDL', async () => {
+    const warns = [];
+    const jobs = make({ film: async () => ({ hasEdl: true }), logger: { info() {}, debug() {}, warn: (e, d) => warns.push([e, d]) } });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    expect(await jobs.claimRemote({ owner: 'w1' })).toBeNull();
+    const run = (await jobs.record('1')).runs[0];
+    expect(run).toMatchObject({ status: 'failed', step: 'subtitles' });
+    expect(run.steps.find((s) => s.name === 'subtitles')).toMatchObject({ status: 'failed', error: GAINED_EDL_TEXT });
+    expect(warns.find(([e]) => e === 'content-filter.subtitles.save-refused')?.[1]).toMatchObject({ ratingKey: '1', reason: 'has-edl' });
+    expect((await jobs.state()).running).toEqual([]);
+  });
+  it('a failed worker run still hands its Jev usage to the app; a done one leaves it to applyResults', async () => {
+    const recorded = [];
+    const jobs = make({ film: async () => ({ hasEdl: false }), recordUsage: async (rk, rows) => { recorded.push([rk, rows]); } });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    const { run } = await jobs.claimRemote({ owner: 'w1' });
+    const rows = [{ provider: 'jev', costUsd: 0.01 }];
+    expect(await jobs.complete({ ratingKey: '1', runId: run.id, owner: 'w1', status: 'failed', step: 'subtitles', error: 'Jev did not answer', results: { aiUsage: rows, subtitles: true } }))
+      .toEqual({ status: 'failed' });
+    expect(recorded).toEqual([['1', rows]]);
+    expect((await jobs.record('1')).runs[0]).toMatchObject({ status: 'failed', step: 'subtitles' });
+  });
+  it('usage from a stopped or interrupted run is recorded once, only from its own worker', async () => {
+    const recorded = [];
+    const jobs = make({ film: async () => ({ hasEdl: false }), recordUsage: async (rk, rows) => { recorded.push([rk, rows]); } });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    const { run } = await jobs.claimRemote({ owner: 'w1' });
+    const rows = [{ provider: 'jev', costUsd: 0.01 }];
+    // Still running: a usage-only report is refused (its spend comes with complete).
+    await expect(jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w1', aiUsage: rows })).rejects.toMatchObject({ status: 409 });
+    await jobs.cancel({ ratingKey: '1', runId: run.id, by: 'admin' });
+    await expect(jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w2', aiUsage: rows })).rejects.toMatchObject({ status: 409 });
+    expect(await jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w1', aiUsage: rows })).toEqual({ recorded: 1 });
+    await expect(jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w1', aiUsage: rows })).rejects.toMatchObject({ status: 409 });
+    expect(recorded).toEqual([['1', rows]]);
+  });
+  it('usage from an interrupted run is recorded', async () => {
+    const recorded = [];
+    const store = memStore();
+    const jobs = make({ store, film: async () => ({ hasEdl: false }), recordUsage: async (rk, rows) => { recorded.push([rk, rows]); } });
+    await jobs.enqueue({ ratingKey: '1', kind: 'subtitles', subtitle: { streamIds: [5] } });
+    const { run } = await jobs.claimRemote({ owner: 'w1' });
+    const rec = await store.load('1'); rec.runs[0].status = 'interrupted'; await store.save('1', rec);
+    expect(await jobs.reportUsage({ ratingKey: '1', runId: run.id, owner: 'w1', aiUsage: [{ provider: 'jev' }] })).toEqual({ recorded: 1 });
+    expect(recorded).toHaveLength(1);
   });
   it('progress records the step and heartbeat; another worker is refused', async () => {
     const jobs = make(); await jobs.enqueue({ ratingKey: '1', kind: 'make' });

@@ -38,7 +38,7 @@ EDLs live at `media/content-filter/edl/{ratingKey}.edl.yml`.
 ```yaml
 contentId: plex:370578
 precision: ms            # ms | second-approx | srt-line
-source: vidangel         # vidangel | mcf | whisper | srt | manual
+source: vidangel         # vidangel | mcf | whisper | srt | manual | subtitles | household
 cues:
   - id: va123
     category: language/profanity/fuck
@@ -58,6 +58,9 @@ Required practical invariants:
 - `severity` is optional in practice: VidAngel EDLs never carry it; SRT word-list cues
   do, derived from the word-list tier (see below). The resolver does not read it.
 - `out` is later than `in`; cues are sorted by start time when resolved.
+- `source: subtitles` is a cue list read from a film's own text subtitles (Films from their
+  subtitles, below); `household` is a film started from scratch. Subtitle cues carry
+  `precision: srt-line` (the time of a subtitle line, not of the word), so refine fits them.
 - `precision` records timing confidence. Approximate cues receive effect-specific
   safety widening; millisecond cues do not.
 - `suggestedType` is a source hint, not household policy.
@@ -357,6 +360,7 @@ its file under `media/content-filter/refined/`:
 |---|---|---|
 | `vidangel` (or no `source`, with both ids) | `<workId>-<tagSetId>.edl.yml` | `vidangel` |
 | `videoskip` | `videoskip-<skipFileId>.edl.yml` | `videoskip` |
+| `subtitles` | `subtitles-<ratingKey>.edl.yml` | `subtitles` |
 | anything else, a missing id, or an id that is not digits | none: the film plays its rough cues | — |
 
 The repository reads and writes it by the film's rough EDL (`getRefinedEdl(edl)`,
@@ -576,24 +580,17 @@ PUT  /api/v1/content-filter/{rk}/scenes/{id}   { effect?, disabled?, card?: { ap
 
 ## Subtitle word-list cues and review
 
-`contentfilter srt-mutes <ratingKey>` scans the title's English SRT (Plex, or
-`--srt <file>`) for words in `household/content-filter/bad-words.yml` and, with
-`--write`, stores one local-time mute per word as `addCues` (`source: srt`,
-`precision: srt-line`) in the title's override. The matcher lives in
-`__app_modules/media/media/server/domain/content-filter/subtitleWords.mjs`: whole-word forms only,
-word *i* of a line placed at `start + i·0.33 s` (capped at the caption end),
-and every listed word gets its own cue, even when two land at the same instant
-(otherwise disabling one would unmute the other). Ids are
-`srt<line start ms>_<token index>`: they depend on the SRT alone, so they stay
-stable while the SRT is unchanged and survive word-list edits, and
-`cueOverrides` keyed on them keep naming the same spoken word. Only a repeated
-subtitle block (same start, index and word) is deduplicated. With `--write`,
-any `srt*` key in `cueOverrides` that no longer matches an emitted cue is
-printed as orphaned. Category is `language/<group>/<leaf>`; severity comes
-from the word's tier (`tolerant → high`, `moderate → medium`, `strict → low`).
-SRT cues carry a stamped `effect: mute` that is only a default: the profile's language group
-and `languageWords` decide the effect (see Language groups); `cueOverrides.<id>.disabled` or
-`.effect` still rule per cue.
+`contentfilter srt-mutes` is **retired** (2026-12-01): it prints where to go instead (Admin → Content
+filter → Start a filter → Read its subtitles, see Films from their subtitles) and writes nothing.
+Existing `source: srt` `addCues` keep playing; the word matcher
+(`__app_modules/media/media/server/domain/content-filter/subtitleWords.mjs`) and the word list
+`household/content-filter/bad-words.yml` are now the subtitles read's word pass. The matcher takes
+whole-word forms only, places word *i* of a line at `start + i·0.33 s` (capped at the caption end) and
+gives every listed word its own cue; ids are `srt<line start ms>_<token index>`, so they depend on the
+SRT alone. Category is `language/<group>/<leaf>`; severity comes from the word's tier
+(`tolerant → high`, `moderate → medium`, `strict → low`). The stamped `effect: mute` is only a default:
+the profile's language group and `languageWords` decide the effect (see Language groups);
+`cueOverrides.<id>.disabled` or `.effect` still rule per cue.
 
 `contentfilter srt-review <ratingKey>` is a second opinion for a grown-up.
 For every word hit it asks the typed-decision model (`IDecisionGateway`, Jev)
@@ -1047,8 +1044,16 @@ here: faster-whisper is not installed") before anything is written. The app poll
 through the app, under a lock file (`jobs/locks/<rk>.lock`). The review player is an auxiliary
 Player: no watch-progress logging.
 
-While a run's export, refine or scenes step writes a film, every write to that film answers 409
+While a run's export, refine, scenes or subtitles step writes a film, every write to that film answers 409
 "A filter run is writing this film. Try again when it finishes."
+
+A fourth run kind, **`subtitles`**, reads a film's text subtitles into its first cue list (Films from
+their subtitles, below). Its steps are `subtitles` → `audit`: no preflight (it needs Jev, not refine's
+Python stack), and `subtitles` is a worker step like `refine`. `POST /:rk/jobs` refuses
+`kind: subtitles` (400, "Start a film from its subtitles with Start a filter."): only
+`POST /:rk/start { from: 'subtitles' }` queues one. Step time limits (`STEP_TIMEOUT_MS`): `preflight` 60 s,
+`export` 5 min, `refine` 6 h, `scenes` 2 h, `subtitles` 30 min, `audit` 2 min. The step prints
+`Read n/N stretches` on stderr, which the run's progress folds like refine's lines.
 
 #### Review clips
 
@@ -1231,6 +1236,113 @@ POST   /:rk/start      { by? }   -> { ratingKey, title, year }   404 not a Plex 
 - Logs: backend `content-filter.part.added|edited|removed`, `content-filter.film.started`; frontend
   `content_filter.review.part_draft|part_saved|part_cancelled|part_edited|part_removed|part_refused`,
   `content_filter.library.film_started`.
+
+### Films from their subtitles
+
+Design: `ops:docs/superpowers/specs/2026-12-01-content-filter-subtitle-to-cue-pipeline-design.md`. A
+film with no filter gets a first cue list from its own text subtitles: **Admin → Content filter → Start
+a filter → Read its subtitles** (beside Start empty, above). CLI: `contentfilter subtitles <ratingKey>
+[--streams <id,id>] [--write] [--usage-out <file>]` (a dry run without `--write`).
+
+- **Eligibility.** The film is a live Plex movie with no EDL (and none parked), at least one usable text
+  subtitle stream, and no open run. Refusals are plain words: 404 "That is not a film in Plex.", 409 "This
+  film already has a filter.", "This film has only picture subtitles; add its parts by hand.", "This film
+  has no subtitles in Plex.", "Its subtitles are being read. Wait for that, or stop it." (each refusal logs
+  `content-filter.subtitles.refused` with `reason`: `has-edl`, `not-in-plex`, `picture-only`, `none`,
+  `open-run`).
+- **Stream choice** (`pickSubtitleStreams`, `subtitleSource.mjs`). Text codecs only, no forced streams;
+  ranked by the film's audio language, then English, then the rest; a hearing-impaired track after an
+  ordinary one; an external file before an embedded track. The ids are queued in that order on the run
+  (`subtitle.streamIds`; every id must be numeric) and the worker tries them in order.
+- **Clock check** (`clockCheck`). A stream fits when its last line ends no more than 60 s past the film's
+  runtime and not before half of it; an unknown runtime fits. A stream with no lines never fits ("These
+  subtitles have no lines: there is nothing to read."). A stream that does not fit is skipped
+  ("These subtitles run past the end of the film" / "end before half the film: they were timed for
+  another copy"); none fitting fails the run. A stream that cannot be fetched is skipped too (30 s for an
+  external file, 120 s for an embedded track); none fetched fails with "Plex did not hand over its
+  subtitles; nothing was read."
+- **The two passes** (`SubtitleCuePass.mjs`, one Jev decision gateway, ledger `media` /
+  `content-filter-subtitles`).
+  - **Words.** Every word-list hit becomes a mute cue; Jev judges the first `maxWordChecks` of them (its
+    group and severity for that line, with the lines around it). Jev never removes a cue: a word Jev
+    calls innocent stays on, marked unsure. Jev never regroups one either: a word Jev reads as another
+    group keeps the word list's category (so the household's setting for the list's group decides its
+    effect) and records Jev's group as `subtitles.jevGroup`, marked unsure (`subtitles-differs`). The
+    pass runs only when the stream and the film's audio are each English (`en`, `eng`, `en-US`-style
+    tags or the name "English") or untagged; otherwise it is skipped, the note says so (`words not read:
+    fra subtitles`, `words not read: fra audio`), never "0 words", and the EDL header records it as
+    `subtitles.words: { read: false, why }`.
+  - **Situations.** One Jev call per stretch of lines, in order, asking per group (violence, frightening,
+    sex, alcohol or drugs: `SITUATION_GROUPS` in `shared/contracts/content-filter/categories.mjs`) whether
+    it is present, on which line and which leaf. A stretch that fails or answers malformed is retried and
+    then recorded unread with its reason (`timeout`, `failed`, `malformed`); one unread stretch never fails
+    the run, more than `maxUnreadShare` of them does, and reading stops as soon as that is certain. Same-
+    group cues within `mergeGapSec` become one.
+  - No decision model fails up front ("No decision model configured: the subtitles cannot be read.")
+    with no call made.
+- **`household/content-filter/subtitle-pass.yml`** overrides any default (finite numbers only; count knobs
+  are floored; the spend knobs are clamped to their ceilings; a share outside 0..1 or a `timeoutMs`
+  outside 1000-120000 keeps the default): `linesPerBatch` 12, `overlap` 2, `maxBatches` 150 (ceiling
+  300), `maxLinesPerBatch` 40 (ceiling 60; more than that per stretch refuses the film), `minPresent` 0.6,
+  `minConfidence` 0.75 (also the review list's unsure threshold, read by the audit), `maxWordChecks` 300
+  (ceiling 500), `timeoutMs` 20000, `retries` 1 (ceiling 3), `maxUnreadShare` 0.5, `mergeGapSec` 5. The
+  file is optional.
+- **The cue shape.** Word: `{ id: srt<ms>_<i>, source: subtitles, type: mute, channel: audio, category:
+  language/<group>/<leaf>, label, severity, in, out, precision: srt-line, confidence, evidence:
+  [{ at, text }], subtitles: { pass: words, judged: agree | differs | innocent | unjudged, jevGroup? } }`
+  (the category is always the word list's). Situation:
+  `{ id: sit<ms>-<group>, type: skip, channel: both, category, label, in, out, precision: srt-line,
+  confidence, evidence (the anchor line and neighbours within 4 s), subtitles: { pass: situations } }`.
+  The EDL header (`subtitles:`) records `streamId, language, codec, label, lines, stretches { total, read,
+  failed }, unread [{ in, out, reason }], words { read, why }, linesPerBatch, model, at`.
+- **The empty-result rule.** A read that flags nothing writes the household EDL of a film started from
+  scratch (`source: household`, `cues: []`) with the `subtitles:` header kept, so the page can say its
+  subtitles had nothing to flag (or, when the listed words were not read, that they were read for
+  situations only). Like any household film with no parts, it is certified `none` and does **not**
+  filter until a part is added. With cues it writes `source: subtitles`, sorted by time, and filters
+  (below). Refine fits a subtitles film to its file like any other source and writes
+  `refined/subtitles-<ratingKey>.edl.yml` on the `subtitles` clock.
+- **Refusals when the film gained an EDL.** `--write` saves only while the film still has no EDL: the
+  command checks before and after the Jev reads, and the app's job code checks before the worker starts
+  and again on its results. Each says "This film got a cue list while its subtitles were read; nothing was
+  saved." (`content-filter.subtitles.save-refused`, `reason: has-edl`); the Jev spend is still recorded.
+- **Filters before parent sign-off.** A controller ruling (2026-12-01; the owner may overturn it): a
+  subtitles film with cues plays filtered on screens
+  as soon as it has its list, up to a profile that asks for `machine`; a profile that asks for a parent
+  waits for one (`readiness()`). Its certification `level` stays what certification says, so it shows as
+  **not approved** until a parent signs it off. Over-filtering is the safe error. Words Jev calls
+  innocent or leaves unjudged stay muted and are marked for review.
+- **Ledger attribution.** Every Jev call records `app: media, feature: content-filter-subtitles` (cards:
+  `content-filter-cards`). The worker cannot write the data volume, so it appends each row to
+  `--usage-out`; the app records them (`recordRunUsage`) when the results arrive, before any refused
+  save; a failed run still sends and records its spend, and a run stopped from Admin (or reaped as
+  interrupted) sends what it spent in a usage-only report (`POST /:rk/jobs/:runId/usage { owner, aiUsage }`,
+  accepted once, from the run's own worker, only once the run is `cancelled` or `interrupted`;
+  `content-filter.job.usage`). A row that cannot be recorded logs
+  `content-filter.subtitles.usage-record-failed` and never fails the run.
+- **Routes.** `POST /:rk/start { from: 'subtitles', by? }` answers 202
+  `{ ratingKey, title, year, run }`; it skips the per-film write middleware (the run is the write).
+  Plain `POST /:rk/start` (no `from`) is Start empty and is refused while any run is open on the film.
+  `GET /:rk/review` on a film with no list whose latest run is a subtitles run that is `queued`, `running`,
+  `failed` or `interrupted` (`SUBTITLE_PENDING_STATUSES`) answers `{ title, year, pending: 'subtitles',
+  job, rows: [] }`; once the list is saved it answers the film's review, which carries `subtitles` (the EDL
+  header) for the empty and unread-minutes lines. `GET /library/plex-movies` rows carry `reading` and, while
+  it holds, `readStatus` (the run's status; a failed read says "Subtitles not read").
+  The sign-off card's missing line for a subtitles film with no parts is "Its subtitles had nothing to
+  flag. Press / at a moment to add a part.", or "Its subtitles were read for situations only (<why>).
+  Press / at a moment to add a part." when the listed words were not read (a scratch film says "No parts
+  yet: press / at a moment to add one").
+- **Review rows** (`REVIEW_ROWS_VERSION` 8) add unsure reasons `subtitles-innocent`, `subtitles-unjudged`,
+  `subtitles-differs` (with the row's `jevGroup`) and `subtitles-unsure` (confidence below the
+  household's `minConfidence`) and `evidence`, up to six lines. See the review page doc.
+- **Logs.** Backend (the app): `content-filter.subtitles.queued|refused|saved|save-refused|
+  usage-record-failed`, `content-filter.job.usage|usage-record-failed`. The `subtitles` step's CLI
+  (`contentfilter subtitles`) logs `content-filter.subtitles.stream|clock|words-skipped|words-capped|
+  words-failed|word-category-unknown|batch-failed|progress-failed|summary|written|no-model` as `[INFO]`
+  lines on the step's stdout (the worker's job log, not the log store), plus `save-refused` when
+  `--write` finds an EDL. Frontend: `content_filter.library.subtitles_started|subtitles_refused`,
+  `content_filter.review.subtitles_pending|subtitles_retried|subtitles_started_empty|
+  subtitles_start_refused|subtitles_stopped`.
 
 ### Review history and `review-stats`
 

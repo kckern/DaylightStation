@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * contentfilter CLI: `srt-mutes` and `srt-review` end to end against a
+ * contentfilter CLI: `srt-review` end to end (and `srt-mutes`, retired) against a
  * throwaway data tree (--srt fixture, no Plex, no Jev key). The CLI runs main()
  * at import, so it is exercised as a child process.
  */
@@ -76,30 +76,22 @@ describe('contentfilter srt-mutes / srt-review (fixture tree)', () => {
 
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  it('srt-mutes --write stores one mute per listed word from bad-words.yml, keeping non-srt cues', () => {
+  it('srt-mutes is retired: it exits 1 with the replacement message and writes nothing', () => {
+    const before = fs.readFileSync(overridePath(), 'utf8');
     const res = run('srt-mutes', '123', '--srt', path.join(root, 'movie.srt'), '--write');
-    expect(res.status, res.stderr).toBe(0);
-    const override = yaml.load(fs.readFileSync(overridePath(), 'utf8'));
-    expect(override.addCues).toEqual([
-      { id: 'manual1', effect: 'skip', in: 1, out: 2, source: 'manual' },
-      { id: 'srt10000_2', effect: 'mute', category: 'language/profanity/hell', channel: 'audio', severity: 'low',
-        in: 10.66, out: 10.71, label: 'hell', source: 'srt', precision: 'srt-line' },
-      { id: 'srt20000_0', effect: 'mute', category: 'language/blasphemy/goddamn', channel: 'audio', severity: 'medium',
-        in: 20, out: 20.05, label: 'goddamn', source: 'srt', precision: 'srt-line' },
-      { id: 'srt20000_2', effect: 'mute', category: 'language/childish/jerk', channel: 'audio', severity: 'low',
-        in: 20.66, out: 20.71, label: 'jerk', source: 'srt', precision: 'srt-line' },
-    ]);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('srt-mutes is replaced by Admin → Content filter → Start a filter → Read its subtitles. Existing srt mutes keep playing.');
+    expect(fs.readFileSync(overridePath(), 'utf8')).toBe(before);
   });
 
-  it('srt-mutes --write warns about srt cueOverrides that no longer match an emitted cue', () => {
-    const override = yaml.load(fs.readFileSync(overridePath(), 'utf8'));
-    override.cueOverrides = { srt10000_2: { disabled: true }, srt99999_0: { disabled: true }, va1: { disabled: true } };
-    fs.writeFileSync(overridePath(), yaml.dump(override));
-    const res = run('srt-mutes', '123', '--srt', path.join(root, 'movie.srt'), '--write');
-    expect(res.status, res.stderr).toBe(0);
-    expect(res.stderr).toMatch(/srt99999_0/);
-    expect(res.stderr).not.toMatch(/orphan.*srt10000_2/);
-    expect(res.stderr).not.toMatch(/va1/);
+  it('subtitles with no Jev key fails up front with the no-model copy and writes nothing', () => {
+    fs.rmSync(path.join(root, 'media/content-filter/edl/123.edl.yml'));
+    const before = fs.readFileSync(overridePath(), 'utf8');
+    const res = run('subtitles', '123', '--write', '--usage-out', path.join(root, 'usage.jsonl'));
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('No decision model configured: the subtitles cannot be read.');
+    expect(fs.existsSync(path.join(root, 'media/content-filter/edl/123.edl.yml'))).toBe(false);
+    expect(fs.readFileSync(overridePath(), 'utf8')).toBe(before);
   });
 
   it('srt-review keeps filled-in decisions on a re-run', () => {

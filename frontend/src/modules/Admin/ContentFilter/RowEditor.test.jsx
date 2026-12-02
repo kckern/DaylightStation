@@ -44,6 +44,22 @@ describe('RowEditor (the part card)', () => {
     expect(card.querySelector('.cf-strip-caption').textContent).toBe('');
     expect(card.querySelector('.cf-strip-caption [role="status"]')).toBeNull();
   });
+  it('shows the subtitle lines of a row with evidence', () => {
+    show({ ...word, unsure: ['subtitles-innocent'], timing: 'rough', evidence: [{ at: 70.1, text: 'Oh damn, the bus.' }, { at: 3725.5, text: 'Damn it all.' }] });
+    const list = screen.getByRole('list', { name: 'From the subtitles' });
+    const lines = [...list.querySelectorAll('li')].map((li) => li.textContent);
+    expect(lines).toEqual(['1:10Oh damn, the bus.', '1:02:05Damn it all.']);
+    // One line each (ellipsis when narrow): the full line is the tooltip, so every timestamp shows.
+    expect([...list.querySelectorAll('li')].map((li) => li.getAttribute('title'))).toEqual(['1:10 Oh damn, the bus.', '1:02:05 Damn it all.']);
+    expect(list.querySelector('li .cf-card-part__evidence-text')).toBeTruthy();
+    expect(screen.getByText('From the subtitles')).toBeTruthy();
+    // No new control: the list is text only.
+    expect(list.querySelector('button, a, input')).toBeNull();
+  });
+  it('a row with no evidence has no subtitle list', () => {
+    show(word);
+    expect(screen.queryByRole('list', { name: 'From the subtitles' })).toBeNull();
+  });
   it('the part state is said once: one state chip, no timing chip, no "Refined" pill', () => {
     const { container } = render(<MantineProvider><RowEditor ratingKey="77" row={{ ...word, timing: 'refined', unsure: [] }} onChanged={vi.fn()} /></MantineProvider>);
     const states = container.querySelectorAll('.cf-state');

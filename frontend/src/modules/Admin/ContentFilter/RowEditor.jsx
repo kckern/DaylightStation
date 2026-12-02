@@ -7,7 +7,7 @@ import { queueWrite } from './effectHolds.js';
 import { effectChip, previewStore } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { fitEffectToChannel } from '../../../../../shared/contracts/content-filter/cueModality.mjs';
 import { LANGUAGE_GROUPS } from '../../../../../shared/contracts/content-filter/languageGroups.mjs';
-import { groupLabel, timecode } from './ReviewList.jsx';
+import { clock, groupLabel, timecode } from './ReviewList.jsx';
 import { isSceneRow, plays } from './reviewScope.js';
 import { whyLine } from './whyLine.js';
 import { TimingStrip, MIN_GAP } from './TimingStrip.jsx';
@@ -443,6 +443,17 @@ export function RowEditor({ ratingKey, row, onChanged = () => {}, busyText = nul
         <div className="cf-card-part__why">
           <Text size="sm" className="cf-card-part__whytext" title={why.text}>{why.text}</Text>
         </div>
+        {/* A part from the film's subtitles: the lines it was read from (up to six), to judge it by. Text only. */}
+        {row.evidence?.length ? (
+          <div className="cf-card-part__evidence">
+            <Text size="xs" fw={600} c="dimmed" id={`cf-evidence-${row.id}`}>From the subtitles</Text>
+            <ul className="cf-card-part__evidence-lines" aria-labelledby={`cf-evidence-${row.id}`}>
+              {row.evidence.map((e) => (
+                <li key={e.at} title={`${clock(e.at)} ${e.text}`}><span className="cf-card-part__evidence-at">{clock(e.at)}</span><span className="cf-card-part__evidence-text">{e.text}</span></li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
 
       <StripCaption left={<MarkMode part={{ id: row.id, in: span[0], out: span[1] }} adjustable={showStrip && !stripDisabled} offReason={stripDisabled ? 'run' : playing ? 'plays' : 'several'} index={position?.index ?? null} ratingKey={ratingKey} />}

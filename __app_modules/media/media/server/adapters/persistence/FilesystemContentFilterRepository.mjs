@@ -81,6 +81,16 @@ export class FilesystemContentFilterRepository extends IContentFilterRepository 
     return this.#readYaml(this.#householdDir, `content-filter/profiles/${profileName}.yml`);
   }
 
+  /** The household word list (`content-filter/bad-words.yml`), or null. */
+  async getWordList() {
+    return this.#readYaml(this.#householdDir, 'content-filter/bad-words.yml');
+  }
+
+  /** The household's subtitle-pass knobs (`content-filter/subtitle-pass.yml`), or null. */
+  async getSubtitlePassConfig() {
+    return this.#readYaml(this.#householdDir, 'content-filter/subtitle-pass.yml');
+  }
+
   async saveProfile(profileName, profile) {
     const name = String(profileName ?? '');
     if (!/^[a-z0-9_-]+$/.test(name)) throw new Error('saveProfile needs a profile name of [a-z0-9_-]');

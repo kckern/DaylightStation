@@ -33,7 +33,7 @@ describe('ContentFilterReview row version', () => {
   it('an audit stored before rows carried `hand` (version 5) is out of date', async () => {
     const r = await setup({ audit: { ok: true, digest: 'D', rowsVersion: 5, rows: rowsOf() } }).review.get({ ratingKey: '9' });
     expect(r.audit.fresh).toBe(false);
-    expect(REVIEW_ROWS_VERSION).toBe(6);
+    expect(REVIEW_ROWS_VERSION).toBe(8);
   });
 });
 
@@ -480,5 +480,26 @@ describe('railCounts (the library card says the film page rail\'s next step)', (
     // a: to refine. b, c (its mark no longer holds): to check. d: looked at. e: hand-fixed. f plays. The scene is rebuilt, not refined.
     expect(railCounts(rows, marks)).toEqual({ toRefine: 1, toCheck: 2, redo: 1 });
     expect(railCounts()).toEqual({ toRefine: 0, toCheck: 0, redo: 0 });
+  });
+});
+
+describe('ContentFilterReview.pendingSubtitles', () => {
+  const make = ({ edl = null, runs = [] } = {}) => new ContentFilterReview({
+    contentFilterRepository: { getEdl: async () => edl },
+    jobs: { record: async () => ({ runs }) },
+    digestOf: async () => 'D', logger: { info() {}, warn() {} },
+  });
+  const failed = { id: 'r2', kind: 'subtitles', status: 'failed', step: 'subtitles', steps: [{ name: 'subtitles', status: 'failed', error: 'No word list' }] };
+  it('pendingSubtitles returns the latest subtitles run for a film with no EDL', async () => {
+    expect(await make({ runs: [{ id: 'r1', kind: 'subtitles', status: 'running', step: 'subtitles', steps: [] }] }).pendingSubtitles('5'))
+      .toEqual({ job: { id: 'r1', kind: 'subtitles', status: 'running', step: 'subtitles', steps: [], error: null } });
+    expect((await make({ runs: [{ id: 'r1', kind: 'subtitles', status: 'cancelled' }, failed] }).pendingSubtitles('5')).job)
+      .toMatchObject({ id: 'r2', status: 'failed', error: 'No word list' });
+  });
+  it('is null once an EDL exists, for a cancelled run, or for another kind', async () => {
+    expect(await make({ edl: { source: 'subtitles', cues: [] }, runs: [failed] }).pendingSubtitles('5')).toBeNull();
+    expect(await make({ runs: [{ id: 'r1', kind: 'subtitles', status: 'cancelled' }] }).pendingSubtitles('5')).toBeNull();
+    expect(await make({ runs: [{ id: 'r1', kind: 'make', status: 'running' }] }).pendingSubtitles('5')).toBeNull();
+    expect(await make().pendingSubtitles('5')).toBeNull();
   });
 });

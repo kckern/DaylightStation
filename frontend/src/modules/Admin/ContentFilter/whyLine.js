@@ -17,6 +17,29 @@ const EFFECT_WORDS = {
   'skip-card': 'Skipped',
 };
 
+const SUBTITLE_DOUBTS = [
+  ['subtitles-innocent', 'Jev thinks this word is innocent here'],
+  ['subtitles-unjudged', 'Jev did not judge this word'],
+  // The list's group decides the effect (rows version 8): Jev's other reading is only shown.
+  ['subtitles-differs', (row) => `Jev reads it as ${row.jevGroup || 'another group'}; your word list keeps its own group`],
+  ['subtitles-unsure', 'Jev was not sure about this'],
+];
+
+/** What refine's outcome says about a part (a long rough part, a word not found, a safe window); null when none applies. */
+function refineOutcome(row, { rough, tried, unsure, behindCard, out }) {
+  if (unsure.has('exchange-by-length')) {
+    // A word refine did not find keeps a wide window: say that, not that "the line runs" this long.
+    if (unsure.has('refine-giveup')) return out(`Refine could not find this word, so a wider ${fmt(secs(row))} window is kept: too long to bleep, so it is skipped${behindCard}. Check it by ear and drag the handles.`);
+    if (!rough) return out(`This line runs ${fmt(secs(row))}, too long to bleep, so it is skipped${behindCard}.`);
+    return tried
+      ? out(`Rough timing makes this a ${fmt(secs(row))} part, too long to bleep, so it is skipped${behindCard}. ${BY_HAND}`)
+      : out(`Rough timing makes this a ${fmt(secs(row))} part, too long to bleep, so it is skipped for now. Refine pins the word so it becomes a short bleep.`, true);
+  }
+  if (unsure.has('refine-giveup')) return out('Refine could not find this word in the audio, so the rough time is kept. Check it by ear and drag the handles.');
+  if (unsure.has('safe-window')) return out(`Muted over a wider ${fmt(secs(row))} window that is sure to cover the word. Drag the handles to narrow it.`);
+  return null;
+}
+
 export function whyLine(row) {
   if (!row) return { text: '', refine: false, tried: false };
   const rough = row.timing === 'rough';
@@ -30,16 +53,16 @@ export function whyLine(row) {
       ? out('Plays: you let this part play.')
       : out('Plays: your settings let this kind of part play. Press an effect key to filter it anyway.');
   }
-  if (unsure.has('exchange-by-length')) {
-    // A word refine did not find keeps a wide window: say that, not that "the line runs" this long.
-    if (unsure.has('refine-giveup')) return out(`Refine could not find this word, so a wider ${fmt(secs(row))} window is kept: too long to bleep, so it is skipped${behindCard}. Check it by ear and drag the handles.`);
-    if (!rough) return out(`This line runs ${fmt(secs(row))}, too long to bleep, so it is skipped${behindCard}.`);
-    return tried
-      ? out(`Rough timing makes this a ${fmt(secs(row))} part, too long to bleep, so it is skipped${behindCard}. ${BY_HAND}`)
-      : out(`Rough timing makes this a ${fmt(secs(row))} part, too long to bleep, so it is skipped for now. Refine pins the word so it becomes a short bleep.`, true);
+  // A part from the film's subtitles (Task 7 reasons): what Jev made of it comes first; what refine found
+  // (a word not found, a safe window, a long rough part) follows it, so its guidance is not lost.
+  const doubt = SUBTITLE_DOUBTS.find(([reason]) => unsure.has(reason))?.[1] || null;
+  const jev = typeof doubt === 'function' ? doubt(row) : doubt;
+  if (jev) {
+    const rest = refineOutcome(row, { rough, tried, unsure, behindCard, out });
+    return rest ? { ...rest, text: `${jev}. ${rest.text}` } : out(jev, rough);
   }
-  if (unsure.has('refine-giveup')) return out('Refine could not find this word in the audio, so the rough time is kept. Check it by ear and drag the handles.');
-  if (unsure.has('safe-window')) return out(`Muted over a wider ${fmt(secs(row))} window that is sure to cover the word. Drag the handles to narrow it.`);
+  const refined = refineOutcome(row, { rough, tried, unsure, behindCard, out });
+  if (refined) return refined;
   if (unsure.has('untracked-visual')) return out('The picture could not be tracked, so the effect covers the whole frame.', rough);
   if (unsure.has('subject-unsure')) return out('Not sure these tags are one thing on screen; check they all get the same effect.');
   if (unsure.has('check-levels')) return out('The scene\'s levels need a look: watch it and pick the effect.');

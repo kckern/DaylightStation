@@ -91,7 +91,8 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const key = String(req.params.ratingKey);
       if (!WRITE.has(req.method) || !/^\d+$/.test(key)) return next();
       if (contentFilterLibrary) res.on('finish', () => { if (res.statusCode < 300) contentFilterLibrary.invalidate(key); });
-      if (/^\/jobs(\/|$)/.test(req.path)) return next();
+      // Start a filter makes its own checks (a film with a cue list or an open run is refused with its own copy).
+      if (/^\/(jobs|start)(\/|$)/.test(req.path)) return next();
       if (await jobs.busyWriting(key)) {
         // A plain verdict (no remove, no change) is only a review mark: it may land while a worker
         // refines the film, which keeps marks when its results are saved.
@@ -171,6 +172,12 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const { status, step = null, error = null, results = null } = req.body || {};
       res.json(await jobs.complete({ ratingKey: String(req.params.ratingKey).replace(/[^0-9]/g, ''), runId: req.params.runId, owner: owner(req), status, step, error, results }));
     }));
+    // POST /:rk/jobs/:runId/usage { owner, aiUsage } -> { recorded }: a stopped or interrupted run's
+    // Jev spend (it never completes); 409 unless the run is that worker's and has ended so.
+    router.post('/:ratingKey/jobs/:runId/usage', remote(async (req, res) => {
+      const aiUsage = Array.isArray(req.body?.aiUsage) ? req.body.aiUsage.slice(0, 5000) : [];
+      res.json(await jobs.reportUsage({ ratingKey: String(req.params.ratingKey).replace(/[^0-9]/g, ''), runId: req.params.runId, owner: owner(req), aiUsage }));
+    }));
     // POST /:ratingKey/jobs/:runId/cancel { by? } -> { run } (Admin "Stop"; 404 unknown, 409 already settled)
     router.post('/:ratingKey/jobs/:runId/cancel', asyncHandler(async (req, res) => {
       const ratingKey = String(req.params.ratingKey).replace(/[^0-9]/g, '');
@@ -187,11 +194,13 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       if (!ratingKey) return res.status(400).json({ error: 'invalid ratingKey' });
       res.json((await jobs.record(ratingKey)) || { ratingKey, runs: [] });
     }));
-    // POST /:ratingKey/jobs { kind: make|send-back|stage, cues?, stage?, reasons?: {rowId: reason} } -> 202 { run }
+    // POST /:ratingKey/jobs { kind: make|send-back|stage (subtitles: 400, see POST /:rk/start), cues?, stage?, reasons?: {rowId: reason} } -> 202 { run }
     router.post('/:ratingKey/jobs', asyncHandler(async (req, res) => {
       const ratingKey = String(req.params.ratingKey).replace(/[^0-9]/g, '');
       if (!ratingKey) return res.status(400).json({ error: 'invalid ratingKey' });
       const { kind = 'make', cues = null, stage = null, reasons = null } = req.body || {};
+      // A subtitles run starts a film (its first cue list): only Start a filter queues one.
+      if (kind === 'subtitles') return res.status(400).json({ error: 'Start a film from its subtitles with Start a filter.' });
       if (cues != null && !(Array.isArray(cues) && cues.every((c) => /^[A-Za-z0-9_-]+$/.test(String(c))))) {
         return res.status(400).json({ error: 'cues must be cue ids' });
       }
@@ -374,6 +383,8 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
     const key = (req) => String(req.params.ratingKey).replace(/[^0-9]/g, '');
     const ROW = /^(cue|scene|subject):[A-Za-z0-9_-]+$/;
     // GET /:rk/review -> { title, certification, audit, rows, reviewed, total, job, signOff }
+    // A film with no cue list whose subtitles are being read (or failed to be): 200
+    // { title, year, pending: 'subtitles', job, rows: [] }.
     // A film not matched to Plex: its review (household work at that key stays readable) marked
     // `match: 'unmatched', unmatched: { reason, text }`; with nothing to review, just
     // { title, year, match, unmatched }. Runs stay refused (POST /:rk/jobs).
@@ -395,6 +406,11 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
         }
         res.json(notMatched ? { ...review, ...notMatched } : review);
       } catch (e) {
+        // A film whose subtitles are being read has no cue list yet: the page shows the run.
+        if (e.status === 404 && typeof contentFilterReview.pendingSubtitles === 'function') {
+          const pending = await contentFilterReview.pendingSubtitles(key(req));
+          if (pending) return res.json({ title: verdict?.title ?? null, year: verdict?.year ?? null, pending: 'subtitles', job: pending.job, rows: [] });
+        }
         if (notMatched && e.status === 404) return res.json({ title: verdict.title, year: verdict.year, ...notMatched });
         send(res, e);
       }
@@ -458,12 +474,21 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
 
   // POST /:rk/start { by } -> { ratingKey, title, year }: start a filter for a Plex film with no cue
   // list (an empty household cue list); 404 not a Plex movie, 409 it already has one.
+  // POST /:rk/start { from: 'subtitles', by } -> 202 { ratingKey, title, year, run }: read the film's
+  // text subtitles into its first cue list (a filter-worker run); 404/409 carry the refusal's copy.
   if (contentFilterLibrary && typeof contentFilterLibrary.startFilm === 'function') {
     router.post('/:ratingKey/start', asyncHandler(async (req, res) => {
       const ratingKey = String(req.params.ratingKey).replace(/[^0-9]/g, '');
       if (!ratingKey) return res.status(400).json({ error: 'invalid ratingKey' });
       try {
-        res.json(await contentFilterLibrary.startFilm({ ratingKey, by: req.body?.by ? String(req.body.by).slice(0, 80) : null }));
+        const by = req.body?.by ? String(req.body.by).slice(0, 80) : null;
+        if (req.body?.from === 'subtitles') {
+          if (typeof contentFilterLibrary.startFromSubtitles !== 'function') return res.status(400).json({ error: 'Reading subtitles is not available.' });
+          return res.status(202).json(await contentFilterLibrary.startFromSubtitles({ ratingKey, by }));
+        }
+        res.json(await contentFilterLibrary.startFilm({ ratingKey, by }));
+        // The new household film gets its (empty) list checked, as every other write does.
+        jobs?.audit?.(ratingKey)?.catch?.(() => {});
       } catch (error) {
         if (error.status === 404 || error.status === 409) return res.status(error.status).json({ error: error.message });
         throw error;

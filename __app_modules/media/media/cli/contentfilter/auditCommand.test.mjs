@@ -216,3 +216,20 @@ describe('loadCascade reads a refined EDL from any source', () => {
   });
 });
 
+describe('loadCascade reads the household subtitle-pass knobs', () => {
+  it('the subtitle unsure threshold is the household minConfidence', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'cf-audit-sub-'));
+    const media = path.join(root, 'media'); const data = path.join(root, 'data');
+    for (const d of [path.join(media, 'edl'), path.join(data, 'profiles')]) mkdirSync(d, { recursive: true });
+    const cue = { id: 'sit10000-violence', source: 'subtitles', type: 'skip', channel: 'both', category: 'violence_blood_gore/implied', label: 'Implied violence',
+      in: 10, out: 14, precision: 'srt-line', confidence: 0.8, subtitles: { pass: 'situations' } };
+    writeFileSync(path.join(media, 'edl', '56.edl.yml'), yaml.dump({ source: 'subtitles', sourceRef: { ratingKey: '56' }, cues: [cue] }));
+    writeFileSync(path.join(data, 'profiles', 'family.yml'), yaml.dump({}));
+    expect(loadCascade({ rk: '56', mediaFilterDir: media, dataFilterDir: data }).subtitleMinConfidence).toBe(0.75);
+    writeFileSync(path.join(data, 'subtitle-pass.yml'), yaml.dump({ minConfidence: 0.85 }));
+    expect(loadCascade({ rk: '56', mediaFilterDir: media, dataFilterDir: data }).subtitleMinConfidence).toBe(0.85);
+    const r = runAudit({ rk: '56', flags: {}, mediaFilterDir: media, dataFilterDir: data });
+    const row = r.rows.find((x) => x.members.includes('sit10000-violence'));
+    expect(row.unsure).toContain('subtitles-unsure');
+  });
+});

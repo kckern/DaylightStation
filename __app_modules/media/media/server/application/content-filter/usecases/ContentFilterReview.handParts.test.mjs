@@ -147,3 +147,36 @@ describe('ContentFilterReview: a film started from scratch', () => {
     expect(await setup().review.isHouseholdFilm('9')).toBe(false);
   });
 });
+
+describe('ContentFilterReview: a film started from its subtitles', () => {
+  it('carries the EDL\'s subtitles note, so the page can say nothing was flagged and name the unread minutes', async () => {
+    const subtitles = { streamId: 3, language: 'eng', lines: 1200, stretches: { total: 12, read: 11, failed: 1 }, unread: [{ in: 600, out: 900, reason: 'timeout' }] };
+    const { review } = setup({ state: { ...household(), raw: { ...household().raw, subtitles } } });
+    const got = await review.get({ ratingKey: '9' });
+    expect(got.household).toBe(true);
+    expect(got.subtitles).toEqual(subtitles);
+  });
+  it('a film with no subtitles note carries none', async () => {
+    const { review } = setup({ state: household() });
+    expect(await review.get({ ratingKey: '9' })).not.toHaveProperty('subtitles');
+  });
+  it('sign-off says the subtitles had nothing to flag, not "No parts yet", when a subtitles film has no parts', async () => {
+    const subtitles = { streamId: 3, language: 'eng', lines: 1200, stretches: { total: 12, read: 12, failed: 0 }, unread: [] };
+    const { review } = setup({ state: { ...household(), raw: { ...household().raw, subtitles } } });
+    const { signOff } = await review.get({ ratingKey: '9' });
+    expect(signOff.missing).toContain('Its subtitles had nothing to flag. Press / at a moment to add a part.');
+    expect(signOff.missing.join('|')).not.toContain('No parts yet');
+  });
+  it('a subtitles film whose listed words were not read says it was read for situations only', async () => {
+    const subtitles = { streamId: 3, language: 'fra', lines: 900, stretches: { total: 9, read: 9, failed: 0 }, unread: [], words: { read: false, why: 'fra subtitles' } };
+    const { review } = setup({ state: { ...household(), raw: { ...household().raw, subtitles } } });
+    const { signOff } = await review.get({ ratingKey: '9' });
+    expect(signOff.missing).toContain('Its subtitles were read for situations only (fra subtitles). Press / at a moment to add a part.');
+    expect(signOff.missing.join('|')).not.toContain('nothing to flag');
+  });
+  it('a scratch film with no parts keeps the "No parts yet" line', async () => {
+    const { review } = setup({ state: household() });
+    const { signOff } = await review.get({ ratingKey: '9' });
+    expect(signOff.missing).toContain('No parts yet: press / at a moment to add one');
+  });
+});

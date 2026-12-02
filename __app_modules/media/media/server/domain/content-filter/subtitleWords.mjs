@@ -23,8 +23,12 @@ const srtTimeToSec = (t) => {
   return +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 1000;
 };
 
-/** Parse an SRT string into [{ start, end, text }] (tags stripped, lowercased). */
-export function parseSrt(text) {
+/**
+ * Parse an SRT string into [{ start, end, text }] (tags stripped, lowercased).
+ * `keepCase: true` keeps the subtitle's own case, for text a person or a model reads;
+ * the word matcher lowercases its tokens either way.
+ */
+export function parseSrt(text, { keepCase = false } = {}) {
   const blocks = String(text || '').replace(/\r\n/g, '\n').split(/\n\s*\n/);
   const out = [];
   for (const b of blocks) {
@@ -35,9 +39,9 @@ export function parseSrt(text) {
     const start = srtTimeToSec(a);
     const end = srtTimeToSec(c);
     if (start == null) continue;
-    const body = lines.slice(lines.indexOf(tline) + 1).join(' ')
-      .replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').toLowerCase().trim();
-    out.push({ start, end, text: body });
+    const joined = lines.slice(lines.indexOf(tline) + 1).join(' ')
+      .replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    out.push({ start, end, text: keepCase ? joined : joined.toLowerCase() });
   }
   return out;
 }

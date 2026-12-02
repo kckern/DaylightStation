@@ -2023,6 +2023,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   const contentFilterRuntime = await createContentFilterRuntime({
     configService, rootLogger, contentRegistry,
     aiGateway: scopedGateway(sharedAiGateway, { app: 'media', feature: 'content-filter-cards' }),
+    // A filter worker's subtitles run hands back its Jev usage rows; the app records them.
+    aiUsageLedger,
   });
   v1Routers['content-filter'] = contentFilterRuntime.router;
 
