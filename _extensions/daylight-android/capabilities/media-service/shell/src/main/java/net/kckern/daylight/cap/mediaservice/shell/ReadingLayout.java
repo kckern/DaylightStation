@@ -198,6 +198,9 @@ final class ReadingLayout {
             return place;
         }
 
+        /** A finger is on the text or a hand scroll (drag or fling) has not come to rest. */
+        boolean inMotion() { return fingerDown || moving; }
+
         /** The finger is moving the text (past the slop since the last origin). */
         boolean dragging() { return dragging; }
 

@@ -239,4 +239,21 @@ public class ReadingLayoutTest {
         assertTrue(ReadingLayout.hangs("hymn", m.blocks.get(0)));
         assertFalse(ReadingLayout.hangs("talk", m.blocks.get(0)));
     }
+
+    @Test public void aHandScrollIsInMotionUntilItsFlingComesToRest() {
+        FollowScroll f = new FollowScroll(FollowScroll.Hold.UNTIL_BACK);
+        ReadingLayout.Hand h = new ReadingLayout.Hand(f);
+        assertFalse(h.inMotion());
+        h.down(0);
+        assertTrue(h.inMotion());                    // a finger on the text
+        h.dragged(10); h.up(50);
+        assertTrue(h.inMotion());                    // its fling goes on
+        h.scrolled(false, 60);
+        assertTrue(h.scrolled(true, 70) >= 0);       // the fling brought the mark back
+        assertTrue(h.inMotion());                    // the tick must not move the view yet
+        assertTrue(h.idle(200));
+        assertFalse(h.inMotion());
+        h.down(300); h.up(320);                      // a tap
+        assertFalse(h.inMotion());
+    }
 }

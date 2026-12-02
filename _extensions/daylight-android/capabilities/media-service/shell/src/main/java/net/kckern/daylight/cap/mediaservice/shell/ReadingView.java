@@ -213,7 +213,8 @@ final class ReadingView extends ScrollView {
             if (pending == Pending.NONE) pending = Pending.FOLLOW;
             return;
         }
-        place(changed, animate);
+        // the tick never moves the view under a hand scroll; the idle check places it at rest
+        if (!hand.inMotion()) place(changed, animate);
         updateChip();
     }
 
