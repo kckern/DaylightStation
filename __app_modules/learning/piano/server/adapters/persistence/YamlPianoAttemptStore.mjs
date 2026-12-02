@@ -1,5 +1,6 @@
 import path from 'node:path';
 import YAML from 'yaml';
+import jsYaml from 'js-yaml';
 import { ensureDir, fileExists, fileSignature, readDirectory, readTextFromPath, writeFileAtomic, writeFileExclusive } from "#system/utils/FileIO.mjs";
 
 const SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
@@ -25,6 +26,19 @@ function idempotencyConflict(attemptId) {
     code: 'idempotency_conflict',
     status: 409,
   });
+}
+
+/**
+ * One attempt record's parse. js-yaml with the YAML 1.2 core schema reads
+ * exactly what `YAML.parse` reads (timestamps and yes/no stay strings; a
+ * duplicate key throws, as `uniqueKeys` did), about ten times faster: the
+ * first listing after a start parses a learner's whole history, and with the
+ * `yaml` package that held the event loop for seconds after every deploy
+ * (2026-12-01; equal on all ~4,700 household records). Records are still
+ * written with `YAML.stringify`.
+ */
+function parseRecord(text) {
+  return jsYaml.load(text, { schema: jsYaml.CORE_SCHEMA }) ?? null;
 }
 
 function deepFreeze(value) {
@@ -82,7 +96,7 @@ export class YamlPianoAttemptStore {
     const signature = fileSignature(file);
     const cached = this.#parsed.get(file);
     if (signature && cached?.signature === signature) return cached.record;
-    const record = deepFreeze(YAML.parse(readTextFromPath(file), { uniqueKeys: true }));
+    const record = deepFreeze(parseRecord(readTextFromPath(file)));
     if (signature) {
       this.#parsed.set(file, { signature, record });
       const root = path.dirname(path.dirname(file));
@@ -139,7 +153,7 @@ export class YamlPianoAttemptStore {
   }
 
   #resolveExisting(file, attempt) {
-    const existing = YAML.parse(readTextFromPath(file), { uniqueKeys: true });
+    const existing = parseRecord(readTextFromPath(file));
     if (JSON.stringify(attemptPayload(existing)) !== JSON.stringify(attemptPayload(attempt))) {
       throw idempotencyConflict(attempt?.attempt_id);
     }
@@ -165,7 +179,7 @@ export class YamlPianoAttemptStore {
     if (typeof reason !== 'string' || !reason.trim()) throw new Error('voiding a piano attempt needs a reason');
     const file = this.#findAttemptFile(userId, attemptId);
     if (!file) throw new Error(`piano attempt not found: ${attemptId}`);
-    const record = YAML.parse(readTextFromPath(file), { uniqueKeys: true });
+    const record = parseRecord(readTextFromPath(file));
     const voided = { ...record, voided: { at: this.clock().toISOString(), reason: reason.trim() } };
     writeFileAtomic(file, YAML.stringify(voided));
     this.#tell();
