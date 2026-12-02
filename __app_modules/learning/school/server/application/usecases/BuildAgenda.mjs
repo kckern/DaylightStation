@@ -345,9 +345,12 @@ export class BuildAgenda {
     // the codes back instead of leaving them live for a receipt nobody holds.
     const mintedTokens = [];
     // Read ONCE per build, deliberately: the mint predicate is synchronous.
+    // Never for a preview: it mints nothing (every card carries the inert
+    // preview placeholders), and the read walks every token record in the
+    // household, about 600 files on each status-board preview (2026-12-01).
     let liveCodes = new Set();
-    if (this.#selfService) {
-      const live = await this.#tokens.liveAccessCodes();
+    if (this.#selfService && !this.#previewOnly) {
+      const live = await this.#stages.stage('agenda.tokens', () => this.#tokens.liveAccessCodes());
       // "No live codes" and "the registry answered with nothing" are different
       // things, and `new Set(undefined)` cannot tell them apart — it is an
       // empty set either way, which would leave the cross-day guard silently
