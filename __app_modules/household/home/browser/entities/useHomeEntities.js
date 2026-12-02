@@ -12,6 +12,8 @@ const READ_TIMEOUT_MS = 25_000;
 // How long a toggle's expected state is shown without the platform agreeing, before the
 // switch falls back to the actual with words. Zigbee/MQTT state lags the service call.
 const PENDING_MS = 15_000;
+// While a toggle is pending, how often a fresh reading is asked for.
+const SETTLE_POLL_MS = 1_000;
 
 const logger = homeLogger.child({ component: 'home-entities' });
 
@@ -55,11 +57,18 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
     bump();
   }, [data, bump]);
 
-  // Evaluate the window and the words' lifetime even when no poll lands.
+  // While an intent is open: re-evaluate the window every second and ask for a fresh reading
+  // (the resource skips a poll while a read is in flight, so requests never overlap). Without
+  // this the only readings are the 10 s poll's, and the window could end with none taken.
   const live = [...settles.current.values()].some((s) => s.view().phase !== 'idle');
+  const pollRef = useRef(poll);
+  pollRef.current = poll;
   useEffect(() => {
     if (!live) return;
-    const timer = setInterval(bump, 1000);
+    const timer = setInterval(() => {
+      bump();
+      if ([...settles.current.values()].some((s) => s.view().phase === 'pending')) pollRef.current?.();
+    }, SETTLE_POLL_MS);
     return () => clearInterval(timer);
   }, [live, bump]);
 

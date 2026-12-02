@@ -18,7 +18,7 @@ export default function CameraControls({ cameraId, logger }) {
   const [polled, setPolled] = useState(null); // the newest 1 s poll, until the resource itself reads again
   const controls = polled || data?.controls || [];
   const busy = loading || revalidating;
-  const { pending: pendingCommands, run: runCommand } = useKeyedSubmission();
+  const { run: runCommand } = useKeyedSubmission();
   const { regionProps, retry } = useRetryRegion(reload, busy);
   const [confirming, setConfirming] = useState(null);
   const timer = useRef(null);
@@ -83,7 +83,6 @@ export default function CameraControls({ cameraId, logger }) {
       if (result?.ok === false) throw new Error(result.error || 'Camera control failed');
       logger.info?.('controls.executed', { controlId: ctrl.id, action });
       if (toggleable) settle.accepted(token, sentAt);
-      reload();
     } catch (err) {
       if (toggleable && settle.view().token === token) settle.reset();
       setCommandError(err.message);
@@ -110,7 +109,9 @@ export default function CameraControls({ cameraId, logger }) {
       const shown = view?.phase === 'pending' ? view.target : ctrl.state;
       const target = shown === 'on' ? 'off' : 'on';
       if (view?.phase === 'pending' && view.target === target) return;
-      runCommand(ctrl.id, () => execute(ctrl, target));
+      // No submission gate: the settle token orders intents, so a press during an in-flight
+      // POST supersedes it instead of being dropped. (Only the siren trigger is gated.)
+      execute(ctrl, target);
     }
   }
 

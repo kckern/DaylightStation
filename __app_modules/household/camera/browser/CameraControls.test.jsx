@@ -69,4 +69,29 @@ describe('camera light settles on a fresh reading', () => {
     expect(posts().map(c => c[1].action)).toEqual(['on', 'off']);
     expect(screen.getByRole('button', { name: 'Floodlight' }).disabled).toBe(false);
   });
+
+  it('a press while the first POST is still in flight supersedes it', async () => {
+    let release;
+    api.DaylightAPI.mockImplementation(async (path, body, method) => {
+      if (method === 'POST') { await new Promise(r => { release = r; }); return { ok: true }; }
+      return { controls: [{ id: 'floodlight', type: 'light', label: 'Floodlight', name: 'Garage light', ...ha }] };
+    });
+    await mount();
+    await press(); // on, POST held open
+    await press(); // off, while the first is in flight
+    expect(posts().map(c => c[1].action)).toEqual(['on', 'off']);
+    release();
+  });
+
+  it('a later poll that closed the intent is not overwritten by an older read', async () => {
+    await mount();
+    await press();
+    ha = { state: 'on', lastChanged: new Date(Date.now()).toISOString() };
+    await wait(1100);
+    expect(screen.getByRole('button', { name: 'Floodlight' }).className).toContain('active');
+    const gets = api.DaylightAPI.mock.calls.filter(c => c[2] !== 'POST').length;
+    await wait(3000);
+    expect(screen.getByRole('button', { name: 'Floodlight' }).className).toContain('active');
+    expect(api.DaylightAPI.mock.calls.filter(c => c[2] !== 'POST').length).toBe(gets); // no reload after the POST, poll stops once closed
+  });
 });
