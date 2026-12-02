@@ -11,6 +11,9 @@ import { useKioskLaunchTargets } from "./useKioskLaunchTargets.js";
 const KIOSK_LAUNCH_TOPIC = 'kiosk.launch';
 const KIOSK_LAUNCH_RESULT_TOPIC = 'kiosk.launch.result';
 
+let attemptSeq = 0;
+const newAttemptId = () => `${Date.now().toString(36)}-${(attemptSeq += 1).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
 const RESULT_MESSAGES = {
   unavailable: 'Connection unavailable. Reconnect before launching.',
   unconfirmed: 'The device did not confirm the launch. Check the device before retrying.',
@@ -57,6 +60,14 @@ const ConsoleDetail = () => {
   useWebSocketSubscription(KIOSK_LAUNCH_RESULT_TOPIC, (msg) => {
     const attempt = attemptRef.current;
     if (!attempt || msg?.deviceId !== attempt.deviceId || msg.contentId !== attempt.contentId) return;
+    // Correlate per attempt: a result echoing another attempt's id (a late reply to an earlier,
+    // timed-out launch of the same game) never closes this one. A result with no id (an older
+    // kiosk build) is accepted only on the (deviceId, contentId) match above, and only while
+    // this attempt has had no reply (a reply clears the attempt).
+    if (msg.attemptId !== undefined && msg.attemptId !== attempt.attemptId) {
+      logger.info('launch.result-ignored', { contentId: msg.contentId, attemptId: msg.attemptId, current: attempt.attemptId });
+      return;
+    }
     clearAttempt();
     setPending(null);
     setResult(msg);
@@ -73,8 +84,9 @@ const ConsoleDetail = () => {
       setPending(null);
       setResult({ ok: false, error: 'unconfirmed' });
     }, 15000);
-    attemptRef.current = { deviceId: targetId, contentId: game.id, timer };
-    if (!wsService.sendEphemeral({ topic: KIOSK_LAUNCH_TOPIC, deviceId: targetId, contentId: game.id })) {
+    const attemptId = newAttemptId();
+    attemptRef.current = { deviceId: targetId, contentId: game.id, attemptId, timer };
+    if (!wsService.sendEphemeral({ topic: KIOSK_LAUNCH_TOPIC, deviceId: targetId, contentId: game.id, attemptId })) {
       clearAttempt();
       setPending(null);
       setResult({ ok: false, error: 'unavailable' });

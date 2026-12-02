@@ -122,6 +122,55 @@ afterEach(() => {
 });
 
 describe('FullyKioskConsole', () => {
+  it('Apply 40 then a stale 70 read keeps 40 until a 40 read', async () => {
+    renderConsole();
+    await ready();
+    const input = () => screen.getByLabelText('Brightness');
+    expect(input().value).toBe('120');
+
+    api.status.mockResolvedValue({ ...statusFixture, summary: { ...statusFixture.summary, brightness: 70 } });
+    fireEvent.change(input(), { target: { value: '40' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Apply' })[0]);
+    await waitFor(() => expect(api.action).toHaveBeenCalledWith('tablet', 'set-brightness', { level: 40 }));
+    await waitFor(() => expect(api.status.mock.calls.length).toBeGreaterThan(1));
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(input().value).toBe('40');
+
+    api.status.mockResolvedValue({ ...statusFixture, summary: { ...statusFixture.summary, brightness: 41 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh device' }));
+    await waitFor(() => expect(api.status.mock.calls.length).toBeGreaterThan(2));
+    // the read within +-2 closes the intent; the field then shows the actual
+    await waitFor(() => expect(input().value).toBe('41'));
+  });
+
+  it('a status read never overwrites an unsaved brightness edit', async () => {
+    renderConsole();
+    await ready();
+    fireEvent.change(screen.getByLabelText('Brightness'), { target: { value: '33' } });
+    const before = api.status.mock.calls.length;
+    api.status.mockResolvedValue({ ...statusFixture, summary: { ...statusFixture.summary, brightness: 90 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh device' }));
+    await waitFor(() => expect(api.status.mock.calls.length).toBeGreaterThan(before));
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(screen.getByLabelText('Brightness').value).toBe('33');
+  });
+
+  it("volume field starts empty with 'unknown' when not reported, and Set does nothing", async () => {
+    renderConsole();
+    await ready();
+    expect(screen.getByLabelText('Music volume').value).toBe('');
+    expect(screen.getByText('unknown')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Set' }));
+    expect(api.action).not.toHaveBeenCalledWith('tablet', 'set-volume', expect.anything());
+  });
+
+  it('seeds music volume from the device when it reports one', async () => {
+    api.status.mockResolvedValue({ ...statusFixture, summary: { ...statusFixture.summary, volume: 35 } });
+    renderConsole();
+    await ready();
+    await waitFor(() => expect(screen.getByLabelText('Music volume').value).toBe('35'));
+  });
+
   it('keeps newer status and settings when superseded reads resolve or fail late', async () => {
     const oldStatus = deferred();
     const oldSettings = deferred();

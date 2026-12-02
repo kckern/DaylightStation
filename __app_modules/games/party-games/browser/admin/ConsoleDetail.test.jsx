@@ -60,7 +60,31 @@ describe('ConsoleDetail launch controls', () => {
       topic: 'kiosk.launch',
       deviceId: 'yellow-room-tablet',
       contentId: ALLOWED,
+      attemptId: expect.any(String),
     });
+  });
+
+  it("a late result of a timed-out attempt doesn't close the new attempt", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      wrap(<ConsoleDetail />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Launch' }));
+      const first = h.send.mock.calls[0][0].attemptId;
+      await act(async () => { vi.advanceTimersByTime(15100); });
+      expect(await screen.findByText(/did not confirm the launch/)).toBeInTheDocument();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Launch' }));
+      const second = h.send.mock.calls[1][0].attemptId;
+      expect(second).not.toBe(first);
+
+      act(() => h.resultHandlers[0]({ deviceId: 'yellow-room-tablet', contentId: ALLOWED, ok: false, error: 'fkb_unavailable', attemptId: first }));
+      expect(screen.queryByText(/not running the kiosk browser/)).toBeNull();
+
+      act(() => h.resultHandlers[0]({ deviceId: 'yellow-room-tablet', contentId: ALLOWED, ok: true, attemptId: second }));
+      expect(await screen.findByText('Launched.')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('disables titles outside the device allowlist', async () => {

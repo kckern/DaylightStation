@@ -66,6 +66,10 @@ function logger() {
  * @param {(contentId: string) => void} [opts.onPianoOpen] - open piano content
  *   the same way a menu tap would; absent = warn + no-op (the v1 boundary above)
  */
+// The admin tags a launch with an `attemptId`; echo it so the admin can tell this result from a
+// late one belonging to an earlier attempt. Absent on commands from older senders.
+const attemptEcho = (msg) => (msg?.attemptId !== undefined ? { attemptId: msg.attemptId } : {});
+
 export function useKioskLaunchCommand({
   deviceId = KIOSK_DEVICE_ID,
   allow = null,
@@ -160,7 +164,7 @@ export function useKioskLaunchCommand({
         deviceId,
         configured: Array.isArray(list) ? list.length : null
       });
-      publishResult({ contentId, ok: false, error: 'not_allowed' });
+      publishResult({ contentId, ...attemptEcho(msg), ok: false, error: 'not_allowed' });
       return;
     }
 
@@ -174,7 +178,7 @@ export function useKioskLaunchCommand({
       params = intent?.params || {};
     } catch (err) {
       logger().error('intent-resolve-failed', { contentId, error: err?.message });
-      publishResult({ contentId, ok: false, error: 'intent_resolve_failed' });
+      publishResult({ contentId, ...attemptEcho(msg), ok: false, error: 'intent_resolve_failed' });
       return;
     }
 
@@ -182,7 +186,7 @@ export function useKioskLaunchCommand({
     const slash = typeof target === 'string' ? target.indexOf('/') : -1;
     if (slash <= 0) {
       logger().error('intent-target-malformed', { contentId, target });
-      publishResult({ contentId, ok: false, error: 'target_malformed' });
+      publishResult({ contentId, ...attemptEcho(msg), ok: false, error: 'target_malformed' });
       return;
     }
 
@@ -190,12 +194,12 @@ export function useKioskLaunchCommand({
     if (!launched) {
       // FKB absent (a laptop tab) or the URI was rejected.
       logger().error('launch-failed', { contentId, target });
-      publishResult({ contentId, ok: false, error: 'fkb_unavailable' });
+      publishResult({ contentId, ...attemptEcho(msg), ok: false, error: 'fkb_unavailable' });
       return;
     }
 
     logger().info('launch-dispatched', { contentId, target });
-    publishResult({ contentId, ok: true });
+    publishResult({ contentId, ...attemptEcho(msg), ok: true });
   }, [enabled, deviceId, resolveAllow, publishResult, onPianoOpen, onPianoCourseOpen]);
 
   useWebSocketSubscription(KIOSK_LAUNCH_TOPIC, handle, [handle]);

@@ -283,3 +283,12 @@ when its badge gets the same treatment; its geometry differs, because its
 Where an overlay `.cfg` declares button positions, convert those rather than
 hunting for engravings in the art — they are the authored coordinates of the
 D-pad and face buttons, and they land on the artwork by construction.
+
+## Admin "Launch on" correlation
+
+The admin game list publishes `kiosk.launch` with an `attemptId`; the kiosk
+(`useKioskLaunchCommand`) echoes it on every `kiosk.launch.result`. The admin closes its
+pending launch only on a result carrying the current attempt's id, so a late reply to an
+earlier timed-out launch of the same title is ignored. A result with no `attemptId` (an older
+kiosk build) is accepted only on a (deviceId, contentId) match while the attempt has had no
+reply. The event-bus relay forwards payloads whole, so no relay change is involved.

@@ -45,6 +45,7 @@ import { ConfirmModal } from '@/lib/ui/ConfirmModal.jsx';
 import { useKeyedSubmission } from '@/lib/ui/useKeyedSubmission.js';
 import { notifyFailure, notifySuccess } from '../shared/feedback.js';
 import fullyKioskAdminApi from './fullyKioskAdminApi.js';
+import { useSettledNumber } from './useSettledNumber.js';
 import './FullyKioskConsole.scss';
 
 // One console serves both kiosk providers. A device on the DaylightStation
@@ -183,9 +184,14 @@ function DeviceConsole({ deviceId }) {
   const [loadingActions, setLoadingActions] = useState({});
   const [actionError, setActionError] = useState('');
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
-  const [brightness, setBrightness] = useState(128);
+  const deviceLabel = status?.device?.name || deviceId;
+  const brightnessWords = useCallback((target) => `${deviceLabel}'s brightness didn't change`, [deviceLabel]);
+  const volumeWords = useCallback((target) => `${deviceLabel}'s volume didn't change`, [deviceLabel]);
+  const brightness = useSettledNumber({ field: 'brightness', tolerance: 2, wordsFor: brightnessWords });
+  const volume = useSettledNumber({ field: 'volume', tolerance: 2, wordsFor: volumeWords });
+  const { read: readBrightness } = brightness;
+  const { read: readVolume } = volume;
   const [targetUrl, setTargetUrl] = useState('');
-  const [volume, setVolume] = useState(50);
   const [speech, setSpeech] = useState('');
   const [speechLocale, setSpeechLocale] = useState('');
   const [overlay, setOverlay] = useState('');
@@ -193,21 +199,21 @@ function DeviceConsole({ deviceId }) {
   const screenshotObjectUrlRef = useRef('');
 
   const readStatus = useCallback(async (isCurrent, signal) => {
+    const startedAt = Date.now();
     try {
       const result = await fullyKioskAdminApi.status(deviceId, { signal });
       if (!isCurrent()) return;
       setStatus(result);
       setStatusError('');
-      const reportedBrightness = Number(result.summary?.brightness);
-      if (result.summary?.brightness !== null && result.summary?.brightness !== undefined
-        && Number.isFinite(reportedBrightness)) setBrightness(reportedBrightness);
+      readBrightness(result.summary?.brightness, startedAt);
+      readVolume(result.summary?.volume, startedAt);
       if (result.summary?.currentUrl) setTargetUrl(current => current || result.summary.currentUrl);
     } catch (error) {
       if (isCurrent()) setStatusError(error.message || 'Unable to reach the device');
     } finally {
       if (isCurrent()) setStatusLoading(false);
     }
-  }, [deviceId]);
+  }, [deviceId, readBrightness, readVolume]);
   const { reload: reloadStatus } = useRefreshableRead(readStatus);
   const refreshStatus = useCallback(({ quiet = false } = {}) => {
     if (!quiet) setStatusLoading(true);
@@ -285,6 +291,29 @@ function DeviceConsole({ deviceId }) {
         return next;
       });
       setPendingConfirmation(null);
+    }
+  }, [deviceId, refreshStatus]);
+
+  // Brightness and music volume are intents: the field holds what was applied until a fresh
+  // status read agrees (settle rule), instead of snapping to a read that predates the command.
+  const applyNumber = useCallback(async (field, action) => {
+    setLoadingActions(current => ({ ...current, [action]: true }));
+    setActionError('');
+    try {
+      const sent = await field.apply(level => fullyKioskAdminApi.action(deviceId, action, { level }));
+      if (sent) {
+        notifySuccess({ title: 'Command sent', message: humanize(action) });
+        await refreshStatus({ quiet: true });
+      }
+    } catch (error) {
+      setActionError(error.message || 'Command failed');
+      notifyFailure({ title: 'Command failed', message: error.message });
+    } finally {
+      setLoadingActions(current => {
+        const next = { ...current };
+        delete next[action];
+        return next;
+      });
     }
   }, [deviceId, refreshStatus]);
 
@@ -474,8 +503,8 @@ function DeviceConsole({ deviceId }) {
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md">
             <ControlPanel title="Display & navigation" icon={<IconBulb size={18} />}>
               <Group align="flex-end" wrap="nowrap">
-                <NumberInput label="Brightness" min={0} max={255} value={brightness} onChange={setBrightness} flex={1} />
-                <Button onClick={() => runAction('set-brightness', { level: brightness })} loading={Boolean(loadingActions['set-brightness'])}>Apply</Button>
+                <NumberInput label="Brightness" min={0} max={255} value={brightness.value} onChange={brightness.edit} description={brightness.words || undefined} flex={1} />
+                <Button onClick={() => applyNumber(brightness, 'set-brightness')} loading={Boolean(loadingActions['set-brightness'])}>Apply</Button>
               </Group>
               <Group align="flex-end" wrap="nowrap">
                 <TextInput label="Load URL" value={targetUrl} onChange={event => setTargetUrl(event.currentTarget.value)} flex={1} />
@@ -519,8 +548,8 @@ function DeviceConsole({ deviceId }) {
 
             <ControlPanel title="Audio & messaging" icon={<IconVolume size={18} />}>
               <Group align="flex-end" wrap="nowrap">
-                <NumberInput label="Music volume" min={0} max={100} value={volume} onChange={setVolume} flex={1} />
-                <Button onClick={() => runAction('set-volume', { level: volume })} loading={Boolean(loadingActions['set-volume'])}>Set</Button>
+                <NumberInput label="Music volume" min={0} max={100} value={volume.value} onChange={volume.edit} placeholder="unknown" description={volume.words || (volume.value === '' ? 'unknown' : undefined)} flex={1} />
+                <Button disabled={volume.value === ''} onClick={() => applyNumber(volume, 'set-volume')} loading={Boolean(loadingActions['set-volume'])}>Set</Button>
               </Group>
               <Textarea label="Speak" value={speech} onChange={event => setSpeech(event.currentTarget.value)} maxLength={500} autosize minRows={2} />
               <Group align="flex-end" wrap="nowrap">

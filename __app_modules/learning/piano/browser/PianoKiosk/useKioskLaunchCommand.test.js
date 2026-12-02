@@ -101,6 +101,18 @@ describe('useKioskLaunchCommand', () => {
     ));
   });
 
+  it('echoes the admin attemptId on its result, and omits it when none was sent', async () => {
+    mount();
+    await deliver({ deviceId: 'yellow-room-tablet', contentId: 'retroarch:gb/example-quest', attemptId: 'a-1' });
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith(
+      expect.objectContaining({ ok: false, error: 'not_allowed', attemptId: 'a-1' })
+    ));
+    h.send.mockClear();
+    await deliver({ deviceId: 'yellow-room-tablet', contentId: 'retroarch:gb/example-quest' });
+    await waitFor(() => expect(h.send).toHaveBeenCalled());
+    expect(h.send.mock.calls[0][0]).not.toHaveProperty('attemptId');
+  });
+
   it('allows a contentId on the allowlist', async () => {
     mount();
     await deliver({ deviceId: 'yellow-room-tablet', contentId: CONTENT });

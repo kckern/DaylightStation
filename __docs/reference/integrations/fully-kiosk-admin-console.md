@@ -30,6 +30,16 @@ values are masked by the backend and are never returned to the browser. Only
 the documented display, recovery, web/media, and screensaver settings render
 editable controls.
 
+## Brightness and music volume fields
+
+Both are intents under the settle rule (`shared/contracts/intent/settle.mjs`, hook
+`useSettledNumber`). A status read never overwrites an unsaved edit. After Apply the field
+holds the applied value until a read that started after the command was accepted is within
+2 of it; after 15 s, or a fresh differing read 4 s or more after accept, the field shows the
+actual with "<device>'s brightness didn't change" for 4 s. Music volume seeds from
+`summary.volume` when a provider reports one (neither current adapter does); otherwise the
+field is empty and says "unknown", and Set does nothing until a number is typed.
+
 ## Admin API
 
 All endpoints are beneath:
