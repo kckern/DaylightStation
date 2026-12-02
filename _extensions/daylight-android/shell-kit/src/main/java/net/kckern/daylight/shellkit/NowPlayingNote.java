@@ -164,7 +164,7 @@ public final class NowPlayingNote {
         if (!e.starting && e.detail.isEmpty() && before != null && !before.detail.isEmpty() && before.title.equals(e.title)
                 && before.mediaId.equals(e.mediaId)) {
             e = new Entry(e.target, e.targetName, e.title, e.artist, e.artworkUrl, e.playing, e.canNext, e.positionMs, e.durationMs,
-                    e.reportedAt, e.transport, false, before.detail, e.mediaId, e.listId);
+                    e.reportedAt, e.transport, false, before.detail, e.mediaId, e.listId, e.video, e.textKind);
         }
         Entry next = e.title.isEmpty() ? null : e;
         if (same(before, next)) return false;
@@ -297,7 +297,7 @@ public final class NowPlayingNote {
             String c = chapter == null ? "" : chapter;
             if (e == null || e.detail.equals(c)) return;
             changed = apply(new Entry(e.target, e.targetName, e.title, e.artist, e.artworkUrl, e.playing, e.canNext, e.positionMs,
-                    e.durationMs, e.reportedAt, e.transport, e.starting, c, e.mediaId, e.listId));
+                    e.durationMs, e.reportedAt, e.transport, e.starting, c, e.mediaId, e.listId, e.video, e.textKind));
         }
         if (changed) tell();
     }
