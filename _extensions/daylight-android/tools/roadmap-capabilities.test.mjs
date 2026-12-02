@@ -25,11 +25,12 @@ const ROADMAP = {
 const SWITCHES = {
   portal: ['hid.enabled', 'volumeKeys.enabled', 'presence.enabled'],
   piano: ['midi.enabled', 'speaker.enabled'],
-  shield: ['mic.enabled', 'lease.enabled'],
+  // webview.launchOnBoot: during coexistence it would put the kiosk over Fully at each boot.
+  shield: ['mic.enabled', 'lease.enabled', 'webview.launchOnBoot'],
 };
 // Switches that need no further decision once the device is cut over. The Shield's lease
 // loop runs only once it has been provisioned, which the owner decides separately.
-const ON_WHEN_DONE = { ...SWITCHES, shield: ['mic.enabled'] };
+const ON_WHEN_DONE = { ...SWITCHES, shield: ['mic.enabled', 'webview.launchOnBoot'] };
 
 for (const [id, want] of Object.entries(ROADMAP)) {
   test(`${id}: declares exactly the capabilities its roadmap phase names`, () => {
@@ -62,6 +63,19 @@ test('shield: the microphone uses the legacy consumer port through cutover and r
 
 test('shield: the page may launch the emulator the media menu starts today', () => {
   assert.match(load('shield').file.defaults['launcher.allowed'], /(^|,)com\.retroarch\.aarch64(,|$)/);
+});
+
+test('shield: lockdown and the launcher allow what Fully whitelists today', () => {
+  const { defaults } = load('shield').file;
+  const fully = ['com.retroarch.aarch64', 'org.lds.stream', 'us.zoom.videomeetings',
+    'com.alldigital.android.livingscriptures', 'org.byutv.android'];
+  for (const key of ['lockdown.allowedApps', 'launcher.allowed']) {
+    assert.deepEqual(defaults[key].split(',').sort(), [...fully].sort(), key);
+  }
+});
+
+test('shield: Rewind loads the start page, as Fully maps keycode 89 to loadStartUrl', () => {
+  assert.equal(load('shield').file.defaults['webview.keyActions'], 'MediaRewind=start');
 });
 
 test('piano: until its cutover it ships under the old bridge identity the supervisor queries', () => {

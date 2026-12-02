@@ -181,7 +181,12 @@ public class DeviceDefaultsTest {
      */
     @Test public void theShieldReloadsOnHomeAndOtherKiosksLeaveThePageAlone() throws Exception {
         java.util.List<String> entries = java.util.Arrays.asList(DeviceConfig.CAPABILITY_ENTRIES);
-        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) return;
+        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) {
+            // No kiosk window on this device: its file must not set what only the window reads.
+            assertFalse("devices/" + DeviceConfig.DEVICE_ID + ".yml sets webview.homeButton without webview-host",
+                    new JSONObject(DeviceConfig.DEFAULTS_JSON).has("webview.homeButton"));
+            return;
+        }
         CoreRuntime core = TestCore.create(tmp.newFolder());
         for (String entry : entries) core.add((Capability) Class.forName(entry).getDeclaredConstructor().newInstance());
         JSONObject defaults = new JSONObject(DeviceConfig.DEFAULTS_JSON);
@@ -191,6 +196,29 @@ public class DeviceDefaultsTest {
             assertTrue("devices/shield.yml must state webview.homeButton", defaults.has("webview.homeButton"));
         } else if (!defaults.has("webview.homeButton")) {
             assertEquals("ignore", core.settings().get("webview.homeButton"));
+        }
+    }
+
+    /**
+     * webview.keyActions: the Shield's Rewind loads the start page, as Fully's key mapping
+     * (keycode 89 to loadStartUrl) did. No other device acts on a key unless its file says so.
+     */
+    @Test public void theShieldLoadsTheStartPageOnRewind() throws Exception {
+        java.util.List<String> entries = java.util.Arrays.asList(DeviceConfig.CAPABILITY_ENTRIES);
+        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) {
+            // No kiosk window on this device: its file must not set what only the window reads.
+            assertFalse("devices/" + DeviceConfig.DEVICE_ID + ".yml sets webview.keyActions without webview-host",
+                    new JSONObject(DeviceConfig.DEFAULTS_JSON).has("webview.keyActions"));
+            return;
+        }
+        CoreRuntime core = TestCore.create(tmp.newFolder());
+        for (String entry : entries) core.add((Capability) Class.forName(entry).getDeclaredConstructor().newInstance());
+        JSONObject defaults = new JSONObject(DeviceConfig.DEFAULTS_JSON);
+        core.prepare(defaults);
+        if ("shield".equals(DeviceConfig.DEVICE_ID)) {
+            assertEquals("MediaRewind=start", core.settings().get("webview.keyActions"));
+        } else if (!defaults.has("webview.keyActions")) {
+            assertEquals("", core.settings().get("webview.keyActions"));
         }
     }
 

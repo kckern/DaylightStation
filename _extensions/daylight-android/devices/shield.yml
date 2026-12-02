@@ -40,13 +40,27 @@ defaults:
   # page again, so Home always lands on a fresh start page. Presses within 2 s count as one. Inert before the cutover,
   # while Projectivy is the home app and Home never reaches this app.
   webview.homeButton: "reload"
+  # Rewind (keycode 89) loads the start page, as Fully's key mapping to loadStartUrl does
+  # today. Acts on the first press; the key's repeats and release are kept from the page.
+  webview.keyActions: "MediaRewind=start"
+  # Start the kiosk Activity when the payload starts and none is open, as Fully's
+  # launchOnBoot. A coexistence switch, off until this device's cutover: during
+  # coexistence every boot, payload update and process restart would put this app over
+  # Fully (and over a playing video). Turned on at runbook step 9 and set true here at
+  # step 13. After the cutover this app is also the home app, so a boot starts it anyway.
+  webview.launchOnBoot: false
   # Lockdown is built in and off. Until this device's home app is switched (phases 4 to
   # 6) the app is installed beside Fully, and an armed watcher would recall itself over
-  # Fully. The allowlist stays empty: it is read from Fully at this device's cutover.
+  # Fully. The allowlist is what Fully whitelists today: the arcade emulator, Gospel
+  # Stream, Zoom, Living Scriptures and BYUtv (whole packages). It has no effect while
+  # lockdown is off.
   lockdown.enabled: false
-  # What the page and POST /launch may start: the arcade emulator the media menu launches
-  # today. Anything else Fully allows is read from Fully at this device's cutover.
-  launcher.allowed: "com.retroarch.aarch64"
+  lockdown.allowedApps: "com.retroarch.aarch64,org.lds.stream,us.zoom.videomeetings,com.alldigital.android.livingscriptures,org.byutv.android"
+  # What the page and POST /launch may start: the arcade emulator, and the four apps the
+  # living-room menu opens (android: items, AndroidLaunchCard). Whole packages, so a
+  # menu item may name an activity (Gospel Stream's TvMainActivity, BYUtv's
+  # MainActivity, Zoom's LauncherActivity) or none (the app's launcher entry).
+  launcher.allowed: "com.retroarch.aarch64,org.lds.stream,us.zoom.videomeetings,com.alldigital.android.livingscriptures,org.byutv.android"
   debug.execEnabled: false
   # Coexistence switches. This app is installed beside the old helper app(s) before the
   # device is switched over, and two apps cannot hold the same hardware. Each switch
