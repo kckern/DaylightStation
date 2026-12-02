@@ -332,6 +332,28 @@ describe('TransportBar', () => {
       expect(screen.queryByTestId('np-rate-words')).toBeNull();
     });
 
+    it('Lost shows visibly: the asked rate greyed and "Can\'t reach … · trying"; Pending stays quiet', async () => {
+      vi.useFakeTimers();
+      try {
+        rig.ctl.destroy();
+        rig = makeRig();
+        state.controller = rig.ctl;
+        renderRemote();
+        openSettings();
+        await pressSpeed();
+        act(() => { vi.advanceTimersByTime(400); });
+        expect(screen.getByTestId('np-rate-cue')).toHaveTextContent('Setting speed to 1.25×…');
+        expect(screen.getByTestId('np-rate-cue')).toHaveClass('media-sr-only');
+        expect(screen.queryByTestId('np-rate-words')).toBeNull();
+        act(() => { rig.fleetStore.markAllStale(); vi.advanceTimersByTime(200); });
+        expect(label()).toBe('Playback speed: 1.25×');
+        expect(screen.getByTestId('np-rate-words')).toHaveTextContent("Can't reach tv-1 · trying");
+        expect(screen.getByTestId('np-rate-chip')).toHaveAttribute('data-intent', 'lost');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('this device keeps reading its own snapshot only', async () => {
       state.controller = null;
       config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));

@@ -522,6 +522,13 @@ $np-amber-ink: $on-accent;
   font-variant-numeric: tabular-nums;
 }
 
+// A screen's asked speed while the screen can't be reached (peek/intent.js
+// Lost): greyed with a solid colour, like the seek bar's Lost.
+.np-rate-chip[data-intent='lost'],
+.np-menu-aside[data-intent='lost'] {
+  color: var(--mantine-color-dark-3);
+}
+
 // A track chip (CC / audio) in the bar: an icon and a short language.
 .np-rate-btn {
   display: inline-flex;

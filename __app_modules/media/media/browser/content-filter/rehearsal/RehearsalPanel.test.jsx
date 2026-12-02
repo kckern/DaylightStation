@@ -20,6 +20,9 @@ vi.mock('../../controller/useSessionController.js', () => ({
 }));
 
 import { RehearsalPanel } from './RehearsalPanel.jsx';
+import { createFleetStore } from '../../fleet/fleetStore.js';
+import { createAckRouter } from '../../peek/ackRouter.js';
+import { createRemoteSessionController } from '../../peek/RemoteSessionController.js';
 
 const ROWS = [
   { id: 'r2', in: 30, out: 34, effect: 'skip', label: 'Scene', kind: 'scene' },
@@ -267,6 +270,35 @@ describe('RehearsalPanel', () => {
     expect(JSON.parse(localStorage.getItem('media.cf-rehearsal.arrival'))).toEqual(['r1']);
     fireEvent.click(screen.getByTestId('cf-rehearsal-start-over'));
     expect(screen.getByTestId('cf-rehearsal-header')).toHaveTextContent('0 of 2 checked');
+  });
+
+  // Review 2026-12-02: a screen's seek bar draws the held target of a seek
+  // intent; the rehearsal must arm on where the TV actually is. On a real
+  // remote controller, a jump the screen refuses must check nothing.
+  it('a jump the screen refuses checks no part (it reads the actual, not the held target)', async () => {
+    const fleetStore = createFleetStore();
+    const ackRouter = createAckRouter();
+    let n = 0;
+    const ctl = createRemoteSessionController({
+      deviceId: 'tv-1', fleetStore, ackRouter, http: vi.fn(async () => ({ ok: true })), randomUuid: () => `cmd-${++n}`,
+    });
+    fleetStore.receive({ deviceId: 'tv-1', snapshot: { ...snapshotAt(100), currentItem: { contentId: 'plex:arrival', duration: 7000 } } });
+    live.controller = ctl;
+    const realTransport = { seekAbs: vi.spyOn(ctl.transport, 'seekAbs'), play: vi.fn() };
+    transport.seekAbs.mockImplementation((at) => realTransport.seekAbs(at));
+    try {
+      await renderReady(snapshotAt(100));
+      fireEvent.click(screen.getByTestId('cf-rehearsal-jump-r1'));
+      await waitFor(() => expect(ctl.position.get().intent?.showIntent).toBe(true));
+      await act(async () => { ackRouter.resolve({ commandId: 'cmd-1', ok: false, error: 'SEEK_REFUSED' }); });
+      await waitFor(() => expect(ctl.position.get().intent?.state).toBe('contradicted'));
+      // The TV is still where it was (past the part): a later report there.
+      act(() => { fleetStore.receive({ deviceId: 'tv-1', snapshot: { ...snapshotAt(101), currentItem: { contentId: 'plex:arrival', duration: 7000 } } }); });
+      await act(async () => {});
+      expect(screen.getByTestId('cf-rehearsal-header')).toHaveTextContent('0 of 2 checked');
+    } finally {
+      ctl.destroy();
+    }
   });
 
   it('a position already past the part before the seek lands does not check it', async () => {

@@ -23,6 +23,8 @@ function uuid() {
 }
 
 const PLAYING = 'playing';
+// The actual-position channel's cadence (the seek bar's drawn channel ticks faster).
+const ACTUAL_TICK_MS = 1000;
 // A remote state change is published after the receiver's 500ms change
 // debounce, then regular state publication is covered by its 5s heartbeat.
 // Start the bounded observation at the positive device ack: command dispatch
@@ -118,6 +120,7 @@ export function createRemoteSessionController({
     if (held) held = { position: clockAt(held, at), at, rate, playing };
     clock.report({ position: snap.position, at, rate, playing });
     publishPosition(at);
+    publishActual(at);
   };
 
   const startTicker = () => {
@@ -126,6 +129,24 @@ export function createRemoteSessionController({
   };
   const stopTicker = () => {
     if (ticker) { clearIntervalFn(ticker); ticker = null; }
+  };
+
+  // Where the screen actually is: its last report, counted on at its rate,
+  // never a held intent and never a glide. A reader that must not be fooled
+  // by what was asked (the content-filter rehearsal checks a part only once
+  // the TV is really in it) reads this, at 1 Hz.
+  const actualPosition = createPositionChannel({ nowFn });
+  let actualSubscribers = 0;
+  let actualTicker = null;
+  const publishActual = (at = nowFn()) => {
+    const anchor = clock.anchor();
+    if (!anchor) return;
+    const seconds = Math.max(0, clockAt(anchor, at));
+    if (actualPosition.get().seconds === seconds && actualPosition.get().ts) return;
+    actualPosition.set(seconds, at);
+  };
+  const stopActualTicker = () => {
+    if (actualTicker) { clearIntervalFn(actualTicker); actualTicker = null; }
   };
 
   const seekWords = {
@@ -299,7 +320,7 @@ export function createRemoteSessionController({
       );
     }
     // HTTP failure rejects immediately; otherwise the ack decides.
-    return Promise.all([httpPromise, ackPromise]).then(([httpRes]) => {
+    return Promise.all([httpPromise, ackPromise]).then(([httpRes, ack]) => {
       const playback = observedPlayback();
       if (action === 'play') {
         // Both continuation legs verify their generation before recording or
@@ -311,7 +332,8 @@ export function createRemoteSessionController({
           finishPendingSteering(playAttempt);
         }
       } else if (playback) reportSteering(playback);
-      return { ok: true, http: httpRes, commandId };
+      // `appliedAt` (the screen's clock) stamps an intent (peek/intent.js).
+      return { ok: true, http: httpRes, commandId, ...(ack?.appliedAt ? { appliedAt: ack.appliedAt } : {}) };
     });
   };
 
@@ -419,6 +441,21 @@ export function createRemoteSessionController({
           unsub();
           posSubscribers -= 1;
           if (posSubscribers <= 0) stopTicker();
+        };
+      },
+    },
+
+    // The screen's actual position at 1 Hz (no held intent, no glide).
+    actualPosition: {
+      get: actualPosition.get,
+      subscribe: (fn) => {
+        actualSubscribers += 1;
+        if (!actualTicker) actualTicker = setIntervalFn(() => publishActual(), ACTUAL_TICK_MS);
+        const unsub = actualPosition.subscribe(fn);
+        return () => {
+          unsub();
+          actualSubscribers -= 1;
+          if (actualSubscribers <= 0) stopActualTicker();
         };
       },
     },
@@ -559,11 +596,14 @@ export function createRemoteSessionController({
       }
       // Only a native video or audio renderer applies a rate (the screen refuses the
       // rest), and never where the snapshot locks it (a playback-hub speaker).
+      // A screen that does not report its rate could never confirm a change.
       const speed = lockedControls(snapshot()).has('rate')
         ? { available: false, reason: 'This speaker plays at normal speed' }
-        : hasNativePlaybackRenderer(item.format ?? 'video')
-        ? { available: true, reason: null }
-        : { available: false, reason: "Playback speed can't change for this item" };
+        : !hasNativePlaybackRenderer(item.format ?? 'video')
+        ? { available: false, reason: "Playback speed can't change for this item" }
+        : !Number.isFinite(snapshot()?.config?.playbackRate)
+        ? { available: false, reason: "This screen doesn't report its speed" }
+        : { available: true, reason: null };
       if (!Number.isFinite(item.duration) || item.duration <= 0) {
         return {
           seekable: false, live: false,
@@ -582,6 +622,7 @@ export function createRemoteSessionController({
       detachFleet();
       detachIntents();
       stopTicker();
+      stopActualTicker();
       if (!intentStore) store.destroy();
     },
   };

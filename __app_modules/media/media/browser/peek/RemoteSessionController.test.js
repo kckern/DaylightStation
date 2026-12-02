@@ -737,6 +737,53 @@ describe('RemoteSessionController', () => {
       }
     });
 
+    // Review 2026-12-02: send() dropped the ack, so appliedAt never reached the
+    // intent and only arrival order was checked.
+    it('a report stamped before appliedAt that arrives after the ack and matches does not close the intent', async () => {
+      vi.useFakeTimers();
+      try {
+        const { fleetStore, ackRouter, ctl } = setup();
+        fleetStore.receive(playing(100, -5000));
+        const appliedAt = screenAt(0);
+        const stamp = (offsetMs) => new Date(Date.parse(appliedAt) + offsetMs).toISOString();
+        const p = ctl.config.setPlaybackRate(1.5);
+        ackRouter.resolve({ commandId: 'cmd-1', ok: true, appliedAt });
+        await p;
+        vi.advanceTimersByTime(300);
+        const at15 = (position, offsetMs) => ({
+          deviceId: 'tv', ts: stamp(offsetMs),
+          snapshot: { ...playing(position).snapshot, config: { playbackRate: 1.5 } },
+        });
+        // Published 100 ms before the screen applied the change, delivered late.
+        fleetStore.receive(at15(101, -100));
+        expect(ctl.intents.view('tv', 'rate')).toMatchObject({ showIntent: true, value: 1.5 });
+        fleetStore.receive(at15(102, 400));
+        expect(ctl.intents.view('tv', 'rate')).toMatchObject({ state: 'idle', showIntent: false });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('the screen\'s actual position is its own 1 s channel, never the held target', () => {
+      vi.useFakeTimers();
+      try {
+        const { fleetStore, ctl } = setup();
+        const seen = [];
+        const unsub = ctl.actualPosition.subscribe((p) => seen.push(p.seconds));
+        fleetStore.receive(playing(100));
+        ctl.transport.seekAbs(600).catch(() => {});
+        expect(ctl.position.get().seconds).toBe(600);
+        expect(ctl.actualPosition.get().seconds).toBe(100);
+        const before = seen.length;
+        vi.advanceTimersByTime(3000);
+        expect(seen.length - before).toBe(3); // 1 Hz, not 10 Hz
+        expect(ctl.actualPosition.get().seconds).toBeCloseTo(103, 5);
+        unsub();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('speed is an intent: the asked rate shows until a fresh report has it', async () => {
       vi.useFakeTimers();
       try {
@@ -764,7 +811,7 @@ describe('RemoteSessionController', () => {
       seekable: false, live: false, reason: 'Nothing is playing', acked: true, speed: on,
     });
     fleetStore.receive({ deviceId: 'tv', snapshot: {
-      state: 'playing', currentItem: { contentId: 'plex:1', duration: 120, isLive: false },
+      state: 'playing', currentItem: { contentId: 'plex:1', duration: 120, isLive: false }, config: { playbackRate: 1 },
     } });
     expect(ctl.capabilities).toEqual({
       seekable: true, live: false, reason: null, acked: true, speed: on,
@@ -774,10 +821,20 @@ describe('RemoteSessionController', () => {
       seekable: false, live: true, reason: 'Live playback has no seekable position', acked: true,
       speed: { available: false, reason: 'Playback speed cannot change on a live stream' },
     });
-    fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: 'plex:2', duration: null } } });
+    fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: 'plex:2', duration: null }, config: { playbackRate: 1 } } });
     expect(ctl.capabilities).toEqual({
       seekable: false, live: false, reason: 'Playback duration is unavailable', acked: true, speed: on,
     });
+  });
+
+  // A screen that never reports its rate can never confirm a speed change:
+  // offer none rather than "didn't change speed" after every press.
+  it('offers no speed while something plays on a screen that does not report its rate', () => {
+    const { fleetStore, ctl } = setup();
+    fleetStore.receive({ deviceId: 'tv', snapshot: {
+      state: 'playing', currentItem: { contentId: 'plex:1', duration: 120 }, config: { volume: 50 },
+    } });
+    expect(ctl.capabilities.speed).toEqual({ available: false, reason: "This screen doesn't report its speed" });
   });
 
   it('offers no speed where the snapshot locks the rate (a playback-hub speaker)', () => {
@@ -794,11 +851,11 @@ describe('RemoteSessionController', () => {
   it('offers speed only for an item a native video or audio renderer plays', () => {
     const { fleetStore, ctl } = setup();
     for (const format of ['readalong', 'singalong', 'image', 'composite', 'app', 'game', 'readable_paged', 'readable_flow', 'webview']) {
-      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: `x:${format}`, format, duration: 100 } } });
+      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: `x:${format}`, format, duration: 100 }, config: { playbackRate: 1 } } });
       expect(ctl.capabilities.speed).toEqual({ available: false, reason: "Playback speed can't change for this item" });
     }
     for (const format of ['video', 'hls_video', 'dash_video', 'audio']) {
-      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: `x:${format}`, format, duration: 100 } } });
+      fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: `x:${format}`, format, duration: 100 }, config: { playbackRate: 1 } } });
       expect(ctl.capabilities.speed).toEqual({ available: true, reason: null });
     }
   });

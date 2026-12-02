@@ -84,10 +84,16 @@ export function RehearsalPanel({ deviceId, snapshot, onCommand }) {
 function RehearsalBody({ deviceId, snapshot, onCommand }) {
   const filter = snapshot.filter;
   const { transport, controller } = useSessionController({ deviceId });
-  // The live, extrapolated position the seek bar shows (1 Hz while playing):
-  // the ~5 s heartbeat alone can step over a short part without ever landing in it.
-  const live = usePlaybackPosition(controller);
-  const hasLiveClock = typeof controller?.position?.get === 'function';
+  // Where the TV actually is, extrapolated at 1 Hz between heartbeats (the ~5 s
+  // heartbeat alone can step over a short part without ever landing in it).
+  // Not the seek bar's drawn position: that holds a seek's target until the TV
+  // confirms it, and a part must only count once the TV is really in it.
+  const actualSource = useMemo(
+    () => (controller?.actualPosition ? { position: controller.actualPosition } : controller),
+    [controller],
+  );
+  const live = usePlaybackPosition(actualSource);
+  const hasLiveClock = typeof actualSource?.position?.get === 'function';
   const {
     review, rows, status, reload, checked, markChecked, startOver, flag, unflag,
   } = useRehearsal({ contentId: filter.contentId, deviceId });

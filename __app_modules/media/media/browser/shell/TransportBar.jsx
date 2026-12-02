@@ -167,7 +167,11 @@ export function TransportBar({
   // presses all sent 1.25 when this read the snapshot alone (2026-12-02).
   const rateIntent = useIntent(target === 'local' ? null : target?.deviceId, 'rate');
   const rate = rateIntent?.showIntent ? rateIntent.value : (snapshot?.config?.playbackRate ?? 1);
-  const rateWords = rateIntent && rateIntent.state !== 'idle' && !rateIntent.showIntent ? rateIntent.cue : null;
+  // Pending is quiet (announced only); Lost and the words after an unmet
+  // change show. Lost greys the asked rate, like the seek bar's.
+  const rateLost = rateIntent?.state === 'lost';
+  const rateWords = rateIntent && rateIntent.state !== 'idle' && (rateLost || !rateIntent.showIntent) ? rateIntent.cue : null;
+  const rateIntentAttr = rateLost ? 'lost' : undefined;
   const speedCapability = capabilities?.speed;
   const canSetRate = typeof config.setPlaybackRate === 'function'
     && speedCapability?.available !== false;
@@ -280,7 +284,7 @@ export function TransportBar({
 
         <div className="np-bar-end">
           {/* Speed is rare: it lives in the ⚙ menu; the bar shows it only when it is not 1×. */}
-          {rate !== 1 && <span className="np-rate-chip" data-testid="np-rate-chip">{playbackRateLabel(rate)}</span>}
+          {rate !== 1 && <span className="np-rate-chip" data-testid="np-rate-chip" data-intent={rateIntentAttr}>{playbackRateLabel(rate)}</span>}
           <VolumeControl volume={volume} disabled={volumeDisabled} stepDisabled={isPending('setVolume')} onSet={setVolume} coarse={coarse} />
           <TrackButtons target={target} snapshot={snapshotOverride} />
           <ActionMenu
@@ -309,7 +313,7 @@ export function TransportBar({
               aria-describedby={controlsAvailable && !canSetRate ? speedReasonId : undefined}
               closeMenuOnClick={false}
               disabled={!controlsAvailable || !canSetRate || isPending('setPlaybackRate')}
-              rightSection={<span className="np-menu-aside">{playbackRateLabel(rate)}</span>}
+              rightSection={<span className="np-menu-aside" data-intent={rateIntentAttr}>{playbackRateLabel(rate)}</span>}
               onClick={() => runCommand('setPlaybackRate', () => config.setPlaybackRate?.(nextRate(rate)))}
             >
               <span className="np-more-label">Speed</span>
@@ -368,7 +372,7 @@ export function TransportBar({
       {/* A screen's speed gap: the pending cue is announced (the label already
           shows the asked rate); the words after a gap closes unmet show, unless
           a command failure already says why. */}
-      {rateIntent?.showIntent && rateIntent.cue && (
+      {rateIntent?.showIntent && !rateLost && rateIntent.cue && (
         <span className="media-sr-only" role="status" data-testid="np-rate-cue">{rateIntent.cue}</span>
       )}
       {!commandFeedback && rateWords && (
