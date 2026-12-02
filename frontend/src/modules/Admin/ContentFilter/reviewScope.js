@@ -24,13 +24,16 @@ export const effectButton = (effect) => BUTTON_OF[effect] || effect || null;
 /** blur | skip | bleep | mute, or null (off / use settings). */
 export const rowAction = (row) => ACTION_OF[row?.effect] || null;
 
+/** A part a grown-up flagged from the TV rehearsal: it has a verdict but still needs a look. */
+export const tvFlagged = (row) => row?.verdict?.verdict === 'redo' && row.verdict.source === 'rehearsal';
+
 /** A row has a verdict when the server says so (a moved span already cleared it there). */
 export const hasVerdict = (row) => Boolean(row?.verdict || row?.reviewed);
 /**
  * Still waiting for a verdict: a filtered part without one. A part that plays needs none, unless the
  * view is the playing parts (then stepping through them is the point).
  */
-export const isOpen = (row, scope = DEFAULT_SCOPE) => !hasVerdict(row) && (!plays(row) || scope?.show === 'plays');
+export const isOpen = (row, scope = DEFAULT_SCOPE) => tvFlagged(row) || !hasVerdict(row) && (!plays(row) || scope?.show === 'plays');
 
 /** Refine already tried this part and left a reason (not found, coarse edges, …): refining again will not pin it. */
 export const triedRefine = (row) => (row?.unsure || []).some((u) => String(u).startsWith('refine-'));
@@ -58,7 +61,9 @@ export function inScope(row, scope = DEFAULT_SCOPE, { refining = null } = {}) {
 /** The rows a scope keeps, in its order: film order (default) or as the audit ranks them (unsure first). */
 export function scopeRows(rows, scope, opts) {
   const kept = (rows || []).filter((r) => inScope(r, scope, opts));
-  return (scope?.order || 'film') === 'film' ? [...kept].sort((a, b) => a.in - b.in || a.out - b.out) : kept;
+  const ordered = (scope?.order || 'film') === 'film' ? [...kept].sort((a, b) => a.in - b.in || a.out - b.out) : kept;
+  // TV flags first, whatever the order (stable: the rest keep theirs).
+  return [...ordered.filter(tvFlagged), ...ordered.filter((r) => !tvFlagged(r))];
 }
 
 /** F cycles the kind scope. */

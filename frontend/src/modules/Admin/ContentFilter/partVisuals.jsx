@@ -1,6 +1,7 @@
 import {
   IconAlertTriangle, IconBlur, IconBracketsContain, IconCircle, IconCircleCheck, IconCircleDashed, IconClock, IconEar, IconEye, IconEyeOff,
   IconLoader2, IconMessage, IconMinus, IconPlayerPlay, IconPlayerSkipForward, IconRefresh, IconTarget, IconVolumeOff, IconWaveSine,
+  IconFlag,
 } from '@tabler/icons-react';
 import { effectChip } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { plays, triedRefine } from './reviewScope.js';
@@ -22,7 +23,7 @@ export const effectFamily = (row) => (plays(row) ? null : EFFECT[row?.effect]?.f
 
 const CHANNEL = { said: { Icon: IconMessage, word: 'Said' }, heard: { Icon: IconEar, word: 'Heard' }, shown: { Icon: IconEye, word: 'Shown' } };
 const STATUS = {
-  'Kept filtered': IconCircleCheck, 'Lets play': IconCircleCheck, Ignored: IconMinus, Redo: IconRefresh, Plays: IconPlayerPlay, 'Not reviewed': IconCircle,
+  'Kept filtered': IconCircleCheck, 'Lets play': IconCircleCheck, Ignored: IconMinus, Redo: IconRefresh, 'Flagged on TV': IconFlag, Plays: IconPlayerPlay, 'Not reviewed': IconCircle,
 };
 const REFINING = { 'Refining…': IconLoader2, Waiting: IconClock, Queued: IconClock };
 

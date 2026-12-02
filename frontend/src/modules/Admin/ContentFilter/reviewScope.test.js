@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { rowAction, scopeRows, stepFrom, actionKeysFor, nextKind, DEFAULT_SCOPE, isOpen, isSceneRow, keysKindOf, triedRefine, needsCheck, effectButton, stageScope } from './reviewScope.js';
+import { rowAction, scopeRows, stepFrom, actionKeysFor, nextKind, DEFAULT_SCOPE, isOpen, isSceneRow, keysKindOf, triedRefine, needsCheck, effectButton, stageScope, tvFlagged } from './reviewScope.js';
 
 const rows = [
   { id: 'a', kind: 'words', effect: 'mute', group: 'profanity', verdict: null, reviewed: null },
@@ -76,5 +76,18 @@ describe('all parts: playing parts, timing and order (2026-11-21)', () => {
     expect(scopeRows(list, { ...DEFAULT_SCOPE, show: 'plays' }).map((x) => x.id)).toEqual(['p']);
     expect(scopeRows(list, { ...DEFAULT_SCOPE, show: 'all', timing: 'rough' }).map((x) => x.id)).toEqual(['p', 'b']);
     expect(scopeRows(list, { ...DEFAULT_SCOPE, order: 'attention', show: 'filtered' }).map((x) => x.id)).toEqual(['b', 'a']);
+  });
+
+  it('lists parts flagged on TV first and counts them open', () => {
+    const tv = { verdict: 'redo', reason: 'timing', source: 'rehearsal', deviceId: 'x' };
+    const a = { id: 'a', kind: 'words', effect: 'mute', in: 10, out: 11 };
+    const b = { id: 'b', kind: 'words', effect: 'mute', in: 20, out: 21, verdict: tv };
+    const c = { id: 'c', kind: 'words', effect: 'mute', in: 30, out: 31, verdict: { verdict: 'redo' } };
+    expect(tvFlagged(b)).toBe(true);
+    expect(tvFlagged(c)).toBe(false);
+    expect(scopeRows([a, b, c], DEFAULT_SCOPE).map((r) => r.id)).toEqual(['b', 'a', 'c']);
+    expect(scopeRows([a, b, c], { ...DEFAULT_SCOPE, order: 'attention' }).map((r) => r.id)).toEqual(['b', 'a', 'c']);
+    expect(isOpen(b)).toBe(true);
+    expect(isOpen(c)).toBe(false);
   });
 });

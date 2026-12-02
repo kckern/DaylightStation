@@ -3,7 +3,7 @@ import { EffectMenu } from './EffectMenu.jsx';
 import { ActionIcon, Checkbox, Group, Popover, Select, Stack, Text, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { IconHelp } from '@tabler/icons-react';
 import { effectChip } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
-import { DEFAULT_SCOPE, ORDER_SCOPES, plays, scopeRows } from './reviewScope.js';
+import { DEFAULT_SCOPE, ORDER_SCOPES, plays, scopeRows, tvFlagged } from './reviewScope.js';
 import { ChannelIcon, EffectIcon, LEGEND, RefiningIcon, StatusIcon, TimingIcon, timingState } from './partVisuals.jsx';
 
 /**
@@ -53,6 +53,10 @@ export function timecode(t) {
  * verdict reads "Let play".
  */
 export function rowStatus(r) {
+  if (tvFlagged(r)) {
+    const word = 'Flagged on TV';
+    return { glyph: '⚑', word, tone: 'redo', title: r.verdict.deviceId ? `${word} (${r.verdict.deviceId})` : word };
+  }
   const v = r?.verdict?.verdict || (r?.reviewed ? 'approve' : null);
   if (v === 'approve') return { glyph: '✓', word: 'Kept filtered', tone: 'done' };
   if (v === 'remove' || r?.why === 'removed') return { glyph: '×', word: 'Lets play', tone: 'done' };
@@ -127,7 +131,7 @@ export function ReviewList({ rows = [], reviewed = 0, total = 0, audit = null, s
                     e.preventDefault(); e.stopPropagation();
                     onPartMenu(r, boxPoint(e.currentTarget.closest('[data-row-id]') || e.currentTarget), 'key');
                   } : undefined}>
-                  <span className="cf-review__glyph" data-status={status.word}><StatusIcon status={status} /></span>
+                  <span className="cf-review__glyph" data-status={status.word} title={status.title}><StatusIcon status={status} /></span>
                   <span className="cf-review__time">{timecode(r.in)}</span>
                   <span className="cf-review__label" title={r.label}>{r.label}</span>
                   <span className="cf-review__marks">

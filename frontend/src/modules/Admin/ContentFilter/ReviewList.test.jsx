@@ -143,6 +143,7 @@ describe('row status words (owner, 2026-11-21: the icons need a word)', () => {
     expect(rowStatus(r({ verdict: { verdict: 'approve' } }))).toMatchObject({ glyph: '✓', word: 'Kept filtered' });
     expect(rowStatus(r({ reviewed: { by: 'p' } }))).toMatchObject({ word: 'Kept filtered' });
     expect(rowStatus(r({ verdict: { verdict: 'redo' } }))).toMatchObject({ glyph: '↻', word: 'Redo' });
+    expect(rowStatus(r({ verdict: { verdict: 'redo', source: 'rehearsal', deviceId: 'tv1' } }))).toMatchObject({ glyph: '⚑', word: 'Flagged on TV', tone: 'redo', title: 'Flagged on TV (tv1)' });
     expect(rowStatus(r({ acts: false, effect: 'off', why: 'removed' }))).toMatchObject({ glyph: '×', word: 'Lets play' });
     expect(rowStatus(r({ acts: false, effect: 'off', why: 'settings' }))).toMatchObject({ word: 'Plays' });
   });
