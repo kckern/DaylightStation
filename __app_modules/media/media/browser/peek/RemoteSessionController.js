@@ -11,6 +11,7 @@ import { createIntentStore, seekMatches, rateMatches } from "./intent.js";
 import { logIntentEvent } from "./intentLog.js";
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
+  queueOf, queueEditTarget,
 } from "./intentControls.js";
 import { formatTime } from "../shell/formatTime.js";
 import { playbackRateLabel } from "../shell/stateCopy.js";
@@ -419,6 +420,17 @@ export function createRemoteSessionController({
     send: () => send('POST', `${base}/countdown/cancel`, {}, 'cancelCountdown'),
   });
 
+  // Move up / Move down, Remove and Clear are one `queue` intent
+  // (CONTROL_SPECS.queue): the new order shows at once, until the screen
+  // reports that order. Each edit steps from the open intent's order and each
+  // is sent (not serialized: every move counts).
+  const QUEUE_EDITS = new Set(['reorder', 'remove', 'clear']);
+  const openQueueEdit = (edit, post) => {
+    const snap = snapshot();
+    const base = store.valueOr(deviceId, 'queue', queueOf(snap));
+    return store.open(deviceId, 'queue', { ...CONTROL_SPECS.queue, value: queueEditTarget(snap, base, edit), send: post });
+  };
+
   const observeQueueAdd = (input) => {
     const before = snapshot();
     const beforeLength = before?.queue?.items?.length ?? 0;
@@ -498,11 +510,18 @@ export function createRemoteSessionController({
     getSnapshot: snapshot,
     subscribe: (fn) => fleetStore.subscribeDevice(deviceId, (entry) => fn(entry?.snapshot ?? null)),
 
-    execute: (command) => send('POST', `${base}/queue/item-action`, {
-      kind: command.kind, item: command.item, collectionItems: command.collectionItems,
-      operationId: command.operationId, tappedAt: command.tappedAt, clearRest: command.clearRest, queueItemId: command.queueItemId,
-    }, 'item-action').then(result => ({ ...result, operationId: command.operationId, expiresAt: command.tappedAt + 10000 })),
+    execute: (command) => {
+      const post = () => send('POST', `${base}/queue/item-action`, {
+        kind: command.kind, item: command.item, collectionItems: command.collectionItems,
+        operationId: command.operationId, tappedAt: command.tappedAt, clearRest: command.clearRest, queueItemId: command.queueItemId,
+      }, 'item-action').then(result => ({ ...result, operationId: command.operationId, expiresAt: command.tappedAt + 10000 }));
+      // A queue edit through the item-action route (Remove, Clear, with its Undo) is a queue intent too.
+      if (!QUEUE_EDITS.has(command?.kind)) return post();
+      return openQueueEdit({ kind: command.kind, queueItemId: command.queueItemId, from: command.from, to: command.to, items: command.items }, post);
+    },
     undo: async (operationId) => {
+      // The screen restores the earlier queue: the edit's order is no longer asked for.
+      store.reset(deviceId, 'queue');
       const cancelled = await http(`${base}/item-action/${encodeURIComponent(operationId)}/cancel`, {}, 'POST');
       if (cancelled?.ok === false || cancelled?.pending) return cancelled;
       return send('POST', `${base}/queue/undo`, { operationId }, 'undo');
@@ -579,11 +598,14 @@ export function createRemoteSessionController({
           throw error;
         });
       },
-      reorder: (input) => send('POST', `${base}/queue/reorder`, input, 'queue.reorder'),
-      remove: (queueItemId) => send('POST', `${base}/queue/remove`, { queueItemId }, 'queue.remove'),
+      // Queue intents (CONTROL_SPECS.queue); a second move steps from the first.
+      reorder: (input) => openQueueEdit({ kind: 'reorder', from: input?.from, to: input?.to, items: input?.items },
+        () => send('POST', `${base}/queue/reorder`, input, 'queue.reorder')),
+      remove: (queueItemId) => openQueueEdit({ kind: 'remove', queueItemId },
+        () => send('POST', `${base}/queue/remove`, { queueItemId }, 'queue.remove')),
       // An item intent: the row asked for shows as now playing at once.
       jump: jumpTo,
-      clear: () => send('POST', `${base}/queue/clear`, {}, 'queue.clear'),
+      clear: () => openQueueEdit({ kind: 'clear' }, () => send('POST', `${base}/queue/clear`, {}, 'queue.clear')),
     },
 
     config: {

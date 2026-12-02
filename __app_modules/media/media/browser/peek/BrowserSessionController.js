@@ -3,6 +3,7 @@ import { createPositionChannel } from "../session/positionChannel.js";
 import { normalizePlaybackQualityChange, normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
+  queueOf, queueEditTarget,
 } from "./intentControls.js";
 
 function defaultUuid() {
@@ -114,6 +115,17 @@ export function createBrowserSessionController({
     });
   };
 
+  // Move, Remove and Clear, like a screen's: one `queue` intent
+  // (CONTROL_SPECS.queue) stepping from the open order; every edit is sent.
+  const queueEdit = (edit, op, fields) => {
+    if (!intentStore) return queue(op, fields);
+    const snap = snapshot();
+    const base = intentStore.valueOr(deviceId, 'queue', queueOf(snap));
+    return intentStore.open(deviceId, 'queue', {
+      ...CONTROL_SPECS.queue, value: queueEditTarget(snap, base, edit), send: () => acked(queue(op, fields)),
+    });
+  };
+
   return {
     kind: 'remote-browser', id: deviceId,
     getSnapshot: snapshot,
@@ -136,10 +148,10 @@ export function createBrowserSessionController({
       playNext: input => queue('play-next', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
       addUpNext: input => queue('add-up-next', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
       add: input => queue('add', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
-      remove: queueItemId => queue('remove', { queueItemId }),
+      remove: queueItemId => queueEdit({ kind: 'remove', queueItemId }, 'remove', { queueItemId }),
       jump,
-      reorder: input => queue('reorder', input),
-      clear: () => queue('clear'),
+      reorder: input => queueEdit({ kind: 'reorder', from: input?.from, to: input?.to, items: input?.items }, 'reorder', input),
+      clear: () => queueEdit({ kind: 'clear' }, 'clear'),
     },
     config: {
       setShuffle: value => setConfigIntent('shuffle', value),

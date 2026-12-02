@@ -60,7 +60,25 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   // A jump (or Next) is the screen's item intent: the row asked for is "Now"
   // at once, until the screen reports it or says why not (M21).
   const itemIntent = useIntent(remoteId, 'item');
-  const q = snapshot?.queue;
+  // A Move, Remove or Clear on a screen is its queue intent: the rows show the
+  // new order at once, until the screen reports it or says why not (M19, M20).
+  const queueIntent = useIntent(remoteId, 'queue');
+  const reportedQueue = snapshot?.queue;
+  const q = queueIntent?.showIntent && queueIntent.value ? queueIntent.value : reportedQueue;
+  // Decided at the press from the open intent, not from the last render.
+  const askedNow = (control, reported) => (remoteId && intents ? intents.valueOr(remoteId, control, reported) : reported);
+  // Pending is announced only (the rows already show it); Lost and the words
+  // after an unmet change show.
+  const cueOf = (v) => (v?.showIntent && v.state !== 'lost' ? v.cue : null);
+  const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
+  const editCue = cueOf(queueIntent);
+  const editWords = wordsOf(queueIntent);
+  const editNotes = (
+    <>
+      {editCue && <span className="media-sr-only" role="status" data-testid="queue-edit-cue">{editCue}</span>}
+      {editWords && <Text size="xs" className="queue-toggle-words" role="status" data-testid="queue-edit-words">{editWords}</Text>}
+    </>
+  );
   const controlsAvailable = availability?.available !== false;
   // A speaker's queue is the hub's own: no shuffle/repeat toggles or edits.
   const locked = lockedControls(snapshot);
@@ -125,6 +143,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
           {/* A single playing item still ends: its end-of-queue choice applies. */}
           {playingSolo && <EndOfQueueChoice target={target} targetName={remoteId ? deviceName(remoteDevice, remoteId) : null} />}
         </div>
+        {editNotes}
         {playedEarlier}
       </>
     );
@@ -139,6 +158,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   if (onlyCurrent) {
     return (
       <div data-testid="queue-panel" className="queue-panel queue-panel--solo" data-solo="true">
+        {editNotes}
         <EndOfQueueChoice target={target} targetName={remoteId ? deviceName(remoteDevice, remoteId) : null} />
         {playedEarlier}
       </div>
@@ -147,8 +167,10 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
 
   const indexOf = new Map(q.items.map((item, index) => [item.queueItemId, index]));
   // The window stays on the reported item so rows do not jump during the gap.
-  const shownIndex = shownQueueIndex(snapshot, itemIntent);
+  const shownIndex = shownQueueIndex({ ...snapshot, queue: q }, itemIntent);
   const itemIntentAttr = showsIntent(itemIntent?.state) ? itemIntent.state : undefined;
+  const queueIntentAttr = showsIntent(queueIntent?.state) ? queueIntent.state : undefined;
+  const editedId = queueIntentAttr ? queueIntent.value?.edited ?? null : null;
   const { earlier, window: windowed, later } = queueWindow(q.items, q.currentIndex);
   const toggleEarlier = () => {
     setEarlierOpen((open) => {
@@ -159,10 +181,18 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const openDetail = (it) => {
     if (it.contentId) push?.('detail', { contentId: it.contentId });
   };
-  const runRowVerb = (kind, it, idx) => {
+  // A move swaps with the neighbour in the order shown at the press (the open
+  // queue intent's), so a second Move down steps on instead of swapping back.
+  const move = (it, step) => {
+    const items = askedNow('queue', reportedQueue)?.items ?? q.items;
+    const at = items.findIndex((entry) => entry.queueItemId === it.queueItemId);
+    const neighbour = at >= 0 ? items[at + step] : null;
+    if (neighbour) dispatch(() => queue.reorder?.({ from: it.queueItemId, to: neighbour.queueItemId }));
+  };
+  const runRowVerb = (kind, it) => {
     if (kind === 'playNow') dispatch(() => queue.jump?.(it.queueItemId));
-    else if (kind === 'moveUp') dispatch(() => queue.reorder?.({ from: it.queueItemId, to: q.items[idx - 1].queueItemId }));
-    else if (kind === 'moveDown') dispatch(() => queue.reorder?.({ from: it.queueItemId, to: q.items[idx + 1].queueItemId }));
+    else if (kind === 'moveUp') move(it, -1);
+    else if (kind === 'moveDown') move(it, 1);
     else if (kind === 'remove') edit('remove', it.queueItemId);
     else if (kind === 'details') openDetail(it);
   };
@@ -190,7 +220,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
         data-testid={`queue-item-${it.queueItemId}`}
         className={cls}
         aria-current={isCurrent ? 'true' : undefined}
-        data-intent={isCurrent ? itemIntentAttr : undefined}
+        data-intent={(isCurrent ? itemIntentAttr : undefined) ?? (it.queueItemId === editedId ? queueIntentAttr : undefined)}
       >
         <span className="queue-item-index" aria-hidden="true">{idx + 1}</span>
         <UnstyledButton
@@ -236,7 +266,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
                 data-testid={`${VERB_TESTID[entry.kind]}-${it.queueItemId}`}
                 aria-label={entry.kind === 'details' ? entry.label : `${entry.label}: ${rowLabel}`}
                 disabled={entry.kind !== 'details' && !controlsAvailable}
-                onClick={() => runRowVerb(entry.kind, it, idx)}
+                onClick={() => runRowVerb(entry.kind, it)}
               >
                 {entry.label}
               </Menu.Item>
@@ -249,13 +279,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const reportedRepeat = snapshot.config?.repeat ?? 'off';
   const shuffle = shuffleIntent?.showIntent ? !!shuffleIntent.value : reportedShuffle;
   const repeat = repeatIntent?.showIntent ? repeatIntent.value : reportedRepeat;
-  // Decided at the press from the open intent, not from the last render.
-  const askedNow = (control, reported) => (remoteId && intents ? intents.valueOr(remoteId, control, reported) : reported);
   const intentAttr = (v) => (showsIntent(v?.state) ? v.state : undefined);
-  // Pending is announced only (the button already shows it); Lost and the
-  // words after an unmet change show.
-  const cueOf = (v) => (v?.showIntent && v.state !== 'lost' ? v.cue : null);
-  const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
   const toggleCue = cueOf(repeatIntent) ?? cueOf(shuffleIntent);
   const toggleWords = wordsOf(repeatIntent) ?? wordsOf(shuffleIntent);
   const itemCue = cueOf(itemIntent);
@@ -312,6 +336,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
       {toggleWords && <Text size="xs" className="queue-toggle-words" role="status" data-testid="queue-toggle-words">{toggleWords}</Text>}
       {itemCue && <span className="media-sr-only" role="status" data-testid="queue-item-cue">{itemCue}</span>}
       {itemWords && <Text size="xs" className="queue-toggle-words" role="status" data-testid="queue-item-words">{itemWords}</Text>}
+      {editNotes}
       <ul className="queue-items">
         {earlier.length > 0 && (
           <li className="queue-earlier-row">

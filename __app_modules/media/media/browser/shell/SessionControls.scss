@@ -200,7 +200,7 @@
 // choice asked but not yet reported (peek/intent.js): a dashed ring in a solid
 // colour while pending; Lost draws the control greyed, also solid. Sent (the
 // first 300 ms) has no ring. The item asked for (Next, a jump) marks its queue
-// row and the Remote's title the same way.
+// row and the Remote's title the same way, and a moved row marks itself.
 .queue-toolbar .mantine-Button-root,
 .session-controls-menu-item,
 .queue-end-options,

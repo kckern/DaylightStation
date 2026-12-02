@@ -15,10 +15,12 @@
 // play/pause), musicTrack (its Next song), volume, shuffle, repeat, the
 // session toggles (toggle:stopAfterCurrent, toggle:addOnly), sleep,
 // endOfQueue, item (Next, Previous, a queue jump, the countdown's Play now)
-// and countdown (its Cancel). Later controls add their entries here in the
+// and countdown (its Cancel), and queue (Move up / down, Remove, Clear).
+// Later controls add their entries here in the
 // same shape.
 import { INTENT_SER_DROP_MS, INTENT_SEND_DROPPED } from "./intent.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
+import { reorder as reorderQueue, remove as removeFromQueue, clear as clearQueue } from "../session/queueOps.js";
 
 /** States a screen passes through on its way to playing. */
 const PLAYING_STATES = new Set(['playing', 'buffering', 'loading', 'stalled']);
@@ -185,6 +187,52 @@ export function shownQueueIndex(snap, itemView) {
   return index >= 0 ? index : reported;
 }
 
+// ── The queue's order (Move up / Move down, Remove, Clear) ─────────────────
+
+const EMPTY_QUEUE = Object.freeze({ items: Object.freeze([]), currentIndex: -1, upNextCount: 0 });
+
+/**
+ * The screen's queue as the queue intent compares it: `snapshot.queue`
+ * (`{ items, currentIndex, upNextCount, executionOrder? }`), an empty one when
+ * a screen publishes none.
+ */
+export function queueOf(snap) {
+  if (!snap) return undefined;
+  return Array.isArray(snap.queue?.items) ? snap.queue : EMPTY_QUEUE;
+}
+
+const idsOf = (queue) => (Array.isArray(queue?.items) ? queue.items.map((it) => it?.queueItemId ?? null) : null);
+
+/**
+ * The queue's tolerance: the same queue item ids in the same order. (The
+ * screen's ack carries no queue revision, so the order is compared alone; the
+ * store already ignores a report before the ack or stamped before `appliedAt`.)
+ */
+export function queueMatches(actual, target) {
+  const a = idsOf(actual);
+  const t = idsOf(target);
+  return !!a && !!t && a.length === t.length && a.every((id, i) => id === t[i]);
+}
+
+/**
+ * The queue a Move / Remove / Clear asks for, computed from `base` (the open
+ * queue intent's value, else the reported queue) with the screen's own queue
+ * operations (session/queueOps.js), so the shown order is the one the screen
+ * will publish. `edit`: `{ kind: 'reorder', from, to }` or `{ kind: 'reorder',
+ * items }`, `{ kind: 'remove', queueItemId }`, `{ kind: 'clear' }`.
+ */
+export function queueEditTarget(snap, base, edit) {
+  const from = { ...(snap ?? {}), queue: { ...(base ?? queueOf(snap) ?? EMPTY_QUEUE) } };
+  from.queue.items = [...(from.queue.items ?? [])];
+  let next;
+  if (edit?.kind === 'reorder') next = reorderQueue(from, edit);
+  else if (edit?.kind === 'remove') next = removeFromQueue(from, edit.queueItemId);
+  else if (edit?.kind === 'clear') next = clearQueue(from);
+  else return from.queue;
+  // `edited`: the row the person moved or removed, for the surface's intent ring.
+  return { ...next.queue, edited: edit.kind === 'clear' ? null : (edit.queueItemId ?? edit.from ?? null) };
+}
+
 export const CONTROL_SPECS = Object.freeze({
   /** Play / pause: `'playing' | 'paused'`. */
   playState: Object.freeze({
@@ -295,6 +343,20 @@ export const CONTROL_SPECS = Object.freeze({
     words: Object.freeze({
       pending: ({ screen }) => `Skipping to the next song on ${screen}…`,
       contradicted: ({ value, screen }) => `${screen} stayed on ${value?.fromTrack ?? 'the same song'}`,
+    }),
+  }),
+  /**
+   * The queue's order after a Move, Remove or Clear: the asked queue
+   * (`queueEditTarget`), met by a report with the same ids in the same order
+   * (`queueMatches`). Each edit steps from `valueOr('queue', …)` and each is
+   * sent (no Ser drop: every move counts).
+   */
+  queue: Object.freeze({
+    read: queueOf,
+    matches: queueMatches,
+    words: Object.freeze({
+      pending: ({ screen }) => `Changing ${screen}'s queue…`,
+      contradicted: ({ screen }) => `${screen} didn't take that change`,
     }),
   }),
 });

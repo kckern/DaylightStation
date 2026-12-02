@@ -192,3 +192,25 @@ describe('BrowserSessionController Next and jump (intent store)', () => {
     intentStore.destroy();
   });
 });
+
+describe('BrowserSessionController queue edits (intent store)', () => {
+  it('opens a queue intent per edit; a second move steps from the first and both are sent', async () => {
+    const { createIntentStore } = await import('./intent.js');
+    const correlator = { send: vi.fn(() => new Promise(() => {})) };
+    const items = ['One', 'Two', 'Three', 'Four'].map((title, i) => ({ queueItemId: `q${i + 1}`, contentId: `plex:${i + 1}`, title }));
+    const fleet = fleetStore({ state: 'playing', currentItem: { contentId: 'plex:1' }, queue: { items, currentIndex: 0 }, config: {} });
+    const intentStore = createIntentStore({ fleetStore: fleet, nameOf: () => 'Phone', setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    const controller = createBrowserSessionController({
+      deviceId: 'browser:target', callerDeviceId: 'browser:caller', fleetStore: fleet, correlator, intentStore,
+    });
+    controller.queue.reorder({ from: 'q2', to: 'q3' });
+    controller.queue.reorder({ from: 'q2', to: 'q4' });
+    expect(intentStore.view('browser:target', 'queue').value.items.map((it) => it.queueItemId)).toEqual(['q1', 'q3', 'q4', 'q2']);
+    controller.queue.remove('q3');
+    expect(intentStore.view('browser:target', 'queue').value.items.map((it) => it.queueItemId)).toEqual(['q1', 'q4', 'q2']);
+    expect(correlator.send.mock.calls.map(([{ command }]) => command.params)).toEqual([
+      { op: 'reorder', from: 'q2', to: 'q3' }, { op: 'reorder', from: 'q2', to: 'q4' }, { op: 'remove', queueItemId: 'q3' },
+    ]);
+    intentStore.destroy();
+  });
+});

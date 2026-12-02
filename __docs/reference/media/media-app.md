@@ -311,6 +311,26 @@ send, words })`; adopting another control is that call plus its tolerance.
     item's words).
   - **The music behind's Next song** (`musicTrack`, `{ fromTrack }`, met by
     any other track title).
+  - **Queue edits: Move up / Move down, Remove and Clear** (`queue`: the asked
+    queue, `{ items, currentIndex, upNextCount, edited }`, read from
+    `snapshot.queue`; met by a report with the same queue item ids in the same
+    order). The rows show the new order at once (`queueEditTarget` runs the
+    screen's own `session/queueOps.js` reorder / remove / clear on the open
+    intent's order, else the reported one), so a removed row is gone and a
+    cleared queue is empty before the screen answers, and the moved or removed
+    row carries `data-intent`. **A second edit steps from the first**: Move
+    down twice moves a row two places (its neighbour is read from the open
+    intent at the press, `valueOr`), and a second Remove acts on a row still
+    shown. Edits are not serialized: every one is sent. The screen's ack
+    carries no queue revision (the screen's `appliedRevision` stays in its
+    item-action ledger and is not put in the device ack), so the order is
+    compared alone; the store's stamp rule already keeps a report before the
+    ack, or stamped before `appliedAt`, from closing or contradicting it. A
+    refused or unmet edit puts the rows back with "Office didn't take that
+    change" (Android `afterMove` / `afterRemove`). Remove and Clear still go
+    through the item-action route and the one outcome system with its Undo;
+    an Undo drops the open queue intent, since the screen restores the earlier
+    order. Another browser as the target opens the same intent.
   The session controls above send through Ser, one lane per control, so no
   session control waits for another: the session runner no longer has a
   single `busy` slot, and Cancel on the next-episode countdown goes out while
@@ -323,8 +343,8 @@ send, words })`; adopting another control is that call plus its tolerance.
   shared `busy` guard is gone. Local commands apply synchronously, so a second
   press acts on the state the first already set.
   Peek no longer uses `useStatusOverlay` at all (play/pause, Stop, Next and
-  Previous are intents; the hook stays for the playback-hub admin). Queue
-  edits and the rest adopt the same store later.
+  Previous are intents; the hook stays for the playback-hub admin). The rest
+  adopt the same store later.
 - **Seek bar.** While a seek is held the bar, thumb and elapsed time show the
   target (counting on while the screen plays), the cue takes the time-remaining
   slot, and the elapsed time pulses softly (a step between two solid colours,

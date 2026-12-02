@@ -1,7 +1,9 @@
 // The per-control specs the intent store opens (peek/intentControls.js), and
 // Ser: one send in flight per screen and control, only the newest queued.
 import { describe, it, expect, vi } from 'vitest';
-import { CONTROL_SPECS, playStateOf, createSerializer, stepItemTarget, itemTarget, shownQueueIndex } from "./intentControls.js";
+import {
+  CONTROL_SPECS, playStateOf, createSerializer, stepItemTarget, itemTarget, shownQueueIndex, queueEditTarget, queueOf,
+} from "./intentControls.js";
 import { createIntentStore, INTENT_SER_DROP_MS } from "./intent.js";
 
 const say = (fn, args) => (typeof fn === 'function' ? fn(args) : fn);
@@ -353,5 +355,56 @@ describe('serialize.cancel', () => {
     await expect(pa).resolves.toMatchObject({ ok: true });
     await Promise.resolve();
     expect(queued).not.toHaveBeenCalled();
+  });
+});
+
+describe('CONTROL_SPECS.queue', () => {
+  const spec = CONTROL_SPECS.queue;
+  const items = ['One', 'Two', 'Three', 'Four'].map((title, i) => ({ queueItemId: `q${i + 1}`, contentId: `plex:${i + 1}`, title }));
+  // The real shape: currentItem without its queueItemId.
+  const snap = { state: 'playing', currentItem: { contentId: 'plex:2', title: 'Two' }, queue: { items, currentIndex: 1, upNextCount: 0 }, config: {} };
+  const ids = (q) => q.items.map((it) => it.queueItemId);
+
+  it('reads snap.queue, an empty queue when a screen publishes none', () => {
+    expect(spec.read(snap)).toBe(snap.queue);
+    expect(spec.read({ state: 'idle' })).toMatchObject({ items: [], currentIndex: -1 });
+    expect(spec.read(null)).toBeUndefined();
+  });
+
+  it('matches the same ids in the same order only', () => {
+    const target = queueEditTarget(snap, queueOf(snap), { kind: 'reorder', from: 'q3', to: 'q4' });
+    expect(ids(target)).toEqual(['q1', 'q2', 'q4', 'q3']);
+    expect(spec.matches({ items: [items[0], items[1], items[3], items[2]] }, target)).toBe(true);
+    expect(spec.matches(snap.queue, target)).toBe(false);
+    expect(spec.matches({ items: [items[0], items[1], items[3]] }, target)).toBe(false);
+    expect(spec.matches(undefined, target)).toBe(false);
+  });
+
+  it('a move keeps the playing row current and names the moved row', () => {
+    const target = queueEditTarget(snap, queueOf(snap), { kind: 'reorder', from: 'q2', to: 'q1' });
+    expect(ids(target)).toEqual(['q2', 'q1', 'q3', 'q4']);
+    expect(target.currentIndex).toBe(0);
+    expect(target.edited).toBe('q2');
+  });
+
+  it('steps from the base given (the open intent), not from the report', () => {
+    const first = queueEditTarget(snap, queueOf(snap), { kind: 'reorder', from: 'q1', to: 'q2' });
+    const second = queueEditTarget(snap, first, { kind: 'reorder', from: 'q1', to: 'q3' });
+    expect(ids(second)).toEqual(['q2', 'q3', 'q1', 'q4']);
+  });
+
+  it('Remove drops the row (the playing one hands over to its successor); Clear empties it', () => {
+    expect(ids(queueEditTarget(snap, queueOf(snap), { kind: 'remove', queueItemId: 'q4' }))).toEqual(['q1', 'q2', 'q3']);
+    const current = queueEditTarget(snap, queueOf(snap), { kind: 'remove', queueItemId: 'q2' });
+    expect(ids(current)).toEqual(['q1', 'q3', 'q4']);
+    expect(current.items[current.currentIndex].queueItemId).toBe('q3');
+    expect(queueEditTarget(snap, queueOf(snap), { kind: 'clear' })).toMatchObject({ items: [], currentIndex: -1, edited: null });
+    // The report is not changed by computing a target.
+    expect(ids(snap.queue)).toEqual(['q1', 'q2', 'q3', 'q4']);
+  });
+
+  it('words name the screen', () => {
+    expect(say(spec.words.pending, { screen: 'Office' })).toBe("Changing Office's queue…");
+    expect(say(spec.words.contradicted, { screen: 'Office' })).toBe("Office didn't take that change");
   });
 });
