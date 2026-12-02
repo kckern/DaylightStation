@@ -333,7 +333,7 @@ describe('rehearsal flags: grown-ups only, by from the sign-in', () => {
     expect((await request(app).delete('/cf/5/review/cue:va1?source=rehearsal')).status).toBe(401);
     const res = await request(app).delete('/cf/5/review/cue:va1?source=rehearsal').set('x-user', user('grownup', ['parent']));
     expect(res.status).toBe(200);
-    expect(review.clearVerdict).toHaveBeenCalledWith(expect.objectContaining({ by: 'grownup' }));
+    expect(review.clearVerdict).toHaveBeenCalledWith(expect.objectContaining({ by: 'grownup', source: 'rehearsal' }));
   });
   it('a plain workshop PUT with no user is unchanged', async () => {
     const { app, review } = gated();

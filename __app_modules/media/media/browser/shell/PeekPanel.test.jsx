@@ -347,7 +347,7 @@ describe('PeekPanel filter rehearsal', () => {
       const view = renderPeekPanel();
       expect(screen.queryByTestId('cf-rehearsal')).toBeNull();
       view.unmount();
-      state.snapshot = { ...state.snapshot, filter: { contentId: 'plex:arrival', on: true, profile: 'Family', level: 'refined', part: null } };
+      state.snapshot = { ...state.snapshot, filter: { contentId: 'plex:arrival', on: true, profile: 'Family', level: 'machine', part: null } };
       renderPeekPanel();
       expect(await screen.findByTestId('cf-rehearsal-row-r1')).toBeInTheDocument();
       expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/api/v1/content-filter/arrival/review'))).toBe(true);

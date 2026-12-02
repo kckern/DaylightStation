@@ -531,6 +531,24 @@ describe('ContentFilterReview rehearsal flags', () => {
     expect(state.override.review['cue:va1'].verdict).toBe('approve');
     expect(state.refined.certification).toMatchObject({ level: 'parent', parent: { by: 'grownup', at: 'y' } });
   });
+  it('undo of one flag keeps the approval withdrawn while another flag is open', async () => {
+    const { review, state } = setup({ state: approved() });
+    await flag(review);
+    await review.setVerdict('9', 'cue:va2', { verdict: 'redo', reason: 'timing', source: 'rehearsal', deviceId: 'tv-1', span: [210, 212], by: 'grownup' });
+    await review.clearVerdict({ ratingKey: '9', rowId: 'cue:va1', by: 'grownup' });
+    expect(state.refined.certification.parent).toBeUndefined();
+    expect(state.override.review['cue:va2'].withdrew).toMatchObject({ parent: { by: 'grownup', at: 'y' } });
+    await review.clearVerdict({ ratingKey: '9', rowId: 'cue:va2', by: 'grownup' });
+    expect(state.refined.certification).toMatchObject({ level: 'parent', parent: { by: 'grownup', at: 'y' } });
+  });
+  it('a remote undo (source rehearsal) refuses a mark that is no longer a TV flag, writing nothing', async () => {
+    const { review, state } = setup();
+    await review.setVerdict('9', 'cue:va1', { verdict: 'approve', span: [110.2, 110.6], by: 'p' });
+    await expect(review.clearVerdict({ ratingKey: '9', rowId: 'cue:va1', by: 'grownup', source: 'rehearsal' }))
+      .rejects.toMatchObject({ status: 409, message: 'This part was changed in the workshop. Reload the list.' });
+    expect(state.override.review['cue:va1'].verdict).toBe('approve');
+    await expect(review.clearVerdict({ ratingKey: '9', rowId: 'cue:va2', by: 'grownup', source: 'rehearsal' })).rejects.toMatchObject({ status: 409 });
+  });
   it('undo does not restore an approval onto a filter re-certified after the flag', async () => {
     const { review, state } = setup({ state: approved() });
     await review.setVerdict('9', 'cue:va1', { verdict: 'approve', span: [110.2, 110.6], by: 'grownup' });

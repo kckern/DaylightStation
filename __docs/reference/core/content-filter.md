@@ -1211,9 +1211,13 @@ off; the flag is an ordinary review mark with extra fields, written through the 
   only when the film is still at machine level with the same machine certification (`machine.at` equals
   `withdrew.machineAt`). A refine or a new sign-off in between means nothing is restored. Nothing the flag applied
   is reverted.
-- **The grown-up gate.** Both rehearsal calls need a token user: 401 `Sign in to flag` without one, 403 `Only a grown-up can flag`
-  unless a role is parent, guardian, admin, sysadmin or owner (`isGrownUp`, `contentFilter.mjs`). LAN trust
-  (`req.roles` with no user) does not count. `by` comes from the token (`sub`), never the body.
+- **The grown-up gate.** The remote's flag and its undo (`DELETE ...?source=rehearsal`) need a token user: 401 `Sign in to flag`
+  without one, 403 `Only a grown-up can flag` unless a role is parent, guardian, admin, sysadmin or owner (`isGrownUp`,
+  `contentFilter.mjs`). LAN trust (`req.roles` with no user) does not count. `by` comes from the token (`sub`), never the body.
+  A remote undo is refused (409 `This part was changed in the workshop. Reload the list.`, nothing written) when the stored
+  mark is no longer a TV flag. A workshop undo of a TV flag (no `?source`) is ungated, like any workshop verdict.
+- **Approval returns with the last flag.** Several TV flags can be open at once. Undoing one hands the withdrawn sign-off
+  (`withdrew`) on to another open flag; the approval is restored only when the last open TV flag is undone.
 - **Review payload.** `tvFlags` counts TV-flagged parts; they are not counted in the other `redo`s, and `redo`
   (and `rowsOpen`) include them. While any exist, the first line of `missing` is "N part(s) flagged on TV", so
   sign-off is not ready. `copyPart` is the copy (Plex part id) the household's times were measured on

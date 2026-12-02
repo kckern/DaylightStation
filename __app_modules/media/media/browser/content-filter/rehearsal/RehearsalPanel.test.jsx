@@ -176,7 +176,7 @@ describe('RehearsalPanel', () => {
 
   it('a 409 shows the server sentence and offers to reload the list', async () => {
     localStorage.setItem('ds_token', token({ sub: 'grownup', roles: ['parent'] }));
-    installFetch({ put: () => respond(409, { error: 'This part changed since the list was read — reload the list.' }) });
+    installFetch({ put: () => respond(409, { error: 'This part moved. Reload the list.' }) });
     await renderReady();
     fireEvent.click(screen.getByTestId('cf-rehearsal-jump-r1'));
     fireEvent.click(screen.getByTestId('cf-rehearsal-flag'));

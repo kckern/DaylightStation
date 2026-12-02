@@ -451,7 +451,7 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
       const rehearsal = req.query?.source === 'rehearsal';
       if (rehearsal && !rehearsalGate(req, res)) return;
       try {
-        await contentFilterReview.clearVerdict({ ratingKey: key(req), rowId: req.params.rowId, by: rehearsal ? req.user.sub : (req.body?.by ?? req.query?.by) });
+        await contentFilterReview.clearVerdict({ ratingKey: key(req), rowId: req.params.rowId, by: rehearsal ? req.user.sub : (req.body?.by ?? req.query?.by), ...(rehearsal ? { source: 'rehearsal' } : {}) });
         reaudit(res, key(req));
         res.json({ ok: true });
       } catch (e) { send(res, e); }

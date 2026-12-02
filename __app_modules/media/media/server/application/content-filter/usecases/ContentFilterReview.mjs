@@ -444,18 +444,23 @@ export class ContentFilterReview {
   markReviewed({ ratingKey, rowId, span, by }) { return this.setVerdict(ratingKey, rowId, { verdict: 'approve', span, by }); }
 
   /** Undo: drop the verdict and revert what it applied; appends an `undo` history entry. */
-  async clearVerdict({ ratingKey, rowId, by }) {
+  async clearVerdict({ ratingKey, rowId, by, source }) {
     if (!ROW_ID.test(String(rowId))) throw new ReviewError(`Bad row id: ${rowId}`, 400);
     return this.#queue.run(ratingKey, async () => {
       const override = (await this.#repo.getOverride(ratingKey)) || {};
       const mark = override.review?.[rowId];
+      // The remote may only undo its own flag: a mark the workshop has since ruled on is not its to delete.
+      if (source === 'rehearsal' && mark?.source !== 'rehearsal') throw new ReviewError('This part was changed in the workshop. Reload the list.', 409);
       const review = { ...(override.review || {}) };
       delete review[rowId];
       let next = { ...override, review };
       if (mark?.source === 'rehearsal') {
         // A TV flag only sits on top of the earlier mark: put that back; nothing it applied is reverted.
         if (mark.prior) next = { ...next, review: { ...review, [rowId]: mark.prior } };
-        if (mark.withdrew) {
+        // Approval returns only with the LAST open flag: hand the withdrawal on to another one still open.
+        const other = mark.withdrew ? Object.keys(review).find((id) => review[id]?.source === 'rehearsal') : null;
+        if (other) next = { ...next, review: { ...next.review, [other]: { ...review[other], withdrew: mark.withdrew } } };
+        else if (mark.withdrew) {
           const f = await this.#film(ratingKey).then((x) => x, (e) => { this.#logger.warn?.('content-filter.review.undo.film-load-failed', { ratingKey, rowId, error: e?.message }); return null; });
           const cert = f?.refined?.certification;
           if (cert && !cert.parent && cert.level === 'machine' && (cert.machine?.at ?? null) === (mark.withdrew.machineAt ?? null)) {

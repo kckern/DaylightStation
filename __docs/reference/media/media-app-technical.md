@@ -3321,8 +3321,8 @@ the Remote can offer the content-filter rehearsal.
 - `contentId` is exactly what the session bridge reports as `currentItem.contentId`
   (`playableContentId`); the Remote shows the rehearsal only when they match.
 - Validated by `validateFilterState` (`shared/contracts/media/shapes.mjs`) inside
-  `validateSessionSnapshot`. Absent while the film's filter data loads (the last state
-  stands) and when the title has none.
+  `validateSessionSnapshot`. While the next film's filter data loads, the last state stands;
+  it is absent when the title has none.
 - **Who fills it:** the Media video presentation sets it on the device store
   (`__capabilities/playback/browser/sessions/deviceFilterState.js`, `getDeviceFilterStore`);
   `createRegistrySessionSource` attaches it to every snapshot and re-publishes only when it

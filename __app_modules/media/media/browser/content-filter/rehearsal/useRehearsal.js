@@ -111,7 +111,8 @@ export function useRehearsal({ contentId, deviceId }) {
     }
     const body = await readBody(res);
     if (!res.ok) {
-      const error = body?.error || 'The flag was not saved. Try again.';
+      let error = body?.error || 'The flag was not saved. Try again.';
+      if (res.status === 409 && /^This part moved\./.test(error)) error = 'This part changed since the list was read — reload the list.';
       log.warn('content_filter.rehearsal.flag-failed', { status: res.status, error, rowId: row.id });
       throw new FlagError(res.status, error);
     }
