@@ -867,7 +867,10 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
   and video never. An item from a source with no library declares its kind itself
   (`metadata.libraryKind`: a Libby loan's parts are `books`); the declared kind wins
   over the library's and is kept in the described item, so a Libby part counts as a
-  book here and in carry on. Its parts carry no parent, so each is its own row.
+  book here and in carry on. A part names its book (`parentId` `loan/<card>/<title>`),
+  so a loan's parts fold into one row. A book whose parts cannot be listed (a loan
+  that will not open) keeps its row with `partCount` null, and is not asked again for
+  30 s.
 - **Listened:** an entry counts at `continue.minListenedMin` (household media config,
   default 5) minutes of `listenedSec` in total across the book's parts. A seek to the
   middle never qualifies.

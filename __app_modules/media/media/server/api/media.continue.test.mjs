@@ -11,8 +11,16 @@ import { errorHandlerMiddleware } from '#system/http/middleware/index.mjs';
 import { HouseholdMediaMemoryService } from "../application/HouseholdMediaMemoryService.mjs";
 
 const BOOK = 'plex:900';
-const LIBBY_PART = 'libby:loan/card-a/title-a/part/p1';
-const LIBBY_UNTIMED = 'libby:loan/card-a/title-a/part/p2';
+// A Libby loan: no library, its kind declared on the item; a part names its book by
+// the book's local id (LibbyAdapter), so its parts fold into one row.
+const LIBBY_BOOK = 'libby:loan/1/2';
+const LIBBY_A = 'libby:loan/1/2/part/pa';
+const LIBBY_B = 'libby:loan/1/2/part/pb';
+const LIBBY_UNTIMED = 'libby:loan/1/3/part/pa';
+const libbyPart = (id, parentId, index, duration) => ({
+  id, title: `Part ${index + 1}`, ...(duration ? { duration } : {}), thumbnail: '/t/libby',
+  metadata: { type: 'track', provider: 'libby', libraryKind: 'books', parentId, parentTitle: 'A Loaned Book', partIndex: index },
+});
 const part = (n) => ({
   id: `plex:90${n}`, title: `Part ${n}`, duration: 3000, thumbnail: `/t/90${n}`,
   metadata: { type: 'track', parentId: '900', grandparentId: '800', parentTitle: 'Henry VI Part 3', grandparentTitle: 'William Shakespeare', librarySectionID: 7, librarySectionTitle: 'Audiobooks', itemIndex: n },
@@ -21,16 +29,24 @@ const ITEMS = {
   [BOOK]: { id: BOOK, title: 'Henry VI Part 3', thumbnail: '/t/book', metadata: { type: 'album', librarySectionID: 7 } },
   'plex:901': part(1), 'plex:902': part(2), 'plex:903': part(3),
   'plex:song': { id: 'plex:song', title: 'A song', duration: 3600, metadata: { type: 'track', librarySectionID: 3, librarySectionTitle: 'Music' } },
-  // A Libby loan's part: no library, its kind declared on the item.
-  [LIBBY_PART]: { id: LIBBY_PART, title: 'Part 1', duration: 3000, thumbnail: '/t/libby', metadata: { type: 'track', provider: 'libby', libraryKind: 'books', parentTitle: 'A Loaned Book', partIndex: 0 } },
-  // The same parts with their length not known (a loan's part before its manifest is read).
-  [LIBBY_UNTIMED]: { id: LIBBY_UNTIMED, title: 'Part 2', thumbnail: '/t/libby', metadata: { type: 'track', provider: 'libby', libraryKind: 'books', parentTitle: 'A Loaned Book', partIndex: 1 } },
+  [LIBBY_BOOK]: { id: LIBBY_BOOK, title: 'A Loaned Book', thumbnail: '/t/libby', metadata: { type: 'audiobook', provider: 'libby', libraryKind: 'books' } },
+  [LIBBY_A]: libbyPart(LIBBY_A, 'loan/1/2', 0, 3000),
+  [LIBBY_B]: libbyPart(LIBBY_B, 'loan/1/2', 1, 3000),
+  // A loan's part whose length is not known.
+  [LIBBY_UNTIMED]: libbyPart(LIBBY_UNTIMED, 'loan/1/3', 0, null),
   'plex:untimed': { id: 'plex:untimed', title: 'A track', metadata: { type: 'track' } },
   'plex:talk': { id: 'plex:talk', title: 'Snakes', duration: 5000, metadata: { type: 'track', parentId: '950', librarySectionID: 8, librarySectionTitle: 'Talks' } },
 };
-const LISTS = { 900: [part(1), part(2), part(3)], 950: [ITEMS['plex:talk']] };
+const LISTS = {
+  900: [part(1), part(2), part(3)], 950: [ITEMS['plex:talk']],
+  'loan/1/2': [ITEMS[LIBBY_A], ITEMS[LIBBY_B]], 'loan/1/3': [ITEMS[LIBBY_UNTIMED]],
+};
 
-function makeApp({ records = [], minListenedMin, ledgerRows = null } = {}) {
+function makeApp({ records = [], minListenedMin, ledgerRows = null, failingLists = [], clock = { now: () => Date.parse('2026-11-26T12:00:00Z') } } = {}) {
+  const getList = vi.fn(async (_r, ref) => {
+    if (failingLists.includes(ref)) throw new Error('loan could not be opened');
+    return LISTS[ref] ?? [];
+  });
   const removed = new Map();
   const decisions = new Map();
   let tick = 0;
@@ -47,12 +63,12 @@ function makeApp({ records = [], minListenedMin, ledgerRows = null } = {}) {
     contentCatalog: {
       resolveSource: (source, id) => ({ source, localId: id.split(':')[1] }),
       getItem: async (_r, id) => ITEMS[id] ?? null,
-      getList: async (_r, ref) => LISTS[ref] ?? [],
+      getList,
     },
     markContentWatched: { execute: vi.fn() },
     nowPlaying: { list: async () => [] },
     nowTimestamp: () => `2026-11-26 23:00:${String(tick++).padStart(2, '0')}`,
-    clock: { now: () => Date.parse('2026-11-26T12:00:00Z') },
+    clock,
     continueConfig: () => (minListenedMin === undefined ? null : { minListenedMin }),
     libraryKinds: () => ({ Audiobooks: 'books', Talks: 'talks', Music: 'music' }),
     playLedger: ledgerRows ? { plays: async () => ledgerRows } : null,
@@ -69,7 +85,7 @@ function makeApp({ records = [], minListenedMin, ledgerRows = null } = {}) {
     logger: { info: vi.fn(), warn: vi.fn() },
   }));
   app.use(errorHandlerMiddleware({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-  return { app, decisions, householdMediaMemory };
+  return { app, decisions, householdMediaMemory, getList };
 }
 
 const P = (contentId, over) => ({ namespaceId: 'plex/7_audiobooks', progress: { contentId, playhead: 0, duration: 3000, lastPlayed: null, ...over } });
@@ -121,26 +137,51 @@ describe('GET /media/household/continue', () => {
     expect((await request(app).get('/api/v1/media/household/carry-on').expect(200)).body.items).toEqual([]);
   });
 
-  it('a part that declares itself a book (Libby, no library) is a book, as a Plex books-library part is', async () => {
-    const res = await request(makeApp({ records: [P(LIBBY_PART, { playhead: 900, lastPlayed: '2026-11-26 09:00:00', listenedSec: 880 })] }).app)
-      .get('/api/v1/media/household/continue').expect(200);
-    expect(res.body.items.map((i) => [i.contentId, i.kind])).toEqual([[LIBBY_PART, 'books']]);
+  it('a Libby book (its kind declared, no library) is one row for its parts, as a Plex books-library book is', async () => {
+    const records = [
+      P(LIBBY_A, { playhead: 1200, lastPlayed: '2026-11-26 08:00:00', listenedSec: 1200 }),
+      P(LIBBY_B, { playhead: 900, lastPlayed: '2026-11-26 09:00:00', listenedSec: 880 }),
+    ];
+    const res = await request(makeApp({ records }).app).get('/api/v1/media/household/continue').expect(200);
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0]).toMatchObject({
+      contentId: LIBBY_BOOK, playContentId: LIBBY_B, kind: 'books', title: 'A Loaned Book', partIndex: 2, partCount: 2,
+    });
     const plex = await request(makeApp({ records: heard }).app).get('/api/v1/media/household/continue').expect(200);
     expect(plex.body.items.map((i) => [i.contentId, i.kind])).toEqual([[BOOK, 'books']]);
+  });
+
+  it('a book whose parts cannot be listed is still a row (parts unknown); the failure is not retried for 30 s', async () => {
+    let now = Date.parse('2026-11-26T12:00:00Z');
+    const records = [P(LIBBY_B, { playhead: 900, lastPlayed: '2026-11-26 09:00:00', listenedSec: 880 })];
+    const { app, getList } = makeApp({ records, failingLists: ['loan/1/2'], clock: { now: () => now } });
+    const res = await request(app).get('/api/v1/media/household/continue').expect(200);
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0]).toMatchObject({ contentId: LIBBY_BOOK, playContentId: LIBBY_B, kind: 'books', partCount: null });
+    const calls = getList.mock.calls.filter(([, ref]) => ref === 'loan/1/2').length;
+    expect(calls).toBe(1);
+
+    now += 20_000;
+    await request(app).get('/api/v1/media/household/continue').expect(200);
+    expect(getList.mock.calls.filter(([, ref]) => ref === 'loan/1/2')).toHaveLength(1);
+
+    now += 15_000;
+    await request(app).get('/api/v1/media/household/continue').expect(200);
+    expect(getList.mock.calls.filter(([, ref]) => ref === 'loan/1/2')).toHaveLength(2);
   });
 
   it('a declared book of unknown length is still long audio; a track of unknown length with no kind is not', async () => {
     const untimed = (id) => [P(id, { playhead: 900, duration: 0, lastPlayed: '2026-11-26 09:00:00', listenedSec: 880 })];
     const listed = async (id) => (await request(makeApp({ records: untimed(id) }).app)
       .get('/api/v1/media/household/continue').expect(200)).body.items.map((i) => i.contentId);
-    expect(await listed(LIBBY_UNTIMED)).toEqual([LIBBY_UNTIMED]);
+    expect(await listed(LIBBY_UNTIMED)).toEqual(['libby:loan/1/3']);
     expect(await listed('plex:untimed')).toEqual([]);
   });
 
   it('carry-on shows a declared book as Continue listening, never in the plain list', async () => {
     const records = [P(LIBBY_UNTIMED, { playhead: 900, duration: 0, lastPlayed: '2026-11-26 09:00:00', listenedSec: 880 })];
     const { items } = await makeApp({ records }).householdMediaMemory.carryOn({});
-    const mine = items.filter((i) => i.contentId === LIBBY_UNTIMED);
+    const mine = items.filter((i) => i.contentId === 'libby:loan/1/3');
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ continueListening: true });
   });

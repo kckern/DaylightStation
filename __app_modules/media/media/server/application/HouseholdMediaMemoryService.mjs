@@ -58,6 +58,10 @@ const DEFAULT_DESCRIBE_TTL_MS = 5 * 60 * 1000;
 // "The catalog has no such item" is remembered briefly; a FAILED lookup
 // (timeout, server down) is not remembered at all.
 const NOT_FOUND_TTL_MS = 10 * 1000;
+// A book whose parts could not be listed (a loan that will not open, a slow
+// fulfillment) is not asked again for this long: each try can spend half a
+// request's budget.
+const PARTS_FAILED_TTL_MS = 30 * 1000;
 // Whole-request budget for display/next-episode lookups. Past it, entries
 // are returned with null display fields rather than waiting on the server.
 const DEFAULT_REQUEST_DEADLINE_MS = 8000;
@@ -840,7 +844,7 @@ export class HouseholdMediaMemoryService {
   }
 
   #kindOf(display, kinds) {
-    // A display described before libraryKind was kept has none: the library decides.
+    // A display with no declared kind (most sources): the library decides.
     return libraryKindOf({ metadata: {
       libraryKind: display?.libraryKind ?? null,
       librarySectionID: display?.librarySectionID ?? null,
@@ -910,7 +914,7 @@ export class HouseholdMediaMemoryService {
   /** A book's parts in order ({id, title, duration s}), cached like display fields. */
   async #partsOf(bookId, budget) {
     const cached = this.#partsCache.get(bookId);
-    if (cached && this.#clock.now() - cached.at < this.#describeTtlMs) return cached.value;
+    if (cached && this.#clock.now() - cached.at < (cached.ttl ?? this.#describeTtlMs)) return cached.value;
     if (this.#expired(budget)) { budget.degraded = true; return null; }
     const source = bookId.split(':')[0];
     const resolution = this.#catalog?.resolveSource?.(source, bookId);
@@ -926,6 +930,7 @@ export class HouseholdMediaMemoryService {
     } catch (error) {
       if (budget) budget.degraded = true;
       this.#logger.warn?.('media.continue.parts_failed', { bookId, error: error.message });
+      this.#partsCache.set(bookId, { at: this.#clock.now(), ttl: PARTS_FAILED_TTL_MS, value: null });
       return null;
     } finally {
       this.#release();
