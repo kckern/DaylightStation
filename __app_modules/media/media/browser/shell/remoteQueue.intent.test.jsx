@@ -191,31 +191,69 @@ describe('Remove and Clear (M20)', () => {
     expect(rowIds()).toEqual(['q1', 'q2', 'q4', 'q5']);
   });
 
-  it('a second Remove targets a row still shown; Undo of the newest drops the shown order', async () => {
+  it('a second Remove targets a row still shown; Undo of the newest brings only its row back', async () => {
     renderQueue();
     press('remove', 'q3');
     press('remove', 'q4');
     expect(rowIds()).toEqual(['q1', 'q2', 'q5']);
     await flush();
     expect(calls('/queue/item-action').map((b) => b.queueItemId)).toEqual(['q3', 'q4']);
-    // Undo of the newest edit: the screen restores its order, so the removed
-    // rows are no longer held hidden.
+    // Undo of the newest edit is the newest intent: its row is back at once,
+    // the older Remove still holds.
     const { undo } = outcomes.recordLocal.mock.calls[1][0];
     await act(async () => { undo.run(undo.operationId).catch(() => {}); });
-    expect(intents.view('office', 'queue').showIntent).toBe(false);
-    expect(rowIds()).toEqual(['q1', 'q2', 'q3', 'q4', 'q5']);
+    expect(rowIds()).toEqual(['q1', 'q2', 'q4', 'q5']);
+    expect(screen.getByTestId('queue-item-q4')).toHaveAttribute('data-intent', 'sent');
+    await flush();
+    expect(calls('/queue/undo')).toEqual([expect.objectContaining({ operationId: undo.operationId })]);
+    await ack('cmd-1', T0 + 50);
+    await ack('cmd-2', T0 + 60);
+    await ack('cmd-3', T0 + 100);
+    await report({ items: byIds('q1', 'q2', 'q4', 'q5') }, T0 + 300);
+    expect(intents.view('office', 'queue').state).toBe('idle');
+    expect(screen.queryByTestId('queue-edit-words')).toBeNull();
   });
 
-  it('Undo of an older Remove keeps the newer Remove hidden', async () => {
+  it('Undo of an older Remove shows its row back and keeps the newer Remove, closing with no words', async () => {
     renderQueue();
     press('remove', 'q3');
     press('remove', 'q4');
     await flush();
     const { undo } = outcomes.recordLocal.mock.calls[0][0];
     await act(async () => { undo.run(undo.operationId).catch(() => {}); });
-    // q4 does not flicker back: the open intent still holds the newest edit.
-    expect(intents.view('office', 'queue').showIntent).toBe(true);
-    expect(rowIds()).not.toContain('q4');
+    // At once: q3 back in its place, q4 still gone (no flicker of q4).
+    expect(rowIds()).toEqual(['q1', 'q2', 'q3', 'q5']);
+    await flush();
+    await ack('cmd-1', T0 + 50);
+    await ack('cmd-2', T0 + 60);
+    await ack('cmd-3', T0 + 100);
+    // The screen's report of that order closes it, and no words show after.
+    await report({ items: byIds('q1', 'q2', 'q3', 'q5') }, T0 + 300);
+    expect(intents.view('office', 'queue').state).toBe('idle');
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    expect(screen.queryByTestId('queue-edit-words')).toBeNull();
+    expect(rowIds()).toEqual(['q1', 'q2', 'q3', 'q5']);
+  });
+
+  it('an Undo the screen refuses (a newer edit already applied) puts its order back with words', async () => {
+    renderQueue();
+    press('remove', 'q3');
+    press('remove', 'q4');
+    await flush();
+    await ack('cmd-1', T0 + 50);
+    await ack('cmd-2', T0 + 60);
+    const { undo } = outcomes.recordLocal.mock.calls[0][0];
+    let result;
+    await act(async () => { result = undo.run(undo.operationId).catch((e) => e); });
+    expect(rowIds()).toEqual(['q1', 'q2', 'q3', 'q5']);
+    await flush();
+    await ack('cmd-3', T0 + 100, false);
+    await flush();
+    // The Undo's own caller still sees the refusal.
+    expect(await result).toBeInstanceOf(Error);
+    await report({ items: byIds('q1', 'q2', 'q5') }, T0 + 300);
+    expect(rowIds()).toEqual(['q1', 'q2', 'q5']);
+    expect(screen.getByTestId('queue-edit-words')).toHaveTextContent("Office didn't take that change");
   });
 
   it('a refused Remove puts the row back with words', async () => {

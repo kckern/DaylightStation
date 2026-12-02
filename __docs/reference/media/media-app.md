@@ -329,9 +329,16 @@ send, words })`; adopting another control is that call plus its tolerance.
     refused or unmet edit puts the rows back with "Office didn't take that
     change" (Android `afterMove` / `afterRemove`). Remove and Clear still go
     through the item-action route and the one outcome system with its Undo.
-    An Undo of the newest edit drops the open queue intent, since the screen
-    restores the earlier order; an Undo of an older edit leaves the newer
-    edit's order on show, so its removed row does not flicker back. An Add,
+    **An Undo of an edit is itself the newest queue intent**: the controller
+    keeps the recent edits (15 s, each with the order it stepped from) and
+    shows what the screen's undo does: that edit's starting order with the
+    later edits applied again (`session/undoLedger.js` restores, the owner
+    re-applies). Remove q3, Remove q4, Undo q3 shows q3 back and q4 still gone
+    at once, and closes with no words on the screen's report of that order. A
+    screen that refuses the Undo (`UNDO_SUPERSEDED`, a later edit already
+    applied) contradicts it, which puts its order back with "Office didn't take
+    that change"; the Undo's own caller still gets the refusal. An Undo of
+    something that was not a logged queue edit is sent as before. An Add,
     Play next, Play now or other item action sent from the same Remote ends an
     open edit quietly (it changes the order the edit asked for, and must not
     read as refused). While an edit is open the rows are the asked order but

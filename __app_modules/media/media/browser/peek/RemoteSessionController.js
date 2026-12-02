@@ -36,6 +36,9 @@ const ACTUAL_TICK_MS = 1000;
 // the receiver has accepted the Play (media-app-technical §§4.3, 6.4).
 const PLAY_PUBLICATION_WINDOW_MS = 5_500;
 const QUEUE_PUBLICATION_WINDOW_MS = 5_500;
+// How long a queue edit stays undoable from the shown order (the outcome's
+// Undo is offered for 10 s; a little slack for the round trip).
+const QUEUE_EDIT_LOG_MS = 15_000;
 // Intents that belong to the item playing, reset when it changes.
 const ITEM_SCOPED_CONTROLS = ['seek', 'tracks', 'quality'];
 
@@ -425,23 +428,41 @@ export function createRemoteSessionController({
   // reports that order. Each edit steps from the open intent's order and each
   // is sent (not serialized: every move counts).
   const QUEUE_EDITS = new Set(['reorder', 'remove', 'clear']);
-  // The operation id of the newest queue edit (an item-action Remove / Clear),
-  // so an Undo of that one ends the shown order and an Undo of an older one
-  // leaves the newer edit's order on show.
-  let newestEditOp = null;
+  // The recent edits, oldest first: `{ operationId, base, edit, at }`, `base`
+  // being the order each stepped from. An Undo replays the screen's own
+  // undo (it restores the queue before that edit, then re-applies the later
+  // ones, session/undoLedger.js + itemActionOwner.js): the order shown is that
+  // edit's base with the later edits applied again. Kept for the undo window.
+  let editLog = [];
   const openQueueEdit = (edit, post, operationId = null) => {
-    newestEditOp = operationId;
     const snap = snapshot();
     const base = store.valueOr(deviceId, 'queue', queueOf(snap));
+    const at = nowFn();
+    editLog = [...editLog.filter((e) => at - e.at < QUEUE_EDIT_LOG_MS), { operationId, base, edit, at }];
     return store.open(deviceId, 'queue', { ...CONTROL_SPECS.queue, value: queueEditTarget(snap, base, edit), send: post });
   };
   // An insertion or a replacement this controller sends (Add, Play next, Play
   // now, an item action) is newer than any open edit and changes the order the
   // edit asked for: the edit's order ends quietly instead of reading as refused.
   const queueChange = (post) => {
-    newestEditOp = null;
+    editLog = [];
     store.reset(deviceId, 'queue');
     return post();
+  };
+  // The order an Undo of the logged edit at `index` leaves, rebasing the later
+  // edits onto it (they then step from the order without the undone edit).
+  const undoTarget = (index) => {
+    const snap = snapshot();
+    const undone = editLog[index];
+    let order = undone.base;
+    const later = editLog.slice(index + 1).map((e) => {
+      const rebased = { ...e, base: order };
+      order = queueEditTarget(snap, order, e.edit);
+      return rebased;
+    });
+    editLog = [...editLog.slice(0, index), ...later];
+    // The restored row (a removed or moved one) carries the intent ring.
+    return { ...order, edited: undone.edit.kind === 'clear' ? null : (undone.edit.queueItemId ?? undone.edit.from ?? null) };
   };
 
   const observeQueueAdd = (input) => {
@@ -536,17 +557,34 @@ export function createRemoteSessionController({
         command.operationId ?? null,
       );
     },
-    undo: async (operationId) => {
-      // Undo of the newest edit: the screen restores the earlier queue, so its
-      // order is no longer asked for. An older edit's Undo leaves the newer
-      // edit's order on show (its removed rows stay hidden).
-      if (operationId != null && operationId === newestEditOp) {
-        newestEditOp = null;
-        store.reset(deviceId, 'queue');
-      }
-      const cancelled = await http(`${base}/item-action/${encodeURIComponent(operationId)}/cancel`, {}, 'POST');
-      if (cancelled?.ok === false || cancelled?.pending) return cancelled;
-      return send('POST', `${base}/queue/undo`, { operationId }, 'undo');
+    undo: (operationId) => {
+      const run = async () => {
+        const cancelled = await http(`${base}/item-action/${encodeURIComponent(operationId)}/cancel`, {}, 'POST');
+        if (cancelled?.ok === false || cancelled?.pending) return cancelled;
+        return send('POST', `${base}/queue/undo`, { operationId }, 'undo');
+      };
+      const index = operationId != null ? editLog.findIndex((e) => e.operationId === operationId) : -1;
+      // Not a logged queue edit (a Play now's Undo, or one past the log): sent as is.
+      if (index < 0) return run();
+      // An Undo of a queue edit is the newest queue intent: its row is back at
+      // once and any later edit still holds; it closes on the screen's report
+      // of that order. A screen that refuses (a later edit already applied:
+      // UNDO_SUPERSEDED) contradicts it, which puts its order back with words.
+      const value = undoTarget(index);
+      const result = run();
+      store.open(deviceId, 'queue', {
+        ...CONTROL_SPECS.queue,
+        value,
+        send: () => result.then((r) => {
+          if (r?.ok === false) {
+            const error = new Error(r.reason ?? r.code ?? 'undo-refused');
+            if (r.code) error.code = r.code;
+            throw error;
+          }
+          return r;
+        }),
+      }).catch(() => { /* the Undo's caller gets `result` itself */ });
+      return result;
     },
 
     position: {
@@ -607,7 +645,7 @@ export function createRemoteSessionController({
       playNext: (input) => queueChange(() => send('POST', `${base}/queue/play-next`, { contentId: input.contentId, ...normalizePlaybackQuality(input) }, 'queue.playNext')),
       addUpNext: (input) => queueChange(() => send('POST', `${base}/queue/add-up-next`, { contentId: input.contentId, ...normalizePlaybackQuality(input) }, 'queue.addUpNext')),
       add: (input) => {
-        newestEditOp = null;
+        editLog = [];
         store.reset(deviceId, 'queue');
         const observation = observeQueueAdd(input);
         const request = send(
