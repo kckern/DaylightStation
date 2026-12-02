@@ -805,6 +805,84 @@ describe('ContentCombobox (hook wiring)', () => {
     });
   });
 
+  // 2026-12-02: a scope that found nothing shows what the same words found
+  // elsewhere, under its own heading, as ordinary rows of the keyboard model.
+  describe('cross-scope matches', () => {
+    const film = { id: 'plex:656443', title: "Donald's Snow Fight", source: 'plex', type: 'movie', itemType: 'leaf' };
+    const crossHook = ({ highlight = { idx: -1, userNavigated: false }, searching = false, pending = [] } = {}) => makeHook({
+      state: { ...initialState(''), mode: Modes.SEARCH, search: "donald's snow", results: [], highlight },
+      scopeEmpty: true,
+      searchSettled: true,
+      widenSearch: vi.fn(),
+      crossScope: {
+        active: true, searching, pending, items: [film],
+        groups: [{ key: 'video-movies', label: 'Movies', count: 1 }],
+      },
+    });
+    const heading = ({ groups, scopedCount }) => `Not in Music — found in ${groups.map((g) => g.label).join(', ')} (${scopedCount})`;
+
+    it('threads crossScopeOnEmpty and describeCrossScope into the hook', () => {
+      currentHook = crossHook();
+      const describeCrossScope = () => [];
+      renderCombobox({ scopeLabel: 'Music', widenOnEmpty: 'offer', crossScopeOnEmpty: true, describeCrossScope });
+      expect(hookArgs.crossScopeOnEmpty).toBe(true);
+      expect(hookArgs.describeCrossScope).toBe(describeCrossScope);
+    });
+
+    it('keeps the scope-empty line and Search everything, then the matches under their heading', () => {
+      currentHook = crossHook();
+      renderCombobox({ scopeLabel: 'Music', widenOnEmpty: 'offer', crossScopeOnEmpty: true, crossScopeTitle: heading });
+      expect(screen.getByTestId('combobox-scope-empty')).toHaveTextContent('Nothing for “donald\'s snow” in Music');
+      expect(screen.getByTestId('combobox-widen')).toBeInTheDocument();
+      expect(screen.getByTestId('combobox-cross-scope-heading')).toHaveTextContent('Not in Music — found in Movies (0)');
+      expect(screen.getByTestId('combobox-option-plex:656443')).toHaveTextContent("Donald's Snow Fight");
+    });
+
+    it('the matches are keyboard rows after Search everything; Enter on one picks it', () => {
+      currentHook = crossHook({ highlight: { idx: 1, userNavigated: true } });
+      renderCombobox({ scopeLabel: 'Music', widenOnEmpty: 'offer', crossScopeOnEmpty: true, crossScopeTitle: heading });
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowDown' });
+      expect(currentHook.dispatch).toHaveBeenCalledWith({ type: 'ARROW', dir: 1, itemCount: 2 });
+      expect(screen.getByTestId('combobox-option-plex:656443')).toHaveAttribute('data-highlighted', 'true');
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+      expect(currentHook.select).toHaveBeenCalledWith(film);
+      expect(currentHook.widenSearch).not.toHaveBeenCalled();
+    });
+
+    it('clicking a match picks it', () => {
+      currentHook = crossHook();
+      renderCombobox({ scopeLabel: 'Music', widenOnEmpty: 'offer', crossScopeOnEmpty: true, crossScopeTitle: heading });
+      fireEvent.click(screen.getByTestId('combobox-option-plex:656443'));
+      expect(currentHook.select).toHaveBeenCalledWith(film);
+    });
+
+    it('reports the words in the box to the host (onSearchTextChange)', () => {
+      currentHook = crossHook();
+      const onSearchTextChange = vi.fn();
+      renderCombobox({ onSearchTextChange });
+      expect(onSearchTextChange).toHaveBeenLastCalledWith("donald's snow");
+      currentHook = makeHook({ state: { ...initialState(''), mode: Modes.SEARCH, search: '' } });
+      renderCombobox({ onSearchTextChange });
+      expect(onSearchTextChange).toHaveBeenLastCalledWith('');
+    });
+
+    it('the matches go through transformResults as a cross-scope list (editions, habits)', () => {
+      currentHook = crossHook({ searching: true, pending: ['abs'] });
+      const other = { ...film, id: 'plex:1', title: 'Picked before' };
+      const transformResults = vi.fn((items, opts) => (opts?.crossScope ? [other, ...items] : items));
+      renderCombobox({ scopeLabel: 'Music', widenOnEmpty: 'offer', crossScopeOnEmpty: true, crossScopeTitle: heading, transformResults });
+      expect(transformResults).toHaveBeenCalledWith([film], { query: "donald's snow", searching: true, crossScope: true });
+      const rows = screen.getByTestId('combobox-cross-scope').querySelectorAll('[data-testid^="combobox-option-"]');
+      expect([...rows].map((row) => row.getAttribute('data-testid'))).toEqual(['combobox-option-plex:1', 'combobox-option-plex:656443']);
+    });
+
+    it('while other places are still answering, says how many quietly', () => {
+      currentHook = crossHook({ searching: true, pending: ['abs', 'files', 'singalong'] });
+      renderCombobox({ scopeLabel: 'Music', widenOnEmpty: 'offer', crossScopeOnEmpty: true, crossScopeTitle: heading });
+      expect(screen.getByTestId('combobox-cross-scope-pending')).toHaveTextContent('Still looking in 3 sources');
+    });
+  });
+
   // Owner ruling 2026-11-27: the EMPTY box shows Continue and recent searches
   // instead of "Type to search", as rows of the keyboard model.
   describe('idle (empty box) recents', () => {

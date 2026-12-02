@@ -49,7 +49,8 @@ function ShellInner() {
     // A start-page Find area: the one search, already narrowed to that scope.
     // The header's box when it is on screen, else the sheet (keeping the scope).
     openSearchIn: (scopeKey) => {
-      if (typeof scopeKey === 'string' && scopeKey) setScopeKey?.(scopeKey);
+      // For the words typed next: it holds through clearing any words still in the box.
+      if (typeof scopeKey === 'string' && scopeKey) setScopeKey?.(scopeKey, { forNextWords: true });
       const input = searchInputRef.current;
       if (input?.getClientRects().length) { input.focus(); return; }
       setSearchAddTo(null);

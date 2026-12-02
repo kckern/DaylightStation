@@ -18,8 +18,18 @@ import {
   dirExists,
   fileExists,
   getFileStats,
-  findMediaFileByPrefix
+  findMediaFileByPrefix,
+  loadYamlFromPathAsync
 } from '#system/utils/FileIO.mjs';
+
+// Search reads an in-memory index of every talk, song and poem's searchable
+// fields instead of the files. It used to parse every talk and every song per
+// keystroke, with a directory scan per song to find its file: ~2,100
+// synchronous file calls per keystroke, which on the data mount held the event
+// loop for seconds while every other source waited (2026-12-02: an everything
+// search sat 6-9 s). Reused this long; an older index is served while the next
+// one builds. Content added on disk shows up within it.
+const SEARCH_INDEX_TTL_MS = 10 * 60 * 1000;
 
 // Threshold for considering an item "watched" (90%)
 const WATCHED_THRESHOLD = 90;
@@ -265,6 +275,7 @@ export class LocalContentAdapter {
     // Filesystem-backed scripture resolution is supplied by composition. This
     // keeps this adapter from reaching into the readalong adapter directly.
     this.scriptureResolver = config.scriptureResolver || null;
+    this.logger = config.logger || null;
     this._durationCache = new Map();
   }
 
@@ -1471,6 +1482,10 @@ export class LocalContentAdapter {
   /**
    * Search local content (talks, hymns, poems).
    * Scriptures use reference parsing, not text search.
+   *
+   * Matches are read from the search index (see SEARCH_INDEX_TTL_MS), so a
+   * keystroke reads no files until something matches; only the matches are
+   * built.
    * @param {Object} query
    * @param {string} query.text - Search text (min 2 chars)
    * @param {string} [query.mediaType] - Filter by media type
@@ -1481,31 +1496,35 @@ export class LocalContentAdapter {
     if (!text || text.length < 2) return { items: [], total: 0 };
 
     const searchLower = text.toLowerCase();
+    const index = await this._searchIndex();
     const results = [];
+    const room = () => results.length < take;
 
-    // Search talks (by title, speaker in metadata)
+    // Talks (by title or speaker), then hymns and primary songs (by number
+    // prefix or title), then poems (by title or author).
     if (!mediaType || mediaType === 'video') {
-      const talkResults = await this._searchTalks(searchLower, take - results.length);
-      results.push(...talkResults);
+      for (const talk of index.talks) {
+        if (!room()) break;
+        if (!talk.title.includes(searchLower) && !talk.speaker.includes(searchLower)) continue;
+        const item = await this._getTalk(talk.talkPath);
+        if (item) results.push(item);
+      }
     }
-
-    // Search hymns (by title, number)
     if (!mediaType || mediaType === 'audio') {
-      if (results.length < take) {
-        const hymnResults = await this._searchSongs('hymn', searchLower, take - results.length);
-        results.push(...hymnResults);
+      for (const collection of ['hymn', 'primary']) {
+        for (const song of index.songs[collection]) {
+          if (!room()) break;
+          const numberMatch = song.number === searchLower || song.number.startsWith(searchLower);
+          if (!numberMatch && !song.title.includes(searchLower)) continue;
+          const item = await this._indexedItem(index, `${collection}:${song.number}`, () => this._getSong(collection, song.number));
+          if (item) results.push(item);
+        }
       }
-
-      // Search primary songs
-      if (results.length < take) {
-        const primaryResults = await this._searchSongs('primary', searchLower, take - results.length);
-        results.push(...primaryResults);
-      }
-
-      // Search poems (by title, author)
-      if (results.length < take) {
-        const poemResults = await this._searchPoems(searchLower, take - results.length);
-        results.push(...poemResults);
+      for (const poem of index.poems) {
+        if (!room()) break;
+        if (!poem.title.includes(searchLower) && !poem.author.includes(searchLower)) continue;
+        const item = await this._indexedItem(index, `poem:${poem.localId}`, () => this._getPoem(poem.localId));
+        if (item) results.push(item);
       }
     }
 
@@ -1513,208 +1532,148 @@ export class LocalContentAdapter {
   }
 
   /**
-   * Search talks by title and speaker
-   * @param {string} searchText - Lowercase search text
-   * @param {number} limit - Max results
-   * @returns {Promise<Array>}
+   * Build the search index ahead of the first search (called once at boot).
+   * Waits for a build already under way rather than the index it replaces.
+   * @returns {Promise<{entries: number}>}
+   */
+  async prepareSearch() {
+    const index = await (this._searchIndexState?.building ?? this._searchIndex());
+    return { entries: index.talks.length + index.songs.hymn.length + index.songs.primary.length + index.poems.length };
+  }
+
+  /**
+   * The search index (see SEARCH_INDEX_TTL_MS). One build at a time, shared by
+   * every caller; a stale index is served while its replacement builds.
    * @private
    */
-  async _searchTalks(searchText, limit) {
-    if (limit <= 0) return [];
+  _searchIndex() {
+    const state = this._searchIndexState ?? {};
+    if (state.index && Date.now() - state.builtAt < SEARCH_INDEX_TTL_MS) {
+      return Promise.resolve(state.index);
+    }
+    if (!state.building) {
+      const stale = Boolean(state.index);
+      const building = this._buildSearchIndex().then((index) => {
+        this._searchIndexState = { index, builtAt: Date.now(), building: null };
+        return index;
+      }, (error) => {
+        this._searchIndexState = { ...this._searchIndexState, building: null };
+        this.logger?.warn?.('local-content.search-index.failed', { error: error?.message || String(error), stale });
+        throw error;
+      });
+      // A rebuild behind a served index has no caller waiting on it.
+      building.catch(() => {});
+      this._searchIndexState = { ...state, building };
+      return stale ? Promise.resolve(state.index) : building;
+    }
+    return state.index ? Promise.resolve(state.index) : state.building;
+  }
 
-    const basePath = path.resolve(this.dataPath, 'readalong', 'talks');
-    const mediaBasePath = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
-    const results = [];
+  /**
+   * A matched song or poem, built once per index (neither carries progress).
+   * Talks are built per search: they carry watch progress.
+   * @private
+   */
+  _indexedItem(index, key, build) {
+    if (!index.items.has(key)) index.items.set(key, build().catch(() => null));
+    return index.items.get(key);
+  }
 
-    if (!dirExists(basePath)) return [];
+  /**
+   * Read every talk, song and poem's searchable fields once. The YAML reads are
+   * asynchronous, so a build never holds the event loop.
+   * @private
+   */
+  async _buildSearchIndex() {
+    const readFields = async (dir, files) => Promise.all(files.map((file) =>
+      loadYamlFromPathAsync(path.join(dir, file)).catch(() => null)
+    ));
+    // A folder that cannot be read (gone mid-scan, permissions) is left out;
+    // the rest of the index is still built.
+    const scan = (folder, list) => {
+      try {
+        return list();
+      } catch (error) {
+        this.logger?.warn?.('local-content.search-index.folder-skipped', { folder, error: error?.message || String(error) });
+        return [];
+      }
+    };
+    const lower = (value) => String(value || '').toLowerCase();
 
-    try {
-      // Helper to search a conference folder
-      // Every talk is a SYNC YAML load+parse — hundreds back-to-back block
-      // the event loop for seconds, starving every concurrent adapter's HTTP
-      // response into a false timeout (2026-07-14 "bluey" no-results). Yield
-      // every 20 files so the loop breathes; total work unchanged.
-      let scanned = 0;
-      const searchFolder = async (folderId, folderPath) => {
-        if (results.length >= limit) return;
-
-        const talkFiles = listYamlFiles(folderPath);
-        for (const talkId of talkFiles) {
-          if (results.length >= limit) break;
-          if (++scanned % 20 === 0) {
-            await new Promise((resolve) => setImmediate(resolve));
-          }
-
-          const talkPath = `${folderId}/${talkId}`;
-          const metadata = loadContainedYaml(basePath, talkPath);
-          if (!metadata) continue;
-
-          const title = (metadata.title || '').toLowerCase();
-          const speaker = (metadata.speaker || '').toLowerCase();
-
-          if (title.includes(searchText) || speaker.includes(searchText)) {
-            const item = await this._getTalk(talkPath);
-            if (item) results.push(item);
-          }
-        }
-      };
-
-      // Search nested structure (series → conferences)
+    // Talks: the conference folders under series folders (from the media
+    // tree), then the flat conference folders of the data tree.
+    const talks = [];
+    const talksBase = path.resolve(this.dataPath, 'readalong', 'talks');
+    const talkFolders = [];
+    if (dirExists(talksBase)) {
+      const mediaBasePath = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
       if (dirExists(mediaBasePath)) {
-        const seriesEntries = listEntries(mediaBasePath);
         const conferencePattern = /^[a-z]+\d{6}$/i;
-
-        for (const entry of seriesEntries) {
-          if (results.length >= limit) break;
+        for (const entry of scan(mediaBasePath, () => listEntries(mediaBasePath))) {
           if (entry.startsWith('.') || entry.startsWith('_')) continue;
-
           const entryPath = path.join(mediaBasePath, entry);
-          if (!getFileStats(entryPath).isDirectory()) continue;
-
-          // Check if series folder (contains conferences)
-          const subEntries = listEntries(entryPath);
-          const isSeriesFolder = subEntries.some(e => conferencePattern.test(e));
-
-          if (isSeriesFolder) {
-            // Search each conference subfolder
-            for (const confEntry of subEntries) {
-              if (results.length >= limit) break;
-              if (!conferencePattern.test(confEntry)) continue;
-
-              const confDataPath = path.join(basePath, entry, confEntry);
-              if (dirExists(confDataPath)) {
-                await searchFolder(`${entry}/${confEntry}`, confDataPath);
-              }
-            }
+          if (!scan(entryPath, () => [getFileStats(entryPath)])[0]?.isDirectory()) continue;
+          const subEntries = scan(entryPath, () => listEntries(entryPath));
+          if (!subEntries.some((e) => conferencePattern.test(e))) continue;
+          for (const confEntry of subEntries) {
+            if (!conferencePattern.test(confEntry)) continue;
+            const confDataPath = path.join(talksBase, entry, confEntry);
+            if (dirExists(confDataPath)) talkFolders.push({ folderId: `${entry}/${confEntry}`, folderPath: confDataPath });
           }
         }
       }
-
-      // Search flat conference folders in data path
-      const dataEntries = readDirectory(basePath, { withFileTypes: true });
-      for (const e of dataEntries) {
-        if (results.length >= limit) break;
+      for (const e of scan(talksBase, () => readDirectory(talksBase, { withFileTypes: true }))) {
         if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('_')) continue;
-
-        const folderPath = path.join(basePath, e.name);
-        await searchFolder(e.name, folderPath);
+        talkFolders.push({ folderId: e.name, folderPath: path.join(talksBase, e.name) });
       }
-    } catch (err) {
-      // Ignore errors, return what we found
+    }
+    for (const { folderId, folderPath } of talkFolders) {
+      const files = scan(folderPath, () => listYamlFiles(folderPath, { stripExtension: false }));
+      const metadata = await readFields(folderPath, files);
+      files.forEach((file, i) => {
+        if (!metadata[i]) return;
+        talks.push({
+          talkPath: `${folderId}/${file.replace(/\.ya?ml$/, '')}`,
+          title: lower(metadata[i].title),
+          speaker: lower(metadata[i].speaker),
+        });
+      });
     }
 
-    return results;
-  }
-
-  /**
-   * Search songs by title and number
-   * @param {string} collection - 'hymn' or 'primary'
-   * @param {string} searchText - Lowercase search text
-   * @param {number} limit - Max results
-   * @returns {Promise<Array>}
-   * @private
-   */
-  async _searchSongs(collection, searchText, limit) {
-    if (limit <= 0) return [];
-
-    const basePath = path.resolve(this.dataPath, 'singalong', collection);
-    const results = [];
-
-    try {
-      const files = listYamlFiles(basePath);
-
-      let scanned = 0;
-      for (const file of files) {
-        if (results.length >= limit) break;
-        // Sync YAML loads block the event loop — yield periodically (see
-        // _searchTalks).
-        if (++scanned % 20 === 0) {
-          await new Promise((resolve) => setImmediate(resolve));
-        }
-
-        // Extract number from filename
-        const match = file.match(/^0*(\d+)/);
-        if (!match) continue;
-
-        const number = match[1];
-
-        // Check if search matches number directly
-        if (number === searchText || number.startsWith(searchText)) {
-          const item = await this._getSong(collection, number);
-          if (item) results.push(item);
-          continue;
-        }
-
-        // Load metadata to search title
-        const metadata = loadYamlByPrefix(basePath, number);
-        if (!metadata) continue;
-
-        const title = (metadata.title || '').toLowerCase();
-        if (title.includes(searchText)) {
-          const item = await this._getSong(collection, number);
-          if (item) results.push(item);
-        }
-      }
-    } catch (err) {
-      // Ignore errors
+    // Songs: the number from the file name, the title from the file.
+    const songs = { hymn: [], primary: [] };
+    for (const collection of Object.keys(songs)) {
+      const basePath = path.resolve(this.dataPath, 'singalong', collection);
+      const files = scan(basePath, () => listYamlFiles(basePath, { stripExtension: false }))
+        .map((file) => ({ file, match: file.match(/^0*(\d+)/) }))
+        .filter(({ match }) => match);
+      const metadata = await readFields(basePath, files.map(({ file }) => file));
+      files.forEach(({ match }, i) => {
+        songs[collection].push({ number: match[1], title: lower(metadata[i]?.title) });
+      });
     }
 
-    return results;
-  }
-
-  /**
-   * Search poems by title and author
-   * @param {string} searchText - Lowercase search text
-   * @param {number} limit - Max results
-   * @returns {Promise<Array>}
-   * @private
-   */
-  async _searchPoems(searchText, limit) {
-    if (limit <= 0) return [];
-
-    const basePath = path.resolve(this.dataPath, 'poetry');
-    const results = [];
-
-    if (!dirExists(basePath)) return [];
-
-    try {
-      const collections = readDirectory(basePath, { withFileTypes: true })
-        .filter(e => e.isDirectory())
-        .map(e => e.name);
-
-      let scanned = 0;
-      for (const collection of collections) {
-        if (results.length >= limit) break;
-
-        const collectionPath = path.join(basePath, collection);
-        const files = listYamlFiles(collectionPath);
-
-        for (const file of files) {
-          if (results.length >= limit) break;
-          // Sync YAML loads block the event loop — yield periodically (see
-          // _searchTalks).
-          if (++scanned % 20 === 0) {
-            await new Promise((resolve) => setImmediate(resolve));
-          }
-
-          const localId = `${collection}/${file}`;
-          const metadata = loadContainedYaml(basePath, localId);
-          if (!metadata) continue;
-
-          const title = (metadata.title || '').toLowerCase();
-          const author = (metadata.author || '').toLowerCase();
-
-          if (title.includes(searchText) || author.includes(searchText)) {
-            const item = await this._getPoem(localId);
-            if (item) results.push(item);
-          }
-        }
+    // Poems: where poems are read from (_getPoem), one folder per collection.
+    const poems = [];
+    const poemsBase = path.resolve(this.dataPath, 'readalong', 'poetry');
+    if (dirExists(poemsBase)) {
+      for (const e of scan(poemsBase, () => readDirectory(poemsBase, { withFileTypes: true }))) {
+        if (!e.isDirectory()) continue;
+        const collectionPath = path.join(poemsBase, e.name);
+        const files = scan(collectionPath, () => listYamlFiles(collectionPath, { stripExtension: false }));
+        const metadata = await readFields(collectionPath, files);
+        files.forEach((file, i) => {
+          if (!metadata[i]) return;
+          poems.push({
+            localId: `${e.name}/${file.replace(/\.ya?ml$/, '')}`,
+            title: lower(metadata[i].title),
+            author: lower(metadata[i].author),
+          });
+        });
       }
-    } catch (err) {
-      // Ignore errors
     }
 
-    return results;
+    return { talks, songs, poems, items: new Map() };
   }
 
   /**

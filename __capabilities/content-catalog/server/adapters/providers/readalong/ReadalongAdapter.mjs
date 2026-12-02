@@ -662,6 +662,25 @@ export class ReadalongAdapter {
   }
 
   /**
+   * Read the scripture search cache (chapter list and headings) ahead of the
+   * first search (called once at boot), with the version search uses by
+   * default.
+   * @returns {Promise<{entries: number}>}
+   */
+  async prepareSearch() {
+    const scriptureDataPath = path.join(this.dataPath, 'scripture');
+    if (!dirExists(scriptureDataPath)) return { entries: 0 };
+    const manifest = this._loadManifest('scripture');
+    const resolver = await this._loadResolver('scripture');
+    if (!resolver?.prepareSearch) return { entries: 0 };
+    const { chapters } = await resolver.prepareSearch(scriptureDataPath, {
+      version: 'nirv',
+      defaults: manifest?.defaults || {},
+    });
+    return { entries: chapters };
+  }
+
+  /**
    * Resolve playable items from a local ID.
    * For volumes with a manifest resolver, returns items based on bookmark tracking.
    * @param {string} localId - Item or collection/folder ID

@@ -37,6 +37,11 @@ const SEARCH_BATCH_ENDPOINT = '/api/v1/content/query/search';
 const BATCH_TAKE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZE = 21;
+// A picked scope that settles with this many results or fewer also looks
+// everywhere else in the background (crossScopeOnEmpty).
+export const CROSS_SCOPE_FEW = 2;
+const EMPTY_ITEMS = Object.freeze([]);
+const NOOP = () => {};
 
 /** Check if the browser supports Server-Sent Events. */
 function supportsSSE() {
@@ -108,10 +113,21 @@ function ancestorToCrumb(crumb, fallbackSource) {
  *   in that scope, `scopeEmpty` turns true, and only `widenSearch()` widens it.
  *   2026-11-27: Books › Scripture found nothing for "Nephi" and silently
  *   showed results from everywhere, which read as "the filter does nothing".
+ * @param {boolean} [args.crossScopeOnEmpty=false] - 'offer' mode only: when the
+ *   picked scope settles with no results or very few (CROSS_SCOPE_FEW), run the
+ *   same words catalog-wide (`fallbackSearchParams`) in the background on a
+ *   second stream and report its matches as `crossScope` — never mixed into
+ *   the scope's own results, so the surface can label them ("Not in Music —
+ *   found in Movies"). 2026-12-02: a film searched under a Music scope picked
+ *   hours earlier came back empty twice.
+ * @param {(items: object[]) => {key: string, label: string, count: number}[]} [args.describeCrossScope]
+ *   - which scopes the background matches belong to (the surface knows its
+ *   scopes); reported as `crossScope.groups` and in `search.cross-scope-found`.
  */
 export function useContentCombobox({
   value, onChange, searchParams = '', fallbackSearchParams, scopeKey, scopeLabel,
   widenOnEmpty = 'auto',
+  crossScopeOnEmpty = false, describeCrossScope = null,
   appResults = false, selectContainers = false, allowFreeform = true, logApp = 'admin', retainQueryOnEscape = false,
   // Media: closing the list never throws the query away — clicking elsewhere,
   // Tab, Escape, or opening a result. Reopening shows the same words and the
@@ -196,6 +212,12 @@ export function useContentCombobox({
     retry: retryStream,
     cancel: cancelStream = () => {},
   } = useStreamingSearch(SEARCH_STREAM_ENDPOINT, searchParams);
+  // The background catalog-wide lookup for a scope that found little
+  // (crossScopeOnEmpty). Its own stream, so the scope's results, settle and
+  // recovery ladder are untouched by it.
+  const crossStream = useStreamingSearch(SEARCH_STREAM_ENDPOINT, fallbackSearchParams ?? '');
+  const cancelCrossStream = crossStream.cancel ?? NOOP;
+  const [crossScopeText, setCrossScopeText] = useState(null);
 
   const [batchResults, setBatchResults] = useState([]);
   const [batchLoading, setBatchLoading] = useState(false);
@@ -277,9 +299,10 @@ export function useContentCombobox({
     searchAttemptRef.current = null;
     setFellBackToAll(false);
     setScopeEmpty(false);
-    if (supportsSSE()) cancelStream();
+    setCrossScopeText(null);
+    if (supportsSSE()) { cancelStream(); cancelCrossStream(); }
     else clearBatchSearch();
-  }, [cancelStream, clearBatchSearch]);
+  }, [cancelStream, cancelCrossStream, clearBatchSearch]);
 
   const handleInput = useCallback((text) => {
     // The debounced transport cannot be the boundary of intent ownership: a
@@ -715,6 +738,9 @@ export function useContentCombobox({
     current.widened = true;
     setScopeEmpty(false);
     setFellBackToAll(true);
+    // The wide search shows everything itself; the background lookup is done.
+    setCrossScopeText(null);
+    cancelCrossStream();
     log.info('search.widened-by-user', {
       textLength: current.text.length,
       scopeKey: scopeKey ?? null,
@@ -725,7 +751,70 @@ export function useContentCombobox({
     });
     if (supportsSSE()) streamSearch(current.text, fallbackSearchParams, { preserveFailures: true });
     else doBatchSearch(current.text, fallbackSearchParams);
-  }, [fallbackSearchParams, scopeKey, scopeLabel, streamSearch, doBatchSearch, log]);
+  }, [fallbackSearchParams, scopeKey, scopeLabel, streamSearch, doBatchSearch, cancelCrossStream, log]);
+
+  // ── Cross-scope lookup (crossScopeOnEmpty) ──
+  // A picked scope that settled with nothing, or with very little, looks
+  // everywhere else in the background. The scope stays as it is (its results,
+  // its "Nothing in ‹scope›" line and the Search everything offer); what the
+  // wider search finds is reported apart, as `crossScope`, for the surface to
+  // show under its own heading. An errored source is retried in scope first
+  // (rung 1 above) before this runs.
+  const startCrossStream = crossStream.search ?? NOOP;
+  useEffect(() => {
+    if (!crossScopeOnEmpty || widenOnEmpty !== 'offer' || !supportsSSE()) return;
+    if (!searchSettled || searchAttemptRef.current !== attempt) return;
+    if (fallbackSearchParams == null || searchParams === fallbackSearchParams) return;
+    if (attempt.crossScoped || attempt.widened) return;
+    if ((sourceErrors || []).length > 0 && !attempt.retried) return;
+    const found = Math.max(rawResults.length, rawResultCount);
+    if (found > CROSS_SCOPE_FEW) return;
+    attempt.crossScoped = true;
+    attempt.crossStartedAt = Date.now();
+    setCrossScopeText(attempt.text);
+    log.info('search.cross-scope-started', {
+      textLength: attempt.text.length, scopeKey: scopeKey ?? null, scopeLabel: scopeLabel ?? null, scopedCount: found,
+    });
+    startCrossStream(attempt.text, fallbackSearchParams);
+  }, [
+    crossScopeOnEmpty, widenOnEmpty, attempt, searchSettled, fallbackSearchParams, searchParams, sourceErrors,
+    rawResults, rawResultCount, scopeKey, scopeLabel, startCrossStream, log,
+  ]);
+
+  const crossScopeActive = crossScopeText != null && !!attempt && attempt.crossScoped && attempt.text === crossScopeText;
+  const crossItems = useMemo(() => {
+    if (!crossScopeActive) return EMPTY_ITEMS;
+    const shown = new Set(rawResults.map((item) => item?.id));
+    return (crossStream.results ?? EMPTY_ITEMS).filter((item) => !shown.has(item?.id));
+  }, [crossScopeActive, crossStream.results, rawResults]);
+  const crossGroups = useMemo(
+    () => (crossItems.length > 0 && describeCrossScope ? describeCrossScope(crossItems) : EMPTY_ITEMS),
+    [crossItems, describeCrossScope],
+  );
+  const crossSearching = crossScopeActive && crossStream.isSearching;
+  useEffect(() => {
+    if (!crossScopeActive || crossSearching || !attempt || attempt.crossLogged) return;
+    attempt.crossLogged = true;
+    const payload = {
+      textLength: attempt.text.length,
+      scopeKey: scopeKey ?? null,
+      scopeLabel: scopeLabel ?? null,
+      total: crossItems.length,
+      scopes: crossGroups,
+      failedSources: (crossStream.sourceErrors || []).map((e) => e.source),
+      ms: attempt.crossStartedAt ? Date.now() - attempt.crossStartedAt : null,
+    };
+    if (crossItems.length > 0) log.info('search.cross-scope-found', payload);
+    else log.info('search.cross-scope-none', payload);
+  }, [crossScopeActive, crossSearching, attempt, crossItems, crossGroups, crossStream.sourceErrors, scopeKey, scopeLabel, log]);
+  const crossPendingKey = crossScopeActive ? (crossStream.pending ?? EMPTY_ITEMS).join(',') : '';
+  const crossScope = useMemo(() => ({
+    active: crossScopeActive,
+    searching: crossSearching,
+    items: crossItems,
+    groups: crossGroups,
+    pending: crossPendingKey ? crossPendingKey.split(',') : EMPTY_ITEMS,
+  }), [crossScopeActive, crossSearching, crossItems, crossGroups, crossPendingKey]);
 
   // `visibleResults`: the list as the person sees it, when the surface reorders
   // or collapses results (transformResults). The highlight indexes THAT list,
@@ -850,6 +939,9 @@ export function useContentCombobox({
     // everywhere when the person asks.
     scopeEmpty: scopeEmpty && searchSettled,
     widenSearch,
+    // crossScopeOnEmpty: what the same words found outside the picked scope,
+    // `{ active, searching, items, groups: [{key, label, count}], pending }`.
+    crossScope,
     // Flag truncation so the UI can offer a "refine your search" affordance
     // (audit S6 / F6). Two independent caps can bite: the machine caps every
     // transport's results at RENDER_CAP (the SSE stream is otherwise uncapped

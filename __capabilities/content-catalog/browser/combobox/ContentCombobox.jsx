@@ -60,6 +60,8 @@ const TYPE_ICONS = {
 };
 
 const OPTION_CLASS = 'content-combobox-option';
+// The most background (cross-scope) matches listed when the host sets no collapseAt.
+const RENDER_CROSS_MAX = 8;
 const SCROLL_DURATION_MS = Number.parseFloat(DS_TOKENS.motion.fast);
 
 function getIcon(item) {
@@ -127,6 +129,18 @@ class PickerScrollAnchor extends Component {
  * @param {'auto'|'offer'} [props.widenOnEmpty] - passthrough (see the hook). 'offer':
  *   an empty picked scope reads "Nothing for “words” in ‹label›" with one keyboard
  *   row, "Search everything", instead of widening on its own.
+ * @param {boolean} [props.crossScopeOnEmpty] - passthrough ('offer' mode): a scope
+ *   that finds nothing or very little looks everywhere else in the background;
+ *   its matches render under their own heading after Search everything, as rows
+ *   of the keyboard model.
+ * @param {Function} [props.describeCrossScope] - passthrough: names the scopes of
+ *   those matches (`[{key, label, count}]`).
+ *   They go through `transformResults` too, with `{ crossScope: true }`.
+ * @param {({groups, scopedCount, from}) => string} [props.crossScopeTitle] - the
+ *   heading over them; defaults to "Not in ‹scope› — found elsewhere".
+ * @param {(text: string) => void} [props.onSearchTextChange] - told the words in
+ *   the box whenever they change ('' when emptied). Media uses it to let an
+ *   emptied box return its scope to All.
  * @param {boolean} [props.appResults] - passthrough: merge app-registry matches
  * @param {string} [props.logApp] - app name stamped on this combobox's log events
  * @param {string} [props.dropdownClassName] - extra class on the dropdown.
@@ -164,6 +178,10 @@ export function ContentCombobox({
   scopeKey,
   scopeLabel,
   widenOnEmpty = 'auto',
+  crossScopeOnEmpty = false,
+  describeCrossScope = null,
+  crossScopeTitle = null,
+  onSearchTextChange = null,
   idle = null,
   appResults = false,
   renderValue = null,
@@ -194,14 +212,18 @@ export function ContentCombobox({
     openWithSiblings, drill, goUp, goToCrumb, paginate, paginationWindow,
     handleClose, select, commit,
     resolvedTitle, isSearching, pendingSources, sourceErrors, streamError, retrySource, truncatedAt, fellBackToAll, searchState,
-    clearSearch, searchSettled, scopeEmpty, widenSearch,
+    clearSearch, searchSettled, scopeEmpty, widenSearch, crossScope,
   } = useContentCombobox({
     value, onChange, searchParams, fallbackSearchParams, scopeKey, scopeLabel, widenOnEmpty,
+    crossScopeOnEmpty, describeCrossScope,
     appResults, selectContainers, allowFreeform, logApp, retainQueryOnEscape, retainPlayableSelection, retainQueryOnClose,
   });
 
   const mode = state.mode;
   const isBrowse = mode === Modes.BROWSE;
+  const onSearchTextChangeRef = useRef(onSearchTextChange);
+  onSearchTextChangeRef.current = onSearchTextChange;
+  useEffect(() => { onSearchTextChangeRef.current?.(state.search ?? ''); }, [state.search]);
   const isEditing = mode !== Modes.DISPLAY;
   // `transformResults(results, { query, searching })`: callers may reorder or collapse
   // what is shown (Media: collapse editions, then put what this person picked
@@ -222,6 +244,23 @@ export function ContentCombobox({
   // A picked scope that came up empty ('offer'): one row, "Search everything",
   // in the keyboard model like Show all. Arrow onto it, Enter widens.
   const widenIdx = !isBrowse && scopeEmpty && items.length === 0 ? 0 : -1;
+  // What the same words found outside the scope (crossScopeOnEmpty): rows of
+  // the keyboard model after everything above, under their own heading.
+  // The host's transformResults runs on them too (Media: editions once, what
+  // was picked for these words first), told it is the cross-scope list so it
+  // leaves its own list's bookkeeping alone.
+  const crossItems = !isBrowse && crossScope?.active ? (crossScope.items ?? []) : [];
+  const crossShown = (transformResults && crossItems.length
+    ? transformResults(crossItems, { query: state.search ?? '', searching: !!crossScope.searching, crossScope: true })
+    : crossItems
+  ).slice(0, Number.isFinite(collapseAt) ? collapseAt : RENDER_CROSS_MAX);
+  const crossStartIdx = items.length + (showAllIdx >= 0 ? 1 : 0) + (widenIdx >= 0 ? 1 : 0);
+  const crossPending = crossScope?.active && crossScope.searching ? (crossScope.pending ?? []) : [];
+  const crossHeading = crossShown.length > 0
+    ? (crossScopeTitle
+      ? crossScopeTitle({ groups: crossScope.groups ?? [], scopedCount: items.length, from: scopeLabel || 'this scope' })
+      : `Not in ${scopeLabel || 'this scope'} — found elsewhere`)
+    : null;
   const expandResults = (via) => {
     const shownIds = new Set(items.map((item) => item.id));
     const firstNew = allItems.findIndex((item) => !shownIds.has(item.id));
@@ -466,7 +505,7 @@ export function ContentCombobox({
       widenSearch('pointer');
       return;
     }
-    const item = items.find((r) => r.id === val);
+    const item = items.find((r) => r.id === val) ?? crossShown.find((r) => r.id === val);
     if (!item) return;
     if (isContainer(item) && !selectContainers) drill(item);
     else select(item);
@@ -476,7 +515,7 @@ export function ContentCombobox({
   const handleKeyDown = (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      dispatch({ type: 'ARROW', dir: e.key === 'ArrowDown' ? 1 : -1, itemCount: idleActive ? idleCount : items.length + (showAllIdx >= 0 ? 1 : 0) + (widenIdx >= 0 ? 1 : 0) });
+      dispatch({ type: 'ARROW', dir: e.key === 'ArrowDown' ? 1 : -1, itemCount: idleActive ? idleCount : crossStartIdx + crossShown.length });
       return;
     }
     if (e.key === 'ArrowRight') {
@@ -512,6 +551,12 @@ export function ContentCombobox({
     if (e.key === 'Enter' && showAllIdx >= 0 && highlightIdx === showAllIdx) {
       e.preventDefault();
       expandResults('keyboard');
+      return;
+    }
+    if (e.key === 'Enter' && crossShown.length > 0 && highlightIdx >= crossStartIdx) {
+      e.preventDefault();
+      const item = crossShown[highlightIdx - crossStartIdx];
+      if (item) select(item);
       return;
     }
     if (e.key === 'Enter') {
@@ -1171,6 +1216,19 @@ export function ContentCombobox({
                 >
                   <Text size="sm" fw={500}>Show all {allItems.length}</Text>
                 </Combobox.Option>
+              )}
+              {crossShown.length > 0 && (
+                <div className="content-combobox-cross-scope" data-testid="combobox-cross-scope">
+                  <Text size="xs" fw={600} c="dimmed" className="content-combobox-idle-head" data-testid="combobox-cross-scope-heading">
+                    {crossHeading}
+                  </Text>
+                  {crossShown.map((item, j) => renderOption(item, crossStartIdx + j))}
+                </div>
+              )}
+              {crossPending.length > 0 && (
+                <Text size="xs" c="dimmed" className="content-combobox-cross-scope-pending" data-testid="combobox-cross-scope-pending" aria-live="polite">
+                  Still looking in {crossPending.length} source{crossPending.length === 1 ? '' : 's'}…
+                </Text>
               )}
               {showFreeform && (
                 <Combobox.Option value="__freeform__" key="__freeform__" data-testid="freeform-commit-option">

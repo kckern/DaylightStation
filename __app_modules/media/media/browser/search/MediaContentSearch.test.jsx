@@ -211,6 +211,67 @@ describe('MediaContentSearch', () => {
     expect(comboboxProps.scopeLabel).toBe('Ambient');
   });
 
+  // 2026-12-02: a scope that finds nothing looks everywhere else in the
+  // background and names where the matches are; the box names the scope; the
+  // words in the box are reported so emptying it returns the scope to All.
+  it('cross-scope: asks for the background lookup, names scopes, and titles the section', () => {
+    const noteSearchWords = vi.fn();
+    searchContext = {
+      scopes: [
+        { key: 'all', label: 'All', params: 'take=50' },
+        { key: 'music', label: 'Music', params: 'source=plex&plex.libraryId=5' },
+        { key: 'video-movies', label: 'Movies', params: 'source=plex&plex.libraryId=6,12' },
+      ],
+      currentScopeKey: 'music',
+      currentScope: { key: 'music', label: 'Music', params: 'source=plex&plex.libraryId=5' },
+      scopeError: null,
+      setScopeKey: vi.fn(),
+      noteSearchWords,
+    };
+    render(<MediaContentSearch />);
+
+    expect(comboboxProps.crossScopeOnEmpty).toBe(true);
+    const film = { id: 'plex:656443', source: 'plex', metadata: { librarySectionID: 6 } };
+    const groups = comboboxProps.describeCrossScope([film]);
+    expect(groups).toEqual([{ key: 'video-movies', label: 'Movies', count: 1 }]);
+    expect(comboboxProps.crossScopeTitle({ groups, scopedCount: 0, from: 'Music' })).toBe('Not in Music — found in Movies');
+    expect(comboboxProps.placeholder).toBe('Search Music…');
+    comboboxProps.onSearchTextChange('');
+    expect(noteSearchWords).toHaveBeenCalledWith('');
+  });
+
+  it('cross-scope rows: editions collapse, no link card, and the list on screen is left alone', () => {
+    linkResult = { ...linkResult, item: { id: 'share-link:abc', title: 'A link' } };
+    searchContext = {
+      scopes: [{ key: 'all', label: 'All', params: 'take=50' }, { key: 'music', label: 'Music', params: 'source=plex&plex.libraryId=5' }],
+      currentScopeKey: 'music',
+      currentScope: { key: 'music', label: 'Music', params: 'source=plex&plex.libraryId=5' },
+      scopeError: null,
+      setScopeKey: vi.fn(),
+    };
+    render(<MediaContentSearch />);
+    // The box holds the words, so the link card would lead the main list.
+    fireEvent.input(screen.getByTestId('mock-search-input'), { target: { value: 'persuasion' } });
+    const editions = [
+      { id: 'plex:1', title: 'Persuasion', type: 'movie', year: 1995 },
+      { id: 'plex:2', title: 'Persuasion', type: 'movie', year: 1995 },
+    ];
+    expect(comboboxProps.transformResults(editions, { query: 'persuasion', searching: false, crossScope: true }).map((r) => r.id))
+      .toEqual(['plex:1']);
+  });
+
+  it('the box reads "Search media…" in the catalog-wide scope', () => {
+    searchContext = {
+      scopes: [{ key: 'all', label: 'All', params: '' }],
+      currentScopeKey: 'all',
+      currentScope: { key: 'all', label: 'All', params: '' },
+      scopeError: null,
+      setScopeKey: vi.fn(),
+    };
+    render(<MediaContentSearch />);
+    expect(comboboxProps.placeholder).toBe('Search media…');
+  });
+
   it('D5: falls back to an empty-string fallbackSearchParams when scopes[0] carries no params key', () => {
     searchContext = {
       scopes: [{ key: 'all', label: 'All' }], // no `params` key at all
