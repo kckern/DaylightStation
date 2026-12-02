@@ -290,7 +290,8 @@ describe('laps (2026-11-23 night)', () => {
     expect(proj(plan, state).recommended.passageId).toBe('p3');
   });
   it('the Gold lap is interleaved (A, B, A+B, C, D, C+D) and only starts after piece Silver', () => {
-    const plan = planOf(4);
+    // With the overnight Gold hold on (off by default).
+    const plan = createCoachPlan({ ...planOf(4), certification: { ...OLD_SILVER_POLICY, goldHoldOvernight: true } });
     let state = bronze(undefined, plan, ['p1', 'p2', 'p3', 'p4']);
     expect(proj(plan, state).piece.nextPassageId).toBeNull();
     state = silverAll(state, plan, ['join:p1:p2', 'join:p3:p4', 'join:p1:p4']);

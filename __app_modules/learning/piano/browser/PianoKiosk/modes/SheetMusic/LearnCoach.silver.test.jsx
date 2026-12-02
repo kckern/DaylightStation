@@ -16,7 +16,7 @@ vi.mock('../Exercises/ScorePassage.jsx', () => ({ default: () => <div>Passage mu
 vi.mock('./LearnLab.jsx', () => ({ default: (props) => { h.lab = props; useEffect(() => { h.mounts += 1; }, []); return <div>Drill surface{props.ceremony}{props.extraControls}{props.resultLabel && <strong>{props.resultLabel}</strong>}{props.resultActions}<footer>{props.railStart}{props.railEnd}</footer></div>; } }));
 
 const seg = (id, a, b) => ({ id, label: `Passage ${id}`, barLabel: `Bars ${a + 1}–${b + 1}`, inMeasure: a, outMeasure: b, playableParts: ['rh', 'lh'] });
-const planOf = (segments) => createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: { testOutFirst: false, ...OLD_SILVER_POLICY } });
+const planOf = (segments, certification = {}) => createCoachPlan({ scoreId: 'score', fingerprint: 'fp', segments, tempoMap: [{ onsetQuarter: 0, bpm: 90 }], certification: { testOutFirst: false, ...OLD_SILVER_POLICY, ...certification } });
 const clean = (id) => ({ assessmentId: id, status: 'completed', diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 0, missed_notes: 0 }, criteria: { completeness: 1, cleanliness: 1 } });
 const messy = (id) => ({ ...clean(id), diagnostics: { expected_notes: 8, matched_notes: 8, wrong_notes: 8, missed_notes: 0 }, criteria: { completeness: 1, cleanliness: 0.5 } });
 const button = (name) => screen.getByRole('button', { name });
@@ -334,8 +334,8 @@ describe('Silver in LearnCoach', () => {
     expect(h.lab.coachingTask).toMatchObject({ skill: 'rhythm', mode: 'cued' });
   });
 
-  it('on the day the piece got Silver a certified unit opens on Silver practice; "Back to Gold" lets a picked Gold step play', async () => {
-    const plan = planOf([seg('a', 0, 3)]);
+  it('with the overnight hold on, on the day the piece got Silver a certified unit opens on Silver practice; "Back to Gold" lets a picked Gold step play', async () => {
+    const plan = planOf([seg('a', 0, 3)], { goldHoldOvernight: true });
     const state = apply(null, plan, plan.tasks.find((t) => t.assist === 'none'), clean('s-a'), '2026-11-18');
     const coach = fakeCoach(plan, state, '2026-11-18');
     expect(coach.projection.goldOpensOn).toBe('2026-11-19');
@@ -344,6 +344,90 @@ describe('Silver in LearnCoach', () => {
     await act(async () => { fireEvent.click(button('Back to Gold')); });
     expect(h.lab.coachingTask).toMatchObject({ skill: 'rhythm', mode: 'cued' });
     expect(button('Practice Silver')).toBeInTheDocument();
+  });
+
+  describe('the evening a piece earns Silver: a passage held on its clean check opens Gold through it', () => {
+    // kid1's piece: passage a got Silver on an older bar (its hands-together step and both one-hand beat steps earned on
+    // earlier days, the rhythm step skipped); the piece got Silver today. With the overnight hold on, Gold is held until
+    // tomorrow (goldOpensOn); with it off (the default) Gold is recommended at once.
+    const DAY = '2026-12-01';
+    const take = (id) => ({ ...clean(id), criteria: { completeness: 1, cleanliness: 1, placement: 1 } });
+    const setup = ({ barMet = false, hold = true } = {}) => {
+      const segments = [seg('a', 0, 3), seg('b', 4, 7)];
+      const config = { scoreId: 'score', fingerprint: 'fp', segments, tempoMap: [{ onsetQuarter: 0, bpm: 120 }] };
+      const oldPlan = createCoachPlan({ ...config, certification: { testOutFirst: false, ...OLD_SILVER_POLICY, goldHoldOvernight: hold } });
+      const plan = createCoachPlan({ ...config, certification: { testOutFirst: false, goldHoldOvernight: hold } });
+      const old = (id) => ({ ...clean(id), criteria: { completeness: 1, cleanliness: 0.85 } });
+      const check = (p, id) => p.tasks.find((t) => t.passageId === id && t.assist === 'none');
+      let earned = apply(apply(null, oldPlan, check(oldPlan, 'a'), old('o-a'), '2026-11-22'), oldPlan, check(oldPlan, 'b'), old('o-b'), '2026-11-22');
+      earned = apply(earned, oldPlan, check(oldPlan, 'join:a:b'), old('o-j'), DAY);
+      const { silverBar: _b, silverFails: _f, ...rest } = earned;
+      let state = apply(rest, plan, plan.tasks.find((t) => t.passageId === 'a' && t.skill === 'together'), take('t-a'), '2026-11-22');
+      for (const hand of ['rh', 'lh']) {
+        const oneHand = plan.tasks.find((t) => t.passageId === 'a' && t.track === 'gold' && !t.rhythm && t.parts.length === 1 && t.parts[0] === hand);
+        state = apply(apply(state, plan, oneHand, take(`${hand}1`), '2026-11-23'), plan, oneHand, take(`${hand}2`), '2026-11-23');
+      }
+      state = applyCoachEvent(state, { id: 'skip-a', type: 'skip-rhythm', task: plan.tasks.find((t) => t.passageId === 'a' && t.rhythm) }, { plan, now: '2026-11-24T12:00:00Z', dayKey: '2026-11-24' });
+      if (barMet) for (const id of ['m1', 'm2']) state = apply(state, plan, check(plan, 'a'), take(id), DAY);
+      let coach = fakeCoach(plan, state, DAY);
+      const ui = () => <LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />;
+      let view = null;
+      const refresh = () => { coach = { ...coach, state, projection: projectCoach({ plan, state, dayKey: DAY }) }; view.rerender(ui()); };
+      // Like the live hook: a recorded take updates the projection in the same update as the take's own state.
+      coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result, DAY); refresh(); });
+      view = render(ui());
+      return { plan, get coach() { return coach; } };
+    };
+
+    it('hold on: opens on the clean check, not a Silver replay; the check that opens Gold leads to the first both-hands timed step', async () => {
+      const t = setup();
+      expect(t.coach.projection.goldOpensOn).toBe('2026-12-02');
+      expect(t.coach.projection.recommended).toMatchObject({ passageId: 'a', assist: 'none', reason: 'silver-bar' });
+      const steps = [h.lab.coachingTask];
+      expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', assist: 'none', reason: 'silver-bar' });
+      await finish(take('k1'));
+      steps.push(h.lab.coachingTask);
+      expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', assist: 'none' });
+      await finish(take('k2'));
+      expect(t.coach.record).toHaveBeenCalledTimes(2);
+      steps.push(h.lab.coachingTask);
+      // "Gold is open": the child is in the Gold lane, on the first both-hands timed step (the rhythm step was skipped).
+      expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', track: 'gold', mode: 'cued', skill: 'timed-50', parts: ['rh', 'lh'] });
+      // A later take does not put the child back on Silver practice.
+      await finish(take('g1'));
+      steps.push(h.lab.coachingTask);
+      expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', track: 'gold', mode: 'cued' });
+      // No free note step anywhere on the way.
+      expect(steps.filter((s) => s.mode === 'free' && s.assist !== 'none')).toEqual([]);
+    });
+
+    it('hold off (the default): never held; the clean check, "Gold is open", then the first both-hands timed step', async () => {
+      const t = setup({ hold: false });
+      expect(t.coach.projection.goldOpensOn).toBeNull();
+      expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', assist: 'none', reason: 'silver-bar' });
+      const steps = [h.lab.coachingTask];
+      await finish(take('k1'));
+      steps.push(h.lab.coachingTask);
+      await finish(take('k2'));
+      expect(t.coach.projection.goldOpensOn).toBeNull();
+      // Recommended, not only chosen: the coach's own Gold step.
+      expect(t.coach.projection.gold.a).toMatchObject({ skill: 'timed-50' });
+      expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', track: 'gold', mode: 'cued', skill: 'timed-50', parts: ['rh', 'lh'] });
+      steps.push(h.lab.coachingTask);
+      expect(steps.filter((s) => s.mode === 'free' && s.assist !== 'none')).toEqual([]);
+      // No "Back to Gold": nothing is held.
+      expect(screen.queryByRole('button', { name: 'Back to Gold' })).toBeNull();
+    });
+
+    it('hold on: with Gold held, "Back to Gold" plays the unit\'s Gold step, never the skipped rhythm step', async () => {
+      const t = setup({ barMet: true });
+      expect(t.coach.projection.gold.a).toBeNull();
+      // The bar is met, so the held day opens on Silver practice; the child chooses Gold.
+      expect(h.lab.coachingTask).toMatchObject({ track: 'silver', skill: 'together' });
+      await act(async () => { fireEvent.click(button('Back to Gold')); });
+      expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', track: 'gold', mode: 'cued', skill: 'timed-50' });
+      expect(h.lab.coachingTask.rhythm).toBeFalsy();
+    });
   });
 
   it('a Gold resume left from yesterday on a unit off the lap\'s stop opens on the day\'s warm-up first', () => {

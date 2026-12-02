@@ -37,8 +37,8 @@ describe('acknowledged piano coaching', () => {
     it('stores per-passage certification with each saved event', async () => {
       const f = pianoCoachFixture(); const { service } = withLog(f);
       await service.record('learner4', SCORE, f.outcome('silver-take', { task: silverTask(f) }));
-      // A one-passage piece: this check is piece Silver, so nothing is next until Gold opens tomorrow.
-      expect(f.records.get(`learner4/${SCORE}`).learnCoach.summary).toMatchObject({ total: 1, silver: 1, gold: 0, nextPassageId: null,
+      // A one-passage piece: this check is piece Silver, and with no overnight Gold hold (the default) its Gold is next.
+      expect(f.records.get(`learner4/${SCORE}`).learnCoach.summary).toMatchObject({ total: 1, silver: 1, gold: 0, nextPassageId: 'opening',
         passages: [{ id: 'opening', start: 0, end: 3, silver: '2026-10-26T18:00:00.000Z', gold: null }], updatedAt: '2026-10-26T18:00:00.000Z' });
     });
 

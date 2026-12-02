@@ -58,7 +58,8 @@ or long-pressed out of the card.
   [Posters](sheet-music-player.md#posters)): the badge, the printed title, the next step (the next passage's bars, `Bars
   6–9`, or **Whole piece** once Polish is open, `piecePolishing`), then what to do
   in them: the coach's next skill, `piece.next.label` ("Settle into a beat"; `nextSkill`),
-  left out when the desk gives none and while polishing. On the day the piece got Silver the coach
+  left out when the desk gives none and while polishing. With the overnight Gold hold on
+  (`sheetmusic.learn.certification.goldHoldOvernight: true`, off by default), on the day the piece got Silver the coach
   recommends no Gold step (`piece.next` is null) and the desk sends `piece.goldOpensOn`; the line then
   reads **Gold opens tomorrow**, the same words as the Learn rail. The badge is **Bronze next** while
   any passage lacks Bronze, **Join next** once every passage has it, **Gold next** once the

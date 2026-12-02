@@ -563,7 +563,8 @@ describe('Silver bar words', () => {
 // Stage 4: the in-piece review queue on the kiosk (recommended first, skippable after one try, pays nothing).
 describe('due reviews', () => {
  const DAY = '2026-12-01';
- const plan2 = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: { testOutFirst: false, ...OLD_SILVER_POLICY }, freshness: { rolloutDay: '2026-11-01' },
+ // The overnight Gold hold on (off by default): the I2 case is a due review on the held day.
+ const plan2 = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: { testOutFirst: false, ...OLD_SILVER_POLICY, goldHoldOvernight: true }, freshness: { rolloutDay: '2026-11-01' },
   segments: [{ id: 'a', barLabel: 'Bars 1–4', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }, { id: 'b', barLabel: 'Bars 5–8', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] }] });
  const task = (id, skill) => plan2.tasks.find((t) => t.passageId === id && t.skill === skill);
  const reviewCoach = () => {

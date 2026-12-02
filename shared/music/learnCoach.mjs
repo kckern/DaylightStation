@@ -18,6 +18,9 @@ export const CERTIFICATION_DEFAULTS = Object.freeze({
   flower: Object.freeze({ after: 'both-hands' }),
   // An untouched passage or join opens on its hints-off check (test out first); false walks the hands first.
   testOutFirst: true,
+  // CONSOLIDATION (`sheetmusic.learn.certification.goldHoldOvernight`, owner 2026-12-01): true holds the Gold lap's Gold
+  // steps until the household day after the piece got Silver; false (the default) recommends Gold the same evening.
+  goldHoldOvernight: false,
 });
 export const FLOWER_AFTER = Object.freeze(['both-hands', 'together', 'first-step']);
 
@@ -122,7 +125,8 @@ export function normalizeCertification(raw) {
     wide: normalizeSilverBar(silver.wide, fallback.wide, flat),
     stallSeconds: Number.isFinite(silver.stallSeconds) && silver.stallSeconds >= 5 && silver.stallSeconds <= 600 ? silver.stallSeconds : fallback.stallSeconds,
   }, flower: { after: FLOWER_AFTER.includes(raw?.flower?.after) ? raw.flower.after : CERTIFICATION_DEFAULTS.flower.after },
-  testOutFirst: typeof raw?.testOutFirst === 'boolean' ? raw.testOutFirst : CERTIFICATION_DEFAULTS.testOutFirst };
+  testOutFirst: typeof raw?.testOutFirst === 'boolean' ? raw.testOutFirst : CERTIFICATION_DEFAULTS.testOutFirst,
+  goldHoldOvernight: typeof raw?.goldHoldOvernight === 'boolean' ? raw.goldHoldOvernight : CERTIFICATION_DEFAULTS.goldHoldOvernight };
 }
 
 const partsOf = (parts = []) => [...new Set(parts)].sort((a, b) => {
@@ -694,13 +698,13 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
   const strays = segments.filter((segment) => !walked.includes(segment)); // units outside the final join's tree
   const goldLap = [...walked, ...strays].filter((segment) => !segment.final && segment.skills.some((task) => task.track === 'gold'));
   const pieceSilver = Boolean(finalUnit?.certification.silver);
-  // CONSOLIDATION (2026-12-01, owner): the Gold lap's GOLD steps are not recommended on the household day the piece got
-  // Silver. Timed play on notes learned that day loads two new demands at once; the next day the notes have settled.
+  // CONSOLIDATION (2026-12-01, owner), when the household turns it on (`certification.goldHoldOvernight`, default off since
+  // 2026-12-01 evening): the Gold lap's GOLD steps are not recommended on the household day the piece got Silver. Timed play on notes learned that day loads two new demands at once; the next day the notes have settled.
   // Held means not RECOMMENDED: a child who picks a Gold step still plays it and it records. A held unit's clean check and a
   // join's Silver step are not Gold work and stay recommended. The day is the achievement's household day; an achievement
   // without one (legacy, or Silver carried from Gold) is not held: a UTC date could name the wrong household day.
   const pieceSilverDay = pieceSilver ? String(current.achievements[finalUnit.tasks.find((task) => task.assist === 'none')?.key]?.dayKey ?? '') : '';
-  const goldHeld = Boolean(dayKey && /^\d{4}-\d{2}-\d{2}$/.test(pieceSilverDay) && pieceSilverDay >= String(dayKey).slice(0, 10));
+  const goldHeld = Boolean(plan.certification?.goldHoldOvernight === true && dayKey && /^\d{4}-\d{2}-\d{2}$/.test(pieceSilverDay) && pieceSilverDay >= String(dayKey).slice(0, 10));
   const goldOpensOn = goldHeld ? new Date(Date.parse(`${pieceSilverDay}T00:00:00Z`) + 86400000).toISOString().slice(0, 10) : null;
   const lap =passages.some((segment) => !segment.certification.silver) ? 'bronze'
     : !pieceSilver && joinLap.length > 0 ? 'silver' : goldLap.some((segment) => !segment.certification.gold) ? 'gold' : 'diamond';
@@ -732,8 +736,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
       && (goldLineage(item.task) || (item.task.mode === 'free' && item.passedCredits.includes(item.task.key))));
   const warmUp = (segment) => makeCoachTask(plan, { passageId: segment.id, skill: 'warm-up', label: 'Warm up', parts: segment.playableParts,
     range: { start: segment.inMeasure, end: segment.outMeasure }, mode: 'free', criteria: { ...plan.criteria }, track: 'gold', reason: 'warm-up', depth: 0 });
-  const goldStep = (segment) => {
-    if (goldHeld || segment.certification.gold || segment.silverGated) return null;
+  const goldStep = (segment, held = goldHeld) => {
+    if (held || segment.certification.gold || segment.silverGated) return null;
     if (isJoin(segment)) {
       // Join Gold opens once the join is played through and both halves are Gold; it tests out at score tempo first.
       if (!segment.certification.silver || !segment.members.every((id) => segments.find((item) => item.id === id)?.certification.gold)) return null;
@@ -743,6 +747,12 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
     return segment.skills.find((task) => task.track === 'gold' && !task.ready && !(task.rhythm && current.skippedRhythm?.[segment.id])) ?? null;
   };
   const goldMap = by((segment) => { const step = goldStep(segment); return step && !playedToday(segment) ? warmUp(segment) : step; });
+  // The unit's Gold step with the consolidation hold set aside: what a child who CHOOSES Gold on the held day plays (the
+  // kiosk's "Back to Gold", or the Gold lane after a check that opens Gold). Same warm-up and skipped-rhythm rules as
+  // `gold`, and identical to it when nothing is held. The hold still governs what is RECOMMENDED.
+  const goldOnChoice = goldHeld
+    ? by((segment) => { const step = goldStep(segment, false); return step && !playedToday(segment) ? warmUp(segment) : step; })
+    : goldMap;
   // The Gold lap in order, units set aside today last (like the Bronze and Silver laps), so a set-aside moves on.
   // Each stop: a held unit's clean check (Silver earned under an older bar, the new one not met), else its next Gold step.
   // A join waits for both halves' Gold; units set aside today go to the back. ONE target for the rail, the home strip and
@@ -782,6 +792,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
   return { segments, recommended, review, state: current, lap, lapProgress, baseBpm,
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
+    // The unit's Gold step when the child chooses Gold, the consolidation hold set aside (equal to `gold` when nothing is held).
+    goldOnChoice,
     // FROM MEMORY (Stage 6): a Gold unit's optional memory step, else null. Offered by the kiosk, never recommended.
     memory: by((segment) => (segment.certification.gold && segment.memory ? segment.memory : null)),
     // FRESHNESS: per certified unit `{ level, lapses, dueDay, due }`, else null. A due unit's coin is drawn dull.

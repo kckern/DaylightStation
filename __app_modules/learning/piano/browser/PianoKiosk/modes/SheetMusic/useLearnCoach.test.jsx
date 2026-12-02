@@ -59,6 +59,9 @@ describe('Learn coaching lifecycle', () => {
 
 describe('the projection\'s household day', () => {
   const flush = async () => { for (let i = 0; i < 10; i += 1) await act(async () => { await Promise.resolve(); }); };
+  // The overnight Gold hold on (off by default): `goldOpensOn` is how these read the household day.
+  const plan = createCoachPlan({ scoreId: 'files:test.musicxml', fingerprint: 'content-a', segments: [{ id: 'opening', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }],
+    tempoMap: [{ onsetQuarter: 0, bpm: 100 }], certification: { goldHoldOvernight: true } });
   const check = plan.tasks.find((task) => task.assist === 'none');
   it('moves to the next day at household midnight without a new event', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
