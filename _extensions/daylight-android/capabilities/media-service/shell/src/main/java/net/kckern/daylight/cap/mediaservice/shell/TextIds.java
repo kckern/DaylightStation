@@ -39,17 +39,37 @@ final class TextIds {
         return s;
     }
 
-    /** scripture, talk, poem or hymn; "" for anything else (Primary and sacred songs included). */
+    /** A scripture chapter's canonical id: volume, version, the chapter's first verse id (scriptureProgressKey). */
+    private static final java.util.regex.Pattern SCRIPTURE_LEAF =
+            java.util.regex.Pattern.compile("^readalong:scripture/(ot|nt|bom|dc|pgp)/[^/]+/\\d+$");
+    private static final java.util.regex.Pattern HYMN_LEAF = java.util.regex.Pattern.compile("^singalong:hymn/\\d+$");
+
+    /**
+     * scripture, talk, poem or hymn for the id of ONE chapter, talk, poem or hymn; "" for anything else,
+     * containers included ({@code talk:ldsgc/ldsgc202510}, {@code scripture:nt}, {@code readalong:poetry/remedy}):
+     * home's textKindOf answers for containers too, so the shape of the canonical id decides, as home's
+     * continueTextKindOf and scriptureProgressKey do. Primary and sacred songs are "".
+     */
     static String kindOf(String id) {
         String c = canonical(id);
-        int colon = c.indexOf(':');
-        if (colon < 0) return "";
-        String src = c.substring(0, colon), local = c.substring(colon + 1);
-        if ("talk".equals(src) && !local.isEmpty()) return "talk";
-        if ("readalong".equals(src) && local.startsWith("scripture/")) return "scripture";
-        if ("readalong".equals(src) && local.startsWith("poetry/")) return "poem";
-        if ("singalong".equals(src) && local.startsWith("hymn/")) return "hymn";
+        if (SCRIPTURE_LEAF.matcher(c).matches()) return "scripture";
+        if (c.startsWith("talk:") && segments(c.substring("talk:".length())) == 3) return "talk";
+        if (c.startsWith("readalong:poetry/") && segments(c.substring("readalong:poetry/".length())) == 2) return "poem";
+        if (HYMN_LEAF.matcher(c).matches()) return "hymn";
         return "";
+    }
+
+    /** A text item's canonical id when {@code id} names one item ({@link #kindOf}); anything else, containers too, unchanged. */
+    static String leafCanonical(String id) {
+        return kindOf(id).isEmpty() ? (id == null ? "" : id) : canonical(id);
+    }
+
+    /** The number of '/'-separated parts, every one non-empty; 0 when any part is empty. */
+    private static int segments(String local) {
+        if (local.isEmpty()) return 0;
+        String[] parts = local.split("/", -1);
+        for (String p : parts) if (p.isEmpty()) return 0;
+        return parts.length;
     }
 
     /** "007" is 7, as home's {@code Number(...)}; a number too long for a long stays as written. */

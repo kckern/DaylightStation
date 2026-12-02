@@ -171,4 +171,12 @@ public class ScreenCommandsTest {
         assertEquals("text:talk/ldsgc/ldsgc202510", list.optString("queue"));
         assertTrue(list.optBoolean("shuffle"));
     }
+
+    /** A text container goes to the screen as it is: only one item's id is made canonical. */
+    @Test public void aLoadPassesAContainerAsItIs() {
+        assertEquals("talk:ldsgc202510", ScreenCommands.load("d", "queue", "talk:ldsgc202510", false).optString("queue"));
+        assertEquals("scripture:nt", ScreenCommands.load("d", "queue", "scripture:nt", false).optString("queue"));
+        assertEquals("readalong:poetry/remedy", ScreenCommands.load("d", "queue", "readalong:poetry/remedy", false).optString("queue"));
+        assertEquals("talk:ldsgc/ldsgc202510", ScreenCommands.load("d", "play", "talk:ldsgc/ldsgc202510", false).optString("play"));
+    }
 }

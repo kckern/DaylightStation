@@ -33,11 +33,11 @@ final class ScreenCommands {
 
     /**
      * Play on: the screen loads {@code contentId} as one item ({@code how} "play") or a list ("queue").
-     * A text item goes as its canonical id (a talk as {@code talk:<series>/<conf>/<n>}, so the screen
-     * gets the video: spec 7.7); any other id goes as it is.
+     * One text item goes as its canonical id (a talk as {@code talk:<series>/<conf>/<n>}, so the screen
+     * gets the video: spec 7.7); any other id, a text container too, goes as it is.
      */
     static JSONObject load(String device, String how, String contentId, boolean shuffle) {
-        JSONObject o = with(base(device, "load"), "queue".equals(how) ? "queue" : "play", TextIds.canonical(contentId));
+        JSONObject o = with(base(device, "load"), "queue".equals(how) ? "queue" : "play", TextIds.leafCanonical(contentId));
         return shuffle ? with(o, "shuffle", true) : o;
     }
 

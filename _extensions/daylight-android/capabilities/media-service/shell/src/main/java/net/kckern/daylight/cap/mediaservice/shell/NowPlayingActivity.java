@@ -165,6 +165,8 @@ public class NowPlayingActivity extends Activity {
     /** With playId: it plays as video (Starting.EXTRA_VIDEO) and, when playAt is 0 or more, from that place in ms. */
     private boolean playVideo;
     private long playAt = -1;
+    /** With playId: it is loaded at its place and left paused (a text item handed back from a paused screen). */
+    private boolean playPaused;
     /** A screen's last answer from the picker (ScreenMemory's encoding), sent with the TARGET command. */
     private String pickedSnapshot;
     /** The status line shows the sleep timer: it is refreshed with the clock. */
@@ -566,10 +568,11 @@ public class NowPlayingActivity extends Activity {
         // Left before the controller connected (Back at once after a tap): the start still goes out.
         // A shared video that turned ready as the person left is not played behind their back.
         if (playId != null && ShareRun.isShareRequest(playId)) playId = null;
-        if (playId != null && !remote()) handOff(playId, playShuffle, playVideo, playAt);
+        if (playId != null && !remote()) handOff(playId, playShuffle, playVideo, playAt, playPaused);
         playId = null;
         playVideo = false;
         playAt = -1;
+        playPaused = false;
         main.removeCallbacks(ticker);
         main.removeCallbacks(reconnect);
         disconnect();
@@ -2115,7 +2118,7 @@ public class NowPlayingActivity extends Activity {
         shareAsked = false;
         // A play of the previous share still waiting for the controller must not start under this one.
         playId = ShareRun.supersede(playId);
-        if (playId == null) { playVideo = false; playAt = -1; }
+        if (playId == null) { playVideo = false; playAt = -1; playPaused = false; }
         long now = SystemClock.elapsedRealtime();
         share = new ShareRun(s, now);
         if (!s.target.equals(target)) switchTo(s.target, nameOf(s.target), null);
@@ -2183,6 +2186,7 @@ public class NowPlayingActivity extends Activity {
                 playShuffle = false;
                 playVideo = false;
                 playAt = -1;
+                playPaused = false;
                 playPending();
                 break;
             case SCREEN_PLAYING:
@@ -2391,6 +2395,7 @@ public class NowPlayingActivity extends Activity {
             // Continue watching's resume and Play from the start: the flag and the place come with the tap.
             playVideo = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
             playAt = Starting.playAt(intent.hasExtra(Starting.EXTRA_AT), intent.getLongExtra(Starting.EXTRA_AT, -1));
+            playPaused = false;
             playPending();
         }
         render();
@@ -2407,9 +2412,11 @@ public class NowPlayingActivity extends Activity {
         boolean shuffle = playShuffle;
         boolean video = playVideo;
         long at = playAt;
+        boolean paused = playPaused;
         playId = null;
         playVideo = false;
         playAt = -1;
+        playPaused = false;
         // What the player holds before this screen's own request is, by definition, the previous item.
         if (starting != null) {
             MediaItem held = c.getCurrentMediaItem();
@@ -2422,14 +2429,15 @@ public class NowPlayingActivity extends Activity {
         if (at >= 0) c.setMediaItem(playRequest(id, shuffle, video), at);
         else c.setMediaItem(playRequest(id, shuffle, video));
         c.prepare();
-        c.play();
+        if (paused) c.pause();
+        else c.play();
     }
 
     /**
      * Sends a start on a controller of its own, for a screen closed before its controller
      * connected: the tap is never dropped because the person went Back at once.
      */
-    private void handOff(String id, boolean shuffle, boolean video, long at) {
+    private void handOff(String id, boolean shuffle, boolean video, long at, boolean paused) {
         Log.i(TAG, "now playing closed before connecting: the start goes out anyway");
         try {
             Context app = getApplicationContext();
@@ -2441,7 +2449,8 @@ public class NowPlayingActivity extends Activity {
                     if (at >= 0) c.setMediaItem(playRequest(id, shuffle, video), at);
                     else c.setMediaItem(playRequest(id, shuffle, video));
                     c.prepare();
-                    c.play();
+                    if (paused) c.pause();
+                    else c.play();
                     // The commands are sent; releasing the controller does not stop the session's player.
                     main.postDelayed(c::release, 2000);
                 } catch (Exception failed) {
@@ -4056,6 +4065,7 @@ public class NowPlayingActivity extends Activity {
         playShuffle = shuffle;
         playVideo = false;
         playAt = -1;
+        playPaused = false;
         playPending();
         render();
     }
@@ -4247,9 +4257,11 @@ public class NowPlayingActivity extends Activity {
     }
 
     /**
-     * Read before leaving a screen for This phone: when the screen plays a text item, the start that
-     * plays it here at the screen's position (the talk in Watch and read, TalkStage.opening with no
-     * screen), and the screen paused, as a move to a screen pauses this phone. Null for anything else.
+     * Read before leaving a screen for This phone: when the screen has a text item, the hand-back that plays it
+     * here at the screen's position (a talk in Watch and read, TalkStage.opening with no screen; spec 7.7). A
+     * playing screen is paused first, as a move to a screen pauses this phone, and the phone starts only once the
+     * screen took the pause; refused or unanswered (a speaker another phone controls), nothing starts here and the
+     * screen's own sentence says why. A paused screen's item starts here paused at its place. Null for anything else.
      */
     private Runnable handBack() {
         MediaController c = controller;
@@ -4258,30 +4270,57 @@ public class NowPlayingActivity extends Activity {
         String playIdHere = TextStage.Rules.handBackId(item == null ? null : item.mediaId, kind);
         if (playIdHere == null) return null;
         long duration = c.getDuration() == C.TIME_UNSET ? 0 : c.getDuration();
-        long at = TextStage.Rules.handBackAt(c.getCurrentPosition(), duration);
-        boolean screenPlays = c.getPlayWhenReady() && can(Player.COMMAND_PLAY_PAUSE);
-        final String device = target;
+        final long at = TextStage.Rules.handBackAt(c.getCurrentPosition(), duration);
+        final boolean screenPlays = c.getPlayWhenReady();
+        final boolean canPause = can(Player.COMMAND_PLAY_PAUSE);
+        final String device = target, name = targetName;
         MediaMetadata meta = item.mediaMetadata;
         final String title = meta.title == null ? "" : meta.title.toString();
         final String art = meta.artworkUri == null ? "" : meta.artworkUri.toString();
         final boolean longForm = CarControls.longForm(false, kind, "", duration);
-        note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", screenPlays);
-        Log.i(TAG, "hand back a " + kind + " from " + device + " at " + at + " ms");
+        Log.i(TAG, "hand back a " + kind + " from " + device + " at " + at + " ms" + (screenPlays ? "" : ", paused"));
         return () -> {
-            if (screenPlays) io.execute(() -> {
+            if (!screenPlays) {
+                note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", false, "result", "started");
+                playHereAt(playIdHere, title, art, longForm, kind, at, true);
+                return;
+            }
+            if (!canPause) {
+                handBackRefused(kind, at, "Could not send that to " + name);
+                return;
+            }
+            io.execute(() -> {
+                JSONObject reply;
                 try {
-                    JSONObject reply = new JSONObject(media.screenCommand(ScreenCommands.playWhenReady(device, false), PlayBudget.SCREEN_MS));
-                    Log.i(TAG, "hand back: " + device + " pause " + (ScreenCommands.acked(reply) ? "taken" : "not taken"));
+                    reply = new JSONObject(media.screenCommand(ScreenCommands.playWhenReady(device, false), PlayBudget.SCREEN_MS));
                 } catch (Exception failed) {
                     Log.w(TAG, "hand back: pausing " + device + " failed: " + failed.getClass().getSimpleName());
+                    reply = null;
                 }
+                String refusal = TextStage.Rules.handBackRefusal(reply, name);
+                main.post(() -> {
+                    // Gone meanwhile, or the person picked a screen again: nothing starts here.
+                    if (remote() || isFinishing() || isDestroyed()) {
+                        Log.i(TAG, "hand back: not started, this screen moved on while " + device + " answered");
+                        return;
+                    }
+                    if (refusal != null) { handBackRefused(kind, at, refusal); return; }
+                    note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", true, "screenPaused", "taken", "result", "started");
+                    playHereAt(playIdHere, title, art, longForm, kind, at, false);
+                });
             });
-            playHereAt(playIdHere, title, art, longForm, kind, at);
         };
     }
 
-    /** {@link #playHereNow} at a place: a text item handed back from a screen, opened on its text stage. */
-    private void playHereAt(String mediaId, String title, String art, boolean longForm, String textKind, long at) {
+    /** The screen did not take the hand-back's pause: nothing starts here, and its own words say why. */
+    private void handBackRefused(String kind, long at, String words) {
+        note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", true, "screenPaused", "refused", "result", "refused");
+        Log.i(TAG, "hand back refused: not started here");
+        snack(words);
+    }
+
+    /** {@link #playHereNow} at a place: a text item handed back from a screen, opened on its text stage; {@code paused}: left paused there. */
+    private void playHereAt(String mediaId, String title, String art, boolean longForm, String textKind, long at, boolean paused) {
         if (remote() || mediaId == null || mediaId.isEmpty()) return;
         note("player.start", "how", "hand-back");
         Starting s = new Starting(LOCAL, mediaId, title, "", art, SystemClock.elapsedRealtime()).withTextKind(textKind);
@@ -4294,6 +4333,7 @@ public class NowPlayingActivity extends Activity {
         playShuffle = false;
         playVideo = false;
         playAt = at;
+        playPaused = paused;
         playPending();
         render();
     }

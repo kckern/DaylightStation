@@ -417,7 +417,7 @@ final class ScreenPlayer extends SimpleBasePlayer {
         }
         String art = ScreenShareHint.art(e);
         if (art.startsWith("https://")) meta.setArtworkUri(Uri.parse(art));
-        MediaItem media = new MediaItem.Builder().setMediaId(e.contentId).setMediaMetadata(meta.build()).build();
+        MediaItem media = new MediaItem.Builder().setMediaId(e.mediaId()).setMediaMetadata(meta.build()).build();
         return new MediaItemData.Builder(e.queueItemId)
                 .setMediaItem(media)
                 .setDurationUs(e.durationMs > 0 ? e.durationMs * 1000 : C.TIME_UNSET)

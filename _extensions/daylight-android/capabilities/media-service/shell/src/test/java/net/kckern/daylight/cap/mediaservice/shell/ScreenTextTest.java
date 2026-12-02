@@ -83,4 +83,39 @@ public class ScreenTextTest {
         assertEquals(TalkStage.Mode.BOTH, TextStage.Rules.talkOpening("both", false, false));
         assertEquals(TalkStage.Mode.READ, TextStage.Rules.talkOpening(null, false, true));
     }
+
+    /** A container on a screen (a list it was loaded with) is not a text item: no text asked, nothing handed back. */
+    @Test public void aContainerShapedItemIsNotAText() throws Exception {
+        for (String[] c : new String[][] {
+                { "talk:ldsgc/ldsgc202510", "video" }, { "talk:ldsgc202510", "video" }, { "readalong:scripture/bom", "readalong" },
+                { "scripture:nt", "readalong" }, { "readalong:poetry/remedy", "readalong" }, { "singalong:hymn/", "singalong" } }) {
+            ScreenSnapshot.Entry e = current(c[0], c[1]);
+            assertEquals(c[0], "", e.textKind);
+            assertFalse(e.picture);
+            assertTrue(c[0], ScreenPlayer.textExtras(e).isEmpty());
+            assertEquals("video as its format says: " + c[0], ScreenSnapshot.isVideoFormat(c[1]), e.video);
+            assertEquals(c[0], e.mediaId());
+            assertNull(TextStage.Rules.handBackId(e.mediaId(), e.textKind));
+            assertNull(TextStage.Rules.handBackId(c[0], "talk"));
+        }
+    }
+
+    /** A legacy id on a screen is known (and its text asked and warmed) by its canonical id, so caches don't split. */
+    @Test public void aLegacyIdIsKnownByItsCanonicalId() throws Exception {
+        assertEquals("talk:ldsgc/ldsgc202510/12", current("readalong:talks/ldsgc202510/12", "readalong").mediaId());
+        assertEquals("singalong:hymn/5", current("hymn:5", "singalong").mediaId());
+        assertEquals("plex:9", current("plex:9", "video").mediaId());
+    }
+
+    /** The phone starts a handed-back item only once the screen took the pause; otherwise the screen's own words. */
+    @Test public void theHandBackStartsOnlyWhenTheScreenTookThePause() throws Exception {
+        assertNull(TextStage.Rules.handBackRefusal(new JSONObject("{\"ok\":true,\"status\":200,\"accepted\":true}"), "Office"));
+        assertEquals("Can't reach home", TextStage.Rules.handBackRefusal(null, "Office"));
+        assertEquals("Office is off", TextStage.Rules.handBackRefusal(
+                new JSONObject("{\"ok\":true,\"status\":409,\"code\":\"DEVICE_OFFLINE\"}"), "Office"));
+        assertEquals("Another phone is playing on this speaker", TextStage.Rules.handBackRefusal(
+                new JSONObject("{\"ok\":true,\"status\":409,\"code\":\"BUSY\",\"message\":\"Another phone is playing on this speaker\"}"), "Garage"));
+        assertEquals("Office did not answer in time; it may still happen", TextStage.Rules.handBackRefusal(
+                new JSONObject("{\"ok\":true,\"status\":502,\"code\":\"no_answer\"}"), "Office"));
+    }
 }

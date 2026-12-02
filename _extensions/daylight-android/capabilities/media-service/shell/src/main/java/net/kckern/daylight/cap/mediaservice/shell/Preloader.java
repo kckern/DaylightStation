@@ -353,6 +353,7 @@ final class Preloader {
     void stop() {
         wantedKeys = Collections.emptySet();
         local.clear();
+        screen.clear();
         jobs.clear();
     }
 

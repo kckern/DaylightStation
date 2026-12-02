@@ -44,4 +44,24 @@ public class TextIdsTest {
         assertEquals("", TextIds.kindOf("talk:"));
         assertEquals("", TextIds.kindOf(null));
     }
+
+    /** Home's textKindOf answers for containers too; the phone gives a kind only to one item's id (A15's shapes). */
+    @Test public void containersHaveNoKind() {
+        for (String container : new String[] { "talk:ldsgc/ldsgc202510", "talk:ldsgc202510", "talk:ldsgc",
+                "readalong:talks/ldsgc202510", "readalong:scripture/bom", "readalong:scripture/bom/sebom",
+                "scripture:nt", "readalong:scripture/xx/sebom/31103", "readalong:scripture/bom/sebom/alma",
+                "readalong:poetry/remedy", "poem:remedy", "readalong:poetry/remedy/01/x", "singalong:hymn/",
+                "singalong:hymn/abc", "hymn:", "talk:ldsgc//12", "text:talk/ldsgc/ldsgc202510", "text:scripture/bom/alma" }) {
+            assertEquals(container, "", TextIds.kindOf(container));
+            assertEquals("a container passes as it is: " + container, container, TextIds.leafCanonical(container));
+        }
+    }
+
+    @Test public void oneItemsIdIsMadeCanonical() {
+        assertEquals("talk:ldsgc/ldsgc202510/12", TextIds.leafCanonical("readalong:talks/ldsgc202510/12"));
+        assertEquals("singalong:hymn/5", TextIds.leafCanonical("hymn:005"));
+        assertEquals("readalong:scripture/nt/kjvf/23146", TextIds.leafCanonical("scripture:nt/kjvf/23146"));
+        assertEquals("plex:7", TextIds.leafCanonical("plex:7"));
+        assertEquals("", TextIds.leafCanonical(null));
+    }
 }

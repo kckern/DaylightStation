@@ -52,6 +52,12 @@ final class ScreenSnapshot {
         /** A talk: a spoken item with a picture (the screen shows it; the phone does not). */
         final boolean picture;
 
+        /**
+         * The id the phone knows this item by: a text item's canonical id (a legacy id on the screen asks its
+         * text, and warms it, under the same id as everywhere else), any other item's own id.
+         */
+        String mediaId() { return textKind.isEmpty() ? contentId : TextIds.leafCanonical(contentId); }
+
         Entry(String queueItemId, String contentId, String title, String thumbnail, long durationMs) {
             this(queueItemId, contentId, title, thumbnail, durationMs, "", "", "");
         }

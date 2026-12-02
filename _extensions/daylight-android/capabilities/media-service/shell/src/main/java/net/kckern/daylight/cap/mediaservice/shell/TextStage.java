@@ -171,8 +171,18 @@ final class TextStage {
          * queue). Spec 7.7.
          */
         static String handBackId(String contentId, String textKind) {
-            if (textKind == null || textKind.isEmpty() || contentId == null || contentId.indexOf(':') <= 0) return null;
-            return "p:" + TextIds.canonical(contentId);
+            if (textKind == null || textKind.isEmpty() || TextIds.kindOf(contentId).isEmpty()) return null;
+            return "p:" + TextIds.leafCanonical(contentId);
+        }
+
+        /**
+         * The screen's answer to the hand-back's pause: null when it took it (the phone starts), else the words
+         * to show, the screen's own refusal ({@link ScreenPlayer#commandLine}); no answer is a refusal too.
+         */
+        static String handBackRefusal(org.json.JSONObject reply, String screen) {
+            if (ScreenCommands.acked(reply)) return null;
+            String words = ScreenPlayer.commandLine(reply, screen);
+            return words.isEmpty() ? "Not confirmed by " + screen : words;
         }
 
         /** Where it resumes here: exactly the screen's position; the start when the screen was at or past its end. */
