@@ -310,7 +310,7 @@ describe('a direct share (a Libby book): the container plays its own resumable p
   it('a stream that resolves to nothing (no throw) is no item, logged share.stream.missing', async () => {
     const gone = make({ resolveItem: async () => null, playables: [] });
     expect(await gone.src.getItem('share:s0123456789ab')).toBeNull();
-    expect(gone.logger.warn).toHaveBeenCalledWith('share.stream.missing', { jobId: 's0123456789ab', streamContentId: 'libby:loan/1/2' });
+    expect(gone.logger.warn).toHaveBeenCalledWith('share.stream.missing', { jobId: 's0123456789ab', source: 'libby' });
   });
 
   it('listing the book asks for its playables once and does not read the container item again', async () => {

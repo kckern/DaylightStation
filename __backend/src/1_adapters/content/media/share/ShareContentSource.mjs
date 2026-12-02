@@ -186,7 +186,8 @@ export class ShareContentSource {
       return null;
     }
     // Resolved to nothing (a loan returned, an id its source no longer knows): the share is a 404 from here on.
-    if (!stream) this.#logger.warn?.('share.stream.missing', { jobId: job.id, streamContentId: job.streamContentId });
+    // The source prefix only: a direct job's id names a household card (libby:loan/<cardId>/…).
+    if (!stream) this.#logger.warn?.('share.stream.missing', { jobId: job.id, source: String(job.streamContentId).split(':')[0] });
     return stream ?? null;
   }
 
