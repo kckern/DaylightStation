@@ -270,6 +270,91 @@ target before changing the queue. Retry remains bounded by the rolling action
 cap and displays its remaining delay; it never replays a new Play command.
 Audio, live and continuous terminal behavior is unchanged.
 
+On a direct or screen Player whose host has no Quality sheet (the fitness
+player, for one), the held card offers a single **Lower quality** step instead
+of the form. It keeps the quality fields already in force (a launch bitrate cap,
+a forced transcode) and lowers only the resolution, through the same adoption as
+every other quality change (next section).
+
+## Where a quality change resumes
+
+Every quality change is an owner adoption of the current visit with new quality
+fields, never a new Play. That holds for the held card's **Lower quality**, the
+automatic step-down's `applyStep`, a screen's quality port
+(`ScreenPlayerFeaturesHost` through the session bridge) and MediaApp's Quality
+sheet (`LocalSessionController.quality.setOverrides`, `ADOPT_SNAPSHOT`,
+`PlayerBridge`). The adoption replaces the decoder and starts a renderer
+operation on the new one, and that operation is what seeks the new stream to the
+place playback was at. A renderer operation on a mount also switches off the
+controller's other start paths (the requested start and the last-position
+fallback), so an operation that never starts leaves the stream at 0:00.
+
+**How the place is chosen** (Player `applyQualityToCurrent`, used by the held
+card and the step-down):
+
+| Source | Used when |
+| --- | --- |
+| `native` | The element's `currentTime` maps to content seconds through the item's `contentTimeline` (renderer and content origins known). |
+| `metrics` | The element's clock cannot be mapped (a catalog end without origins) and the last reported position is above 0. |
+| `explicit` | Neither is available: the item's explicit start (`seconds` on the play prop or the resolved item). |
+| `none` | Nothing is known: 0. |
+
+MediaApp captures its position through `portability.capture()` (the element's
+content time, else the last position tick) and the bridge hands the same value
+to its renderer boundary and to the Player's `seconds` prop.
+
+**Who must acknowledge the new renderer.** An operation can require observers:
+callers that need proof that the new decoder belongs to them (a handoff, the
+Media bridge) subscribe with `subscribeMountedMediaOperations` and are named in
+`requiredObserverIds`.
+
+- An adoption that names observers waits until each one acknowledges the new
+  renderer. If a named observer is no longer subscribed, or never
+  acknowledges, the operation does not start (it fails closed).
+- An adoption that names none takes the Player's own subscribers when there
+  are any (the held card and the step-down pass no list), and otherwise starts
+  its own seek. An explicit list from the session bridge is used as given.
+- A handoff start (`adoptAndBeginHandoffStart`) always requires its observer
+  (`requireObserver: true`). In the bridge's instance-swap window it has no
+  subscription yet; the operation then waits rather than playing on both
+  screens while the handoff executor times out.
+- The same operation id sent twice: before the operation starts, the repeat
+  joins it (observer ids are merged and the stricter observer rule wins).
+  After it started, a repeat that differs, or names an observer the start was
+  not proven to, is refused with `RENDERER_OPERATION_CONFLICT`.
+
+On 2026-12-01 the held card's Lower quality restarted a fitness video at 0:00
+from 1743 s: the adoption carried the right target, but its operation required
+an observer that no local caller named, so it never started. The rules above
+replaced that default.
+
+**Events** (Player `playbackLog`; in the log store they are named
+`playback.<event>` and their fields sit under `data.payload.`):
+
+| Event | Level | Fields | Meaning |
+| --- | --- | --- | --- |
+| `quality-change-position` | info | `reason` (`manual-quality` or `recovery-quality`), `position`, `source` (`native`, `metrics`, `explicit`, `none`), `paused` | The place a Player quality change resumes at, and where it was read from. |
+| `renderer-operation-waiting` | warn | `reason`, `operationId`, `source` (the boundary's source, e.g. `legacy-adoption`) | An operation could not start. `no-observer`: one is required and none is named. `observer-gone`: a named id is no longer subscribed. `observer-not-ready`: subscribed, but has not acknowledged. Logged once per operation. |
+| `renderer-operation-started` | info | `operationId`, `waited: true` | An operation that was logged as waiting has started. One that never waited logs nothing. |
+
+A `renderer-operation-waiting` with no `renderer-operation-started` for the same
+`operationId` is an operation that never started; look for a `playback.started`
+at `currentTime: 0` after it.
+
+```bash
+# Where quality changes resumed, and from which source
+curl -s {env.log_store_url}/select/logsql/query \
+  -d 'query="playback.quality-change-position" AND _time:24h' -d 'limit=50'
+
+# Operations that waited, by reason
+curl -s {env.log_store_url}/select/logsql/query \
+  -d 'query="playback.renderer-operation-waiting" AND _time:7d | stats by ("data.payload.reason") count() as n'
+
+# Follow one operation from waiting to started
+curl -s {env.log_store_url}/select/logsql/query \
+  -d 'query=data.payload.operationId:"<operation-id>" AND _time:24h | sort by (_time)'
+```
+
 ## Playback signal limits
 
 The player exposes `recoveryHealth` alongside its existing health fields. It
@@ -389,8 +474,11 @@ new Play action.
 Focused tests cover malformed inputs, the real Plex adapter decision/start
 construction, copyable-source enforcement, selected local/remote dispatch,
 receiver acknowledgements, stale targets, and a real PlayerBridge decoder
-replacement retaining a paused full-timeline position. They do not constitute
-production acceptance or measured stream-quality verification.
+replacement retaining a paused full-timeline position. Where a change resumes
+is covered by `Player.qualityKeepsPlace.test.jsx` (held card, step-down, the
+session bridge's swap window, repeated operations and the events above) and the
+900 s case in `PlayerBridge.test.jsx` (MediaApp's Quality sheet). They do not
+constitute production acceptance or measured stream-quality verification.
 
 ## Fragment delivery observations
 
