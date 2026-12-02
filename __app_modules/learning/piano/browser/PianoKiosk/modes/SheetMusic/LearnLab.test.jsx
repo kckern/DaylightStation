@@ -5,6 +5,7 @@ import KeyboardOnlyContext from './office/KeyboardOnlyContext.js';
 import { createClickScheduler } from './clickScheduler.js';
 import { useMetronomeClick } from './useMetronomeClick.js';
 import { PianoFullscreenProvider, usePianoFullscreen } from '../../PianoFullscreenContext.jsx';
+import PianoMidiContext from '../../PianoMidiContext.jsx';
 
 const exercise = vi.hoisted(() => ({ props: null }));
 const log = vi.hoisted(() => ({ info: vi.fn() }));
@@ -627,6 +628,83 @@ describe('LearnLab', () => {
     act(() => exercise.props.demonstration.onDone());
     expect(exercise.props.demonstration).toBeNull();
     expect(log.info).toHaveBeenCalledWith('piano.learn.control', expect.objectContaining({ action: 'listen' }));
+  });
+
+  // LISTEN FIRST (2026-12-02): a coach that wants the bars heard first plays them with no touch; the child's hands stay on the keys.
+  describe('autoListen', () => {
+    const midi = () => {
+      const listeners = new Set();
+      return { value: { subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } },
+        note: (note = 60) => act(() => { for (const fn of listeners) fn({ type: 'note_on', note, velocity: 80 }); }) };
+    };
+    const listens = () => log.info.mock.calls.filter(([name, data]) => name === 'piano.learn.control' && data.action === 'listen');
+    const stops = () => log.info.mock.calls.filter(([name]) => name === 'piano.learn.listen.stop');
+
+    it('in `ready` it plays the bars once, logged auto, and its end hands the drill back ready', () => {
+      const onListen = vi.fn();
+      const { rerender } = render(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={onListen} onOutcome={vi.fn()} />);
+      expect(onListen).toHaveBeenCalledExactlyOnceWith({ auto: true });
+      expect(listens()).toHaveLength(1);
+      expect(listens()[0][1]).toMatchObject({ action: 'listen', auto: true, passageId: 'm0-3' });
+      expect(exercise.props.demonstration).toMatchObject({ playing: true });
+      act(() => exercise.props.demonstration.onDone());
+      expect(exercise.props.demonstration).toBeNull();
+      expect(stops().at(-1)[1]).toMatchObject({ reason: 'end' });
+      expect(screen.getByText('Play the first note to begin')).toBeInTheDocument();
+      // Once: back in `ready`, a re-render does not play it again.
+      phase('ready');
+      rerender(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={onListen} onOutcome={vi.fn()} />);
+      expect(onListen).toHaveBeenCalledTimes(1);
+      expect(exercise.props.demonstration).toBeNull();
+    });
+
+    it('a note-on while it plays stops it (reason key); a note-on otherwise stops nothing', () => {
+      const keys = midi();
+      render(<PianoMidiContext.Provider value={keys.value}><LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} /></PianoMidiContext.Provider>);
+      expect(exercise.props.demonstration).toMatchObject({ playing: true });
+      keys.note();
+      expect(exercise.props.demonstration).toBeNull();
+      expect(stops()).toHaveLength(1);
+      expect(stops()[0][1]).toMatchObject({ reason: 'key', passageId: 'm0-3' });
+      keys.note();
+      expect(stops()).toHaveLength(1);
+    });
+
+    it('a note-on also stops a Listen the child started', () => {
+      const keys = midi();
+      render(<PianoMidiContext.Provider value={keys.value}><LearnLab {...base} coachingTask={{ key: 'task' }} onListen={vi.fn()} onOutcome={vi.fn()} /></PianoMidiContext.Provider>);
+      expect(exercise.props.demonstration).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Listen' }));
+      keys.note();
+      expect(exercise.props.demonstration).toBeNull();
+      expect(stops()[0][1]).toMatchObject({ reason: 'key' });
+    });
+
+    it('never fires in `running`, nor after the lab has left `ready`', () => {
+      const onListen = vi.fn();
+      const { rerender } = render(<LearnLab {...base} coachingTask={{ key: 'task' }} onListen={onListen} onOutcome={vi.fn()} />);
+      phase('running');
+      rerender(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={onListen} onOutcome={vi.fn()} />);
+      expect(onListen).not.toHaveBeenCalled();
+      expect(exercise.props.demonstration).toBeNull();
+      phase('done');
+      phase('ready');
+      expect(onListen).not.toHaveBeenCalled();
+      expect(listens()).toHaveLength(0);
+    });
+
+    it('waits for a rep card to go, and stays silent on an office piano that cannot sound notes', () => {
+      const onListen = vi.fn();
+      const card = { id: 'c1', copy: { eyebrow: 'Bars 1–4', headline: 'Passed', line: 'Next: Both hands' } };
+      const { rerender } = render(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen card={card} onCardDone={vi.fn()} onListen={onListen} onOutcome={vi.fn()} />);
+      expect(onListen).not.toHaveBeenCalled();
+      rerender(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen card={null} onListen={onListen} onOutcome={vi.fn()} />);
+      expect(onListen).toHaveBeenCalledExactlyOnceWith({ auto: true });
+      const office = { input: 'keyboard-only', canListen: false, menuOpen: false, publishStrip: () => {} };
+      const quiet = vi.fn();
+      render(<KeyboardOnlyContext.Provider value={office}><LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={quiet} onOutcome={vi.fn()} /></KeyboardOnlyContext.Provider>);
+      expect(quiet).not.toHaveBeenCalled();
+    });
   });
 
   it('tells one touch summary per take, with the touches split by source, and none for a take that was not touched', () => {

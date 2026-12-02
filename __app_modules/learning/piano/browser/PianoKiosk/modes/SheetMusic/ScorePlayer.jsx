@@ -2588,7 +2588,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
       player={learnPlayer}
       tempo={{ ...learnPlan.settings.tempo, tempoSource: learnPlan.tempoSource, measureOnsets: layout.measures.map((measure) => layout.steps[measure.firstStep]?.onsetQuarter) }} feedback={learnPlan.settings.feedback}
       onBack={closeLearnPassage} onPassageChange={openLearnPassage}
-      onListen={(task) => logger.info('piano.learn.listen', { scoreId: scoreMeta.id, passageId: task.passageId, parts: task.parts })} />
+      onListen={(task, meta) => logger.info('piano.learn.listen', { scoreId: scoreMeta.id, passageId: task.passageId, parts: task.parts, ...(meta?.auto ? { auto: true } : {}) })} />
   </div>;
   if (learnSession) return <div className="piano-score-player piano-score-player--learn-lab">{learnSession}</div>;
   if (mode === 'learn' && selectedPassage) return <div className="piano-score-player piano-score-player--learn-launchpad">

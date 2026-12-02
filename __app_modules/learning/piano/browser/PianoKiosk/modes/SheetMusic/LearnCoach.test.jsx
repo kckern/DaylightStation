@@ -99,6 +99,35 @@ describe('LearnCoach', () => {
   render(<LearnCoach {...props} coach={{ profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() }} />);
   expect(h.log.sampled.mock.calls.filter(([event]) => event === 'piano.learn.freshness')).toHaveLength(0);
  });
+ // LISTEN FIRST (2026-12-02): the hands joining on a passage still read note by note: the bars are played to the child first,
+ // once a step a sitting, and the listen is told as the coach's own (`auto`).
+ it('hands the drill autoListen on a listen-first step, once a step a sitting, and tells the listen as auto', () => {
+  const take = (state, skill) => applyCoachEvent(state, { id: skill, type: 'outcome', task: plan.tasks.find((t) => t.passageId === 'a' && t.skill === skill),
+    result: { ...passed, diagnostics: { ...passed.diagnostics, response_median_ms: 600 } } }, { plan, now: '2026-12-02T12:00:00Z', dayKey: '2026-12-02' });
+  const hands = take(take(undefined, 'right'), 'left');
+  const projection = projectCoach({ plan, state: hands, dayKey: '2026-12-02' });
+  expect(projection.recommended).toMatchObject({ skill: 'together', listenFirst: true });
+  const coach = { profileId: 'learner4', loaded: true, projection, state: hands, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
+  const { rerender } = render(<LearnCoach {...props} coach={coach} />);
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'together' });
+  expect(h.lab.autoListen).toBe(true);
+  act(() => h.lab.onListen({ auto: true }));
+  expect(props.onListen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ skill: 'together' }), { auto: true });
+  // Played once: the same step drawn again plays nothing; another child at the piano gets it for their own sitting.
+  rerender(<LearnCoach {...props} coach={{ ...coach, projection: { ...projection } }} />);
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'together' });
+  expect(h.lab.autoListen).toBe(false);
+  rerender(<LearnCoach {...props} coach={{ ...coach, profileId: 'learner5' }} />);
+  expect(h.lab.autoListen).toBe(true);
+  // The child's own Listen is told as before, with no `auto`.
+  act(() => h.lab.onListen());
+  expect(props.onListen).toHaveBeenLastCalledWith(expect.objectContaining({ skill: 'together' }));
+ });
+ it('a hand step never auto-listens', () => {
+  render(<LearnCoach {...props} coach={{ profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() }} />);
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'right' });
+  expect(h.lab.autoListen).toBe(false);
+ });
  it('tells the coach a step was chosen only when the take begins', () => {
   const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
   render(<LearnCoach {...props} coach={coach} />);

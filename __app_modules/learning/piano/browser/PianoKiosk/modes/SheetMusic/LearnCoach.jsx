@@ -216,9 +216,12 @@ export function silverReplayStart(projected, access = EMPTY) {
 
 // The key makes profile/passage transitions dispose the old lab and its resolve hold.
 export default function LearnCoach(props) {
+  // LISTEN FIRST: the steps whose bars were played to each child this sitting (`profile:taskKey`, while Learn is open, across passages).
+  const autoListened = useRef(null);
+  if (!autoListened.current) autoListened.current = new Set();
   if (!props.coach) return <OwnedCoach {...props} />;
   const coach = props.coach;
-  return <CoachSession key={`${coach.profileId}:${props.plan.fingerprint}:${props.segment.id}`} {...props} coach={coach} />;
+  return <CoachSession key={`${coach.profileId}:${props.plan.fingerprint}:${props.segment.id}`} autoListened={autoListened.current} {...props} coach={coach} />;
 }
 
 function OwnedCoach(props) {
@@ -231,7 +234,7 @@ function OwnedCoach(props) {
  * passage to LearnLab as a drill of sets and reps, records each take, and puts
  * the passage rail and board under it. It draws no practice screen of its own.
  */
-function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIST, skipping = null, assist = null, polish = null, tempo = EMPTY, feedback, player = null, onBack, onPassageChange, onListen }) {
+function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIST, skipping = null, assist = null, polish = null, tempo = EMPTY, feedback, player = null, onBack, onPassageChange, onListen, autoListened }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-learn-coach' }), []);
   // The score's measures (printed numbers), for naming a drill on part of the passage. Read through a
   // ref by the take's material, which is keyed on the task and must not rebuild on a re-layout.
@@ -783,7 +786,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
       extraControls={keyOnly || result ? null : <>{offerButton}{memoryButton}{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
       onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} onHoldEnd={endHold} holdCaption={holdWords} player={player} {...railProps}
-      onListen={() => onListen?.(task)}
+      onListen={(meta) => { if (!meta?.auto) { onListen?.(task); return; } autoListened?.add(`${coach.profileId}:${task.key}`); onListen?.(task, meta); }}
+      autoListen={task.listenFirst === true && !autoListened?.has(`${coach.profileId}:${task.key}`)}
       tempo={{ ...tempo, tempoMap: plan.tempoMap, adjustable: false }} feedback={feedback}
       onClose={onBack}
       onUnavailable={(reason) => logger.warn('piano.learn.coach.unavailable', { scoreId: score.id, passageId: segment.id, skill: task.skill, reason: String(reason) })} />

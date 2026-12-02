@@ -248,8 +248,13 @@ describe('the drill screen: header, tempo, volume, Listen, result',()=>{
    expect(Number(await page.getByRole('progressbar',{name:'Listening'}).getAttribute('aria-valuenow'))).toBeGreaterThan(0);
    expect(await bands(page)).toEqual(ready);
    await shot(page,'9-listening');
-   // A key while listening starts nothing.
+   // A key while listening stops it (the child is ready, 2026-12-02) and starts nothing.
    await page.evaluate(async()=>{window.__hold([72]);await new Promise(r=>setTimeout(r,60));window.__hold([]);});
+   await page.locator('.piano-exercise-run:not([data-listening])').waitFor();
+   expect(await page.locator('.piano-exercise-run[data-phase="ready"]').count()).toBe(1);
+   expect((await logged(page,'piano.learn.listen.stop')).map(e=>e.reason)).toContain('key');
+   expect((await logged(page,'piano.exercise-countdown-started')).length).toBe(0);
+   await click(page,'Listen');await page.locator('.piano-exercise-run[data-listening="playing"]').waitFor();
    await click(page,'Pause');await page.locator('.piano-exercise-run[data-listening="paused"]').waitFor();
    expect(await headerButtons(page)).toEqual(['Play','Stop']);
    // Paused, the cursor stays where it is.

@@ -673,6 +673,25 @@ export function reviewsPlayedOn(state, dayKey) {
 }
 
 /**
+ * LISTEN FIRST (2026-12-02, owner): the coach plays the bars before the child plays them (the kiosk's Listen, started with no
+ * touch) when the hands join on a passage still read note by note. Over five days the child's median response was 1.5-2.4 s
+ * per note on joined-hands steps, and he pressed Listen himself four times in a row. A joined-hands step is `together`, the
+ * "Almost on your own" step (`nearly`) or the Silver check (`silver`), at depth 0 and never a Gold step (a drill is a
+ * shrunken take of one, with its own reason). It is still read note by note when the newest take of that STEP on that passage
+ * that timed its notes (`result.diagnostics.response_median_ms`) took LISTEN_FIRST_MEDIAN_MS or more a note, or when the
+ * step has no timed take on the passage at all (the first time the hands join). The kiosk plays it once per step a sitting.
+ */
+export const LISTEN_FIRST_MEDIAN_MS = 1200;
+const LISTEN_FIRST_SKILLS = new Set(['together', 'nearly', 'silver']);
+export function wantsListenFirst(evidence, task) {
+  if (!task || !LISTEN_FIRST_SKILLS.has(task.skill) || (task.depth ?? 0) !== 0 || task.track === 'gold') return false;
+  const timed = (Array.isArray(evidence) ? evidence : []).filter((item) => item?.task?.passageId === task.passageId && item.task.skill === task.skill
+    && (item.task.depth ?? 0) === 0 && Number.isFinite(item.result?.diagnostics?.response_median_ms));
+  const newest = timed.at(-1);
+  return !newest || newest.result.diagnostics.response_median_ms >= LISTEN_FIRST_MEDIAN_MS;
+}
+
+/**
  * `reviewedElsewhere`: reviews already played today in the learner's OTHER pieces (the cap is per household day across
  * pieces, Stage 5). The home desk counts them from every record; the kiosk gets the count with the coach state it loads.
  */
@@ -832,7 +851,9 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
     .map(({ task }) => ({ ...task, review: true, reason: 'freshness' }));
   // The unit the lap walks to next, without the reviews (the home strip's next unit).
   const lapNext = drillWarmUp ?? drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(lapStep).find(Boolean) ?? null);
-  const recommended = drillWarmUp ?? drill ?? dueReviews[0] ?? lapNext;
+  const chosenNext = drillWarmUp ?? drill ?? dueReviews[0] ?? lapNext;
+  // LISTEN FIRST: the kiosk plays the bars before the child plays them (`wantsListenFirst`).
+  const recommended = chosenNext ? { ...chosenNext, listenFirst: wantsListenFirst(current.evidence, chosenNext) } : chosenNext;
   // The board's Review button: the first queued review, else a mastery review of a Gold unit (offered, never recommended).
   const review = dueReviews[0] ?? (reviewTask ? { ...reviewTask, review: true } : null);
   const baseBpm = Number.isFinite(plan.tempoMap?.[0]?.bpm) && plan.tempoMap[0].bpm > 0 ? plan.tempoMap[0].bpm : null;

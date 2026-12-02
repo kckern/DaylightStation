@@ -96,7 +96,7 @@ function learningTempoTake(rung, tempoPercent, rhythm = false) {
   return tempoPercent != null && Number.isFinite(percent) && percent < 100;
 }
 
-export default function LearnLab({ score, revision, segment, segments = {}, rung, creditRung = rung, tempo = {}, feedback = SHEET_MUSIC_DEFAULTS.learn.feedback, launchSource = 'recommended', creditEligible = true, startOnReady = false, coachingTask = null, readyHint = null, onHoldEnd = null, holdCaption = null, assist = null, drill = null, card = null, ceremony = null, onCardDone, notice = null, extraControls = null, resultLabel = null, resultActions = null, resultContinueLabel = null, onResultContinue = null, onPickStep = null, onListen = null, tempoChoice = null, player = null, railStart = null, railEnd = null, onStarted, onOutcome, onRecord, onClose, onChangePractice, onRungPassed, onMastered, onFinished, onUnavailable, maxCueRestarts }) {
+export default function LearnLab({ score, revision, segment, segments = {}, rung, creditRung = rung, tempo = {}, feedback = SHEET_MUSIC_DEFAULTS.learn.feedback, launchSource = 'recommended', creditEligible = true, startOnReady = false, coachingTask = null, readyHint = null, onHoldEnd = null, holdCaption = null, assist = null, drill = null, card = null, ceremony = null, onCardDone, notice = null, extraControls = null, resultLabel = null, resultActions = null, resultContinueLabel = null, onResultContinue = null, onPickStep = null, onListen = null, autoListen = false, tempoChoice = null, player = null, railStart = null, railEnd = null, onStarted, onOutcome, onRecord, onClose, onChangePractice, onRungPassed, onMastered, onFinished, onUnavailable, maxCueRestarts }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-learn-lab' }), []);
   const reactRunId = useId();
   const runIdRef = useRef(`learn-${reactRunId.replace(/[^a-z0-9_-]/gi, '')}`);
@@ -272,7 +272,13 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   contextRef.current = controlContext;
   // Identity-stable `subscribe` (usePianoMidiNotes would re-render per note); absent outside a provider.
   const subscribeNotes = usePianoMidiOptional()?.subscribe;
-  useEffect(() => subscribeNotes?.((evt) => { if (evt?.type === 'note_on') lastNoteAtRef.current = performance.now(); }), [subscribeNotes]);
+  // The same subscription stops a demonstration a key interrupts (LISTEN FIRST: the child's hands stay on the keys).
+  const keyStopRef = useRef(null);
+  useEffect(() => subscribeNotes?.((evt) => {
+    if (evt?.type !== 'note_on') return;
+    lastNoteAtRef.current = performance.now();
+    keyStopRef.current?.();
+  }), [subscribeNotes]);
   const summariseTouches = (outcome, endedTake) => {
     if (summarisedTakeRef.current === endedTake) return;
     const duringTake = duringTallyRef.current.summary();
@@ -305,15 +311,19 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   // On a free step it is also offered DURING a take and while paused (2026-11-30): the first key a child
   // touches starts a free take, which used to hide Listen behind Pause, Start over, Listen. From there it
   // leaves the take uncredited (`take-abandoned` `reason: listen`), as Start over does, and plays.
-  const listen = (during = null) => {
-    logger.info('piano.learn.control', { ...controlContext, action: 'listen', ...(during ? { during } : {}) });
+  const listen = (during = null, { auto = false } = {}) => {
+    logger.info('piano.learn.control', { ...controlContext, action: 'listen', ...(during ? { during } : {}), ...(auto ? { auto: true } : {}) });
     if (during) { abandonTake('listen'); setPaused(false); setTake((value) => value + 1); }
     else if (runPhase === 'done') setTake((value) => value + 1);
-    setListening('playing'); onListen?.();
+    setListening('playing');
+    if (auto) onListen?.({ auto: true }); else onListen?.();
   };
   const listenMidTake = rung.mode === 'free' && Boolean(onListen);
   const listenButton = (during = null) => <button type="button" className="piano-learn-lab__action" onClick={() => listen(during)}><Icon name="listen" /><span>Listen</span></button>;
   const stopListening = (reason) => { logger.info('piano.learn.listen.stop', { ...controlContext, reason }); setListening(null); };
+  // A key played while the bars are played to the child stops them: the child is ready (`reason: 'key'`). The key does
+  // not arm the take; the run waits for it to be released and the settle time (ExerciseRun `listenSettleRef`).
+  keyStopRef.current = listening ? () => stopListening('key') : null;
   const changePractice = () => { abandonTake('change-practice'); logControl('change-practice'); onChangePractice?.({ parts: [...(rung.effectiveParts ?? [])], mode: rung.mode, tempoStage: stage.id, tempoPercent }); };
   const closeLab = () => { abandonTake('back'); onClose(); };
   const togglePaused = () => setPaused((value) => { logControl(value ? 'resume' : 'pause'); return !value; });
@@ -358,6 +368,19 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
     ? (listening ? { label: 'Stop', onSelect: () => stopListening('stop') } : ['ready', 'done'].includes(runPhase) ? { label: 'Listen', onSelect: () => listen() } : null)
     : null;
   useKeyStrip('lab', { listen: listenKey }, { active: !takeUnderWay && runPhase !== 'paused' });
+  // LISTEN FIRST (2026-12-02): a coach that wants the bars heard first (`autoListen`, once a step a sitting) plays them
+  // with no touch, once, while the lab is still `ready` for its first take: never mid-take, never after a take of this lab,
+  // and not under a rep card or a ceremony (it waits for them to go). Its end hands the drill back `ready`.
+  const autoListenSpentRef = useRef(false);
+  useEffect(() => {
+    if (autoListenSpentRef.current) return;
+    // A take begun, or the child's own Listen: the moment has passed.
+    if (runPhase !== 'ready' || take !== 0 || listening) { autoListenSpentRef.current = true; return; }
+    // The office screen plays the bars only when its piano can sound notes (as its Listen menu choice).
+    if (!autoListen || !onListen || (keyOnly && !keyOnly.canListen) || card || ceremony || repCard) return;
+    autoListenSpentRef.current = true;
+    listen(null, { auto: true });
+  }, [autoListen, runPhase, take, listening, card, ceremony, repCard]); // eslint-disable-line react-hooks/exhaustive-deps -- fires once, when ready
 
   // TWO RAILS (2026-11-24): a status line on top and a coach rail at the bottom; the score has the rest.
   // The run draws its count and its way on into the status line's prompt slot, and its step pills, live
