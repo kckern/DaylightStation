@@ -52,6 +52,14 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Not exported: a playlist widget aimed at a hub speaker, tapped (an immutable
+             PendingIntent.getForegroundService, one per widget). Starts the list on the
+             speaker with no window and says how it went on the widget's card. -->
+        <service
+            android:name="net.kckern.daylight.cap.mediaservice.shell.SpeakerStartService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- Not exported: downloads kept on this phone ("Keep on this phone", KeepStore).
              Started only by this app's own Now playing menu; Media3's DownloadService runs
              in the foreground with a progress notification while it works. -->

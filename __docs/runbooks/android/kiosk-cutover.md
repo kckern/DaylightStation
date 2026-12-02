@@ -647,11 +647,20 @@ the device and time to spare. Stage 8 is complete on this device.
        (`adb -s <serial> shell am force-stop <old-helper>`). Do **not** uninstall it.
 5. [ ] Portal: move ownership out of the old helper (`pkctl transfer-owner`, as
        rehearsed). `dd lockdown`: `deviceOwner: true`, `mode: app`, `ownerHold` set.
-6. [ ] Make this app a home candidate, then the home app:
+6. [ ] Make this app a home candidate, then the home app.
        `dd lockdown home on` (`homeAlias: enabled`), then
        `adb -s <serial> shell cmd package set-home-activity <package>/net.kckern.daylight.cap.lockdown.shell.KioskHome`
-       Resolve HOME again (stage 1's command): it names this app's alias. Press
-       Home: this app's kiosk. `dd lockdown`: `homeIsKiosk: true`.
+       Resolve HOME again (stage 1's command): it names this app's alias.
+       **Then at once, if the device declares `device_control.home` in devices.yml**:
+       set its `component` to `<package>/net.kckern.daylight.cap.lockdown.shell.KioskHome`
+       (or `watch: false` for the sitting) and restart the backend. Device first:
+       the restarted watchdog then finds HOME already right at boot, and never
+       tries to set the alias while it is disabled (that would use up its repair
+       budget). devices.yml is read once at startup; until the restart the old
+       watchdog can put the old launcher back at its next read (`device.home.repaired`
+       with `was` = this app's alias), which the restarted one undoes at boot. See
+       `__docs/reference/android/kiosk.md`, "Default home watchdog".
+       Press Home: this app's kiosk. `dd lockdown`: `homeIsKiosk: true`.
 7. [ ] Stop Fully so two kiosks do not compete: `adb -s <serial> shell am force-stop de.ozerov.fully`.
        Do **not** uninstall it.
 8. [ ] Lock down: `dd settings set lockdown.enabled true`. It is applied at once.
@@ -748,10 +757,18 @@ rollback that skips one leaves two apps holding one device.
 3. [ ] Turn the coexistence switches back off, so this app lets go of the hardware
        before the old helper is started: each one with
        `dd settings set <key> false`. `dd status`: every one `active: false`.
-4. [ ] Stop being a home candidate: `dd lockdown home off` (`homeAlias: disabled`).
-       Then make Fully the home app again:
+4. [ ] Stop being a home candidate.
+       `dd lockdown home off` (`homeAlias: disabled`), and make Fully the
+       home app again:
        `adb -s <serial> shell cmd package set-home-activity <fully-home>`
        and resolve HOME to confirm.
+       **Then at once, if the device declares `device_control.home` in devices.yml**:
+       set its `component` back to `<fully-home>` (or `watch: false`) and restart
+       the backend. Device first, as at the cutover: the restarted watchdog finds
+       HOME already right. A watchdog still on `KioskHome` that reads before the
+       restart stops with `device.home.repair_failed` (`set-failed` or
+       `verify-failed`) on the disabled alias rather than fighting; the restart
+       clears it.
 5. [ ] Start Fully: `adb -s <serial> shell am start -n <fully-home>`. Its start
        page loads. A force-stopped app does not start by itself, at boot or
        otherwise, until it is opened once: this start is that once.

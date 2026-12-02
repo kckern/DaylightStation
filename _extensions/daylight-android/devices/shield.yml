@@ -36,6 +36,10 @@ defaults:
   webview.showWhenLocked: true
   webview.allowMic: true
   webview.allowCamera: true
+  # The remote's Home button, once lockdown makes this app the home app: load the start
+  # page again, so Home always lands on a fresh start page. Presses within 2 s count as one. Inert before the cutover,
+  # while Projectivy is the home app and Home never reaches this app.
+  webview.homeButton: "reload"
   # Lockdown is built in and off. Until this device's home app is switched (phases 4 to
   # 6) the app is installed beside Fully, and an armed watcher would recall itself over
   # Fully. The allowlist stays empty: it is read from Fully at this device's cutover.

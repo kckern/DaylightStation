@@ -12,7 +12,7 @@ import java.util.UUID;
 public final class PlaylistWidgetState {
     public static final String CHANGED = "net.kckern.daylight.PLAYLIST_WIDGET_CHANGED";
     public static final String PROGRESS_CHANGED = CHANGED + ".PROGRESS";
-    private static final String PROVIDER = "net.kckern.daylight.cap.widgets.shell.ButtonWidgetProvider";
+    static final String PROVIDER = "net.kckern.daylight.cap.widgets.shell.ButtonWidgetProvider";
     public enum Phase { READY, STARTING, PLAYING, PAUSED, FAILED }
     public enum Tap { START, PAUSE, RESUME, IGNORE }
 
