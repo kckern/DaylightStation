@@ -222,6 +222,77 @@ describe('TransportBar', () => {
     expect(config.setPlaybackRate).toHaveBeenCalledWith(1.25);
   });
 
+  // 2026-12-02: three Speed presses inside a second from the peek view all sent
+  // 1.25, because the screen's published snapshot still said 1×. After an ack
+  // the item shows and steps from the asked-for rate until the snapshot
+  // reports it, or 4 s pass.
+  describe('a screen (remote) Speed change', () => {
+    const remote = { deviceId: 'tv-1' };
+    const pressSpeed = async () => {
+      fireEvent.click(screen.getByTestId('np-rate'));
+      await act(async () => {}); // let the ack resolve
+    };
+
+    it('steps from the acked rate while the snapshot still reports the old one', async () => {
+      config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));
+      render(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1 })} />);
+      openSettings();
+      await pressSpeed();
+      await pressSpeed();
+      await pressSpeed();
+      expect(config.setPlaybackRate.mock.calls.map(([v]) => v)).toEqual([1.25, 1.5, 2]);
+      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 2×');
+    });
+
+    it('a snapshot reporting the asked-for rate takes over again', async () => {
+      config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));
+      const { rerender } = render(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1 })} />);
+      openSettings();
+      await pressSpeed();
+      await pressSpeed();
+      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1.5×');
+      rerender(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1.5 })} />);
+      // The screen later changes speed itself (its own rate key): the snapshot rules.
+      rerender(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 0.75 })} />);
+      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 0.75×');
+    });
+
+    it('falls back to the snapshot after 4 s without confirmation', async () => {
+      vi.useFakeTimers();
+      try {
+        config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));
+        render(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1 })} />);
+        openSettings();
+        await pressSpeed();
+        expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1.25×');
+        act(() => { vi.advanceTimersByTime(3900); });
+        expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1.25×');
+        act(() => { vi.advanceTimersByTime(200); });
+        expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1×');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a refused rate never shows', async () => {
+      config.setPlaybackRate = vi.fn(() => Promise.reject(new Error('RATE_UNSUPPORTED')));
+      render(<TransportBar target={remote} snapshot={makeSnapshot({ playbackRate: 1 })} />);
+      openSettings();
+      await pressSpeed();
+      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1×');
+    });
+
+    it('this device keeps reading its own snapshot only', async () => {
+      config.setPlaybackRate = vi.fn(() => Promise.resolve({ ok: true }));
+      render(<TransportBar target="local" />);
+      openSettings();
+      await pressSpeed();
+      await pressSpeed();
+      expect(config.setPlaybackRate.mock.calls.map(([v]) => v)).toEqual([1.25, 1.25]);
+      expect(screen.getByTestId('np-rate')).toHaveAttribute('aria-label', 'Playback speed: 1×');
+    });
+  });
+
   it('keeps speed visible but disabled with the controller-provided unsupported reason', () => {
     state.capabilities = {
       ...state.capabilities,

@@ -163,7 +163,7 @@ next), and at the end volume (a short slider on a pointer device, −/+ steps on
 touch, never both; the level is a tooltip and aria value), Subtitles / Audio
 chips, ⚙ (Speed, which cycles 1× → 1.25× → 1.5× → 2× → 0.75×, and Quality…),
 **Play on…** (a screen's Remote: Move to…) and **More ⋯** (Stop, then the
-session settings below). The bar shows speed only when it is not 1×. Speed works the same on a screen's Remote (peek): it is sent to the screen and its Player plays at it. A
+session settings below). The bar shows speed only when it is not 1×. Speed works the same on a screen's Remote (peek): it is sent to the screen and its Player plays at it. Once the screen acks, Speed shows and steps from the asked-for rate until the screen's published snapshot reports it, or 4 s pass, so quick presses step 1.25× → 1.5× → 2× instead of resending 1.25×. A
 control a screen can't offer is shown unavailable with a short reason (inside
 its menu), never hidden. Targets are 40 px on a pointer device, 44 px on touch.
 
