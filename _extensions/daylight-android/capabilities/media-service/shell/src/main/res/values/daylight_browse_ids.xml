@@ -11,4 +11,6 @@
     <!-- The chapter rail's TalkBack actions (ChapterRailView). -->
     <item name="daylight_rail_previous" type="id" />
     <item name="daylight_rail_next" type="id" />
+    <!-- A text block's "The reading is here" TalkBack action (ReadingView). -->
+    <item name="daylight_text_reading_here" type="id" />
 </resources>
