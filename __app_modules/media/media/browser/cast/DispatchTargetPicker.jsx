@@ -141,6 +141,10 @@ export function RowVolume({ deviceId, name, volume }) {
         disabled={shown >= 100} onClick={() => step(VOLUME_STEP)}>
         <IconPlus size={16} />
       </ActionIcon>
+      {/* The pending cue is announced only: the level already shows the asked value. */}
+      {intent?.showIntent && intent.state !== 'lost' && intent.cue && (
+        <span className="media-sr-only" role="status" data-testid={`picker-volume-cue-${deviceId}`}>{intent.cue}</span>
+      )}
       {words && (
         <span className="cast-row__volume-words" data-testid={`picker-volume-words-${deviceId}`} role="status">{words}</span>
       )}

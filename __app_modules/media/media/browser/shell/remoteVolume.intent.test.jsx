@@ -158,6 +158,19 @@ describe('a drag on the volume slider (M1, Review Focus 5)', () => {
     };
   });
 
+  it('a release then unmount within 150 ms still sends the last dragged level', async () => {
+    const { unmount } = rtlRender(<Bar />);
+    const slider = screen.getByRole('slider', { name: 'Volume' });
+    fireEvent.pointerDown(slider);
+    fireEvent.change(slider, { target: { value: '50' } });
+    await act(async () => { vi.advanceTimersByTime(30); });
+    fireEvent.change(slider, { target: { value: '70' } });
+    fireEvent.pointerUp(slider);
+    unmount();
+    expect(sent.map((s) => s.level)).toEqual([50, 70]);
+    expect(intents.view('office', 'volume')).toMatchObject({ showIntent: true, value: 70 });
+  });
+
   it('sends at most one command per 150 ms; the thumb shows the drag value throughout, then the intent until confirmed', async () => {
     rtlRender(<Bar />);
     const slider = () => screen.getByRole('slider', { name: 'Volume' });

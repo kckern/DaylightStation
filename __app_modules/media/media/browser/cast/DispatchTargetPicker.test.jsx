@@ -573,7 +573,7 @@ describe('picker states (addendum item 2)', () => {
     expect(screen.getByTestId('picker-device-office-tv')).toBeDisabled();
   });
 
-  it('the aimed screen, while it plays, shows its volume with −/+ steps (no slider)', () => {
+  it('the aimed screen, while it plays, shows its volume with −/+ steps (no slider)', async () => {
     fleetDevices = [{ id: 'office-tv', name: 'Office Screen' }];
     fleetEntries = { 'office-tv': { snapshot: { state: 'playing', config: { volume: 40 }, currentItem: { contentId: 'plex:9', title: 'Bluey' } } } };
     castTargetState = { targetIds: ['office-tv'], mode: 'transfer' };
@@ -584,7 +584,8 @@ describe('picker states (addendum item 2)', () => {
     const intents = createIntentStore({ fleetStore: screens, nameOf: () => 'Office Screen' });
     const http = vi.fn(async () => ({ ok: true }));
     let n = 0;
-    const ctl = createRemoteSessionController({ deviceId: 'office-tv', fleetStore: screens, ackRouter: createAckRouter(), http, randomUuid: () => `cmd-${++n}`, intentStore: intents });
+    const ackRouter = createAckRouter();
+    const ctl = createRemoteSessionController({ deviceId: 'office-tv', fleetStore: screens, ackRouter, http, randomUuid: () => `cmd-${++n}`, intentStore: intents });
     const levels = () => http.mock.calls.filter(([path]) => path.endsWith('/volume')).map(([, body]) => body.level);
     render(
       <PeekContext.Provider value={{ getController: () => ctl, intents }}>
@@ -599,6 +600,10 @@ describe('picker states (addendum item 2)', () => {
     // The step counts from the asked level, not the last report.
     fireEvent.click(screen.getByTestId('picker-volume-down-office-tv'));
     expect(screen.getByTestId('picker-volume-value-office-tv')).toHaveTextContent('40%');
+    // Ser: the second step waits for the first; once it is acked, 40 goes out.
+    await act(async () => { ackRouter.resolve({ commandId: 'cmd-1', ok: true }); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(levels()).toEqual([45, 40]);
     ctl.destroy();
     intents.destroy();
     castTargetState = { targetIds: [], mode: 'transfer' };

@@ -75,6 +75,14 @@ describe('RowVolume on the intent store', () => {
     expect(shown()).toBe('60%');
   });
 
+  it('a pending step is announced, naming the screen and the level', async () => {
+    render(<Row volume={50} />);
+    fireEvent.click(screen.getByTestId('picker-volume-up-office'));
+    await act(async () => { vi.advanceTimersByTime(400); });
+    expect(screen.getByTestId('picker-volume-cue-office')).toHaveTextContent("Setting Office's volume to 55%…");
+    expect(screen.getByTestId('picker-volume-cue-office')).toHaveClass('media-sr-only');
+  });
+
   it('a refused step says "Office\'s volume didn\'t change" and shows the actual', async () => {
     render(<Row volume={50} />);
     fireEvent.click(screen.getByTestId('picker-volume-down-office'));

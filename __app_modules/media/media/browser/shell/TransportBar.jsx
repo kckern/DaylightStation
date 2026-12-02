@@ -128,9 +128,16 @@ function useVolumeDrag({ onSet, throttleMs }) {
     return () => {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      // Closed within the throttle window: the last dragged level still goes out.
       const g = gesture.current;
-      if (g.timer != null) clearTimeout(g.timer);
-      g.timer = null;
+      if (g.timer != null) {
+        clearTimeout(g.timer);
+        g.timer = null;
+        if (g.latest != null && g.latest !== g.sent) {
+          g.sent = g.latest;
+          onSetRef.current(g.latest);
+        }
+      }
     };
   }, []);
 
@@ -151,7 +158,7 @@ function useVolumeDrag({ onSet, throttleMs }) {
  * aria value, never a printed number in the bar. `onStep(n)` counts from the
  * asked level on a screen (the intent), not the last report.
  */
-function VolumeControl({ volume, disabled, stepDisabled, onSet, onStep, coarse, throttleMs, intentAttr }) {
+function VolumeControl({ volume, disabled, onSet, onStep, coarse, throttleMs, intentAttr }) {
   const drag = useVolumeDrag({ onSet, throttleMs });
   const shown = drag.dragValue ?? volume;
   const label = `${shown}%`;
@@ -190,7 +197,7 @@ function VolumeControl({ volume, disabled, stepDisabled, onSet, onStep, coarse, 
         color="gray"
         size={44}
         aria-label="Decrease volume"
-        disabled={disabled || stepDisabled || volume <= 0}
+        disabled={disabled || volume <= 0}
         onClick={() => onStep(-VOLUME_STEP)}
       >
         <IconMinus size={18} />
@@ -203,7 +210,7 @@ function VolumeControl({ volume, disabled, stepDisabled, onSet, onStep, coarse, 
         color="gray"
         size={44}
         aria-label="Increase volume"
-        disabled={disabled || stepDisabled || volume >= 100}
+        disabled={disabled || volume >= 100}
         onClick={() => onStep(VOLUME_STEP)}
       >
         <IconPlus size={18} />
@@ -405,7 +412,6 @@ export function TransportBar({
           <VolumeControl
             volume={volume}
             disabled={volumeDisabled}
-            stepDisabled={isPending('setVolume')}
             onSet={setVolume}
             onStep={stepVolume}
             coarse={coarse}
