@@ -445,12 +445,16 @@ table in `4_api/v1/routers/api.mjs`.
 
 ## Played from Media's search
 
-Pasting a video link (or a bare 11-character id) into the Media app's search box
-plays it on a screen as a share (`__docs/reference/media/media-app.md`, "Finding
-and starting things"). The page asks `/preview` what the link is and `/targets`
-where it can go, and plays with `POST /api/v1/share/link`. From there it is the
-same job, intro, fetch, failover, attach-to-the-same-video and newest-wins as a
-share from the phone.
+Pasting a video link (or a bare 11-character id), or a Libby audiobook link, into
+the Media app's search box plays it on a screen as a share
+(`__docs/reference/media/media-app.md`, "Finding and starting things"). The page
+asks `/preview` what the link is and `/targets` where it can go, and plays with
+`POST /api/v1/share/link`. A preview of `kind: 'video'` or `'audio'` is a card (an
+audio card is a book: title, author, cover, and ▶ prefers the screen books were
+last played on); one with `castable: false` (a Libby title not on loan) shows
+nothing. From there it is the same job, intro, fetch, failover,
+attach-to-the-same-video and newest-wins as a share from the phone (a book has no
+fetch).
 
 **Why not the quick-input intake.** The `/to/<target>/text` routes are the phone's
 queue: a `fleet:` device bound to a person (`quick_input.share`), once-only per input

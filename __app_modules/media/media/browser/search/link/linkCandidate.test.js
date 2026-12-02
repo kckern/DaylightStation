@@ -42,10 +42,17 @@ describe('linkCandidate: what the search box asks the server about', () => {
 describe('previewCard', () => {
   it('keeps what the preview says; a non-https thumbnail is dropped', () => {
     expect(previewCard({ kind: 'video', provider: 'youtube', title: ' Me at the zoo ', channel: 'jawed', durationSec: 19, thumbnail: 'http://x/y.jpg' }))
-      .toEqual({ provider: 'youtube', title: 'Me at the zoo', channel: 'jawed', durationSec: 19, thumbnail: null });
+      .toEqual({ mediaKind: 'video', provider: 'youtube', title: 'Me at the zoo', channel: 'jawed', durationSec: 19, thumbnail: null });
   });
   it('a channel alone is still a card, titled by kind', () => {
     expect(previewCard({ kind: 'video', title: null, channel: 'jawed', durationSec: null }).title).toBe('Video');
+    expect(previewCard({ kind: 'audio', title: null, channel: 'J. R. R. Tolkien', durationSec: null }).title).toBe('Audio');
+  });
+  it('an audio link (a Libby book) is a card; one the server declines (castable: false) is not', () => {
+    const book = { kind: 'audio', provider: 'libby', title: 'The Hobbit', channel: 'J. R. R. Tolkien', durationSec: null, thumbnail: 'https://img1.od-cdn.com/510.jpg' };
+    expect(previewCard(book)).toEqual({ mediaKind: 'audio', provider: 'libby', title: 'The Hobbit', channel: 'J. R. R. Tolkien', durationSec: null, thumbnail: 'https://img1.od-cdn.com/510.jpg' });
+    expect(previewCard({ kind: 'audio', provider: 'libby', castable: false, reason: 'not-loaned', title: 'The Hobbit' })).toBeNull();
+    expect(previewCard({ kind: 'text', title: 'A page' })).toBeNull();
   });
   it('formats the length', () => {
     expect([formatLength(19), formatLength(245), formatLength(3723), formatLength(null)]).toEqual(['0:19', '4:05', '1:02:03', null]);
