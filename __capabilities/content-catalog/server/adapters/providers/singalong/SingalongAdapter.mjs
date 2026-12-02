@@ -9,10 +9,12 @@ import {
   dirExists,
   listDirs,
   listYamlFiles,
-  loadYamlFromPathAsync
+  loadYamlFromPathAsync,
+  fileSignature
 } from '#system/utils/FileIO.mjs';
 import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
+import { stanzaBlocks } from "../../../domain/text/textBlocks.mjs";
 import { mapBounded } from "../../boundedMap.mjs";
 
 /** Reads a media file's length in seconds (0 when it cannot be read). */
@@ -471,6 +473,41 @@ export class SingalongAdapter {
   }
 
   /**
+   * A collection's songs as loaders for the words-in-the-text index (TextSearchIndex,
+   * spec 10.5), in number order, by canonical id (`singalong:hymn/<n>`). `load()` reads
+   * the song's YAML asynchronously and answers its stanza blocks.
+   * @param {string} collection - e.g. "hymn"
+   * @returns {Promise<Array<{id: string, kind: string, load: () => Promise<Array>}>>}
+   */
+  async textDocuments(collection) {
+    const index = await this._searchIndex();
+    const kind = collection === 'hymn' ? 'hymn' : collection;
+    return index.entries
+      .filter(entry => entry.collection === collection && entry.file)
+      .sort((a, b) => Number(a.number) - Number(b.number))
+      .map(entry => ({
+        id: `singalong:${collection}/${Number(entry.number)}`,
+        kind,
+        load: async () => {
+          const data = await loadYamlFromPathAsync(path.join(this.dataPath, collection, entry.file));
+          return stanzaBlocks(data?.verses);
+        },
+      }));
+  }
+
+  /**
+   * The collection folder's signature (changes when a song is added, removed or
+   * renamed), or '' when it is not there.
+   * @param {string} collection
+   * @returns {string}
+   */
+  textSourcesSignature(collection) {
+    const clean = String(collection || '');
+    if (!clean || clean.startsWith('.') || clean.includes('/')) return '';
+    return fileSignature(path.join(this.dataPath, clean)) || '';
+  }
+
+  /**
    * Whether a collection folder (hymn, primary) is in the data tree.
    * @param {string} collection
    * @returns {boolean}
@@ -536,6 +573,7 @@ export class SingalongAdapter {
         entries.push({
           collection: coll,
           number,
+          file: songs[i].file,
           title: String(title),
           titleLower: String(title).toLowerCase(),
           titleFolded: foldText(title),

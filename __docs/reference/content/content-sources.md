@@ -233,7 +233,7 @@ Reads files from the local filesystem. Behavior varies by `content_format` confi
   timed out at 3 s only while a walk ran). Excluded by default: `video/fitness/` and `fitness/` (workout footage and session
   snapshots); `files.includeExcluded=true` searches them with a direct walk. Override the list with `mediaSearchExcludePaths`.
 - **Index at boot**: boot calls `ContentQueryService.prepareSearch()` without waiting; every adapter with a `prepareSearch()` (`files`, `singalong`, `abs`, the immich sources) builds its index then, logged as `content-query.search-index.ready` `{source, buildMs, entries}` (or `.failed`). A `files` search that arrives during the first build waits up to 1.5 s, then matches the names walked so far and returns `partial: true` — never a timeout.
-- **Search (`singalong` source)**: matches titles and numbers in an index of `{collection, number, title}` (TTL 10 minutes, stale served while rebuilding); only the matches are built with `getItem`, each once per index. Building every song per search (~650 YAML + audio scans + MP3 header reads) took ~1 s alone and 8 s (its budget) beside the other sources.
+- **Search (`singalong` source)**: matches titles, first lines and numbers in an index of `{collection, number, title, first line}` (TTL 10 minutes, stale served while rebuilding); only the matches are built with `getItem`, each once per index. Hymns only unless the query names a `collection` (Primary and sacred songs are left out of search); a number matches only when it is the whole query ("5", "hymn 5"). Building every song per search (~650 YAML + audio scans + MP3 header reads) took ~1 s alone and 8 s (its budget) beside the other sources.
 
 #### Data/Media Path Split
 
@@ -346,7 +346,35 @@ whole word or a 3+ letter word prefix; when several books match, each one's firs
 chapter leads. Otherwise chapter headings are searched (cached per version folder).
 A requested `version` (the Media Scripture scope sends `readalong.version=nirv`)
 applies only to volumes that have it; any other volume reads its manifest default,
-then its first folder. A version never drops a volume.
+then its first folder. A version never drops a volume. With no version asked for, each
+volume's manifest default is searched, so a verse never comes back in five translations.
+A hyphen between a word and a number ("abraham-1") is read as a space before the
+reference is parsed: `scripture-guide` backtracked for seconds on such text.
+
+`ReadalongAdapter.search` also searches poems by title and author (`readalong/poetry`,
+titles and authors cached until a poetry folder changes). Every result says how it
+matched in `metadata.match`: `{kind: 'reference', verse?, block?}` (a reference naming a
+verse carries the verse number and the index of its block in the text route's blocks),
+`{kind: 'book'}`, `{kind: 'heading'}`, or `{kind: 'name'}` for a poem.
+
+**Text search across sources** (phone readalong, spec B8). Each text item is returned
+by one source with one id: talks by `local-content` (talks only: subtitle is the cleaned
+speaker, `metadata.conference`, non-talks left out, `match {kind:'name'}`), hymns by
+`singalong` (`singalong:hymn/<n>`; hymns only unless `collection` is given; title, first
+line, or a number when it is the whole query: "5", "hymn 5"), scripture and poems by
+`readalong`, and words in the text by `text` (`TextCollectionAdapter.search`). The `text`
+source answers only a query of two or more words, every word in one verse, talk
+paragraph or stanza, one row per item with `metadata.match = {kind: 'phrase'|'words',
+block, snippet, verse?}`, exact phrases first. Its index (`TextSearchIndex` over the
+domain `TextIndex`) is built at boot by the `text` source's `prepareSearch`, from each
+volume's default text version, talks with their video, hymns and poems; it is rebuilt
+in the background when a collection folder changes (checked at most once a minute on a
+query). The index query has a 150 ms budget, past which it answers what it found.
+Logged: `text.index.built {collections, entries, docs, words, ms, bytes}`, `text.search
+{words, hits, ms, indexMs, truncated}` (debug, never the query), `text.search.slow`.
+`RelevanceScoringService` passes any result carrying `metadata.match.kind` with that
+kind's rank (reference 3000, book 2400, heading/name 2200, phrase 900, words 700), so
+"john 3:16" is not dropped against the title "John 3".
 
 **Multi-version support**: The manifest's `defaults` section maps collection sections to preferred text and audio versions. The resolver produces separate `textPath` and `audioPath`, allowing different text and audio recordings for the same content (e.g., read KJV text while listening to a dramatized NRSV recording).
 

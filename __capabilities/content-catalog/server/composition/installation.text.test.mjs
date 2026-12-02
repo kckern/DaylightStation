@@ -50,3 +50,18 @@ describe('registerTextCatalogSources talk wiring', () => {
     expect(await registry.get('readalong').getItem('readalong:talks/ldsgc/ldsgc202510/26')).toBeNull();
   });
 });
+
+describe('registerTextCatalogSources text search wiring', () => {
+  it('the text: source searches the words in the text once its warm-up built the index', async () => {
+    const poem = path.join(root, 'content/readalong/poetry/remedy/01.yaml');
+    fs.mkdirSync(path.dirname(poem), { recursive: true });
+    fs.writeFileSync(poem, "title: The Peace of Wild Things\nauthor: Wendell Berry\nverses: [['When despair for the world grows in me']]\n");
+    const registry = build({ withLocal: true });
+    const text = registry.get('text');
+    expect(typeof text.search).toBe('function');
+    expect((await text.search({ text: 'despair for the world' })).items).toEqual([]);
+    await text.prepareSearch();
+    const { items } = await text.search({ text: 'despair for the world' });
+    expect(items.map(i => [i.id, i.metadata.match.kind])).toEqual([['readalong:poetry/remedy/01', 'phrase']]);
+  });
+});

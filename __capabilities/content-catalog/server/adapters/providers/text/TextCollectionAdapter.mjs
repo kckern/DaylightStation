@@ -13,6 +13,31 @@ const RETRY_MS = 60 * 1000;
 /** Children read at once when a level is built (chapters, talks, poems). */
 const CHILD_READS = 8;
 
+/** The words-in-the-text search's own budget inside home (spec 10.5, 15). */
+const TEXT_SEARCH_BUDGET_MS = 150;
+
+/** Results a text search answers when the query names no `take`. */
+const TEXT_SEARCH_TAKE = 20;
+
+/** Lowercase words, "&" as "and", apostrophes dropped (TextIndex folds the same way). */
+function queryWords(text) {
+  const s = String(text ?? '').toLowerCase().replace(/&/g, ' and ').replace(/['‘’ʼ]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return s ? s.split(' ') : [];
+}
+
+/**
+ * The adapter and local id that answer a text item's canonical id with its playable
+ * item (a talk through readalong, as the browse levels read it: spec B7).
+ */
+function childOf(id) {
+  const s = String(id);
+  if (s.startsWith('talk:')) return { adapter: 'readalong', localId: `talks/${s.slice('talk:'.length)}` };
+  if (s.startsWith('readalong:')) return { adapter: 'readalong', localId: s.slice('readalong:'.length) };
+  if (s.startsWith('singalong:')) return { adapter: 'singalong', localId: s.slice('singalong:'.length) };
+  return null;
+}
+
 /**
  * A level whose source answered nothing it should have (a scripture index with no
  * chapters, a conference whose videos are all missing: a mount away). Never cached:
@@ -105,6 +130,15 @@ function heardFraction(state) {
 
 const roundFraction = (fraction) => Math.min(1, Math.round(fraction * 1000) / 1000);
 
+/** An item with metadata.match set, the original left untouched (same prototype, so isPlayable stays). */
+function withMatch(item, match) {
+  const copy = Object.assign(Object.create(Object.getPrototypeOf(item)), item);
+  copy.metadata = { ...(item.metadata || {}), match };
+  // A talk row's second line is the cleaned speaker (spec 10.2), as local-content search answers it.
+  if (copy.metadata.textKind === 'talk' && copy.metadata.speaker) copy.subtitle = copy.metadata.speaker;
+  return copy;
+}
+
 /** An item with metadata.listId set, the original left untouched (same prototype, so isPlayable stays). */
 function withListId(item, listId) {
   const copy = Object.assign(Object.create(Object.getPrototypeOf(item)), item);
@@ -141,6 +175,7 @@ export class TextCollectionAdapter {
   #now;
   #ttlMs;
   #retryMs;
+  #textIndex;
   /** @type {Map<string, {level?: object, builtAt?: number, building?: Promise, failedAt?: number, error?: Error}>} */
   #levels = new Map();
 
@@ -151,8 +186,10 @@ export class TextCollectionAdapter {
    * @param {object} [deps.logger]
    * @param {() => number} [deps.now]
    * @param {number} [deps.ttlMs]
+   * @param {{build: Function, query: Function, ready: boolean}} [deps.textIndex] - the
+   *   words-in-the-text index (TextSearchIndex); without it the source searches nothing
    */
-  constructor({ registry, mediaProgressMemory = null, logger = null, now = Date.now, ttlMs = LEVEL_TTL_MS, retryMs = RETRY_MS } = {}) {
+  constructor({ registry, mediaProgressMemory = null, logger = null, now = Date.now, ttlMs = LEVEL_TTL_MS, retryMs = RETRY_MS, textIndex = null } = {}) {
     if (!registry?.get) throw new TypeError('TextCollectionAdapter requires registry');
     this.#registry = registry;
     this.#progress = mediaProgressMemory;
@@ -160,6 +197,7 @@ export class TextCollectionAdapter {
     this.#now = now;
     this.#ttlMs = ttlMs;
     this.#retryMs = retryMs;
+    this.#textIndex = textIndex;
   }
 
   get source() { return 'text'; }
@@ -228,10 +266,68 @@ export class TextCollectionAdapter {
    * Then the hymns' lengths are read from their audio (singalong songDurations, a few
    * at a time, kept) and the hymn level is built again with its minutes; the request
    * path never reads a hymn's audio.
-   * Logged `text.browse.warmed {levels, hymnLengths, ms}`.
+   * Logged `text.browse.warmed {levels, hymnLengths, ms}`. The words-in-the-text index
+   * (when one is given) is built at the same time; see `search`.
    * @returns {Promise<{entries: number}>}
    */
   async prepareSearch() {
+    // The words-in-the-text index builds beside the browse warm-up (both bounded and
+    // yielding); a failed build is logged and leaves search answering nothing.
+    const indexing = this.#textIndex
+      ? this.#textIndex.build().catch((error) => {
+        this.#logger?.warn?.('text.index.failed', { error: String(error?.message ?? error) });
+      })
+      : Promise.resolve();
+    const warmed = await this.#warmBrowse();
+    await indexing;
+    return warmed;
+  }
+
+  /**
+   * The words in the text (spec 10.4): only for a query of two or more words; each hit
+   * is its chapter, talk, hymn or poem item with `metadata.match = {kind: 'phrase' |
+   * 'words', block, snippet, verse?}`, one per item, exact phrases first. Answers
+   * nothing until the index is built. Logs `text.search` (debug: word count, hits by
+   * kind, ms) and `text.search.slow` (warn) past 150 ms; never the query.
+   * @param {{text?: string, take?: number}} query
+   * @returns {Promise<{items: Array, total: number}>}
+   */
+  async search(query = {}) {
+    const words = queryWords(query.text);
+    if (words.length < 2 || !this.#textIndex) return { items: [], total: 0 };
+    const started = performance.now();
+    const take = Number(query.take) > 0 ? Number(query.take) : TEXT_SEARCH_TAKE;
+    const { hits, truncated } = this.#textIndex.query(words, { limit: take, budgetMs: TEXT_SEARCH_BUDGET_MS });
+    const indexMs = Math.round(performance.now() - started);
+    const built = await mapBounded(hits, async (hit) => {
+      const item = await this.#child(childOf(hit.docId) ?? {});
+      if (!item) return null;
+      const match = {
+        kind: hit.phrase ? 'phrase' : 'words',
+        block: hit.block,
+        ...(hit.label ? { verse: hit.label } : {}),
+        ...(hit.snippet ? { snippet: hit.snippet } : {}),
+      };
+      return withMatch(item, match);
+    }, { limit: CHILD_READS });
+    const items = built.filter(Boolean);
+    const ms = Math.round(performance.now() - started);
+    const counts = { scripture: 0, talk: 0, hymn: 0, poem: 0 };
+    for (const item of items) {
+      const kind = item.metadata?.textKind;
+      if (kind in counts) counts[kind] += 1;
+    }
+    this.#logger?.debug?.('text.search', { words: words.length, hits: counts, ms, indexMs, truncated });
+    if (ms > TEXT_SEARCH_BUDGET_MS) this.#logger?.warn?.('text.search.slow', { ms, indexMs, words: words.length });
+    return { items, total: items.length };
+  }
+
+  /** Search capabilities for the content query service. */
+  getSearchCapabilities() {
+    return { canonical: ['text'], specific: [] };
+  }
+
+  async #warmBrowse() {
     const started = this.#now();
     let built = 0;
     const warm = async (localId) => {

@@ -21,7 +21,7 @@ import { PlayableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
-import { scriptureBlocks } from "../../../domain/text/textBlocks.mjs";
+import { scriptureBlocks, talkBlocks, stanzaBlocks } from "../../../domain/text/textBlocks.mjs";
 import { generateReference } from 'scripture-guide';
 
 /**
@@ -850,6 +850,114 @@ export class ReadalongAdapter {
       if (files.some(f => f.endsWith('.mp4'))) return true;
     }
     return false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Text documents (the words-in-the-text index, TextSearchIndex; spec 10.5)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Every readalong text the search index holds, as loaders: the chapters of each
+   * volume's default text version (scriptureIndex, one per first verse), each talk of
+   * every conference (talkEntries: non-talks and talks without their video left out)
+   * and every poem. `load()` reads the one file asynchronously and answers its text
+   * blocks, built as the text route builds them. Nothing is read until a loader runs.
+   * @returns {Promise<Array<{id: string, kind: 'scripture'|'talk'|'poem', load: () => Promise<Array>}>>}
+   */
+  async textDocuments() {
+    const docs = [];
+    const index = await this.scriptureIndex();
+    const plain = (slug) => /^[a-z0-9-]+$/.test(slug);
+    const byId = new Map();
+    for (const ch of index?.chapters || []) {
+      const kept = byId.get(ch.localId);
+      // The KJV files Song of Solomon twice (`song-of-solomon`, `solomon_s_song`): one chapter per id.
+      if (!kept || (!plain(kept.book) && plain(ch.book))) byId.set(ch.localId, ch);
+    }
+    for (const ch of byId.values()) {
+      if (!ch.versionDir || !ch.file) continue;
+      docs.push({
+        id: `readalong:${ch.localId}`,
+        kind: 'scripture',
+        load: async () => {
+          // The chapter index lists file names without their extension.
+          const base = path.join(ch.versionDir, ch.file);
+          const data = /\.ya?ml$/.test(ch.file)
+            ? await loadYamlFromPathAsync(base)
+            : (await loadYamlFromPathAsync(`${base}.yml`)) ?? (await loadYamlFromPathAsync(`${base}.yaml`));
+          return scriptureBlocks(Array.isArray(data) ? data : data?.verses);
+        },
+      });
+    }
+
+    const talksPath = path.join(this.dataPath, 'talks');
+    const series = dirExists(talksPath) ? listDirs(talksPath).filter(isContentFolder).sort() : [];
+    for (const name of series) {
+      for (const conf of this.talkConferences(name)) {
+        for (const entry of await this.talkEntries(`${name}/${conf}`)) {
+          docs.push({
+            id: `talk:${entry.localId}`,
+            kind: 'talk',
+            load: async () => {
+              const meta = await this._loadTextYaml('talks', entry.localId);
+              return talkBlocks(meta?.content);
+            },
+          });
+        }
+      }
+    }
+
+    for (const { collection } of this.poemCollections()) {
+      for (const id of this.poemIds(collection)) {
+        const localId = id.replace(/^readalong:poetry\//, '');
+        docs.push({
+          id,
+          kind: 'poem',
+          load: async () => {
+            const meta = await this._loadTextYaml('poetry', localId);
+            return stanzaBlocks(meta?.verses);
+          },
+        });
+      }
+    }
+    return docs;
+  }
+
+  /**
+   * The folders the text documents come from, as one string that changes when a file
+   * is added, removed or renamed in any of them (each default scripture version folder,
+   * each talk series and conference folder, the poetry folder and its collections).
+   * A handful of stats; the search index calls it at most once a minute.
+   * @returns {string}
+   */
+  textSourcesSignature() {
+    const dirs = [];
+    const manifest = this._loadManifest('scripture') || {};
+    for (const [vol, def] of Object.entries(manifest.defaults || {}).sort()) {
+      if (def?.text) dirs.push(path.join(this.dataPath, 'scripture', vol, String(def.text)));
+    }
+    const talksPath = path.join(this.dataPath, 'talks');
+    if (dirExists(talksPath)) {
+      dirs.push(talksPath);
+      for (const name of listDirs(talksPath).filter(isContentFolder).sort()) {
+        dirs.push(path.join(talksPath, name));
+        for (const conf of this.talkConferences(name)) dirs.push(path.join(talksPath, name, conf));
+      }
+    }
+    const poetryPath = path.join(this.dataPath, 'poetry');
+    if (dirExists(poetryPath)) {
+      dirs.push(poetryPath);
+      for (const c of listDirs(poetryPath).filter(isContentFolder).sort()) dirs.push(path.join(poetryPath, c));
+    }
+    return dirs.map(d => `${d}=${fileSignature(d) || ''}`).join('|');
+  }
+
+  /** A talk or poem YAML (`.yaml`, else `.yml`) read asynchronously, or null. */
+  async _loadTextYaml(collection, localId) {
+    if (!localId || hasUnsafeSegment(localId)) return null;
+    const base = path.join(this.dataPath, collection, localId);
+    const data = (await loadYamlFromPathAsync(`${base}.yaml`)) ?? (await loadYamlFromPathAsync(`${base}.yml`));
+    return data && !Array.isArray(data) ? data : null;
   }
 
   /**

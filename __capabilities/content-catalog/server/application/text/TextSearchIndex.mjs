@@ -1,0 +1,209 @@
+// __capabilities/content-catalog/server/application/text/TextSearchIndex.mjs
+/**
+ * The words-in-the-text index (spec 10.4, 10.5; plan A14d): one TextIndex over the
+ * default text version of every scripture volume (verse blocks), conference talks
+ * (paragraphs; non-talks are not offered by the readalong adapter), hymns and poems
+ * (stanzas).
+ *
+ * Built off the request path (the text: source's boot warm-up calls `build()`), from
+ * document loaders the readalong and singalong adapters hand over. Loaders are read a
+ * few at a time and the build yields to the event loop between documents, so no
+ * stretch of it holds the loop for more than one document's parse and indexing. The
+ * index answers from memory; a query never reads a file.
+ *
+ * Rebuilt when a collection's folders change: on a query, at most once a minute, the
+ * adapters' folder signatures are compared with the ones the index was built from and
+ * a rebuild starts in the background. The old index answers until the new one is done.
+ *
+ * Layer: APPLICATION. Depends on the content source registry (injected) and the pure
+ * domain TextIndex.
+ */
+import { TextIndex, foldWords } from '../../domain/text/TextIndex.mjs';
+import { textKindOf } from '../../domain/text/textIds.mjs';
+
+/** Resolves on the next turn of the event loop, after pending I/O callbacks. */
+const yieldToLoop = () => new Promise(resolve => setImmediate(resolve));
+
+/**
+ * `fn` over `items`, at most `limit` at once, answers in input order, each worker
+ * yielding to the event loop before every item (the adapters' boundedMap, kept here so
+ * the application layer imports no adapter).
+ */
+async function mapBounded(items, fn, { limit }) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      await yieldToLoop();
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/** Documents read at once while building. */
+const DOC_READS = 4;
+
+/** Documents read before their blocks are added (insertion order is canonical order). */
+const CHUNK = 32;
+
+/** How often a query may look for changed folders. */
+const CHECK_EVERY_MS = 60 * 1000;
+
+/** The block types whose text is searched. Headings and notes are names, not text. */
+const TEXT_BLOCKS = new Set(['verse', 'para', 'stanza']);
+
+const blockText = (block) => (block?.lines || []).map(line => line?.text ?? '').join(' ');
+
+const errorText = (error) => String(error?.message ?? error);
+
+export class TextSearchIndex {
+  #registry;
+  #logger;
+  #now;
+  #checkEveryMs;
+  /** @type {TextIndex|null} */
+  #index = null;
+  #signature = null;
+  /** @type {Promise|null} */
+  #building = null;
+  #checkedAt = 0;
+  #stats = null;
+
+  /**
+   * @param {object} deps
+   * @param {{get: Function}} deps.registry - the content source registry
+   * @param {object} [deps.logger]
+   * @param {() => number} [deps.now] - wall clock in ms (for the change check)
+   * @param {number} [deps.checkEveryMs]
+   */
+  constructor({ registry, logger = null, now = Date.now, checkEveryMs = CHECK_EVERY_MS } = {}) {
+    if (!registry?.get) throw new TypeError('TextSearchIndex requires registry');
+    this.#registry = registry;
+    this.#logger = logger;
+    this.#now = now;
+    this.#checkEveryMs = checkEveryMs;
+  }
+
+  /** Whether an index has been built. */
+  get ready() { return this.#index !== null; }
+
+  /** The last build's `{collections, entries, docs, words, ms, bytes}`, or null. */
+  get stats() { return this.#stats; }
+
+  /**
+   * Builds the index (one build at a time; a second call joins the first). The built
+   * index replaces the previous one only when it holds something: an empty build (a
+   * mount away) keeps the old index and is logged.
+   * @returns {Promise<{collections: object, entries: number, ms: number, bytes: number}>}
+   */
+  build() {
+    if (!this.#building) {
+      this.#building = this.#build().finally(() => { this.#building = null; });
+    }
+    return this.#building;
+  }
+
+  /**
+   * The blocks holding every word of the query, one per document (its best block),
+   * exact phrases first. `[]` until the first build is done. May start a rebuild in the
+   * background when a collection's folders changed (checked at most once a minute).
+   * @param {string[]} words - folded query words
+   * @param {{limit?: number, budgetMs?: number, now?: () => number}} [options]
+   * @returns {{hits: Array<{docId, kind, block, phrase, snippet, label}>, truncated: boolean}}
+   */
+  query(words, { limit = 20, budgetMs = 150, now = () => performance.now() } = {}) {
+    this.#maybeRefresh();
+    if (!this.#index) return { hits: [], truncated: false };
+    const { hits, truncated } = this.#index.query(words, { limit, budgetMs, now, onePerDoc: true });
+    return { hits: hits.map(hit => ({ ...hit, kind: textKindOf(hit.docId) })), truncated };
+  }
+
+  // ---------------------------------------------------------------------------
+
+  #sources() {
+    const out = [];
+    const readalong = this.#registry.get('readalong');
+    if (typeof readalong?.textDocuments === 'function') out.push({ adapter: readalong, args: [] });
+    const singalong = this.#registry.get('singalong');
+    if (typeof singalong?.textDocuments === 'function') out.push({ adapter: singalong, args: ['hymn'] });
+    return out;
+  }
+
+  /** The adapters' folder signatures joined, or null when none can say. */
+  #currentSignature() {
+    const parts = this.#sources().map(({ adapter, args }) => {
+      try { return adapter.textSourcesSignature?.(...args) ?? ''; } catch { return ''; }
+    });
+    return parts.length ? parts.join('#') : null;
+  }
+
+  #maybeRefresh() {
+    if (!this.#index || this.#building) return;
+    const now = this.#now();
+    if (now - this.#checkedAt < this.#checkEveryMs) return;
+    this.#checkedAt = now;
+    const signature = this.#currentSignature();
+    if (signature && signature !== this.#signature) {
+      this.#logger?.info?.('text.index.changed', {});
+      this.build().catch(() => {});
+    }
+  }
+
+  async #build() {
+    const started = performance.now();
+    const heapBefore = process.memoryUsage().heapUsed;
+    const signature = this.#currentSignature();
+    const index = new TextIndex();
+    const collections = { scripture: 0, talk: 0, hymn: 0, poem: 0 };
+    let failed = 0;
+    for (const { adapter, args } of this.#sources()) {
+      let docs = [];
+      try {
+        docs = (await adapter.textDocuments(...args)) || [];
+      } catch (error) {
+        this.#logger?.warn?.('text.index.source-failed', { source: adapter.source, error: errorText(error) });
+        continue;
+      }
+      for (let start = 0; start < docs.length; start += CHUNK) {
+        const chunk = docs.slice(start, start + CHUNK);
+        const loaded = await mapBounded(chunk, async (doc) => {
+          try { return await doc.load(); } catch { failed += 1; return null; }
+        }, { limit: DOC_READS });
+        for (let i = 0; i < chunk.length; i += 1) {
+          const blocks = loaded[i];
+          if (!Array.isArray(blocks)) continue;
+          const kind = chunk[i].kind;
+          let added = false;
+          blocks.forEach((block, b) => {
+            if (!TEXT_BLOCKS.has(block?.t)) return;
+            const text = blockText(block);
+            if (!foldWords(text).length) return;
+            index.add(chunk[i].id, b, text, block.t === 'verse' ? block.n : null);
+            added = true;
+          });
+          if (added && kind in collections) collections[kind] += 1;
+          await yieldToLoop();
+        }
+      }
+    }
+    const ms = Math.round(performance.now() - started);
+    const bytes = Math.max(0, process.memoryUsage().heapUsed - heapBefore);
+    const stats = { collections, entries: index.size, docs: index.docs, words: index.words, ms, bytes, failed };
+    if (!index.size) {
+      this.#logger?.warn?.('text.index.empty', { ms, failed });
+      return stats;
+    }
+    this.#index = index;
+    this.#signature = signature;
+    this.#checkedAt = this.#now();
+    this.#stats = stats;
+    this.#logger?.info?.('text.index.built', stats);
+    return stats;
+  }
+}
+
+export default TextSearchIndex;

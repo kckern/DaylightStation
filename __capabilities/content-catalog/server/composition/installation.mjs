@@ -13,6 +13,7 @@ import { AudiobookshelfAdapter } from "../adapters/providers/readable/audiobooks
 import { SingalongAdapter } from "../adapters/providers/singalong/SingalongAdapter.mjs";
 import { ReadalongAdapter } from "../adapters/providers/readalong/ReadalongAdapter.mjs";
 import { TextCollectionAdapter } from "../adapters/providers/text/TextCollectionAdapter.mjs";
+import { TextSearchIndex } from "../application/text/TextSearchIndex.mjs";
 import { KomgaAdapter } from "../adapters/providers/readable/komga/KomgaAdapter.mjs";
 import { QueryAdapter } from "../adapters/providers/query/QueryAdapter.mjs";
 import { SavedQueryService } from "../application/SavedQueryService.mjs";
@@ -244,12 +245,15 @@ export function registerTextCatalogSources(registry, config, mediaProgressMemory
 
   // Register the text: source last (plan P12): the phone's Read along library, built
   // from the readalong and singalong sources it looks up in the registry per call.
+  // Its warm-up also builds the words-in-the-text index its search answers from (spec 10.5).
   if (registry.get('readalong') || registry.get('singalong')) {
+    const textLogger = logger?.child?.({ module: 'text-collections' }) ?? logger;
     registry.register(
       new TextCollectionAdapter({
         registry,
         mediaProgressMemory,
-        logger: logger?.child?.({ module: 'text-collections' }) ?? logger,
+        logger: textLogger,
+        textIndex: new TextSearchIndex({ registry, logger: textLogger }),
       }),
       { category: textManifest.capability, provider: textManifest.provider }
     );
