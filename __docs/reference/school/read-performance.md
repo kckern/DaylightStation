@@ -55,6 +55,21 @@ Callers get copies (or deep-frozen shared values where the caller only reads).
 The shared cache (`adapters/persistence/yamlParseCache.mjs`) is bounded at
 4,096 files, least recently used out; a failed read or parse is never kept.
 
+Two more since 2026-12-01:
+
+- The printed-activity issuance log (`YamlPrintedActivityStore`) is read
+  through the shared cache. Each status call used to re-read and re-parse the
+  learner's whole log synchronously, four calls per projection for a learner
+  with four sheets (1.24 ms to 0.16 ms per read on a 29 KB log). Missing,
+  empty, corrupt and unreadable logs are answered exactly as before.
+- Piano attempt records (`YamlPianoAttemptStore`, read by the piano course's
+  challenge gate and the teacher day's piano activity) are parsed with
+  js-yaml's YAML 1.2 core schema instead of the `yaml` package. The values are
+  the same (timestamps and yes/no stay strings, a duplicate key still throws;
+  equal on all ~4,700 household records), and the parse is about ten times
+  faster. This is the cost that a cold start pays: see
+  [Slow reads after a start](#slow-reads-after-a-start).
+
 *Pattern: cache the expensive, pure transform of a file, keyed by the file's
 own change signature. Exact by construction; no invalidation to forget.*
 
@@ -248,6 +263,48 @@ painted on the board takes about 0.4 s on the Portal in a burst (four learners'
 gates at once); the server re-read behind it depends on whether the answer was
 kept.
 
+## Slow reads after a start
+
+On 2026-12-01 the board's steady-state reads were fast (`/teacher/day` p50
+34 ms, `/agenda/preview` p50 29 ms over 12 hours), yet `/teacher/day` peaked at
+5.2 s and `/agenda/preview` at 7.1 s. Nearly all of those were **the first
+reads after a container start**: 32 of the 33 `/teacher/day` reads over 1 s and
+21 of the 24 previews over 1 s came within three minutes of a boot (13 boots in
+those 12 hours). The Portal reconnects within seconds of a start, the warm-up
+waits a minute, so the board's first reads compute everything cold, all at
+once, while the event loop logged 9 to 11 s stalls.
+
+The largest single cold cost was parsing piano attempt history: about 4,700
+files, 12 MB of YAML, parsed synchronously by the first projection that asks
+for a learner's challenge evidence. With the `yaml` package that was about
+5.4 s of blocked event loop at a load average near 7 (more on the loaded
+host); js-yaml's core schema reads the same values in about 0.55 s. A
+synthetic 2,000-record history went from 2.6 s to 0.33 s for its first
+listing.
+
+Two smaller costs went with it:
+
+- **A preview no longer walks the token registry.** `BuildAgenda` read every
+  live access code (`liveAccessCodes`, about 600 token files) before building,
+  even for a preview, which mints nothing. A real build still reads them once,
+  timed as `agenda.tokens`. On a synthetic 600-token set the walk alone was
+  15 ms and 603 stats per preview, warm, more than the rest of the preview.
+- **The printed-activity log** is parsed once per change (above).
+
+**Reading the per-launcher stage times.** Launchers' `status()` calls run in
+parallel, and each `status.<launcherId>` time is wall time, so every launcher
+waiting on the same blocked event loop or busy file-system thread pool reads
+the same (for example `status.flashcards` 299 ms, `status.school-debrief`
+298 ms in one projection). A debrief status reads one small file; it was not
+the cost. Compare `cpuMs` with `totalMs` and look at `uptimeS` on the same line
+before blaming a launcher.
+
+**The piano lesson gate** (`GET .../piano-lesson-gate`) has a p50 of 8 ms. Its
+two slow reads that day (3.4 s, 1.6 s) came while unrelated requests on the
+same process took as long (`/shutdown/status` 3.3 s), during event-loop stalls
+of 2 to 6 s: the process was blocked, not the gate. Its own share is the piano
+attempt listing above.
+
 ## Known limits
 
 - **A cold read still costs 0.5–0.9 s per learner** on a loaded host. Listings
@@ -256,7 +313,15 @@ kept.
   that; it is not built.
 - **The first reads after a deploy are cold**: the Portal reconnects within
   seconds and the warm-up starts a minute after boot (measured 2–3.8 s for the
-  first board reads, 10.7 s for `/earnings/gems`).
+  first board reads, 10.7 s for `/earnings/gems`; up to 7 s on 2026-12-01,
+  before the piano attempt parse got ten times cheaper). With a deploy every
+  hour or so, this is where most slow board reads come from.
+- **Session listings still stat every session file** (about 270), and a
+  preview lists three times one after another (projection, offers, makeup),
+  so it pays about 800 stats. A listing could skip the stats while the month
+  folders are unchanged, but the same listings feed the day-complete gate and
+  payouts, which must see an in-place edit at once; that needs a real index
+  maintained on append, not a shortcut.
 - **A 2.1 s event-loop stall** was logged at the 4 a.m. rollover on
   2026-12-01 and is not yet explained.
 - **Hand edits and synced files** (`school.yml`, curriculum) are seen by the
@@ -282,7 +347,10 @@ query=_time:24h AND _msg:~"status-board.(event-applied|reread-landed|reconcile-m
 
 Cold-read stages: every uncached day read logs one `school.day-read.cold-stages`
 line with `read`, `learnerId`, `key`, `totalMs`, `failed` and `stages`, a map of
-`{ms, n}` per stage. A line logs at info whenever `totalMs >= 100`, at debug
+`{ms, n}` per stage, plus `uptimeS` (process uptime when the read began: a
+small number means a read right after a start) and `cpuMs` (CPU the whole
+process used while the read ran, other reads included: well below `totalMs`
+means the read mostly waited). A line logs at info whenever `totalMs >= 100`, at debug
 below. `read` is one of two values:
 
 - `day-read`: a board or teacher answer computed for the day-read cache. A term
@@ -298,11 +366,17 @@ the same learner. Stage names:
 `status.<launcherId>` (each launcher status call, including weekly and Saturday
 fold replays), `curriculum.load` (only when the curriculum cache was cold),
 `teacher-day.sessions`, `teacher-day.events`, `teacher-day.holds`,
-`teacher-day.activities`, `agenda.build` and `agenda.render`. Stages can nest
+`teacher-day.activities`, `agenda.build`, `agenda.tokens` (a real build's
+live access-code walk; a preview has none) and `agenda.render`. Stages can nest
 (`agenda.build` contains the projection stages), so do not add them up.
 
 ```bash
 query=_time:1h AND _msg:"school.day-read.cold-stages" | sort by (data.totalMs desc) | limit 20
+
+# Cold reads in the first three minutes after a start vs the rest
+query=_time:24h AND _msg:"school.day-read.cold-stages"
+  | stats by (data.read) count() as n, quantile(0.5, data.totalMs) as p50, max(data.totalMs) as maxMs
+  # add `AND data.uptimeS:<180` (or `:>=180`) to split them
 ```
 
 Fast successful requests can be folded into `http.response.aggregated` instead
