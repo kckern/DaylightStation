@@ -40,6 +40,15 @@ const SUBTITLE_EMBEDDED_TIMEOUT_MS = 30_000;
 const SEARCH_PLAYLISTS_TTL_MS = 60_000;
 const SEARCH_PLAYLISTS_FETCH_DEADLINE_MS = 15_000;
 const SEARCH_SECTION_TYPES_TTL_MS = 10 * 60_000;
+const SEARCH_SECTION_TYPES_RETRY_MS = 60_000;
+const SEARCH_SECTION_TYPES_FETCH_DEADLINE_MS = 15_000;
+// search() keeps only these Plex types for a mediaType (an empty or absent
+// list means no filter). The season search is skipped only where this drops seasons.
+const SEARCH_MEDIA_TYPE_TYPES = Object.freeze({
+  video: Object.freeze(['movie', 'show', 'episode', 'clip', 'season']),
+  audio: Object.freeze(['artist', 'album', 'track']),
+  image: Object.freeze([]), // Plex doesn't have images
+});
 
 function searchAbortError(signal) {
   const error = new Error('Plex search aborted');
@@ -271,6 +280,7 @@ export class PlexAdapter {
   #playlistFetch = null;      // the one in-flight /playlists/all, shared
   #sectionTypeCache = null;   // { fetchedAt, types: Map<sectionId, type> }
   #sectionTypeFetch = null;
+  #sectionTypeFailedAt = null; // a failing section list is retried at most once per SEARCH_SECTION_TYPES_RETRY_MS
 
   /**
    * @param {Object} config
@@ -2821,12 +2831,7 @@ export class PlexAdapter {
       // Include both leaf types and their container types so that
       // tier 1 (which shows containers) and tier 2 (which shows leaves) both work.
       if (query.mediaType) {
-        const typeMap = {
-          'video': ['movie', 'show', 'episode', 'clip', 'season'],
-          'audio': ['artist', 'album', 'track'],
-          'image': [] // Plex doesn't have images
-        };
-        const allowedTypes = typeMap[query.mediaType] || [];
+        const allowedTypes = SEARCH_MEDIA_TYPE_TYPES[query.mediaType] || [];
         if (allowedTypes.length > 0) {
           items = items.filter(item => allowedTypes.includes(item.type));
         }
@@ -2949,7 +2954,8 @@ export class PlexAdapter {
   /**
    * Whether the typed season search (`/search?type=3`, unscoped: Plex runs it
    * across every library) can add anything. It cannot when:
-   * - the caller filters to a non-video mediaType (seasons are video);
+   * - the caller's mediaType filter drops seasons (today: `audio`; the same
+   *   SEARCH_MEDIA_TYPE_TYPES map search() filters with);
    * - a tier-1 caller's surface (`tier1AllowedTypes`) has no seasons;
    * - the scope names libraries and every one of them is known (from the
    *   cached section list) to be a non-TV library: the post-filter would drop
@@ -2959,7 +2965,8 @@ export class PlexAdapter {
    * @returns {boolean}
    */
   #seasonSearchCanMatch(query, tier, libraryIds) {
-    if (query.mediaType && query.mediaType !== 'video') return false;
+    const mediaTypes = query.mediaType ? SEARCH_MEDIA_TYPE_TYPES[query.mediaType] : null;
+    if (mediaTypes?.length > 0 && !mediaTypes.includes('season')) return false;
     if (tier === 1 && Array.isArray(query.tier1AllowedTypes) && query.tier1AllowedTypes.length > 0
       && !query.tier1AllowedTypes.includes('season')) return false;
     if (libraryIds.length === 0) return true;
@@ -2972,15 +2979,18 @@ export class PlexAdapter {
   #knownSectionTypes() {
     const now = this.#clock();
     const fresh = this.#sectionTypeCache && now - this.#sectionTypeCache.fetchedAt < SEARCH_SECTION_TYPES_TTL_MS;
-    if (!fresh && !this.#sectionTypeFetch) {
+    const backingOff = this.#sectionTypeFailedAt !== null && now - this.#sectionTypeFailedAt < SEARCH_SECTION_TYPES_RETRY_MS;
+    if (!fresh && !backingOff && !this.#sectionTypeFetch) {
       this.#sectionTypeFetch = Promise.resolve()
-        .then(() => this.client.getLibrarySections())
+        .then(() => this.client.getContainer('/library/sections', { deadline: { timeoutMs: SEARCH_SECTION_TYPES_FETCH_DEADLINE_MS } }))
         .then((data) => {
           const types = new Map((data?.MediaContainer?.Directory || []).map((d) => [String(d.key), d.type]));
           this.#sectionTypeCache = { fetchedAt: now, types };
+          this.#sectionTypeFailedAt = null;
         })
         .catch((error) => {
-          this.logger.debug?.('plex.search.section-types.unavailable', { error: error?.message });
+          this.#sectionTypeFailedAt = now;
+          this.logger.debug?.('plex.search.section-types.unavailable', { error: error?.message, retryInMs: SEARCH_SECTION_TYPES_RETRY_MS });
         })
         .finally(() => { this.#sectionTypeFetch = null; });
     }

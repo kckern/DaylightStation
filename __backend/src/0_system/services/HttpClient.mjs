@@ -171,6 +171,14 @@ export class HttpClient extends IHttpClient {
         url,
         error: error.message
       });
+      if (callerSignal?.aborted) {
+        // Not a timeout and not worth retrying: the caller no longer wants it.
+        const reason = callerSignal.reason;
+        const reasonText = typeof reason === 'string' ? reason : (reason?.message ?? 'aborted');
+        throw new HttpError(`Request aborted: ${reasonText}`, {
+          code: 'ABORTED', isTransient: false, details: { originalError: error.message, reason: reasonText },
+        });
+      }
       throw HttpError.fromNetworkError(error);
     } finally {
       clearTimeout(timeoutId);

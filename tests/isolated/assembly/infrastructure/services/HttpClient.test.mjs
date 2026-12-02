@@ -33,6 +33,22 @@ describe('HttpClient', () => {
       await expect(pending).rejects.toBeDefined();
       expect(fetchSignal.aborted).toBe(true);
     });
+
+    it('reports a caller abort as ABORTED, not transient, even with a string reason', async () => {
+      global.fetch = vi.fn((_url, options) => new Promise((_, reject) => options.signal.addEventListener('abort', () => {
+        const error = new Error('This operation was aborted');
+        error.name = 'AbortError';
+        reject(error);
+      }, { once: true })));
+      const controller = new AbortController();
+      const pending = client.get('https://api.example.com/slow', { signal: controller.signal });
+      controller.abort('client-disconnected');
+      const error = await pending.catch((e) => e);
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error.code).toBe('ABORTED');
+      expect(error.isTransient).toBe(false);
+      expect(mockLogger.error).not.toHaveBeenCalled();
+    });
   });
 
   describe('get()', () => {

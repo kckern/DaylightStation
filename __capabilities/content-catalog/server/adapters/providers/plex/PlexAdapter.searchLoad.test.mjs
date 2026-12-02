@@ -108,6 +108,28 @@ describe('the season search runs only where a season can be', () => {
     expect(count(calls, '/library/sections')).toBe(1);
   });
 
+  it('a failing section list is not retried on every keystroke', async () => {
+    let t = 0;
+    const { adapter, calls } = plexWith([['/hubs/search', hub()], ['/library/sections', () => { throw new Error('plex busy'); }]], { now: () => t });
+    await adapter.search({ text: 'ge', 'plex.libraryId': '6,12' });
+    t = 5_000;
+    await adapter.search({ text: 'gen', 'plex.libraryId': '6,12' });
+    t = 10_000;
+    await adapter.search({ text: 'gent', 'plex.libraryId': '6,12' });
+    expect(count(calls, '/library/sections')).toBe(1);
+    expect(count(calls, '/search')).toBe(3); // unknown types: seasons still searched
+    t = 70_000;
+    await adapter.search({ text: 'gentl', 'plex.libraryId': '6,12' });
+    expect(count(calls, '/library/sections')).toBe(2);
+  });
+
+  it('the section list fetch carries a deadline', async () => {
+    const { adapter, httpClient } = plexWith([['/hubs/search', hub()], ['/library/sections', SECTIONS]]);
+    await adapter.search({ text: 'ge', 'plex.libraryId': '6,12' });
+    const call = httpClient.get.mock.calls.find(([url]) => new URL(url).pathname === '/library/sections');
+    expect(call[1].signal).toBeDefined();
+  });
+
   it('still runs when a scoped library is a TV library', async () => {
     const { adapter, calls } = plexWith([['/hubs/search', hub()], ['/library/sections', SECTIONS]]);
     await adapter.search({ text: 'ge', 'plex.libraryId': '6,2' });
@@ -122,11 +144,21 @@ describe('the season search runs only where a season can be', () => {
     expect(count(calls, '/library/sections')).toBe(0);
   });
 
-  it('is skipped for a non-video mediaType and for a tier-1 surface without seasons', async () => {
+  it('is skipped for audio and for a tier-1 surface without seasons', async () => {
     const { adapter, calls } = plexWith([['/hubs/search', hub()]]);
     await adapter.search({ text: 'ge', mediaType: 'audio' });
     await adapter.search({ text: 'ge', tier1AllowedTypes: ['movie', 'show'] });
     expect(count(calls, '/search')).toBe(0);
+  });
+
+  it('still runs for mediaTypes the season filter does not exclude (video, image, unknown)', async () => {
+    // search() only filters by mediaType when its typeMap has types for it:
+    // `image` maps to none and an unknown type to none, so seasons survive.
+    const { adapter, calls } = plexWith([['/hubs/search', hub()]]);
+    await adapter.search({ text: 'ge', mediaType: 'video' });
+    await adapter.search({ text: 'ge', mediaType: 'image' });
+    await adapter.search({ text: 'ge', mediaType: 'dance' });
+    expect(count(calls, '/search')).toBe(3);
   });
 });
 
