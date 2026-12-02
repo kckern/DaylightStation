@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { useContext, useEffect } from 'react';
 import PianoMidiContext from '../../../PianoMidiContext.jsx';
-import OfficeMidiProvider, { visibleNotes, musicClaim } from './OfficeMidiProvider.jsx';
+import OfficeMidiProvider, { visibleNotes, musicClaim, createEdgeGate, EDGE_GRACE_MS } from './OfficeMidiProvider.jsx';
+import useEdgeHold from './useEdgeHold.js';
 
 const held = (...notes) => new Map(notes.map((note) => [note, { velocity: 80, timestamp: 1 }]));
 const EDGES = [28, 103]; // the office board's lowest and highest keys (E1, G7)
@@ -66,65 +67,136 @@ describe('visibleNotes (what Learn hears while the strip holds its keys)', () =>
   });
 });
 
-/** Renders the provider with a hand-driven note stream; returns what a Learn consumer hears. */
+/**
+ * Renders the provider with a hand-driven note stream, beside the real edge-hold hook.
+ * Returns what a Learn consumer hears (events, and the held notes it last saw).
+ */
 function mount({ menuOpen = false } = {}) {
   const listeners = new Set();
   const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
   const heard = [];
+  const seen = { held: [] };
+  const holds = { count: 0 };
   let live = held();
   function Consumer() {
     const midi = useContext(PianoMidiContext);
     useEffect(() => midi.subscribe((event) => heard.push(`${event.type}:${event.note}`)), [midi]);
+    seen.held = [...midi.notes.getSnapshot().activeNotes.keys()];
     return null;
   }
-  const tree = (open) => (
-    <OfficeMidiProvider activeNotes={live} subscribe={subscribe} edges={EDGES}
-      claimed={musicClaim({ menuOpen: open, edges: EDGES, held: live })}>
-      <Consumer />
-    </OfficeMidiProvider>
-  );
-  const view = render(tree(menuOpen));
-  const send = (type, note, open = menuOpen) => act(() => {
+  function Host({ open, notes }) {
+    useEdgeHold({ activeNotes: notes, low: EDGES[0], high: EDGES[1], onHold: () => { holds.count += 1; } });
+    return (
+      <OfficeMidiProvider activeNotes={notes} subscribe={subscribe} edges={EDGES}
+        claimed={musicClaim({ menuOpen: open, edges: EDGES, held: notes })}>
+        <Consumer />
+      </OfficeMidiProvider>
+    );
+  }
+  const view = render(<Host open={menuOpen} notes={live} />);
+  const send = (type, note) => act(() => {
     if (type === 'note_on') live = new Map([...live, [note, { velocity: 80, timestamp: 1 }]]);
     else { live = new Map(live); live.delete(note); }
-    for (const fn of [...listeners]) fn({ type, note, velocity: type === 'note_on' ? 80 : 0 });
-    view.rerender(tree(open));
+    for (const fn of [...listeners]) fn({ type, note, velocity: type === 'note_on' ? 80 : 0, time: Date.now() });
+    view.rerender(<Host open={menuOpen} notes={live} />);
   });
-  return { heard, send };
+  const wait = (ms) => act(() => { vi.advanceTimersByTime(ms); });
+  return { heard, seen, holds, send, wait };
 }
 
 describe('OfficeMidiProvider note events (what Learn grades)', () => {
-  it('E1 pressed alone with the menu shut arrives as a note', () => {
-    const { heard, send } = mount();
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it(`E1 pressed alone reaches the music after the ${EDGE_GRACE_MS} ms grace, as an event and a held note`, () => {
+    const { heard, seen, send, wait } = mount();
     send('note_on', 28);
+    expect(heard).toEqual([]);
+    expect(seen.held).toEqual([]);
+    wait(EDGE_GRACE_MS);
+    expect(heard).toEqual(['note_on:28']);
+    expect(seen.held).toEqual([28]);
     send('note_off', 28);
     expect(heard).toEqual(['note_on:28', 'note_off:28']);
   });
 
-  it('E1 + G7 together: the second edge never arrives, and the first is released at once', () => {
-    const { heard, send } = mount();
+  it('a key that is not an edge does not wait', () => {
+    const { heard, seen, send } = mount();
+    send('note_on', 40);
+    expect(heard).toEqual(['note_on:40']);
+    expect(seen.held).toEqual([40]);
+  });
+
+  it('E1 then G7 30 ms later: nothing reaches the music, and the menu hold still fires', () => {
+    const { heard, seen, holds, send, wait } = mount();
     send('note_on', 28);
+    wait(30);
     send('note_on', 103);
-    send('note_on', 60);
+    wait(2000);
+    expect(holds.count).toBe(1);
+    expect(heard).toEqual([]);
+    expect(seen.held).toEqual([]);
     send('note_off', 103);
     send('note_off', 28);
-    expect(heard).toEqual(['note_on:28', 'note_off:28', 'note_on:60']);
+    expect(heard).toEqual([]);
+  });
+
+  it('E1 then G7 80 ms later: E1 was music, G7 claims both and E1 is let go', () => {
+    const { heard, seen, send, wait } = mount();
+    send('note_on', 28);
+    wait(80);
+    send('note_on', 103);
+    expect(heard).toEqual(['note_on:28', 'note_off:28']);
+    expect(seen.held).toEqual([]);
+    send('note_off', 28);
+    send('note_off', 103);
+    expect(heard).toEqual(['note_on:28', 'note_off:28']);
   });
 
   it('an edge struck while claimed and still held after the claim lifts does not arrive', () => {
-    const { heard, send } = mount();
+    const { heard, seen, send, wait } = mount();
     send('note_on', 103);
     send('note_on', 28);
     send('note_off', 103); // the claim lifts, E1 still down
+    wait(EDGE_GRACE_MS);
+    expect(heard).toEqual([]);
+    expect(seen.held).toEqual([]);
     send('note_off', 28);
     send('note_on', 28); // struck again: music
-    expect(heard).toEqual(['note_on:103', 'note_off:103', 'note_on:28']);
+    wait(EDGE_GRACE_MS);
+    expect(heard).toEqual(['note_on:28']);
   });
 
-  it('with the menu open no key arrives', () => {
-    const { heard, send } = mount({ menuOpen: true });
+  it('with the menu open no key arrives, and a release of a key that never arrived is not passed on', () => {
+    const { heard, send, wait } = mount({ menuOpen: true });
     send('note_on', 60);
     send('note_on', 28);
+    wait(EDGE_GRACE_MS);
+    send('note_off', 60);
+    send('note_off', 28);
     expect(heard).toEqual([]);
+  });
+});
+
+describe('createEdgeGate housekeeping', () => {
+  it('seeds held edges at creation, so a second edge then is the gesture', () => {
+    const out = [];
+    const gate = createEdgeGate({ edges: EDGES, sticky: new Set(), held: held(28), emit: (e) => out.push(e) });
+    gate.handle({ type: 'note_on', note: 103, velocity: 80 });
+    expect(out).toEqual([]);
+  });
+
+  it('settle forgets edges the held map no longer has, so a lost note-off cannot wedge the gate', () => {
+    vi.useFakeTimers();
+    const out = [];
+    const sticky = new Set();
+    const gate = createEdgeGate({ edges: EDGES, sticky, emit: (e) => out.push(e.note) });
+    gate.handle({ type: 'note_on', note: 28, velocity: 80 });
+    vi.advanceTimersByTime(1000); // E1 is music; its note-off is lost
+    gate.settle(held());
+    gate.handle({ type: 'note_on', note: 103, velocity: 80 });
+    vi.advanceTimersByTime(EDGE_GRACE_MS);
+    expect(out).toEqual([28, 103]);
+    vi.useRealTimers();
   });
 });

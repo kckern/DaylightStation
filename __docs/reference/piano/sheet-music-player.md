@@ -2180,13 +2180,20 @@ piece, a result, the "who is practising" row. A hold ring says the hold is count
   still held when the menu closes stays out of the music until it is released.
 - **An edge key alone is music; the two together are not.** A score may ask for the board's lowest
   or highest note (E1 under a left-hand line), so `musicClaim` claims the edge keys only while BOTH
-  are down. The held-note map follows that rule (`visibleNotes`), and so do the note events: one
-  shared upstream subscription runs every event through `createEdgeGate`, which tracks the edge keys
-  from the events themselves so the second edge is caught on its own note-on. When it lands, both
-  edges stay out of the music until each is released (a finger still resting on one after the other
-  lets go is not a fresh note), and a first edge that already reached the take as a note gets a
-  note-off (`synthetic: 'edge-hold'`): that one press is graded like any other note. Until
-  2026-12-02 the edges were claimed always, which left every E1 or G7 in a score unplayable.
+  are down. The note events go through one shared upstream subscription and `createEdgeGate`:
+  - An edge key's note-on waits `EDGE_GRACE_MS` (50 ms; only E1 and G7 pay it). If the other edge's
+    note-on comes inside the window, both are the menu gesture and nothing reaches the take, so the
+    hold cannot fail a 100% check. Otherwise the note is delivered with its own timing, or at once if
+    the key comes up first. The held-note map hides an edge key the same way until the gate has
+    delivered it (`visibleNotes`' `edgeMusic`).
+  - An edge landing after the other is already music claims both, and the delivered one gets a
+    note-off (`synthetic: 'edge-hold'`): that one press is graded like any other note.
+  - Claimed edges stay out of the music until each is released (a finger still on one after the
+    other lets go is not a fresh note). A note-off reaches the music only for a key whose note-on did.
+  - The gate seeds the edges already held when it is made, and `settle` forgets keys the held map no
+    longer has, so a lost note-off cannot wedge it.
+
+  Until 2026-12-02 the edges were claimed always, which left every E1 or G7 in a score unplayable.
 - **Closing it gives every key back to the music.** Resume continues the same take; it never starts
   a new one.
 - **The hold again closes Sheet Music** (the same as Leave), and the ring says so: `HOLD TO CLOSE
