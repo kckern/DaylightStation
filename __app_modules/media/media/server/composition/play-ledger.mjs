@@ -14,7 +14,7 @@ export async function createMediaPlayLedger({configService,householdId,rootLogge
     const { PlayLedgerRecorder } = await import('../application/PlayLedgerRecorder.mjs');
     const { YamlPlayLedgerDatastore } = await import('../adapters/persistence/YamlPlayLedgerDatastore.mjs');
     const { PLAY_LEDGER_RETENTION_DAYS } = await import('../domain/playLedger.mjs');
-    const { formatLocalTimestamp } = await import('#system/utils/index.mjs');
+    const { nowTs24 } = await import('#system/utils/index.mjs');
     const playLedgerLogger = rootLogger.child({ module: 'play-ledger' });
     playLedger = new PlayLedgerRecorder({
       store: new YamlPlayLedgerDatastore({
