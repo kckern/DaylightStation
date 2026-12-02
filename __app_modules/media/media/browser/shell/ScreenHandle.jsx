@@ -22,6 +22,9 @@
 // once, a quiet ring while it is pending, "Can't reach <screen> · trying"
 // while the screen is out of touch (the bar stays for it), and plain words
 // ("<screen> is still paused", "<screen> didn't stop") when it did not happen.
+// Next is the screen's `item` intent: the next title shows at once ("Starting
+// Two…"), a second Next steps on from it, and "<screen> stayed on One" says
+// when it did not happen.
 import React, { useContext, useEffect, useRef } from 'react';
 import { UnstyledButton } from '@mantine/core';
 import {
@@ -32,7 +35,7 @@ import { useFleetContext } from "../fleet/useFleetContext.js";
 import { useDevice } from "../fleet/useDevice.js";
 import { PeekContext } from "../peek/PeekContext.js";
 import { useIntent } from "../peek/useIntent.js";
-import { playStateOf } from "../peek/intentControls.js";
+import { playStateOf, shownQueueIndex } from "../peek/intentControls.js";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { useCastTarget } from "../cast/useCastTarget.js";
@@ -49,9 +52,10 @@ import { handleStops, handleSuppressed, useHandleStops } from "./handleStop.js";
 import mediaLog from "../logging/mediaLog.js";
 import "./NowPlaying.scss";
 
-function hasNextIn(snapshot) {
+/** Is there a next item after the one shown (the one asked for while a Next is open)? */
+function hasNextIn(snapshot, itemView = null) {
   const items = Array.isArray(snapshot?.queue?.items) ? snapshot.queue.items : [];
-  const index = snapshot?.queue?.currentIndex ?? -1;
+  const index = shownQueueIndex(snapshot, itemView);
   const repeat = snapshot?.config?.repeat ?? 'off';
   return index >= 0 && (index < items.length - 1 || (repeat === 'all' && items.length > 1));
 }
@@ -59,16 +63,20 @@ function hasNextIn(snapshot) {
 const OPEN_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
 
 /**
- * The screen's play state as the bar draws it: the asked one while its intent
- * is open, else the reported one; `cue` is the gap's words (none while sent).
+ * The screen's play state and item as the bar draws them: the asked ones
+ * while their intents are open, else the reported ones; `cue` is the gap's
+ * words (none while sent). The item ("Starting Two…", "Office stayed on
+ * One") speaks before play/pause: it is the bigger change.
  */
 function usePlayStateView(deviceId, snapshot) {
   const play = useIntent(deviceId, 'playState');
   const stop = useIntent(deviceId, 'stop');
+  const item = useIntent(deviceId, 'item');
   const state = play?.showIntent ? play.value : (snapshot?.state ?? null);
-  const playCue = play && play.state !== 'idle' && play.state !== 'sent' ? play.cue : null;
-  const cue = (stop?.state === 'contradicted' ? stop.cue : null) ?? playCue ?? null;
-  return { state, cue, phase: play?.state ?? 'idle', stopPhase: stop?.state ?? 'idle' };
+  const said = (v) => (v && v.state !== 'idle' && v.state !== 'sent' ? v.cue : null);
+  const cue = (stop?.state === 'contradicted' ? stop.cue : null) ?? said(item) ?? said(play) ?? null;
+  const itemTitle = item?.showIntent ? item.value?.title ?? null : null;
+  return { state, cue, phase: play?.state ?? 'idle', stopPhase: stop?.state ?? 'idle', item, itemTitle };
 }
 
 /** A stop the screen did not carry out brings the bar back, with its words. */
@@ -92,7 +100,10 @@ function SessionButtons({ deviceId, name, snapshot, controller, onStopped, view 
       .catch((error) => mediaLog.screenHandleFailed({ deviceId, action, error: error?.message ?? String(error) }));
   };
   const transport = controller?.transport ?? {};
-  const hasNext = hasNextIn(snapshot);
+  // Steps on from the item asked for: a second Next while the first is open
+  // is never disabled (the controller steps from the open intent).
+  const hasNext = hasNextIn(snapshot, view?.item);
+  const itemPhase = OPEN_PHASES.has(view?.item?.state) ? view.item.state : undefined;
   return (
     <>
       <UnstyledButton
@@ -109,6 +120,7 @@ function SessionButtons({ deviceId, name, snapshot, controller, onStopped, view 
         className={`np-icon-btn${hasNext ? '' : ' mini-next--none'}`}
         data-testid="screen-handle-next"
         aria-label={`Next on ${name}`}
+        data-intent={itemPhase}
         disabled={!controller || !hasNext}
         onClick={() => run('skipNext', () => transport.skipNext?.())}
       >
@@ -308,7 +320,8 @@ function HandleBar({ deviceId, why }) {
   if (view === 'peek' && params?.deviceId === deviceId) return null;
   if (!item) return null;
   if (handleSuppressed(stops.get(deviceId), snapshot)) return null;
-  const title = presentTitle(item) ?? item.contentId;
+  // The item asked for (Next) shows at once, until the screen answers.
+  const title = playView.itemTitle ?? presentTitle(item) ?? item.contentId;
   return (
     <Bar deviceId={deviceId} status={playView.state === 'paused' ? 'paused' : 'playing'} title={title} name={name}
       stateLine={playView.cue ?? playbackStateLabel(playView.state)} onOpen={() => push('peek', { deviceId })}>

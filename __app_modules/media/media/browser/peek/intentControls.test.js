@@ -1,7 +1,7 @@
 // The per-control specs the intent store opens (peek/intentControls.js), and
 // Ser: one send in flight per screen and control, only the newest queued.
 import { describe, it, expect, vi } from 'vitest';
-import { CONTROL_SPECS, playStateOf, createSerializer } from "./intentControls.js";
+import { CONTROL_SPECS, playStateOf, createSerializer, stepItemTarget, itemTarget, shownQueueIndex } from "./intentControls.js";
 import { createIntentStore, INTENT_SER_DROP_MS } from "./intent.js";
 
 const say = (fn, args) => (typeof fn === 'function' ? fn(args) : fn);
@@ -164,6 +164,82 @@ describe('CONTROL_SPECS: shuffle, repeat, the session toggles, sleep and end-of-
     expect(store.view('tv', 'sleep')).not.toBe(first);
     expect(store.view('tv', 'sleep').value).toEqual({ mode: 'minutes', minutes: 45 });
     store.destroy();
+  });
+});
+
+describe('CONTROL_SPECS.item (Next, Previous, a jump, Play now)', () => {
+  const spec = CONTROL_SPECS.item;
+  const screen = 'Office';
+  const ITEMS = ['One', 'Two', 'Three'].map((title, i) => ({ queueItemId: `q${i + 1}`, contentId: `plex:${i + 1}`, title }));
+  const at = (index, extra = {}) => ({
+    currentItem: { ...ITEMS[index], duration: 600, ...extra },
+    queue: { items: ITEMS, currentIndex: index },
+    config: { repeat: 'off', shuffle: false },
+  });
+
+  it('reads the current item by queue item, content and title', () => {
+    expect(spec.read(at(1))).toEqual({ queueItemId: 'q2', contentId: 'plex:2', title: 'Two' });
+    expect(spec.read({ currentItem: null })).toBeNull();
+    expect(spec.read(null)).toBeUndefined();
+  });
+
+  it('matches the queue item asked for, never a field change on the old one', () => {
+    const target = { queueItemId: 'q2', title: 'Two', fromQueueItemId: 'q1' };
+    expect(spec.matches(spec.read(at(1)), target)).toBe(true);
+    expect(spec.matches(spec.read(at(0, { duration: 615 })), target)).toBe(false);
+    expect(spec.matches(spec.read(at(2)), target)).toBe(false);
+    expect(spec.matches(null, target)).toBe(false);
+  });
+
+  it('with no known target, matches any item but the old one', () => {
+    const target = { queueItemId: null, title: null, fromQueueItemId: 'q1' };
+    expect(spec.matches(spec.read(at(0)), target)).toBe(false);
+    expect(spec.matches(spec.read(at(2)), target)).toBe(true);
+  });
+
+  it('says "Starting <title>…" and "<screen> stayed on <title>"', () => {
+    expect(say(spec.words.pending, { value: { title: 'Two' }, screen })).toBe('Starting Two…');
+    expect(say(spec.words.pending, { value: { title: null }, screen })).toBe('Starting the next item on Office…');
+    expect(say(spec.words.contradicted, { value: { title: 'Two' }, actual: { title: 'One' }, screen })).toBe('Office stayed on One');
+    expect(say(spec.words.contradicted, { value: { title: 'Two' }, actual: null, screen })).toBe("Office didn't start Two");
+  });
+
+  it('steps Next and Previous from a base item, wrapping only under repeat all', () => {
+    const snap = at(0);
+    expect(stepItemTarget(snap, 'q1', 1)).toMatchObject({ queueItemId: 'q2', title: 'Two', fromQueueItemId: 'q1' });
+    expect(stepItemTarget(snap, 'q2', 1)).toMatchObject({ queueItemId: 'q3', fromQueueItemId: 'q2' });
+    expect(stepItemTarget(snap, 'q3', 1)).toMatchObject({ queueItemId: null, fromQueueItemId: 'q3' });
+    expect(stepItemTarget({ ...snap, config: { repeat: 'all' } }, 'q3', 1)).toMatchObject({ queueItemId: 'q1' });
+    expect(stepItemTarget(snap, 'q2', -1)).toMatchObject({ queueItemId: 'q1', fromQueueItemId: 'q2' });
+  });
+
+  it('follows the screen plan when it has one, and does not guess a shuffled next', () => {
+    const planned = { ...at(0), queue: { ...at(0).queue, executionOrder: ['q1', 'q3', 'q2'] } };
+    expect(stepItemTarget(planned, 'q1', 1)).toMatchObject({ queueItemId: 'q3' });
+    expect(stepItemTarget(planned, 'q3', 1)).toMatchObject({ queueItemId: 'q2' });
+    const shuffled = { ...at(0), config: { repeat: 'off', shuffle: true } };
+    expect(stepItemTarget(shuffled, 'q1', 1)).toMatchObject({ queueItemId: null, fromQueueItemId: 'q1' });
+  });
+
+  it('itemTarget names a queue entry; shownQueueIndex follows a known target', () => {
+    const snap = at(0);
+    expect(itemTarget(ITEMS[2], snap)).toEqual({ queueItemId: 'q3', contentId: 'plex:3', title: 'Three', fromQueueItemId: 'q1', fromContentId: 'plex:1' });
+    expect(shownQueueIndex(snap, { showIntent: true, value: { queueItemId: 'q3' } })).toBe(2);
+    expect(shownQueueIndex(snap, { showIntent: true, value: { queueItemId: null } })).toBe(0);
+    expect(shownQueueIndex(snap, { showIntent: false, value: { queueItemId: 'q3' } })).toBe(0);
+    expect(shownQueueIndex(snap, null)).toBe(0);
+  });
+});
+
+describe('CONTROL_SPECS.countdown (Cancel)', () => {
+  const spec = CONTROL_SPECS.countdown;
+  it('reads whether a countdown is on and matches it gone', () => {
+    expect(spec.read({ controls: { countdown: { seconds: 10 } } })).toBe(true);
+    expect(spec.read({ controls: { countdown: null } })).toBe(false);
+    expect(spec.read({})).toBeUndefined();
+    expect(spec.matches(false, false)).toBe(true);
+    expect(spec.matches(true, false)).toBe(false);
+    expect(say(spec.words.contradicted, { screen: 'Office' })).toBe("Office didn't cancel the countdown");
   });
 });
 

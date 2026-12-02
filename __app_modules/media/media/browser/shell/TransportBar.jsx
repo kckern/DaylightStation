@@ -29,6 +29,7 @@ import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { useSessionController } from "../controller/useSessionController.js";
 import { useIntent } from "../peek/useIntent.js";
 import { PeekContext } from "../peek/PeekContext.js";
+import { shownQueueIndex } from "../peek/intentControls.js";
 import { commandFailureCopy, playbackRateLabel } from "./stateCopy.js";
 import { PlayerFeatureControls, TrackButtons, useSlideshowStopGuard } from "./PlayerFeatureControls.jsx";
 import mediaLog from "../logging/mediaLog.js";
@@ -38,7 +39,8 @@ const PLAYING_STATES = new Set(['playing', 'buffering']);
 // On a screen these are intents (peek/intent.js): their words name the screen
 // and the control ("Office is still paused"), so the generic failure line
 // stays out of their way.
-const INTENT_ACTIONS = new Set(['play', 'pause', 'stop', 'setVolume']);
+// Next and Previous are the item intent: Peek's status line says what came of them.
+const INTENT_ACTIONS = new Set(['play', 'pause', 'stop', 'setVolume', 'skipNext', 'skipPrev']);
 const OPEN_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
 const OFFLINE_COPY = commandFailureCopy({ code: 'DEVICE_OFFLINE' });
 const SKIP_STEP_S = 10;
@@ -297,7 +299,11 @@ export function TransportBar({
   const unavailableReason = availability?.reason ?? 'Playback controls are unavailable for this screen';
 
   const items = queueItems;
-  const currentIndex = snapshot?.queue?.currentIndex ?? -1;
+  // A screen's Next / Previous is an item intent: the neighbours are the
+  // asked item's while it is open, so a second press steps on from it.
+  const itemIntent = useIntent(remoteId, 'item');
+  const itemIntentAttr = OPEN_PHASES.has(itemIntent?.state) ? itemIntent.state : undefined;
+  const currentIndex = shownQueueIndex(snapshot, itemIntent);
   // Neighbor checks mirror advancement.js: skipPrev never wraps; skipNext
   // wraps only under repeat='all'.
   const hasPrev = currentIndex > 0;
@@ -358,6 +364,7 @@ export function TransportBar({
             data-testid="np-prev"
             className="np-icon-btn"
             aria-label="Previous"
+            data-intent={itemIntentAttr}
             disabled={!controlsAvailable || !hasPrev || isPending('skipPrev')}
             onClick={() => runCommand('skipPrev', () => transport.skipPrev?.())}
           >
@@ -399,6 +406,7 @@ export function TransportBar({
             data-testid="np-next"
             className="np-icon-btn"
             aria-label="Next"
+            data-intent={itemIntentAttr}
             disabled={!controlsAvailable || !hasNext || isPending('skipNext')}
             onClick={() => runCommand('skipNext', () => transport.skipNext?.())}
           >

@@ -9,7 +9,9 @@ import { createPositionChannel } from "../session/positionChannel.js";
 import { createPositionClock, clockAt } from "./positionClock.js";
 import { createIntentStore, seekMatches, rateMatches } from "./intent.js";
 import { logIntentEvent } from "./intentLog.js";
-import { CONTROL_SPECS, createSerializer, playStateOf } from "./intentControls.js";
+import {
+  CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
+} from "./intentControls.js";
 import { formatTime } from "../shell/formatTime.js";
 import { playbackRateLabel } from "../shell/stateCopy.js";
 import { addResultFromSnapshot } from "../session/queueOps.js";
@@ -33,6 +35,8 @@ const ACTUAL_TICK_MS = 1000;
 // the receiver has accepted the Play (media-app-technical §§4.3, 6.4).
 const PLAY_PUBLICATION_WINDOW_MS = 5_500;
 const QUEUE_PUBLICATION_WINDOW_MS = 5_500;
+// Intents that belong to the item playing, reset when it changes.
+const ITEM_SCOPED_CONTROLS = ['seek', 'tracks', 'quality'];
 
 export function createRemoteSessionController({
   deviceId,
@@ -109,10 +113,14 @@ export function createRemoteSessionController({
     const snap = entry?.snapshot;
     if (!snap || entry?.isStale || entry?.offline) return;
     const at = nowFn();
-    const itemKey = snap.currentItem?.contentId ?? null;
+    // A new item (the item intent's close, or any other change): the old
+    // item's seek, tracks and quality intents end with no words. Play/pause
+    // and volume belong to the screen, not the item, and stay (Review Focus 4).
+    const itemKey = snap.currentItem
+      ? `${snap.currentItem.queueItemId ?? ''}|${snap.currentItem.contentId ?? ''}` : null;
     if (lastItemKey !== undefined && itemKey !== lastItemKey) {
       held = null;
-      store.reset(deviceId, 'seek');
+      for (const control of ITEM_SCOPED_CONTROLS) store.reset(deviceId, control);
     }
     lastItemKey = itemKey;
     if (typeof snap.position !== 'number' || !Number.isFinite(snap.position)) return;
@@ -381,6 +389,36 @@ export function createRemoteSessionController({
     });
   };
 
+  // Next, Previous, a queue jump and the countdown's Play now are one `item`
+  // intent (CONTROL_SPECS.item): the item asked for shows at once, until the
+  // screen reports it (or, when it could not be known, any other item). They
+  // are not serialized: each Next is a step, so every press goes out.
+  const openItem = (value, post) => store.open(deviceId, 'item', { ...CONTROL_SPECS.item, value, send: post });
+  const stepItem = (dir, action) => {
+    const snap = snapshot();
+    // A second Next steps from the open intent: from its target when known,
+    // else from the item the first stepped from (it still means "not that one").
+    const open = store.valueOr(deviceId, 'item', null);
+    const from = open ? (open.queueItemId ?? open.fromQueueItemId) : (itemOf(snap)?.queueItemId ?? null);
+    return openItem(stepItemTarget(snap, from, dir), () => transportPost(action));
+  };
+  const jumpTo = (queueItemId) => {
+    const snap = snapshot();
+    const entry = (snap?.queue?.items ?? []).find((it) => it?.queueItemId === queueItemId) ?? { queueItemId };
+    return openItem(itemTarget(entry, snap), () => send('POST', `${base}/queue/jump`, { queueItemId }, 'queue.jump'));
+  };
+  const startNextNow = () => {
+    const post = () => send('POST', `${base}/countdown/start-now`, {}, 'startNextNow');
+    const snap = snapshot();
+    const next = snap?.controls?.countdown?.next;
+    return next ? openItem(itemTarget(next, snap), post) : post();
+  };
+  const cancelCountdown = () => store.open(deviceId, 'countdown', {
+    ...CONTROL_SPECS.countdown,
+    value: false,
+    send: () => send('POST', `${base}/countdown/cancel`, {}, 'cancelCountdown'),
+  });
+
   const observeQueueAdd = (input) => {
     const before = snapshot();
     const beforeLength = before?.queue?.items?.length ?? 0;
@@ -515,8 +553,9 @@ export function createRemoteSessionController({
         () => transportPost('seekRel', delta),
       ),
       goLive: () => transportPost('goLive'),
-      skipNext: () => transportPost('skipNext'),
-      skipPrev: () => transportPost('skipPrev'),
+      // Item intents (CONTROL_SPECS.item); a second press steps from the first.
+      skipNext: () => stepItem(1, 'skipNext'),
+      skipPrev: () => stepItem(-1, 'skipPrev'),
       restartCurrent: () => transportPost('seekAbs', 0),
       retry: (target) => transportPost('retry', target),
     },
@@ -542,7 +581,8 @@ export function createRemoteSessionController({
       },
       reorder: (input) => send('POST', `${base}/queue/reorder`, input, 'queue.reorder'),
       remove: (queueItemId) => send('POST', `${base}/queue/remove`, { queueItemId }, 'queue.remove'),
-      jump: (queueItemId) => send('POST', `${base}/queue/jump`, { queueItemId }, 'queue.jump'),
+      // An item intent: the row asked for shows as now playing at once.
+      jump: jumpTo,
       clear: () => send('POST', `${base}/queue/clear`, {}, 'queue.clear'),
     },
 
@@ -607,8 +647,10 @@ export function createRemoteSessionController({
       cancelSleepTimer: () => setIntent('sleep', null, () => send('POST', `${base}/sleep-timer/cancel`, {}, 'cancelSleepTimer')),
       resumeSleep: () => send('POST', `${base}/sleep-timer/resume`, {}, 'resumeSleep'),
       putBack: (noteId) => send('POST', `${base}/put-back`, noteId ? { noteId } : {}, 'putBack'),
-      cancelCountdown: () => send('POST', `${base}/countdown/cancel`, {}, 'cancelCountdown'),
-      startNextNow: () => send('POST', `${base}/countdown/start-now`, {}, 'startNextNow'),
+      // Cancel hides the banner at once (a `countdown` intent); Play now asks
+      // for the countdown's next item (an `item` intent).
+      cancelCountdown,
+      startNextNow,
       // Toggles and the end-of-queue choice are intents: the check or the dot
       // shows the asked value until the screen publishes it.
       setAddOnly: (enabled) => setIntent('toggle:addOnly', !!enabled,
@@ -627,6 +669,13 @@ export function createRemoteSessionController({
         const post = () => send('POST', `${base}/music-behind`, {
           op, ...(contentId ? { contentId } : {}), ...(title ? { title } : {}),
         }, 'musicBehind');
+        // Next song is an intent (`musicTrack`, met by any other track); a
+        // second Next during the gap still steps from the song it left.
+        if (op === 'next') {
+          const asked = store.valueOr(deviceId, 'musicTrack', null);
+          const fromTrack = asked ? asked.fromTrack : (snapshot()?.controls?.musicBehind?.trackTitle ?? null);
+          return store.open(deviceId, 'musicTrack', { ...CONTROL_SPECS.musicTrack, value: { fromTrack }, send: post });
+        }
         // The music's play/pause is an intent of its own, keyed 'music'.
         if (op !== 'play' && op !== 'pause') return post();
         return store.open(deviceId, 'music', {

@@ -170,3 +170,25 @@ describe('BrowserSessionController shuffle and repeat (intent store)', () => {
     intentStore.destroy();
   });
 });
+
+describe('BrowserSessionController Next and jump (intent store)', () => {
+  it('opens item intents; a second Next steps from the first and both are sent', async () => {
+    const { createIntentStore } = await import('./intent.js');
+    const correlator = { send: vi.fn(() => new Promise(() => {})) };
+    const items = ['One', 'Two', 'Three'].map((title, i) => ({ queueItemId: `q${i + 1}`, contentId: `plex:${i + 1}`, title }));
+    const fleet = fleetStore({ state: 'playing', currentItem: { ...items[0] }, queue: { items, currentIndex: 0 }, config: {} });
+    const intentStore = createIntentStore({ fleetStore: fleet, nameOf: () => 'Phone', setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    const controller = createBrowserSessionController({
+      deviceId: 'browser:target', callerDeviceId: 'browser:caller', fleetStore: fleet, correlator, intentStore,
+    });
+    controller.transport.skipNext();
+    controller.transport.skipNext();
+    expect(intentStore.view('browser:target', 'item').value).toMatchObject({ queueItemId: 'q3', fromQueueItemId: 'q2' });
+    controller.queue.jump('q2');
+    expect(intentStore.view('browser:target', 'item').value).toMatchObject({ queueItemId: 'q2', title: 'Two', fromQueueItemId: 'q1' });
+    expect(correlator.send.mock.calls.map(([{ command }]) => command.params)).toEqual([
+      { action: 'skipNext' }, { action: 'skipNext' }, { op: 'jump', queueItemId: 'q2' },
+    ]);
+    intentStore.destroy();
+  });
+});

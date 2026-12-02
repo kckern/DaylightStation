@@ -193,7 +193,8 @@ send, words })`; adopting another control is that call plus its tolerance.
 - **Close / contradict.** The first fresh report within the control's tolerance
   closes it (seek ±3 s, or past the target by no more than the play since;
   speed equal; volume ±2; shuffle, repeat, toggles and the
-  end-of-queue choice equal; sleep the same mode and minutes ±1). A fresh report that still differs 4 s after the ack, a refused
+  end-of-queue choice equal; sleep the same mode and minutes ±1; the item the
+  queue item asked for, or any other item when the next one cannot be known). A fresh report that still differs 4 s after the ack, a refused
   ack, or 15 s (30 s while buffering) contradicts it. The newest intent replaces
   the older one silently; a late answer to the older command is ignored.
 - **Per-control specs** live in `peek/intentControls.js`: `CONTROL_SPECS[control]
@@ -206,7 +207,9 @@ send, words })`; adopting another control is that call plus its tolerance.
   is sent once it settles, and one queued longer than 5 s is dropped: its
   intent reads "Too slow to send; try again". Play/pause, the music's
   play/pause, volume, shuffle, repeat, the session toggles, sleep and the
-  end-of-queue choice use it. A Stop cancels a play/pause
+  end-of-queue choice use it. Next, Previous, a jump, the countdown's Play now
+  and Cancel and the music's Next song do not: each Next is a step, so every
+  press goes out. A Stop cancels a play/pause
   still waiting in the lane (`serialize.cancel`), so a Resume queued behind a
   Pause never goes out after the Stop. Space on an aimed screen decides from
   the open intent (`valueOr`) and sends `transport.toggle()`, so two quick
@@ -274,10 +277,40 @@ send, words })`; adopting another control is that call plus its tolerance.
     equal). The chosen dot shows at once and does not snap back after the ack;
     the options are never disabled while one is pending. Words: "Office didn't
     change what happens when the queue ends".
-  These all send through Ser, one lane per control, so no session control
-  waits for another: the session runner no longer has a single `busy` slot,
-  and Cancel on the next-episode countdown goes out while Play now is still
-  in flight. Only Put it back keeps a per-action guard against a double send.
+  - **The item: Next, Previous, a queue jump and the countdown's Play now**
+    (`item`: `{ queueItemId|null, contentId, title, fromQueueItemId,
+    fromContentId }`, read from `snapshot.currentItem`). The item asked for
+    shows at once: the handle's and the Remote's title (art and subtitle too
+    when its queue entry is known), "Now" on its queue row (the list itself
+    stays on the reported item, so rows do not jump), and the bar's
+    Previous / Next count from it (`shownQueueIndex`). The target is the
+    neighbour the screen would pick (`stepItemTarget`, the way
+    `session/advancement.js` advances: its published plan, an Up Next item,
+    else the next in the list, wrapping only under repeat all; Previous never
+    wraps). A shuffled Next without a plan cannot be known: its target is
+    null and it is met by any item but the one it stepped from. It closes on
+    the queue item asked for, so a duration or picture arriving for the old
+    item never closes it (the old status overlay did). **A second Next steps
+    from the first**: from its target when known, else from the item the
+    first stepped from (so it still means "not that one"). Next and Previous
+    are not serialized: every press goes out. Cue "Starting Two…"; words
+    "Office stayed on One" (or "Office didn't start Two" when nothing plays).
+    The handle, the Remote's hero status line and the queue say them.
+    Another browser as the target opens the same intent.
+  - **A new item** (the item intent's close, or any other change of the
+    current queue item) resets the old item's `seek`, `tracks` and `quality`
+    intents with no words; open play/pause and volume intents stay.
+  - **The countdown's Cancel** (`countdown`, `false`; met when
+    `snapshot.controls.countdown` is null) hides the banner at once; Play now
+    (the `item` intent, for the countdown's next) hides it too. A refusal
+    brings the banner back with "Office didn't cancel the countdown" (or the
+    item's words).
+  - **The music behind's Next song** (`musicTrack`, `{ fromTrack }`, met by
+    any other track title).
+  The session controls above send through Ser, one lane per control, so no
+  session control waits for another: the session runner no longer has a
+  single `busy` slot, and Cancel on the next-episode countdown goes out while
+  Play now is still in flight. Only Put it back keeps a per-action guard against a double send.
   A refusal still also records the failure through the outcome system. A
   queued press that a newer one replaced before it was sent logs
   `session-controls.superseded`, not `session-controls.result`. This device's
@@ -285,9 +318,9 @@ send, words })`; adopting another control is that call plus its tolerance.
   differ only in no longer being disabled while a command settles, since the
   shared `busy` guard is gone. Local commands apply synchronously, so a second
   press acts on the state the first already set.
-  Peek no longer predicts play/pause or locks Stop through `useStatusOverlay`
-  (that hook stays for the playback-hub admin, and for Peek's Next/Prev until
-  they move). Queue edits and the rest adopt the same store later.
+  Peek no longer uses `useStatusOverlay` at all (play/pause, Stop, Next and
+  Previous are intents; the hook stays for the playback-hub admin). Queue
+  edits and the rest adopt the same store later.
 - **Seek bar.** While a seek is held the bar, thumb and elapsed time show the
   target (counting on while the screen plays), the cue takes the time-remaining
   slot, and the elapsed time pulses softly (a step between two solid colours,
@@ -2367,7 +2400,7 @@ informational and need no input. Journeys: `screen-tv-input.runtime.test.mjs`.
 | **Fleet** | Configured devices and named browser screens, live and sorted with playing first. Each card offers **Remote**, **Play…**, inline **Pause**/**Stop** while active, and a truthful unavailable **Move here** until safe native adoption exists. Silent browser rows become uncertain after two minutes. Rows also carry start status, Started by, Add only, notes and "(was …)"; the view offers Pause all / Stop all / Resume all (see "The house view"). | Nav; fleet indicator. |
 | **Screens** | Screen admin: add, name and room, merge/unmerge, retire after the routines are shown, restore; "Not seen lately". | Devices → Screens; Settings. |
 | **Routines** | Routine history and the routines flagged before they run. | Devices → Routines; Settings. |
-| **Peek** | Remote control for one device: transport, seek, volume, and the same queue panel bound to the remote session. Controls show the asked value at once and stay live until the device confirms it (see **Intent versus actual**); a newer press supersedes (Next and Previous still wait for the report). | Fleet cards. |
+| **Peek** | Remote control for one device: transport, seek, volume, and the same queue panel bound to the remote session. Controls show the asked value at once and stay live until the device confirms it (see **Intent versus actual**); a newer press supersedes, and a second Next steps on from the item the first asked for. | Fleet cards. |
 
 The queue panel is **one component used twice**: bound to the local session in
 Now Playing, bound to a remote session in Peek. Queue semantics are identical

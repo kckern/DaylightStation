@@ -232,7 +232,10 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
   // a second tap toggles from it. This device's own music has no gap.
   const musicIntent = useIntent(f.isLocal ? null : target?.deviceId, 'music');
   const musicPlaying = (musicIntent?.showIntent ? musicIntent.value : music?.state) === 'playing';
-  const musicWords = musicIntent && musicIntent.state !== 'idle' && musicIntent.state !== 'sent' ? musicIntent.cue : null;
+  // Next song is an intent of its own ('musicTrack'), met by any other song.
+  const trackIntent = useIntent(f.isLocal ? null : target?.deviceId, 'musicTrack');
+  const said = (v) => (v && v.state !== 'idle' && v.state !== 'sent' ? v.cue : null);
+  const musicWords = said(trackIntent) ?? said(musicIntent);
 
   if (!showSubs && !showAudio && !slideshow && !music && !f.brief) return null;
 
@@ -268,6 +271,7 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
             {musicPlaying ? <IconPlayerPauseFilled size={16} /> : <IconPlayerPlayFilled size={16} />}
           </Button>
           <Button size="sm" variant="default" data-testid="pf-music-next" aria-label="Next song"
+            data-intent={trackIntent?.showIntent ? trackIntent.state : undefined}
             onClick={() => run('music-behind', 'next', () => f.musicBehindCommand('next'))}>
             <IconPlayerSkipForwardFilled size={16} />
           </Button>

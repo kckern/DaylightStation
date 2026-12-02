@@ -12,9 +12,11 @@
 // send; try again"). Used for play/pause, volume and toggles.
 //
 // Wired so far: playState, stop, music (the music behind a slideshow, its
-// play/pause), volume, shuffle, repeat, the session toggles
-// (toggle:stopAfterCurrent, toggle:addOnly), sleep and endOfQueue. Later
-// controls add their entries here in the same shape.
+// play/pause), musicTrack (its Next song), volume, shuffle, repeat, the
+// session toggles (toggle:stopAfterCurrent, toggle:addOnly), sleep,
+// endOfQueue, item (Next, Previous, a queue jump, the countdown's Play now)
+// and countdown (its Cancel). Later controls add their entries here in the
+// same shape.
 import { INTENT_SER_DROP_MS, INTENT_SEND_DROPPED } from "./intent.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 
@@ -79,6 +81,99 @@ export function sleepMatches(actual, target) {
   if (!actual || !target || actual.mode !== target.mode) return false;
   if (target.mode !== 'minutes') return true;
   return Number.isFinite(actual.minutes) && Math.abs(actual.minutes - target.minutes) <= 1;
+}
+
+// ── The item (Next, Previous, a queue jump, the countdown's Play now) ──────
+
+/** The current item as the item intent compares it, null when nothing is current. */
+export function itemOf(snap) {
+  if (!snap) return undefined;
+  const item = snap.currentItem;
+  if (!item) return null;
+  return {
+    queueItemId: typeof item.queueItemId === 'string' && item.queueItemId ? item.queueItemId : null,
+    contentId: item.contentId ?? null,
+    title: item.title ?? item.contentId ?? null,
+  };
+}
+
+/**
+ * The item's tolerance: the queue item asked for; when the asked one is not
+ * known (a shuffled Next, the end of the list), any item but the one it
+ * stepped from. A duration or picture arriving for the old item is neither.
+ */
+export function itemMatches(actual, target) {
+  if (!actual || !target) return false;
+  if (target.queueItemId != null) return actual.queueItemId === target.queueItemId;
+  if (target.contentId != null && actual.contentId !== target.contentId) return false;
+  if (target.fromQueueItemId != null) return actual.queueItemId !== target.fromQueueItemId;
+  return target.fromContentId != null && actual.contentId !== target.fromContentId;
+}
+
+const itemsOf = (snap) => (Array.isArray(snap?.queue?.items) ? snap.queue.items : []);
+
+/**
+ * The item intent's value for a queue entry (or a `{ queueItemId, contentId,
+ * title }` like a countdown's next), stepping from `from` (default: what the
+ * screen reports now).
+ */
+export function itemTarget(entry, snap, from = itemOf(snap)) {
+  return {
+    queueItemId: entry?.queueItemId ?? null,
+    contentId: entry?.contentId ?? null,
+    title: entry?.title ?? entry?.contentId ?? null,
+    fromQueueItemId: from?.queueItemId ?? null,
+    fromContentId: from?.contentId ?? null,
+  };
+}
+
+/**
+ * The item a Next (`dir` 1) or a Previous (-1) from `fromQueueItemId` asks
+ * for, the way the screen advances (session/advancement.js): its plan when it
+ * published one, an Up Next item, else the next in the list, wrapping only
+ * under repeat all; Previous never wraps. A shuffled Next without a plan
+ * cannot be known: the target is then null and the intent means "not the old
+ * one".
+ */
+export function stepItemTarget(snap, fromQueueItemId, dir) {
+  const items = itemsOf(snap);
+  const fromIndex = fromQueueItemId != null
+    ? items.findIndex((it) => it?.queueItemId === fromQueueItemId)
+    : (snap?.queue?.currentIndex ?? -1);
+  const fromEntry = fromIndex >= 0 ? items[fromIndex] : null;
+  const from = {
+    queueItemId: fromQueueItemId ?? fromEntry?.queueItemId ?? null,
+    contentId: fromEntry?.contentId ?? snap?.currentItem?.contentId ?? null,
+  };
+  let next = null;
+  if (fromIndex >= 0) {
+    if (dir < 0) {
+      next = items[fromIndex - 1] ?? null;
+    } else {
+      const order = snap?.queue?.executionOrder;
+      const planAt = Array.isArray(order) ? order.indexOf(from.queueItemId) : -1;
+      if (planAt >= 0) {
+        next = items.find((it) => it?.queueItemId === order[planAt + 1]) ?? null;
+      } else if (items[fromIndex + 1]?.priority === 'upNext') {
+        next = items[fromIndex + 1];
+      } else if (!snap?.config?.shuffle) {
+        next = items[fromIndex + 1] ?? (snap?.config?.repeat === 'all' && items.length > 1 ? items[0] : null);
+      }
+    }
+  }
+  return itemTarget(next, snap, from);
+}
+
+/**
+ * The queue row a surface marks as now playing: the item asked for while its
+ * intent is open and known, else the screen's own current index.
+ */
+export function shownQueueIndex(snap, itemView) {
+  const reported = snap?.queue?.currentIndex ?? -1;
+  const asked = itemView?.showIntent ? itemView.value?.queueItemId : null;
+  if (asked == null) return reported;
+  const index = itemsOf(snap).findIndex((it) => it?.queueItemId === asked);
+  return index >= 0 ? index : reported;
 }
 
 export const CONTROL_SPECS = Object.freeze({
@@ -152,6 +247,45 @@ export const CONTROL_SPECS = Object.freeze({
     words: Object.freeze({
       pending: ({ screen }) => `Setting what ${screen} does when the queue ends…`,
       contradicted: ({ screen }) => `${screen} didn't change what happens when the queue ends`,
+    }),
+  }),
+  /**
+   * The item playing: `{ queueItemId|null, contentId, title, fromQueueItemId,
+   * fromContentId }` (itemTarget / stepItemTarget; tolerance itemMatches).
+   * Next and Previous step from `valueOr('item', …)`. When the item changes
+   * the controller resets the old item's seek, tracks and quality intents.
+   */
+  item: Object.freeze({
+    read: itemOf,
+    matches: itemMatches,
+    words: Object.freeze({
+      pending: ({ value, screen }) => (value?.title ? `Starting ${value.title}…` : `Starting the next item on ${screen}…`),
+      contradicted: ({ value, actual, screen }) => (actual?.title ? `${screen} stayed on ${actual.title}`
+        : `${screen} didn't start ${value?.title ?? 'the next item'}`),
+    }),
+  }),
+  /** The next-episode countdown's Cancel: `false` (gone), met once `controls.countdown` is null. */
+  countdown: Object.freeze({
+    read: (snap) => (snap?.controls ? !!snap.controls.countdown : undefined),
+    matches: equal,
+    words: Object.freeze({
+      pending: ({ screen }) => `Cancelling the countdown on ${screen}…`,
+      contradicted: ({ screen }) => `${screen} didn't cancel the countdown`,
+    }),
+  }),
+  /**
+   * The music behind's Next song: `{ fromTrack }`, met by any other track
+   * title (which song comes next is the playlist's to pick).
+   */
+  musicTrack: Object.freeze({
+    read: (snap) => {
+      if (!snap?.controls) return undefined;
+      return snap.controls.musicBehind?.trackTitle ?? null;
+    },
+    matches: (actual, target) => actual != null && actual !== target?.fromTrack,
+    words: Object.freeze({
+      pending: ({ screen }) => `Skipping to the next song on ${screen}…`,
+      contradicted: ({ value, screen }) => `${screen} stayed on ${value?.fromTrack ?? 'the same song'}`,
     }),
   }),
 });

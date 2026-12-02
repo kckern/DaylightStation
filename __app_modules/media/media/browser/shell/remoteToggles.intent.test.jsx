@@ -191,8 +191,11 @@ describe('No session control blocks another (M23)', () => {
     });
     render(<Providers><SessionControlsPanel target={{ deviceId: 'office' }} targetName="Office" /></Providers>);
     fireEvent.click(screen.getByTestId('countdown-start-now'));
-    // Play now's ack has not come; the old single `busy` slot dropped this.
-    fireEvent.click(screen.getByTestId('countdown-cancel'));
+    // Play now hides this banner at once (an item intent, M24), so the Cancel
+    // comes from another surface for the same screen while Play now's ack has
+    // not come; the old single `busy` slot dropped this.
+    expect(screen.queryByTestId('countdown-banner')).toBeNull();
+    act(() => { ctl.sessionControls.cancelCountdown(); });
     await flush();
     const paths = http.mock.calls.map(([path]) => path);
     expect(paths).toContain('api/v1/device/office/session/countdown/start-now');

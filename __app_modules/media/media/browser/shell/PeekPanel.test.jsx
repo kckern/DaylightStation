@@ -23,9 +23,6 @@ const state = {
 };
 const enterPeek = vi.fn();
 const exitPeek = vi.fn();
-const predict = vi.fn();
-const pending = vi.fn();
-const pendingMatch = vi.fn();
 
 vi.mock("../controller/useSessionController.js", () => ({
   useSessionController: () => ({
@@ -44,9 +41,6 @@ vi.mock("../peek/usePeek.js", () => ({ usePeek: () => ({ enterPeek, exitPeek }) 
 vi.mock("../fleet/useDevice.js", () => ({ useDevice: () => ({ device: { id: 'tv-1', name: 'Living Room TV' }, entry: state.entry }) }));
 vi.mock("../fleet/deviceDisplay.js", () => ({
   deviceName: () => 'Living Room TV', deviceIcon: () => 'TV', deviceLocation: () => 'Living room',
-}));
-vi.mock("../../../../../frontend/src/hooks/useStatusOverlay.js", () => ({
-  useStatusOverlay: () => ({ statusView: new Map([['tv-1', state.snapshot]]), predict, pending, pendingMatch }),
 }));
 const startedBy = { info: { startedBy: { kind: 'routine', name: 'Kitchen button' }, at: null } };
 vi.mock("../house/useHouseSignals.js", () => ({ useStartedBy: () => startedBy.info }));
@@ -197,7 +191,6 @@ describe('PeekPanel shared target controls', () => {
 
     fireEvent.click(screen.getByTestId('np-toggle'));
 
-    expect(predict).not.toHaveBeenCalled();
     expect(transport.pause).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('np-toggle')).toBeEnabled();
     expect(await screen.findByTestId('np-command-feedback')).toHaveTextContent('Could not confirm change');
@@ -217,7 +210,6 @@ describe('PeekPanel shared target controls', () => {
     fireSeekPointer(seek, 'pointerup', 150);
 
     expect(transport.seekAbs).toHaveBeenCalledWith(5400);
-    expect(pendingMatch).not.toHaveBeenCalled();
     expect(seek).not.toHaveAttribute('aria-disabled');
     expect(await screen.findByTestId('np-seek-command-feedback')).toHaveTextContent('Could not confirm change');
   });
@@ -338,7 +330,34 @@ describe('PeekPanel Stop feedback (STEER.3a/AC3)', () => {
     fireEvent.click(screen.getByTestId('np-more'));
     fireEvent.click(screen.getByTestId('np-stop'));
     expect(transport.stop).toHaveBeenCalled();
-    expect(pending).not.toHaveBeenCalledWith('tv-1', ['state']);
+  });
+});
+
+describe('PeekPanel item intent (M10)', () => {
+  it('the hero shows the item asked for at once, and the words when the screen stayed', async () => {
+    const { createIntentStore } = await import('../peek/intent.js');
+    const { CONTROL_SPECS } = await import('../peek/intentControls.js');
+    const { PeekContext } = await import('../peek/PeekContext.js');
+    const fleet = { getEntry: () => ({ snapshot: state.snapshot }), subscribeDevice: () => () => {} };
+    const intents = createIntentStore({ fleetStore: fleet, nameOf: () => 'Office TV', setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    let refuse;
+    render(
+      <PeekContext.Provider value={{ intents }}><PeekTestProviders /></PeekContext.Provider>,
+    );
+    expect(screen.getByTestId('peek-item-title')).toHaveTextContent('Arrival');
+    act(() => {
+      intents.open('tv-1', 'item', {
+        ...CONTROL_SPECS.item,
+        value: { queueItemId: 'q9', contentId: 'plex:sicario', title: 'Sicario', fromQueueItemId: 'q1', fromContentId: 'plex:arrival' },
+        send: () => new Promise((_, reject) => { refuse = reject; }),
+      }).catch(() => {});
+    });
+    expect(screen.getByTestId('peek-item-title')).toHaveTextContent('Sicario');
+    expect(screen.getByTestId('peek-item-title')).toHaveAttribute('data-intent', 'sent');
+    await act(async () => { refuse(new Error('DENIED')); await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByTestId('peek-item-title')).toHaveTextContent('Arrival');
+    expect(screen.getByText('Office TV stayed on Arrival')).toBeInTheDocument();
+    intents.destroy();
   });
 });
 

@@ -21,6 +21,7 @@ import { PlayedEarlier } from "../household/PlayedEarlier.jsx";
 import { PeekContext } from "../peek/PeekContext.js";
 import { useIntent } from "../peek/useIntent.js";
 import { showsIntent } from "../peek/intent.js";
+import { shownQueueIndex } from "../peek/intentControls.js";
 import { TopMoreList } from '@/lib/ui/TopMore.jsx';
 import mediaLog from "../logging/mediaLog.js";
 
@@ -56,6 +57,9 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const intents = useContext(PeekContext)?.intents ?? null;
   const shuffleIntent = useIntent(remoteId, 'shuffle');
   const repeatIntent = useIntent(remoteId, 'repeat');
+  // A jump (or Next) is the screen's item intent: the row asked for is "Now"
+  // at once, until the screen reports it or says why not (M21).
+  const itemIntent = useIntent(remoteId, 'item');
   const q = snapshot?.queue;
   const controlsAvailable = availability?.available !== false;
   // A speaker's queue is the hub's own: no shuffle/repeat toggles or edits.
@@ -142,6 +146,9 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   }
 
   const indexOf = new Map(q.items.map((item, index) => [item.queueItemId, index]));
+  // The window stays on the reported item so rows do not jump during the gap.
+  const shownIndex = shownQueueIndex(snapshot, itemIntent);
+  const itemIntentAttr = showsIntent(itemIntent?.state) ? itemIntent.state : undefined;
   const { earlier, window: windowed, later } = queueWindow(q.items, q.currentIndex);
   const toggleEarlier = () => {
     setEarlierOpen((open) => {
@@ -163,13 +170,13 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const VERB_TESTID = { playNow: 'queue-jump', moveUp: 'queue-moveup', moveDown: 'queue-movedown', remove: 'queue-remove', details: 'queue-details' };
   const renderRow = (it) => {
     const idx = indexOf.get(it.queueItemId);
-    const isCurrent = idx === q.currentIndex;
+    const isCurrent = idx === shownIndex;
     const title = it.title ?? it.contentId;
     const rowLabel = `item ${idx + 1}, ${title}`;
     const cls = [
       'queue-item',
       isCurrent ? 'queue-item--current' : '',
-      idx < q.currentIndex ? 'queue-item--earlier' : '',
+      idx < shownIndex ? 'queue-item--earlier' : '',
       it.priority === 'upNext' ? 'queue-item--upnext' : '',
     ].filter(Boolean).join(' ');
     const entries = itemMenuEntries({
@@ -183,6 +190,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
         data-testid={`queue-item-${it.queueItemId}`}
         className={cls}
         aria-current={isCurrent ? 'true' : undefined}
+        data-intent={isCurrent ? itemIntentAttr : undefined}
       >
         <span className="queue-item-index" aria-hidden="true">{idx + 1}</span>
         <UnstyledButton
@@ -250,6 +258,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
   const toggleCue = cueOf(repeatIntent) ?? cueOf(shuffleIntent);
   const toggleWords = wordsOf(repeatIntent) ?? wordsOf(shuffleIntent);
+  const itemCue = cueOf(itemIntent);
+  const itemWords = wordsOf(itemIntent);
 
   return (
     <div data-testid="queue-panel" className="queue-panel">
@@ -300,6 +310,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
       </Group>
       {toggleCue && <span className="media-sr-only" role="status" data-testid="queue-toggle-cue">{toggleCue}</span>}
       {toggleWords && <Text size="xs" className="queue-toggle-words" role="status" data-testid="queue-toggle-words">{toggleWords}</Text>}
+      {itemCue && <span className="media-sr-only" role="status" data-testid="queue-item-cue">{itemCue}</span>}
+      {itemWords && <Text size="xs" className="queue-toggle-words" role="status" data-testid="queue-item-words">{itemWords}</Text>}
       <ul className="queue-items">
         {earlier.length > 0 && (
           <li className="queue-earlier-row">

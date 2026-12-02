@@ -1,7 +1,9 @@
 import { buildCommandEnvelope } from '@shared-contracts/media/envelopes.mjs';
 import { createPositionChannel } from "../session/positionChannel.js";
 import { normalizePlaybackQualityChange, normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
-import { CONTROL_SPECS, createSerializer, playStateOf } from "./intentControls.js";
+import {
+  CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
+} from "./intentControls.js";
 
 function defaultUuid() {
   try { if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID(); } catch { /* noop */ }
@@ -91,6 +93,27 @@ export function createBrowserSessionController({
     });
   };
 
+  // Next, Previous and a jump, like a screen's: one `item` intent
+  // (CONTROL_SPECS.item), not serialized (each Next is a step), and a second
+  // Next steps from the open intent's target (else from what it stepped from).
+  const stepItem = (dir, action) => {
+    if (!intentStore) return transport(action);
+    const snap = snapshot();
+    const open = intentStore.valueOr(deviceId, 'item', null);
+    const from = open ? (open.queueItemId ?? open.fromQueueItemId) : (itemOf(snap)?.queueItemId ?? null);
+    return intentStore.open(deviceId, 'item', {
+      ...CONTROL_SPECS.item, value: stepItemTarget(snap, from, dir), send: () => intentSend(action),
+    });
+  };
+  const jump = (queueItemId) => {
+    if (!intentStore) return queue('jump', { queueItemId });
+    const snap = snapshot();
+    const entry = (snap?.queue?.items ?? []).find((it) => it?.queueItemId === queueItemId) ?? { queueItemId };
+    return intentStore.open(deviceId, 'item', {
+      ...CONTROL_SPECS.item, value: itemTarget(entry, snap), send: () => acked(queue('jump', { queueItemId })),
+    });
+  };
+
   return {
     kind: 'remote-browser', id: deviceId,
     getSnapshot: snapshot,
@@ -104,7 +127,7 @@ export function createBrowserSessionController({
       stop,
       seekAbs: seconds => transport('seekAbs', seconds), seekRel: delta => transport('seekRel', delta),
       goLive: () => transport('goLive'),
-      skipNext: () => transport('skipNext'), skipPrev: () => transport('skipPrev'),
+      skipNext: () => stepItem(1, 'skipNext'), skipPrev: () => stepItem(-1, 'skipPrev'),
       restartCurrent: () => transport('seekAbs', 0),
       retry: (target) => transport('retry', target),
     },
@@ -114,7 +137,7 @@ export function createBrowserSessionController({
       addUpNext: input => queue('add-up-next', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
       add: input => queue('add', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
       remove: queueItemId => queue('remove', { queueItemId }),
-      jump: queueItemId => queue('jump', { queueItemId }),
+      jump,
       reorder: input => queue('reorder', input),
       clear: () => queue('clear'),
     },

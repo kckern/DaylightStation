@@ -126,7 +126,15 @@ export function SessionControlsPanel({ target, targetName = null }) {
   const countdownFocusProps = useFocusAfterRemoval(focus);
 
   const hasItem = !!snapshot?.currentItem;
-  const countdown = controls?.countdown ?? null;
+  // Cancel is a `countdown` intent and Play now an `item` intent: either
+  // hides the banner at once; a refusal brings it back with words (M24).
+  const remoteId = isLocal ? null : targetId;
+  const countdownIntent = useIntent(remoteId, 'countdown');
+  const itemIntent = useIntent(remoteId, 'item');
+  const countdownHidden = (countdownIntent?.showIntent && countdownIntent.value === false) || itemIntent?.showIntent === true;
+  const countdown = countdownHidden ? null : controls?.countdown ?? null;
+  const countdownCue = cueOf(countdownIntent) ?? cueOf(itemIntent);
+  const countdownWords = wordsOf(countdownIntent) ?? wordsOf(itemIntent);
   const sleepResume = controls?.sleepResume ?? null;
   const notes = useMemo(() => (supports.notes ? (controls?.notes ?? []) : []), [controls?.notes, supports.notes]);
 
@@ -154,8 +162,10 @@ export function SessionControlsPanel({ target, targetName = null }) {
       aria-label="Session status"
       {...regionProps}
     >
+      {countdownCue && <span className="media-sr-only" role="status" data-testid="countdown-cue">{countdownCue}</span>}
       {countdown && (
         <div className="session-controls-countdown" data-testid="countdown-banner" role="status" {...countdownFocusProps}>
+          {countdownWords && <Text size="xs" className="session-controls-words" data-testid="countdown-words">{countdownWords}</Text>}
           <Text size="sm" className="session-controls-countdown-text">
             Next: <strong>{countdown.next?.title ?? 'the next episode'}</strong>
             {/* Announced once when it starts (and when it is cancelled); the

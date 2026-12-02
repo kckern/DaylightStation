@@ -48,7 +48,8 @@ describe('OccasionTiles', () => {
     expect(first.textContent).toContain('Living Room TV');
     expect(first.textContent).toContain("This week's list");
     expect(second.textContent).toContain('Next: Genesis 12 · 3 items · 22 min');
-    expect(mediaLog.homeOccasionsShown).toHaveBeenCalledWith(expect.objectContaining({ offered: 2, shown: 2 }));
+    // Logged from a passive effect, which can run just after the tiles appear.
+    await waitFor(() => expect(mediaLog.homeOccasionsShown).toHaveBeenCalledWith(expect.objectContaining({ offered: 2, shown: 2 })));
   });
 
   it('Start sends the list to its usual screen with the list as launchedFrom', async () => {

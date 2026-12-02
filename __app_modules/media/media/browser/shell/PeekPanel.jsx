@@ -1,8 +1,9 @@
 import { QualityMenuItem } from "../quality/PlaybackQualityButtons.jsx";
 // frontend/src/modules/Media/shell/PeekPanel.jsx
 // Remote control for one device. The shared TransportBar remains target-bound;
-// this panel supplies only the remote overlay policy (predicted state and
-// pending fields) rather than a second set of transport controls.
+// this panel draws the screen's intents (peek/intent.js) over its reported
+// state: play/pause and the item asked for (Next, Previous, a jump) show at
+// once, rather than a second set of transport controls.
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Title, Text, Group, Stack, Badge, Menu } from '@mantine/core';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
@@ -15,8 +16,8 @@ import { FleetContext } from "../fleet/FleetProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import { deviceName, deviceLocation } from "../fleet/deviceDisplay.js";
 import { DeviceIcon } from "../fleet/DeviceIcon.jsx";
-import { useStatusOverlay } from "../../../../../frontend/src/hooks/useStatusOverlay.js";
 import { useIntent } from "../peek/useIntent.js";
+import { shownQueueIndex } from "../peek/intentControls.js";
 import { useNav } from "./NavProvider.jsx";
 import { QueuePanel } from "./QueuePanel.jsx";
 import { SeekBar } from "./SeekBar.jsx";
@@ -84,34 +85,36 @@ export function PeekPanel({ deviceId }) {
   const searchLauncher = useSearchLauncher();
   const { queueKeptCount, noteStop } = useRemoteStopFeedback(deviceId, realSnap, entry);
 
-  // useStatusOverlay is map-based (it can serve multi-device admins); wrap
-  // the single device in a one-entry Map.
-  const realMap = useMemo(
-    () => new Map([[deviceId, realSnap ?? {}]]),
-    [deviceId, realSnap],
-  );
-  const { statusView, pending } = useStatusOverlay(realMap);
-  // Play/pause is the screen's intent (peek/intent.js), shared with the
-  // handle, the fleet and the Home rows: the asked state shows until the
-  // screen reports it, a newer press supersedes, nothing is disabled.
+  // Play/pause and the item are the screen's intents (peek/intent.js), shared
+  // with the handle, the fleet and the Home rows: the asked state and item
+  // show until the screen reports them, a newer press supersedes, nothing is
+  // disabled.
   const playIntent = useIntent(deviceId, 'playState');
-  const overlaid = statusView.get(deviceId);
+  const itemIntent = useIntent(deviceId, 'item');
   const snap = useMemo(
-    () => (playIntent?.showIntent && overlaid ? { ...overlaid, state: playIntent.value } : overlaid),
-    [overlaid, playIntent],
+    () => (playIntent?.showIntent && realSnap ? { ...realSnap, state: playIntent.value } : realSnap),
+    [realSnap, playIntent],
   );
 
-  const itemTitle = snap?.currentItem?.title ?? snap?.currentItem?.contentId ?? null;
-  const heroIndex = snap?.queue?.currentIndex ?? -1;
+  // While a Next / Previous / jump is open the hero is the item asked for:
+  // its queue entry when known, else its title alone.
+  const asked = itemIntent?.showIntent ? itemIntent.value : null;
+  const heroIndex = shownQueueIndex(snap, itemIntent);
   const heroEntry = heroIndex >= 0 ? snap?.queue?.items?.[heroIndex] ?? null : null;
-  const heroSub = heroSubtitle(snap?.currentItem ?? null, heroEntry);
-  const heroArt = snap?.currentItem?.thumbnail ?? heroEntry?.thumbnail ?? null;
+  const shownItem = asked
+    ? (asked.queueItemId != null && heroEntry?.queueItemId === asked.queueItemId ? heroEntry : { contentId: asked.contentId, title: asked.title })
+    : snap?.currentItem ?? null;
+  const itemTitle = shownItem?.title ?? shownItem?.contentId ?? null;
+  const heroSub = heroSubtitle(shownItem, heroEntry);
+  const heroArt = shownItem?.thumbnail ?? heroEntry?.thumbnail ?? null;
+  // The item's gap: a quiet cue while pending, plain words when it did not happen.
+  const itemCue = itemIntent?.showIntent && itemIntent.state !== 'sent' ? itemIntent.cue : null;
+  const itemWords = itemIntent && itemIntent.state !== 'idle' && !itemIntent.showIntent ? itemIntent.cue : null;
   const [artFailed, setArtFailed] = useState(null);
   const statusLine = remoteStatusLine(snap?.state, itemTitle);
   const location = deviceLocation(device);
-  const pendingFields = snap?._pending;
   const statePending = playIntent?.showIntent === true;
-  const currentItemPending = pendingFields?.has('currentItem');
+  const itemPending = itemIntent?.showIntent === true;
   const availability = useMemo(() => {
     if (entry?.offline) return { available: false, reason: 'This device is offline' };
     if (entry?.isStale) return { available: false, reason: 'This device state is out of date' };
@@ -130,17 +133,12 @@ export function PeekPanel({ deviceId }) {
       noteStop(result);
       return result;
     }
-    // Play/pause, a seek, a ±10 s and a speed change are intents in the
-    // controller (peek/intent.js): the bar shows the target until the screen
-    // reports it, and a newer press replaces the older one rather than waiting.
-    if (action === 'skipNext' || action === 'skipPrev') pending(deviceId, ['currentItem']);
+    // Play/pause, Next / Previous, a seek, a ±10 s and a speed change are
+    // intents in the controller (peek/intent.js): the bar shows the target
+    // until the screen reports it, and a newer press replaces the older one
+    // (or, for Next, steps on from it) rather than waiting.
     return invoke();
-  }, [deviceId, noteStop, pending]);
-
-  const pendingActions = useMemo(() => ({
-    skipNext: currentItemPending,
-    skipPrev: currentItemPending,
-  }), [currentItemPending]);
+  }, [noteStop]);
 
   return (
     <Stack data-testid="peek-panel" className="peek-panel" gap="sm">
@@ -190,16 +188,17 @@ export function PeekPanel({ deviceId }) {
           <img className="np-art np-art--remote" data-testid="peek-art" src={heroArt} alt="" onError={() => setArtFailed(heroArt)} />
         )}
         <div className="np-titles">
-          {snap?.currentItem && <h2 className="now-playing-title peek-item-title" data-testid="peek-item-title">{itemTitle}</h2>}
+          {shownItem && <h2 className="now-playing-title peek-item-title" data-testid="peek-item-title" data-intent={itemPending ? itemIntent.state : undefined}>{itemTitle}</h2>}
           {heroSub && <div className="np-subtitle">{heroSub}</div>}
           <Text
             size="sm"
             className="peek-status np-where"
-            data-pending={statePending || currentItemPending ? 'true' : undefined}
+            data-pending={statePending || itemPending ? 'true' : undefined}
           >
             {/* The screen is named once, in the header; the state is a word. */}
-            {snap?.currentItem ? (playbackStateLabel(snap?.state) || 'Waiting') : statusLine}
+            {itemWords ?? (shownItem ? (playbackStateLabel(snap?.state) || 'Waiting') : statusLine)}
           </Text>
+          {itemCue && <span className="media-sr-only" role="status" data-testid="peek-item-cue">{itemCue}</span>}
           {snap?.currentItem && (
             <StartedByLine deviceId={deviceId} contentId={snap.currentItem.contentId ?? null} />
           )}
@@ -219,7 +218,6 @@ export function PeekPanel({ deviceId }) {
         target={{ deviceId }}
         availability={availability}
         onCommand={handleCommand}
-        pendingAction={pendingActions.seekAbs}
       />}
 
       <TransportBar
@@ -228,7 +226,6 @@ export function PeekPanel({ deviceId }) {
         snapshot={snap}
         targetLabel={deviceName(device, deviceId)}
         onCommand={handleCommand}
-        pendingActions={pendingActions}
         availability={availability}
         playOn={snap?.currentItem ? (
           <MoveToMenu key={deviceId} sourceId={deviceId} available={availability.available !== false} title={itemTitle}
