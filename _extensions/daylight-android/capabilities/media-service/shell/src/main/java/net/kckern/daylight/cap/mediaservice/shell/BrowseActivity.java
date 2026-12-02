@@ -437,6 +437,9 @@ public final class BrowseActivity extends Activity {
         aboutAnswered = false;
         progressLine = null;
         partPlaces = null;
+        // A neighbour's page (a swipe) is another book: its summary and header come with its own answer.
+        textLevel = null;
+        textHeaderShown = "";
         countLine = null;
         countRule = null;
         headerBox = new LinearLayout(this);
@@ -945,6 +948,7 @@ public final class BrowseActivity extends Activity {
         }
         JSONArray items = answer.optJSONArray("items");
         boolean offline = answer.optBoolean("offline");
+        if (answer.optJSONObject("level") != null) textLevel = answer.optJSONObject("level");
         // Only home's own answer is remembered: an offline one (what is kept) never replaces it.
         // A video level is never kept: its marks and places are only true now, and offline it says it needs a connection.
         if (!offline && videoLevelKind() == null) prefs().edit().putString(cacheKey(), items == null ? "[]" : items.toString()).apply();
@@ -1380,7 +1384,7 @@ public final class BrowseActivity extends Activity {
         boolean person = MediaKind.aboutPerson(kind);
         JSONObject cont = about == null ? null : about.optJSONObject("continue");
         // A scripture book is Resume once a chapter is begun, Play before; an audiobook always resumes its place.
-        boolean bookStarted = textBook() ? ChapterGrid.started(rows) : "book".equals(kind);
+        boolean bookStarted = textBook() ? ChapterGrid.started(textLevel, rows) : "book".equals(kind);
         MediaKind.ActionSet set = MediaKind.actions(kind, bookStarted || cont != null || (video() && VideoHeader.started(about, pageWatched(), rowResumeSec)), textBook());
 
         // A person's page while home's about is on its way: the facts, the summary and the
@@ -1439,7 +1443,7 @@ public final class BrowseActivity extends Activity {
         if ("book".equals(kind)) {
             // A book: how far in and what is left (filled once its parts are known); a scripture
             // book: its chapters and their time ("22 chapters · 3 h 10 min", readalong spec 8.2).
-            String chapters = textBook() ? ChapterGrid.headerLine(rows) : "";
+            String chapters = textBook() ? ChapterGrid.headerLine(textLevel, rows) : "";
             progressLine = t.text(this, chapters.isEmpty() ? " " : chapters, Type.LABEL, t.inkMuted, false);
             progressLine.setPadding(0, dp(2), 0, 0);
             side.addView(progressLine);
@@ -1712,7 +1716,16 @@ public final class BrowseActivity extends Activity {
         String said;
         Runnable run;
         switch (a) {
-            case RESUME: said = "Resume " + title; run = () -> play(self(), false, title, subtitle, art); break;
+            case RESUME: {
+                said = "Resume " + title;
+                // A scripture book resumes at its chapter in progress, the rest of the book after it (the payload's summary).
+                if (textBook()) run = () -> {
+                    String target = ChapterGrid.resumeTarget(textLevel, self());
+                    play(target, false, title, subtitle, art, null, -1, true, target.startsWith("p:") ? "scripture" : "");
+                };
+                else run = () -> play(self(), false, title, subtitle, art);
+                break;
+            }
             case CONTINUE: {
                 String book = cont.optString("id"), bookTitle = cont.optString("title");
                 said = "Continue " + bookTitle;
@@ -2201,10 +2214,12 @@ public final class BrowseActivity extends Activity {
 
     /** The scripture book header as last drawn (Resume or Play, and its chapters line). */
     private String textHeaderShown = "";
+    /** The payload's summary of the whole text level ({total, totalDurationSec, started, resumeId}), or null. */
+    private JSONObject textLevel;
 
     /** A scripture book's header follows its rows: Resume once a chapter is begun, and "22 chapters · 3 h 10 min". */
     private void refreshTextHeader() {
-        String now = ChapterGrid.started(rows) + "|" + ChapterGrid.headerLine(rows);
+        String now = ChapterGrid.started(textLevel, rows) + "|" + ChapterGrid.headerLine(textLevel, rows) + "|" + ChapterGrid.resumeTarget(textLevel, "");
         if (now.equals(textHeaderShown)) return;
         textHeaderShown = now;
         fillHeader();
@@ -2395,6 +2410,7 @@ public final class BrowseActivity extends Activity {
                     keyed.show(rows);
                     return;
                 }
+                if (a.optJSONObject("level") != null) textLevel = a.optJSONObject("level");
                 draw(a.optJSONArray("items") == null ? new JSONArray() : a.optJSONArray("items"),
                         a.optBoolean("offline") ? causeOf(a, "") : null, true);
             });

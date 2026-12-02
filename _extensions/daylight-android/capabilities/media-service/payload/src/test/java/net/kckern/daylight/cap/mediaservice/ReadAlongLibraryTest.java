@@ -301,4 +301,59 @@ public class ReadAlongLibraryTest {
         assertEquals(MediaServiceCapability.TEXT_CATALOG_THREAD, thread[0]);
         own.stop();
     }
+
+    // ── the whole level's summary on every page ────────────────────────────────
+
+    /** Psalms: 150 chapters of 60 s; {@code progress} by chapter number. */
+    private static String psalms(java.util.Map<Integer, Double> progress) {
+        StringBuilder b = new StringBuilder("{\"id\":\"text:scripture/ot/psalms\",\"title\":\"Psalms\",\"kind\":\"book\",\"items\":[");
+        for (int i = 1; i <= 150; i++) {
+            if (i > 1) b.append(',');
+            b.append("{\"id\":\"readalong:scripture/ot/kjvf/").append(i).append("\",\"title\":\"Psalms ").append(i)
+                    .append("\",\"kind\":\"scripture\",\"playable\":true,\"browsable\":false,\"listId\":\"text:scripture/ot/psalms\",")
+                    .append("\"durationSec\":60,\"chapter\":").append(i);
+            if (progress.containsKey(i)) b.append(",\"progress\":").append(progress.get(i));
+            b.append('}');
+        }
+        return b.append("],\"total\":150}").toString();
+    }
+
+    private static String chapterId(int n) { return "p:readalong:scripture/ot/kjvf/" + n + "|text:scripture/ot/psalms"; }
+
+    @Test public void everyPageSaysTheWholeBookAndWhereResumePlays() throws Exception {
+        java.util.Map<Integer, Double> heard = new java.util.HashMap<>();
+        heard.put(120, 0.4);   // on page 3 of 50
+        api.responses.put("text-browse scripture/ot/psalms", psalms(heard));
+        for (String parent : new String[] { "c:text:scripture/ot/psalms", "m:50|text:scripture/ot/psalms" }) {
+            JSONObject level = cap.call(new JSONObject().put("op", "browse").put("parent", parent).put("kind", "book")).body.getJSONObject("level");
+            assertEquals(150, level.getInt("total"));
+            assertEquals(9000, level.getLong("totalDurationSec"));
+            assertTrue(level.getBoolean("started"));
+            assertEquals(chapterId(120), level.getString("resumeId"));
+        }
+    }
+
+    @Test public void resumeIsTheChapterInProgressElseTheNextAfterTheLastHeard() throws Exception {
+        java.util.Map<Integer, Double> heard = new java.util.HashMap<>();
+        heard.put(1, 1.0); heard.put(2, 0.95); heard.put(3, 0.5);
+        assertEquals(chapterId(3), BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(psalms(heard))).nodes).getString("resumeId"));
+        heard.put(3, 1.0); heard.put(7, 0.92);
+        assertEquals("the next unfinished after the last heard", chapterId(8),
+                BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(psalms(heard))).nodes).getString("resumeId"));
+        JSONObject fresh = BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(psalms(new java.util.HashMap<>()))).nodes);
+        assertFalse(fresh.getBoolean("started"));
+        assertFalse("nothing begun: Play, no resume point", fresh.has("resumeId"));
+        java.util.Map<Integer, Double> all = new java.util.HashMap<>();
+        for (int i = 1; i <= 150; i++) all.put(i, 1.0);
+        assertFalse("all heard: none", BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(psalms(all))).nodes).has("resumeId"));
+    }
+
+    @Test public void sessionHeadingsAreNotCountedInTheSummary() throws Exception {
+        String talks = "{\"title\":\"October 2025\",\"items\":["
+                + "{\"id\":\"talk:ldsgc/ldsgc202510/1\",\"title\":\"A\",\"kind\":\"talk\",\"playable\":true,\"browsable\":false,\"session\":\"Saturday Morning\",\"durationSec\":600},"
+                + "{\"id\":\"talk:ldsgc/ldsgc202510/2\",\"title\":\"B\",\"kind\":\"talk\",\"playable\":true,\"browsable\":false,\"session\":\"Saturday Afternoon\",\"durationSec\":300}]}";
+        JSONObject level = BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(talks)).nodes);
+        assertEquals(2, level.getInt("total"));
+        assertEquals(900, level.getLong("totalDurationSec"));
+    }
 }

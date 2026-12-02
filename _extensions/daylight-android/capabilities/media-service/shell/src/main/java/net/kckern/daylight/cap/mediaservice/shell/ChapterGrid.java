@@ -58,6 +58,30 @@ final class ChapterGrid {
         return total > 0 ? count + " · " + RowLine.spokenLength(total) : count;
     }
 
+    /**
+     * The header line from the payload's summary of the whole book ({total, totalDurationSec},
+     * readalong spec 8.2), so a book shown a page at a time says all of it; the loaded rows
+     * while there is no summary (a page drawn from the phone's last answer).
+     */
+    static String headerLine(JSONObject level, List<JSONObject> rows) {
+        int n = level == null ? 0 : level.optInt("total", 0);
+        if (n <= 0) return headerLine(rows);
+        long total = Math.max(0, level.optLong("totalDurationSec", 0));
+        String count = n + RowLine.NB + (n == 1 ? "chapter" : "chapters");
+        return total > 0 ? count + " · " + RowLine.spokenLength(total) : count;
+    }
+
+    /** Resume rather than Play: the summary's word for the whole book, else the loaded rows'. */
+    static boolean started(JSONObject level, List<JSONObject> rows) {
+        return level != null && level.has("started") ? level.optBoolean("started") : started(rows);
+    }
+
+    /** What Resume plays: the summary's chapter (p:&lt;chapter&gt;|&lt;book&gt;: from it, the rest of the book after), else the book. */
+    static String resumeTarget(JSONObject level, String book) {
+        String id = level == null ? "" : level.optString("resumeId", "");
+        return id.startsWith("p:") ? id : book;
+    }
+
     /** What TalkBack reads for a cell: "Chapter 32, finished". */
     static String spoken(int number, State state) {
         return "Chapter " + number + (state == State.FINISHED ? ", finished" : state == State.STARTED ? ", in progress" : "");

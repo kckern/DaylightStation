@@ -1094,6 +1094,7 @@ public final class MediaServiceCapability implements Capability {
         final int pageSize = (Integer) core.settings().get(PAGE_SIZE);
         final String videoKind = VideoLevels.of(Json.str(request, "kind"));
         List<MediaNode> nodes;
+        JSONObject textSummary = null;
         // A level is one page and, in a long container, an entry that leads to the next.
         // A browser's own paging has nothing further to show.
         if (request.optInt("page", 0) > 0) {
@@ -1105,7 +1106,9 @@ public final class MediaServiceCapability implements Capability {
         } else if (id.kind == MediaId.Kind.ROOT) {
             nodes = BrowseTree.roots((String) core.settings().get(ROOTS));
         } else if (id.kind == MediaId.Kind.CONTAINER && BrowseTree.isTextLevel(id.contentId)) {
-            nodes = textLevelPage(id, pageSize);
+            TextPage page = textLevelPage(id, pageSize);
+            nodes = page.nodes;
+            textSummary = page.summary;
         } else if (!BrowseCache.cacheable(id.kind)) {
             nodes = load(id, pageSize);
         } else {
@@ -1113,7 +1116,10 @@ public final class MediaServiceCapability implements Capability {
         }
         JSONArray items = new JSONArray();
         for (MediaNode n : nodes) items.put(n.toJson());
-        return new Outcome(200, Replies.ok().put("parent", parent).put("items", items));
+        JSONObject reply = Replies.ok().put("parent", parent).put("items", items);
+        // A text level's whole, for a page that shows a part of it (the book header, Resume).
+        if (textSummary != null) reply.put("level", textSummary);
+        return new Outcome(200, reply);
     }
 
     /** A video level from home: a library's movies or shows, a show's seasons, a season's episodes (with expand). */
@@ -2725,10 +2731,17 @@ public final class MediaServiceCapability implements Capability {
      * offline), then paged as any level is (BrowseTree.textPage). Home known to be away and the
      * level never read: a kept text collection opens from the phone at once, as load() does.
      */
-    private List<MediaNode> textLevelPage(MediaId id, int pageSize) throws Exception {
+    /** One page of a text level, with the whole level's summary (null for a kept copy). */
+    private static final class TextPage {
+        final List<MediaNode> nodes;
+        final JSONObject summary;
+        TextPage(List<MediaNode> nodes, JSONObject summary) { this.nodes = nodes; this.summary = summary; }
+    }
+
+    private TextPage textLevelPage(MediaId id, int pageSize) throws Exception {
         String key = BrowseCache.TEXT_PREFIX + "level|" + id.contentId;
         JSONObject k = kept().get(id.contentId);
-        if (k != null && health.down(clock.getAsLong()) && !cache.has(key)) return BrowseTree.keptTracks(k, id.skip, pageSize);
+        if (k != null && health.down(clock.getAsLong()) && !cache.has(key)) return new TextPage(BrowseTree.keptTracks(k, id.skip, pageSize), null);
         List<MediaNode> whole;
         try {
             whole = cache.get(key, clock.getAsLong(), () -> loadText(id));
@@ -2737,9 +2750,10 @@ public final class MediaServiceCapability implements Capability {
         } catch (Exception unreachable) {
             // Never read and home away: a kept text collection opens from the phone.
             if (k == null || (unreachable instanceof MediaApi.Refused && ((MediaApi.Refused) unreachable).status < 500)) throw unreachable;
-            return BrowseTree.keptTracks(k, id.skip, pageSize);
+            return new TextPage(BrowseTree.keptTracks(k, id.skip, pageSize), null);
         }
-        return BrowseTree.textPage(new BrowseTree.Level(whole, whole.size(), whole.size()), id.contentId, id.skip, pageSize);
+        return new TextPage(BrowseTree.textPage(new BrowseTree.Level(whole, whole.size(), whole.size()), id.contentId, id.skip, pageSize),
+                BrowseTree.textSummary(whole));
     }
 
     private List<MediaNode> loadText(MediaId id) throws Exception {

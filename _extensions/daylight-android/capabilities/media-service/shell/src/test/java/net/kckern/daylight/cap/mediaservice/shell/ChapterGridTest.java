@@ -52,4 +52,22 @@ public class ChapterGridTest {
         assertEquals("Chapter 32, finished", ChapterGrid.spoken(32, ChapterGrid.State.FINISHED));
         assertEquals("Chapter 3", ChapterGrid.spoken(3, ChapterGrid.State.NONE));
     }
+
+    @Test public void theHeaderAndResumeFollowTheWholeBookNotTheLoadedPage() throws Exception {
+        List<JSONObject> firstPage = Arrays.asList(chapter(1, 60, 0), chapter(2, 60, 0));
+        JSONObject level = new JSONObject().put("total", 150).put("totalDurationSec", 34_800).put("started", true)
+                .put("resumeId", "p:readalong:scripture/ot/kjvf/120|text:scripture/ot/psalms");
+        assertEquals("150\u00A0chapters · 9 h 40 min", ChapterGrid.headerLine(level, firstPage));
+        assertTrue("a chapter begun on page 3 makes it Resume", ChapterGrid.started(level, firstPage));
+        assertEquals("p:readalong:scripture/ot/kjvf/120|text:scripture/ot/psalms", ChapterGrid.resumeTarget(level, "c:text:scripture/ot/psalms"));
+    }
+
+    @Test public void withNoSummaryTheLoadedRowsSpeakAndResumePlaysTheBook() throws Exception {
+        List<JSONObject> rows = Arrays.asList(chapter(1, 60, 0.5), chapter(2, 60, 0));
+        assertEquals("2\u00A0chapters · 2 min", ChapterGrid.headerLine(null, rows));
+        assertTrue(ChapterGrid.started(null, rows));
+        assertFalse(ChapterGrid.started(new JSONObject().put("started", false).put("total", 150), rows));
+        assertEquals("c:text:scripture/ot/psalms", ChapterGrid.resumeTarget(null, "c:text:scripture/ot/psalms"));
+        assertEquals("c:text:scripture/ot/psalms", ChapterGrid.resumeTarget(new JSONObject().put("started", false), "c:text:scripture/ot/psalms"));
+    }
 }
