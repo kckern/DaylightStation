@@ -1,10 +1,10 @@
 /**
- * PlaySharedVideo — the share router's handler for a video link: fetch the
+ * PlaySharedMedia — the share router's handler for a media link (today a video link): fetch the
  * video and play it on the target screen, nothing kept.
  *
  * Which service a link belongs to, and how a video is fetched (a fetch service
  * over the VPN, then the app's own fetcher), is the sources' business
- * (ISharedVideoSource adapters). This use case owns what happens around it:
+ * (ISharedMediaSource adapters). This use case owns what happens around it:
  *
  *   share  -> job (downloading), screen told to play the video's OWN content id at once
  *             (`source.contentIdFor`, e.g. `youtube:<id>`) with the share as metadata
@@ -25,7 +25,7 @@
  *                         index (`localFile`), or plays the stream
  *
  * Ports (all injected):
- *   sources: ISharedVideoSource[]
+ *   sources: ISharedMediaSource[]
  *   screens.load(deviceId, query) -> Promise<{ ok }>;  screens.stop(deviceId) -> Promise
  *   notify(username, { title, body }) -> Promise
  *   presentation(provider) -> { provider, logo, accent } for the scene, or null
@@ -37,7 +37,7 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-import { isSharedVideoSource } from './ports/ISharedVideoSource.mjs';
+import { isSharedMediaSource } from './ports/ISharedMediaSource.mjs';
 import { isShareFileIndex } from './ports/IShareFileIndex.mjs';
 
 export const SHARE_FAILURE_HOLD_MS = 8000;
@@ -121,7 +121,7 @@ const readable = (shown) => shown != null && typeof shown.then !== 'function';
 /** A short, log-safe description of what a screen shows. */
 const describeShown = (shown) => String((typeof shown === 'object' ? shown?.contentId : shown) ?? '').slice(0, 60) || null;
 
-export class PlaySharedVideo {
+export class PlaySharedMedia {
   #jobs; #sources; #screens; #maxRetries; #maxLive; #streamPlayable; #fetchImage;
   /** provider -> what an untitled video of it is called, as its source names it (providerLabel). */
   #labels = new Map();
@@ -148,10 +148,10 @@ export class PlaySharedVideo {
     quickstartMinSec = SHARE_QUICKSTART_MIN_SEC, fileIndex = null, prefetchAhead = SHARE_PREFETCH_AHEAD,
   }) {
     if (!jobs || !screens?.load || typeof schedule !== 'function') {
-      throw new Error('PlaySharedVideo requires jobs, screens and schedule');
+      throw new Error('PlaySharedMedia requires jobs, screens and schedule');
     }
-    if (!sources.every(isSharedVideoSource)) throw new Error('PlaySharedVideo sources must be ISharedVideoSource');
-    if (fileIndex !== null && !isShareFileIndex(fileIndex)) throw new Error('PlaySharedVideo fileIndex must be IShareFileIndex');
+    if (!sources.every(isSharedMediaSource)) throw new Error('PlaySharedMedia sources must be ISharedMediaSource');
+    if (fileIndex !== null && !isShareFileIndex(fileIndex)) throw new Error('PlaySharedMedia fileIndex must be IShareFileIndex');
     this.#fileIndex = fileIndex;
     this.#prefetchAhead = Number.isInteger(prefetchAhead) && prefetchAhead >= 0 ? prefetchAhead : SHARE_PREFETCH_AHEAD;
     this.#jobs = jobs;
@@ -179,7 +179,7 @@ export class PlaySharedVideo {
     });
   }
 
-  get kind() { return 'video'; }
+  get kind() { return 'media'; }
 
   #recognize(url) {
     for (const source of this.#sources) {
@@ -817,9 +817,12 @@ export class PlaySharedVideo {
     const found = this.#recognize(url);
     if (!found) return null;
     // A client that does not advertise playlist support is shown what it understands: a bare playlist link is
-    // not a video (it falls to the destinations), a video in a playlist is the video.
+    // not described (an old phone shows no preview for it), a video in a playlist is the video.
+    // The bare `{ kind: 'video' }` is what the router answered for it when this returned null and
+    // the handler's kind was 'video'; the household site's link search still offers it as a video
+    // (a screen plays the whole list), so the wire value stays 'video' whatever the handler's kind.
     const playlists = features.includes('playlist');
-    if (found.playlistId && !found.sourceId && !playlists) return null;
+    if (found.playlistId && !found.sourceId && !playlists) return { kind: 'video' };
     const wantsList = Boolean(found.playlistId) && typeof found.source.playlist === 'function';
     // The playlist and the video are two reads: asked together.
     const [list, p] = await Promise.all([
@@ -1298,4 +1301,4 @@ export class PlaySharedVideo {
   }
 }
 
-export default PlaySharedVideo;
+export default PlaySharedMedia;

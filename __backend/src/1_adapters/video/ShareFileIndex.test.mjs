@@ -5,7 +5,7 @@ import path from 'node:path';
 import yaml from 'js-yaml';
 import { ShareFileIndex, SHARE_FILE_INDEX_MAX } from './ShareFileIndex.mjs';
 import { isShareFileIndex } from '../../../../__app_modules/media/media/server/application/share/ports/IShareFileIndex.mjs';
-import { PlaySharedVideo } from '../../../../__app_modules/media/media/server/application/share/PlaySharedVideo.mjs';
+import { PlaySharedMedia } from '../../../../__app_modules/media/media/server/application/share/PlaySharedMedia.mjs';
 import { ShareJobs } from '../../../../__app_modules/media/media/server/application/share/ShareJobs.mjs';
 
 const quiet = { warn() {}, info() {}, debug() {} };
@@ -114,7 +114,7 @@ describe('the index across a deploy, through the share use case', () => {
   }
   const boot = (held) => {
     const src = source(held);
-    const useCase = new PlaySharedVideo({
+    const useCase = new PlaySharedMedia({
       jobs: new ShareJobs(), sources: [src], fileIndex: new ShareFileIndex({ path: file, logger: quiet }),
       screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}), current: () => null }, schedule: () => {}, logger: quiet,
     });

@@ -4,7 +4,7 @@
  * second fetch. A made-up provider (`example`), so nothing here depends on one service.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { PlaySharedVideo, SHARE_PREFETCH_AHEAD } from './PlaySharedVideo.mjs';
+import { PlaySharedMedia, SHARE_PREFETCH_AHEAD } from './PlaySharedMedia.mjs';
 import { ShareJobs } from './ShareJobs.mjs';
 
 const flush = async () => { for (let k = 0; k < 4; k += 1) await new Promise((r) => setTimeout(r, 0)); };
@@ -35,7 +35,7 @@ function build({ prefetchAhead, maxConcurrentFetches = 2 } = {}) {
   const src = source();
   const notify = vi.fn(async () => {});
   const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
-  const useCase = new PlaySharedVideo({
+  const useCase = new PlaySharedMedia({
     jobs: new ShareJobs(), sources: [src], notify, logger, maxConcurrentFetches,
     ...(prefetchAhead !== undefined ? { prefetchAhead } : {}),
     screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}), current: () => null },

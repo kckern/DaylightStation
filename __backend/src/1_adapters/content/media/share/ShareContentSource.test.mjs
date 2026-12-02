@@ -3,7 +3,7 @@ import { ShareContentSource } from './ShareContentSource.mjs';
 import { PlayResponseService } from '../../../../../../__capabilities/playback/server/application/services/PlayResponseService.mjs';
 import { readContentPosition } from '../../../../../../__capabilities/playback/browser/player/lib/recovery/contentTimeline.js';
 
-// The handler names a provider's untitled video from its source (PlaySharedVideo.providerLabel); this adapter names none.
+// The handler names a provider's untitled video from its source (PlaySharedMedia.providerLabel); this adapter names none.
 const LABELS = { youtube: 'YouTube video' };
 const handler = (job) => ({ item: async (id) => (job && id === job.id ? job : null), providerLabel: (p) => LABELS[p] || 'Video' });
 const job = (state, extra = {}) => ({ id: 's000000000001', state, provider: 'example', title: 'A video', duration: 30, streamContentId: null, ...extra });
@@ -74,7 +74,7 @@ describe('ShareContentSource', () => {
       expect(item.metadata.mimeType).toBeUndefined();
     });
 
-    it('a failed job is no item (the handler answers null for it: PlaySharedVideo.item)', async () => {
+    it('a failed job is no item (the handler answers null for it: PlaySharedMedia.item)', async () => {
       expect(await source(null).getItem('share:s000000000001')).toBeNull();
       expect(await source(null).resolvePlayables('share:s000000000001')).toEqual([]);
     });

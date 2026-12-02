@@ -3,7 +3,7 @@
 // Cheap and conservative: the client only asks "could this be a link?" — an
 // http(s) URL anywhere in the words, or the words being exactly one 11-character
 // video id. Whether it IS a video, and which, is the server's answer
-// (`GET /api/v1/share/preview`, ISharedVideoSource.recognize); ordinary words that
+// (`GET /api/v1/share/preview`, ISharedMediaSource.recognize); ordinary words that
 // happen to look like an id get a "no preview" answer and show nothing.
 //
 // Never log the link itself (share.md: logs never carry the shared link). `logFields`

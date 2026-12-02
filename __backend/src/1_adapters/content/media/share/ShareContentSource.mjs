@@ -3,7 +3,7 @@
  * playable item, under the LEGACY id. A share now plays the video's own id
  * (`youtube:<id>`, through its own content source); this source stays for the
  * screens and phones that still hold `share:` ids, and for a source that has no
- * canonical id (`ISharedVideoSource.contentIdFor` null). A job it no longer
+ * canonical id (`ISharedMediaSource.contentIdFor` null). A job it no longer
  * knows (a restart) is no item: a clean 404.
  *
  * The item exists from the moment of the share, while the video is still being
@@ -38,7 +38,7 @@ export class ShareContentSource {
 
   /**
    * @param {object} deps
-   * @param {{ item(jobId: string): Promise<object|null> }} deps.jobs - the share handler (PlaySharedVideo)
+   * @param {{ item(jobId: string): Promise<object|null> }} deps.jobs - the share handler (PlaySharedMedia)
    * @param {(contentId: string) => Promise<object|null>} [deps.resolveItem] - the catalog's item for a content id (for streaming)
    */
   constructor({ jobs, resolveItem = async () => null, mediaPrefix = '/api/v1/share/jobs', logger = console }) {

@@ -1,5 +1,5 @@
 /**
- * ISharedVideoSource — where a video shared from the phone can be fetched from.
+ * ISharedMediaSource — where media shared from the phone (today a video) can be fetched from.
  *
  * The use case never knows which service a link belongs to: each source
  * adapter recognises its own links and fetches its own videos. Only the
@@ -12,14 +12,14 @@
  *
  * Reference: __docs/reference/core/share.md
  */
-export class ISharedVideoSource {
+export class ISharedMediaSource {
   /**
    * The video a shared link names, or null when the link is not this source's.
    * @param {string} url - A URL found in shared text (untrusted)
    * @returns {{ provider: string, sourceId: string }|null}
    */
   // eslint-disable-next-line no-unused-vars
-  recognize(url) { throw new Error('ISharedVideoSource.recognize must be implemented'); }
+  recognize(url) { throw new Error('ISharedMediaSource.recognize must be implemented'); }
   /**
    * What an untitled video of this source is called ("YouTube video"), until its own title is known. The use case
    * and the content source never name a service themselves.
@@ -37,7 +37,7 @@ export class ISharedVideoSource {
    * has on its service (`url`), so the use case never builds a service's URL.
    * Not defined here: the use case asks `typeof source.playlist === 'function'`, so only a source that reads
    * playlists has one.
-   * @name ISharedVideoSource#playlist
+   * @name ISharedMediaSource#playlist
    * @function
    * @param {string} playlistId
    * @param {{ limit?: number, timeoutMs?: number }} [options]
@@ -55,7 +55,7 @@ export class ISharedVideoSource {
    *   | { kind: 'failed', error: string, reason?: 'unavailable'|'too_large'|'stalled'|'cancelled'|'error' }>}
    */
   // eslint-disable-next-line no-unused-vars
-  async fetch(sourceId, options) { throw new Error('ISharedVideoSource.fetch must be implemented'); }
+  async fetch(sourceId, options) { throw new Error('ISharedMediaSource.fetch must be implemented'); }
 
   /**
    * What the video is, without fetching it: for the share sheet's preview and the
@@ -118,8 +118,8 @@ export class ISharedVideoSource {
   listContentIdFor(playlistId, options) { return null; }
 }
 
-export function isSharedVideoSource(obj) {
+export function isSharedMediaSource(obj) {
   return !!obj && typeof obj.recognize === 'function' && typeof obj.fetch === 'function';
 }
 
-export default ISharedVideoSource;
+export default ISharedMediaSource;

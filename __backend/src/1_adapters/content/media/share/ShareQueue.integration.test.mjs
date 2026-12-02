@@ -13,7 +13,7 @@ import { RegistryContentCatalogGateway } from '../../../../../../__capabilities/
 import { ContentAccessService } from '../../../../../../__capabilities/content-catalog/server/application/ContentAccessService.mjs';
 import { QueuePresentationService } from '../../../../../../__capabilities/playback/server/application/QueuePresentationService.mjs';
 import { createQueueRouter } from '../../../../../../__capabilities/playback/server/api/queue.mjs';
-import { PlaySharedVideo } from '../../../../../../__app_modules/media/media/server/application/share/PlaySharedVideo.mjs';
+import { PlaySharedMedia } from '../../../../../../__app_modules/media/media/server/application/share/PlaySharedMedia.mjs';
 import { ShareJobs } from '../../../../../../__app_modules/media/media/server/application/share/ShareJobs.mjs';
 import { parsePlaylistInfo } from '../../../../../../__app_modules/media/media/server/adapters/YtDlpAdapter.mjs';
 import { YouTubeSharedVideoSource } from '../youtube/YouTubeSharedVideoSource.mjs';
@@ -32,7 +32,7 @@ function rig() {
     cancel: vi.fn(async (name) => { cancelled.push(name); fetches.find((f) => f.name === name)?.resolve({ kind: 'failed', reason: 'cancelled', error: 'cancelled' }); }),
   };
   const source = new YouTubeSharedVideoSource({ fetcher, metadata: { ytdlp: { describePlaylist: async () => parsePlaylistInfo(real) } }, logger: quiet });
-  const handler = new PlaySharedVideo({
+  const handler = new PlaySharedMedia({
     jobs: new ShareJobs(), sources: [source], screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}), current: () => null },
     schedule: () => {}, logger: quiet,
   });

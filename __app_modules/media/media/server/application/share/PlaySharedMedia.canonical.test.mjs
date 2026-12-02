@@ -4,7 +4,7 @@
  * gets the ids from the source (`contentIdFor` / `listContentIdFor`) and never formats one itself.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { PlaySharedVideo, shownIsJob } from './PlaySharedVideo.mjs';
+import { PlaySharedMedia, shownIsJob } from './PlaySharedMedia.mjs';
 import { ShareJobs } from './ShareJobs.mjs';
 
 const quiet = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
@@ -63,7 +63,7 @@ function build({ source = exampleSource(), fileIndex = memoryIndex(), shown = {}
   const jobs = new ShareJobs({ newId: () => `s${String(++n).padStart(12, '0')}` });
   const load = vi.fn(async () => ({ ok: true }));
   const stop = vi.fn(async () => {});
-  const useCase = new PlaySharedVideo({
+  const useCase = new PlaySharedMedia({
     jobs, sources: [source], fileIndex,
     screens: { load, stop, current: (device) => shown[device] ?? null },
     presentation: (provider) => ({ provider, logo: `/logo/${provider}`, accent: null }),

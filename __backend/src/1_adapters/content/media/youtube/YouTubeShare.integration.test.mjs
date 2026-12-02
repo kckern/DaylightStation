@@ -19,7 +19,7 @@ import { QueuePresentationService } from '../../../../../../__capabilities/playb
 import { PlaybackReadService } from '../../../../../../__capabilities/playback/server/application/services/PlaybackReadService.mjs';
 import { createQueueRouter } from '../../../../../../__capabilities/playback/server/api/queue.mjs';
 import { createPlayRouter } from '../../../../../../__capabilities/playback/server/api/play.mjs';
-import { PlaySharedVideo } from '../../../../../../__app_modules/media/media/server/application/share/PlaySharedVideo.mjs';
+import { PlaySharedMedia } from '../../../../../../__app_modules/media/media/server/application/share/PlaySharedMedia.mjs';
 import { ShareJobs } from '../../../../../../__app_modules/media/media/server/application/share/ShareJobs.mjs';
 import { parsePlaylistInfo } from '../../../../../../__app_modules/media/media/server/adapters/YtDlpAdapter.mjs';
 import { ShareFileIndex } from '../../../video/ShareFileIndex.mjs';
@@ -56,7 +56,7 @@ function boot({ held = new Map(), indexPath, durable = true, queueService = { re
   const fetcher = fakeFetcher(held, { durable });
   const shared = new YouTubeSharedVideoSource({ fetcher, metadata: { ytdlp: { describePlaylist: async () => parsePlaylistInfo(real) } }, logger: quiet });
   const load = vi.fn(async () => ({ ok: true }));
-  const handler = new PlaySharedVideo({
+  const handler = new PlaySharedMedia({
     jobs: new ShareJobs(), sources: [shared], fileIndex: new ShareFileIndex({ path: indexPath, logger: quiet }),
     screens: { load, stop: vi.fn(async () => {}), current: () => null }, schedule: () => {}, logger: quiet,
   });

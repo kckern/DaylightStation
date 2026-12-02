@@ -26,7 +26,7 @@ describe('createMediaShare', () => {
       env: { SHARE_LOCAL_DIR: dir },
     });
     try {
-      expect(wired.handler.kind).toBe('video');
+      expect(wired.handler.kind).toBe('media');
       expect(wired.handler.matches('https://youtu.be/dQw4w9WgXcQ')).toBe(true);
       expect(wired.handler.matches('https://example.com/x')).toBe(false);
       expect(registered).toHaveLength(1);

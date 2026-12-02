@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { PlaySharedVideo, shownIsJob } from './PlaySharedVideo.mjs';
+import { PlaySharedMedia, shownIsJob } from './PlaySharedMedia.mjs';
 import { ShareJobs } from './ShareJobs.mjs';
 
 const quiet = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
@@ -38,10 +38,10 @@ function build({ src = source(), stop = vi.fn(async () => {}), schedule = () => 
   let n = 0;
   let now = 1_000_000;
   const jobs = new ShareJobs({ clock: () => now, newId: () => `s${String(++n).padStart(12, '0')}` });
-  const useCase = new PlaySharedVideo({
+  const useCase = new PlaySharedMedia({
     jobs, sources: [src], screens: { load, stop, current }, notify, logger: quiet(), clock: () => now,
     // A window of the playing item and ONE ahead: the rules below are the window's, at its smallest. The default
-    // window (3 ahead) and the refused-item rules are PlaySharedVideo.window.test.mjs.
+    // window (3 ahead) and the refused-item rules are PlaySharedMedia.window.test.mjs.
     schedule, maxConcurrentFetches, quickstartMinSec: 10_000_000, prefetchAhead: 1,
   });
   return { useCase, src, load, jobs, notify, advance: (ms) => { now += ms; } };
@@ -329,7 +329,7 @@ describe('playlist review fixes', () => {
     await flush();
     expect(src.calls).toHaveLength(2);
     // A passing failure (an error): the sharer hears once. A refused video is skipped and nobody is told
-    // (PlaySharedVideo.window.test.mjs).
+    // (PlaySharedMedia.window.test.mjs).
     src.calls.forEach((c) => c.fail('error'));
     await flush();
     expect(notify).toHaveBeenCalledTimes(1);
@@ -406,9 +406,9 @@ describe('playlist review fixes', () => {
 });
 
 describe('the preview for a client that does not advertise playlists', () => {
-  it('a bare playlist link is not a video preview (it falls to the destinations); a video in a list is just the video', async () => {
+  it('a bare playlist link is described by kind alone (the bare answer the router gave it before); a video in a list is just the video', async () => {
     const { useCase } = build();
-    expect(await useCase.preview(`https://www.youtube.com/playlist?list=${PL}`)).toBeNull();
+    expect(await useCase.preview(`https://www.youtube.com/playlist?list=${PL}`)).toEqual({ kind: 'video' });
     const video = await useCase.preview(`https://www.youtube.com/watch?v=${ids(5)[1]}&list=${PL}`);
     expect(video.kind).toBe('video');
     expect(video.playlist).toBeUndefined();

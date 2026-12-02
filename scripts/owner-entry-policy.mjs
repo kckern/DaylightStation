@@ -186,7 +186,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__app_modules/media/media/server/composition/content-filter.mjs': 'composition',
   '__app_modules/media/media/server/composition/provenance.mjs': 'composition',
   '__app_modules/media/media/server/composition/share.mjs': 'composition',
-  '__app_modules/media/media/server/application/share/ports/ISharedVideoSource.mjs': 'application',
+  '__app_modules/media/media/server/application/share/ports/ISharedMediaSource.mjs': 'application',
   '__app_modules/media/media/server/application/share/ports/IShareFileIndex.mjs': 'application',
   '__capabilities/state-gates/server/composition.mjs': 'composition',
   '__app_modules/money/economy/server/composition/earnings.mjs': 'composition',

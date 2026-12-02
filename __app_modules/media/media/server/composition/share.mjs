@@ -29,7 +29,7 @@ import { YtDlpFetchServiceAdapter } from '#adapters/video/YtDlpFetchServiceAdapt
 import { LocalVideoFetcher } from '#adapters/video/LocalVideoFetcher.mjs';
 import { FailoverVideoFetcher } from '#adapters/video/FailoverVideoFetcher.mjs';
 import { ShareJobs } from '../application/share/ShareJobs.mjs';
-import { PlaySharedVideo, SHARE_QUICKSTART_MIN_SEC, SHARE_PREFETCH_AHEAD } from '../application/share/PlaySharedVideo.mjs';
+import { PlaySharedMedia, SHARE_QUICKSTART_MIN_SEC, SHARE_PREFETCH_AHEAD } from '../application/share/PlaySharedMedia.mjs';
 import { provenancePolicy } from './provenance.mjs';
 
 /** Container-local: not a mount, so not synced, and gone with the container. */
@@ -87,7 +87,7 @@ function fetchServiceUrl(configService, env) {
  * @param {{ load(deviceId, query): Promise<object>, stop(deviceId): Promise, current(deviceId): string|null|Promise }} deps.screens
  * @param {(username: string, message: { title: string, body: string }) => Promise} [deps.notify]
  * @param {object} [deps.env] - process environment (YTDLP_FETCH_URL, SHARE_LOCAL_DIR)
- * @returns {{ handler: PlaySharedVideo, fetchService: YtDlpFetchServiceAdapter|null, stop(): void }}
+ * @returns {{ handler: PlaySharedMedia, fetchService: YtDlpFetchServiceAdapter|null, stop(): void }}
  */
 export function createMediaShare({ configService, contentRegistry, screens, notify, rootLogger, env = {} }) {
   const logger = rootLogger.child({ module: 'share-video' });
@@ -150,7 +150,7 @@ export function createMediaShare({ configService, contentRegistry, screens, noti
   const quickstartMinSec = Number.isFinite(configured) && configured > 0 ? configured : SHARE_QUICKSTART_MIN_SEC;
   const prefetchAhead = sharePrefetchAhead(shareConfig);
 
-  const handler = new PlaySharedVideo({
+  const handler = new PlaySharedMedia({
     quickstartMinSec,
     jobs: new ShareJobs(),
     sources,

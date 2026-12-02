@@ -2,7 +2,7 @@
  * ShareJobs — the videos shared from the phone that are being fetched or are
  * ready to play. In memory: a share is ephemeral. After an app restart a job
  * can be adopted again from a source that still holds its video (see
- * PlaySharedVideo.status), otherwise it is gone and the screen lets go.
+ * PlaySharedMedia.status), otherwise it is gone and the screen lets go.
  *
  *   state: downloading -> ready | streaming | failed
  *     ready      the video is fetched; `media` is its opaque resource
