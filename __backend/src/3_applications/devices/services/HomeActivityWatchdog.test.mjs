@@ -106,6 +106,26 @@ describe('HomeActivityWatchdog', () => {
     expect(events('info')).toContain('device.home.reachable');
   });
 
+  it('logs unreadable output once, then once an hour, and starts over after a good read', async () => {
+    const { watchdog, device, events, advance } = setup();
+    device.resolveHome.mockResolvedValue({ ok: false, error: 'unreadable resolve-activity output: No activity found' });
+    for (let i = 0; i < 11; i++) {
+      expect((await watchdog.check('livingroom-tv')).outcome).toBe('unreadable');
+      advance(5 * MINUTE);
+    }
+    expect(events('warn').filter((e) => e === 'device.home.unreadable')).toHaveLength(1);
+    advance(10 * MINUTE);
+    await watchdog.check('livingroom-tv');
+    expect(events('warn').filter((e) => e === 'device.home.unreadable')).toHaveLength(2);
+    expect(device.setHome).not.toHaveBeenCalled();
+
+    device.resolveHome.mockImplementation(async () => ({ ok: true, component: device.home }));
+    expect((await watchdog.check('livingroom-tv')).outcome).toBe('ok');
+    device.resolveHome.mockResolvedValue({ ok: false, error: 'unreadable again' });
+    await watchdog.check('livingroom-tv');
+    expect(events('warn').filter((e) => e === 'device.home.unreadable')).toHaveLength(3);
+  });
+
   it('repairs a device the moment it comes back with HOME cleared', async () => {
     const { watchdog, device, events } = setup({ reachable: false, home: RESOLVER_ACTIVITY });
     await watchdog.check('livingroom-tv');

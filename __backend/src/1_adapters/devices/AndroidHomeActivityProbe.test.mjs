@@ -55,4 +55,18 @@ describe('AndroidHomeActivityProbe', () => {
     expect((await probe.setHome('x/.Y && reboot')).ok).toBe(false);
     expect(adb.shell).not.toHaveBeenCalled();
   });
+
+  it('reads the foreground from mResumedActivity or topResumedActivity (Android 12+)', async () => {
+    const old = new AndroidHomeActivityProbe({ adbAdapter: fakeAdb(() => ({
+      ok: true, output: '    mResumedActivity: ActivityRecord{66e989c u0 android/com.android.internal.app.ResolverActivity t10957}',
+    })) });
+    expect(await old.foreground()).toEqual({ package: 'android', activity: 'com.android.internal.app.ResolverActivity' });
+
+    const adb = fakeAdb(() => ({
+      ok: true, output: '  topResumedActivity=ActivityRecord{a1b2c3 u0 com.spocky.projengmenu/.ui.home.MainActivity t42}',
+    }));
+    const modern = new AndroidHomeActivityProbe({ adbAdapter: adb });
+    expect(await modern.foreground()).toEqual({ package: 'com.spocky.projengmenu', activity: '.ui.home.MainActivity' });
+    expect(adb.shell.mock.calls[0][0]).toMatch(/topResumedActivity/);
+  });
 });

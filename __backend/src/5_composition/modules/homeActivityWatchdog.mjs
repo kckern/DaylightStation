@@ -64,4 +64,21 @@ export function createHomeActivityWatchdog({
   });
 }
 
+/**
+ * Builds and starts the watchdog in the prod container only, the same gate as
+ * the piano-bridge supervisor. A dev backend reads the same devices.yml and can
+ * reach the same devices over ADB; two backends repairing HOME would be two
+ * authorities over one device, and one of them would be running a branch.
+ * @returns {HomeActivityWatchdog|null}
+ */
+export function startHomeActivityWatchdog({ isDocker, enableScheduler, logger = console, ...options }) {
+  if (!(isDocker && enableScheduler)) {
+    logger.info?.('device.home.watchdog.skipped', { reason: 'not the prod container', isDocker, enableScheduler });
+    return null;
+  }
+  const watchdog = createHomeActivityWatchdog({ ...options, logger });
+  watchdog.start();
+  return watchdog;
+}
+
 export default createHomeActivityWatchdog;

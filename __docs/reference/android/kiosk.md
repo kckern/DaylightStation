@@ -759,6 +759,26 @@ A device that declares `watch: true` with no `content_control.fallback` of
 `provider: adb`, or a `component` that is not `package/class`, is skipped with
 `device.home.not_watched {deviceId, reason}` at startup.
 
+**Changing the home app on purpose.** The watchdog enforces `component` and
+nothing else, so every deliberate change of the default HOME is a config change
+first:
+
+- **A cutover or a rollback** (`__docs/runbooks/android/kiosk-cutover.md` stage 10
+  step 6 and stage 11 step 4): set `component` to the new home (or `watch: false`)
+  and restart the backend *before* switching on the device. devices.yml is read
+  once at startup; until the restart the watchdog still has the old value and
+  sets it back within one interval.
+- **Someone picks another launcher with "Always"** on the device, or with
+  `set-home-activity` by hand: that is reverted at the next read, like any other
+  change (`device.home.repaired`). The way out is `watch: false` (or the new
+  `component`) and a backend restart.
+
+**Where it runs.** Only in the prod container with the scheduler on (`isDocker
+&& enableScheduler`, the piano-bridge supervisor's gate). A dev backend reads the
+same devices.yml and can reach the same devices over ADB; it logs
+`device.home.watchdog.skipped {reason, isDocker, enableScheduler}` and reads
+nothing.
+
 **What it does.** At boot and every 5 minutes, per device:
 
 1. `cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`, last line.
@@ -793,9 +813,10 @@ is right again (set by hand, or by whatever stopped undoing it).
 | `device.home.repair_failed` | error | `{deviceId, expected, reason, was, now?, cause}`; `reason` is `repair-cap`, `set-failed` or `verify-failed`. Repairs stop for the device |
 | `device.home.held` | debug | A read while stopped that is still wrong |
 | `device.home.resumed` | info | HOME is right again after a stop |
-| `device.home.unreachable` | warn | First failure to reach the device, then once an hour it stays away (`still: true`, `awayMs`, `failures`). Never one line per poll |
-| `device.home.reachable` | info | The device answers again |
-| `device.home.unreadable` | warn | ADB answered but the output named no component |
+| `device.home.watchdog.skipped` | info | Once at boot on any backend that is not the prod container |
+| `device.home.unreachable` | warn | First failed read, then once an hour while reads keep failing (`still: true`, `awayMs`, `failures`); the reads in between are `device.home.unreachable_repeat` at debug. Never one warning per poll. Any failed `adb shell` counts, so a command error from a device that did answer is also reported here; the ADB adapter logs that one itself as `adb.exec.error` with the device's message |
+| `device.home.reachable` | info | A read succeeds again |
+| `device.home.unreadable` | warn | ADB answered but the output named no component. Same rule: once, then once an hour (`device.home.unreadable_repeat` at debug), reset by a good read |
 
 Code: `__backend/src/3_applications/devices/services/HomeActivityWatchdog.mjs`,
 `__backend/src/1_adapters/devices/AndroidHomeActivityProbe.mjs`, wired by

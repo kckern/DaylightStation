@@ -13,12 +13,22 @@
  * ("Default home watchdog").
  */
 
-import { parseResumedActivity } from './AndroidForegroundProbe.mjs';
-
 const RESOLVE_HOME = 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME';
 
 /** `pkg/.Cls` or `pkg/full.Cls`. No shell metacharacters, so it is safe in an `adb shell` string. */
 const COMPONENT = /^[A-Za-z0-9_.]+\/[A-Za-z0-9_.]+$/;
+
+/**
+ * The resumed activity. Android 11 and older print
+ * `mResumedActivity: ActivityRecord{66e989c u0 pkg/.Act t10957}`; Android 12+
+ * prints `topResumedActivity=ActivityRecord{...}` instead.
+ */
+const RESUMED = /(?:mResumedActivity:|topResumedActivity=)\s*ActivityRecord\{\S+\s+u\d+\s+([^\s/]+)\/([^\s}]+)/;
+
+export function parseForeground(output) {
+  const match = RESUMED.exec(output || '');
+  return match ? { package: match[1], activity: match[2] } : null;
+}
 
 export function isComponentName(value) {
   return typeof value === 'string' && COMPONENT.test(value);
@@ -60,8 +70,8 @@ export class AndroidHomeActivityProbe {
 
   /** @returns {Promise<{package: string, activity: string}|null>} */
   async foreground() {
-    const result = await this.#adb.shell('dumpsys activity activities | grep mResumedActivity');
-    return result?.ok ? parseResumedActivity(result.output) : null;
+    const result = await this.#adb.shell("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity'");
+    return result?.ok ? parseForeground(result.output) : null;
   }
 }
 

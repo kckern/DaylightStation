@@ -24,8 +24,8 @@
 const DEFAULT_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_MAX_REPAIRS_PER_HOUR = 3;
 const HOUR_MS = 60 * 60_000;
-/** While a device stays away, how often that is reported again. */
-const UNREACHABLE_REPORT_MS = HOUR_MS;
+/** While a device stays away (or keeps answering nonsense), how often that is reported again. */
+const REPEAT_REPORT_MS = HOUR_MS;
 
 export const RESOLVER_ACTIVITY = 'android/com.android.internal.app.ResolverActivity';
 
@@ -65,7 +65,7 @@ export class HomeActivityWatchdog {
     this.#logger = logger;
     for (const target of targets) {
       this.#states.set(target.deviceId, {
-        ...target, busy: false, repairs: [], halted: null, away: null,
+        ...target, busy: false, repairs: [], halted: null, away: null, unreadable: null,
       });
     }
   }
@@ -117,10 +117,11 @@ export class HomeActivityWatchdog {
         return { outcome: 'unreachable' };
       }
       this.#markBack(state);
-      this.#logger.warn?.('device.home.unreadable', { deviceId, error: read?.error });
+      this.#noteUnreadable(state, read?.error);
       return { outcome: 'unreadable' };
     }
     this.#markBack(state);
+    state.unreadable = null;
 
     const was = read.component;
     this.#sampled('device.home.checked', { deviceId, home: was, expected, ok: sameComponent(was, expected) });
@@ -183,24 +184,34 @@ export class HomeActivityWatchdog {
     return { outcome: 'repair-failed', reason };
   }
 
-  /** One warning when a device stops answering, one more each hour it stays away. */
+  /**
+   * One warning when a device stops answering, one more each hour it stays away.
+   * Any failed `adb shell` counts, including a command error from a device that
+   * did answer; the ADB adapter logs that one itself as `adb.exec.error`.
+   */
   #noteAway(state, error) {
+    state.away = this.#throttled(state.away, 'device.home.unreachable', state.deviceId, error);
+  }
+
+  /** Output that names no component: same once-then-hourly rule, cleared by a good read. */
+  #noteUnreadable(state, error) {
+    state.unreadable = this.#throttled(state.unreadable, 'device.home.unreadable', state.deviceId, error);
+  }
+
+  #throttled(streak, event, deviceId, error) {
     const now = this.#clock();
-    const away = state.away;
-    if (!away) {
-      state.away = { since: now, failures: 1, reportedAt: now };
-      this.#logger.warn?.('device.home.unreachable', { deviceId: state.deviceId, error });
-      return;
+    if (!streak) {
+      this.#logger.warn?.(event, { deviceId, error });
+      return { since: now, failures: 1, reportedAt: now };
     }
-    away.failures += 1;
-    if (now - away.reportedAt >= UNREACHABLE_REPORT_MS) {
-      away.reportedAt = now;
-      this.#logger.warn?.('device.home.unreachable', {
-        deviceId: state.deviceId, still: true, awayMs: now - away.since, failures: away.failures, error,
-      });
+    streak.failures += 1;
+    if (now - streak.reportedAt >= REPEAT_REPORT_MS) {
+      streak.reportedAt = now;
+      this.#logger.warn?.(event, { deviceId, still: true, awayMs: now - streak.since, failures: streak.failures, error });
     } else {
-      this.#logger.debug?.('device.home.unreachable_repeat', { deviceId: state.deviceId, failures: away.failures });
+      this.#logger.debug?.(`${event}_repeat`, { deviceId, failures: streak.failures });
     }
+    return streak;
   }
 
   #markBack(state) {
