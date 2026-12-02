@@ -775,6 +775,24 @@ home. This copy has the sound and the text." A talk's waveform and loudness leve
 `text`, `picture-full`; `text.picture {action: hide | show | fullscreen | exit, firstFrameMs}`
 (`firstFrameMs` with show, from the tap to the first frame).
 
+**A screen as the target of a text item** (spec 7.7). The screen plays it with its own scroller
+(a talk with its picture). The screen's session snapshot carries the item's id and format but no
+`textKind`, so `ScreenSnapshot.Entry` reads the kind from the id by home's own rule
+(`TextIds.kindOf`, a copy of `canonicalTextId`/`textKindOf` in `textIds.mjs`; the only place the
+phone infers a text kind) and `ScreenPlayer` puts the `text` extra (and `picture` for a talk) on
+the item, never `video`. Now playing then shows the text stage in Read (no picture, no surface),
+the mark following the screen's position through `PositionClock`; a tap on a block is
+`controller.seekTo`, which `ScreenPlayer` sends as `seekAbs`, with the same snackbar and Undo, and
+`text.seek` carries `target: screen | local`. `Preloader.screenAhead` warms the next screen
+items' detail (a text item's text first, as spoken, `Preloader.screenKind`) with wanted sets of
+its own, so this phone's queue and a screen's never drop each other's warms. **Play on** builds
+its `load` with `ScreenCommands.load`, which sends a text item's canonical id (a talk as
+`talk:<series>/<conf>/<n>`, so the screen gets the video). **Back to This phone:** picking This
+phone while a screen plays a text item starts it here at the screen's position
+(`TextStage.Rules.handBackId`, `handBackAt`; a talk in Watch and read unless the picture was hidden)
+and pauses the screen, as a move to a screen pauses this phone (`player.hand-back {kind, atMs,
+screenPlayed}`). Anything else switches as before: the phone shows its own queue.
+
 **Video is the third kind** (`MediaKind.VIDEO`; the other two are `music` and `spoken`). The
 kind is read from the item's `video` extra (`NodeItems.isVideo`), never from its length or
 from `resumable`: a 40-second clip and a 3-hour film are both video, and a resumable film is

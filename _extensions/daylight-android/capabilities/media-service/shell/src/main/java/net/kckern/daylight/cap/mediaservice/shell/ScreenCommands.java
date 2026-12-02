@@ -32,6 +32,16 @@ final class ScreenCommands {
     }
 
     /**
+     * Play on: the screen loads {@code contentId} as one item ({@code how} "play") or a list ("queue").
+     * A text item goes as its canonical id (a talk as {@code talk:<series>/<conf>/<n>}, so the screen
+     * gets the video: spec 7.7); any other id goes as it is.
+     */
+    static JSONObject load(String device, String how, String contentId, boolean shuffle) {
+        JSONObject o = with(base(device, "load"), "queue".equals(how) ? "queue" : "play", TextIds.canonical(contentId));
+        return shuffle ? with(o, "shuffle", true) : o;
+    }
+
+    /**
      * SimpleBasePlayer turns every seek-like call into (target index, position, the
      * command that asked). The command says what was meant; the index is only used to
      * pick the queue entry for a jump, from the ids as they were shown.

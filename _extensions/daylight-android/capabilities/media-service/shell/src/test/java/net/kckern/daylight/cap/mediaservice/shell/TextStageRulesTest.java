@@ -214,4 +214,10 @@ public class TextStageRulesTest {
         assertEquals("cover", TextStage.Rules.savedWord("talk", false, TalkStage.Mode.BOTH));
         assertEquals("text", TextStage.Rules.savedWord("scripture", true, TalkStage.Mode.BOTH));
     }
+
+    /** text.seek's target: a tap seeks the screen when a screen is the target (spec 7.7, P16). */
+    @Test public void seekTarget() {
+        assertEquals("screen", TextStage.Rules.seekTargetWord(true));
+        assertEquals("local", TextStage.Rules.seekTargetWord(false));
+    }
 }

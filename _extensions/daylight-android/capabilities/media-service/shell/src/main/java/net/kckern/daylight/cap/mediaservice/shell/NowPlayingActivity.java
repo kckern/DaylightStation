@@ -3489,17 +3489,18 @@ public class NowPlayingActivity extends Activity {
         final String timing = textStage.timingWord();
         final int pct = TextStage.Rules.blockPct(block, m.blocks.size());
         final long before = textStage.positionMs();
+        final String where = TextStage.Rules.seekTargetWord(remote());
         seekText(c, to);
         textStage.reading().performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-        note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "undone", false);
-        Log.i(TAG, "text seek block " + block + " (" + pct + "%)");
+        note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "target", where, "undone", false);
+        Log.i(TAG, "text seek block " + block + " (" + pct + "%) on " + where);
         QueueSnackbar.show(this, words, () -> {
             MediaController cc = controller;
             MediaItem now = cc == null ? null : cc.getCurrentMediaItem();
             long back = TextStage.Rules.undoTarget(item, now == null ? null : now.mediaId, before);
             if (cc == null || back < 0 || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return;
             seekText(cc, back);
-            note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "undone", true);
+            note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "target", where, "undone", true);
         });
     }
 
@@ -4076,9 +4077,7 @@ public class NowPlayingActivity extends Activity {
         startIo.execute(() -> {
             String line;
             try {
-                JSONObject request = new JSONObject().put("op", "screen-command").put("device", device)
-                        .put("command", "load").put(how, contentId);
-                if (shuffle) request.put("shuffle", true);
+                JSONObject request = ScreenCommands.load(device, how, contentId, shuffle);
                 JSONObject reply = new JSONObject(media.screenCommand(request, PlayBudget.SCREEN_MS));
                 boolean ok = reply.optBoolean("accepted", false);
                 line = startLine(reply, name);
@@ -4240,8 +4239,63 @@ public class NowPlayingActivity extends Activity {
                     if (id.equals(target)) return;
                     // This phone to a screen while it plays: the screen gets the source; this queue stays, paused.
                     if (!remote() && !LOCAL.equals(id)) QueueVerbs.handOff(this, id, media);
+                    // A screen's text item to This phone: it goes on here from the screen's place (spec 7.7).
+                    Runnable back = remote() && LOCAL.equals(id) ? handBack() : null;
                     switchTo(id, label, snapshot);
+                    if (back != null) back.run();
                 });
+    }
+
+    /**
+     * Read before leaving a screen for This phone: when the screen plays a text item, the start that
+     * plays it here at the screen's position (the talk in Watch and read, TalkStage.opening with no
+     * screen), and the screen paused, as a move to a screen pauses this phone. Null for anything else.
+     */
+    private Runnable handBack() {
+        MediaController c = controller;
+        MediaItem item = c == null || !c.isConnected() || c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
+        String kind = NodeItems.textKind(item);
+        String playIdHere = TextStage.Rules.handBackId(item == null ? null : item.mediaId, kind);
+        if (playIdHere == null) return null;
+        long duration = c.getDuration() == C.TIME_UNSET ? 0 : c.getDuration();
+        long at = TextStage.Rules.handBackAt(c.getCurrentPosition(), duration);
+        boolean screenPlays = c.getPlayWhenReady() && can(Player.COMMAND_PLAY_PAUSE);
+        final String device = target;
+        MediaMetadata meta = item.mediaMetadata;
+        final String title = meta.title == null ? "" : meta.title.toString();
+        final String art = meta.artworkUri == null ? "" : meta.artworkUri.toString();
+        final boolean longForm = CarControls.longForm(false, kind, "", duration);
+        note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", screenPlays);
+        Log.i(TAG, "hand back a " + kind + " from " + device + " at " + at + " ms");
+        return () -> {
+            if (screenPlays) io.execute(() -> {
+                try {
+                    JSONObject reply = new JSONObject(media.screenCommand(ScreenCommands.playWhenReady(device, false), PlayBudget.SCREEN_MS));
+                    Log.i(TAG, "hand back: " + device + " pause " + (ScreenCommands.acked(reply) ? "taken" : "not taken"));
+                } catch (Exception failed) {
+                    Log.w(TAG, "hand back: pausing " + device + " failed: " + failed.getClass().getSimpleName());
+                }
+            });
+            playHereAt(playIdHere, title, art, longForm, kind, at);
+        };
+    }
+
+    /** {@link #playHereNow} at a place: a text item handed back from a screen, opened on its text stage. */
+    private void playHereAt(String mediaId, String title, String art, boolean longForm, String textKind, long at) {
+        if (remote() || mediaId == null || mediaId.isEmpty()) return;
+        note("player.start", "how", "hand-back");
+        Starting s = new Starting(LOCAL, mediaId, title, "", art, SystemClock.elapsedRealtime()).withTextKind(textKind);
+        s.longForm = longForm;
+        s.giveUpMs = PlayBudget.giveUpMs(PayloadReady.now(PayloadMedia.PORT).ready());
+        starting = s;
+        main.postDelayed(this::render, Starting.SLOW_MS + 50);
+        main.postDelayed(this::render, s.giveUpMs + 50);
+        playId = mediaId;
+        playShuffle = false;
+        playVideo = false;
+        playAt = at;
+        playPending();
+        render();
     }
 
     /** The phone home's cached screens list ({id, name, type} rows) as picker targets. */

@@ -118,9 +118,7 @@ final class QueueVerbs {
         q.event("queue.handoff", "with", list ? "source" : "item");
         IO.execute(() -> {
             try {
-                JSONObject request = new JSONObject().put("op", "screen-command").put("device", device)
-                        .put("command", "load").put(list ? "queue" : "play", content);
-                if (q.model().shuffled()) request.put("shuffle", true);
+                JSONObject request = ScreenCommands.load(device, list ? "queue" : "play", content, q.model().shuffled());
                 JSONObject reply = new JSONObject(media.screenCommand(request, PlayBudget.SCREEN_MS));
                 Log.i(TAG, "handoff to a screen: " + (reply.optBoolean("accepted") ? "accepted" : "refused " + reply.optString("code")));
             } catch (Exception failed) {

@@ -62,8 +62,8 @@ import java.util.concurrent.Executors;
  *   nothing: the player opens the stream as before.</li>
  * </ul>
  *
- * The screen remote uses only {@link #screenAhead}: covers of the screen's next items (the
- * screen preloads its own media). Android Auto and the lock screen are the local session.
+ * The screen remote uses only {@link #screenAhead}: covers and detail of the screen's next items
+ * (the next text item's text first), with its own wanted sets (the screen preloads its own media). Android Auto and the lock screen are the local session.
  */
 final class Preloader {
     private static final String TAG = "Daylight-Media";
@@ -90,9 +90,18 @@ final class Preloader {
     private final ExecutorService coverIo = background("Daylight-preload-art");
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile Set<String> wantedKeys = Collections.emptySet();
-    private volatile Set<String> wantedArt = Collections.emptySet();
-    /** The ids the latest window's detail asks are for: a queued warm for anything else is dropped. */
-    private volatile Set<String> wantedDetail = Collections.emptySet();
+    /**
+     * What one caller still wants: the covers and the detail ids of its latest window. A queued warm
+     * for anything else is dropped. This phone's queue ({@link #plan}) and a screen's ({@link #screenAhead})
+     * each have their own, so neither drops the other's warms (a screen's next talk keeps its text warm
+     * while this phone's queue moves).
+     */
+    private static final class Wanted {
+        volatile Set<String> art = Collections.emptySet();
+        volatile Set<String> detail = Collections.emptySet();
+        void clear() { art = Collections.emptySet(); detail = Collections.emptySet(); }
+    }
+    private final Wanted local = new Wanted(), screen = new Wanted();
     private volatile long limitBytes;
     private volatile PreloadPlan.Mode mode = PreloadPlan.Mode.FULL;
     private volatile long conditionsAt = -CONDITIONS_MS;
@@ -305,17 +314,17 @@ final class Preloader {
         }
         wantedKeys = keys;
         List<String> dropped = jobs.replace(media);
-        covers(art);
-        details(DetailWarm.asks(detail, m));
+        covers(art, local);
+        details(DetailWarm.asks(detail, m), local);
         Log.i(TAG, "preload: window " + targets.size() + " (" + kind.name().toLowerCase(java.util.Locale.ROOT) + ", "
                 + m.name().toLowerCase(java.util.Locale.ROOT) + "): " + media.size() + " media, " + art.size() + " covers"
                 + (dropped.isEmpty() ? "" : "; dropped " + dropped.size()));
         drain();
     }
 
-    /** The screen remote: covers of the screen's next items (it preloads its own media). */
+    /** The screen remote: covers of the screen's next items and their detail, the next text item's text first (it preloads its own media). */
     void screenAhead(Player p) {
-        if (p == null || p.getMediaItemCount() == 0 || p.getCurrentMediaItemIndex() < 0) return;
+        if (p == null || p.getMediaItemCount() == 0 || p.getCurrentMediaItemIndex() < 0) { screen.clear(); return; }
         refreshConditionsSoon();
         if (mode == PreloadPlan.Mode.OFF) return;
         PreloadPlan.Limits l = limits();
@@ -325,22 +334,25 @@ final class Preloader {
         List<DetailWarm.Item> detail = new ArrayList<>();
         for (int i : ahead) {
             MediaItem m = p.getMediaItemAt(i);
-            detail.add(new DetailWarm.Item(m.mediaId, NodeItems.isVideo(m) ? PreloadPlan.Kind.VIDEO : PreloadPlan.Kind.MUSIC,
-                    NodeItems.textKind(m)));
+            detail.add(new DetailWarm.Item(m.mediaId, screenKind(NodeItems.isVideo(m), NodeItems.textKind(m)), NodeItems.textKind(m)));
             if (m.mediaMetadata.artworkUri != null) art.add(m.mediaMetadata.artworkUri.toString());
             android.os.Bundle x = m.mediaMetadata.extras;
             String backdrop = x == null ? "" : x.getString(NodeItems.EXTRA_BACKDROP, "");
             if (backdrop != null && !backdrop.isEmpty()) art.add(backdrop);
         }
-        covers(art);
-        details(DetailWarm.asks(detail, mode));
+        covers(art, screen);
+        details(DetailWarm.asks(detail, mode), screen);
+    }
+
+    /** A screen item's warm kind: a text item (a talk too) is spoken, never a video, so its text is warmed. Pure. */
+    static PreloadPlan.Kind screenKind(boolean video, String textKind) {
+        return video && (textKind == null || textKind.isEmpty()) ? PreloadPlan.Kind.VIDEO : PreloadPlan.Kind.MUSIC;
     }
 
     /** Everything stops (the queue emptied, the service is going). */
     void stop() {
         wantedKeys = Collections.emptySet();
-        wantedArt = Collections.emptySet();
-        wantedDetail = Collections.emptySet();
+        local.clear();
         jobs.clear();
     }
 
@@ -355,16 +367,16 @@ final class Preloader {
         return mode == PreloadPlan.Mode.FULL || mode == PreloadPlan.Mode.LEAN;
     }
 
-    private void covers(List<String> urls) {
+    private void covers(List<String> urls, Wanted wanted) {
         if (urls.isEmpty()) return;
         Set<String> want = new HashSet<>(urls);
-        wantedArt = want;
+        wanted.art = want;
         for (String u : urls) {
             if (!u.startsWith("https://")) continue;
             if (PlaylistArtwork.cached(u, COVER_BIG) != null && PlaylistArtwork.cached(u, COVER_SMALL) != null) continue;
             try {
                 coverIo.execute(() -> {
-                    if (!wantedArt.contains(u) || mode == PreloadPlan.Mode.OFF) return;
+                    if (!wanted.art.contains(u) || mode == PreloadPlan.Mode.OFF) return;
                     PlaylistArtwork.load(u, COVER_BIG);
                     PlaylistArtwork.load(u, COVER_SMALL);
                 });
@@ -380,21 +392,21 @@ final class Preloader {
      * cover thread after the covers: one ask at a time at background priority, never on Now
      * playing's own detail threads. An item the payload already holds answers from memory.
      */
-    private void details(List<DetailWarm.Ask> asks) {
+    private void details(List<DetailWarm.Ask> asks, Wanted wanted) {
         Set<String> want = new HashSet<>();
         for (DetailWarm.Ask a : asks) want.add(a.id);
-        wantedDetail = want;
+        wanted.detail = want;
         if (asks.isEmpty()) return;
         try {
             coverIo.execute(() -> {
                 // The window may have moved on while this waited behind the covers: only what it still holds.
-                List<DetailWarm.Ask> due = warmed.dueAsks(DetailWarm.stillWanted(asks, wantedDetail),
+                List<DetailWarm.Ask> due = warmed.dueAsks(DetailWarm.stillWanted(asks, wanted.detail),
                         SystemClock.elapsedRealtime(), mode);
                 if (due.isEmpty()) return;
                 long t0 = SystemClock.elapsedRealtime();
                 int detail = 0, detailOk = 0, text = 0, textOk = 0;
                 for (DetailWarm.Ask a : due) {
-                    boolean gone = !wantedDetail.contains(a.id) || mode == PreloadPlan.Mode.OFF;
+                    boolean gone = !wanted.detail.contains(a.id) || mode == PreloadPlan.Mode.OFF;
                     boolean hasDetail = a.wants(DetailWarm.LEVELS) || a.wants(DetailWarm.LYRICS);
                     if (gone) {
                         // Not asked after all: the next window may ask it again.

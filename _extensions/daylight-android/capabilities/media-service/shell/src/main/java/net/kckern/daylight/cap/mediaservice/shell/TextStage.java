@@ -162,6 +162,25 @@ final class TextStage {
             return starts[block] < 0 ? -1 : starts[block];
         }
 
+        /** {@code text.seek}'s target: "screen" when a tap seeks a screen (an absolute seek, P16), else "local". */
+        static String seekTargetWord(boolean remote) { return remote ? "screen" : "local"; }
+
+        /**
+         * Moving a screen's text item to This phone: the play request's id ({@code p:} + its canonical id), or
+         * null when the screen's item is not a text item (anything else moves as before: the phone shows its own
+         * queue). Spec 7.7.
+         */
+        static String handBackId(String contentId, String textKind) {
+            if (textKind == null || textKind.isEmpty() || contentId == null || contentId.indexOf(':') <= 0) return null;
+            return "p:" + TextIds.canonical(contentId);
+        }
+
+        /** Where it resumes here: exactly the screen's position; the start when the screen was at or past its end. */
+        static long handBackAt(long screenPositionMs, long durationMs) {
+            if (screenPositionMs <= 0 || (durationMs > 0 && screenPositionMs >= durationMs)) return 0;
+            return screenPositionMs;
+        }
+
         /** Undo's position: the one before the tap, only while the same item plays; else -1. */
         static long undoTarget(String tappedItem, String currentItem, long before) {
             if (before < 0 || tappedItem == null || !tappedItem.equals(currentItem)) return -1;
