@@ -17,6 +17,40 @@ describe('HttpClient', () => {
     vi.restoreAllMocks();
   });
 
+  describe('caller signal', () => {
+    // PlexClient hands its abort signal (a cancelled search, a request
+    // deadline) to the http client; this client used to drop it, so the
+    // request ran on until its own 30 s timeout.
+    it('aborts the fetch when the caller signal aborts', async () => {
+      let fetchSignal;
+      global.fetch = vi.fn((_url, options) => {
+        fetchSignal = options.signal;
+        return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+      });
+      const controller = new AbortController();
+      const pending = client.get('https://api.example.com/slow', { signal: controller.signal });
+      controller.abort();
+      await expect(pending).rejects.toBeDefined();
+      expect(fetchSignal.aborted).toBe(true);
+    });
+
+    it('reports a caller abort as ABORTED, not transient, even with a string reason', async () => {
+      global.fetch = vi.fn((_url, options) => new Promise((_, reject) => options.signal.addEventListener('abort', () => {
+        const error = new Error('This operation was aborted');
+        error.name = 'AbortError';
+        reject(error);
+      }, { once: true })));
+      const controller = new AbortController();
+      const pending = client.get('https://api.example.com/slow', { signal: controller.signal });
+      controller.abort('client-disconnected');
+      const error = await pending.catch((e) => e);
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error.code).toBe('ABORTED');
+      expect(error.isTransient).toBe(false);
+      expect(mockLogger.error).not.toHaveBeenCalled();
+    });
+  });
+
   describe('get()', () => {
     it('should make GET request and return parsed JSON', async () => {
       const mockResponse = { id: 1, name: 'test' };

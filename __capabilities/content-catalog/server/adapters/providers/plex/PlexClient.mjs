@@ -144,7 +144,11 @@ export class PlexClient {
 
       return response.data;
     } catch (error) {
-      this.#logger.error?.(phaseFields ? 'plex.request.phase-failed' : 'plex.request.failed', {
+      const code = bounded.timedOut() ? 'TIMEOUT' : (error?.name === 'AbortError' || options.signal?.aborted ? 'ABORTED' : error.code || 'MEDIA_API_ERROR');
+      // A caller that cancelled (a search the browser abandoned) is not a
+      // Plex failure: one debug line, not an error per keystroke.
+      const level = code === 'ABORTED' ? 'debug' : 'error';
+      this.#logger[level]?.(phaseFields ? 'plex.request.phase-failed' : 'plex.request.failed', {
         ...(phaseFields ?? { path: parsedPath.pathname }),
         elapsedMs: Date.now() - startedAt,
         code: error.code ?? null,
@@ -152,7 +156,7 @@ export class PlexClient {
         errorName: error.name,
       });
       const wrapped = new Error('Media API request failed');
-      wrapped.code = bounded.timedOut() ? 'TIMEOUT' : (error?.name === 'AbortError' || options.signal?.aborted ? 'ABORTED' : error.code || 'MEDIA_API_ERROR');
+      wrapped.code = code;
       if (wrapped.code === 'TIMEOUT') wrapped.name = 'TimeoutError';
       if (wrapped.code === 'ABORTED') wrapped.name = 'AbortError';
       wrapped.status = error.response?.status ?? error.status ?? null;
@@ -304,8 +308,8 @@ export class PlexClient {
    * @param {string} key - Container path (e.g., /library/sections/1/all)
    * @returns {Promise<Object>}
    */
-  async getContainer(key) {
-    return this.request(key);
+  async getContainer(key, options) {
+    return options === undefined ? this.request(key) : this.request(key, options);
   }
 
   /**
@@ -324,17 +328,18 @@ export class PlexClient {
    * @param {Object} [options] - Search options
    * @param {string} [options.libraryId] - Filter by library section ID
    * @param {number} [options.limit] - Max results per hub (default: 10)
+   * @param {AbortSignal} [options.signal] - Cancels the request
    * @returns {Promise<{results: Array, collectionTags: Array}>} Flattened search results, plus the Collections hub's tag entries (unresolved)
    */
   async hubSearch(query, options = {}) {
-    const { libraryId, limit = 10 } = options;
+    const { libraryId, limit = 10, signal } = options;
 
     let path = `/hubs/search?query=${encodeURIComponent(query)}&limit=${limit}`;
     if (libraryId) {
       path += `&sectionId=${libraryId}`;
     }
 
-    const response = await this.request(path);
+    const response = await this.request(path, signal ? { signal } : {});
     const container = response.MediaContainer || {};
 
     // Flatten results from all hubs
@@ -391,12 +396,14 @@ export class PlexClient {
    * @param {string} query
    * @param {Object} [options]
    * @param {number} [options.limit]
+   * @param {AbortSignal} [options.signal] - Cancels the request
    * @returns {Promise<Array>} Season results in the same shape as hubSearch results
    */
   async searchSeasons(query, options = {}) {
-    const { limit = 10 } = options;
+    const { limit = 10, signal } = options;
     const response = await this.request(
-      `/search?query=${encodeURIComponent(query)}&type=3&limit=${limit}`
+      `/search?query=${encodeURIComponent(query)}&type=3&limit=${limit}`,
+      signal ? { signal } : {},
     );
     return (response.MediaContainer?.Metadata || [])
       .filter(item => item.type === 'season')

@@ -395,7 +395,8 @@ export function useStreamingSearch(endpoint, extraQueryString = '', options = {}
           resultCountRef.current += data.items?.length ?? 0;
           dispatchState({ type: 'RESULTS', source: data.source, items: data.items ?? [], pending: data.pending ?? [] });
           logger().info('search.results-received', { source: data.source, newItems });
-          if (request.source) request.sourcePending = false;
+          // A source's early batch arrives with the source still pending.
+          if (request.source) request.sourcePending = (data.pending ?? []).includes(request.source);
           else primaryPendingRef.current = new Set(Array.isArray(data.pending) ? data.pending : []);
           recomputePending();
         } else if (data.event === 'complete') {

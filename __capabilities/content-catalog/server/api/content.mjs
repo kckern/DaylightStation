@@ -43,6 +43,8 @@ export function createContentRouter(options = {}) {
     findContentAlternates = null,
     validateSearchQuery = () => {},
     logger = console,
+    // Hard ceiling on one search stream (a test passes a short one).
+    searchStreamDeadlineMs = 30000,
   } = options;
   const router = express.Router();
 
@@ -316,20 +318,31 @@ export function createContentRouter(options = {}) {
     // So on close we end the response immediately and ask the iterator to
     // finish; a hard deadline covers generators stuck past the adapter
     // timeouts.
-    const STREAM_DEADLINE_MS = 30000;
+    //
+    // Ending the response is not enough either: the Plex requests the search
+    // started kept running (25 of 26 streams in a day were abandoned, one
+    // hub search ran 35 s), and every later keystroke queued behind them. So
+    // the search owns an abort signal, aborted on disconnect and on the
+    // deadline, which reaches each source's HTTP requests.
+    const abortController = new AbortController();
     let closed = false;
-    const iterator = contentQueryService.searchStream(query)[Symbol.asyncIterator]();
-    const finish = () => {
+    const iterator = contentQueryService.searchStream(query, { signal: abortController.signal })[Symbol.asyncIterator]();
+    const finish = (reason) => {
       if (closed) return;
       closed = true;
+      abortController.abort(reason);
       try { res.end(); } catch { /* socket already gone */ }
       iterator.return?.().catch(() => {});
     };
-    req.on('close', finish);
+    // `res` closes on a finished response too; only an unfinished one is a
+    // client that went away.
+    const onClientGone = () => { if (!res.writableEnded) finish('client-disconnected'); };
+    req.on('close', onClientGone);
+    res.on('close', onClientGone);
     const deadline = setTimeout(() => {
-      logger.warn?.('content.query.search.stream.deadline', { query, deadlineMs: STREAM_DEADLINE_MS });
-      finish();
-    }, STREAM_DEADLINE_MS);
+      logger.warn?.('content.query.search.stream.deadline', { query, deadlineMs: searchStreamDeadlineMs });
+      finish('stream-deadline');
+    }, searchStreamDeadlineMs);
 
     try {
       while (true) {
@@ -340,11 +353,12 @@ export function createContentRouter(options = {}) {
     } catch (error) {
       if (!closed) {
         res.write(`data: ${JSON.stringify({ event: 'error', message: error.message })}\n\n`);
+        logger.error?.('content.query.search.stream.error', { query, error: error.message });
       }
-      logger.error?.('content.query.search.stream.error', { query, error: error.message });
     } finally {
       clearTimeout(deadline);
-      req.off('close', finish);
+      req.off('close', onClientGone);
+      res.off('close', onClientGone);
       if (!closed) {
         closed = true;
         res.end();

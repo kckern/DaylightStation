@@ -79,9 +79,22 @@ export class ContentQueryService extends IContentQueryPort {
     return { source, code: 'UNKNOWN_SOURCE', error: `No source named "${source}"` };
   }
 
-  #within(work, ms, label) {
+  /**
+   * Bound `work` by `ms`. The deadline port only races a timer, so when it
+   * fires first and a `controller` is given, abort it: the source's requests
+   * stop instead of running on after nobody is waiting (a Plex hub search ran
+   * 35 s past its 3 s budget, twice, on 2026-11-30).
+   */
+  #within(work, ms, label, controller = null) {
     if (!ms || ms <= 0) return work;
-    return this.#deadline.run(work, { timeoutMs: ms, message: `${label} timeout after ${ms}ms` });
+    let settled = false;
+    Promise.resolve(work).then(() => { settled = true; }, () => { settled = true; });
+    const bounded = this.#deadline.run(work, { timeoutMs: ms, message: `${label} timeout after ${ms}ms` });
+    if (!controller) return bounded;
+    return bounded.catch((error) => {
+      if (!settled) controller.abort(error);
+      throw error;
+    });
   }
 
   /**
@@ -294,10 +307,22 @@ export class ContentQueryService extends IContentQueryPort {
    * When an aliasResolver is configured, supports prefix-based queries (e.g., "music:beethoven")
    * that resolve to specific sources with content gatekeepers.
    *
+   * Cancellation: `options.signal` (the route aborts it when the client goes
+   * away or the stream deadline fires) reaches every source's search, and so
+   * does a source's own deadline. A consumer that stops iterating early
+   * (`return()`) aborts whatever is still running. A source may hand over an
+   * early batch through `onPartial`; it streams as a `results` event with the
+   * source still pending, and the final batch omits what it already sent.
+   *
+   * `content-query.searchStream.complete` is logged once, in a finally, for
+   * every search that got past its first event — with `aborted: true` and
+   * `pending` when it did not finish.
+   *
    * @param {Object} query - Normalized query object
+   * @param {{ signal?: AbortSignal }} [options]
    * @yields {{event: string, ...data}}
    */
-  async *searchStream(query) {
+  async *searchStream(query, { signal } = {}) {
     const searchStart = performance.now();
     const warnings = [];
 
@@ -351,12 +376,10 @@ export class ContentQueryService extends IContentQueryPort {
 
     // Track emitted item ids so the same item is never streamed twice
     // (e.g. the files adapter surfaced duplicate itemIds from overlapping
-    // media-prefix scans). Keyed per-source so distinct sources that happen
-    // to share an id are not conflated.
+    // media-prefix scans, or a source's partial batch followed by its final
+    // one). Keyed per-source so distinct sources that happen to share an id
+    // are not conflated.
     const emittedIds = new Set();
-
-    // Yield initial pending state
-    yield { event: 'pending', sources: [...pending], intent: resolvedIntent };
 
     // Per-source elapsed ms, whether the adapter resolved or failed. Skipped
     // adapters (never called, see #canHandle above) get no entry. Surfaced
@@ -364,158 +387,195 @@ export class ContentQueryService extends IContentQueryPort {
     // prod logs instead of only the aggregate totalMs.
     const sourceTimings = {};
 
-    // Create promises for all adapters
-    const adapterPromises = sources.map(async (source) => {
-      if (!this.#canHandle(source, query)) {
-        return { source, result: null, skipped: true };
-      }
+    // One controller for the whole search: the caller's abort, or a consumer
+    // that stops early, cancels every source still running.
+    const searchController = new AbortController();
+    const abortFromCaller = () => searchController.abort(signal?.reason);
+    if (signal?.aborted) abortFromCaller();
+    else signal?.addEventListener?.('abort', abortFromCaller, { once: true });
 
-      const startedAt = performance.now();
-      try {
-        const translated = this.#translateQuery(source, query);
-        const result = await this.#within(this.#contentCatalog.search(source, translated), this.#timeoutFor(source), source);
-        sourceTimings[source] = Math.round(performance.now() - startedAt);
-        return { source, result, error: null };
-      } catch (error) {
-        sourceTimings[source] = Math.round(performance.now() - startedAt);
-        warnings.push({ source, error: error.message });
-        return { source, result: null, error };
-      }
-    });
+    // Early batches handed over by sources (onPartial), drained by the race loop.
+    const partials = [];
+    let wakeForPartial = null;
+    const streamContext = { gatekeeper, query, idTargets, emittedIds };
+    let completed = false;
 
-    // Direct id lookup rides the same race. It is not an adapter, so it never
-    // touches `pending`; its item is scored as an exact id match (leads the
-    // list) and is deduped against the adapter's own copy via emittedIds.
-    if (idMatches.length > 0) {
-      adapterPromises.push((async () => {
-        const items = await this.#lookupAll(idMatches, warnings, 'searchStream');
-        return { idLookup: true, items };
-      })());
-    }
+    try {
+      // Yield initial pending state
+      yield { event: 'pending', sources: [...pending], intent: resolvedIntent };
 
-    // Race all promises and yield results as they complete
-    const remaining = [...adapterPromises];
-    while (remaining.length > 0) {
-      const winner = await Promise.race(
-        remaining.map((p, i) => p.then(result => ({ result, index: i })))
-      );
-
-      // Remove completed promise
-      remaining.splice(winner.index, 1);
-
-      if (winner.result.idLookup) {
-        // Id items lead: one results event per hit, in lookup order, scored as
-        // exact matches. Skipped when the text search already emitted that id
-        // (it was upgraded to the same score on the way out).
-        for (const item of winner.result.items) {
-          const itemSource = item.source ?? item.id?.split(':')[0];
-          const key = `${itemSource}|${item.id}`;
-          if (emittedIds.has(key)) continue;
-          emittedIds.add(key);
-          const { _idMatch, ...visible } = item;
-          yield {
-            event: 'results',
-            source: itemSource,
-            items: [{ ...visible, score: RelevanceScoringService.score(item, query.text) }],
-            pending: [...pending]
-          };
+      // Create promises for all adapters
+      const adapterPromises = sources.map(async (source) => {
+        if (!this.#canHandle(source, query)) {
+          return { source, result: null, skipped: true };
         }
-        continue;
-      }
 
-      const { source, result, skipped, error } = winner.result;
-      pending.delete(source);
-
-      if (error) {
-        yield { event: 'source_error', source, error: error.message, pending: [...pending] };
-        continue;
-      }
-      // A successful source must always advance the client protocol, even
-      // when it had no visible matches. Otherwise the client cannot
-      // distinguish this answered source from a genuinely hanging sibling at
-      // its bounded deadline.
-      if (skipped || !result?.items?.length) {
-        yield { event: 'results', source, items: [], pending: [...pending] };
-        continue;
-      }
-
-      // Apply gatekeeper filter from alias resolution
-      let items = result.items;
-      if (gatekeeper) {
-        items = items.filter(gatekeeper);
-      }
-
-      // Apply capability filter if specified
-      if (query.capability) {
-        items = items.filter(item => this.#hasCapability(item, query.capability));
-      }
-
-      // Apply caller-declared media-type filters (see search() for shape).
-      items = applyMediaTypeFilters(items, query);
-
-      // Dedupe within the stream: drop items whose id was already emitted
-      // by this adapter (cheap Set lookup; ids are stable compound ids).
-      items = items.filter(item => {
-        const key = `${source}|${item?.id}`;
-        if (emittedIds.has(key)) return false;
-        emittedIds.add(key);
-        return true;
+        const startedAt = performance.now();
+        const sourceController = new AbortController();
+        const abortSource = () => sourceController.abort(searchController.signal.reason);
+        if (searchController.signal.aborted) abortSource();
+        else searchController.signal.addEventListener('abort', abortSource, { once: true });
+        const onPartial = (partial) => {
+          if (!pending.has(source) || !Array.isArray(partial?.items) || partial.items.length === 0) return;
+          partials.push({ source, items: partial.items });
+          wakeForPartial?.();
+        };
+        try {
+          const translated = this.#translateQuery(source, query);
+          const result = await this.#within(
+            this.#contentCatalog.search(source, translated, { signal: sourceController.signal, onPartial }),
+            this.#timeoutFor(source), source, sourceController,
+          );
+          sourceTimings[source] = Math.round(performance.now() - startedAt);
+          return { source, result, error: null };
+        } catch (error) {
+          sourceTimings[source] = Math.round(performance.now() - startedAt);
+          warnings.push({ source, error: error.message });
+          return { source, result: null, error };
+        } finally {
+          searchController.signal.removeEventListener('abort', abortSource);
+        }
       });
 
-      // Capability/media filters can turn a successful adapter response into
-      // an answered-empty source just as surely as an empty adapter response.
-      if (items.length === 0) {
-        yield { event: 'results', source, items: [], pending: [...pending] };
-        continue;
+      // Direct id lookup rides the same race. It is not an adapter, so it never
+      // touches `pending`; its item is scored as an exact id match (leads the
+      // list) and is deduped against the adapter's own copy via emittedIds.
+      if (idMatches.length > 0) {
+        adapterPromises.push((async () => {
+          const items = await this.#lookupAll(idMatches, warnings, 'searchStream');
+          return { idLookup: true, items };
+        })());
       }
 
-      // Annotate each item with its relevance score (same scoring the
-      // non-streaming search() uses via RelevanceScoringService) so the
-      // frontend can merge-sort batches as they arrive. Additive field —
-      // the event shape is otherwise unchanged. Items within a batch are
-      // pre-sorted by score for consumers that render batches as-is.
-      //
-      // A zero score means the item matched no part of the query. Streaming it
-      // anyway is how a source that ignores the search term (returning its
-      // newest N regardless) fills the result list with noise, so drop those
-      // here rather than making every consumer re-derive the same judgement.
-      items = items
-        .map(item => ({
-          ...item,
-          score: RelevanceScoringService.score(idTargets.has(item.id) ? { ...item, _idMatch: true } : item, query.text),
-          ...(idTargets.has(item.id) && { matchReason: item.matchReason ?? 'id-lookup' }),
-        }))
-        .filter(item => !query.text || item.score > 0)
-        .sort((a, b) => b.score - a.score);
+      // Race all promises (and any early batch) and yield results as they complete
+      const remaining = [...adapterPromises];
+      while (remaining.length > 0 || partials.length > 0) {
+        if (searchController.signal.aborted) break;
 
-      // Relevance filtering is also a successful answer; preserve its source
-      // identity so a later timeout only names sources still pending.
-      if (items.length === 0) {
-        yield { event: 'results', source, items: [], pending: [...pending] };
-        continue;
+        if (partials.length > 0) {
+          const { source, items: raw } = partials.shift();
+          if (!pending.has(source)) continue;
+          const items = this.#streamItems(source, raw, streamContext);
+          if (items.length > 0) yield { event: 'results', source, items, pending: [...pending] };
+          continue;
+        }
+
+        const partialArrived = new Promise((resolve) => { wakeForPartial = resolve; });
+        const winner = await Promise.race([
+          ...remaining.map((p, i) => p.then(result => ({ result, index: i }))),
+          partialArrived.then(() => ({ partial: true })),
+        ]);
+        wakeForPartial = null;
+        if (winner.partial) continue;
+        // The client is gone: an aborted source is not an answer to report.
+        if (searchController.signal.aborted) break;
+
+        // Remove completed promise
+        remaining.splice(winner.index, 1);
+
+        if (winner.result.idLookup) {
+          // Id items lead: one results event per hit, in lookup order, scored as
+          // exact matches. Skipped when the text search already emitted that id
+          // (it was upgraded to the same score on the way out).
+          for (const item of winner.result.items) {
+            const itemSource = item.source ?? item.id?.split(':')[0];
+            const key = `${itemSource}|${item.id}`;
+            if (emittedIds.has(key)) continue;
+            emittedIds.add(key);
+            const { _idMatch, ...visible } = item;
+            yield {
+              event: 'results',
+              source: itemSource,
+              items: [{ ...visible, score: RelevanceScoringService.score(item, query.text) }],
+              pending: [...pending]
+            };
+          }
+          continue;
+        }
+
+        const { source, result, skipped, error } = winner.result;
+        pending.delete(source);
+
+        if (error) {
+          yield { event: 'source_error', source, error: error.message, pending: [...pending] };
+          continue;
+        }
+        // A successful source must always advance the client protocol, even
+        // when it had no visible matches (or only ones its partial batch
+        // already sent). Otherwise the client cannot distinguish this answered
+        // source from a genuinely hanging sibling at its bounded deadline.
+        const items = skipped || !result?.items?.length ? [] : this.#streamItems(source, result.items, streamContext);
+        yield { event: 'results', source, items, pending: [...pending] };
       }
 
-      yield {
-        event: 'results',
-        source,
-        items,
-        pending: [...pending]
+      if (searchController.signal.aborted) return;
+
+      completed = true;
+      yield { event: 'complete', totalMs: Math.round(performance.now() - searchStart), warnings: warnings.length > 0 ? warnings : undefined };
+    } finally {
+      signal?.removeEventListener?.('abort', abortFromCaller);
+      // A consumer that stopped early (the route's iterator.return()) leaves
+      // sources running; cancel them.
+      if (!completed && !searchController.signal.aborted) searchController.abort();
+      const logData = {
+        query: { text: query.text, source: query.source },
+        totalMs: Math.round(performance.now() - searchStart),
+        adapterCount: sources.length,
+        sourceTimings,
+        ...(resolvedIntent && { intent: resolvedIntent }),
+        ...(!completed && { aborted: true, pending: [...pending] }),
       };
+      this.#logger.info?.('content-query.searchStream.complete', logData);
+    }
+  }
+
+  /**
+   * One source's batch made ready to stream: alias gatekeeper, capability and
+   * media-type filters, de-duplication against what this stream already sent,
+   * relevance score, zero-score drop, best first.
+   */
+  #streamItems(source, rawItems, { gatekeeper, query, idTargets, emittedIds }) {
+    let items = rawItems;
+
+    // Apply gatekeeper filter from alias resolution
+    if (gatekeeper) {
+      items = items.filter(gatekeeper);
     }
 
-    const totalMs = Math.round(performance.now() - searchStart);
+    // Apply capability filter if specified
+    if (query.capability) {
+      items = items.filter(item => this.#hasCapability(item, query.capability));
+    }
 
-    // Log performance
-    const logData = {
-      query: { text: query.text, source: query.source },
-      totalMs,
-      adapterCount: sources.length,
-      sourceTimings,
-      ...(resolvedIntent && { intent: resolvedIntent })
-    };
-    this.#logger.info?.('content-query.searchStream.complete', logData) ?? this.#logger.info?.(logData);
+    // Apply caller-declared media-type filters (see search() for shape).
+    items = applyMediaTypeFilters(items, query);
 
-    yield { event: 'complete', totalMs, warnings: warnings.length > 0 ? warnings : undefined };
+    // Dedupe within the stream: drop items whose id was already emitted
+    // by this adapter (cheap Set lookup; ids are stable compound ids).
+    items = items.filter(item => {
+      const key = `${source}|${item?.id}`;
+      if (emittedIds.has(key)) return false;
+      emittedIds.add(key);
+      return true;
+    });
+
+    // Annotate each item with its relevance score (same scoring the
+    // non-streaming search() uses via RelevanceScoringService) so the
+    // frontend can merge-sort batches as they arrive. Items within a batch are
+    // pre-sorted by score for consumers that render batches as-is.
+    //
+    // A zero score means the item matched no part of the query. Streaming it
+    // anyway is how a source that ignores the search term (returning its
+    // newest N regardless) fills the result list with noise, so drop those
+    // here rather than making every consumer re-derive the same judgement.
+    return items
+      .map(item => ({
+        ...item,
+        score: RelevanceScoringService.score(idTargets.has(item.id) ? { ...item, _idMatch: true } : item, query.text),
+        ...(idTargets.has(item.id) && { matchReason: item.matchReason ?? 'id-lookup' }),
+      }))
+      .filter(item => !query.text || item.score > 0)
+      .sort((a, b) => b.score - a.score);
   }
 
   /**
