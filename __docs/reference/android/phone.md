@@ -654,24 +654,35 @@ panes the cover above the deck) and **Watch** (the picture fullscreen in the vid
 turning a phone to landscape in Watch and read; upright again, or Exit fullscreen or Back, returns
 to Watch and read). The picture's corner has **Hide picture** (`text.picture.hide`) and
 **Fullscreen** (`text.picture.full`); a tap on it is play/pause. The mode is remembered as
-`stage.text.talk` = `both` or `read` (never Watch); a kept copy and a screen target always show
-Read (a kept copy's Show picture says "The picture needs home. This copy has the sound and the
-text."). The surface rules are the film's (`syncVideoSurface`, detach on every stop and for a
+`stage.text.talk` = `both` or `read` (never Watch); a screen target and any copy that is the sound
+alone (the rendition, which a kept talk always plays) show Read. The surface rules are the film's (`syncVideoSurface`, detach on every stop and for a
 screen), but a talk is never a film: no picture-in-picture, no `VideoLifecycle` pause or screen-on
-rule (the reading rule keeps the screen on, Watch included). **The video track is off whenever no
-surface shows the picture** (`TalkStage.videoTrackOn`; set through the controller's
-`TrackSelectionParameters.setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, …)` after every attach or
-detach and when Now playing goes; any other item gets its video track back). Logged as
-`player.talk-video-track {on}` once per change. A decoder failure while the picture shows gives
+rule (the reading rule keeps the screen on, Watch included). Two panes win over the landscape
+rule (spec 5.2): at 840 dp and wider, turning keeps the text in the main pane and the picture
+beside it. **The service owns the video track** (`TalkStage.serviceTrackOn`): `DaylightMediaService`
+sets `TrackSelectionParameters.setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, …)` when the player is
+built and at every item change, off for a talk and on for every other item, so a talk started
+from the car or the notification decodes sound only too. Now playing sends the session command
+`TalkStage.ACTION_PICTURE` (`on`) after it attaches a surface for a talk's picture and `off` on
+detach and before it lets its controller go (`TalkStage.pictureWanted`); the service turns the
+track on only while it is wanted, and a controller that disconnects without saying so counts as
+`off`. Now playing logs `player.talk-video-track {on}` when its wish changes. A decoder failure while the picture shows gives
 the picture up for that item ("Couldn't play the picture · Try again") and plays the sound on
 (`TalkStage.keepsSound`, `player.talk-picture-error`). With Read remembered, the next start of a
 talk asks for its sound alone: the resolve request carries `talkAudio` (`PayloadMedia.talkAudio`
 from the remembered stage) and the payload swaps each picture track for
 `Track.withRendition()` (the same URL with `?stream=audio`, MIME `audio/mp4`, no picture); never
-mid-talk. Show picture over that copy starts the talk again in its list at the same place as its
-mp4. A talk's waveform and loudness level are never asked (`Chrome.asksLevels`,
-`Chrome.asksLevel`), and its stream is never preloaded (`TalkStage.preloadsMedia`: the mp4 and
-the rendition share one cache key, the content id). Telemetry: `player.stage` `text+picture`,
+mid-talk. A kept talk always resolves to its rendition (the payload swaps every picture track whose
+id is in a kept collection), so the phone plays its own copy. **Cache keys:** the rendition keeps
+the content id's key (`KeepStore.playKey`, what Keep downloads); a talk's mp4 has its own,
+`playKey + "#picture"` (`TalkStage.cacheKey`), so the two are never read in front of each other and
+both may be preloaded. **Show picture over the sound alone**, with a network, swaps the same item to
+its mp4 in place (`DaylightMediaService.showTalkPicture`: the mp4 address is the rendition's without
+`stream=audio`, `TalkStage.pictureUrl`; `QueueController.replaceNow` and `QueueModel.replaceNow` make
+one swap on the player at the same position, the queue, its regions and history untouched;
+`QueuePlayer.replaceMediaItem(s)` goes through the same op). Offline it says "The picture needs
+home. This copy has the sound and the text." A talk's waveform and loudness level are never asked
+(`Chrome.asksLevels`, `Chrome.asksLevel`). Telemetry: `player.stage` `text+picture`,
 `text`, `picture-full`; `text.picture {action: hide | show | fullscreen | exit, firstFrameMs}`
 (`firstFrameMs` with show, from the tap to the first frame).
 

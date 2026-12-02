@@ -45,6 +45,8 @@ final class QueueModel<T> {
         void replace(List<T> all, int nowIndex, long positionMs);
         void seek(int index);
         void repeatOne(boolean on);
+        /** The item at {@code index} (the one playing) is the same item in another form, played on at {@code positionMs}. */
+        void swap(int index, T item, long positionMs);
     }
 
     static final class Entry<T> {
@@ -509,6 +511,29 @@ final class QueueModel<T> {
         return true;
     }
 
+    /**
+     * The item playing, in another form (a talk's sound alone swapped for its mp4): the same id,
+     * the same place in every region and the same source order; nothing else moves, and the player
+     * plays on at {@code positionMs}. False (and nothing changed) when nothing plays or {@code item}
+     * is another item.
+     */
+    boolean replaceNow(T item, long positionMs) {
+        Entry<T> cur = nowEntry();
+        if (cur == null || item == null || !cur.id.equals(idOf.apply(item))) return false;
+        Entry<T> e = new Entry<>(cur.uid, item, cur.id, cur.longForm, cur.region);
+        e.was = cur.was;
+        e.next = cur.next;
+        e.order = cur.order;
+        e.generation = cur.generation;
+        e.group = cur.group;
+        e.groupLabel = cur.groupLabel;
+        list.set(now, e);
+        if (cur.order >= 0 && cur.order < sourceAll.size() && cur.id.equals(idOf.apply(sourceAll.get(cur.order)))) sourceAll.set(cur.order, item);
+        sink.swap(now, item, Math.max(0, positionMs));
+        changed();
+        return true;
+    }
+
     /** Shuffle only Next from &lt;source&gt; (§5). Off restores the source's order from the item now playing. */
     boolean setShuffle(boolean on) {
         if (ordered() || on == shuffled) return false;
@@ -856,5 +881,6 @@ final class QueueModel<T> {
         @Override public void replace(List<T> all, int nowIndex, long positionMs) { }
         @Override public void seek(int index) { }
         @Override public void repeatOne(boolean on) { }
+        @Override public void swap(int index, T item, long positionMs) { }
     }
 }

@@ -38,6 +38,8 @@ public class QueueModelTest {
         @Override public void replace(List<String> all, int nowIndex, long pos) { replaces++; items.clear(); items.addAll(all); current = all.isEmpty() ? -1 : nowIndex; position = pos; }
         @Override public void seek(int index) { current = index; }
         @Override public void repeatOne(boolean on) { repeatOne = on; }
+        int swaps;
+        @Override public void swap(int index, String item, long pos) { swaps++; items.set(index, item); position = pos; }
     }
 
     private Player player;
@@ -667,5 +669,42 @@ public class QueueModelTest {
         assertEquals("music", q.kind());
         // The limit: what the mode was before the film is not remembered across it.
         assertEquals(Repeat.ALL, q.repeat());
+    }
+
+    /** A talk's sound alone swapped for its picture: ids are the part before '#'. */
+    @Test public void theItemPlayingIsSwappedInPlaceAndNothingElseMoves() {
+        Player p = new Player();
+        QueueModel<String> m = new QueueModel<>(s -> s.split("#")[0], s -> true, s -> false, new Random(7));
+        m.attach(p);
+        m.replace(Arrays.asList("talk1", "talk2", "talk3"), 1, -1, 0, "October", "c:oct", null, false);
+        List<String> before = new ArrayList<>(p.items);
+        int at = m.nowIndex();
+        assertEquals("talk2", before.get(at));
+        int rev = m.rev();
+        assertTrue(m.replaceNow("talk2#picture", 61_000));
+        List<String> want = new ArrayList<>(before);
+        want.set(at, "talk2#picture");
+        assertEquals(want, p.items);
+        assertEquals(want, m.items());
+        assertEquals(1, p.swaps);
+        assertEquals(0, p.adds);
+        assertEquals(0, p.removes);
+        assertEquals(1, p.replaces);   // the source itself, not the swap
+        assertEquals(61_000, p.position);
+        assertEquals(at, m.nowIndex());
+        assertEquals("talk2", m.nowEntry().id);
+        assertEquals("the source order keeps the new form", "talk2#picture", m.sourceAll().get(1));
+        assertTrue(m.rev() > rev);
+    }
+
+    @Test public void anotherItemIsNeverSwappedIn() {
+        Player p = new Player();
+        QueueModel<String> m = new QueueModel<>(s -> s.split("#")[0], s -> true, s -> false, new Random(7));
+        m.attach(p);
+        assertFalse("nothing plays", m.replaceNow("talk2#picture", 0));
+        m.replace(Arrays.asList("talk1", "talk2"), 0, -1, 0, "October", "c:oct", null, false);
+        assertFalse(m.replaceNow("talk2#picture", 0));
+        assertEquals(0, p.swaps);
+        assertEquals(Arrays.asList("talk1", "talk2"), p.items);
     }
 }

@@ -18,10 +18,20 @@ final class TalkStage {
 
     enum Mode { BOTH, READ, WATCH }
 
-    /** What Show picture does: show it, say it needs home (a kept copy), or start the talk again as its mp4 (the rendition plays). */
-    enum Show { PICTURE, NEEDS_HOME, RELOAD }
+    /** What Show picture does: show it, swap the sound-only copy for the mp4 in place (online), or say it needs home (offline). */
+    enum Show { PICTURE, SWAP, NEEDS_HOME }
 
     static final String TALK = "talk";
+
+    /**
+     * The session command Now playing sends after it attaches a surface for a talk's picture, and on
+     * detach or disconnect ({@link #ARG_ON}): the service owns the video track (DaylightMediaService).
+     */
+    static final String ACTION_PICTURE = "net.kckern.daylight.media.PICTURE_WANTED";
+    static final String ARG_ON = "on";
+
+    /** The cache key suffix of a talk's mp4: its rendition (what Keep downloads) keeps the content id's own key. */
+    static final String PICTURE_KEY = "#picture";
 
     /**
      * The mode a talk opens in: Read when the person hid the picture, the copy is kept (it has
@@ -41,7 +51,9 @@ final class TalkStage {
 
     /**
      * As above; {@code wide} (two panes, 840 dp and wider): Watch and read keeps the text in the
-     * main pane and the picture beside it, so landscape does not go fullscreen.
+     * main pane and the picture beside it, so landscape does not go fullscreen. Two panes win
+     * over spec 7.2's landscape rule: spec 5.2 gives a window that wide the text in the main pane
+     * and the supporting pane beside it (owner decision, B11 review).
      */
     static Mode onRotate(Mode mode, boolean landscape, boolean wide) {
         if (mode == Mode.BOTH && landscape && !wide) return Mode.WATCH;
@@ -60,11 +72,12 @@ final class TalkStage {
     }
 
     /**
-     * The mode shown: Read whenever there is no picture to show here (kept copy, a screen is the
-     * target, or the stream is the sound-only rendition), whatever was chosen.
+     * The mode shown: Read whenever there is no picture to show here (a screen is the target, or
+     * the stream is the sound-only rendition, as a kept copy always is), whatever was chosen.
+     * Read from the stream, so a kept talk never attaches a surface before its kept status is known.
      */
-    static Mode effective(Mode chosen, boolean kept, boolean remote, boolean pictureInStream) {
-        if (kept || remote || !pictureInStream) return Mode.READ;
+    static Mode effective(Mode chosen, boolean remote, boolean pictureInStream) {
+        if (remote || !pictureInStream) return Mode.READ;
         return chosen == null ? Mode.BOTH : chosen;
     }
 
@@ -81,9 +94,19 @@ final class TalkStage {
         return attached && mode != Mode.READ;
     }
 
-    /** For any item: a talk follows {@link #videoTrackOn(Mode, boolean)}; anything else has its video track (a film after a talk). */
-    static boolean videoTrackOn(boolean talk, Mode mode, boolean attached) {
-        return !talk || videoTrackOn(mode, attached);
+    /**
+     * The service's rule for the player's video track (spec 7.1): a talk's is off unless Now playing
+     * said its picture is wanted on an attached surface ({@link #ACTION_PICTURE}); every other item
+     * has it (a film after a talk). Applied at every item change, when the player is built and when
+     * the wish changes.
+     */
+    static boolean serviceTrackOn(boolean talk, boolean pictureWanted) {
+        return !talk || pictureWanted;
+    }
+
+    /** What Now playing tells the service: its picture is wanted while a picture stage shows it on an attached surface. */
+    static boolean pictureWanted(Mode shown, boolean attached, boolean failed) {
+        return videoTrackOn(shown, attached) && !failed;
     }
 
     /** The word kept in {@code stage.text.talk} for a text stage in this mode: never watch. */
@@ -122,19 +145,37 @@ final class TalkStage {
         return saved != null && TextPrefs.stageOf(saved, TALK) == TextPrefs.Stage.READ;
     }
 
-    /** Show picture: a kept copy has none (its words), the rendition is started again as the mp4, else the picture. */
-    static Show onShowPicture(boolean kept, boolean pictureInStream) {
-        if (kept) return Show.NEEDS_HOME;
-        return pictureInStream ? Show.PICTURE : Show.RELOAD;
+    /**
+     * Show picture: the picture when the stream has one; over the sound alone (the rendition, a kept
+     * copy's too) the mp4 is swapped in place when home can be reached, else the words that the
+     * picture needs home.
+     */
+    static Show onShowPicture(boolean online, boolean pictureInStream) {
+        if (pictureInStream) return Show.PICTURE;
+        return online ? Show.SWAP : Show.NEEDS_HOME;
     }
 
-    /**
-     * The play request that starts a talk again as its mp4 (Show picture over the sound alone):
-     * the talk inside its list when it has one (so the list stays queued), else the talk alone.
-     */
-    static String reloadId(String contentId, String listId) {
-        String list = listId == null ? "" : listId;
-        return "p:" + contentId + (list.contains(":") ? "|" + list : "");
+    /** The inverse of {@link #renditionUrl}: the talk's mp4 address ("" when the address is not a rendition). */
+    static String pictureUrl(String url) {
+        if (url == null) return "";
+        int hash = url.indexOf('#');
+        String base = hash < 0 ? url : url.substring(0, hash);
+        String frag = hash < 0 ? "" : url.substring(hash);
+        int q = base.indexOf('?');
+        if (q < 0) return "";
+        StringBuilder kept = new StringBuilder();
+        boolean found = false;
+        for (String pair : base.substring(q + 1).split("&")) {
+            if ("stream=audio".equals(pair)) { found = true; continue; }
+            if (pair.isEmpty()) continue;
+            kept.append(kept.length() == 0 ? "?" : "&").append(pair);
+        }
+        return found ? base.substring(0, q) + kept + frag : "";
+    }
+
+    /** The player's cache key for a talk's stream: the mp4 its own ({@link #PICTURE_KEY}), the rendition the content id's (a kept copy is found). */
+    static String cacheKey(String playKey, boolean picture) {
+        return picture ? playKey + PICTURE_KEY : playKey;
     }
 
     /** Media3's decoder errors (PlaybackException ERROR_CODE_DECODER_INIT_FAILED .. ERROR_CODE_DECODING_FORMAT_UNSUPPORTED). */
@@ -158,12 +199,4 @@ final class TalkStage {
         return pictureUp && !picture && !TALK.equals(textKind);
     }
 
-    /**
-     * Whether the preloader may open an item's stream ahead. Never a talk's: its mp4 and its
-     * rendition share one cache key (the content id, so a kept copy is found however it was
-     * resolved), and a head warmed from one must never be read in front of the other.
-     */
-    static boolean preloadsMedia(String textKind) {
-        return !TALK.equals(textKind);
-    }
 }

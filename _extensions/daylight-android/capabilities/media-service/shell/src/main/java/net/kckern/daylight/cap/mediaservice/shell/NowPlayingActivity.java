@@ -235,8 +235,9 @@ public class NowPlayingActivity extends Activity {
     private TalkStage.Mode talkMode = TalkStage.Mode.BOTH;
     /** Show picture, beside Aa in Read (spec 7.2). */
     private ImageButton pictureButton;
-    /** The video track as last set on the controller (null: not set by this screen yet); said once per change. */
-    private Boolean videoTrackSet;
+    /** The picture wish last sent to the service on {@link #pictureSentTo} (TalkStage.ACTION_PICTURE); resent to a new controller. */
+    private boolean pictureSent;
+    private MediaController pictureSentTo;
     /** When Show picture asked for the picture (elapsedRealtime), until its first frame; -1 otherwise (text.picture firstFrameMs). */
     private long pictureAskedAt = -1;
     /** The talk whose picture could not be decoded: its track stays off and its sound goes on until Try again (TalkStage.keepsSound). */
@@ -1024,8 +1025,8 @@ public class NowPlayingActivity extends Activity {
         if (c == null) return;
         // Detach the picture first: a surface must never stay attached to a released controller.
         detachVideoSurface(c);
-        // A talk heard with this screen gone decodes sound only (spec 7.3).
-        syncVideoTrack(c);
+        // A talk heard with this screen gone decodes sound only (spec 7.3): the service turns its video track off.
+        sendPictureWanted(c, false);
         // Releasing the controller does not stop anything: the session keeps its player.
         if (remote() && c.isConnected()) watch(c, false);
         c.release();
@@ -1082,31 +1083,38 @@ public class NowPlayingActivity extends Activity {
     }
 
     /**
-     * A talk's video track is decoded only while a picture stage shows it on a surface (spec 7.1,
-     * TalkStage.videoTrackOn); anything else has it (a film after a talk). Set on the session's
-     * player through {@code c} when it differs, never for a screen; said once per change.
+     * Tells the service whether a talk's picture is wanted here (TalkStage.pictureWanted: a picture stage shows it on
+     * an attached surface, and it has not failed). The service owns the video track (TalkStage.serviceTrackOn: off for
+     * a talk unless wanted, on for anything else). Sent after every attach or detach when the wish changed, and again
+     * to every new controller; never to a screen.
      */
     private void syncVideoTrack(MediaController c) {
-        if (c == null || remote() || !c.isConnected() || !c.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) return;
+        if (c == null || remote() || !c.isConnected()) return;
         MediaItem item = c.getMediaItemCount() == 0 ? null : c.getCurrentMediaItem();
-        if (item == null) return;
         boolean talk = isTalk(item);
-        boolean on = TalkStage.videoTrackOn(talk, talk ? talkShown(item) : TalkStage.Mode.READ, surfaceOn == c)
-                && !(talk && pictureFailed(item));
+        boolean wanted = talk && TalkStage.pictureWanted(talkShown(item), surfaceOn == c, pictureFailed(item));
+        sendPictureWanted(c, wanted);
+    }
+
+    private void sendPictureWanted(MediaController c, boolean on) {
+        if (c == null || remote() || !c.isConnected()) return;
+        if (pictureSentTo == c && pictureSent == on) return;
+        boolean first = pictureSentTo != c;
+        pictureSentTo = c;
+        pictureSent = on;
+        Bundle args = new Bundle();
+        args.putBoolean(TalkStage.ARG_ON, on);
         try {
-            androidx.media3.common.TrackSelectionParameters now = c.getTrackSelectionParameters();
-            boolean isOn = !now.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO);
-            if (isOn == on) { videoTrackSet = on; return; }
-            c.setTrackSelectionParameters(now.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !on).build());
+            c.sendCustomCommand(new SessionCommand(TalkStage.ACTION_PICTURE, Bundle.EMPTY), args);
         } catch (RuntimeException refused) {
-            Log.w(TAG, "now playing: video track not set: " + refused.getClass().getSimpleName());
+            Log.w(TAG, "now playing: picture wish not sent: " + refused.getClass().getSimpleName());
+            pictureSentTo = null;
             return;
         }
-        if (videoTrackSet == null || videoTrackSet != on) {
+        if (!first || on) {
             note("player.talk-video-track", "on", on);
-            Log.i(TAG, "now playing: video track " + (on ? "on" : "off"));
+            Log.i(TAG, "now playing: a talk's picture " + (on ? "wanted" : "not wanted"));
         }
-        videoTrackSet = on;
     }
 
 
@@ -1122,7 +1130,7 @@ public class NowPlayingActivity extends Activity {
 
     /** The talk's mode as it shows: Read wherever no picture can be shown here (TalkStage.effective). */
     private TalkStage.Mode talkShown(MediaItem item) {
-        return TalkStage.effective(talkMode, item != null && fromPhone(item), remote(), NodeItems.hasPicture(item));
+        return TalkStage.effective(talkMode, remote(), NodeItems.hasPicture(item));
     }
 
     /** A talk in Watch: its picture fullscreen on the cover stage's layout. */
@@ -1164,6 +1172,7 @@ public class NowPlayingActivity extends Activity {
         }
         TalkStage.Mode next = talkMode;
         if (talkMode == TalkStage.Mode.BOTH && stage == Stage.TEXT && talkShown(item) == TalkStage.Mode.BOTH) {
+            // Two panes win (spec 5.2): at 840 dp and wider a turn keeps the text in the main pane, the picture beside it.
             boolean wide = WindowClass.of(getResources().getConfiguration().screenWidthDp).atLeast(WindowClass.EXPANDED);
             next = TalkStage.onRotate(talkMode, isLandscape(), wide);
         } else if (talkMode == TalkStage.Mode.WATCH) {
@@ -1200,32 +1209,42 @@ public class NowPlayingActivity extends Activity {
     }
 
     /**
-     * Show picture: Watch and read, remembered. A kept copy has no picture (its words); the sound
-     * alone (the rendition) is started again as the mp4 at the same place, which asks home again.
+     * Show picture: Watch and read, remembered. Over the sound alone (the rendition, a kept copy's too)
+     * the service swaps the same item to its mp4 in place, at the same place, the queue untouched;
+     * offline the words say the picture needs home (spec 12).
      */
     private void showPicture() {
         MediaController c = controller;
         MediaItem item = currentItem();
-        if (c == null || !isTalk(item)) return;
-        TalkStage.Show what = TalkStage.onShowPicture(fromPhone(item), NodeItems.hasPicture(item));
+        if (c == null || !isTalk(item) || remote()) return;
+        TalkStage.Show what = TalkStage.onShowPicture(online(), NodeItems.hasPicture(item));
         if (what == TalkStage.Show.NEEDS_HOME) {
             snack(TextWords.PICTURE_OFFLINE);
-            Log.i(TAG, "now playing: show picture on a kept talk");
+            Log.i(TAG, "now playing: show picture offline on the sound alone");
             return;
+        }
+        if (what == TalkStage.Show.SWAP) {
+            String why = DaylightMediaService.showTalkPicture(item.mediaId);
+            if (!why.isEmpty()) {
+                Log.w(TAG, "now playing: show picture: no swap (" + why + ")");
+                note("player.talk-picture-swap", "why", why);
+                return;
+            }
         }
         talkMode = TalkStage.Mode.BOTH;
         rememberTalk();
         pictureAskedAt = SystemClock.elapsedRealtime();
-        if (what == TalkStage.Show.RELOAD && !remote()) {
-            long at = Math.max(0, c.getCurrentPosition());
-            String id = TalkStage.reloadId(item.mediaId, NodeItems.listId(item));
-            Log.i(TAG, "now playing: show picture: the talk again as its picture");
-            c.setMediaItem(playRequest(id, false, false), at);
-            c.prepare();
-            c.play();
-        }
         noteTalkStage();
         render();
+    }
+
+    /** Whether the phone has a network now (Show picture over the sound alone needs home). */
+    private boolean online() {
+        android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+        if (cm == null) return true;
+        android.net.Network n = cm.getActiveNetwork();
+        android.net.NetworkCapabilities caps = n == null ? null : cm.getNetworkCapabilities(n);
+        return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
     }
 
     /** The picture's Fullscreen icon: Watch, asking the window to turn when it is upright. */

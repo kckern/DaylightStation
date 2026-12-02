@@ -154,12 +154,24 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
         SessionCommands.Builder commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon();
         for (String action : CarControls.ACTIONS) commands.add(new SessionCommand(action, Bundle.EMPTY));
         commands.add(new SessionCommand(SleepTimer.ACTION, Bundle.EMPTY));
+        commands.add(new SessionCommand(TalkStage.ACTION_PICTURE, Bundle.EMPTY));
         return commands.build();
     }
+
+    /** Who last said a talk's picture is wanted (Now playing), and where the wish goes (the service's video track). */
+    private MediaSession.ControllerInfo pictureFrom;
+    java.util.function.Consumer<Boolean> pictureWanted = on -> { };
 
     @Override
     public ListenableFuture<SessionResult> onCustomCommand(MediaSession session, MediaSession.ControllerInfo controller,
                                                             SessionCommand command, Bundle arguments) {
+        if (TalkStage.ACTION_PICTURE.equals(command.customAction)) {
+            // Now playing's picture wish for a talk (attached a surface, or detached): the service sets the video track.
+            boolean on = arguments.getBoolean(TalkStage.ARG_ON, false);
+            pictureFrom = on ? controller : null;
+            pictureWanted.accept(on);
+            return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+        }
         if (SleepTimer.ACTION.equals(command.customAction)) {
             sleep.set(session, arguments.getInt(SleepTimer.ARG_MINUTES, 0), arguments.getLong(SleepTimer.ARG_AT_MS, -1));
             return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
@@ -172,6 +184,8 @@ final class LibraryCallback implements MediaLibrarySession.Callback {
     @Override
     public void onDisconnected(MediaSession session, MediaSession.ControllerInfo controller) {
         legacyFollowers.removeAll(controller);
+        // The screen that wanted a talk's picture went without saying so (it died): no picture is wanted.
+        if (controller.equals(pictureFrom)) { pictureFrom = null; pictureWanted.accept(false); }
         if (DrivingRadio.isCar(controller)) cancelHandoff.run();
     }
 

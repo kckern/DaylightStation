@@ -1903,7 +1903,12 @@ public final class MediaServiceCapability implements Capability {
             }
         }
         // The person hid a talk's picture: its sound alone (the .m4a rendition), decided at this start only (spec 7.5).
+        // A kept talk is always its rendition: the phone plays its own copy (kept under the content id's key).
         if (request.optBoolean("talkAudio")) r = withRenditions(r);
+        else if (anyPicture(r)) {
+            final java.util.Set<String> keptIds = keptTrackIds();
+            r = withRenditions(r, t -> keptIds.contains(t.id));
+        }
         // A metered link caps a Plex video (a cap makes the server transcode, so never on any other link).
         if (request.optBoolean("metered")) {
             List<Track> capped = new ArrayList<>();
@@ -1928,9 +1933,28 @@ public final class MediaServiceCapability implements Capability {
 
     /** Every talk's picture swapped for its sound alone (Track.withRendition); anything else as it is. */
     static Resolver.Resolved withRenditions(Resolver.Resolved r) {
+        return withRenditions(r, t -> true);
+    }
+
+    /** The talks {@code swap} names swapped for their sound alone; everything else as it is. */
+    static Resolver.Resolved withRenditions(Resolver.Resolved r, java.util.function.Predicate<Track> swap) {
         List<Track> out = new ArrayList<>(r.tracks.size());
-        for (Track t : r.tracks) out.add(t.withRendition());
+        for (Track t : r.tracks) out.add(t.picture && swap.test(t) ? t.withRendition() : t);
         return new Resolver.Resolved(out, r.startIndex, r.startPositionMs, r.selectionResolved);
+    }
+
+    static boolean anyPicture(Resolver.Resolved r) {
+        for (Track t : r.tracks) if (t.picture) return true;
+        return false;
+    }
+
+    /** Every track id of every collection kept on this phone (asked only when a resolve holds a talk's picture). */
+    private java.util.Set<String> keptTrackIds() {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        try {
+            for (JSONObject c : kept().list()) ids.addAll(KeptCollections.trackIds(c));
+        } catch (RuntimeException unreadable) { /* nothing known kept: the picture stays */ }
+        return ids;
     }
 
     private QueueCache queueCache;

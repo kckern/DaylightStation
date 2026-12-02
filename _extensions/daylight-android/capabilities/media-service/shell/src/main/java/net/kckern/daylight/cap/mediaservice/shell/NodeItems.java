@@ -149,7 +149,8 @@ final class NodeItems {
             // The media id is the content id: it is what progress reports are keyed by.
             // The cache key is the content id, not the URL (whose session may differ): a track
             // kept on this phone is found in the download cache however it was resolved.
-            MediaItem.Builder item = new MediaItem.Builder().setMediaId(t.id).setUri(t.url).setCustomCacheKey(KeepStore.playKey(t.id))
+            // A talk's mp4 has a key of its own (TalkStage.cacheKey): its rendition, what Keep downloads, keeps the content id's.
+            MediaItem.Builder item = new MediaItem.Builder().setMediaId(t.id).setUri(t.url).setCustomCacheKey(TalkStage.cacheKey(KeepStore.playKey(t.id), t.picture))
                     .setMediaMetadata(meta.build());
             // Plex HLS has no extension on its URL: the player needs to be told.
             String mime = VideoFields.mimeFor(t);

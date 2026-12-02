@@ -42,12 +42,11 @@ public class TalkStageTest {
     }
 
     @Test public void thePictureShowsOnlyWhereItCan() {
-        assertEquals(TalkStage.Mode.BOTH, TalkStage.effective(TalkStage.Mode.BOTH, false, false, true));
-        assertEquals(TalkStage.Mode.WATCH, TalkStage.effective(TalkStage.Mode.WATCH, false, false, true));
-        assertEquals(TalkStage.Mode.READ, TalkStage.effective(TalkStage.Mode.BOTH, true, false, true));    // learnt late: kept
-        assertEquals(TalkStage.Mode.READ, TalkStage.effective(TalkStage.Mode.WATCH, false, true, true));   // a screen took it
-        assertEquals(TalkStage.Mode.READ, TalkStage.effective(TalkStage.Mode.BOTH, false, false, false));  // the sound-only copy
-        assertEquals(TalkStage.Mode.READ, TalkStage.effective(TalkStage.Mode.READ, false, false, true));
+        assertEquals(TalkStage.Mode.BOTH, TalkStage.effective(TalkStage.Mode.BOTH, false, true));
+        assertEquals(TalkStage.Mode.WATCH, TalkStage.effective(TalkStage.Mode.WATCH, false, true));
+        assertEquals(TalkStage.Mode.READ, TalkStage.effective(TalkStage.Mode.WATCH, true, true));    // a screen took it
+        assertEquals(TalkStage.Mode.READ, TalkStage.effective(TalkStage.Mode.BOTH, false, false));   // the sound alone (a kept copy is)
+        assertEquals(TalkStage.Mode.READ, TalkStage.effective(TalkStage.Mode.READ, false, true));
     }
 
     @Test public void theSurfaceIsWantedForThePictureStagesOnThisPhoneOnly() {
@@ -65,10 +64,19 @@ public class TalkStageTest {
         assertFalse(TalkStage.videoTrackOn(TalkStage.Mode.WATCH, false));
     }
 
-    @Test public void anythingButATalkGetsItsVideoTrackBack() {
-        assertTrue(TalkStage.videoTrackOn(false, TalkStage.Mode.READ, false));     // a film after a talk
-        assertFalse(TalkStage.videoTrackOn(true, TalkStage.Mode.READ, true));
-        assertTrue(TalkStage.videoTrackOn(true, TalkStage.Mode.BOTH, true));
+    @Test public void theServiceOwnsTheVideoTrack() {
+        assertFalse("a talk with no surface", TalkStage.serviceTrackOn(true, false));
+        assertTrue("a film (or anything not a talk), whatever was wished", TalkStage.serviceTrackOn(false, false));
+        assertTrue(TalkStage.serviceTrackOn(false, true));
+        assertTrue("a talk whose picture is wanted on a surface", TalkStage.serviceTrackOn(true, true));
+    }
+
+    @Test public void nowPlayingWantsThePictureOnlyWhileAPictureStageShowsItOnASurface() {
+        assertTrue(TalkStage.pictureWanted(TalkStage.Mode.BOTH, true, false));
+        assertTrue(TalkStage.pictureWanted(TalkStage.Mode.WATCH, true, false));
+        assertFalse(TalkStage.pictureWanted(TalkStage.Mode.BOTH, false, false));
+        assertFalse(TalkStage.pictureWanted(TalkStage.Mode.READ, true, false));
+        assertFalse("a picture that failed is given up", TalkStage.pictureWanted(TalkStage.Mode.BOTH, true, true));
     }
 
     @Test public void rememberedWordsNeverIncludeWatch() {
@@ -101,10 +109,26 @@ public class TalkStageTest {
     }
 
     @Test public void showPictureOnACopyWithoutOne() {
+        assertEquals(TalkStage.Show.PICTURE, TalkStage.onShowPicture(true, true));
         assertEquals(TalkStage.Show.PICTURE, TalkStage.onShowPicture(false, true));
-        assertEquals(TalkStage.Show.NEEDS_HOME, TalkStage.onShowPicture(true, true));     // kept: the copy is sound only
-        assertEquals(TalkStage.Show.NEEDS_HOME, TalkStage.onShowPicture(true, false));
-        assertEquals(TalkStage.Show.RELOAD, TalkStage.onShowPicture(false, false));       // the rendition plays: the mp4 again
+        assertEquals("the sound alone online (a kept copy too): the mp4 in place", TalkStage.Show.SWAP, TalkStage.onShowPicture(true, false));
+        assertEquals("offline: the picture needs home", TalkStage.Show.NEEDS_HOME, TalkStage.onShowPicture(false, false));
+    }
+
+    @Test public void thePictureUrlIsTheRenditionsInverse() {
+        String mp4 = "https://h/api/v1/proxy/local-content/stream/talk/a/b/1";
+        assertEquals(mp4, TalkStage.pictureUrl(TalkStage.renditionUrl(mp4)));
+        assertEquals("https://h/s/1?t=x", TalkStage.pictureUrl(TalkStage.renditionUrl("https://h/s/1?t=x")));
+        assertEquals("https://h/s/1?t=x&u=y", TalkStage.pictureUrl("https://h/s/1?t=x&stream=audio&u=y"));
+        assertEquals("https://h/s/1#f", TalkStage.pictureUrl("https://h/s/1?stream=audio#f"));
+        assertEquals("not a rendition", "", TalkStage.pictureUrl(mp4));
+        assertEquals("", TalkStage.pictureUrl("https://h/s/1?stream=video"));
+        assertEquals("", TalkStage.pictureUrl(null));
+    }
+
+    @Test public void theMp4AndItsRenditionNeverShareACacheKey() {
+        assertEquals("k:talk:a/b/1#picture", TalkStage.cacheKey("k:talk:a/b/1", true));
+        assertEquals("the rendition is what Keep downloads", "k:talk:a/b/1", TalkStage.cacheKey("k:talk:a/b/1", false));
     }
 
     @Test public void aTalkIsNeverAFilmForTheSmallWindowOrTheVideoScreenRule() {
@@ -116,12 +140,6 @@ public class TalkStageTest {
         assertFalse(TalkStage.film(true, "", true));
     }
 
-    @Test public void aTalksSoundIsNotWarmedAheadInTheSharedCache() {
-        assertFalse(TalkStage.preloadsMedia("talk"));
-        assertTrue(TalkStage.preloadsMedia("scripture"));
-        assertTrue(TalkStage.preloadsMedia(""));
-    }
-
     @Test public void theWordsAreTheSpecs() {
         assertEquals("Hide picture", TextWords.HIDE_PICTURE);
         assertEquals("Show picture", TextWords.SHOW_PICTURE);
@@ -131,12 +149,6 @@ public class TalkStageTest {
         assertEquals("The picture needs home. This copy has the sound and the text.", TextWords.PICTURE_OFFLINE);
     }
 
-    @Test public void showPictureOverTheSoundAloneStartsTheTalkAgainInItsList() {
-        assertEquals("p:talk:ldsgc/ldsgc202510/12|text:talk/ldsgc/ldsgc202510",
-                TalkStage.reloadId("talk:ldsgc/ldsgc202510/12", "text:talk/ldsgc/ldsgc202510"));
-        assertEquals("p:talk:ldsgc/ldsgc202510/12", TalkStage.reloadId("talk:ldsgc/ldsgc202510/12", ""));
-        assertEquals("p:talk:a/b/1", TalkStage.reloadId("talk:a/b/1", null));
-    }
 
     @Test public void aPictureThatCannotBeDecodedLeavesTheSound() {
         assertTrue(TalkStage.keepsSound(4003, true, false));     // ERROR_CODE_DECODING_FAILED

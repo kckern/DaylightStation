@@ -46,4 +46,18 @@ public class TrackRenditionTest {
         assertEquals(42_000, out.startPositionMs);
         assertTrue(out.selectionResolved);
     }
+
+    @Test public void aKeptTalkIsItsSoundAloneAndAnotherKeepsItsPicture() {
+        Track kept = talk();
+        Track other = new Track("talk:ldsgc/ldsgc202510/13", "https://h/s/talk/ldsgc/ldsgc202510/13", "T", "", "", null, "", 0)
+                .text("talk").picture();
+        Resolver.Resolved r = new Resolver.Resolved(java.util.Arrays.asList(kept, other), 0, 0, true);
+        assertTrue(MediaServiceCapability.anyPicture(r));
+        Resolver.Resolved out = MediaServiceCapability.withRenditions(r, t -> t.id.equals(kept.id));
+        assertFalse(out.tracks.get(0).picture);
+        assertTrue(out.tracks.get(0).url.endsWith("?stream=audio"));
+        assertSame(other, out.tracks.get(1));
+        Track song = new Track("plex:1", "https://h/a.mp3", "S", "", "", null, "", 0);
+        assertFalse(MediaServiceCapability.anyPicture(new Resolver.Resolved(java.util.Arrays.asList(song), 0, 0, true)));
+    }
 }

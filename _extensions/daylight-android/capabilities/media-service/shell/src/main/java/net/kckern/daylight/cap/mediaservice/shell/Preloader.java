@@ -245,8 +245,6 @@ final class Preloader {
     /** A stream this phone may open ahead: http(s), not a minted HLS stream (a transcode at home), not a share item. */
     static boolean mediaAhead(MediaItem item) {
         if (item == null || item.localConfiguration == null) return false;
-        // A talk's mp4 and its sound alone share one cache key: neither is warmed ahead (TalkStage.preloadsMedia).
-        if (!TalkStage.preloadsMedia(NodeItems.textKind(item))) return false;
         Uri u = item.localConfiguration.uri;
         String scheme = u.getScheme();
         if (!"https".equals(scheme) && !"http".equals(scheme)) return false;

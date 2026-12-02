@@ -238,6 +238,58 @@ public class DaylightMediaService extends MediaLibraryService {
             levelsAsked.remove(id);
         }
     }
+    /** Now playing has a talk's picture on a surface (TalkStage.ACTION_PICTURE). Main thread. */
+    private boolean pictureWanted;
+
+    /**
+     * The player's video track (TalkStage.serviceTrackOn): off for a talk unless its picture is wanted,
+     * on for every other item. Set only when it differs; logged on every change. Main thread.
+     */
+    private void applyVideoTrack(String why) {
+        ExoPlayer p = player;
+        if (p == null) return;
+        MediaItem item = p.getCurrentMediaItem();
+        boolean talk = item != null && (NodeItems.hasPicture(item) || TalkStage.TALK.equals(NodeItems.textKind(item)));
+        boolean on = TalkStage.serviceTrackOn(talk, pictureWanted);
+        androidx.media3.common.TrackSelectionParameters now = p.getTrackSelectionParameters();
+        if (now.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO) != on) return;
+        p.setTrackSelectionParameters(now.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !on).build());
+        Log.i(TAG, "video track " + (on ? "on" : "off") + " (" + why + (talk ? ", a talk" : "") + ")");
+    }
+
+    /**
+     * Show picture over a talk's sound alone (its rendition, a kept copy's too): the same item as its mp4, swapped in
+     * place in the queue (QueueController.replaceNow) at the place it was, so the queue stays as it is. The mp4's
+     * address is the rendition's without {@code stream=audio} (TalkStage.pictureUrl), its cache key its own. Returns
+     * "" when swapped, else why not. Main thread.
+     */
+    static String showTalkPicture(String mediaId) {
+        DaylightMediaService service = current;
+        if (service == null || service.player == null || service.queue == null) return "no-service";
+        return service.swapToPicture(mediaId);
+    }
+
+    private String swapToPicture(String mediaId) {
+        ExoPlayer m = player;
+        MediaItem cur = m.getCurrentMediaItem();
+        if (cur == null || mediaId == null || !mediaId.equals(cur.mediaId)) return "moved";
+        if (NodeItems.hasPicture(cur)) return "already";
+        if (seamless != null && seamless.busy()) return "busy";
+        MediaItem.LocalConfiguration lc = cur.localConfiguration;
+        String mp4 = lc == null ? "" : TalkStage.pictureUrl(lc.uri.toString());
+        if (mp4.isEmpty()) return "no-rendition";
+        android.os.Bundle extras = cur.mediaMetadata.extras == null ? new android.os.Bundle() : new android.os.Bundle(cur.mediaMetadata.extras);
+        extras.putBoolean(TextFields.EXTRA_PICTURE, true);
+        MediaItem item = cur.buildUpon().setUri(Uri.parse(mp4)).setMimeType(androidx.media3.common.MimeTypes.VIDEO_MP4)
+                .setCustomCacheKey(TalkStage.cacheKey(KeepStore.playKey(mediaId), true))
+                .setMediaMetadata(cur.mediaMetadata.buildUpon().setExtras(extras).build())
+                .build();
+        long at = Math.max(0, m.getCurrentPosition());
+        if (!queue.replaceNow(item, at)) return "moved";
+        Log.i(TAG, "talk: the sound alone swapped for its picture at " + at / 1000 + " s");
+        return "";
+    }
+
     /** The layout the car was last given; null before the first. */
     private Boolean carLongForm;
     private PlaybackEvents events;
@@ -491,6 +543,7 @@ public class DaylightMediaService extends MediaLibraryService {
                 preferSoftwareDecoders = false;
                 widgetUpdates.removeCallbacks(retryVideo);
                 stopPlexSessions(plexSessions.leaving(item == null ? "" : item.mediaId));
+                applyVideoTrack("item");
                 audioKind(item);
                 level(item);
                 loadChapters(item);
@@ -600,6 +653,8 @@ public class DaylightMediaService extends MediaLibraryService {
             }
         });
 
+        // A talk decodes sound only until Now playing wants its picture (spec 7.1); the service owns the default.
+        applyVideoTrack("built");
         queue = new QueueController(this, player, queueHost(), io);
         Player sessionPlayer = new QueuePlayer(player, queue) {
             // A chaptered book: the subtitle names the chapter (notification, lock screen, car).
@@ -730,6 +785,7 @@ public class DaylightMediaService extends MediaLibraryService {
                 () -> SurfaceCache.get(this, ControllerPins.KEY), DaylightMediaService::stopPlayback)
                 .withDrivingRadio(radio, this::cancelRadioHandoff);
         callback.sleep.setFadeSink(v -> { fadeVolume = v; applyVolume(); });
+        callback.pictureWanted = on -> widgetUpdates.post(() -> { pictureWanted = on; applyVideoTrack("wish"); });
         // "At the end of this": ExoPlayer pauses at the item's end, before the next one makes a sound.
         callback.sleep.setPauseAtEndSink(on -> { if (player != null) player.setPauseAtEndOfMediaItems(on); });
         MediaLibrarySession.Builder builder = new MediaLibrarySession.Builder(this, sessionPlayer, callback);
