@@ -25,6 +25,11 @@ final class Starting {
     /** With EXTRA_PLAY: the list is asked of home shuffled. */
     static final String EXTRA_SHUFFLE = "starting.shuffle";
     /**
+     * With EXTRA_PLAY on a screen target: read the target first and, when it already plays something
+     * else, offer the start instead of sending it (a playlist widget on a hub speaker; SpeakerBusy).
+     */
+    static final String EXTRA_ASK_IF_BUSY = "starting.askIfBusy";
+    /**
      * With EXTRA_PLAY: the item is a film or an episode (Continue watching on the Play tab): the
      * request carries the video flag (LibraryCallback.EXTRA_VIDEO), never a guess from the id.
      */

@@ -32,8 +32,13 @@ final class PlacementStore {
     private final Context context;
 
     PlacementStore(Context context) {
+        this(context, context.getSharedPreferences(PREFS, Context.MODE_PRIVATE));
+    }
+
+    /** With the preferences given (a JVM test's in-memory ones). */
+    PlacementStore(Context context, SharedPreferences prefs) {
         this.context = context;
-        prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        this.prefs = prefs;
     }
 
     LauncherPlacement begin(String contentId, String title, boolean playlist) {
@@ -169,12 +174,22 @@ final class PlacementStore {
 
     /** With replace, a widget that already has a playlist is pointed at another one (Reconfigure). */
     boolean assignStaged(String contentId, int widgetId, boolean replace) {
+        return assignStaged(contentId, widgetId, replace, WidgetTarget.LOCAL, "");
+    }
+
+    /**
+     * With a destination: {@code target} a speaker's device id (with its name, for drawing) or
+     * {@link WidgetTarget#LOCAL}. Written in the same edit as the assignment, so a widget never
+     * has a playlist from one pick and a destination from another.
+     */
+    boolean assignStaged(String contentId, int widgetId, boolean replace, String target, String targetName) {
         if (widgetId <= 0 || (!replace && !prefs.getString(ButtonFace.storeKey(widgetId), "").isEmpty())) return false;
         String title = prefs.getString(STAGED + contentId, "");
         if (title.isEmpty()) return false;
-        return prefs.edit().putString(ButtonFace.storeKey(widgetId), "c:" + contentId)
+        SharedPreferences.Editor edit = prefs.edit().putString(ButtonFace.storeKey(widgetId), "c:" + contentId)
                 .putString(ButtonFace.storeKey(widgetId) + ".label", title)
-                .putLong(RECENT_PLACEMENT + contentId, System.currentTimeMillis()).commit();
+                .putLong(RECENT_PLACEMENT + contentId, System.currentTimeMillis());
+        return WidgetTarget.put(edit, widgetId, target, targetName).commit();
     }
 
     boolean write(LauncherPlacement request, int widgetId) {
@@ -197,6 +212,8 @@ final class PlacementStore {
                 String key = ButtonFace.storeKey(widgetId);
                 edit.putString(key, "c:" + request.contentId).putString(key + ".label", request.title)
                         .putLong(RECENT_PLACEMENT + request.contentId, System.currentTimeMillis());
+                // A widget placed from a page plays on this phone.
+                WidgetTarget.put(edit, widgetId, WidgetTarget.LOCAL, "");
             }
             return edit.commit();
         } catch (JSONException invalid) {

@@ -1984,7 +1984,9 @@ public class NowPlayingActivity extends Activity {
         // No previous item from the tapping screen: the bar's entry, before this start replaces it.
         if (!intent.hasExtra(Starting.EXTRA_PREVIOUS)) s.previousFromNote(NowPlayingNote.forTarget(s.target));
         // The mini player switches to the tapped item at once too, never the previous one (NowPlayingNote holds it).
-        NowPlayingNote.starting(s.target, targetName, s.title, s.subtitle, s.art, s.askedAt, s.mediaId);
+        // A start that asks first (a speaker widget) is noted only once it is sent (startUnlessBusy).
+        if (!(remote() && intent.getBooleanExtra(Starting.EXTRA_ASK_IF_BUSY, false)))
+            NowPlayingNote.starting(s.target, targetName, s.title, s.subtitle, s.art, s.askedAt, s.mediaId);
         boolean play = intent.getBooleanExtra(Starting.EXTRA_PLAY, false);
         boolean shuffle = intent.getBooleanExtra(Starting.EXTRA_SHUFFLE, false);
         s.video = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
@@ -1992,6 +1994,11 @@ public class NowPlayingActivity extends Activity {
         if (play && remote()) {
             // Play on a screen: the load is sent from here, and this screen shows it starting there.
             String[] load = Starting.screenLoad(s.mediaId);
+            if (load != null && "queue".equals(load[0]) && intent.getBooleanExtra(Starting.EXTRA_ASK_IF_BUSY, false)) {
+                note("player.starting", "how", "screen-if-free");
+                startUnlessBusy(load[1], shuffle, s.title, s.art, s.longForm);
+                return;
+            }
             if (load != null) {
                 note("player.starting", "how", "screen");
                 startOnScreen(load[0], load[1], shuffle, s.title, s.art, s.longForm);
@@ -3413,6 +3420,43 @@ public class NowPlayingActivity extends Activity {
                 volumeLine = said;
                 render();
                 if (!said.isEmpty()) main.postDelayed(() -> { if (said.equals(volumeLine)) { volumeLine = ""; render(); } }, 6000);
+            });
+        });
+    }
+
+    /**
+     * A playlist widget's start on a speaker: the speaker's session is read first, and when it
+     * already plays something else (SpeakerBusy) nothing is sent; its own item shows, with a
+     * "Play <list> here" action that sends the start. The read and the load are two requests,
+     * so another phone could start something in between: that start is then replaced, as any
+     * Play on would replace it. A read that fails sends the start (its own answer says why).
+     */
+    private void startUnlessBusy(String listId, boolean shuffle, String title, String art, boolean longForm) {
+        final String device = target, name = targetName;
+        startIo.execute(() -> {
+            ScreenSnapshot snap = null;
+            try {
+                snap = ScreenSnapshot.parse(new JSONObject(media.screenSession(device, PlayBudget.SCREEN_MS)));
+            } catch (Exception unreadable) {
+                Log.w(TAG, "start on speaker: session read failed, starting anyway: " + unreadable.getClass().getSimpleName());
+            }
+            boolean busy = SpeakerBusy.inUse(snap, listId);
+            Log.i(TAG, "start on speaker " + device + (busy ? ": in use, offered" : ": free, starting"));
+            main.post(() -> {
+                if (!device.equals(target) || isFinishing()) return;
+                Runnable send = () -> {
+                    NowPlayingNote.starting(device, name, title, "", art, SystemClock.elapsedRealtime(), "c:" + listId);
+                    startOnScreen("queue", listId, shuffle, title, art, longForm);
+                };
+                if (!busy) { send.run(); return; }
+                note("player.start-offered");
+                View host = findViewById(android.R.id.content);
+                if (!(host instanceof FrameLayout)) return;
+                net.kckern.daylight.shellkit.Snack.show((FrameLayout) host, theme, SpeakerBusy.line(name), SpeakerBusy.action(title), () -> {
+                    if (!device.equals(target)) return;
+                    note("player.start-offer-taken");
+                    send.run();
+                }, SpeakerBusy.OFFER_MS);
             });
         });
     }

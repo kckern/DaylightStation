@@ -30,6 +30,13 @@ import net.kckern.daylight.shellkit.WindowClass;
 public class ButtonWidgetConfigActivity extends Activity {
     private static final String TAG = "Daylight-Widget";
     private int widgetId;
+    /**
+     * Where the picked playlist will play: this phone unless a speaker was chosen on the chip.
+     * Back to this phone each time the chooser opens (almost every widget plays here).
+     */
+    private String target = WidgetTarget.LOCAL, targetName = "";
+    private final java.util.List<WidgetTarget.Speaker> speakers = new java.util.ArrayList<>();
+    private TextView destinationChip;
 
     @Override protected void attachBaseContext(android.content.Context base) {
         super.attachBaseContext(net.kckern.daylight.shellkit.DaylightTheme.wrap(base));
@@ -43,6 +50,10 @@ public class ButtonWidgetConfigActivity extends Activity {
         widgetId = state == null
                 ? getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
                 : state.getInt("widgetId");
+        if (state != null) {
+            target = state.getString("target", WidgetTarget.LOCAL);
+            targetName = state.getString("targetName", "");
+        }
         AppWidgetManager manager = AppWidgetManager.getInstance(this);
         if (!ButtonWidgetProvider.owns(this, manager, widgetId)) {
             Log.w(TAG, "the chooser was opened for a widget that is not a Daylight button");
@@ -70,7 +81,7 @@ public class ButtonWidgetConfigActivity extends Activity {
             settings.remember(entry.id, entry.title, entry.art);
             PlaylistPicker.cacheCover(this, entry.id, entry.art);
             assign(store, manager, entry.id, reconfiguring);
-        }), new LinearLayout.LayoutParams(-1, 0, 1));
+        }, destinationChip(t)), new LinearLayout.LayoutParams(-1, 0, 1));
         // A visible way out: Cancel leaves the widget as it was (no pick, nothing changed).
         TextView cancel = Buttons.text(this, "Cancel");
         cancel.setOnClickListener(v -> finish());
@@ -94,8 +105,82 @@ public class ButtonWidgetConfigActivity extends Activity {
         AdaptiveSheet.presentActivity(this, DaylightTheme.of(this).background, true);
     }
 
+    /**
+     * "On this phone ▾" after Sort, only when the household has a speaker (the phone home's
+     * cached target list): a quiet way to send this widget to a hub speaker instead. Null
+     * when there is no speaker, so the row is as it always was.
+     */
+    private View destinationChip(DaylightTheme t) {
+        speakers.clear();
+        speakers.addAll(WidgetTarget.speakers(getSharedPreferences("daylight.home", MODE_PRIVATE).getString("screens", "")));
+        if (!WidgetTarget.chipShown(speakers)) return null;
+        // A chosen speaker that left the list goes back to this phone.
+        boolean known = false;
+        for (WidgetTarget.Speaker s : speakers) known |= s.id.equals(target);
+        if (!known) { target = WidgetTarget.LOCAL; targetName = ""; }
+        destinationChip = PlaylistPicker.text(this, "", DaylightTheme.Type.LABEL, t.inkMuted, false);
+        destinationChip.setSingleLine(true);
+        destinationChip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        destinationChip.setMaxWidth(Space.px(this, 180));
+        destinationChip.setPadding(Space.px(this, Space.L), Space.px(this, Space.M), 0, Space.px(this, Space.M));
+        destinationChip.setOnClickListener(v -> chooseDestination());
+        drawChip();
+        readOff();
+        return destinationChip;
+    }
+
+    private void drawChip() {
+        if (destinationChip == null) return;
+        destinationChip.setText(WidgetTarget.chipLabel(WidgetTarget.remote(target) ? targetName : ""));
+        destinationChip.setContentDescription((WidgetTarget.remote(target) ? "Plays on " + targetName : "Plays on this phone")
+                + ". Tap to choose where");
+    }
+
+    /** This phone first and checked by default, then each speaker by name (an off one marked Off). */
+    private void chooseDestination() {
+        net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "WidgetChooser")
+                .heading("Play on", "Where this widget plays its playlist");
+        boolean local = !WidgetTarget.remote(target);
+        sheet.row(local ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_check : net.kckern.daylight.shellkit.R.drawable.daylight_ic_phone,
+                "This phone", local ? "Selected" : null, () -> pick(WidgetTarget.LOCAL, ""));
+        for (WidgetTarget.Speaker s : speakers) {
+            boolean chosen = s.id.equals(target);
+            String detail = s.off ? (chosen ? "Off \u00b7 Selected" : "Off") : chosen ? "Selected" : null;
+            sheet.row(chosen ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_check : net.kckern.daylight.shellkit.R.drawable.daylight_ic_speaker,
+                    s.name, detail, () -> pick(s.id, s.name));
+        }
+        sheet.show();
+    }
+
+    private void pick(String id, String name) {
+        target = id;
+        targetName = name;
+        Log.i(TAG, "widget chooser destination " + WidgetTarget.kind(id));
+        drawChip();
+    }
+
+    /** Each speaker's session, read once in the background: one that answers off is marked "Off" in the list. */
+    private void readOff() {
+        java.util.List<WidgetTarget.Speaker> asked = new java.util.ArrayList<>(speakers);
+        Thread reader = new Thread(() -> {
+            for (WidgetTarget.Speaker s : asked) {
+                try {
+                    String body = new org.json.JSONObject().put("op", "screen-session").put("device", s.id).toString();
+                    boolean off = WidgetTarget.offIn(new org.json.JSONObject(
+                            net.kckern.daylight.api.PayloadPort.named("media").call(body, 3000)));
+                    runOnUiThread(() -> s.off = off);
+                } catch (Exception unknown) {
+                    // Not known: listed without a mark.
+                }
+            }
+        }, "Daylight-widget-speakers");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
     private void assign(PlacementStore store, AppWidgetManager manager, String contentId, boolean replace) {
-        if (!ButtonWidgetProvider.owns(this, manager, widgetId) || !store.assignStaged(contentId, widgetId, replace)) {
+        if (!ButtonWidgetProvider.owns(this, manager, widgetId)
+                || !store.assignStaged(contentId, widgetId, replace, target, targetName)) {
             showMessage("This playlist is no longer available. Add the widget again to refresh the list.");
             return;
         }
@@ -104,6 +189,7 @@ public class ButtonWidgetConfigActivity extends Activity {
         } catch (RuntimeException e) {
             Log.w(TAG, "could not draw the button: " + e.getClass().getSimpleName());
         }
+        Log.i(TAG, "widget assigned, plays on " + WidgetTarget.kind(target));
         setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId));
         finish();
     }
@@ -111,6 +197,8 @@ public class ButtonWidgetConfigActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("widgetId", widgetId);
+        state.putString("target", target);
+        state.putString("targetName", targetName);
     }
 
     private void showMessage(String text) {

@@ -63,6 +63,40 @@
                 android:textColor="#F0FFFFFF"
                 android:textSize="9sp"
                 android:visibility="gone" />
+            <!-- A speaker widget's destination (WidgetTarget): a small pill over the cover's top
+                 corner, white on a dark scrim so it reads on any cover in light or dark. Gone
+                 for a phone widget, so its layout is the same as before. -->
+            <LinearLayout
+                android:id="@+id/playlist_target_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_margin="3dp"
+                android:background="@drawable/widget_target_badge"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="3dp"
+                android:paddingEnd="4dp"
+                android:paddingVertical="1dp"
+                android:visibility="gone">
+                <ImageView
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:src="@drawable/daylight_ic_speaker"
+                    android:tint="#F0FFFFFF" />
+                <TextView
+                    android:id="@+id/playlist_target_name"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:maxWidth="64dp"
+                    android:textColor="#F0FFFFFF"
+                    android:textSize="9sp" />
+            </LinearLayout>
         </FrameLayout>
         <FrameLayout
             android:layout_width="24dp"
