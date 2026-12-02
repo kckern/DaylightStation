@@ -65,6 +65,11 @@ final class DetailLook {
             case "series": noun = n == 1 ? "lecture" : "lectures"; break;
             case "show": noun = n == 1 ? "season" : "seasons"; break;
             case "season": noun = n == 1 ? "episode" : "episodes"; break;
+            // The text library's pages count what they hold (readalong spec 8.2).
+            case "chapter": noun = n == 1 ? "chapter" : "chapters"; break;
+            case "talk": noun = n == 1 ? "talk" : "talks"; break;
+            case "poem": noun = n == 1 ? "poem" : "poems"; break;
+            case "hymn": noun = n == 1 ? "hymn" : "hymns"; break;
             default: noun = n == 1 ? "track" : "tracks";
         }
         String count = n + RowLine.NB + noun;

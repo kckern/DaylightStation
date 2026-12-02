@@ -1104,6 +1104,17 @@ public final class MediaServiceCapability implements Capability {
             nodes = cache.get(BrowseCache.VIDEO_PREFIX + videoKind + "|" + parent, clock.getAsLong(), () -> loadVideo(id, videoKind, pageSize));
         } else if (id.kind == MediaId.Kind.ROOT) {
             nodes = BrowseTree.roots((String) core.settings().get(ROOTS));
+        } else if (id.kind == MediaId.Kind.CONTAINER && BrowseTree.isTextLevel(id.contentId)) {
+            try {
+                nodes = cache.get(parent, clock.getAsLong(), () -> loadText(id));
+            } catch (IllegalArgumentException bad) {
+                throw bad;
+            } catch (Exception unreachable) {
+                // Never read and home away: a kept text collection opens from the phone.
+                JSONObject k = kept().get(id.contentId);
+                if (k == null || (unreachable instanceof MediaApi.Refused && ((MediaApi.Refused) unreachable).status < 500)) throw unreachable;
+                nodes = BrowseTree.keptTracks(k, 0, pageSize);
+            }
         } else if (!BrowseCache.cacheable(id.kind)) {
             nodes = load(id, pageSize);
         } else {
@@ -2643,6 +2654,12 @@ public final class MediaServiceCapability implements Capability {
     private Outcome library(JSONObject request) throws Exception {
         // A caller that names no surface gets audio only (LibraryKinds.visibleIn); the phone names itself.
         final String surface = Json.str(request, "surface");
+        // The text catalog (Read along, readalong spec 8.1) is asked beside the audio libraries;
+        // a home without the route, a failure or a late answer leaves the section out.
+        long askedAt = System.nanoTime();
+        java.util.concurrent.CompletableFuture<JSONObject> textHalf = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try { return textCollectionsOrNone(); } catch (Exception none) { return null; }
+        });
         try {
             JSONObject libraries, plexLibraries = null;
             try {
@@ -2655,6 +2672,16 @@ public final class MediaServiceCapability implements Capability {
                 libraries = plexLibraries = api.libraries();
             }
             JSONArray items = Lookup.libraryRoot(libraries, api.audioSources(), kinds());
+            JSONObject collections = null;
+            try {
+                long leftMs = TEXT_LIBRARY_WAIT_MS - (System.nanoTime() - askedAt) / 1_000_000;
+                collections = textHalf.get(Math.max(0, leftMs), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Exception lateOrFailed) {
+                // Late: left out this time (the answer still lands in the minute cache for the next open).
+                if (lateOrFailed instanceof InterruptedException) Thread.currentThread().interrupt();
+                if (core != null) core.shell().note("MEDIA", "library: the text catalog did not answer in time");
+            }
+            items = Lookup.withReadAlong(items, Lookup.readAlong(collections));
             // Movies and Shows (Phase B1): by the Plex section type, for the phone only. Home not
             // listing its libraries costs the video entries, never the audio ones.
             if (LibraryKinds.visibleIn(surface, LibraryKinds.MOVIES)) {
@@ -2668,9 +2695,44 @@ public final class MediaServiceCapability implements Capability {
             return new Outcome(200, Replies.ok().put("items", items).put("offline", false));
         } catch (Exception unreachable) {
             health.failed(clock.getAsLong());
-            JSONArray items = new JSONArray();
-            for (MediaNode n : BrowseTree.keptNodes(kept().list(), 200, null)) items.put(n.toJson().put("kind", "kept"));
+            // What is kept, the text under Read along (readalong spec 8.3).
+            JSONArray items = Lookup.offlineLibrary(kept().list(), 200);
             return new Outcome(200, Replies.ok().put("items", items).put("offline", true).put("reason", FailureReason.of(unreachable)));
+        }
+    }
+
+    /** How long the library waits for the text catalog beside the audio libraries. */
+    static final long TEXT_LIBRARY_WAIT_MS = 2_500;
+
+    /** Home's text catalog, held a minute (the text-collections op's key); null when home has no such route (404). */
+    private JSONObject textCollectionsOrNone() throws Exception {
+        try {
+            return cache.getJson(BrowseCache.TEXT_PREFIX + "*collections", clock.getAsLong(), api::textCollections);
+        } catch (MediaApi.Refused refused) {
+            if (refused.status == 404) return null;
+            throw refused;
+        }
+    }
+
+    /**
+     * One level of the text library (readalong spec 8.2), read by GET /text/browse rather than
+     * the list route, as browse nodes (BrowseTree.fromTextBrowse): the whole level, no pages.
+     * A failure is thrown, so the minute cache serves the last answer.
+     */
+    private List<MediaNode> loadText(MediaId id) throws Exception {
+        if (id.skip > 0) return new ArrayList<>();   // the whole level came on the first page
+        String path = id.contentId.substring(BrowseTree.TEXT.length());
+        BackendMediaApi.browsePath(path);
+        try {
+            List<MediaNode> nodes = BrowseTree.fromTextBrowse(api.textBrowse(path)).nodes;
+            health.answered();
+            return nodes;
+        } catch (MediaApi.Refused refused) {
+            if (refused.status >= 500) health.failed(clock.getAsLong());
+            throw refused;
+        } catch (java.io.IOException offline) {
+            health.failed(clock.getAsLong());
+            throw offline;
         }
     }
 

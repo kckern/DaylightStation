@@ -398,6 +398,15 @@ public final class BrowseActivity extends Activity {
 
     private boolean detail() { return "level".equals(mode) && MediaKind.detail(kind); }
 
+    /** A level of the text library (readalong spec 8.2): Scripture, a volume, a book, a conference, Hymns, Poems. */
+    private boolean textPage() { return "level".equals(mode) && parent != null && parent.startsWith("c:" + "text:"); }
+
+    /** A scripture book of the text library: its chapters are a number grid (ChapterGrid), not rows. */
+    private boolean textBook() { return "level".equals(mode) && ChapterGrid.isTextBook(parent, kind); }
+
+    /** The Hymns page: the Hymn number field over rows "5 · High on the Mountain Top · 4 min". */
+    private boolean hymnPage() { return "level".equals(mode) && HymnNumber.PAGE.equals(parent); }
+
     /** A Movies or Shows page or level (Phase B1): library-movies, library-shows, show, season, movie, episode. */
     private boolean video() { return "level".equals(mode) && MediaKind.isVideo(kind); }
 
@@ -456,7 +465,7 @@ public final class BrowseActivity extends Activity {
             countLine.setPadding(dp(8), 0, 0, 0);
             statusRow.addView(countLine, new LinearLayout.LayoutParams(-2, -2));
             column.addView(statusRow, new LinearLayout.LayoutParams(-1, -2));
-            if (MediaKind.listsRows(kind) && !MediaKind.aboutPerson(kind)) {
+            if (MediaKind.listsRows(kind) && !MediaKind.aboutPerson(kind) && !textBook()) {
                 countRule = new View(this);
                 countRule.setBackgroundColor(t.outline);
                 column.addView(countRule, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1) / 2)));
@@ -478,10 +487,16 @@ public final class BrowseActivity extends Activity {
         // A page of numbered parts is one column of compact lines; any other list takes the
         // columns that fit. Flat items reach into the page margin by their own padding, so their
         // words line up with the header while their ripple runs to the edge on a phone.
-        results = new AdaptiveGrid(this, ROW_MIN_DP, detail() && isPartPage(kind) ? 1 : ROW_MAX_COLUMNS).rowGap(0);
         LinearLayout.LayoutParams resultsLp = new LinearLayout.LayoutParams(-1, -2);
-        resultsLp.setMarginStart(-dp(ListItem.FLAT_INSET_DP));
-        resultsLp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
+        if (textBook()) {
+            // A scripture book's chapters: as many 56 dp cells as fit across, numbers only (readalong spec 8.2).
+            results = new AdaptiveGrid(this, ChapterGrid.CELL_DP, 64).gutter(Space.S).rowGap(Space.S);
+            resultsLp.topMargin = dp(Space.S);
+        } else {
+            results = new AdaptiveGrid(this, ROW_MIN_DP, detail() && isPartPage(kind) ? 1 : ROW_MAX_COLUMNS).rowGap(0);
+            resultsLp.setMarginStart(-dp(ListItem.FLAT_INSET_DP));
+            resultsLp.setMarginEnd(-dp(ListItem.FLAT_INSET_DP));
+        }
         column.addView(results, resultsLp);
         keyed = new net.kckern.daylight.shellkit.KeyedRows<>(results, new net.kckern.daylight.shellkit.KeyedRows.Rows<JSONObject>() {
             @Override public String key(JSONObject n) { return n.optString("id"); }
@@ -506,7 +521,8 @@ public final class BrowseActivity extends Activity {
         // its title, by-line and cover come from home's info.
         // An album's too: its artist and year for the by-line ("Rush · 2007"); a book's for its
         // author, whose page the by-line opens.
-        if ((MediaKind.aboutPerson(kind) || "album".equals(MediaKind.normal(kind)) || "book".equals(kind) || (detail() && title.isEmpty()) || (video() && detail())) && "level".equals(mode)) loadAbout();
+        // A text library page has no about (its rows and its row's by-line say what it is).
+        if ((MediaKind.aboutPerson(kind) || "album".equals(MediaKind.normal(kind)) || "book".equals(kind) || (detail() && title.isEmpty()) || (video() && detail())) && "level".equals(mode) && !textPage()) loadAbout();
         prefetchNeighbours();
     }
 
@@ -959,12 +975,14 @@ public final class BrowseActivity extends Activity {
             JSONObject n = items.optJSONObject(i);
             if (n != null) rows.add(n);
         }
+        if (textBook()) refreshTextHeader();
         if (!keyed.show(rows) && !append) return;   // the same answer: nothing is redrawn
         rowViews.clear();
         rowViews.addAll(keyed.views());
         drawStrip();
         refreshCount();
-        if (progressLine != null) loadProgress();
+        if (progressLine != null && !textBook()) loadProgress();
+        if (textPage()) Log.i(TAG, "browse text level " + kind + ": " + rows.size() + " rows" + (offline ? " (offline)" : ""));
         // An artist's album count is the rows once home gives no count of its own.
         if (MediaKind.aboutPerson(kind)) refreshFacts();
     }
@@ -1087,7 +1105,8 @@ public final class BrowseActivity extends Activity {
     /** On a level of 40 rows or more, a strip of the letters present; a tap scrolls to the first row under it. */
     private void drawStrip() {
         azStrip.removeAllViews();
-        if (rows.size() < 40 || detail()) return;
+        // The Hymns page has its Hymn number field instead (its rows are in number order).
+        if (rows.size() < 40 || detail() || hymnPage()) return;
         // Letters in A–Z order whatever order the level comes in (a library may list by date added);
         // each goes to the first row under it.
         java.util.TreeMap<Character, Integer> first = new java.util.TreeMap<>();
@@ -1349,10 +1368,13 @@ public final class BrowseActivity extends Activity {
             headerBox.addView(t.text(this, "Everything the household keeps, by library.", Type.LABEL, t.inkMuted, false));
             return;
         }
+        if (hymnPage()) headerBox.addView(hymnField(), new LinearLayout.LayoutParams(-1, -2));
         if (!detail()) return;
         boolean person = MediaKind.aboutPerson(kind);
         JSONObject cont = about == null ? null : about.optJSONObject("continue");
-        MediaKind.ActionSet set = MediaKind.actions(kind, "book".equals(kind) || cont != null || (video() && VideoHeader.started(about, pageWatched(), rowResumeSec)));
+        // A scripture book is Resume once a chapter is begun, Play before; an audiobook always resumes its place.
+        boolean bookStarted = textBook() ? ChapterGrid.started(rows) : "book".equals(kind);
+        MediaKind.ActionSet set = MediaKind.actions(kind, bookStarted || cont != null || (video() && VideoHeader.started(about, pageWatched(), rowResumeSec)), textBook());
 
         // A person's page while home's about is on its way: the facts, the summary and the
         // Continue row keep their places (no jump when it lands, 2026-11-27).
@@ -1388,7 +1410,7 @@ public final class BrowseActivity extends Activity {
             View held = new View(this);
             headerBox.addView(held, new LinearLayout.LayoutParams(-1, dp(36 + 8)));
         }
-        if (progressLine != null && !rows.isEmpty()) loadProgress();
+        if (progressLine != null && !rows.isEmpty() && !textBook()) loadProgress();
     }
 
     /** Right of a collection's cover: its by-line, a book's progress, the primary, then the icons and ⋮. */
@@ -1408,8 +1430,10 @@ public final class BrowseActivity extends Activity {
             side.addView(facts);
         }
         if ("book".equals(kind)) {
-            // A book: how far in and what is left (filled once its parts are known).
-            progressLine = t.text(this, " ", Type.LABEL, t.inkMuted, false);
+            // A book: how far in and what is left (filled once its parts are known); a scripture
+            // book: its chapters and their time ("22 chapters · 3 h 10 min", readalong spec 8.2).
+            String chapters = textBook() ? ChapterGrid.headerLine(rows) : "";
+            progressLine = t.text(this, chapters.isEmpty() ? " " : chapters, Type.LABEL, t.inkMuted, false);
             progressLine.setPadding(0, dp(2), 0, 0);
             side.addView(progressLine);
         }
@@ -1653,7 +1677,7 @@ public final class BrowseActivity extends Activity {
 
     private void showCount(int n, long totalSec) {
         if (countLine == null) return;
-        String line = DetailLook.countLine(kind, n, totalSec);
+        String line = DetailLook.countLine(countKind(), n, totalSec);
         countLine.setText(line.isEmpty() ? "\u00A0" : line);
     }
 
@@ -2017,6 +2041,11 @@ public final class BrowseActivity extends Activity {
     /** @param searchGroup the search group the row is in, or null on a level */
     private View row(JSONObject n, String searchGroup) {
         if (n.optBoolean("video") && !n.optString("id").startsWith("m:")) return videoRow(n);
+        if ("section".equals(n.optString("kind"))) return sectionHeading(n);
+        if (searchGroup == null && textBook() && n.optString("id").startsWith("p:")) return chapterCell(n);
+        if (searchGroup == null && hymnPage() && n.optInt("number", 0) > 0) {
+            return compactRow(n, n.optInt("number"), kind, MediaKind.textRowMenu(n.optString("kind", "")));
+        }
         final String id = n.optString("id");
         final String name = n.optString("title", "Untitled");
         final String sub = n.optString("subtitle", "");
@@ -2025,13 +2054,16 @@ public final class BrowseActivity extends Activity {
         final boolean playable = n.optBoolean("playable", id.startsWith("p:"));
         final String rowKind = MediaKind.normal(n.optString("kind", ""));
         final String pageKind = searchGroup != null || !"level".equals(mode) ? "" : kind;
-        List<MediaKind.RowAction> menu = searchGroup != null ? MediaKind.searchRowMenu(rowKind, n.optString("textKind", "")) : MediaKind.rowMenu(pageKind);
+        // A row of the text library (a talk, a poem): home's line ("Elder Gary E. Stevenson · 13 min") and its progress.
+        final boolean textRow = searchGroup == null && textPage() && !n.optString("textKind", "").isEmpty();
+        List<MediaKind.RowAction> menu = searchGroup != null ? MediaKind.searchRowMenu(rowKind, n.optString("textKind", ""))
+                : textRow ? MediaKind.textRowMenu(rowKind) : MediaKind.rowMenu(pageKind);
         // An album's tracks, a book's parts, a series' lectures: one compact numbered line each
         // (2026-11-27), no cover again on every row (a compilation's own art too).
-        int part = playable && !browsable && isPartPage(pageKind) ? RowLine.partNumber(rows, id) : 0;
+        int part = playable && !browsable && !textRow && isPartPage(pageKind) ? RowLine.partNumber(rows, id) : 0;
         if (part > 0) return compactRow(n, part, pageKind, menu);
         String pageArtist = pageArtist();
-        final String line = id.startsWith("m:") ? "" : RowLine.of(pageKind, n, pageArtist, bookOf(n));
+        final String line = id.startsWith("m:") ? "" : textRow ? sub : RowLine.of(pageKind, n, pageArtist, bookOf(n));
         boolean playing = isPlayingRow(n);
         ImageView img = new ImageView(this);
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -2043,6 +2075,16 @@ public final class BrowseActivity extends Activity {
         // A list item ROW_DP tall whatever it says: with no second line its name is centred on the cover.
         ListItem row = new ListItem(this, t).leading(img, ROW_COVER_DP).headline(id.startsWith("m:") ? "More" : name);
         if (!line.isEmpty()) row.supporting(line, 1);
+        double heard = n.optDouble("progress", 0);
+        if (textRow && heard > 0 && !Double.isNaN(heard)) {
+            // A thin bar under the words once a talk or poem is begun (readalong spec 8.2).
+            android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(1000);
+            bar.setProgress((int) Math.round(Math.min(1.0, heard) * 1000));
+            bar.setProgressTintList(ColorStateList.valueOf(t.primary));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(t.track));
+            row.below(bar, Math.max(2, dp(2)), Space.XS);
+        }
         // One list-title style: regular weight; bold only for the row that is playing.
         t.style(row.headlineView(), Type.BODY, t.ink, playing && !id.startsWith("m:"));
         row.setTag(R.id.daylight_browse_row_id, id);
@@ -2097,7 +2139,9 @@ public final class BrowseActivity extends Activity {
         ListItem row = new ListItem(this, t).leading(lead, 32).headline(name);
         lead.getLayoutParams().height = playing ? dp(18) : -2;
         t.style(row.headlineView(), Type.BODY, t.ink, playing);
-        TextView length = t.text(this, DetailLook.rowLength(pageKind, seconds), Type.LABEL, t.inkMuted, false);
+        // A hymn's length is home's words ("4 min"), as the row reads "5 · High on the Mountain Top · 4 min".
+        final boolean hymn = hymnPage() && n.optInt("number", 0) > 0;
+        TextView length = t.text(this, hymn ? sub : DetailLook.rowLength(pageKind, seconds), Type.LABEL, t.inkMuted, false);
         length.setFontFeatureSettings("tnum");
         row.trailing(length);
         row.setTag(R.id.daylight_browse_row_id, id);
@@ -2107,9 +2151,112 @@ public final class BrowseActivity extends Activity {
         row.setOnClickListener(v -> play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind), n.optString("textKind", "")));
         attachMenu(row, menu, n);
         UiTelemetry.tag(row, "browse.track");
-        row.describe(DetailLook.rowSpoken(pageKind, number, name, seconds) + (playing ? ", playing" : ""));
+        row.describe((hymn ? "Hymn " + number + ", " + name + (sub.isEmpty() ? "" : ", " + sub) : DetailLook.rowSpoken(pageKind, number, name, seconds))
+                + (playing ? ", playing" : ""));
         row.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return row;
+    }
+
+    // ── the text library (readalong spec 8.2) ───────────────────────────────
+
+    /** The page kind a count line is said in: a text page counts its chapters, talks, poems or hymns. */
+    private String countKind() {
+        if (!textPage()) return kind;
+        for (JSONObject r : rows) {
+            if (!r.optString("id").startsWith("p:")) continue;
+            String tk = r.optString("textKind", "");
+            return "scripture".equals(tk) ? "chapter" : tk.isEmpty() ? kind : tk;
+        }
+        return kind;
+    }
+
+    /** The scripture book header as last drawn (Resume or Play, and its chapters line). */
+    private String textHeaderShown = "";
+
+    /** A scripture book's header follows its rows: Resume once a chapter is begun, and "22 chapters · 3 h 10 min". */
+    private void refreshTextHeader() {
+        String now = ChapterGrid.started(rows) + "|" + ChapterGrid.headerLine(rows);
+        if (now.equals(textHeaderShown)) return;
+        textHeaderShown = now;
+        fillHeader();
+    }
+
+    /** A heading in a list (the library's Read along, a conference session): the whole row, not a tap. */
+    private View sectionHeading(JSONObject n) {
+        TextView h = t.text(this, n.optString("title", ""), Type.TITLE, t.ink, true);
+        h.setPaddingRelative(dp(ListItem.FLAT_INSET_DP), dp(Space.L), dp(ListItem.FLAT_INSET_DP), dp(Space.XS));
+        h.setAccessibilityHeading(true);
+        h.setTag(R.id.daylight_browse_row_id, n.optString("id"));
+        h.setLayoutParams(new AdaptiveGrid.LayoutParams(true));
+        return h;
+    }
+
+    /**
+     * One chapter of a scripture book: its number in a 56 dp cell, filled with the accent once
+     * heard, ringed while in progress (ChapterGrid). A tap plays from it with the rest of the
+     * book queued after it (its id is p:&lt;chapter&gt;|&lt;book&gt;, plan P11).
+     */
+    private View chapterCell(JSONObject n) {
+        final String id = n.optString("id");
+        final String name = n.optString("title", title);
+        final int number = ChapterGrid.number(n, Math.max(0, RowLine.partNumber(rows, id) - 1));
+        final ChapterGrid.State state = ChapterGrid.cellState(n.optDouble("progress", 0));
+        boolean playing = isPlayingRow(n);
+        boolean finished = state == ChapterGrid.State.FINISHED;
+        TextView cell = t.text(this, String.valueOf(number), Type.BODY, finished ? t.onPrimary : t.ink, finished || playing);
+        cell.setGravity(Gravity.CENTER);
+        cell.setFontFeatureSettings("tnum");
+        android.graphics.drawable.GradientDrawable face = DaylightTheme.round(finished ? t.primary : state == ChapterGrid.State.STARTED ? 0x00000000 : t.surface, dp(12));
+        if (state == ChapterGrid.State.STARTED) face.setStroke(dp(2), t.primary);
+        else if (playing) face.setStroke(dp(2), t.ink);
+        cell.setBackground(t.pressable(face));
+        cell.setTag(R.id.daylight_browse_row_id, id);
+        cell.setContentDescription(ChapterGrid.spoken(number, state) + (playing ? ", playing" : ""));
+        cell.setOnClickListener(v -> play(id, false, name, title, art, null, -1, true, n.optString("textKind", "scripture")));
+        UiTelemetry.tag(cell, "browse.chapter");
+        cell.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(ChapterGrid.CELL_DP)));
+        return cell;
+    }
+
+    /** The Hymns page's Hymn number field: numbers only; what is typed scrolls to that hymn. */
+    private View hymnField() {
+        EditText f = new EditText(this);
+        t.style(f, Type.BODY, t.ink, false);
+        f.setHint("Hymn number");
+        f.setInputType(InputType.TYPE_CLASS_NUMBER);
+        f.setSingleLine(true);
+        f.setImeOptions(EditorInfo.IME_ACTION_GO);
+        f.setContentDescription("Hymn number");
+        f.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable e) { scrollToHymn(e.toString()); }
+        });
+        f.setOnEditorActionListener((v, actionId, e) -> {
+            boolean found = scrollToHymn(v.getText().toString());
+            try { UiTelemetry.event("Browse", "browse.hymn_number", new JSONObject().put("found", found)); } catch (Exception never) { }
+            android.view.inputmethod.InputMethodManager im = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (im != null) im.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            return true;
+        });
+        UiTelemetry.tag(f, "browse.hymn_number");
+        return f;
+    }
+
+    /** Scrolls the Hymns page to the hymn whose number is {@code typed}; false when there is none. */
+    private boolean scrollToHymn(String typed) {
+        int i = HymnNumber.indexOf(rows, typed);
+        if (i < 0) return false;
+        String id = rows.get(i).optString("id");
+        for (int c = 0; c < results.getChildCount(); c++) {
+            View v = results.getChildAt(c);
+            if (id.equals(v.getTag(R.id.daylight_browse_row_id))) {
+                final View row = v;
+                scroller.post(() -> scroller.smoothScrollTo(0, Math.max(0, results.getTop() + row.getTop() - dp(Space.S))));
+                return true;
+            }
+        }
+        return false;
     }
 
     /** A row's menu: long-press (with a haptic tick) and TalkBack's "More options for <title>" open its sheet. */
@@ -2175,7 +2322,7 @@ public final class BrowseActivity extends Activity {
     private void openDetail(JSONObject n, String k, String searchGroup) {
         String id = n.optString("id");
         Intent i = new Intent(this, BrowseActivity.class).putExtra("mode", "level").putExtra("parent", id).putExtra("kind", k)
-                .putExtra("title", n.optString("title")).putExtra("subtitle", n.optString("subtitle", "")).putExtra("art", n.optString("artUrl", ""))
+                .putExtra("title", n.optString("title")).putExtra("subtitle", n.optString("byline", n.optString("subtitle", ""))).putExtra("art", n.optString("artUrl", ""))
                 .putExtra(EXTRA_ROW_WATCHED, n.optBoolean("watched")).putExtra(EXTRA_ROW_RESUME, n.optLong("resumeSec", 0));
         List<JSONObject> from = searchGroup != null ? searchGroups.get(searchGroup) : rows;
         String childDefault = searchGroup != null ? k : childKind(kind, id);

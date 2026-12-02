@@ -12,7 +12,8 @@ import java.util.List;
  * chapter, verse, scripture-book (scripture), hymn, poem (readalong spec 10.1; a conference
  * talk is a lecture whose row carries its textKind); talk-speaker, home's list of one
  * speaker's conference talks (a plain list page: no person page, no actions, its talks
- * played from the tapped one in home's order).
+ * played from the tapped one in home's order); collection, a level of the text library
+ * that lists its rows (Scripture, a volume, General Conference, Hymns, Poems: readalong spec 8.2).
  *
  * <p>A detail page's actions are an {@link ActionSet}: one primary action (a filled
  * circular button at the header's edge), at most four secondary icon buttons under the
@@ -57,7 +58,7 @@ final class MediaKind {
         if (kind == null) return "";
         switch (kind) {
             case "books": return "book";
-            case "albums": case "kept": case "tracks": case "collection": return "album";
+            case "albums": case "kept": case "tracks": return "album";
             case "artists": return "artist";
             case "playlists": return "playlist";
             case "talks": return "series";
@@ -95,6 +96,37 @@ final class MediaKind {
                 return new ActionSet(Action.PLAY, Collections.singletonList(Action.PLAY_ON), Collections.emptyList());
             default:
                 return NONE;
+        }
+    }
+
+    /**
+     * A page's actions, and whether the page is a scripture book of the text library
+     * (readalong spec 8.2): its chapters are the grid under the header, so it has no Chapters
+     * button (Play on · Keep · Speed only).
+     */
+    static ActionSet actions(String kind, boolean started, boolean textBook) {
+        ActionSet set = actions(kind, started);
+        if (!textBook || !set.secondary.contains(Action.CHAPTERS)) return set;
+        List<Action> secondary = new java.util.ArrayList<>(set.secondary);
+        secondary.remove(Action.CHAPTERS);
+        return new ActionSet(set.primary, secondary, set.overflow);
+    }
+
+    /**
+     * A text row's press and hold on a page of the text library (readalong spec 8.2): a
+     * chapter, a conference talk (a lecture), a hymn, a poem. The search sheet's verbs without
+     * Go to album (the page is the album) or Copy (no verse was found). Empty for anything else.
+     */
+    static List<RowAction> textRowMenu(String rowKind) {
+        switch (normal(rowKind)) {
+            case "chapter": case "lecture":
+                return Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK);
+            case "hymn":
+                return Arrays.asList(RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON, RowAction.KEEP_TRACK);
+            case "poem":
+                return Arrays.asList(RowAction.PLAY_ON, RowAction.KEEP_TRACK);
+            default:
+                return Collections.emptyList();
         }
     }
 

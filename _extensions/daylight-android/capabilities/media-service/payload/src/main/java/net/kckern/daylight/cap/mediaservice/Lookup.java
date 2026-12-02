@@ -104,13 +104,111 @@ final class Lookup {
         return t.equals("movies") ? 0 : t.equals("tv shows") ? 1 : 2;
     }
 
-    /** {@code root} with {@code video} put in before the first list source (audio libraries, video libraries, lists). */
-    static JSONArray withVideo(JSONArray root, JSONArray video) throws JSONException {
+    /** The kind of a heading entry in the library's first level (Read along): not a row, nothing to open. */
+    static final String SECTION = "section";
+    /** The Read along section's heading (readalong spec 8.1, 12). */
+    static final String READ_ALONG_KEY = "readalong", READ_ALONG_TITLE = "Read along";
+
+    /** The Read along heading: {id: section:readalong, key, title, kind: section}. */
+    static JSONObject readAlongHeading() throws JSONException {
+        return new JSONObject().put("id", SECTION + ":" + READ_ALONG_KEY).put("key", READ_ALONG_KEY)
+                .put("title", READ_ALONG_TITLE).put("kind", SECTION);
+    }
+
+    /**
+     * The Read along section from home's text catalog (GET /queue/catalog/text-collections:
+     * {items:[{id, title, kind, count}]}): the heading, then a row per collection
+     * ({id: c:text:…, title, kind, subtitle: its count in words}). Empty when home has none
+     * (a home without the route answers null): never a heading with nothing under it.
+     */
+    static JSONArray readAlong(JSONObject collections) throws JSONException {
+        JSONArray rows = new JSONArray();
+        JSONArray items = collections == null ? null : collections.optJSONArray("items");
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject c = items.optJSONObject(i);
+            if (c == null) continue;
+            String id = Json.str(c, "id"), title = Json.str(c, "title");
+            if (!BrowseTree.isTextLevel(id) || !ContentId.valid(id) || title.isEmpty()) continue;
+            String kind = BrowseTree.textRowKind(Json.first(Json.str(c, "kind"), "collection"));
+            JSONObject row = new JSONObject().put("id", MediaId.container(id)).put("contentId", id).put("title", title)
+                    .put("kind", kind == null ? "collection" : kind).put("browsable", true).put("playable", false);
+            String line = countWords(id, c.optInt("count", 0));
+            if (!line.isEmpty()) row.put("subtitle", line);
+            rows.put(row);
+        }
+        JSONArray out = new JSONArray();
+        if (rows.length() == 0) return out;
+        out.put(readAlongHeading());
+        for (int i = 0; i < rows.length(); i++) out.put(rows.get(i));
+        return out;
+    }
+
+    /** A text collection's count in words: "5 volumes", "12 conferences", "341 hymns", "3 collections". */
+    static String countWords(String id, int count) {
+        if (count <= 0) return "";
+        String one, many;
+        if (id.startsWith("text:scripture")) { one = "volume"; many = "volumes"; }
+        else if (id.startsWith("text:talk")) { one = "conference"; many = "conferences"; }
+        else if (id.startsWith("text:hymn")) { one = "hymn"; many = "hymns"; }
+        else if (id.startsWith("text:poem")) { one = "collection"; many = "collections"; }
+        else { one = "item"; many = "items"; }
+        return count + " " + (count == 1 ? one : many);
+    }
+
+    /** {@code root} with {@code section} put in before the first list source (spec 8.1: between the audio libraries and the lists). */
+    static JSONArray withReadAlong(JSONArray root, JSONArray section) throws JSONException {
+        if (section == null || section.length() == 0) return root;
         JSONArray out = new JSONArray();
         boolean placed = false;
         for (int i = 0; i < root.length(); i++) {
             JSONObject e = root.getJSONObject(i);
             if (!placed && "lists".equals(e.optString("kind"))) {
+                for (int s = 0; s < section.length(); s++) out.put(section.get(s));
+                placed = true;
+            }
+            out.put(e);
+        }
+        if (!placed) for (int s = 0; s < section.length(); s++) out.put(section.get(s));
+        return out;
+    }
+
+    /** Whether a kept collection is text (readalong): a {@code text:} collection, or one whose tracks carry a textKind. */
+    static boolean keptText(JSONObject kept) {
+        if (kept == null) return false;
+        if (BrowseTree.isTextLevel(kept.optString("contentId"))) return true;
+        JSONArray tracks = kept.optJSONArray("tracks");
+        for (int i = 0; tracks != null && i < tracks.length(); i++) {
+            JSONObject t = tracks.optJSONObject(i);
+            if (t != null && !t.optString("textKind", "").isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The library's first level with no home (readalong spec 8.3): what is kept on this phone,
+     * newest first (kind kept), the text among it under the Read along heading after the rest.
+     * No heading when no text is kept.
+     */
+    static JSONArray offlineLibrary(List<JSONObject> kept, int max) throws JSONException {
+        List<JSONObject> plain = new java.util.ArrayList<>(), text = new java.util.ArrayList<>();
+        for (JSONObject k : kept) (keptText(k) ? text : plain).add(k);
+        JSONArray out = new JSONArray();
+        for (MediaNode n : BrowseTree.keptNodes(plain, max, null)) out.put(n.toJson().put("kind", "kept"));
+        List<MediaNode> textNodes = BrowseTree.keptNodes(text, max, null);
+        if (!textNodes.isEmpty()) {
+            out.put(readAlongHeading());
+            for (MediaNode n : textNodes) out.put(n.toJson().put("kind", "kept"));
+        }
+        return out;
+    }
+
+    /** {@code root} with {@code video} put in before the first list source or section (audio libraries, video libraries, Read along, lists). */
+    static JSONArray withVideo(JSONArray root, JSONArray video) throws JSONException {
+        JSONArray out = new JSONArray();
+        boolean placed = false;
+        for (int i = 0; i < root.length(); i++) {
+            JSONObject e = root.getJSONObject(i);
+            if (!placed && ("lists".equals(e.optString("kind")) || SECTION.equals(e.optString("kind")))) {
                 for (int v = 0; v < video.length(); v++) out.put(video.get(v));
                 placed = true;
             }
