@@ -567,16 +567,19 @@ export const ScriptureResolver = {
    * @param {string} [options.version] - Preferred text version (e.g., 'nirv')
    * @param {Object} [options.defaults] - Per-volume defaults from manifest
    * @param {number} [options.take=20] - Max results
+   * @param {boolean} [options.headingsOnly] - Search the chapter headings only
    * @returns {Array<{localId: string, title: string, volume: string,
    *   matchKind: 'reference'|'book'|'heading', verseId?: number}>} `verseId` only on the
    *   first chapter of a reference that names a verse.
    */
   search(query, dataPath, options = {}) {
-    const { version, defaults = {}, take = 20 } = options;
+    const { version, defaults = {}, take = 20, headingsOnly = false } = options;
     const text = String(query || '').trim();
     if (!text) return [];
 
     const index = buildChapterIndex(dataPath, version, defaults);
+    // The chapter headings alone (they follow the book rows of a book-name match).
+    if (headingsOnly) return searchHeadings(index, text, take).map(r => ({ ...r, matchKind: 'heading' }));
 
     // 1. A full reference (scripture-guide only answers when a chapter is given).
     let ref = null;

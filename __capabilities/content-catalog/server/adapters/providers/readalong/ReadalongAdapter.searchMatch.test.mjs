@@ -20,7 +20,7 @@ const verse = (id, n, text, headings) => ({ verse_id: String(id), verse: String(
 
 // John 3 with a heading and a section note before verse 1, so a verse's block index is not its number.
 const JOHN_3 = [
-  verse(26122, 1, 'There was a man of the Pharisees, named Nicodemus.', { section_title: 'Jesus and Nicodemus', heading: 'Born again' }),
+  verse(26122, 1, 'There was a man of the Pharisees, named Nicodemus.', { section_title: 'Jesus and Nicodemus', heading: 'Born again by faith' }),
   verse(26123, 2, 'The same came to Jesus by night.'),
   verse(26137, 16, 'For God so loved the world, that he gave his only begotten Son.'),
 ];
@@ -50,6 +50,7 @@ beforeAll(() => {
   write(path.join(data, 'scripture/bom/sebom/34541-alma-32.yml'), yaml(ALMA_32));
   write(path.join(data, 'scripture/nt/kjvf/26122-john-3.yml'), yaml(JOHN_3));
   write(path.join(data, 'scripture/bom/sebom/31103-1-nephi-1.yml'), yaml([verse(31103, 1, 'I, Nephi, having been born of goodly parents.')]));
+  write(path.join(data, 'scripture/pgp/lds/42649-articles-of-faith-1.yml'), yaml([verse(42649, 1, 'We believe in God, the Eternal Father.')]));
   write(path.join(data, 'scripture/bom/sebom/36050-3-nephi-1.yml'), yaml([verse(36050, 1, 'Now it came to pass that the ninety and first year.')]));
   write(path.join(data, 'scripture/nt/nirv/26122-john-3.yml'), yaml(JOHN_3));
 
@@ -97,6 +98,14 @@ describe('ReadalongAdapter.search: scripture results say how they matched', () =
     expect(items.map(i => [i.id, i.title, i.metadata.chapters])).toEqual([
       ['text:scripture/bom/1-nephi', '1 Nephi', 1],
       ['text:scripture/bom/3-nephi', '3 Nephi', 1],
+    ]);
+  });
+
+  it('a book-name match leaves chapter headings after the book row', async () => {
+    const items = await search('faith');
+    expect(items.map(i => [i.id, i.metadata.match.kind])).toEqual([
+      ['text:scripture/pgp/articles-of-faith', 'book'],
+      ['readalong:scripture/nt/kjvf/26122', 'heading'],
     ]);
   });
 

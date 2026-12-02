@@ -1063,19 +1063,23 @@ export class ReadalongAdapter {
     if (!resolver?.search) return [];
     const preferredVersion = query.version || query['readalong.version'] || null;
     // A bare book name ("alma", "nephi") is one row per book (spec 10.2), the text:
-    // book container, never its chapters one by one.
+    // book container, never its chapters one by one; chapters whose heading holds the
+    // text follow ("faith": Articles of Faith, then the chapters about faith).
+    let bookRows = [];
     if (typeof resolver.searchBooks === 'function') {
       const books = resolver.searchBooks(query.text, scriptureDataPath, {
         version: preferredVersion, defaults: manifest?.defaults || {},
       });
-      if (books.length) return books.slice(0, take).map(b => this._bookSearchItem(b, manifest));
+      bookRows = books.slice(0, take).map(b => this._bookSearchItem(b, manifest));
     }
+    if (bookRows.length >= take) return bookRows;
     const matches = resolver.search(query.text, scriptureDataPath, {
+      ...(bookRows.length ? { headingsOnly: true } : {}),
       version: preferredVersion,
       defaults: manifest?.defaults || {},
       audioDefaults: manifest?.audioDefaults || {},
       mediaPath: path.join(this._getMediaBasePath('scripture'), 'scripture'),
-      take
+      take: take - bookRows.length
     });
 
     // Resolve each match to a full PlayableItem, all at once: each one
@@ -1087,7 +1091,7 @@ export class ReadalongAdapter {
         return item ? withMatch(item, scriptureMatch(match, item)) : null;
       } catch { return null; /* skip failed items */ }
     }));
-    return resolved.filter(Boolean);
+    return [...bookRows, ...resolved.filter(Boolean)].slice(0, take);
   }
 
   /**
