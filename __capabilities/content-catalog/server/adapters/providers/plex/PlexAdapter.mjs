@@ -33,6 +33,36 @@ const SUBTITLE_METADATA_DEADLINE_MS = 10_000;
 const SUBTITLE_EXTERNAL_TIMEOUT_MS = 15_000;
 const SUBTITLE_EMBEDDED_TIMEOUT_MS = 30_000;
 
+// Media search costs per keystroke (2026-11-30: `/hubs/search?query=ge` ran
+// 35 s twice and later keystrokes queued 10-23 s behind it). The playlist
+// list is one call per minute, not one per keystroke; the section types that
+// decide whether a season search can match are one call per ten minutes.
+const SEARCH_PLAYLISTS_TTL_MS = 60_000;
+const SEARCH_PLAYLISTS_FETCH_DEADLINE_MS = 15_000;
+const SEARCH_SECTION_TYPES_TTL_MS = 10 * 60_000;
+
+function searchAbortError(signal) {
+  const error = new Error('Plex search aborted');
+  error.name = 'AbortError';
+  error.code = 'ABORTED';
+  if (signal?.reason !== undefined) error.cause = signal.reason;
+  return error;
+}
+
+/** `promise`, or an AbortError as soon as `signal` aborts (the promise itself runs on). */
+function untilAborted(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(searchAbortError(signal));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(searchAbortError(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
 /** FNV-1a, 32-bit, hex. Used only to keep sanitising injective — not a hash of anything secret. */
 function fnv1aHex(str) {
   let h = 0x811c9dc5;
@@ -235,6 +265,12 @@ export class PlexAdapter {
   // are kept; the 'plex' fallback on an error is not. Bounded; oldest drop.
   #storagePathCache = new Map();
   #curriculumEnrichment;
+  #clock;
+  // Search caches (see SEARCH_*_TTL_MS). A failed fetch is never cached.
+  #playlistCache = null;      // { fetchedAt, playlists }
+  #playlistFetch = null;      // the one in-flight /playlists/all, shared
+  #sectionTypeCache = null;   // { fetchedAt, types: Map<sectionId, type> }
+  #sectionTypeFetch = null;
 
   /**
    * @param {Object} config
@@ -261,6 +297,7 @@ export class PlexAdapter {
       });
     }
     this.#curriculumEnrichment = deps.curriculumEnrichment || null;
+    this.#clock = typeof deps.clock === 'function' ? deps.clock : () => Date.now();
     this.#httpClient = deps.httpClient;
     this.client = new PlexClient(config, { httpClient: deps.httpClient, logger: config.logger || deps.logger });
     this.host = config.host.replace(/\/$/, '');
@@ -2720,35 +2757,56 @@ export class PlexAdapter {
    * @param {number} [query.ratingMin] - Minimum rating (1-5)
    * @param {number} [query.take] - Limit results
    * @param {number} [query.skip] - Offset for pagination
+   * @param {Object} [options]
+   * @param {AbortSignal} [options.signal] - Cancels every Plex request of this
+   *   search (the browser moved on, or the source deadline fired); the search
+   *   then rejects with an AbortError and logs nothing above debug.
+   * @param {(partial: {items: Array, total: number}) => void} [options.onPartial] -
+   *   Tier 1 hands matching playlists over as soon as they are known, so they
+   *   never wait on the hub search.
    * @returns {Promise<{items: Array, total: number}>}
    */
-  async search(query) {
+  async search(query, { signal, onPartial } = {}) {
     try {
       // Validate that we have a text query (Plex requires search text)
       if (!query.text) {
         return { items: [], total: 0 };
       }
+      if (signal?.aborted) throw searchAbortError(signal);
 
       const tier = query.tier || 1;
+      const limit = query.take || 50;
+      const withSignal = signal ? { signal } : {};
 
       // Build Plex search options
       const rawLibraryId = query.libraryId || query['plex.libraryId'] || undefined;
-      const libraryIds = rawLibraryId ? String(rawLibraryId).split(',').map(s => s.trim()) : [undefined];
+      const libraryIds = rawLibraryId ? String(rawLibraryId).split(',').map(s => s.trim()).filter(Boolean) : [];
 
-      // Execute hub search + playlist search in parallel
-      const [allResults, playlists, seasons] = await Promise.all([
-        Promise.all(
-          libraryIds.map(libId =>
-            this.client.hubSearch(query.text, { limit: query.take || 50, libraryId: libId })
-          )
-        ),
-        this._searchPlaylists(query.text),
-        // The hub has no season hub; a season title ("Ancient Philosophy") is
-        // only findable through the typed search. Never fail the search on it.
-        Promise.resolve(this.client.searchSeasons?.(query.text, { limit: query.take || 50 }))
-          .catch(() => []),
-      ]);
-      let items = allResults.flatMap(r => r.results || []);
+      // ONE hub search. Plex ignores `sectionId` (sections 6 and 12 answered
+      // byte-identical bodies), so a call per library only multiplied the
+      // load; the librarySectionID post-filter below does the scoping.
+      const hubSearch = this.client.hubSearch(query.text, {
+        limit,
+        ...(libraryIds.length === 1 && { libraryId: libraryIds[0] }),
+        ...withSignal,
+      });
+      // Playlists answer from a cached list and must not wait on the hub.
+      const playlistSearch = this._searchPlaylists(query.text, withSignal).then((playlists) => {
+        if (tier === 1 && playlists.length > 0 && onPartial && !signal?.aborted) {
+          try { onPartial({ items: playlists, total: playlists.length }); } catch { /* the consumer's problem, not the search's */ }
+        }
+        return playlists;
+      });
+      // The hub has no season hub; a season title ("Ancient Philosophy") is
+      // only findable through the typed search. Never fail the search on it,
+      // and skip it where no season can match (see #seasonSearchCanMatch).
+      const seasonSearch = this.#seasonSearchCanMatch(query, tier, libraryIds)
+        ? Promise.resolve(this.client.searchSeasons?.(query.text, { limit, ...withSignal })).catch(() => [])
+        : Promise.resolve([]);
+
+      const [hub, playlists, seasons] = await Promise.all([hubSearch, playlistSearch, seasonSearch]);
+      if (signal?.aborted) throw searchAbortError(signal);
+      let items = hub?.results || [];
       const knownKeys = new Set(items.map(i => String(i.ratingKey)));
       items = [...(seasons || []).filter(s => !knownKeys.has(String(s.ratingKey))), ...items];
 
@@ -2797,13 +2855,13 @@ export class PlexAdapter {
         // collection itself (one lookup per tag) unless the caller's surface
         // excludes collections. A mediaType filter already drops them above.
         if (topLevelTypes.includes('collection') && !query.mediaType) {
-          let tags = allResults.flatMap(r => r.collectionTags || []);
+          let tags = hub?.collectionTags || [];
           if (rawLibraryId) {
             const allowedIds = new Set(libraryIds);
             tags = tags.filter(t => allowedIds.has(String(t.librarySectionID)));
           }
           const known = new Set(items.map(i => String(i.ratingKey)));
-          const resolved = await this._resolveCollectionTags(tags);
+          const resolved = await this._resolveCollectionTags(tags, withSignal);
           items = [...resolved.filter(c => !known.has(String(c.ratingKey))), ...items];
         }
         const filtered = items.filter(item => topLevelTypes.includes(item.type));
@@ -2876,12 +2934,82 @@ export class PlexAdapter {
         total: filteredItems.length
       };
     } catch (err) {
+      if (signal?.aborted) {
+        this.logger.debug?.('plex.search.aborted', { reason: String(signal.reason?.message ?? signal.reason ?? 'aborted') });
+        throw searchAbortError(signal);
+      }
       this.logger.error?.('plex.search.exception', {
         error: err.message,
         stack: err.stack,
       });
       return { items: [], total: 0 };
     }
+  }
+
+  /**
+   * Whether the typed season search (`/search?type=3`, unscoped: Plex runs it
+   * across every library) can add anything. It cannot when:
+   * - the caller filters to a non-video mediaType (seasons are video);
+   * - a tier-1 caller's surface (`tier1AllowedTypes`) has no seasons;
+   * - the scope names libraries and every one of them is known (from the
+   *   cached section list) to be a non-TV library: the post-filter would drop
+   *   every season anyway.
+   * When section types are not cached yet it answers true (search as before)
+   * and warms the cache in the background; a keystroke never waits on it.
+   * @returns {boolean}
+   */
+  #seasonSearchCanMatch(query, tier, libraryIds) {
+    if (query.mediaType && query.mediaType !== 'video') return false;
+    if (tier === 1 && Array.isArray(query.tier1AllowedTypes) && query.tier1AllowedTypes.length > 0
+      && !query.tier1AllowedTypes.includes('season')) return false;
+    if (libraryIds.length === 0) return true;
+    const types = this.#knownSectionTypes();
+    if (!types) return true;
+    return !libraryIds.every((id) => types.has(String(id)) && types.get(String(id)) !== 'show');
+  }
+
+  /** Cached section id -> type, or null while unknown (a refresh starts in the background). */
+  #knownSectionTypes() {
+    const now = this.#clock();
+    const fresh = this.#sectionTypeCache && now - this.#sectionTypeCache.fetchedAt < SEARCH_SECTION_TYPES_TTL_MS;
+    if (!fresh && !this.#sectionTypeFetch) {
+      this.#sectionTypeFetch = Promise.resolve()
+        .then(() => this.client.getLibrarySections())
+        .then((data) => {
+          const types = new Map((data?.MediaContainer?.Directory || []).map((d) => [String(d.key), d.type]));
+          this.#sectionTypeCache = { fetchedAt: now, types };
+        })
+        .catch((error) => {
+          this.logger.debug?.('plex.search.section-types.unavailable', { error: error?.message });
+        })
+        .finally(() => { this.#sectionTypeFetch = null; });
+    }
+    return this.#sectionTypeCache?.types ?? null;
+  }
+
+  /**
+   * Every playlist, from a cache of SEARCH_PLAYLISTS_TTL_MS. Concurrent
+   * keystrokes share one in-flight fetch, which no single caller's abort can
+   * cancel (the others still want it); each caller stops waiting on its own
+   * signal instead. A failed fetch is not cached.
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Array>} raw playlist metadata
+   */
+  #allPlaylists(signal) {
+    const now = this.#clock();
+    if (this.#playlistCache && now - this.#playlistCache.fetchedAt < SEARCH_PLAYLISTS_TTL_MS) {
+      return Promise.resolve(this.#playlistCache.playlists);
+    }
+    if (!this.#playlistFetch) {
+      this.#playlistFetch = this.client.getContainer('/playlists/all', { deadline: { timeoutMs: SEARCH_PLAYLISTS_FETCH_DEADLINE_MS } })
+        .then((data) => {
+          const playlists = data?.MediaContainer?.Metadata || [];
+          this.#playlistCache = { fetchedAt: now, playlists };
+          return playlists;
+        })
+        .finally(() => { this.#playlistFetch = null; });
+    }
+    return untilAborted(this.#playlistFetch, signal);
   }
 
   /**
@@ -2992,14 +3120,14 @@ export class PlexAdapter {
   /**
    * Search playlists by title
    * @param {string} searchText - Text to search for
+   * @param {{ signal?: AbortSignal }} [options]
    * @returns {Promise<ListableItem[]>}
    * @private
    */
-  async _searchPlaylists(searchText) {
+  async _searchPlaylists(searchText, { signal } = {}) {
     try {
       const searchLower = searchText.toLowerCase();
-      const data = await this.client.getContainer('/playlists/all');
-      const playlists = data.MediaContainer?.Metadata || [];
+      const playlists = await this.#allPlaylists(signal);
 
       return playlists
         .filter(p => andFold(p.title).includes(andFold(searchLower)))
@@ -3019,6 +3147,7 @@ export class PlexAdapter {
           }
         }));
     } catch (err) {
+      if (signal?.aborted) throw searchAbortError(signal);
       this.logger.error?.('plex.searchPlaylists.exception', {
         error: err.message,
         stack: err.stack,
@@ -3035,10 +3164,11 @@ export class PlexAdapter {
    * matched on the collection's `index` == tag id. A tag whose collection
    * cannot be found is dropped, never invented.
    * @param {Array<{id: string, tag: string, librarySectionID: number|string, librarySectionTitle: string|null}>} tags
+   * @param {{ signal?: AbortSignal }} [options] - an abort stops the lookups (no warn per tag)
    * @returns {Promise<Array<Object>>} hub-result-shaped items of type 'collection'
    * @private
    */
-  async _resolveCollectionTags(tags) {
+  async _resolveCollectionTags(tags, { signal } = {}) {
     const MAX_COLLECTION_TAGS = 5;
     const seen = new Set();
     const unique = [];
@@ -3052,7 +3182,8 @@ export class PlexAdapter {
     for (const t of unique.slice(0, MAX_COLLECTION_TAGS)) {
       try {
         const data = await this.client.getContainer(
-          `/library/sections/${encodeURIComponent(t.librarySectionID)}/collections?title=${encodeURIComponent(t.tag)}`
+          `/library/sections/${encodeURIComponent(t.librarySectionID)}/collections?title=${encodeURIComponent(t.tag)}`,
+          ...(signal ? [{ signal }] : []),
         );
         const candidates = data?.MediaContainer?.Metadata || [];
         const match = candidates.find(c => c.index != null && String(c.index) === String(t.id))
@@ -3076,6 +3207,7 @@ export class PlexAdapter {
           librarySectionID: t.librarySectionID,
         });
       } catch (err) {
+        if (signal?.aborted) throw searchAbortError(signal);
         this.logger.warn?.('plex.search.collection-tag.lookup-failed', {
           tagId: t.id, tag: t.tag, librarySectionID: t.librarySectionID, error: err.message,
         });

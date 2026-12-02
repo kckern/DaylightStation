@@ -127,7 +127,8 @@ export class HttpClient extends IHttpClient {
     const fetchOptions = {
       method,
       headers,
-      timeout: options.timeout
+      timeout: options.timeout,
+      callerSignal: options.signal
     };
 
     if (body !== null) {
@@ -138,10 +139,15 @@ export class HttpClient extends IHttpClient {
     return this.#parseResponse(response, options.jsonReviver);
   }
 
-  async #fetchWithTimeout(url, options) {
+  async #fetchWithTimeout(url, { callerSignal, ...options }) {
     const timeout = options.timeout || this.#defaultTimeout;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
+    // A caller's signal (a cancelled search, a request deadline) aborts the
+    // fetch too; it used to be dropped, leaving only this client's timeout.
+    const abortFromCaller = () => controller.abort(callerSignal.reason);
+    if (callerSignal?.aborted) abortFromCaller();
+    else callerSignal?.addEventListener?.('abort', abortFromCaller, { once: true });
 
     try {
       this.#logger.debug?.('http.request', { method: options.method, url });
@@ -159,7 +165,8 @@ export class HttpClient extends IHttpClient {
 
       return response;
     } catch (error) {
-      this.#logger.error?.('http.error', {
+      // The caller cancelled: expected, not an error line.
+      this.#logger[callerSignal?.aborted ? 'debug' : 'error']?.('http.error', {
         method: options.method,
         url,
         error: error.message
@@ -167,6 +174,7 @@ export class HttpClient extends IHttpClient {
       throw HttpError.fromNetworkError(error);
     } finally {
       clearTimeout(timeoutId);
+      callerSignal?.removeEventListener?.('abort', abortFromCaller);
     }
   }
 

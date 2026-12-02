@@ -312,6 +312,20 @@ lower-scored copy of the same id. A miss or 404 is silent (no warning); real
 lookup errors surface as warnings. Logged as `content-query.direct-id.matched`,
 `.hit` and `.miss`.
 
+**Cancellation and cost.** Every keystroke opens a stream and abandons the
+last one, so the route gives each search an abort signal and aborts it when
+the client disconnects or the 30 s stream deadline fires. The signal reaches
+each source's search (`ContentCatalog.search(source, query, { signal, onPartial })`)
+and, for Plex, every HTTP request the search makes; a source past its own
+budget (`adapterTimeoutMs` / `sourceTimeoutsMs`) is aborted too, not only
+abandoned. Cancelled requests log at debug, never as errors. A source may send
+an early batch through `onPartial`: it streams as a `results` event with the
+source still listed in `pending`, and the final batch leaves out what was
+already sent (Plex sends matching playlists before its hub search answers).
+`content-query.searchStream.complete` is logged once per search, in a
+`finally`, with `sourceTimings`; a search that did not finish adds
+`aborted: true` and `pending: [sources]`.
+
 **App behavior requirement:** the app MUST use `/stream` for live search.
 
 #### `GET /api/v1/media/config`
