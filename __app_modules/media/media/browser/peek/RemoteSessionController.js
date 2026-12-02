@@ -116,8 +116,8 @@ export function createRemoteSessionController({
     // A new item (the item intent's close, or any other change): the old
     // item's seek, tracks and quality intents end with no words. Play/pause
     // and volume belong to the screen, not the item, and stay (Review Focus 4).
-    const itemKey = snap.currentItem
-      ? `${snap.currentItem.queueItemId ?? ''}|${snap.currentItem.contentId ?? ''}` : null;
+    const current = itemOf(snap);
+    const itemKey = current ? `${current.queueItemId ?? ''}|${current.contentId ?? ''}` : null;
     if (lastItemKey !== undefined && itemKey !== lastItemKey) {
       held = null;
       for (const control of ITEM_SCOPED_CONTROLS) store.reset(deviceId, control);

@@ -177,6 +177,14 @@ describe('CONTROL_SPECS.item (Next, Previous, a jump, Play now)', () => {
     config: { repeat: 'off', shuffle: false },
   });
 
+  it('reads the queue item from the current row when currentItem carries none (a real screen)', () => {
+    const bare = { ...at(1), currentItem: { contentId: 'plex:2', title: 'Two' } };
+    expect(spec.read(bare)).toEqual({ queueItemId: 'q2', contentId: 'plex:2', title: 'Two' });
+    // A row of other content is not taken for it.
+    const other = { ...at(1), currentItem: { contentId: 'plex:9', title: 'Nine' } };
+    expect(spec.read(other)).toEqual({ queueItemId: null, contentId: 'plex:9', title: 'Nine' });
+  });
+
   it('reads the current item by queue item, content and title', () => {
     expect(spec.read(at(1))).toEqual({ queueItemId: 'q2', contentId: 'plex:2', title: 'Two' });
     expect(spec.read({ currentItem: null })).toBeNull();

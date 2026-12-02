@@ -97,8 +97,12 @@ export function PeekPanel({ deviceId }) {
   );
 
   // While a Next / Previous / jump is open the hero is the item asked for:
-  // its queue entry when known, else its title alone.
-  const asked = itemIntent?.showIntent ? itemIntent.value : null;
+  // its queue entry when known, else its title alone. When neither is known
+  // (a shuffled Next) the hero stays on the current item and the status line
+  // says "Starting the next item on <screen>…".
+  const asked = itemIntent?.showIntent && (itemIntent.value?.title || itemIntent.value?.queueItemId)
+    ? itemIntent.value : null;
+  const askedUnknown = itemIntent?.showIntent === true && !asked;
   const heroIndex = shownQueueIndex(snap, itemIntent);
   const heroEntry = heroIndex >= 0 ? snap?.queue?.items?.[heroIndex] ?? null : null;
   const shownItem = asked
@@ -193,10 +197,11 @@ export function PeekPanel({ deviceId }) {
           <Text
             size="sm"
             className="peek-status np-where"
+            data-testid="peek-status"
             data-pending={statePending || itemPending ? 'true' : undefined}
           >
             {/* The screen is named once, in the header; the state is a word. */}
-            {itemWords ?? (shownItem ? (playbackStateLabel(snap?.state) || 'Waiting') : statusLine)}
+            {itemWords ?? (askedUnknown ? itemCue : null) ?? (shownItem ? (playbackStateLabel(snap?.state) || 'Waiting') : statusLine)}
           </Text>
           {itemCue && <span className="media-sr-only" role="status" data-testid="peek-item-cue">{itemCue}</span>}
           {snap?.currentItem && (

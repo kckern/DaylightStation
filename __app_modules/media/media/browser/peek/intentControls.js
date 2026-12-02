@@ -85,13 +85,22 @@ export function sleepMatches(actual, target) {
 
 // ── The item (Next, Previous, a queue jump, the countdown's Play now) ──────
 
-/** The current item as the item intent compares it, null when nothing is current. */
+/**
+ * The current item as the item intent compares it, null when nothing is
+ * current. A screen publishes `currentItem` without its queueItemId
+ * (playerSessionBridge's normalizePlayableItem), so it is read from the
+ * current queue row when that row holds the same content.
+ */
 export function itemOf(snap) {
   if (!snap) return undefined;
   const item = snap.currentItem;
   if (!item) return null;
+  const own = typeof item.queueItemId === 'string' && item.queueItemId ? item.queueItemId : null;
+  const row = Array.isArray(snap.queue?.items) ? snap.queue.items[snap.queue.currentIndex] : null;
+  const fromRow = row && row.contentId === item.contentId && typeof row.queueItemId === 'string' && row.queueItemId
+    ? row.queueItemId : null;
   return {
-    queueItemId: typeof item.queueItemId === 'string' && item.queueItemId ? item.queueItemId : null,
+    queueItemId: own ?? fromRow,
     contentId: item.contentId ?? null,
     title: item.title ?? item.contentId ?? null,
   };

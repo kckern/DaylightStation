@@ -47,9 +47,11 @@ const CONTROLS = {
   sleepTimer: null, sleepResume: null, countdown: null, endOfQueueStatus: null, notes: [],
 };
 
-const snap = ({ index = 0, current = {}, controls = {}, state = 'playing' } = {}) => ({
+// `bare`: the shape a real screen publishes (playerSessionBridge's
+// normalizePlayableItem): currentItem carries no queueItemId.
+const snap = ({ index = 0, current = {}, controls = {}, state = 'playing', bare = false } = {}) => ({
   sessionId: 's1', state, position: 30,
-  currentItem: { ...ITEMS[index], duration: 600, ...current },
+  currentItem: (({ queueItemId, ...rest }) => (bare ? rest : { queueItemId, ...rest }))({ ...ITEMS[index], duration: 600, ...current }),
   queue: { items: ITEMS, currentIndex: index, upNextCount: 0 },
   config: { shuffle: false, repeat: 'off', volume: 50, playbackRate: 1 },
   controls: { ...CONTROLS, ...controls },
@@ -244,6 +246,45 @@ describe('A new item (Review Focus 4)', () => {
     expect(reset).toHaveBeenCalledWith('office', 'quality');
     // Open play/volume intents stay.
     expect(intents.view('office', 'playState').showIntent).toBe(true);
+  });
+});
+
+describe('A real screen: currentItem without a queueItemId', () => {
+  beforeEach(() => { world.store.receive({ deviceId: 'office', snapshot: snap({ bare: true }), ts: iso(T0) }); });
+
+  it('Next steps from the queue row and closes on the next item', async () => {
+    ctl.transport.skipNext();
+    expect(intents.view('office', 'item').value).toMatchObject({ queueItemId: 'q2', fromQueueItemId: 'q1' });
+    await ack('cmd-1', T0 + 5);
+    await report({ index: 1, bare: true }, T0 + 600);
+    expect(intents.view('office', 'item').state).toBe('idle');
+  });
+
+  it('a jump closes on the row asked for, not contradicted', async () => {
+    ctl.queue.jump('q4');
+    await ack('cmd-1', T0 + 5);
+    await report({ index: 3, bare: true }, T0 + 600);
+    expect(intents.view('office', 'item').state).toBe('idle');
+  });
+
+  it('Play now closes on the countdown next', async () => {
+    const COUNTDOWN = { seconds: 10, endsAt: iso(T0 + 7000), remainingSeconds: 7, next: { contentId: 'plex:2', title: 'Two', queueItemId: 'q2' } };
+    world.store.receive({ deviceId: 'office', snapshot: snap({ bare: true, controls: { countdown: COUNTDOWN } }), ts: iso(T0 + 1) });
+    ctl.sessionControls.startNextNow();
+    expect(intents.view('office', 'item').value).toMatchObject({ queueItemId: 'q2', fromQueueItemId: 'q1' });
+    await ack('cmd-1', T0 + 5);
+    await report({ index: 1, bare: true }, T0 + 600);
+    expect(intents.view('office', 'item').state).toBe('idle');
+  });
+
+  it('a new queue row of the same content still resets the old seek', async () => {
+    // The same content queued twice: the screen moves to the second row.
+    const twice = (s) => ({ ...s, queue: { ...s.queue, items: s.queue.items.map((it) => (it.queueItemId === 'q2' ? { ...it, contentId: 'plex:1' } : it)) } });
+    act(() => { world.store.receive({ deviceId: 'office', snapshot: twice(snap({ bare: true })), ts: iso(T0 + 2) }); });
+    ctl.transport.seekAbs(300);
+    await ack('cmd-1', T0 + 5);
+    act(() => { world.store.receive({ deviceId: 'office', snapshot: twice(snap({ index: 1, bare: true, current: { contentId: 'plex:1', title: 'One' } })), ts: iso(T0 + 200) }); });
+    expect(intents.view('office', 'seek').state).toBe('idle');
   });
 });
 

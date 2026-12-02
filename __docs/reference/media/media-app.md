@@ -279,7 +279,9 @@ send, words })`; adopting another control is that call plus its tolerance.
     change what happens when the queue ends".
   - **The item: Next, Previous, a queue jump and the countdown's Play now**
     (`item`: `{ queueItemId|null, contentId, title, fromQueueItemId,
-    fromContentId }`, read from `snapshot.currentItem`). The item asked for
+    fromContentId }`, read from `snapshot.currentItem`; a screen publishes
+    it without a queueItemId, so that is taken from the current queue row
+    when the row holds the same content). The item asked for
     shows at once: the handle's and the Remote's title (art and subtitle too
     when its queue entry is known), "Now" on its queue row (the list itself
     stays on the reported item, so rows do not jump), and the bar's
@@ -288,7 +290,9 @@ send, words })`; adopting another control is that call plus its tolerance.
     `session/advancement.js` advances: its published plan, an Up Next item,
     else the next in the list, wrapping only under repeat all; Previous never
     wraps). A shuffled Next without a plan cannot be known: its target is
-    null and it is met by any item but the one it stepped from. It closes on
+    null and it is met by any item but the one it stepped from; the Remote's
+    hero then stays on the current item and its status line says "Starting
+    the next item on Office…". It closes on
     the queue item asked for, so a duration or picture arriving for the old
     item never closes it (the old status overlay did). **A second Next steps
     from the first**: from its target when known, else from the item the

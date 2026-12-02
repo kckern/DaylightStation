@@ -334,6 +334,27 @@ describe('PeekPanel Stop feedback (STEER.3a/AC3)', () => {
 });
 
 describe('PeekPanel item intent (M10)', () => {
+  it('a Next whose item cannot be known keeps the current hero and says it is starting the next item', async () => {
+    const { createIntentStore } = await import('../peek/intent.js');
+    const { CONTROL_SPECS } = await import('../peek/intentControls.js');
+    const { PeekContext } = await import('../peek/PeekContext.js');
+    const fleet = { getEntry: () => ({ snapshot: state.snapshot }), subscribeDevice: () => () => {} };
+    let now = 1_000_000;
+    const intents = createIntentStore({ fleetStore: fleet, nameOf: () => 'Office TV', nowFn: () => now, setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    render(<PeekContext.Provider value={{ intents }}><PeekTestProviders /></PeekContext.Provider>);
+    act(() => {
+      intents.open('tv-1', 'item', {
+        ...CONTROL_SPECS.item,
+        value: { queueItemId: null, contentId: null, title: null, fromQueueItemId: 'q1', fromContentId: 'plex:arrival' },
+        send: () => new Promise(() => {}),
+      });
+    });
+    expect(screen.getByTestId('peek-item-title')).toHaveTextContent('Arrival');
+    act(() => { now += 400; intents.refresh('tv-1'); });
+    expect(screen.getByTestId('peek-status')).toHaveTextContent('Starting the next item on Office TV…');
+    intents.destroy();
+  });
+
   it('the hero shows the item asked for at once, and the words when the screen stayed', async () => {
     const { createIntentStore } = await import('../peek/intent.js');
     const { CONTROL_SPECS } = await import('../peek/intentControls.js');
