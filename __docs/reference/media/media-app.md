@@ -2349,6 +2349,31 @@ dispatch while browsing, peek one device while local plays and a second
 dispatch is in flight. There are no modal "now casting…" states; long-running
 operations surface in the dock tray and the user keeps working.
 
+### Filter rehearsal (Remote, 2026-12-01)
+
+When the screen a Remote steers is filtering the film it plays, the Remote shows a **Filter rehearsal** panel:
+the film's filtered parts (the ones that act; start time, effect), so a grown-up can see them on the real
+screen. Look-only except for the flag. The screen publishes `snapshot.filter`
+(`{ contentId, on, profile, level, part }`, see media-app-technical.md) from the Media video presentation; the
+panel shows only while `filter.on` is true and `filter.contentId` is the same title as `currentItem.contentId`.
+
+- **Jump.** A part row or **Next** seeks the TV to 4 s before the part. **Replay** goes back to the part in hand.
+  **Start over** forgets what this browser checked. Keys, only while focus is inside the panel (the Media app has
+  keys of its own): Enter jump, N next, R replay, F flag.
+- **Checked.** A part is checked once the live position passes its end, counted only after the position has been seen
+  at or just before the jump target (the seek itself is not a pass; checks read the live position). Checks are kept per film in this browser (`media.cf-rehearsal.<ratingKey>` in local
+  storage), never on the server.
+- **Copy.** The screen's `part` against the review's `copyPart`: unconfirmed ("Copy unconfirmed") when the screen
+  does not say, mismatch ("This screen is playing a different copy; times may not line up", which also blocks
+  the flag), else silent.
+- **Flag.** A signed-in grown-up flags the part in hand's timing; the row reads flagged and **Undo** removes it
+  (rules in [content-filter.md](../core/content-filter.md), "TV rehearsal flags"). Without a grown-up token the button asks
+  to sign in (an in-panel sign-in dialog). The flag is blocked, with the reason shown, while the list is being
+  rebuilt, a refine runs, the copy mismatches, or nobody is signed in. A part waiting for redo reads "Waiting for redo".
+- **Reads.** One review read per film (and on **Reload the list**), never a poll; failure shows **Try again**.
+  Log events: `content_filter.rehearsal.opened`, `.jump`, `.checked`, `.flagged`, `.unflagged`, `.flag-failed`,
+  `.load-failed` (app `media`); the screen logs `content-filter.screen-state.published`.
+
 ### Remote control feels local
 
 Every remote command takes a network round trip before the device's

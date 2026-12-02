@@ -3310,6 +3310,24 @@ their faces. Absent means nobody declared.
   would be dropped (`ClientIngressService`), and browser `currentItem` keeps
   only six fields — which is why `audience` lives here.
 
+**`filter`** (optional) — whether the screen is filtering the film it plays, so
+the Remote can offer the content-filter rehearsal.
+
+```json
+{ "contentId": "plex:<ratingKey>", "on": true, "profile": "<profile name>" | null,
+  "level": "none" | "machine" | "parent", "part": "<plex part id>" | null }
+```
+
+- `contentId` is exactly what the session bridge reports as `currentItem.contentId`
+  (`playableContentId`); the Remote shows the rehearsal only when they match.
+- Validated by `validateFilterState` (`shared/contracts/media/shapes.mjs`) inside
+  `validateSessionSnapshot`. Absent while the film's filter data loads (the last state
+  stands) and when the title has none.
+- **Who fills it:** the Media video presentation sets it on the device store
+  (`__capabilities/playback/browser/sessions/deviceFilterState.js`, `getDeviceFilterStore`);
+  `createRegistrySessionSource` attaches it to every snapshot and re-publishes only when it
+  actually changes. See media-app.md, "Filter rehearsal".
+
 **`config.playbackRate`** is the rate the screen's media element actually
 plays at (the Player's effective rate: a remote's `rate`, else the item's or
 queue's own, else 1). A remote shows it as the current speed and sets it with

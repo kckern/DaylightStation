@@ -761,6 +761,14 @@ Check them with `_msg:~"content-filter.review-playback" AND _time:1d`.
 
 Review clips (above) still play inside part windows in every mode.
 
+## Flagged on TV (2026-12-01)
+
+A part a grown-up flagged from the Media remote's TV rehearsal reads **Flagged on TV** (a flag glyph, tone redo;
+hover shows the screen it came from). It is the redo state plus `verdict.source === 'rehearsal'` (`tvFlagged`,
+`reviewScope.js`). In the list it is always open, whatever the scope hides, and sorts **first**, whether the order
+is by film or by status; the other rows keep their order. The review's missing line reads "N part(s) flagged on TV"
+until each is looked at and re-ruled; sign-off stays blocked. Undo from the TV puts the earlier mark back.
+
 ## Observability
 
 Every event is `content_filter.review.<name>`, logged by the review station (frontend, `context.app`

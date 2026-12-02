@@ -1190,6 +1190,35 @@ Moved to [content-filter-review-page.md](./content-filter-review-page.md): layou
 the effect and part menus, the timing strip (drafts, I / O, neighbours), the timeline, the bleep volume panel and
 per-cue level, and the review station keys.
 
+### TV rehearsal flags (2026-12-01)
+
+The Media app's Remote can rehearse a film on the screen that plays it (see
+[media-app.md](../media/media-app.md), "Filter rehearsal"). A signed-in grown-up flags a part whose timing is
+off; the flag is an ordinary review mark with extra fields, written through the same
+`PUT /:rk/review/:rowId` and `DELETE /:rk/review/:rowId` routes.
+
+- **The mark.** `source: 'rehearsal'` and `deviceId` (the screen) on a `verdict: 'redo'`, `reason: 'timing'` mark.
+  A rehearsal flag is always a timing redo: any other verdict or reason is refused 400 ("A TV flag is a timing
+  redo."). Also 400: a part that plays (`acts: false`, "nothing to redo"). 409: the audit is stale ("The list is
+  being rebuilt.") or a refine is queued or running ("A refine is running."). The row stays in the review as a
+  redo that waits for the next refine; nothing is re-enabled (a rehearsal flag never takes the `reenabled` path).
+- **`prior`.** The mark the flag replaced (an approve, an earlier ruling), or null. Flagging a part that is
+  already TV-flagged keeps the first `prior`.
+- **Withdraw on flag.** A rehearsal flag on a film with a parent sign-off withdraws it at once: certification
+  drops from `parent` to `machine` and the mark records `withdrew: { parent, machineAt }` (`content-filter.signoff.withdrawn`,
+  reason `rehearsal-flag`). Only a rehearsal flag does this; a flag on a film already at machine level withdraws nothing.
+- **Undo.** `DELETE ?source=rehearsal` on a TV-flagged mark puts `prior` back, and restores the parent sign-off
+  only when the film is still at machine level with the same machine certification (`machine.at` equals
+  `withdrew.machineAt`). A refine or a new sign-off in between means nothing is restored. Nothing the flag applied
+  is reverted.
+- **The grown-up gate.** Both rehearsal calls need a token user: 401 `Sign in to flag` without one, 403 `Only a grown-up can flag`
+  unless a role is parent, guardian, admin, sysadmin or owner (`isGrownUp`, `contentFilter.mjs`). LAN trust
+  (`req.roles` with no user) does not count. `by` comes from the token (`sub`), never the body.
+- **Review payload.** `tvFlags` counts TV-flagged parts; they are not counted in the other `redo`s, and `redo`
+  (and `rowsOpen`) include them. While any exist, the first line of `missing` is "N part(s) flagged on TV", so
+  sign-off is not ready. `copyPart` is the copy (Plex part id) the household's times were measured on
+  (`override.sync.part`), or null; the Remote compares it with the screen's part.
+
 ### Hand-added parts and films started from scratch
 
 Design: `ops:docs/superpowers/specs/2026-11-30-content-filter-hand-added-parts-design.md` (owner rulings
