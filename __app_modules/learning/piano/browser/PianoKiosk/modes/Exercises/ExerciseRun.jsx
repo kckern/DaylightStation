@@ -299,6 +299,12 @@ const HINT_ENDED = new Set(['complete', 'terminated']);
  * chord still down — is not progress and keeps the hint. Drawing only: nothing
  * here touches scoring.
  */
+/** A tally number for its chip: three digits' room, `999+` beyond (the chip never changes width). */
+export function tallyCount(n) {
+  const value = Number(n) || 0;
+  return value > 999 ? '999+' : String(value);
+}
+
 export function nextLastWrong(previous, event) {
   if (event?.type === 'wrong') return wrongEventState(event);
   if (!previous) return null;
@@ -2246,12 +2252,12 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // The live Right / Wrong count. On a host's rail it is Right and Wrong only, in a slot of its own beside
   // the pills (the early / late / missed story is the score's verdict marks); never on the music.
   const tally = snapshot.musicalInput ? <div className="piano-exercise-run__tally" aria-live="polite" aria-label="Practice score">
-    <span className="is-right"><b aria-hidden="true">✓</b> Right {liveTally.right}</span>
-    <span className="is-wrong"><b aria-hidden="true">×</b> Wrong {liveTally.wrong}</span>
+    <span className="is-right"><b aria-hidden="true">✓</b> Right <em className="piano-exercise-run__tally-n">{tallyCount(liveTally.right)}</em></span>
+    <span className="is-wrong"><b aria-hidden="true">×</b> Wrong <em className="piano-exercise-run__tally-n">{tallyCount(liveTally.wrong)}</em></span>
     {timed && !railSlot && <>
-      <span className="is-timing"><b aria-hidden="true"><Icon name="previous" /></b> Early {liveTally.early}</span>
-      <span className="is-timing"><b aria-hidden="true"><Icon name="next" /></b> Late {liveTally.late}</span>
-      <span className="is-missed"><b aria-hidden="true">○</b> Missed {liveTally.missed}</span>
+      <span className="is-timing"><b aria-hidden="true"><Icon name="previous" /></b> Early <em className="piano-exercise-run__tally-n">{tallyCount(liveTally.early)}</em></span>
+      <span className="is-timing"><b aria-hidden="true"><Icon name="next" /></b> Late <em className="piano-exercise-run__tally-n">{tallyCount(liveTally.late)}</em></span>
+      <span className="is-missed"><b aria-hidden="true">○</b> Missed <em className="piano-exercise-run__tally-n">{tallyCount(liveTally.missed)}</em></span>
     </>}
   </div> : null;
   // The count-in: on the stage, or in the host's prompt slot.
@@ -2284,8 +2290,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       </ul>
     </div>
     {snapshot.musicalInput && <div className="piano-exercise-run__tally" aria-label="Practice score">
-      <span className="is-right"><b aria-hidden="true">✓</b> Right {liveTally.right}</span>
-      <span className="is-wrong"><b aria-hidden="true">×</b> Wrong {liveTally.wrong}</span>
+      <span className="is-right"><b aria-hidden="true">✓</b> Right <em className="piano-exercise-run__tally-n">{tallyCount(liveTally.right)}</em></span>
+      <span className="is-wrong"><b aria-hidden="true">×</b> Wrong <em className="piano-exercise-run__tally-n">{tallyCount(liveTally.wrong)}</em></span>
     </div>}
   </section> : null;
   // What the prompt slot says after a docked result: the host's buttons, or the piano's way on in words.

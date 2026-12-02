@@ -589,6 +589,8 @@
 .piano-exercise-run__status.is-wrong { box-shadow: inset 3px 0 var(--ex-danger); color: #f0aaa4; }
 .piano-exercise-run__tally { position: absolute; z-index: 8; inset: 0.6rem 0.6rem auto auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; max-width: calc(100% - 1.2rem); pointer-events: none; }
 .piano-exercise-run__tally span { box-sizing: border-box; display: inline-flex; align-items: center; gap: 0.3rem; min-height: 2rem; padding: 0.25rem 0.55rem; border: 1px solid var(--ex-border); border-radius: var(--r-pill, 999px); background: color-mix(in srgb, var(--ex-surface) 92%, transparent); color: var(--ex-fg); font-size: 0.8rem; font-weight: 750; box-shadow: 0 2px 8px color-mix(in srgb, #000 22%, transparent); }
+.piano-exercise-run__tally span { white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
+.piano-exercise-run__tally-n { display: inline-block; box-sizing: content-box; min-width: 4ch; text-align: left; font-style: normal; }
 .piano-exercise-run__tally .is-right b { color: var(--ex-accent-text); }
 .piano-exercise-run__tally .is-wrong b { color: var(--ex-danger); }
 .piano-exercise-run__tally .is-timing b { color: var(--ex-warn, #de8c00); }

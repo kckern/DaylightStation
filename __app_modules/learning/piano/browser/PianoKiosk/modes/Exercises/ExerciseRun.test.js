@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveExerciseRunAccess } from './authorization.js';
-import { answeredKeysOf, huntKeyLabels, keyboardHintSets, runPassed, wrongEventState } from './ExerciseRun.jsx';
+import { tallyCount, answeredKeysOf, huntKeyLabels, keyboardHintSets, runPassed, wrongEventState } from './ExerciseRun.jsx';
 
 describe('ExerciseRun authorization', () => {
   it('allows guest practice but never downgrades a guest challenge into practice', () => {
@@ -183,5 +183,18 @@ describe('answered keys (the green on a correct key)', () => {
     expect(answeredKeysOf(attempt, { type: 'wrong', eventId: 'a', midi: 61 })).toEqual([]);
     expect(answeredKeysOf(attempt, { type: 'partial', eventId: 'a', held: [60] })).toEqual([]);
     expect(answeredKeysOf(attempt, { type: 'hit', eventId: 'zz', noteIds: ['n1'] })).toEqual([]);
+  });
+});
+
+describe('tally chips never wrap and never change width', () => {
+  it('shows the count up to 999 and 999+ beyond', () => {
+    expect([2, 98, 100, 999, 1234].map(tallyCount)).toEqual(['2', '98', '100', '999', '999+']);
+    expect(tallyCount(undefined)).toBe('0');
+  });
+  it('the chip and its number box carry the one-line, tabular, reserved-width contract', async () => {
+    const { readFileSync } = await import('node:fs');
+    const scss = readFileSync(new URL('./Exercises.scss', import.meta.url), 'utf8');
+    expect(scss).toMatch(/\.piano-exercise-run__tally span \{[^}]*white-space: nowrap[^}]*font-variant-numeric: tabular-nums/);
+    expect(scss).toMatch(/\.piano-exercise-run__tally-n \{[^}]*min-width: 4ch/);
   });
 });
