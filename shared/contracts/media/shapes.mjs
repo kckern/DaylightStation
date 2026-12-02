@@ -62,6 +62,18 @@ export function validateQueueSnapshot(obj) {
   return result(e);
 }
 
+/**
+ * Controls a session target can refuse outright (`snapshot.config.locked`). A
+ * remote hides or disables a locked control instead of offering one that only
+ * answers 422 UNSUPPORTED. Absent or empty means nothing is locked.
+ *   shuffle, repeat  the toggles
+ *   queueEdit        add / play next / remove / reorder / clear (jump stays)
+ *   rate             playback speed
+ *   subtitles        subtitle choice
+ *   input            the D-pad (POST /device/:id/input)
+ */
+export const LOCKABLE_CONTROLS = Object.freeze(['shuffle', 'repeat', 'queueEdit', 'rate', 'subtitles', 'input']);
+
 export const AUDIENCE_ACTIVITIES = Object.freeze(['workout', 'story', 'lesson', 'game', 'video', 'music']);
 export const AUDIENCE_ROLES = Object.freeze(['rider', 'learner', 'player', 'viewer']);
 
@@ -102,6 +114,12 @@ export function validateSessionSnapshot(obj) {
     if (c.shader !== null && !isStr(c.shader)) e.push('config.shader: string or null');
     if (!inRange(c.volume, 0, 100))  e.push('config.volume: 0..100');
     if (c.playbackRate != null && !isNum(c.playbackRate)) e.push('config.playbackRate: number');
+    if (c.locked !== undefined) {
+      if (!Array.isArray(c.locked)) e.push('config.locked: array of control names');
+      else c.locked.forEach((name, i) => {
+        if (!LOCKABLE_CONTROLS.includes(name)) e.push(`config.locked[${i}]: one of ${LOCKABLE_CONTROLS.join(', ')}`);
+      });
+    }
   }
   if (!obj.meta || !isStr(obj.meta.ownerId) || !isStr(obj.meta.updatedAt)) {
     e.push('SessionSnapshot.meta: required { ownerId, updatedAt }');
