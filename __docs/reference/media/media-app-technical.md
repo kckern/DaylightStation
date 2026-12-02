@@ -1594,6 +1594,12 @@ Family Home Evening, one list per week; `acceptance-*` test series left out)
 is **one** candidate over its defaults and every week's plan; because a
 week's hymn or clip id changes, its path entries also match their collection
 (`singalong:hymn/`, `files:clips/`). Queries are not candidates (no entries).
+A candidate's name is what a person sees: the label a menu gives the list
+(the home menu's "Music"), else its title; a title that is only the file name
+is tidied ("lds" → "LDS", "office-program" → "Office Program": hyphens to
+spaces, words capitalised, a word with no vowel read as an acronym). A
+programme's slot label names the slot, not the list, and is not used
+(`ContentListsOccasionSource.displayTitle`).
 Then **history patterns**: sittings (`groupSittings`, 60 days) that no list
 matches, grouped by screen and what they are mostly made of (a series, an
 album, songs, or `<source>:<kind>`), seen on at least **5** days; items of
