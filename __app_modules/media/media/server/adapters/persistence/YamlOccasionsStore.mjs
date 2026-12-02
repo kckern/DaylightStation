@@ -8,9 +8,13 @@
  *                     mode, usualScreen, usualWeekdays, usualHour, evidence} ] }
  *
  * One file, replaced whole on each successful rebuild. A missing or unreadable
- * file reads as null (no occasions yet).
+ * file reads as null (no occasions yet). Every start-page read loads it, so the
+ * parsed file is kept per household and read again only when its modification
+ * time changes.
  */
+import fs from 'fs';
 import path from 'path';
+import { resolveYamlPathStrict } from '#system/utils/FileIO.mjs';
 import { readHouseholdYamlFile, writeHouseholdYamlFile } from './HouseholdYamlFile.mjs';
 
 function iso(value) {
@@ -29,8 +33,22 @@ export class YamlOccasionsStore {
     return path.join(this.configService.getHouseholdPath('history', householdId), 'media-occasions');
   }
 
+  #cache = new Map();
+
   async load(householdId) {
-    const { found, value } = readHouseholdYamlFile(this._path(householdId));
+    const base = this._path(householdId);
+    const file = resolveYamlPathStrict(base);
+    const mtimeMs = file ? fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null : null;
+    const key = householdId ?? '';
+    const cached = this.#cache.get(key);
+    if (cached && cached.file === file && cached.mtimeMs === mtimeMs) return cached.doc;
+    const doc = this.#read(base);
+    this.#cache.set(key, { file, mtimeMs, doc });
+    return doc;
+  }
+
+  #read(base) {
+    const { found, value } = readHouseholdYamlFile(base);
     if (!found || !value || typeof value !== 'object' || !Array.isArray(value.occasions)) return null;
     const builtAt = iso(value.builtAt);
     if (!builtAt) return null;

@@ -1561,24 +1561,29 @@ contexts plays come from are the things the start page offers to start.
     starts (someone trying things).
   - *Classed once a night* (03:20, and after a restart when a day old). The
     rules settle what they can without asking: never played, or played on
-    fewer than three days → dormant; only bursts → a one-off; only started by
+    fewer than three days and not in the last two weeks → dormant (a list
+    used once or twice lately is asked about: it may be coming into
+    season); only bursts → a one-off; only started by
     a routine or another app → automatic; a pattern with nothing to open
     (songs on the phone, "films on this screen") is kept but not classed.
     Each of the rest is one typed decision over the six classes; below 0.6
     confidence it is uncertain. Only living occasions, and seasonal ones
     played in the last three weeks, become tiles. On the household's data of
-    2026-12-01: 45 candidates, 12 decisions a night.
+    2026-12-01: 45 candidates, 15 decisions a night.
   - *Order.* Usual weekday, usual hour within 90 minutes, and usual screen
     being this device's or the one it plays to; then how many days. At most
     six.
   - *Shows.* Name, screen, and what it would do, read from the list itself:
     "Next: Genesis 12 · 3 items · 22 min" for a programme or watchlist;
     "Pick from 33" for a menu; "This week's list" for a weekly list. No
-    tile while its list cannot be read or holds nothing; the first tile is
+    tile while its list cannot be read or holds nothing (a week not yet
+    published counts as nothing); the first tile is
     larger; the section is absent when there is nothing to show or the read
     fails.
   - *Leads with.* **Start** for a programme or watchlist: the list sent to
-    its usual screen, recorded with the list as launched-from, so the play
+    its usual screen, which is always a screen of the household's fleet,
+    never someone's browser or another app's screen (one with no such screen
+    is offered as Pick), recorded with the list as launched-from, so the play
     reads as that occasion. **Pick** for a menu, a weekly list or a series
     pattern: opens its page. A weekly list is Pick, not Start: its steps
     include apps (Charades, Gratitude) that only the screen's own menu runs,

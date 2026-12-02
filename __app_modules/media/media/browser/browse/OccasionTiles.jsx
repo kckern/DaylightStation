@@ -24,12 +24,16 @@ export function occasionsPath(target = null) {
   return target ? `${OCCASIONS_PATH}?target=${encodeURIComponent(target)}` : OCCASIONS_PATH;
 }
 
-/** A ledger screen id → the fleet id a dispatch targets (`fleet:office-tv` → `office-tv`). */
+/**
+ * A ledger screen id → the fleet id a dispatch targets (`fleet:office-tv` →
+ * `office-tv`). Only fleet screens: a `browser:` id (or anything else) is
+ * refused, since an occasion is never started on someone's browser.
+ */
 export function dispatchIdOf(screenId) {
   const id = String(screenId ?? '');
-  if (id.startsWith('fleet:')) return id.slice('fleet:'.length);
-  if (id.startsWith('screen:')) return id.slice('screen:'.length);
-  return id || null;
+  if (id.startsWith('fleet:')) return id.slice('fleet:'.length) || null;
+  if (id.startsWith('screen:')) return id.slice('screen:'.length) || null;
+  return null;
 }
 
 function minutes(seconds) {
@@ -57,7 +61,14 @@ async function resolvePreview(occasion) {
     return { title: null, items: Array.isArray(body?.items) ? body.items : [], totalDuration: body?.totalDuration ?? null };
   }
   const body = await DaylightAPI(`api/v1/list/${path}`);
-  return { title: body?.title ?? null, items: Array.isArray(body?.items) ? body.items : [], totalDuration: null };
+  let items = Array.isArray(body?.items) ? body.items : [];
+  if (occasion.kind === 'agenda') {
+    // A week that is not published answers a notice and only the link to the
+    // published weeks: nothing to pick from this week.
+    if (body?.notice) return { title: null, items: [], totalDuration: null };
+    items = items.filter((item) => !String(item?.id ?? item?.contentId ?? '').endsWith('/weeks'));
+  }
+  return { title: body?.title ?? null, items, totalDuration: null };
 }
 
 /**
@@ -90,7 +101,8 @@ function OccasionTile({ occasion, preview, large, position, nameFor, run }) {
   const item = { id: occasion.target, title: name, type: kind ?? undefined, itemType: 'container' };
   const entryPoint = { point: 'home', section: 'occasions', position };
   const start = () => {
-    const targetIds = occasion.usualScreen ? [dispatchIdOf(occasion.usualScreen)] : undefined;
+    const fleetId = dispatchIdOf(occasion.usualScreen);
+    const targetIds = fleetId ? [fleetId] : undefined;
     mediaLog.homeOccasionStarted({ id: occasion.id, target: occasion.target, screen: occasion.usualScreen, position });
     run('playNow', item, { entryPoint, targetIds, launchedFrom: { kind: kind ?? 'list', id: occasion.target, name } });
   };

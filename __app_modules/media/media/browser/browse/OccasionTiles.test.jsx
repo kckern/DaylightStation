@@ -78,6 +78,25 @@ describe('OccasionTiles', () => {
     expect(mediaLog.homeOccasionUnresolved).toHaveBeenCalledWith(expect.objectContaining({ id: 'program:gone' }));
   });
 
+  it('an Agenda week that is not published (only the weeks link, or a notice) has no tile', async () => {
+    DATA['api/v1/list/agenda/unpublished'] = { notice: '2026-11-30: This week is not published.', items: [{ id: 'agenda:unpublished/weeks', title: 'Browse published weeks', itemType: 'container' }] };
+    DATA['api/v1/list/agenda/navonly'] = { items: [{ id: 'agenda:navonly/weeks', title: 'Browse published weeks' }] };
+    renderTiles([
+      { ...EVENING, id: 'agenda:unpublished', target: 'agenda:unpublished' },
+      { ...EVENING, id: 'agenda:navonly', target: 'agenda:navonly' },
+      MORNINGS,
+    ]);
+    await screen.findByTestId('home-occasion-program:mornings');
+    expect(screen.queryByTestId('home-occasion-agenda:unpublished')).toBeNull();
+    expect(screen.queryByTestId('home-occasion-agenda:navonly')).toBeNull();
+  });
+
+  it('never sends Start to a browser', async () => {
+    const run = renderTiles([{ ...MORNINGS, usualScreen: 'browser:laptop' }]);
+    fireEvent.click(await screen.findByRole('button', { name: /Start Mornings/ }));
+    expect(run.mock.calls[0][2].targetIds).toBeUndefined();
+  });
+
   it('draws nothing at all when no list resolves', async () => {
     renderTiles([FILMS]);
     await waitFor(() => expect(mediaLog.homeOccasionsShown).toHaveBeenCalledWith(expect.objectContaining({ shown: 0 })));
@@ -88,7 +107,7 @@ describe('OccasionTiles', () => {
 describe('helpers', () => {
   it('reads ids and lines', () => {
     expect(dispatchIdOf('fleet:office-tv')).toBe('office-tv');
-    expect(dispatchIdOf('browser:abc')).toBe('browser:abc');
+    expect(dispatchIdOf('browser:abc')).toBeNull();
     expect(occasionsPath('fleet:living-tv')).toBe('api/v1/media/occasions?target=fleet%3Aliving-tv');
     expect(occasionLine(FILMS, { items: [1, 2, 3] })).toBe('Pick from 3');
     expect(occasionLine(MORNINGS, { items: [{ title: 'One', duration: 60 }] })).toBe('Next: One · 1 item · 1 min');

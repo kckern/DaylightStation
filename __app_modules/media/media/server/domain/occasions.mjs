@@ -25,8 +25,10 @@ export const MIN_CONFIDENCE = 0.6;
 /** The start page shows at most this many occasions. */
 export const MAX_OCCASIONS = 6;
 export const WINDOW_DAYS = 60;
-/** Used on fewer days than this in the window is not a habit: dormant without asking. */
+/** Used on fewer days than this in the window, and not lately, is not a habit: dormant without asking. */
 export const MIN_HABIT_DAYS = 3;
+/** A list used within this many days is judged even on one or two days (it may be coming into season). */
+export const RECENT_DAYS = 14;
 
 // Entries that open something else (another list, an app, a device) rather
 // than play media.
@@ -232,14 +234,19 @@ export function usualWeekdays(evidence) {
   return WEEKDAYS.filter((wd) => (evidence?.weekdays?.[wd] ?? 0) >= Math.max(2, days * 0.2));
 }
 
+const FLEET_SCREEN = /^(fleet|screen):\S+$/;
+
 /**
- * The screen it is usually on, merged duplicates folded in; never a screen that
- * belongs to an app (`appScreens`): an occasion is not started there.
+ * The fleet screen it is usually on, merged duplicates folded in. Never a
+ * browser (a laptop or a phone tab is not where an occasion is started) and
+ * never a screen that belongs to an app (`appScreens`). Null when no fleet
+ * screen played it: such an occasion is offered as Pick, never Start.
  */
 export function usualScreen(evidence, { appScreens = {}, resolve = (id) => id } = {}) {
   const days = new Map();
   for (const [id, n] of Object.entries(evidence?.screens ?? {})) {
     const screen = resolve(id) ?? id;
+    if (!FLEET_SCREEN.test(screen)) continue;
     if (appScreens[screen] || appScreens[id]) continue;
     days.set(screen, (days.get(screen) ?? 0) + n);
   }
@@ -310,15 +317,22 @@ export function evidenceText(candidate, evidence, { windowDays = WINDOW_DAYS, sc
 /**
  * Hard rules that decide before the gateway, so the call is skipped:
  * not played in the window → dormant; every day it was played was a burst of
- * quick starts → one_off; played on fewer than MIN_HABIT_DAYS days → dormant; every sitting was started by a schedule or played by
+ * quick starts → one_off; played on fewer than MIN_HABIT_DAYS days, the last
+ * more than RECENT_DAYS before `today` → dormant (a recent one or two days go
+ * to the gateway, which can say seasonal or one_off); every sitting was started by a schedule or played by
  * another app → automatic; a history pattern with nothing to open (songs, "films
  * on this screen") could never be a tile → unclassified, its evidence kept.
  * Null when the gateway must decide.
  */
-export function hardVerdict(evidence, candidate = null) {
+export function hardVerdict(evidence, candidate = null, { today = null } = {}) {
   if (!evidence?.days) return 'dormant';
   if (evidence.burstDays >= evidence.days) return 'one_off';
-  if (evidence.days < MIN_HABIT_DAYS) return 'dormant';
+  if (evidence.days < MIN_HABIT_DAYS) {
+    const last = Date.parse(`${evidence.lastDay}T12:00:00Z`);
+    const now = Date.parse(`${today}T12:00:00Z`);
+    const recent = Number.isFinite(last) && Number.isFinite(now) && now - last <= RECENT_DAYS * 86400000;
+    if (!recent) return 'dormant';
+  }
   const kinds = Object.entries(evidence.kinds ?? {});
   if (kinds.length && kinds.every(([kind]) => kind === 'scheduled' || kind === 'app')) return 'automatic';
   if (candidate?.source === 'history' && !candidate.target) return 'unclassified';

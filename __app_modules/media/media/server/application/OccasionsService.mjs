@@ -109,11 +109,12 @@ export class OccasionsService {
     const screenIds = new Set(entries.flatMap((e) => Object.keys(e.evidence.screens)));
     const screens = await this.#screenMaps(screenIds, householdId);
 
+    const today = String(this.#nowLocal() ?? '').slice(0, 10) || null;
     const occasions = [];
     let calls = 0;
     let model = null;
     for (const { candidate, evidence } of entries) {
-      let verdict = hardVerdict(evidence, candidate);
+      let verdict = hardVerdict(evidence, candidate, { today });
       let confidence = null;
       let decidedBy = 'rule';
       if (!verdict) {
@@ -135,10 +136,12 @@ export class OccasionsService {
         const answer = result?.answers?.kind;
         model = result?.model ?? model;
         confidence = Number.isFinite(answer?.confidence) ? Math.round(answer.confidence * 1000) / 1000 : 0;
-        verdict = answer?.choice in OCCASION_VERDICTS && confidence >= MIN_CONFIDENCE ? answer.choice : 'uncertain';
+        verdict = typeof answer?.choice === 'string' && Object.hasOwn(OCCASION_VERDICTS, answer.choice) && confidence >= MIN_CONFIDENCE
+          ? answer.choice : 'uncertain';
         decidedBy = 'gateway';
         this.#logger.debug?.('media.occasions.decided', { candidate: candidate.id, choice: answer?.choice ?? null, confidence, verdict });
       }
+      const screen = usualScreen(evidence, { appScreens, resolve: screens.resolve });
       occasions.push({
         id: candidate.id,
         name: candidate.name ?? null,
@@ -148,8 +151,9 @@ export class OccasionsService {
         verdict,
         confidence,
         decidedBy,
-        mode: occasionMode(candidate),
-        usualScreen: usualScreen(evidence, { appScreens, resolve: screens.resolve }),
+        // Start needs a fleet screen to start on; without one the list is opened instead.
+        mode: occasionMode(candidate) === 'start' && screen ? 'start' : 'pick',
+        usualScreen: screen,
         usualWeekdays: usualWeekdays(evidence),
         usualHour: evidence.hours?.median ?? null,
         evidence,

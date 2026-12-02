@@ -1610,7 +1610,10 @@ two minutes, songs, hymns and chapters excepted), `kinds` (sittings per
 reading), `firstDay`, `lastDay`.
 
 **Verdict.** Hard rules first, no call: no days → `dormant`; every day a
-burst → `one_off`; fewer than **3** days → `dormant`; every sitting
+burst → `one_off`; fewer than **3** days with the last play more than **14**
+days before today → `dormant` (one or two days in the last fortnight go to the
+gateway, which can say `seasonal` or `one_off`: Christmas music early in
+December); every sitting
 `scheduled` or `app` → `automatic`; a history pattern with nothing to open
 (songs, "films on this screen") → `unclassified`. Every other candidate gets
 **one** `evaluate` call on the decision gateway, scoped
@@ -1618,10 +1621,11 @@ burst → `one_off`; fewer than **3** days → `dormant`; every sitting
 state `{thing, evidence}` (`candidateText`, `evidenceText`: plain words,
 numbers only from the evidence), one `choice` question "What best describes
 `thing`, given `evidence`?" over `living`, `automatic`, `ambient`, `seasonal`,
-`dormant`, `one_off`. Under **0.6** confidence the verdict is `uncertain`.
+`dormant`, `one_off`. Under **0.6** confidence, or an answer that is not one
+of the six (`Object.hasOwn`), the verdict is `uncertain`.
 The gateway is typed (Jev), so the wire layer (`ai-structured-wire-layer.md`)
 does not apply. **Cost:** one call per open candidate per night; on the
-household's data on 2026-12-01 that is **12** calls (45 candidates, 33
+household's data on 2026-12-01 that is **15** calls (45 candidates, 30
 decided by rule).
 
 **When.** Nightly as job `media-occasions` at **03:20** (a one-job store
@@ -1646,8 +1650,9 @@ occasions:
     verdict: living         # + uncertain, unclassified
     confidence: 0.92        # null when a rule decided
     decidedBy: gateway      # or rule
-    mode: pick              # start: programme, watchlist; pick: menu, Agenda, history
-    usualScreen: fleet:<screen>   # most days, merged duplicates folded, never an app screen
+    mode: pick              # start: programme or watchlist with a usual screen; pick: the rest
+    usualScreen: fleet:<screen>   # most days among fleet screens (fleet:/screen:, merged duplicates
+                                  # folded in); never a browser:, never an app screen; null → pick
     usualWeekdays: [Sun]    # weekdays with ≥ max(2, 20% of days)
     usualHour: 16.6         # median local start hour
     evidence: { days: 8, sittings: 21, weekdays: { Sun: 8 }, … }
@@ -1663,16 +1668,19 @@ gateway, and answers
 for Start, a usual screen); ordered by fit to now (usual weekday +2, local
 hour within 90 minutes of the usual hour +2, usual screen is the asking or
 target screen +1), then by days; at most 6. Before the first rebuild it is
-`{builtAt: null, occasions: []}`.
+`{builtAt: null, occasions: []}`. The store keeps the parsed file per
+household and reads it again only when its modification time changes.
 
 **Client** (`browse/OccasionTiles.jsx`, read by `HomeView`): each tile resolves
 its list first, Start through `GET /api/v1/queue/<source>/<id>`
 ("Next: <first title> · N items · M min"), Pick through
 `GET /api/v1/list/<source>/<id>` ("Pick from N"; an Agenda series reads
-"This week's list"); a list that fails or holds nothing has no tile, and the
+"This week's list"; a week that is not published, answering a `notice` and
+only the link to the published weeks, has nothing to pick); a list that fails
+or holds nothing has no tile, and the
 section is drawn once every list has answered, the first tile larger. **Start**
 is `run('playNow', {id: target, type: kind, itemType: 'container'},
-{targetIds: [usual screen], launchedFrom: {kind, id: target, name},
+{targetIds: [usual fleet screen] (a `browser:` id is refused), launchedFrom: {kind, id: target, name},
 entryPoint: {point: 'home', section: 'occasions', position}})`; **Pick** is
 `run('open', …)`. An empty or failed read draws nothing.
 

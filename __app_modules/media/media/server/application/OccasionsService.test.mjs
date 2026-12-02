@@ -14,6 +14,10 @@ const WEEKDAYS = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-
 const ROWS = [
   ...SUNDAYS.flatMap((day) => [row(day, '16:30:00', 'plex:10'), row(day, '16:40:00', 'plex:11')]),
   ...WEEKDAYS.map((day) => row(day, '08:20:00', 'plex:20', { deviceId: OFFICE })),
+  // Played only on a laptop browser, on five days.
+  ...WEEKDAYS.slice(0, 5).map((day) => row(day, '20:00:00', 'plex:30', { deviceId: 'browser:laptop' })),
+  // Played on two days in the last week (a list just come into season).
+  row('2026-11-27', '18:00:00', 'plex:40'), row('2026-11-29', '18:00:00', 'plex:40'),
 ];
 const LISTS = [
   { id: 'agenda:evening', kind: 'agenda', title: 'Family Evening', weekly: true, entries: [{ input: 'plex:10' }] },
@@ -66,7 +70,7 @@ describe('OccasionsService.rebuild', () => {
     const evening = store.doc.occasions.find((o) => o.id === 'agenda:evening');
     expect(evening).toMatchObject({ verdict: 'living', mode: 'pick', usualScreen: LIVING, usualWeekdays: ['Sun'], usualHour: 16.5, target: 'agenda:evening' });
     expect(store.doc.model).toBe('jev-test');
-    expect(logger.info).toHaveBeenCalledWith('media.occasions.rebuilt', expect.objectContaining({ candidates: 3, living: 2, dormant: 1, calls: 2 }));
+    expect(logger.info).toHaveBeenCalledWith('media.occasions.rebuilt', expect.objectContaining({ candidates: 4, living: 2, dormant: 1, calls: 2 }));
   });
 
   it('a verdict under 0.6 confidence is uncertain and gets no tile', async () => {
@@ -74,6 +78,28 @@ describe('OccasionsService.rebuild', () => {
     await svc.rebuild({ householdId: 'h1' });
     expect(store.doc.occasions.filter((o) => o.decidedBy === 'gateway').every((o) => o.verdict === 'uncertain')).toBe(true);
     expect((await svc.list({ householdId: 'h1', now: '2026-11-29 16:30' })).occasions).toEqual([]);
+  });
+
+  it('an answer that is not one of the options is uncertain', async () => {
+    const { svc, store } = service({ decisions: gateway({ choice: 'constructor', confidence: 0.95 }) });
+    await svc.rebuild({ householdId: 'h1' });
+    expect(store.doc.occasions.filter((o) => o.decidedBy === 'gateway').every((o) => o.verdict === 'uncertain')).toBe(true);
+  });
+
+  it('a programme played only on a laptop browser gets no Start target and is offered as Pick', async () => {
+    const lists = [{ id: 'program:laptop', kind: 'program', title: 'Laptop', entries: [{ input: 'plex:30' }] }];
+    const { svc, store } = service({ lists });
+    await svc.rebuild({ householdId: 'h1' });
+    const laptop = store.doc.occasions.find((o) => o.id === 'program:laptop');
+    expect(laptop).toMatchObject({ usualScreen: null, mode: 'pick' });
+  });
+
+  it('a list played on two days last week is judged by the gateway, not called dormant', async () => {
+    const lists = [{ id: 'program:recent', kind: 'program', title: 'Recent', entries: [{ input: 'plex:40' }] }];
+    const { svc, store, decisions } = service({ lists, decisions: gateway({ choice: 'seasonal', confidence: 0.8 }) });
+    await svc.rebuild({ householdId: 'h1' });
+    expect(decisions.evaluate).toHaveBeenCalledTimes(1);
+    expect(store.doc.occasions.find((o) => o.id === 'program:recent')).toMatchObject({ verdict: 'seasonal', decidedBy: 'gateway' });
   });
 
   it('a failing gateway leaves the stored file untouched', async () => {

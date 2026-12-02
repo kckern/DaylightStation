@@ -18,4 +18,21 @@ describe('YamlOccasionsStore', () => {
     expect(fs.existsSync(path.join(dir, 'household', 'history', 'media-occasions.yml'))).toBe(true);
     expect(await store.load()).toEqual(doc);
   });
+
+  it('reads the file again only when its modification time changes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'occasions-'));
+    dirs.push(dir);
+    const store = new YamlOccasionsStore({ configService: { getHouseholdPath: (sub) => path.join(dir, 'household', sub) } });
+    await store.save(undefined, { builtAt: '2026-12-01T11:00:00.000Z', model: null, occasions: [] });
+    const file = path.join(dir, 'household', 'history', 'media-occasions.yml');
+    const mtime = new Date('2026-12-01T11:00:00.000Z');
+    fs.utimesSync(file, mtime, mtime);
+    const first = await store.load();
+    fs.writeFileSync(file, "builtAt: '2026-12-02T11:00:00.000Z'\noccasions: []\n");
+    fs.utimesSync(file, mtime, mtime);
+    expect(await store.load()).toBe(first);
+    const later = new Date(mtime.getTime() + 5000);
+    fs.utimesSync(file, later, later);
+    expect((await store.load()).builtAt).toBe('2026-12-02T11:00:00.000Z');
+  });
 });

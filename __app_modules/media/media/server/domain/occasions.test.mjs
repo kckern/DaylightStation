@@ -130,6 +130,23 @@ describe('historyCandidates', () => {
   });
 });
 
+describe('review fixes', () => {
+  it('Start never targets a browser: an occasion played mostly on a laptop browser has no usual screen unless a fleet screen played it', () => {
+    expect(usualScreen({ screens: { 'browser:laptop': 6 } })).toBeNull();
+    expect(usualScreen({ screens: { 'browser:laptop': 6, [LIVING]: 1 } })).toBe(LIVING);
+    expect(usualScreen({ screens: { 'screen:den': 2 } })).toBe('screen:den');
+    // A browser merged into a fleet screen counts for that screen.
+    expect(usualScreen({ screens: { 'browser:kiosk': 3 } }, { resolve: (id) => (id === 'browser:kiosk' ? OFFICE : id) })).toBe(OFFICE);
+    expect(usualScreen({ screens: { [OFFICE]: 4 } }, { appScreens: { [OFFICE]: 'piano' } })).toBeNull();
+  });
+
+  it('fewer than 3 days is dormant only when the last play is more than 14 days old', () => {
+    const recent = { days: 2, burstDays: 0, kinds: { media: 2 }, lastDay: '2026-11-28' };
+    expect(hardVerdict(recent, null, { today: '2026-12-01' })).toBeNull();
+    expect(hardVerdict({ ...recent, lastDay: '2026-11-10' }, null, { today: '2026-12-01' })).toBe('dormant');
+  });
+});
+
 describe('dedupeCandidates', () => {
   it('keeps one of two lists that match exactly the same sittings', () => {
     const e = (id, listKind) => ({ candidate: { id, source: 'list', listKind }, evidence: { days: 2 }, matched: ['a', 'b'] });
@@ -142,6 +159,11 @@ describe('rankOccasions', () => {
   const mornings = { id: 'menu:stories', verdict: 'living', usualWeekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], usualHour: 8.5, usualScreen: LIVING, evidence: { days: 30 } };
   const dormant = { id: 'program:x', verdict: 'dormant', evidence: { days: 0 } };
   const oldSeason = { id: 'program:xmas', verdict: 'seasonal', evidence: { days: 3, lastDay: '2026-01-02' } };
+  it('returns at most six', () => {
+    const seven = Array.from({ length: 7 }, (_, i) => ({ id: `menu:${i}`, verdict: 'living', evidence: { days: i + 1 } }));
+    expect(rankOccasions(seven, { now: '2026-12-01 08:00' })).toHaveLength(6);
+  });
+
   it('keeps living and in-season occasions, ordered by fit to now', () => {
     expect(rankOccasions([mornings, sunday, dormant, oldSeason], { now: '2026-11-29 16:00' }).map((o) => o.id)).toEqual(['agenda:evening', 'menu:stories']);
     expect(rankOccasions([mornings, sunday], { now: '2026-12-01 08:15' }).map((o) => o.id)).toEqual(['menu:stories', 'agenda:evening']);
