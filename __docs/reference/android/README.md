@@ -144,6 +144,27 @@ Each device has its own token of at least 32 characters. It is compiled into the
 shell at build time from `{private-tokens-file}`, which lives outside the repo.
 Rotating a token means installing a new shell.
 
+**Where the private file comes from.** Infisical is the source: the secret
+`DAYLIGHT_ANDROID_PRIVATE` in env `prod`, folder `/home/daylight-android`, holds
+the whole file (per-device `{host, token}` entries, the `placeholders:` map, and
+`livingroom-tv`, the backend's id for the Shield, as a copy of `shield`). Beside it,
+`ANDROID_DEBUG_KEYSTORE_B64` holds the debug keystore that signs every installed
+build; an update installs only when it is signed with that same key.
+
+- The backend reads `DAYLIGHT_ANDROID_PRIVATE` at boot and serves it as
+  `getHouseholdAuth('daylight-android')`; see "Secrets from Infisical" in
+  `__docs/reference/core/configuration.md`.
+- A build or CLI run on a laptop goes through
+  `_extensions/daylight-android/tools/private-from-infisical.sh <command>`, which
+  uses the developer's `infisical login`, writes the file to a 0600 temp file for
+  that one command, exports `$DAYLIGHT_ANDROID_TOKENS`, restores
+  `~/.android/debug.keystore` when it is missing or different (backing up the old
+  one under `~/.android/_backups/`), and deletes the temp file afterwards.
+- `data/household/auth/daylight-android.yml` in the data tree is the legacy copy.
+  The backend falls back to it when Infisical is not configured or fails, and the
+  CLI uses it when `$DAYLIGHT_ANDROID_TOKENS` is unset. It stays until it is
+  removed; edit Infisical, not it.
+
 ## Control API
 
 Served by the payload on `control.port`. Responses are JSON, except
@@ -1006,8 +1027,10 @@ a shell built from this revision or later.
 
 `cli/daylight-device.cli.mjs` talks to any device by name. It reads the device's
 address and token from `{private-tokens-file}` (`$DAYLIGHT_ANDROID_TOKENS`, or
-`$DAYLIGHT_BASE_PATH/data/household/auth/daylight-android.yml`) and the ports from
-the device file.
+the legacy `$DAYLIGHT_BASE_PATH/data/household/auth/daylight-android.yml`) and the
+ports from the device file. To read it from Infisical, run it through the wrapper:
+`_extensions/daylight-android/tools/private-from-infisical.sh node cli/daylight-device.cli.mjs <device> ...`
+(with `DAYLIGHT_SKIP_KEYSTORE=1` when no build follows).
 
 `node cli/daylight-device.cli.mjs help` prints every command. `dd` below stands
 for `node cli/daylight-device.cli.mjs <device>`.
