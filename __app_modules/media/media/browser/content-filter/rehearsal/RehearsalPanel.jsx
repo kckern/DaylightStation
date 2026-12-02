@@ -11,6 +11,7 @@ import { daylightApiResponse } from '../../../../../../frontend/src/lib/api.mjs'
 import { PublicAuthContext } from '../../../../../../frontend/src/modules/Auth/PublicAuthContext.jsx';
 import LoginScreen from '../../../../../../frontend/src/modules/Auth/LoginScreen.jsx';
 import { useSessionController } from '../../controller/useSessionController.js';
+import { usePlaybackPosition } from '../../controller/usePlaybackPosition.js';
 import {
   copyState, flagBlock, jumpTarget, nextRow, passedOut, rowFlag, shouldShow,
 } from './rehearsalModel.js';
@@ -74,12 +75,18 @@ function SignInModal({ opened, onClose }) {
 
 export function RehearsalPanel({ deviceId, snapshot, onCommand }) {
   if (!shouldShow(snapshot)) return null;
-  return <RehearsalBody deviceId={deviceId} snapshot={snapshot} onCommand={onCommand} />;
+  // Keyed on the film: the part in hand and the last jump belong to one film.
+  const film = String(snapshot.filter.contentId).replace(/^plex:/, '');
+  return <RehearsalBody key={film} deviceId={deviceId} snapshot={snapshot} onCommand={onCommand} />;
 }
 
 function RehearsalBody({ deviceId, snapshot, onCommand }) {
   const filter = snapshot.filter;
-  const { transport } = useSessionController({ deviceId });
+  const { transport, controller } = useSessionController({ deviceId });
+  // The live, extrapolated position the seek bar shows (1 Hz while playing):
+  // the ~5 s heartbeat alone can step over a short part without ever landing in it.
+  const live = usePlaybackPosition(controller);
+  const hasLiveClock = typeof controller?.position?.get === 'function';
   const {
     review, rows, status, reload, checked, markChecked, startOver, flag, unflag,
   } = useRehearsal({ contentId: filter.contentId, deviceId });
@@ -108,7 +115,11 @@ function RehearsalBody({ deviceId, snapshot, onCommand }) {
     setError(null);
     log.info('content_filter.rehearsal.jump', { rowId: row.id, via });
     Promise.resolve(onCommand('seekAbs', () => transport.seekAbs?.(at), at))
-      .then(() => onCommand('play', () => transport.play?.()))
+      .then((result) => {
+        // Play only after a seek that was not refused: a failed seek must not start the film where it was.
+        if (result?.ok === false) return undefined;
+        return onCommand('play', () => transport.play?.());
+      })
       .catch(() => { /* the transport shows its own failure */ });
   }, [onCommand, transport]);
 
@@ -119,7 +130,7 @@ function RehearsalBody({ deviceId, snapshot, onCommand }) {
     return rows.find((r) => r.in > (lastIn.current ?? -Infinity)) ?? null;
   }, [rows, handId]);
 
-  const position = snapshot.position;
+  const position = hasLiveClock && live?.ts ? live.seconds : snapshot.position;
   useEffect(() => {
     if (!hand || !Number.isFinite(position)) return;
     if (!armed.current) {
@@ -148,7 +159,16 @@ function RehearsalBody({ deviceId, snapshot, onCommand }) {
     finally { setBusy(false); }
   }, [unflag]);
 
+  const handFlag = hand ? rowFlag(hand) : null;
+  const signInOnly = block === 'Sign in to flag';
+  const flagDisabled = !hand || busy || handFlag === 'tv' || (!!block && !signInOnly);
+  const reason = !hand ? 'Jump to a part to flag its timing'
+    : handFlag === 'tv' ? null
+    : block && !signInOnly ? block : null;
+
   const onKeyDown = (e) => {
+    // The sign-in dialog is portalled, but its key events still bubble here.
+    if (signingIn) return;
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
@@ -157,13 +177,6 @@ function RehearsalBody({ deviceId, snapshot, onCommand }) {
     else if (k === 'r') { if (hand) { e.preventDefault(); jump(hand, 'replay'); } }
     else if (k === 'f') { if (hand && !flagDisabled) { e.preventDefault(); void doFlag(); } }
   };
-
-  const handFlag = hand ? rowFlag(hand) : null;
-  const signInOnly = block === 'Sign in to flag';
-  const flagDisabled = !hand || busy || handFlag === 'tv' || (!!block && !signInOnly);
-  const reason = !hand ? 'Jump to a part to flag its timing'
-    : handFlag === 'tv' ? null
-    : block && !signInOnly ? block : null;
 
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions

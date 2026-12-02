@@ -4,8 +4,19 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MantineProvider } from '@mantine/core';
 
 const transport = { seekAbs: vi.fn(), play: vi.fn() };
+// The live position the seek bar uses; `live.controller = null` leaves only the heartbeat.
+function liveClock() {
+  let current = { seconds: 0, ts: 0 };
+  const subs = new Set();
+  return {
+    get: () => current,
+    subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
+    set: (seconds) => { current = { seconds, ts: Date.now() }; subs.forEach((fn) => fn(current)); },
+  };
+}
+const live = { controller: null, clock: null };
 vi.mock('../../controller/useSessionController.js', () => ({
-  useSessionController: () => ({ transport }),
+  useSessionController: () => ({ transport, controller: live.controller }),
 }));
 
 import { RehearsalPanel } from './RehearsalPanel.jsx';
@@ -58,9 +69,12 @@ beforeEach(() => {
   transport.seekAbs.mockResolvedValue({ ok: true });
   transport.play.mockResolvedValue({ ok: true });
   review = { rows: ROWS.map((r) => ({ ...r })), audit: { fresh: true }, job: null, copyPart: 'a', tvFlags: 0 };
+  live.clock = liveClock();
+  live.controller = null;
   installFetch();
 });
-afterEach(() => { delete globalThis.fetch; });
+const originalFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = originalFetch; });
 
 async function renderReady(snapshot = snapshotAt()) {
   const view = render(<Panel snapshot={snapshot} />);
@@ -183,6 +197,62 @@ describe('RehearsalPanel', () => {
   it('a different copy on the screen is noted in the header', async () => {
     await renderReady(snapshotAt(100, { part: 'b' }));
     expect(screen.getByTestId('cf-rehearsal-copy')).toHaveTextContent('This screen is playing a different copy; times may not line up');
+  });
+
+  it('a refused seek does not start the film playing', async () => {
+    transport.seekAbs.mockResolvedValue({ ok: false, error: 'not seekable' });
+    await renderReady();
+    fireEvent.click(screen.getByTestId('cf-rehearsal-jump-r1'));
+    await waitFor(() => expect(transport.seekAbs).toHaveBeenCalledWith(0));
+    await act(async () => {});
+    expect(transport.play).not.toHaveBeenCalled();
+    transport.seekAbs.mockRejectedValue(new Error('gone'));
+    fireEvent.click(screen.getByTestId('cf-rehearsal-jump-r2'));
+    await waitFor(() => expect(transport.seekAbs).toHaveBeenCalledWith(26));
+    await act(async () => {});
+    expect(transport.play).not.toHaveBeenCalled();
+  });
+
+  it('panel keys are ignored while the sign-in dialog is open', async () => {
+    await renderReady();
+    fireEvent.click(screen.getByTestId('cf-rehearsal-jump-r1'));
+    await waitFor(() => expect(transport.seekAbs).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('cf-rehearsal-flag'));
+    await screen.findByText('Sign in to flag', { selector: '.mantine-Modal-title' });
+    fireEvent.keyDown(screen.getByTestId('cf-rehearsal'), { key: 'n' });
+    fireEvent.keyDown(screen.getByTestId('cf-rehearsal'), { key: 'r' });
+    await act(async () => {});
+    expect(transport.seekAbs).toHaveBeenCalledTimes(1);
+  });
+
+  it('another film drops the last one\'s list and part in hand', async () => {
+    const view = await renderReady();
+    fireEvent.click(screen.getByTestId('cf-rehearsal-jump-r2'));
+    await waitFor(() => expect(transport.seekAbs).toHaveBeenCalledWith(26));
+    let release;
+    const next = { rows: [{ id: 'n1', in: 5, out: 8, effect: 'mute', label: 'Word' }, { id: 'n2', in: 60, out: 62, effect: 'mute', label: 'Word' }], audit: { fresh: true }, job: null, copyPart: null };
+    globalThis.fetch = vi.fn(() => new Promise((resolve) => { release = () => resolve({ ok: true, status: 200, json: () => Promise.resolve(next) }); }));
+    const other = { ...snapshotAt(100), currentItem: { contentId: 'plex:other', title: 'Other' }, filter: { ...snapshotAt(100).filter, contentId: 'plex:other' } };
+    view.rerender(<Panel snapshot={other} />);
+    expect(screen.queryByTestId('cf-rehearsal-row-r1')).toBeNull();
+    expect(screen.queryByTestId('cf-rehearsal-row-r2')).toBeNull();
+    expect(String(globalThis.fetch.mock.calls[0][0])).toContain('/api/v1/content-filter/other/review');
+    await act(async () => { release(); });
+    await screen.findByTestId('cf-rehearsal-row-n1');
+    fireEvent.click(screen.getByTestId('cf-rehearsal-next'));
+    await waitFor(() => expect(transport.seekAbs).toHaveBeenLastCalledWith(1));
+  });
+
+  it('a short part is checked from the live position, between heartbeats', async () => {
+    live.controller = { position: live.clock };
+    review.rows = [{ id: 's1', in: 50, out: 50.4, effect: 'mute', label: 'Word' }];
+    render(<Panel snapshot={snapshotAt(100)} />);
+    await screen.findByTestId('cf-rehearsal-row-s1');
+    fireEvent.click(screen.getByTestId('cf-rehearsal-jump-s1'));
+    await waitFor(() => expect(transport.play).toHaveBeenCalled());
+    // The heartbeat never reports a spot inside the part; the 1 Hz live clock does.
+    for (const t of [46, 47, 48, 49, 50, 51]) act(() => live.clock.set(t));
+    await waitFor(() => expect(screen.getByTestId('cf-rehearsal-header')).toHaveTextContent('1 of 1 checked'));
   });
 
   it('the part in hand is checked once the TV plays past its end, and remembered', async () => {

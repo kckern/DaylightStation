@@ -42,7 +42,13 @@ export function useRehearsal({ contentId, deviceId }) {
   const [nonce, setNonce] = useState(0);
   const priorVerdicts = useRef(new Map());
 
-  useEffect(() => { setChecked(readChecked(rk)); priorVerdicts.current = new Map(); }, [rk]);
+  // Another film: nothing of the last one's list may show (or be flagged) while this one's is read.
+  useEffect(() => {
+    setChecked(readChecked(rk));
+    priorVerdicts.current = new Map();
+    setReview(null);
+    setStatus('loading');
+  }, [rk]);
 
   useEffect(() => {
     if (!rk) return undefined;
