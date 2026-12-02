@@ -126,6 +126,13 @@ export function createBrowserSessionController({
     });
   };
 
+  // An insertion or replacement sent from here is newer than an open edit and
+  // changes its order: the edit's order ends quietly, not as refused.
+  const queueChange = (op, fields) => {
+    intentStore?.reset(deviceId, 'queue');
+    return queue(op, fields);
+  };
+
   return {
     kind: 'remote-browser', id: deviceId,
     getSnapshot: snapshot,
@@ -144,10 +151,10 @@ export function createBrowserSessionController({
       retry: (target) => transport('retry', target),
     },
     queue: {
-      playNow: (input, opts = {}) => queue('play-now', { contentId: input.contentId, ...normalizePlaybackQuality(input), clearRest: !!opts.clearRest }),
-      playNext: input => queue('play-next', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
-      addUpNext: input => queue('add-up-next', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
-      add: input => queue('add', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
+      playNow: (input, opts = {}) => queueChange('play-now', { contentId: input.contentId, ...normalizePlaybackQuality(input), clearRest: !!opts.clearRest }),
+      playNext: input => queueChange('play-next', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
+      addUpNext: input => queueChange('add-up-next', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
+      add: input => queueChange('add', { contentId: input.contentId, ...normalizePlaybackQuality(input) }),
       remove: queueItemId => queueEdit({ kind: 'remove', queueItemId }, 'remove', { queueItemId }),
       jump,
       reorder: input => queueEdit({ kind: 'reorder', from: input?.from, to: input?.to, items: input?.items }, 'reorder', input),

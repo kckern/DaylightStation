@@ -191,19 +191,31 @@ describe('Remove and Clear (M20)', () => {
     expect(rowIds()).toEqual(['q1', 'q2', 'q4', 'q5']);
   });
 
-  it('a second Remove targets a row still shown, and Undo drops the shown order', async () => {
+  it('a second Remove targets a row still shown; Undo of the newest drops the shown order', async () => {
     renderQueue();
     press('remove', 'q3');
     press('remove', 'q4');
     expect(rowIds()).toEqual(['q1', 'q2', 'q5']);
     await flush();
     expect(calls('/queue/item-action').map((b) => b.queueItemId)).toEqual(['q3', 'q4']);
-    // Undo through the outcome's run: the screen restores the order, so the
-    // removed rows are no longer held hidden.
+    // Undo of the newest edit: the screen restores its order, so the removed
+    // rows are no longer held hidden.
     const { undo } = outcomes.recordLocal.mock.calls[1][0];
     await act(async () => { undo.run(undo.operationId).catch(() => {}); });
     expect(intents.view('office', 'queue').showIntent).toBe(false);
     expect(rowIds()).toEqual(['q1', 'q2', 'q3', 'q4', 'q5']);
+  });
+
+  it('Undo of an older Remove keeps the newer Remove hidden', async () => {
+    renderQueue();
+    press('remove', 'q3');
+    press('remove', 'q4');
+    await flush();
+    const { undo } = outcomes.recordLocal.mock.calls[0][0];
+    await act(async () => { undo.run(undo.operationId).catch(() => {}); });
+    // q4 does not flicker back: the open intent still holds the newest edit.
+    expect(intents.view('office', 'queue').showIntent).toBe(true);
+    expect(rowIds()).not.toContain('q4');
   });
 
   it('a refused Remove puts the row back with words', async () => {
@@ -227,5 +239,35 @@ describe('Remove and Clear (M20)', () => {
       world.store.receive({ deviceId: 'office', snapshot: { ...snap(), queue: { items: [], currentIndex: -1, upNextCount: 0 } }, ts: iso(T0 + 300) });
     });
     expect(intents.view('office', 'queue').state).toBe('idle');
+  });
+});
+
+describe('Edits around the queue intent', () => {
+  it('an Add from this phone during an open edit does not end in false words', async () => {
+    renderQueue();
+    press('movedown', 'q1');
+    await flush();
+    ctl.queue.playNext({ contentId: 'plex:9', title: 'Nine' }).catch(() => {});
+    // The insertion is newer than the move: the move's order is no longer asked for.
+    expect(intents.view('office', 'queue').showIntent).toBe(false);
+    await ack('cmd-1', T0 + 100);
+    await act(async () => { vi.advanceTimersByTime(4500); });
+    await report({ items: [...byIds('q2', 'q1'), { queueItemId: 'q9', contentId: 'plex:9', title: 'Nine' }, ...byIds('q3', 'q4', 'q5')] }, T0 + 4700);
+    expect(screen.queryByTestId('queue-edit-words')).toBeNull();
+  });
+
+  it('Now follows the screen when it advances during an open edit', async () => {
+    renderQueue();
+    press('movedown', 'q4');
+    expect(rowIds()).toEqual(['q1', 'q2', 'q3', 'q5', 'q4']);
+    await ack('cmd-1', T0 + 100);
+    // The screen moves on to Two before it reports the move.
+    await report({ index: 1 }, T0 + 300);
+    expect(intents.view('office', 'queue').showIntent).toBe(true);
+    expect(screen.getByTestId('queue-item-q2')).toHaveAttribute('aria-current', 'true');
+    // One already played folds into "1 played", as it would without the edit.
+    expect(screen.queryByTestId('queue-item-q1')).toBeNull();
+    expect(screen.getByTestId('queue-earlier')).toHaveTextContent('1 played');
+    expect(rowIds()).toEqual(['q2', 'q3', 'q5', 'q4']);
   });
 });

@@ -425,10 +425,23 @@ export function createRemoteSessionController({
   // reports that order. Each edit steps from the open intent's order and each
   // is sent (not serialized: every move counts).
   const QUEUE_EDITS = new Set(['reorder', 'remove', 'clear']);
-  const openQueueEdit = (edit, post) => {
+  // The operation id of the newest queue edit (an item-action Remove / Clear),
+  // so an Undo of that one ends the shown order and an Undo of an older one
+  // leaves the newer edit's order on show.
+  let newestEditOp = null;
+  const openQueueEdit = (edit, post, operationId = null) => {
+    newestEditOp = operationId;
     const snap = snapshot();
     const base = store.valueOr(deviceId, 'queue', queueOf(snap));
     return store.open(deviceId, 'queue', { ...CONTROL_SPECS.queue, value: queueEditTarget(snap, base, edit), send: post });
+  };
+  // An insertion or a replacement this controller sends (Add, Play next, Play
+  // now, an item action) is newer than any open edit and changes the order the
+  // edit asked for: the edit's order ends quietly instead of reading as refused.
+  const queueChange = (post) => {
+    newestEditOp = null;
+    store.reset(deviceId, 'queue');
+    return post();
   };
 
   const observeQueueAdd = (input) => {
@@ -516,12 +529,21 @@ export function createRemoteSessionController({
         operationId: command.operationId, tappedAt: command.tappedAt, clearRest: command.clearRest, queueItemId: command.queueItemId,
       }, 'item-action').then(result => ({ ...result, operationId: command.operationId, expiresAt: command.tappedAt + 10000 }));
       // A queue edit through the item-action route (Remove, Clear, with its Undo) is a queue intent too.
-      if (!QUEUE_EDITS.has(command?.kind)) return post();
-      return openQueueEdit({ kind: command.kind, queueItemId: command.queueItemId, from: command.from, to: command.to, items: command.items }, post);
+      if (!QUEUE_EDITS.has(command?.kind)) return queueChange(post);
+      return openQueueEdit(
+        { kind: command.kind, queueItemId: command.queueItemId, from: command.from, to: command.to, items: command.items },
+        post,
+        command.operationId ?? null,
+      );
     },
     undo: async (operationId) => {
-      // The screen restores the earlier queue: the edit's order is no longer asked for.
-      store.reset(deviceId, 'queue');
+      // Undo of the newest edit: the screen restores the earlier queue, so its
+      // order is no longer asked for. An older edit's Undo leaves the newer
+      // edit's order on show (its removed rows stay hidden).
+      if (operationId != null && operationId === newestEditOp) {
+        newestEditOp = null;
+        store.reset(deviceId, 'queue');
+      }
       const cancelled = await http(`${base}/item-action/${encodeURIComponent(operationId)}/cancel`, {}, 'POST');
       if (cancelled?.ok === false || cancelled?.pending) return cancelled;
       return send('POST', `${base}/queue/undo`, { operationId }, 'undo');
@@ -580,11 +602,13 @@ export function createRemoteSessionController({
     },
 
     queue: {
-      playNow: (input, opts = {}) =>
-        send('POST', `${base}/queue/play-now`, { contentId: input.contentId, ...normalizePlaybackQuality(input), clearRest: !!opts.clearRest }, 'queue.playNow'),
-      playNext: (input) => send('POST', `${base}/queue/play-next`, { contentId: input.contentId, ...normalizePlaybackQuality(input) }, 'queue.playNext'),
-      addUpNext: (input) => send('POST', `${base}/queue/add-up-next`, { contentId: input.contentId, ...normalizePlaybackQuality(input) }, 'queue.addUpNext'),
+      playNow: (input, opts = {}) => queueChange(() =>
+        send('POST', `${base}/queue/play-now`, { contentId: input.contentId, ...normalizePlaybackQuality(input), clearRest: !!opts.clearRest }, 'queue.playNow')),
+      playNext: (input) => queueChange(() => send('POST', `${base}/queue/play-next`, { contentId: input.contentId, ...normalizePlaybackQuality(input) }, 'queue.playNext')),
+      addUpNext: (input) => queueChange(() => send('POST', `${base}/queue/add-up-next`, { contentId: input.contentId, ...normalizePlaybackQuality(input) }, 'queue.addUpNext')),
       add: (input) => {
+        newestEditOp = null;
+        store.reset(deviceId, 'queue');
         const observation = observeQueueAdd(input);
         const request = send(
           'POST',

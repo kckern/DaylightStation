@@ -35,7 +35,18 @@ export function queueWindowIds(items = [], currentIndex = 0) {
   return queueWindow(items, currentIndex).window.map((item) => item.queueItemId);
 }
 
-const REPEAT_NEXT = { off: 'all', all: 'one', one: 'off' };
+/**
+ * The asked queue with its current row set to the screen's reported one when
+ * that row is still in it (else the asked queue's own, e.g. after removing
+ * the playing row).
+ */
+function withReportedCurrent(asked, reported) {
+  const id = reported?.items?.[reported.currentIndex]?.queueItemId;
+  const at = id == null ? -1 : asked.items.findIndex((it) => it?.queueItemId === id);
+  return at < 0 || at === asked.currentIndex ? asked : { ...asked, currentIndex: at };
+}
+
+const REPEAT_NEXT ={ off: 'all', all: 'one', one: 'off' };
 const REPEAT_LABEL = { off: 'Repeat off', all: 'Repeat all', one: 'Repeat one' };
 
 // Remote queue/config ops resolve on the device-ack and can reject on ack
@@ -64,7 +75,11 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   // new order at once, until the screen reports it or says why not (M19, M20).
   const queueIntent = useIntent(remoteId, 'queue');
   const reportedQueue = snapshot?.queue;
-  const q = queueIntent?.showIntent && queueIntent.value ? queueIntent.value : reportedQueue;
+  // The rows are the asked order; "Now" stays the screen's own current row
+  // found in it, so a natural advance during the gap still shows.
+  const q = queueIntent?.showIntent && queueIntent.value
+    ? withReportedCurrent(queueIntent.value, reportedQueue)
+    : reportedQueue;
   // Decided at the press from the open intent, not from the last render.
   const askedNow = (control, reported) => (remoteId && intents ? intents.valueOr(remoteId, control, reported) : reported);
   // Pending is announced only (the rows already show it); Lost and the words

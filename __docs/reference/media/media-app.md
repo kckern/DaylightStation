@@ -328,9 +328,16 @@ send, words })`; adopting another control is that call plus its tolerance.
     ack, or stamped before `appliedAt`, from closing or contradicting it. A
     refused or unmet edit puts the rows back with "Office didn't take that
     change" (Android `afterMove` / `afterRemove`). Remove and Clear still go
-    through the item-action route and the one outcome system with its Undo;
-    an Undo drops the open queue intent, since the screen restores the earlier
-    order. Another browser as the target opens the same intent.
+    through the item-action route and the one outcome system with its Undo.
+    An Undo of the newest edit drops the open queue intent, since the screen
+    restores the earlier order; an Undo of an older edit leaves the newer
+    edit's order on show, so its removed row does not flicker back. An Add,
+    Play next, Play now or other item action sent from the same Remote ends an
+    open edit quietly (it changes the order the edit asked for, and must not
+    read as refused). While an edit is open the rows are the asked order but
+    "Now" is the screen's reported current row found in it, so a natural
+    advance during the gap still shows. Another browser as the target opens
+    the same intent.
   The session controls above send through Ser, one lane per control, so no
   session control waits for another: the session runner no longer has a
   single `busy` slot, and Cancel on the next-episode countdown goes out while
