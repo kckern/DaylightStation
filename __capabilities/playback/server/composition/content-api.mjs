@@ -124,7 +124,7 @@ export function createPlaybackReadOperations({ contentCatalog, contentIdResolver
   // rule (play_on_demand.library_kinds) decides what is a book, it ignores shuffle,
   // and a play starts where the queue would (QueueService.orderedStart).
   const orderedWorks = new QueueService({
-    mediaProgressMemory,
+    mediaProgressMemory, timeZone: DEFAULT_TIMEZONE,
     libraryKinds: () => configService?.getHouseholdAppConfig?.(null, 'media')?.play_on_demand?.library_kinds,
   });
   const playbackReadService = new PlaybackReadService({

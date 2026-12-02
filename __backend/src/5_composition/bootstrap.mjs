@@ -1,4 +1,5 @@
 import {registerPianoJamCorderHarvester} from '../../../__app_modules/learning/piano/server/composition/jamcorder-harvester.mjs';
+import { DEFAULT_TIMEZONE } from "#domains/core/utils/timezone.mjs";
 import { registerPianoAudioHarvesters } from "../../../__app_modules/learning/piano/server/composition/audio-harvesters.mjs";
 import { createHarvestedLifelogAggregator } from '../../../__capabilities/lifelog/server/composition.mjs';
 import {contentRequiresCamera} from './policies/contentRequiresCamera.mjs';
@@ -1176,7 +1177,7 @@ export function createTranscodePrewarmService(config) {
   const { contentIdResolver, contentCatalog, mediaProgressMemory, appBaseUrl, libraryKinds = null, logger = console } = config;
 
   // libraryKinds: the same library kinds as the queue route, so a book prewarms the part it starts at.
-  const queueService = new QueueService({ mediaProgressMemory, random: Math.random, libraryKinds });
+  const queueService = new QueueService({ mediaProgressMemory, random: Math.random, libraryKinds, timeZone: DEFAULT_TIMEZONE });
 
   // Thin status-only shim over the system HttpClient: prewarm pings care only
   // about the HTTP status; network/timeout failures map to status 0.

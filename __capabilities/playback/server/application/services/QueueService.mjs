@@ -1,4 +1,3 @@
-import { PlayableItem } from "../../../../content-catalog/server/items.mjs";
 import { DefaultMediaProgressClassifier } from "../../domain/services/DefaultMediaProgressClassifier.mjs";
 import { isResumeWorthy } from "../../domain/services/isResumeWorthy.mjs";
 import { stampIso } from "../../domain/stampEpoch.mjs";
@@ -206,26 +205,25 @@ export class QueueService extends QueuePolicy {
     });
   }
 
+  /**
+   * The item at `state`'s place: a copy of the item (its class and everything its source set:
+   * fileVersion, the readalong body, style, subtitle, resume...) with `resumePosition` set,
+   * and `lastPlayedAt` (when that place was heard, ISO with the household offset) beside it on a
+   * resumable item when the time is known. `{ playhead: null }` clears both. An explicit
+   * watch progress is dropped, so the progress getters follow the new place.
+   */
   _withResumePosition(item, state) {
-    return new PlayableItem({
-      id: item.id,
-      source: item.source,
-      localId: item.localId,
-      title: item.title,
-      mediaType: item.mediaType,
-      mediaUrl: item.mediaUrl,
-      duration: item.duration,
-      resumable: item.resumable,
-      resumePosition: state.playhead,
-      // When that place was heard (readalong spec 5.9): the phone steps back by the time away.
-      lastPlayedAt: state.playhead > 0 ? stampIso(state.lastPlayed, this.timeZone) : null,
-      playbackRate: item.playbackRate,
-      thumbnail: item.thumbnail,
-      description: item.description,
-      metadata: item.metadata,
-      storagePath: item.storagePath
-    });
+    const copy = Object.assign(Object.create(Object.getPrototypeOf(item)), item);
+    const playhead = state?.playhead > 0 ? state.playhead : null;
+    copy.resumePosition = playhead;
+    if ('_watchProgress' in copy) copy._watchProgress = null;
+    // When that place was heard (readalong spec 5.9): the phone steps back by the time away.
+    const lastPlayedAt = playhead && copy.resumable ? stampIso(state.lastPlayed, this.timeZone) : null;
+    if (lastPlayedAt) copy.lastPlayedAt = lastPlayedAt;
+    else delete copy.lastPlayedAt;
+    return copy;
   }
+
 }
 
 export default QueueService;
