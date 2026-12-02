@@ -21,6 +21,19 @@ public interface KioskSurface {
     /** Start the kiosk Activity from the service context. May be refused in the background on API 29+. */
     boolean bringToFront();
 
+    /**
+     * The caller is about to press Home itself (lockdown's recall, through the
+     * accessibility service) to bring the kiosk back. The HOME intent that follows is
+     * not a person's press, so webview.homeButton does not act on it.
+     */
+    default void syntheticHomeAhead() { }
+
+    /**
+     * The Home announced by {@link #syntheticHomeAhead()} was not sent (the accessibility
+     * press failed). The next HOME intent is a person's again.
+     */
+    default void syntheticHomeCancelled() { }
+
     /** Start another activity, from the kiosk Activity when it is resumed. */
     boolean startActivity(Intent intent);
 

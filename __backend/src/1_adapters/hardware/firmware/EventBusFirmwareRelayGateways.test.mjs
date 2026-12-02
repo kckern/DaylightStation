@@ -57,3 +57,57 @@ describe('BarcodeFirmwareGateway', () => {
   });
 });
 
+
+// 2026-12-02: scan acknowledgement. The relay keeps each scan until the
+// backend says it has it, and replays the rest on reconnect.
+describe('BarcodeFirmwareGateway acks', () => {
+  function ackBus() {
+    const bus = makeBus();
+    bus.sendToClient = vi.fn(() => true);
+    return bus;
+  }
+
+  it('marks a firmware-made id as the device’s, a minted one as the server’s', () => {
+    const eventBus = ackBus(), listener = vi.fn();
+    new BarcodeFirmwareGateway({ eventBus, defaultDevice: 'k', defaultRoute: 'nutribot', timezone: 'UTC' }).subscribe(listener);
+    eventBus.ingest({ source: 'kitchen-relay', type: 'scan', code: '1', eventId: '164-a1b2-7' });
+    eventBus.ingest({ source: 'kitchen-relay', type: 'scan', code: '1' });
+    expect(listener.mock.calls[0][0]).toMatchObject({ eventId: '164-a1b2-7', eventIdOrigin: 'device' });
+    expect(listener.mock.calls[1][0].eventIdOrigin).toBe('server');
+  });
+
+  it('acks a scan that carried an id back to the socket it came on, duplicate or not', () => {
+    const eventBus = ackBus();
+    const listener = vi.fn().mockReturnValueOnce('accepted').mockReturnValueOnce('duplicate');
+    new BarcodeFirmwareGateway({ eventBus, defaultDevice: 'k', defaultRoute: 'nutribot', timezone: 'UTC' }).subscribe(listener);
+    eventBus.ingest({ source: 'kitchen-relay', type: 'scan', code: '1', eventId: '164-a1b2-7' });
+    eventBus.ingest({ source: 'kitchen-relay', type: 'scan', code: '1', eventId: '164-a1b2-7' });
+    expect(eventBus.sendToClient).toHaveBeenCalledTimes(2);
+    expect(eventBus.sendToClient).toHaveBeenCalledWith('relay-client', { type: 'scan-ack', eventId: '164-a1b2-7' });
+  });
+
+  it('broadcasts a duplicate to nobody', () => {
+    const eventBus = ackBus();
+    const listener = vi.fn().mockReturnValue('duplicate');
+    new BarcodeFirmwareGateway({ eventBus, defaultDevice: 'k', defaultRoute: 'nutribot', timezone: 'UTC' }).subscribe(listener);
+    eventBus.ingest({ source: 'kitchen-relay', type: 'scan', code: '1', eventId: '164-a1b2-7' });
+    expect(eventBus.broadcast).not.toHaveBeenCalled();
+  });
+
+  it('sends no ack for a scan without an id (old firmware never asked for one)', () => {
+    const eventBus = ackBus();
+    new BarcodeFirmwareGateway({ eventBus, defaultDevice: 'k', defaultRoute: 'nutribot', timezone: 'UTC' }).subscribe(vi.fn());
+    eventBus.ingest({ source: 'kitchen-relay', type: 'scan', code: '1' });
+    expect(eventBus.sendToClient).not.toHaveBeenCalled();
+  });
+
+  it('answers a relay hello with the ack capability, so new firmware knows acks will come', () => {
+    const eventBus = ackBus(), listener = vi.fn();
+    new BarcodeFirmwareGateway({ eventBus, defaultDevice: 'k', defaultRoute: 'nutribot', timezone: 'UTC' }).subscribe(listener);
+    eventBus.ingest({ source: 'kitchen-relay', type: 'hello', boot_count: 164 });
+    eventBus.ingest({ source: 'omr-relay', type: 'hello' });
+    expect(eventBus.sendToClient).toHaveBeenCalledTimes(1);
+    expect(eventBus.sendToClient).toHaveBeenCalledWith('relay-client', { type: 'hello-ack', scanAck: 1 });
+    expect(listener).not.toHaveBeenCalled();
+  });
+});

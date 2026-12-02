@@ -32,6 +32,20 @@
 > which sits beside the `grow: 1` menu, so the launch card drew 77 px wide behind
 > it. The widget now renders inside a whole-screen layer (`.reading-session-layer`,
 > and `.media-lesson-layer` for the lesson widget), as it did before the wrapper.
+> On 2026-12-01 a child's whole story played uncredited. His card opened a session
+> while the Shield was in standby; it painted nothing, and the 60 s initial budget
+> closed the session `presentation-unacknowledged`, taking the book he had already
+> tapped (HELD at +27 s) with it. He re-tapped the book 16 s later: with no session
+> it dispatched as ordinary content, which woke the TV and played the story start
+> to finish, and adoption (D12) never ran because it only ever ran off a second
+> CARD scan. Two repairs (§9): a book that dispatches unclaimed just after a
+> `presentation-unacknowledged` close is now offered for adoption to that learner
+> without a card (the TV waits for the story to start, then proves it), and an
+> initial presentation that is holding a book gets one 60 s extension.
+> The log store was also misleading that night: a second browser (a desktop Chrome)
+> has the living-room screen open as `livingroom-tv` in a background tab. It
+> receives every presentation and logs `session-present` under the TV's device id,
+> but never paints, so it never ACKs. Tell the two apart by `context.userAgent`.
 > Implementation plans: `ops:docs/_wip/plans/2026-08-26-preschool-reading-03-livingroom-session-screen.md`,
 > `ops:docs/_archive/2026-09-11-reading-launch-card-and-timeout-race.md`.
 > This document is the authority on *behaviour*; the plan is the authority on *how*.
@@ -368,7 +382,7 @@ goes back over the HTTP routes below. There is no other channel.
 | Event | Sent by | Payload | The screen does |
 |---|---|---|---|
 | `session-present` | `ReadingSessionService` | `learnerId, location, sessionId, presentationId, revision, serverEpoch, reason` | render that face immediately; ACK only after the launch card is painted and no fullscreen overlay covers it |
-| `session-present` `reason: 'adopt'` | `ReadingSessionService.beginAdoption` | presentation + `adopt: {contentId, pickId, studyDay}` | prove the running story (`resolveAdoptablePlayback`), ACK, then take it over at its position; on failure `POST /session/adopt-decline` and the D2 notice. Never painted as a launch card |
+| `session-present` `reason: 'adopt'` | `ReadingSessionService.beginAdoption` | presentation + `adopt: {contentId, pickId, studyDay, awaitPlaybackMs?}` | prove the running story (`resolveAdoptablePlayback`), ACK, then take it over at its position; on failure `POST /session/adopt-decline` and the D2 notice. Never painted as a launch card. With `awaitPlaybackMs` (the orphan path, §9) the screen re-asks every second until the story is provable or the window runs out (`adoption-awaiting-playback`, then `adoption-playback-proved` or `adoption-wait-expired`), and stops if the server closes that session. **A hidden page (`document.visibilityState === 'hidden'`) never answers an adoption** — no ACK, no decline — it waits for visibility (the `awaitPlaybackMs` window, or 16 s on the card path) and then logs `adoption-ignored-hidden` and lets the screen in the room answer |
 | `session-open` | `ReadingSessionService.acknowledge` | committed session plus presentation identity, including `idleTimeoutMs` | confirm the authoritative prompt; reconnects may safely re-ACK it. The window is drawn on the live empty slot, whose light fades over it |
 | `session-update` | `ReadingSessionService.update` | the whole session | **nothing** — the screen owns its own view; the session's mirror is not an instruction |
 | `session-close` | `ReadingSessionService.close` | the session, plus `reason` (`timeout`, …) | back to `idle`, unless a story is still playing — that outlives the session |
@@ -499,6 +513,7 @@ flowchart TD
 | Shelf covers, sized and cached | `__app_modules/learning/school/browser/reading/bookCovers.js`, `__app_modules/learning/school/browser/plexImage.js` (`ART_BOX.readingShelf`) |
 | Screen state machine | `__app_modules/learning/school/browser/reading/useReadingSession.js` |
 | TV-side adoption proof | `__app_modules/learning/school/browser/reading/adoptForeignPlayback.js` |
+| Adoption ACK loop, shared by the card and orphan paths | `__app_modules/learning/school/server/application/workflows/adoptionDelivery.mjs` |
 | Fleet visibility — the story's Player registers with the screen's playback registry (`usePlayerSessionBinding` in `ReadingStage`), so /media fleet shows what the living room is reading | `__app_modules/learning/school/browser/reading/ReadingSessionScreen.jsx` |
 | Composition | `__backend/src/app.mjs` (search `Living-room reading sessions`) |
 | Mount | `data/household/screens/living-room.yml` → `widget: school-reading` |
@@ -514,6 +529,8 @@ Not state transitions, but each must land somewhere visible.
 | Content lookup fails | The player bails today. In a session: back to `PROMPT` with "that one didn't work" |
 | No book is picked | After two minutes, close the session. `end: tv-off` turns the configured display off; otherwise the widget returns to its idle/art surface. The prompt SHOWS that window running: the session publishes its own `idleTimeoutMs` and the live empty slot's amber glow eases to nothing over it (`--slot-idle-ms`, `reading-slot-idle-out`). That is a PICTURE of the sweep, never the sweep itself — the server decides off `lastActivityAt`, which every tap moves and the stylesheet cannot see, so where the two disagree the sweep wins. A `session-open` carrying no window draws no clock. |
 | TV wakes slowly, fails to wake, reloads, or misses the event | Reserve before wake; publish `PRESENTING` after the bounded wake result; a client hydrated during `STARTING` polls until the presentation exists. Replay for `initialDeliveryBudgetMs` (~60 s; attempts = `max(maxDeliveryAttempts, ceil(budget / ackTimeoutMs))`), re-foregrounding only on the first `maxDeliveryAttempts − 1` replays. If no rendered ACK arrives, close the unseen initial session and alert an adult. |
+| The first launch card's budget runs out while a book is held | **One extension** of `heldBookExtensionMs` (60 s), logged `school.reading.delivery-extended` (`reason: 'book-held'`). A held book is the only signal the server has that a child is standing at the reader: the wake reported success both on 2026-12-01, when the Shield was in standby and painted nothing for 84 s, and four minutes earlier, when it painted in 0.1 s. The extension re-foregrounds the reader once (`wakeScreen` `prepareOnly`). Without a held book the budget is unchanged. A page that reloads during the extension hydrates the pending presentation and ACKs it, and the held book plays with credit. |
+| A book dispatches unclaimed just after a `presentation-unacknowledged` close | **Offered for adoption to that learner, without a card** (`ReadingSessionInterceptor#adoptOrphan`). Only for that close reason, and only for a book that is plausibly theirs: if the lost session was HOLDING a book, that same book inside `recentlyDeparted`'s window (a different book is skipped `different-book`); if nothing was held, any book inside the 45 s reopen grace (later is `outside-grace`). The book is still dispatched as ordinary content (that is what wakes a cold TV and starts the story) and the reader is reserved for the same adoption a card would ask for (D12). The presentation carries `awaitPlaybackMs` (`ORPHAN_AWAIT_PLAYBACK_MS`, 60 s), the screen waits for the story to start before proving it, and the shared ACK loop (`adoptionDelivery.mjs`, `origin: 'orphan'`) runs for that wait plus one replay. A pending adoption never suppresses the dispatch's own `end: tv-off`, so a declined adoption's story still turns the room off. Not offered after `timeout` (inside the reopen grace the session is reopened, and past it the book may be a sibling's), after `day-done`, or for a read-recently book. Every decision logs `school.reading.orphan-adoption-offered` or `school.reading.orphan-adoption-skipped` with its `reason`. If the offer is ABANDONED unacknowledged, or declined `unverified`, the unclaimed record stays and the child's card can still adopt the story; a decline for `no-owner`, `not-playing` or `content-mismatch` deletes the record (`declineAdoption`), so the next card is an ordinary D2 refusal or own-room exemption. |
 | A book tapped while the first launch card is still in flight | **Held**, not refused. `holdBook` keeps the latest tap on the session; the ACK of the initial presentation commits `confirm` with it and broadcasts `session-open` then `book-selected`, so the child sees their book's countdown the moment their card appears. A switch or return still refuses `launch-card-not-ready` — a face is already on screen there. If the card is never acknowledged the held book is lost with the session; the child's re-tap then plays it unclaimed, and their next card adopts it (D12). |
 | An adoption the TV cannot prove | `adopt-decline` → close `adopt-declined`, unclaimed record forgotten (kept for `unverified`), the displaced departure restored, and a notice that fits the reason. The TV ignores the close's own echo so that notice stays up. The running content is never touched: the TV takes nothing over until the server has committed the pick, and the ACK's `session-open` echo — which usually arrives before the ACK response — is recognised by presentation id, so no launch card flashes over the story. |
 | An adoption never acknowledged | `abandonAdoption` closes `adopt-unacknowledged` (or restores the displaced departure); the story keeps playing; the unclaimed record is kept so the next tap retries. The ACK loop stops quietly if the TV declined meanwhile. |
@@ -533,7 +550,7 @@ Not state transitions, but each must land somewhere visible.
 
 1. **A read is credited only from Player's semantic natural-end callback** — never on pick, play, skip, back, load failure, or explicit clear. **Both ceremony tiers hang off that same credited read**, so neither is a second source of it.
 2. **Attribution is decided and stored server-side at pick time**; the client cannot replace it.
-3. **No session, no credit** — until a card adopts it. An unclaimed book tap plays for nobody; a learner card scanned while it plays may adopt it (D12), and the whole read is then credited under the adopted pick.
+3. **No session, no credit** — until it is adopted. An unclaimed book tap plays for nobody; a learner card scanned while it plays may adopt it (D12), and so may the learner whose session the screen never painted, if the book follows that close inside `recentlyDeparted`'s window (§9). The whole read is then credited under the adopted pick.
 4. **Mode is derived, never stored.** It cannot go stale and it flips by itself.
 5. **Every tap is acknowledged on screen** — the same rule the scan ceremony holds.
    A child who taps and sees nothing taps harder.
@@ -602,6 +619,11 @@ been watched succeed. Three details cannot be settled any other way:
    A page RELOADED mid-adoption is tested only for doing it once: in the field a
    reload destroys the foreign playback, so the hydrated adoption will decline
    (`no-owner`) and the child is asked to tap again.
+
+8. **The orphan adoption on the real Shield.** The 2026-12-01 sequence (card,
+   standby screen, close, book re-tap, page reload, story start) is pinned by
+   tests only. The `orphan-adoption-*` and frontend `adoption-awaiting-playback`
+   lines answer whether the reloaded page proved and took over the story.
 
 One known gap remains deliberate:
 

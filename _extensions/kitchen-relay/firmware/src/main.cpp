@@ -35,6 +35,7 @@
 #include <esp_system.h>
 #include <esp_core_dump.h>
 #include "config.h"
+#include "ScanOutbox.h"
 // A config.h generated before OTA existed does not define these; default OFF so
 // an old config can never produce an unauthenticated flash endpoint.
 #ifndef OTA_ENABLED
@@ -255,7 +256,7 @@ static const char* unitStr(uint8_t u) {
 }
 
 // ---- durable event queue (scale settled + button) -----------------------
-// Barcode scans already survive a WS outage via g_pending/queueScan. Scale
+// Barcode scans already survive a WS outage via the scan outbox. Scale
 // readings and button presses did NOT: sendReading/sendButton returned early on
 // !wsConnected, so the event was dropped with no queue, no counter, and no log
 // line -- the relayLogf sat AFTER the early return. Worse, flashLed fired
@@ -339,6 +340,9 @@ static bool txReading(int grams, bool stable, uint8_t unit, uint32_t capturedMs)
  * NEVER queued: a hello is only true at the instant it is sent, and a flushed
  * one would tell the watchdog the board was alive minutes ago.
  */
+#if BARCODE_ENABLED
+static uint32_t pendingScanCount();   // the scan outbox, defined below
+#endif
 static bool txHello() {
   if (!wsConnected) return false;
   JsonDocument doc;
@@ -351,6 +355,9 @@ static bool txHello() {
   doc["free_heap"]  = ESP.getFreeHeap();
   doc["min_heap"]   = ESP.getMinFreeHeap();
   doc["rssi"]       = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+#if BARCODE_ENABLED
+  doc["pending_scans"] = pendingScanCount();
+#endif
   doc["ts"]         = millis();
   String out; serializeJson(doc, out);
   return webSocket.sendTXT(out);
@@ -432,54 +439,65 @@ static void flushBarcode() {
   xQueueSend(g_bcQueue, buf, 0); g_code="";
 }
 
-// ---- offline scan queue -------------------------------------------------
-// A dropped scan is a missing food-log entry that nobody can notice after the
-// fact, so scans are the one event worth buffering across a backend outage.
-// Weight readings deliberately are NOT queued: they are continuous, and a lost
-// sample is superseded a second later. Bounded so a long outage cannot exhaust
-// heap; on overflow the OLDEST is dropped, since a stale scan is worth less
-// than a fresh one, and the drop is counted so /status can show it happened.
-#define PENDING_SCAN_MAX 24
-struct PendingScan { char code[128]; uint32_t ms; };
-static PendingScan g_pending[PENDING_SCAN_MAX];
-static uint8_t  g_pendingHead = 0;      // index of oldest queued scan
-static uint8_t  g_pendingCount = 0;
-static uint32_t g_pendingDropped = 0;
+// ---- scan outbox: held until the backend acknowledges ---------------------
+// A dropped scan is a missing food-log entry or a child's book that nobody can
+// notice after the fact, so scans are the one event worth holding. The logic
+// lives in include/ScanOutbox.h (host-tested by test/scan_outbox.cpp); this is
+// the glue to the socket, the log ring and the LED.
+//
+// UNTIL 2026-12-02 a scan left the queue the moment webSocket.sendTXT()
+// returned true. That only means the bytes reached lwIP: a socket the backend
+// had already dropped (a deploy, a flap -- this link reconnects several times
+// an hour) still accepts the write, and the scan was gone. Now every scan sits
+// in the outbox until the backend acks it, and anything unacked is replayed in
+// order on the next link, carrying its original `eventId` so the backend can
+// drop a replay of a scan that did land (barcodeRelay.mjs). A backend that
+// never answers our hello with a hello-ack is an old build: the link then runs
+// send-and-forget, exactly as before.
+//
+// RTC_NOINIT: the outbox survives a SOFTWARE reset (/reboot, OTA, panic, task
+// watchdog), not a power cut.
+RTC_NOINIT_ATTR static scan_outbox::Store g_scanStore;
+static scan_outbox::Outbox g_outbox(g_scanStore);
+static uint32_t g_pendingDropped = 0;   // lost to overflow
+static uint32_t g_scansRestored = 0;    // carried across the last software reset
+static uint16_t g_bootSalt = 0;         // keeps ids unique if NVS is ever erased
+static uint32_t g_scansAcked = 0;
+static uint32_t g_scansResent = 0;
+static uint32_t pendingScanCount() { return g_outbox.count(); }
 
-static bool sendScan(const char* code, uint32_t capturedMs) {
+static bool sendScan(const scan_outbox::Entry& p, uint32_t delayedMs) {
   if (!wsConnected) return false;
   JsonDocument d;
   d["source"] = RELAY_SOURCE; d["type"] = "scan";
-  d["device"] = BARCODE_ID; d["route"] = BARCODE_ROUTE; d["code"] = code;
-  d["ts"] = capturedMs;                    // capture time, not send time
-  uint32_t delayed = millis() - capturedMs;
-  if (delayed > 1000) d["delayed_ms"] = delayed;   // only present if it waited
+  d["device"] = BARCODE_ID; d["route"] = BARCODE_ROUTE; d["code"] = p.code;
+  d["eventId"] = p.id;                      // stable across replays: the dedupe key
+  d["ts"] = p.ms;                           // capture time, not send time
+  if (delayedMs > 1000) d["delayed_ms"] = delayedMs;   // only present if it waited
   String out; serializeJson(d, out);
-  return webSocket.sendTXT(out);
+  bool ok = webSocket.sendTXT(out);
+  if (ok && delayedMs > 1000) relayLogf("[barcode] sent held %s (%lus late)", p.code, (unsigned long)(delayedMs / 1000));
+  return ok;
 }
 
 static void queueScan(const char* code, uint32_t capturedMs) {
-  if (g_pendingCount == PENDING_SCAN_MAX) {
-    g_pendingHead = (g_pendingHead + 1) % PENDING_SCAN_MAX;
-    g_pendingCount--;
+  if (g_outbox.add(code, capturedMs, g_bootCount, g_bootSalt)) {
     g_pendingDropped++;
+    relayLogLine("[barcode] outbox full -- dropped the oldest scan");
   }
-  PendingScan& slot = g_pending[(g_pendingHead + g_pendingCount) % PENDING_SCAN_MAX];
-  strncpy(slot.code, code, sizeof(slot.code) - 1);
-  slot.code[sizeof(slot.code) - 1] = 0;
-  slot.ms = capturedMs;
-  g_pendingCount++;
 }
 
-static void flushPendingScans() {
-  while (g_pendingCount && wsConnected) {
-    PendingScan& p = g_pending[g_pendingHead];
-    if (!sendScan(p.code, p.ms)) break;    // socket refused — keep it queued
-    relayLogf("[barcode] flushed queued %s (%lus late)", p.code,
-              (unsigned long)((millis() - p.ms) / 1000));
-    g_pendingHead = (g_pendingHead + 1) % PENDING_SCAN_MAX;
-    g_pendingCount--;
-  }
+static void onScanAck(const char* id) {
+  int64_t age = g_outbox.ack(id, millis());
+  if (age < 0) return;                      // a duplicate ack, already gone
+  g_scansAcked++;
+  if (age > 2000) relayLogf("[barcode] acked %s (%lus after capture)", id, (unsigned long)(age / 1000));
+}
+
+static void serviceScanOutbox() {
+  scan_outbox::ServiceResult r = g_outbox.service(wsConnected, millis(), sendScan);
+  if (r.wentLegacy) relayLogLine("[barcode] backend sent no hello-ack -- legacy send-and-forget");
+  g_scansResent += r.resent;
 }
 
 #endif  // BARCODE_ENABLED
@@ -864,6 +882,9 @@ static void wsEvent(WStype_t type, uint8_t* payload, size_t length) {
       wsConnected = true;
       g_wsDownSinceMs = 0;
       g_wsRetries = 0;
+#if BARCODE_ENABLED
+      g_outbox.linkUp(millis());             // ask afresh: this may be a different backend build
+#endif
       break;
     case WStype_DISCONNECTED:
       if (wsConnected) {                       // the real disconnect
@@ -875,7 +896,27 @@ static void wsEvent(WStype_t type, uint8_t* payload, size_t length) {
         g_wsRetries++;                         // a retry that failed — count only
       }
       wsConnected = false;
+#if BARCODE_ENABLED
+      g_outbox.linkDown();                   // in flight = unacked: send again next link
+#endif
       break;
+#if BARCODE_ENABLED
+    case WStype_TEXT: {
+      // The only inbound frames we act on are the backend's scan acks. Anything
+      // else (bus heartbeats etc.) is ignored — we're a producer.
+      JsonDocument in;
+      if (deserializeJson(in, payload, length)) break;
+      const char* t = in["type"] | "";
+      if (strcmp(t, "hello-ack") == 0 && (in["scanAck"] | 0) == 1) {
+        if (g_outbox.mode() != scan_outbox::kAcks) relayLogLine("[barcode] backend acks scans");
+        g_outbox.helloAck();
+      } else if (strcmp(t, "scan-ack") == 0) {
+        const char* id = in["eventId"] | "";
+        if (*id) onScanAck(id);
+      }
+      break;
+    }
+#endif
     default: break; // inbound bus messages (heartbeat etc.) ignored — we're a producer
   }
 }
@@ -978,8 +1019,14 @@ static void handleStatus() {
   barcode["mac"]        = BARCODE_MAC;
   barcode["bonded"]     = NimBLEDevice::getNumBonds() > 0;
   barcode["scan_count"]    = g_scanCount;
-  barcode["pending_scans"] = g_pendingCount;   // buffered, awaiting the WS
-  barcode["dropped_scans"] = g_pendingDropped; // lost to queue overflow
+  barcode["pending_scans"] = g_outbox.count();   // held until the backend acks
+  barcode["unacked_sent"] = g_outbox.inFlight(); // written to the socket, no ack yet
+  barcode["ack_mode"] = g_outbox.mode() == scan_outbox::kAcks ? "ack"
+                      : g_outbox.mode() == scan_outbox::kLegacy ? "legacy" : "probing";
+  barcode["acked_scans"] = g_scansAcked;
+  barcode["resent_scans"] = g_scansResent;
+  barcode["restored_scans"] = g_scansRestored; // carried across the last software reset
+  barcode["dropped_scans"] = g_pendingDropped; // lost to outbox overflow
   if (g_lastBarcodeMs) {
     barcode["last_scan"] = g_lastBarcode;
     barcode["last_scan_age_s"] = (uint32_t)((millis() - g_lastBarcodeMs) / 1000);
@@ -1067,6 +1114,22 @@ void setup() {
   g_prefs.end();
   relayLogf("[kitchen-relay] boot #%u (last reset: %s)",
             (unsigned)g_bootCount, resetReasonStr(g_resetReason));
+#if BARCODE_ENABLED
+  g_bootSalt = (uint16_t)(esp_random() & 0xFFFF);
+  {
+    // SW = our own restart (/reboot, OTA). PANIC / watchdogs = a crash: the
+    // outbox survives one, not two in a row (a scan whose replay crashes the
+    // board must not loop it forever). Anything else cleared RTC RAM.
+    esp_reset_reason_t r = g_resetReason;
+    scan_outbox::ResetKind why =
+        r == ESP_RST_SW ? scan_outbox::kSoftware
+      : (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT) ? scan_outbox::kCrash
+      : scan_outbox::kPowerOn;
+    g_scansRestored = g_outbox.restore(why, millis());
+    if (g_scansRestored) relayLogf("[barcode] restored %u unacked scan(s) across the reset", (unsigned)g_scansRestored);
+    else if (why == scan_outbox::kCrash) relayLogLine("[barcode] outbox not restored (empty, or a second crash in a row)");
+  }
+#endif
   if (esp_core_dump_image_check() == ESP_OK && esp_core_dump_get_summary(&g_crash) == ESP_OK) {
     g_haveCrash = true;
     g_crash.exc_task[sizeof(g_crash.exc_task) - 1] = 0;
@@ -1358,13 +1421,14 @@ void loop() {
     relayLogf("[barcode] %s", code);
     flashLed(CRGB::Blue);
     wakeScaleScan("barcode scan");
-    uint32_t capturedMs = millis();
-    if (!sendScan(code, capturedMs)) {
-      queueScan(code, capturedMs);
-      relayLogf("[barcode] queued (ws down) — %u pending", (unsigned)g_pendingCount);
-    }
+    // Every scan goes through the outbox and stays there until acked (or, on
+    // an old backend, until written). serviceScanOutbox() sends it at once
+    // when the link is up.
+    queueScan(code, millis());
+    if (!wsConnected) relayLogf("[barcode] held (ws down) — %u pending", (unsigned)g_outbox.count());
   }
-  if (g_pendingCount && wsConnected) flushPendingScans();
+  serviceScanOutbox();
+  g_outbox.tick(millis());   // ages the outbox if a software reset follows
 #endif  // BARCODE_ENABLED
 
   // Note: this restarts a scan the moment serviceScanWatchdog() ends a backoff
