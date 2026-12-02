@@ -183,6 +183,16 @@ export class TextIndex {
   }
 
   /**
+   * Every indexed block, in insertion order (to carry a collection into a new index).
+   * @param {(docId: string, block: number, text: string, label: string|null) => void} fn
+   */
+  forEachEntry(fn) {
+    for (let e = 0; e < this.#entryText.length; e += 1) {
+      fn(this.#docIds[this.#entryDoc[e]], this.#entryBlock[e], this.#entryText[e], this.#entryLabel[e]);
+    }
+  }
+
+  /**
    * The blocks holding every word of the query, exact phrases first, then scattered
    * words, each in insertion order. With `onePerDoc`, a document answers once, with
    * its best block (its first phrase hit, else its first block).

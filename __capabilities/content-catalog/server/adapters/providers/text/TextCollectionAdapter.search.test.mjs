@@ -178,3 +178,31 @@ describe('TextSearchIndex: rebuilt when a collection changes', () => {
     expect((await index.query(['gamma', 'delta'])).hits.map(h => h.docId)).toEqual(['singalong:hymn/2']);
   });
 });
+
+describe('TextSearchIndex: a collection that builds empty keeps its documents (a mount away)', () => {
+  it('keeps the previous talks when a rebuild finds none, and logs it', async () => {
+    let clock = 0;
+    let sig = 'with-videos';
+    let talks = [{ id: 'talk:ldsgc/ldsgc202510/12', kind: 'talk', load: async () => talkBlocks(TALK) }];
+    const readalong = {
+      source: 'readalong',
+      textDocuments: async () => [
+        { id: 'readalong:scripture/bom/sebom/34541', kind: 'scripture', load: async () => scriptureBlocks(ALMA_32) },
+        ...talks,
+      ],
+      textSourcesSignature: async () => sig,
+    };
+    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    const index = new TextSearchIndex({ registry: { get: (n) => (n === 'readalong' ? readalong : null) }, logger, now: () => clock });
+    await index.build();
+    talks = [];
+    sig = 'videos-away';
+    clock = 61_000;
+    await index.query(['peacemaking', 'communities']);
+    await vi.waitFor(() => expect(logger.info.mock.calls.filter(([e]) => e === 'text.index.built')).toHaveLength(2));
+    const { hits } = await index.query(['peacemaking', 'communities']);
+    expect(hits.map(h => h.docId)).toEqual(['talk:ldsgc/ldsgc202510/12']);
+    expect((await index.query(['go', 'forth'])).hits.map(h => h.docId)).toEqual(['readalong:scripture/bom/sebom/34541']);
+    expect(logger.warn).toHaveBeenCalledWith('text.index.kept-previous', expect.objectContaining({ kind: 'talk' }));
+  });
+});

@@ -64,11 +64,30 @@ describe('ReadalongAdapter.textDocuments', () => {
   });
 
   it('the signature changes when a collection folder changes', async () => {
-    const before = adapter.textSourcesSignature();
+    const before = await adapter.textSourcesSignature();
     expect(before).toBeTruthy();
-    expect(adapter.textSourcesSignature()).toBe(before);
+    expect(await adapter.textSourcesSignature()).toBe(before);
     await new Promise(r => setTimeout(r, 20));
     write(path.join(data, 'poetry/remedy/02.yaml'), "title: P2\nverses: [['x']]\n");
-    expect(adapter.textSourcesSignature()).not.toBe(before);
+    expect(await adapter.textSourcesSignature()).not.toBe(before);
+  });
+
+  it('the signature changes when the scripture manifest changes (a new default version)', async () => {
+    const before = await adapter.textSourcesSignature();
+    await new Promise(r => setTimeout(r, 20));
+    write(path.join(data, 'scripture/manifest.yml'), 'resolver: scripture\ndefaults:\n  bom: { text: sebom }\n# edited\n');
+    expect(await adapter.textSourcesSignature()).not.toBe(before);
+  });
+
+  it('the signature changes when the talk videos go away (a mount away) and come back', async () => {
+    const before = await adapter.textSourcesSignature();
+    const away = path.join(root, 'media', 'video-away');
+    fs.renameSync(path.join(root, 'media', 'video'), away);
+    try {
+      expect(await adapter.textSourcesSignature()).not.toBe(before);
+    } finally {
+      fs.renameSync(away, path.join(root, 'media', 'video'));
+    }
+    expect(await adapter.textSourcesSignature()).toBe(before);
   });
 });

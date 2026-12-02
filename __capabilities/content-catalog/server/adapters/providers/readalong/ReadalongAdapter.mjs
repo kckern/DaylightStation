@@ -902,13 +902,28 @@ export class ReadalongAdapter {
   }
 
   /**
-   * The folders the text documents come from, as one string that changes when a file
-   * is added, removed or renamed in any of them (each default scripture version folder,
-   * each talk series and conference folder, the poetry folder and its collections).
-   * A handful of stats; the search index calls it at most once a minute.
-   * @returns {string}
+   * What the text documents come from, as one string that changes when the index should
+   * be built again: the scripture manifest (a new default version), each default
+   * scripture version folder, each talk series and conference folder, whether each
+   * series' talk videos are there (a media mount away hides every talk), the poetry
+   * folder and its collections. Folder signatures change when a file is added, removed
+   * or renamed; an in-place edit of a file changes nothing here and is picked up at the
+   * next rebuild or restart. A changed scripture manifest is read again (and the chapter
+   * index with it), so the rebuild sees the new defaults.
+   * A handful of stats and one video check per series; the search index calls it at
+   * most once a minute.
+   * @returns {Promise<string>}
    */
-  textSourcesSignature() {
+  async textSourcesSignature() {
+    const manifestPath = path.join(this.dataPath, 'scripture', 'manifest.yml');
+    const manifestSig = fileSignature(manifestPath) || fileSignature(path.join(this.dataPath, 'scripture', 'manifest.yaml')) || '';
+    if (this._scriptureManifestSig !== undefined && this._scriptureManifestSig !== manifestSig) {
+      this._manifestCache?.delete('scripture');
+      this._scriptureIndex = null;
+    }
+    this._scriptureManifestSig = manifestSig;
+
+    const parts = [`manifest=${manifestSig}`];
     const dirs = [];
     const manifest = this._loadManifest('scripture') || {};
     for (const [vol, def] of Object.entries(manifest.defaults || {}).sort()) {
@@ -917,9 +932,12 @@ export class ReadalongAdapter {
     const talksPath = path.join(this.dataPath, 'talks');
     if (dirExists(talksPath)) {
       dirs.push(talksPath);
-      for (const name of listDirs(talksPath).filter(isContentFolder).sort()) {
+      for (const name of this.talkSeries()) {
         dirs.push(path.join(talksPath, name));
         for (const conf of this.talkConferences(name)) dirs.push(path.join(talksPath, name, conf));
+        let videos = false;
+        try { videos = await this.talkVideosPresent(name); } catch { videos = false; }
+        parts.push(`videos:${name}=${videos}`);
       }
     }
     const poetryPath = path.join(this.dataPath, 'poetry');
@@ -927,7 +945,7 @@ export class ReadalongAdapter {
       dirs.push(poetryPath);
       for (const c of listDirs(poetryPath).filter(isContentFolder).sort()) dirs.push(path.join(poetryPath, c));
     }
-    return dirs.map(d => `${d}=${fileSignature(d) || ''}`).join('|');
+    return [...parts, ...dirs.map(d => `${d}=${fileSignature(d) || ''}`)].join('|');
   }
 
   /** A talk or poem YAML (`.yaml`, else `.yml`) read asynchronously, or null. */

@@ -380,8 +380,12 @@ paragraph or stanza, one row per item with `metadata.match = {kind: 'phrase'|'wo
 block, snippet, verse?}`, exact phrases first. Its index (`TextSearchIndex` over the
 domain `TextIndex`) is built at boot by the `text` source's `prepareSearch`, from each
 volume's default text version, talks with their video, hymns and poems; it is rebuilt
-in the background when a collection folder changes (checked at most once a minute on a
-query). The index query has a 150 ms budget, past which it answers what it found.
+in the background when a source's signature changes (checked at most once a minute on a
+query): a collection folder gaining, losing or renaming a file, the scripture manifest
+(a new default version), or a talk series' videos appearing or going away. An in-place
+edit of a file is not detected until a folder changes or a restart. A collection that
+had documents and builds empty (a media mount away) keeps its previous documents
+(`text.index.kept-previous`). The index query has a 150 ms budget, past which it answers what it found.
 Logged: `text.index.built {collections, entries, docs, words, ms, bytes}`, `text.search
 {words, hits, ms, indexMs, truncated}` (debug, never the query), `text.search.slow`.
 `RelevanceScoringService` passes any result carrying `metadata.match.kind` with that

@@ -12,8 +12,11 @@
  * index answers from memory; a query never reads a file.
  *
  * Rebuilt when a collection's folders change: on a query, at most once a minute, the
- * adapters' folder signatures are compared with the ones the index was built from and
- * a rebuild starts in the background. The old index answers until the new one is done.
+ * adapters' signatures are compared with the ones the index was built from and a
+ * rebuild starts in the background. The old index answers until the new one is done.
+ * In-place edits of a file are not seen until a folder changes or a restart. A
+ * collection that had documents and builds empty (a mount away) keeps its previous
+ * documents (`text.index.kept-previous`).
  *
  * Layer: APPLICATION. Depends on the content source registry (injected) and the pure
  * domain TextIndex.
@@ -134,30 +137,32 @@ export class TextSearchIndex {
     return out;
   }
 
-  /** The adapters' folder signatures joined, or null when none can say. */
-  #currentSignature() {
-    const parts = this.#sources().map(({ adapter, args }) => {
-      try { return adapter.textSourcesSignature?.(...args) ?? ''; } catch { return ''; }
-    });
+  /** The adapters' signatures joined (each may answer a promise), or null when none can say. */
+  async #currentSignature() {
+    const parts = await Promise.all(this.#sources().map(async ({ adapter, args }) => {
+      try { return (await adapter.textSourcesSignature?.(...args)) ?? ''; } catch { return ''; }
+    }));
     return parts.length ? parts.join('#') : null;
   }
 
+  /** At most once a minute, in the background: rebuild when a source's signature changed. */
   #maybeRefresh() {
     if (!this.#index || this.#building) return;
     const now = this.#now();
     if (now - this.#checkedAt < this.#checkEveryMs) return;
     this.#checkedAt = now;
-    const signature = this.#currentSignature();
-    if (signature && signature !== this.#signature) {
-      this.#logger?.info?.('text.index.changed', {});
-      this.build().catch(() => {});
-    }
+    this.#currentSignature().then((signature) => {
+      if (signature && signature !== this.#signature && !this.#building) {
+        this.#logger?.info?.('text.index.changed', {});
+        this.build().catch(() => {});
+      }
+    }, () => {});
   }
 
   async #build() {
     const started = performance.now();
     const heapBefore = process.memoryUsage().heapUsed;
-    const signature = this.#currentSignature();
+    const signature = await this.#currentSignature();
     const index = new TextIndex();
     const collections = { scripture: 0, talk: 0, hymn: 0, poem: 0 };
     let failed = 0;
@@ -190,6 +195,20 @@ export class TextSearchIndex {
           await yieldToLoop();
         }
       }
+    }
+    // A collection that had documents and now has none is a mount away or a tree being
+    // replaced, not a household without it: its previous documents are kept.
+    const previous = this.#index;
+    for (const kind of Object.keys(collections)) {
+      if (collections[kind] > 0 || !previous || !(this.#stats?.collections?.[kind] > 0)) continue;
+      const docs = new Set();
+      previous.forEachEntry((docId, block, text, label) => {
+        if (textKindOf(docId) !== kind) return;
+        index.add(docId, block, text, label);
+        docs.add(docId);
+      });
+      collections[kind] = docs.size;
+      this.#logger?.warn?.('text.index.kept-previous', { kind, docs: docs.size });
     }
     const ms = Math.round(performance.now() - started);
     const bytes = Math.max(0, process.memoryUsage().heapUsed - heapBefore);
