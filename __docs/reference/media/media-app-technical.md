@@ -425,7 +425,12 @@ falls back to the screen path.
   without complaint and does not pass them on: the hub path (PlayCommand, the
   hub adapter) gains optional `shuffle` and `start` in a separate change
   (BULBCAST task B9). Until then the container plays from its start, in order.
-- **A move onto a speaker** (an `adopt` dispatch with the session snapshot) is
+- **A move onto a speaker** goes straight to the adopt load: the Media app
+  skips the typed hand-off for a `speaker-*` destination (a speaker has no
+  owner to capture; the hand-off only timed out after ~5 s), and counts the
+  move once the speaker reports playing the moved item or its container,
+  within the speaker's 60 s connect window (`cast/screenMove.js`). The adopt
+  load (an `adopt` dispatch with the session snapshot) is
   a hub play of the session's queue: the current item's container
   (its `containerContentId`, stamped when a whole container was played; never
   `launchedFrom`, which songs added one by one from a page also carry) as

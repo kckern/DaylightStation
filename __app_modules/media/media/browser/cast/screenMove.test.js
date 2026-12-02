@@ -165,4 +165,17 @@ describe('moving to an idle screen (no owner to capture)', () => {
     store.receive({ deviceId: 'den', snapshot: published({ sessionId: 'new' }), ts: new Date().toISOString() });
     await expect(pending).resolves.toEqual({ status: 'adopted' });
   });
+
+  it('a hub speaker skips the typed hand-off and goes straight to the adopt load', async () => {
+    const store = createFleetStore();
+    const http = vi.fn(async () => ({ ok: true }));
+    const destination = createScreenMoveDestination({ deviceId: 'speaker-grey', fleetStore: store, http });
+    const snapshot = published({ currentItem: { contentId: 'plex:2002', containerContentId: 'plex:461309' } });
+    const pending = destination.adopt({ operationId: 'op', destinationId: 'speaker-grey', snapshot });
+    await vi.waitFor(() => expect(http).toHaveBeenCalled());
+    expect(http.mock.calls.map((c) => c[0])).toEqual(['api/v1/device/speaker-grey/load']);
+    // The speaker reports the container it was cast, not the song.
+    store.receive({ deviceId: 'speaker-grey', snapshot: { sessionId: 'playback-hub-grey', state: 'playing', currentItem: { contentId: 'plex:461309', format: 'audio' }, queue: { items: [], currentIndex: -1 } }, ts: new Date().toISOString() });
+    await expect(pending).resolves.toEqual({ status: 'adopted' });
+  });
 });
