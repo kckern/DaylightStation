@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
+import { Button } from '@/lib/ui/index.js';
 
 /**
  * The held card: what a held video says and offers (heldRecoveryModel).
@@ -34,16 +35,20 @@ export function PlayerHeldCard({ model, onAction }) {
       {model.actions.length > 0 ? (
         <div className="player-held-card__actions" ref={rowRef}>
           {model.actions.map((action, i) => (
-            <button
+            // The shared design-system button: a real <button>, so the
+            // overlay's D-pad handler (button:not(:disabled)) still finds it.
+            // The click stops here so the fullscreen capture never sees it.
+            <Button
               key={action.id}
-              type="button"
+              variant={i === 0 ? 'primary' : 'secondary'}
+              density="touch"
               className={`player-held-card__action${i === 0 ? ' player-held-card__action--primary' : ''}`}
               data-action={action.id}
               disabled={action.disabled === true}
               onClick={(event) => { event.preventDefault(); event.stopPropagation(); onAction(action); }}
             >
               {action.label}
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}
