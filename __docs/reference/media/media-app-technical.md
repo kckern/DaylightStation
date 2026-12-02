@@ -1964,6 +1964,15 @@ cancelSleepTimer, resumeSleep, putBack, cancelCountdown, startNextNow,
 setAddOnly, setEndOfQueue, setStopAfterCurrent}` and sends its optional
 `origin` on every command (`peek/RemoteSessionController.js`).
 
+**Locked controls.** A session snapshot may carry `config.locked`, a list from
+`shuffle`, `repeat`, `queueEdit`, `rate`, `subtitles`, `input`; absent means
+nothing is locked, so screens are unchanged. A playback-hub speaker publishes
+all six. The Media app does not offer a locked control
+(`controller/lockedControls.js`): the queue panel hides Shuffle, Repeat,
+Clear and the row edits (move, remove; Play now stays), the remote reports
+speed unavailable ("This speaker plays at normal speed"), and the track menu
+offers no subtitles.
+
 **Origin on every session route.** `transport`, `queue/:op`, the config PUTs,
 `claim` and the routes above accept `origin`. A fleet device naming itself in
 the `X-Daylight-Device` header (`fleet:<id>`) IS the origin — a body cannot

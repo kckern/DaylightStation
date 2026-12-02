@@ -10,6 +10,7 @@ import { itemMenuEntries } from "../actions/itemMenuTable.js";
 import { queueWindow, earlierLabel, UP_NEXT_SHOWN } from "./nowPlayingModel.js";
 import { NavContext } from "./navContext.js";
 import { useSessionController } from "../controller/useSessionController.js";
+import { lockedControls } from "../controller/lockedControls.js";
 import { createOperationId } from "../actions/itemAction.js";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
@@ -48,6 +49,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const remoteDevice = remoteId ? fleet?.devices?.find((device) => device.id === remoteId) ?? null : null;
   const q = snapshot?.queue;
   const controlsAvailable = availability?.available !== false;
+  // A speaker's queue is the hub's own: no shuffle/repeat toggles or edits.
+  const locked = lockedControls(snapshot);
   const dispatch = (thunk) => {
     if (controlsAvailable) fire(thunk);
   };
@@ -147,6 +150,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
     else if (kind === 'remove') edit('remove', it.queueItemId);
     else if (kind === 'details') openDetail(it);
   };
+  const QUEUE_EDIT_VERBS = new Set(['moveUp', 'moveDown', 'remove']);
   const VERB_TESTID = { playNow: 'queue-jump', moveUp: 'queue-moveup', moveDown: 'queue-movedown', remove: 'queue-remove', details: 'queue-details' };
   const renderRow = (it) => {
     const idx = indexOf.get(it.queueItemId);
@@ -207,7 +211,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
             </ActionIcon>
           }
         >
-          {entries.map((entry, i) => (entry.divider
+          {entries.filter((entry) => !(locked.has('queueEdit') && QUEUE_EDIT_VERBS.has(entry.kind))).map((entry, i) => (entry.divider
             ? <Menu.Divider key={`d${i}`} />
             : (
               <Menu.Item
@@ -233,7 +237,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
         <Text size="sm" c="dimmed" className="queue-count">
           {q.items.length} item{q.items.length === 1 ? '' : 's'}
         </Text>
-        <Button
+        {!locked.has('shuffle') && <Button
           data-testid="queue-shuffle"
           aria-label="Shuffle"
           size="compact-sm"
@@ -245,8 +249,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
           onClick={() => dispatch(() => config.setShuffle?.(!shuffle))}
         >
           Shuffle
-        </Button>
-        <Button
+        </Button>}
+        {!locked.has('repeat') && <Button
           data-testid="queue-repeat"
           aria-label={REPEAT_LABEL[repeat] ?? 'Repeat off'}
           size="compact-sm"
@@ -257,8 +261,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
           onClick={() => dispatch(() => config.setRepeat?.(REPEAT_NEXT[repeat]))}
         >
           {REPEAT_LABEL[repeat] ?? 'Repeat off'}
-        </Button>
-        <Button
+        </Button>}
+        {!locked.has('queueEdit') && <Button
           data-testid="queue-clear"
           aria-label="Clear the queue"
           size="compact-sm"
@@ -270,7 +274,7 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
           ml="auto"
         >
           Clear
-        </Button>
+        </Button>}
       </Group>
       <ul className="queue-items">
         {earlier.length > 0 && (

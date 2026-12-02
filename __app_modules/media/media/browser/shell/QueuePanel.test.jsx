@@ -216,3 +216,33 @@ it('two items list both, the current one reading Now', () => {
   expect(screen.getByTestId('queue-item-q1')).toHaveTextContent('Now');
   expect(screen.getByTestId('queue-item-q2')).toBeInTheDocument();
 });
+
+it('a snapshot that locks shuffle, repeat and queue edits offers none of them (a playback-hub speaker)', async () => {
+  const snapshot = {
+    state: 'playing',
+    currentItem: { contentId: 'plex:2', queueItemId: 'b', title: 'Song B' },
+    queue: { items: [
+      { queueItemId: 'a', contentId: 'plex:1', title: 'Song A' },
+      { queueItemId: 'b', contentId: 'plex:2', title: 'Song B' },
+      { queueItemId: 'c', contentId: 'plex:3', title: 'Song C' },
+    ], currentIndex: 1 },
+    config: { shuffle: false, repeat: 'off', locked: ['shuffle', 'repeat', 'queueEdit', 'rate', 'subtitles', 'input'] },
+  };
+  const controller = { getSnapshot: () => snapshot, subscribe: () => () => {}, queue: { jump: vi.fn() }, config: {} };
+  render(
+    <MantineProvider>
+      <PeekContext.Provider value={{ getController: () => controller }}>
+        <FleetContext.Provider value={{ store: createFleetStore(), devices: [] }}>
+          <DispatchProvider><QueuePanel target={{ deviceId: 'speaker-grey' }} showPlayedEarlier={false} /></DispatchProvider>
+        </FleetContext.Provider>
+      </PeekContext.Provider>
+    </MantineProvider>,
+  );
+  expect(screen.queryByTestId('queue-shuffle')).toBeNull();
+  expect(screen.queryByTestId('queue-repeat')).toBeNull();
+  expect(screen.queryByTestId('queue-clear')).toBeNull();
+  fireEvent.click(screen.getByTestId('queue-menu-c'));
+  await waitFor(() => expect(screen.getByTestId('queue-jump-c')).toBeInTheDocument());
+  expect(screen.queryByTestId('queue-remove-c')).toBeNull();
+  expect(screen.queryByTestId('queue-moveup-c')).toBeNull();
+});
