@@ -29,6 +29,9 @@ any differs on the day, stop and find out why before going on.
 | HOME watchdog | The backend keeps the default HOME on the component in the Shield's `devices.yml` entry, `device_control.home: {component, watch}`, today Projectivy. It repairs HOME over ADB every 5 minutes, and `devices.yml` is read once at backend start. See "Default home watchdog" in the [kiosk reference](../../reference/android/kiosk.md) |
 | Kocowa | `com.kocowa.android.tv` declares a HOME activity. An update to it can clear the default home and leave a chooser at the next Home press; the watchdog puts the configured HOME back |
 
+Day-to-day operation of this state (the chooser, the watchdog, updating Fully,
+undoing these changes): [Shield: the Home button and Fully](shield-home-and-fully.md).
+
 ## Placeholders
 
 | Placeholder | Meaning |
@@ -61,11 +64,15 @@ below means restarting the prod container, as in a deploy.
       uses the same port. Keep the existing URL through handover and rollback.
       Confirm the Home Line and Weekly Review pages are on the origin of the
       Shield's configured kiosk start URL.
-- [ ] The private tokens file has the `shield` entry and an alias entry under
-      `{backend-id}` (`shield: &shield ...`, `{backend-id}: *shield`).
-      TODO(tokens): device tokens are moving to Infisical from the Dropbox YAML;
-      this line changes once that is decided.
-- [ ] `./gradlew build --rerun-tasks`; `node tools/verify-build.mjs shield --legacy`.
+- [ ] The device file in Infisical (`DAYLIGHT_ANDROID_PRIVATE`) has the `shield`
+      entry and the `{backend-id}` entry the backend reads (added 2026-12-01).
+      The last `secrets.infisical.loaded` in the log store lists both keys.
+      Run `dd`, `acc` and Gradle through `tools/private-from-infisical.sh`.
+- [ ] In `_extensions/daylight-android`: `tools/private-from-infisical.sh ./gradlew
+      :payload:testShieldDebugUnitTest :shell:checkShieldMergedManifest
+      :shell:assembleShieldDebug`, then `node tools/verify-build.mjs shield --legacy`
+      prints one `✓` line. The Shield does not need the full build (the piano's
+      synth is the only part that needs a sfizz tree).
 - [ ] The owner's decisions below are still what the owner wants.
 
 ## The owner's decisions

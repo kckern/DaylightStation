@@ -127,18 +127,33 @@ Nothing in this file names a real device. Substitute as you go.
 | `dd` | `node cli/daylight-device.cli.mjs <device>` |
 | `fkb` | `node cli/fkb.cli.mjs`, pointed at this device |
 
-`dd` reads the device's address and token from the private tokens file. Never
-paste a token into a command, a note or this file.
+`dd` reads the device's address and token from the private device file. Since
+2026-12-01 that file lives only in Infisical (secret `DAYLIGHT_ANDROID_PRIVATE`
+in the DaylightStation project, folder `{infisical-folder}`; see
+`__docs/reference/core/configuration.md`, "Secrets from Infisical"). Run `dd`,
+`acc` and Gradle through `_extensions/daylight-android/tools/private-from-infisical.sh`, which writes it
+to a private temp file for that one command and removes it after:
+`tools/private-from-infisical.sh node ../../cli/daylight-device.cli.mjs <device> status`.
+Never paste a token into a command, a note or this file.
 
 ## Stage 0. Before any device
 
-- [ ] The build is green from a clean tree: `./gradlew build --rerun-tasks` in
-      `_extensions/daylight-android`.
+- [ ] The build is green from a clean tree: `tools/private-from-infisical.sh
+      ./gradlew build --rerun-tasks` in `_extensions/daylight-android`. The full
+      build includes the piano's synth, which needs a sfizz tree
+      (`DAYLIGHT_SFIZZ_DIR`); for another device, build and test its own tasks
+      (`:payload:test<Device>DebugUnitTest :shell:check<Device>MergedManifest
+      :shell:assemble<Device>Debug`).
 - [ ] `node _extensions/daylight-android/tools/verify-build.mjs <device> --legacy`
       prints one `✓` line for the device. Note the version code and the baked
       payload hash it prints.
-- [ ] The private tokens file has the device's `host`, `token` and every
-      placeholder its device file uses. A missing one fails the build and names it.
+- [ ] The device file in Infisical has the device's `host`, `token`, every
+      placeholder its device file uses, and an entry under the device's backend id
+      (the backend looks a token up by its own device id: copy the device's
+      `{host, token}` or use a YAML alias). A missing placeholder fails the build
+      and names it. Edit the secret in Infisical; the backend reads it at boot
+      (`secrets.infisical.loaded` lists its keys), so restart the backend after
+      adding an entry.
 - [ ] The backend adapters for this app are deployed, and the device's entry in the
       backend's device config still says `provider: fully-kiosk`. It changes in
       stage 10 and not before.

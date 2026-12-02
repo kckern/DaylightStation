@@ -49,11 +49,14 @@ container, as in a deploy.
       (`bridge_provider`, see `__docs/reference/integrations/adb.md`, "The piano
       bridge on the Android kiosk app"). The tablet's backend entry still says
       `provider: fully-kiosk`, and the piano config has no `bridge_provider`.
-- [ ] The private tokens file has the `piano` entry, and an alias entry under
-      `{backend-id}` for the backend, which reads the file by its own device id.
+- [ ] The device file in Infisical (`DAYLIGHT_ANDROID_PRIVATE`) has the `piano`
+      entry, and an alias entry under `{backend-id}` for the backend, which reads
+      the file by its own device id.
       No token is copied: give the `piano` entry an anchor and alias it
       (`piano: &piano ...` then `{backend-id}: *piano`).
-- [ ] `./gradlew build --rerun-tasks`; `node tools/verify-build.mjs piano --legacy`.
+- [ ] `tools/private-from-infisical.sh ./gradlew build --rerun-tasks` (with
+      `DAYLIGHT_SFIZZ_DIR` set: the piano's synth needs the sfizz tree);
+      `node tools/verify-build.mjs piano --legacy`.
 - [ ] The owner has decided: device owner or `app` mode; the window; whether
       the log store name changes to `daylight-piano` now.
 
