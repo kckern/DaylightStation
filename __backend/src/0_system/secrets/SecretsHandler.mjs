@@ -67,6 +67,25 @@ export class SecretsHandler {
     return this.#provider.setHouseholdAuth(householdId, service, value);
   }
 
+  /**
+   * Re-read one household auth entry from its external source, when the
+   * provider has one for it (Infisical). Null when it does not: the caller
+   * keeps its own way of re-reading (the YAML file).
+   * @returns {Promise<object>|null}
+   */
+  refreshHouseholdAuth(householdId, service) {
+    return typeof this.#provider.refreshHouseholdAuth === 'function'
+      ? this.#provider.refreshHouseholdAuth(householdId, service)
+      : null;
+  }
+
+  /** 'infisical' or 'file': where the value in effect for this entry came from. */
+  householdAuthSource(householdId, service) {
+    return typeof this.#provider.householdAuthSource === 'function'
+      ? this.#provider.householdAuthSource(householdId, service)
+      : 'file';
+  }
+
   // ─── Lifecycle ──────────────────────────────────────
 
   async flush() {

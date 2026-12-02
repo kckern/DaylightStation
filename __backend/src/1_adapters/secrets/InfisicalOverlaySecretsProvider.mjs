@@ -20,6 +20,14 @@ import { ISecretsProvider } from '#system/secrets/ISecretsProvider.mjs';
 
 export const DEFAULT_BOOT_TIMEOUT_MS = 5000;
 export const DEFAULT_RETRY_DELAY_MS = 60_000;
+export const DEFAULT_REFRESH_INTERVAL_MS = 30_000;
+
+/** Every string leaf of a parsed secret (for redaction). */
+function leafStrings(value, out = []) {
+  if (typeof value === 'string') out.push(value);
+  else if (value && typeof value === 'object') for (const v of Object.values(value)) leafStrings(v, out);
+  return out;
+}
 
 function describeCause(err) {
   if (!err) return 'unknown';
@@ -67,6 +75,10 @@ export class InfisicalOverlaySecretsProvider extends ISecretsProvider {
   #overlay = new Map(); // service -> parsed object
   #retryTimer = null;
   #lastCause = new Map(); // service -> description of the last failure (no values)
+  #refreshIntervalMs;
+  #now;
+  #lastRefreshAt = new Map(); // service -> ms of the last refresh attempt
+  #inflight = new Map(); // service -> Promise of the refresh under way
 
   /**
    * @param {object} opts
@@ -78,8 +90,10 @@ export class InfisicalOverlaySecretsProvider extends ISecretsProvider {
    * @param {number} [opts.bootTimeoutMs]
    * @param {number} [opts.retryDelayMs]
    * @param {Function} [opts.setTimer] - (fn, ms) => handle; defaults to setTimeout + unref
+   * @param {number} [opts.refreshIntervalMs] - at most one refresh per name in this window
+   * @param {() => number} [opts.now]
    */
-  constructor({ inner, client, mappings, householdId, logger, bootTimeoutMs = DEFAULT_BOOT_TIMEOUT_MS, retryDelayMs = DEFAULT_RETRY_DELAY_MS, setTimer } = {}) {
+  constructor({ inner, client, mappings, householdId, logger, bootTimeoutMs = DEFAULT_BOOT_TIMEOUT_MS, retryDelayMs = DEFAULT_RETRY_DELAY_MS, setTimer, refreshIntervalMs = DEFAULT_REFRESH_INTERVAL_MS, now = () => Date.now() } = {}) {
     super();
     if (!inner) throw new Error('InfisicalOverlaySecretsProvider requires an inner provider');
     if (!client) throw new Error('InfisicalOverlaySecretsProvider requires a client');
@@ -95,6 +109,20 @@ export class InfisicalOverlaySecretsProvider extends ISecretsProvider {
       t.unref?.();
       return t;
     });
+    this.#refreshIntervalMs = refreshIntervalMs;
+    this.#now = now;
+    // Values the client must redact from any error text: what Infisical gave us
+    // and what the YAML fallback holds for the same names.
+    this.#client.addSensitiveSource?.(() => this.#sensitiveValues());
+  }
+
+  #sensitiveValues() {
+    const out = [];
+    for (const name of Object.keys(this.#mappings)) {
+      leafStrings(this.#overlay.get(name), out);
+      try { leafStrings(this.#inner.getHouseholdAuth(this.#householdId, name), out); } catch { /* none */ }
+    }
+    return out;
   }
 
   async initialize() {
@@ -111,6 +139,54 @@ export class InfisicalOverlaySecretsProvider extends ISecretsProvider {
   /** Names whose Infisical value is in effect (for tests and diagnostics). */
   loadedNames() {
     return [...this.#overlay.keys()];
+  }
+
+  /** 'infisical' when the value in effect came from Infisical, else 'file'. */
+  householdAuthSource(householdId, service) {
+    return householdId === this.#householdId && this.#overlay.has(service) ? 'infisical' : 'file';
+  }
+
+  /**
+   * Read a mapped name from Infisical again. Single-flight, and at most once per
+   * refresh interval per name. On failure the value in effect stays (a name
+   * already loaded from Infisical never falls back to the YAML).
+   * @returns {Promise<{refreshed:boolean, reason?:string}>|null} null for a name this provider does not map
+   */
+  refreshHouseholdAuth(householdId, service) {
+    if (householdId !== this.#householdId || !Object.hasOwn(this.#mappings, service)) return null;
+    return this.refresh(service);
+  }
+
+  refresh(name) {
+    if (!Object.hasOwn(this.#mappings, name)) return null;
+    const running = this.#inflight.get(name);
+    if (running) return running;
+    const at = this.#now();
+    if (at - (this.#lastRefreshAt.get(name) ?? -Infinity) < this.#refreshIntervalMs) {
+      return Promise.resolve({ refreshed: false, reason: 'rate_limited' });
+    }
+    this.#lastRefreshAt.set(name, at);
+    const run = this.#refreshOnce(name).finally(() => this.#inflight.delete(name));
+    this.#inflight.set(name, run);
+    return run;
+  }
+
+  async #refreshOnce(name) {
+    const controller = new AbortController();
+    let timer;
+    const deadline = new Promise((resolve) => {
+      timer = setTimeout(() => { controller.abort(); resolve(false); }, this.#bootTimeoutMs);
+      timer.unref?.();
+    });
+    const ok = await Promise.race([this.#loadOne(name, controller.signal, 'refresh'), deadline]);
+    clearTimeout(timer);
+    controller.abort();
+    if (ok) return { refreshed: true };
+    this.#logger?.warn?.('secrets.infisical.refresh_failed', {
+      name, cause: this.#lastCause.get(name) ?? 'timeout',
+      keeping: this.#overlay.has(name) ? 'infisical' : 'file',
+    });
+    return { refreshed: false, reason: 'failed' };
   }
 
   async #loadAll(names, attempt) {
@@ -166,7 +242,8 @@ export class InfisicalOverlaySecretsProvider extends ISecretsProvider {
 
   getHouseholdAuth(householdId, service) {
     if (householdId === this.#householdId && this.#overlay.has(service)) {
-      return this.#overlay.get(service);
+      // A copy: a caller that mutates what it got cannot change the value in effect.
+      return structuredClone(this.#overlay.get(service));
     }
     return this.#inner.getHouseholdAuth(householdId, service);
   }

@@ -103,7 +103,7 @@ import { getDispatcher } from "./0_system/logging/dispatcher.mjs";
 import { createLogger } from "./0_system/logging/logger.mjs";
 import { formatLocalTimestamp as formatLocalTimestampWithOffset } from '#system/logging/localTimestamp.mjs';
 import { DEFAULT_TIMEZONE } from '#domains/core/utils/timezone.mjs';
-import { getPhoneInboxService, createDeviceTokenCheck } from '#composition/modules/phoneInbox.mjs';
+import { getPhoneInboxService, createDeviceTokenCheck, createHouseholdTokenLookup } from '#composition/modules/phoneInbox.mjs';
 import { YamlPhoneInboxStore } from '#adapters/persistence/yaml/YamlPhoneInboxStore.mjs';
 import { YamlHouseholdAuthReader } from '#adapters/persistence/yaml/YamlHouseholdAuthReader.mjs';
 import { ingestFrontendLogs } from '#adapters/logging/FrontendLogIngestion.mjs';
@@ -889,20 +889,20 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     serves: (deviceId) => configService.getDeviceConfig?.(deviceId)?.content_control?.provider === 'phone-inbox',
     publish: (message) => eventBus.publishAsClient?.(`phone-inbox:${message.deviceId}`, message),
     // A poll, ack or keep report speaks for the phone with its own token (the one its
-    // build holds: household auth `daylight-android`, or content_control.auth_ref). The
-    // file is re-read on a miss, at most once a minute, so a rotated token needs no
-    // restart. A request with NO token is let in while
-    // content_control.allow_unauthenticated is not false (default true: the transition
-    // to phone builds that send one; logged). A token that is present and wrong: 401.
+    // build holds: household auth `daylight-android`, or content_control.auth_ref). On a
+    // miss (at most once a minute per device) the token is asked for again: an entry
+    // served from Infisical is refreshed there (at most once per 30 s, in the
+    // background, so the request after it sees the new token); one served from YAML
+    // re-reads the file. Either way a rotated token needs no restart. A request with
+    // NO token is let in while content_control.allow_unauthenticated is not false
+    // (default true: the transition to phone builds that send one; logged). A token
+    // that is present and wrong: 401.
     authorize: createDeviceTokenCheck({
-      tokenFor: (deviceId, { fresh = false } = {}) => {
-        const ref = configService.getDeviceConfig?.(deviceId)?.content_control?.auth_ref || 'daylight-android';
-        if (fresh) {
-          const reread = householdAuthReader.read(ref);
-          if (reread) return reread?.[deviceId]?.token || '';
-        }
-        return configService.getHouseholdAuth?.(ref)?.[deviceId]?.token || '';
-      },
+      tokenFor: createHouseholdTokenLookup({
+        configService,
+        readFresh: (ref) => householdAuthReader.read(ref),
+        authRefFor: (deviceId) => configService.getDeviceConfig?.(deviceId)?.content_control?.auth_ref,
+      }),
       logger: rootLogger.child?.({ module: 'phone-inbox' }) ?? rootLogger,
     }),
     allowUnauthenticated: (deviceId) => configService.getDeviceConfig?.(deviceId)?.content_control?.allow_unauthenticated !== false,

@@ -22,8 +22,8 @@ export function getPhoneInboxService({ logger } = {}) {
  * The inbox's token check: true when the presented token is the device's own, else a
  * reason ("no_token_configured" when the household holds none for it). Compared in
  * constant time over digests, so neither the length nor the content leaks. On a miss
- * the auth file is read again from disk (at most once a minute per device), so a
- * rotated token works without a restart. Never logs either token.
+ * the token is asked for again with `fresh` (at most once a minute per device): see
+ * createHouseholdTokenLookup for what that re-reads. Never logs either token.
  * @param {{tokenFor:(deviceId:string, opts?:{fresh?:boolean})=>string, now?:()=>number, logger?:Object}} deps
  */
 export function createDeviceTokenCheck({ tokenFor, now = () => Date.now(), logger = null }) {
@@ -42,6 +42,32 @@ export function createDeviceTokenCheck({ tokenFor, now = () => Date.now(), logge
       if (matches(expected, presented)) return true;
     }
     return expected ? 'wrong_token' : 'no_token_configured';
+  };
+}
+
+/**
+ * The token the household holds for a device, for createDeviceTokenCheck.
+ *
+ * `fresh` (a miss, at most once a minute per device) asks the secrets source again:
+ *   - an entry served from Infisical starts a refresh there (single-flight, at most
+ *     once per 30 s per name) and answers with the value in effect now; the next
+ *     request sees the refreshed value. The YAML is never read for it, so a token
+ *     rotated in Infisical leaves the old YAML token refused.
+ *   - anything else is re-read from its YAML file, as before.
+ * @param {{configService:Object, readFresh:(ref:string)=>Object|null, authRefFor:(deviceId:string)=>string}} deps
+ */
+export function createHouseholdTokenLookup({ configService, readFresh, authRefFor }) {
+  return (deviceId, { fresh = false } = {}) => {
+    const ref = authRefFor(deviceId) || 'daylight-android';
+    if (fresh) {
+      const refresh = configService.refreshHouseholdAuth?.(ref);
+      refresh?.catch?.(() => {});
+      if (configService.householdAuthSource?.(ref) !== 'infisical') {
+        const reread = readFresh?.(ref);
+        if (reread) return reread?.[deviceId]?.token || '';
+      }
+    }
+    return configService.getHouseholdAuth?.(ref)?.[deviceId]?.token || '';
   };
 }
 

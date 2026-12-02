@@ -125,6 +125,21 @@ describe('private-from-infisical.sh', () => {
     expect(fs.existsSync(r.stdout.match(/TOKENS=(\S+)/)[1])).toBe(false);
   });
 
+  it('leaves no staged keystore file behind', () => {
+    writeFakeInfisical();
+    fs.mkdirSync(path.join(home, '.android'));
+    fs.writeFileSync(path.join(home, '.android', 'debug.keystore'), Buffer.from('older'));
+    expect(run(['true']).status).toBe(0);
+    expect(fs.readdirSync(path.join(home, '.android')).sort()).toEqual(['_backups', 'debug.keystore']);
+  });
+
+  it('a hangup exits 129 and still removes the private file', () => {
+    writeFakeInfisical();
+    const r = run(['bash', '-c', 'echo "TOKENS=$DAYLIGHT_ANDROID_TOKENS"; kill -HUP $PPID; sleep 0.2']);
+    expect(r.status).toBe(129);
+    expect(fs.existsSync(r.stdout.match(/TOKENS=(\S+)/)[1])).toBe(false);
+  });
+
   it('fails without running the command when the CLI cannot read the secret', () => {
     writeFakeInfisical({ fail: true });
     const r = run(['bash', '-c', 'echo RAN']);

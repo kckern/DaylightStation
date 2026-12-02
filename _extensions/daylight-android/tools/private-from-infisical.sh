@@ -46,6 +46,7 @@ umask 077
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/daylight-android-private.XXXXXX")"
 cleanup() { rm -rf "$tmp_dir"; }
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -82,16 +83,22 @@ if [ "${DAYLIGHT_SKIP_KEYSTORE:-}" != "1" ]; then
   chmod 600 "$ks_new"
   ks_live="$HOME/.android/debug.keystore"
   new_sha="$(sha256_of "$ks_new")"
+  # Same-directory temp file, then rename: the live keystore is never half-written.
+  install_keystore() {
+    local staged
+    staged="$(mktemp "$HOME/.android/.debug.keystore.XXXXXX")"
+    cp "$ks_new" "$staged" && chmod 600 "$staged" && mv -f "$staged" "$ks_live" || { rm -f "$staged"; return 1; }
+  }
   if [ ! -f "$ks_live" ]; then
     mkdir -p "$HOME/.android"
-    cp "$ks_new" "$ks_live" && chmod 600 "$ks_live"
+    install_keystore
     echo "private-from-infisical: restored ~/.android/debug.keystore (file sha256 $new_sha)"
   elif [ "$(sha256_of "$ks_live")" != "$new_sha" ]; then
     backup_dir="$HOME/.android/_backups"
     mkdir -p "$backup_dir"
     backup="$backup_dir/debug.keystore.bak-$(date +%Y%m%d-%H%M%S)-replaced-from-infisical"
     cp -p "$ks_live" "$backup"
-    cp "$ks_new" "$ks_live" && chmod 600 "$ks_live"
+    install_keystore
     echo "private-from-infisical: ~/.android/debug.keystore differed; old one kept at $backup; replaced (file sha256 $new_sha)"
   else
     echo "private-from-infisical: ~/.android/debug.keystore matches (file sha256 $new_sha)"

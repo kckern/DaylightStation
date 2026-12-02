@@ -2,7 +2,7 @@ import { ConfigurationError } from '#system/utils/errors/index.mjs';
 import { YamlSecretsProvider } from './YamlSecretsProvider.mjs';
 import { EncryptedYamlSecretsProvider } from './EncryptedYamlSecretsProvider.mjs';
 import { VaultSecretsProvider } from './VaultSecretsProvider.mjs';
-import { InfisicalClient } from './InfisicalClient.mjs';
+import { InfisicalClient, isAllowedInfisicalDomain } from './InfisicalClient.mjs';
 import { InfisicalOverlaySecretsProvider } from './InfisicalOverlaySecretsProvider.mjs';
 
 function createFileProvider(dataDir, systemConfig) {
@@ -38,7 +38,9 @@ export function resolveInfisicalSettings(env = {}, infisicalConfig = {}) {
     ['INFISICAL_CLIENT_SECRET', settings.clientSecret],
     ['INFISICAL_PROJECT_ID', settings.projectId],
   ].filter(([, v]) => !v).map(([k]) => k);
-  return missing.length ? { configured: false, missing } : { configured: true, missing, settings };
+  if (missing.length) return { configured: false, missing, invalid: [] };
+  const invalid = isAllowedInfisicalDomain(settings.domain) ? [] : ['INFISICAL_DOMAIN'];
+  return invalid.length ? { configured: false, missing, invalid } : { configured: true, missing, invalid, settings };
 }
 
 /**
@@ -66,6 +68,13 @@ export function createSecretsProvider(dataDir, systemConfig, options = {}) {
 
   const infisicalConfig = systemConfig.secrets?.infisical ?? {};
   const resolved = resolveInfisicalSettings(env, infisicalConfig);
+  if (resolved.invalid?.length) {
+    // Never send credentials over plain HTTP (loopback excepted).
+    logger?.error?.('secrets.infisical.config_invalid', {
+      invalid: resolved.invalid, reason: 'INFISICAL_DOMAIN must be https (http only for localhost)', source: 'yaml',
+    });
+    return base;
+  }
   if (!resolved.configured) {
     logger?.info?.('secrets.infisical.not_configured', { missing: resolved.missing, source: 'yaml' });
     return base;
@@ -94,6 +103,8 @@ export function createSecretsProvider(dataDir, systemConfig, options = {}) {
     bootTimeoutMs: options.bootTimeoutMs,
     retryDelayMs: options.retryDelayMs,
     setTimer: options.setTimer,
+    refreshIntervalMs: options.refreshIntervalMs,
+    now: options.now,
   });
 }
 
