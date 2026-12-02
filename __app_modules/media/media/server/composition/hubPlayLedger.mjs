@@ -21,7 +21,10 @@
  *     `currentItem.contentId`, never position ticks.
  *   - A new cast (a different container, or the first play after idle) takes
  *     the hint its load left in LoadOriginHints: the asking device or routine
- *     and the load's play context. Later tracks of the same cast carry that
+ *     and the load's play context. Only here: every other report tells the
+ *     recorder not to take a hint (`takeHint: false`), so the old cast's next
+ *     track cannot use up a new load's hint. A lane active with no queue ref
+ *     stays in the cast already playing. Later tracks of the same cast carry that
  *     context with `initiation: 'queue'`, as a screen's queue plays do.
  *   - A context with no surface gets `surface: 'speaker'`.
  *   - A paused lane is never a start: it only keeps an item already open
@@ -116,10 +119,15 @@ export function createHubPlayLedger(config) {
       return;
     }
 
-    const castRef = castRefOf(lane);
-    const contentId = trackContentId(lane, castRef) ?? snapshot.currentItem?.contentId;
+    const laneRef = castRefOf(lane);
+    const track = trackContentId(lane, laneRef);
+    const contentId = track ?? snapshot.currentItem?.contentId;
     if (typeof contentId !== 'string' || !contentId.startsWith(PLEX_CONTENT_PREFIX)) return;
     const prev = casts.get(deviceId);
+    // The cast this play belongs to. A lane can be active with no queue ref
+    // (`playing: true`, `now_playing: null` while mpv loads a file): that is
+    // still the cast already playing, never a new one.
+    const castRef = laneRef ?? prev?.castRef ?? contentId;
     const report = {
       deviceId,
       contentId,
@@ -128,24 +136,24 @@ export function createHubPlayLedger(config) {
       localTime: local(nowMs),
       metadata: {
         title: snapshot.currentItem?.title ?? null,
-        // The lane names a track when its content is not the cast's container.
-        type: castRef && contentId !== castRef ? 'track' : null,
+        // A lane that names its track plays songs; else the content is the cast's container.
+        type: track ? 'track' : null,
       },
     };
 
     if (snapshot.state === 'paused') {
       // Never a start: only keeps the item already open from going stale.
       if (prev && prev.contentId === contentId) {
-        await playLedger.observe({ ...report, origin: null, context: prev.castContext });
+        await playLedger.observe({ ...report, origin: null, context: prev.castContext, takeHint: false });
       }
       return;
     }
 
-    if (!prev || prev.castRef !== (castRef ?? contentId)) {
+    if (!prev || prev.castRef !== castRef) {
       const hint = originHints?.takeHint?.(deviceId, nowMs) ?? null;
       const castContext = speakerContext(hint?.context);
-      const result = await playLedger.observe({ ...report, origin: hint?.origin ?? null, context: castContext });
-      casts.set(deviceId, { castRef: castRef ?? contentId, contentId, castContext });
+      const result = await playLedger.observe({ ...report, origin: hint?.origin ?? null, context: castContext, takeHint: false });
+      casts.set(deviceId, { castRef, contentId, castContext });
       logger.info?.('media.hub-play-ledger.cast', {
         deviceId, contentId, castRef, opened: result?.opened ?? null,
         origin: hint?.origin?.kind ?? null, initiation: castContext.initiation ?? null,
@@ -154,14 +162,14 @@ export function createHubPlayLedger(config) {
     }
 
     if (prev.contentId !== contentId) {
-      const result = await playLedger.observe({ ...report, origin: null, context: { ...prev.castContext, initiation: 'queue' } });
+      const result = await playLedger.observe({ ...report, origin: null, context: { ...prev.castContext, initiation: 'queue' }, takeHint: false });
       casts.set(deviceId, { ...prev, contentId });
       logger.debug?.('media.hub-play-ledger.track', { deviceId, contentId, opened: result?.opened ?? null });
       return;
     }
 
     // The same item still playing: keeps it live (a heartbeat, as play/log is).
-    await playLedger.observe({ ...report, origin: null, context: prev.castContext });
+    await playLedger.observe({ ...report, origin: null, context: prev.castContext, takeHint: false });
   }
 
   async function handleStatus(status) {

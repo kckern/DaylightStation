@@ -113,11 +113,46 @@ describe('a speaker cast reaches the play ledger', () => {
     expect(store.rows).toHaveLength(1);
   });
 
-  it('a play with no load behind it is marked as a speaker play, read as ambient', async () => {
+  it('a play with no load behind it is marked as a speaker play; its songs read as ambient', async () => {
     const { store, tick } = build();
-    await tick(castLane());
+    await tick(trackLane('5001', 'Song One'));
     expect(store.rows[0].context).toEqual({ surface: 'speaker' });
     expect(kindOfPlay(store.rows[0])).toBe('ambient');
+  });
+
+  it('a load noted while the old cast moves to its next track: that track keeps the old cast\'s context, the new cast\'s first row gets the hint', async () => {
+    const { store, hints, now, tick } = build();
+    await sendToSpeaker(hints, now, { device: 'fleet:office-tv' });
+    await tick(trackLane('5001', 'Song One'));
+    now.t += 200_000;
+    // A new load from another screen, then the old cast advances before the hub switches.
+    await sendToSpeaker(hints, now, { device: 'fleet:den-tablet', context: { surface: 'media', initiation: 'picked' } });
+    await tick(trackLane('5002', 'Song Two'));
+    now.t += 3_000;
+    await tick(trackLane('8001', 'New One', { now_playing: { title: 'New One', queue: { source: 'plex', id: '999' } } }));
+    expect(store.rows.map((r) => r.contentId)).toEqual(['plex:5001', 'plex:5002', 'plex:8001']);
+    expect(store.rows[1]).toMatchObject({ origin: null, context: { ...sentContext, initiation: 'queue' } });
+    expect(store.rows[2]).toMatchObject({
+      origin: { kind: 'device', id: 'fleet:den-tablet' },
+      context: { surface: 'media', initiation: 'picked' },
+    });
+  });
+
+  it('a lane active with no queue ref (playing, now_playing null) stays in the cast already playing', async () => {
+    const { store, hints, now, tick } = build();
+    await sendToSpeaker(hints, now);
+    await tick(trackLane('5001', 'Song One'));
+    now.t += 200_000;
+    // main's shape while mpv loads the next file: the hub says playing, names the track, no now_playing.
+    await tick({ color: 'grey', position: 3, paused: false, playing: true, now_playing: null, trackId: '5002', title: 'Song Two' });
+    now.t += 3_000;
+    await tick(trackLane('5002', 'Song Two'));
+    now.t += 200_000;
+    await tick({ color: 'grey', position: 3, paused: false, playing: true, now_playing: null, trackId: '5003', title: 'Song Three' });
+    expect(store.rows.map((r) => r.contentId)).toEqual(['plex:5001', 'plex:5002', 'plex:5003']);
+    for (const r of store.rows.slice(1)) {
+      expect(r).toMatchObject({ kind: 'track', origin: null, context: { ...sentContext, initiation: 'queue' } });
+    }
   });
 
   it('a track change (Part C shape) writes a new row with initiation queue and the cast\'s context', async () => {
@@ -220,12 +255,17 @@ describe('a speaker on the History page', () => {
     expect(line.endsWith('20 songs')).toBe(true);
   });
 
-  it('a picked or sent container cast reads as media; a queue run-on reads as ambient', () => {
-    const row = (context, kind = null) => ({ deviceId: 'fleet:speaker-grey', contentId: 'plex:1', kind, context });
-    expect(kindOfPlay(row({ surface: 'speaker', initiation: 'picked' }))).toBe('media');
-    expect(kindOfPlay(row({ surface: 'speaker', initiation: 'sent' }))).toBe('media');
-    expect(kindOfPlay(row({ surface: 'speaker', initiation: 'queue' }))).toBe('ambient');
-    expect(kindOfPlay(row({ surface: 'speaker' }))).toBe('ambient');
-    expect(kindOfPlay(row({ surface: 'speaker', initiation: 'picked' }, 'track'))).toBe('ambient');
+  it('songs sent from the Media app read as ambient: one "Music" sitting, the sent song and the queue alike', () => {
+    const row = (i, initiation) => ({
+      deviceId: 'fleet:speaker-grey', contentId: `plex:${7000 + i}`, kind: 'track', title: `Song ${i}`,
+      startedAt: new Date(T0 + i * 200_000).toISOString(), localTime: '2026-12-01 10:00:00',
+      context: { ...sentContext, initiation },
+    });
+    const rows = [row(0, 'sent'), row(1, 'queue'), row(2, 'queue')];
+    for (const r of rows) expect(kindOfPlay(r)).toBe('ambient');
+    const sittings = groupSittings(rows);
+    expect(sittings).toHaveLength(1);
+    expect(sittings[0].count).toBe(3);
+    expect(sittingLabel(sittings[0])).toBe('Music');
   });
 });

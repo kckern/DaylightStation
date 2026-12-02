@@ -587,7 +587,11 @@ row); when a lane names its current track (`trackId`) each new track is a row
 never position. The first start of a cast takes what its load noted
 (LoadOriginHints, 3 min): the asking device or routine, and the play context
 of the load's `itemAction` (`playContext`); later tracks of the same cast
-carry that context with `initiation: "queue"`. A context with no surface gets
+carry that context with `initiation: "queue"` and no origin. Only a new cast
+takes a hint: the bridge passes `takeHint: false` to `observe` on every other
+report, so the old cast's next track cannot use up a new load's hint (screens
+keep the recorder taking it). A lane active with no queue ref (`playing: true`
+while `now_playing` is null) stays in the cast already playing. A context with no surface gets
 `surface: "speaker"`. A paused lane is never a start (it only keeps the open
 item live); an idle lane ends the speaker's session (`playLedger.end`). The
 ledger failing is logged (`media.hub-play-ledger.record_failed`) and never
@@ -961,10 +965,10 @@ most 200), newest first.
 - Rows from before play contexts read by `play_reading.app_screens`: a
   context-less play on a configured app screen is an app play, and its
   sitting's `surface` is that screen's app.
-- A `surface: speaker` play (a playback-hub speaker with no load context) is
-  ambient unless its `initiation` is `picked`, `sent` or `resumed`; a track
-  row (`kind: track`) is ambient on any surface, so a sent album's songs on a
-  speaker read as one "Music" sitting.
+- Songs on a speaker are ambient: a track row (`kind: track`) reads as
+  ambient on any surface, whatever its `initiation`, so a playlist sent to a
+  speaker from the Media app (`surface: media`, `initiation: sent`, then
+  `queue`) reads as one "Music · N songs" sitting, like phone music.
 - `label` is `sittingLabel(sitting, { appScreens, nameOf })`: an occasion by
   its list name ("A household list" without one), a routine by its name
   ("Routine" without one), an app by its activity ("Piano lesson", "Workout",

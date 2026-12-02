@@ -14,7 +14,7 @@ export async function createMediaPlayLedger({configService,householdId,rootLogge
     const { PlayLedgerRecorder } = await import('../application/PlayLedgerRecorder.mjs');
     const { YamlPlayLedgerDatastore } = await import('../adapters/persistence/YamlPlayLedgerDatastore.mjs');
     const { PLAY_LEDGER_RETENTION_DAYS } = await import('../domain/playLedger.mjs');
-    const { nowTs24 } = await import('#system/utils/index.mjs');
+    const { formatLocalTimestamp } = await import('#system/utils/index.mjs');
     const playLedgerLogger = rootLogger.child({ module: 'play-ledger' });
     playLedger = new PlayLedgerRecorder({
       store: new YamlPlayLedgerDatastore({
@@ -32,12 +32,13 @@ export async function createMediaPlayLedger({configService,householdId,rootLogge
   // bus feeds the same ledger, with the load's origin and context from the hints.
   if (eventBus?.subscribe) {
     const { createHubPlayLedger } = await import('./hubPlayLedger.mjs');
-    const { nowTs24 } = await import('#system/utils/index.mjs');
+    const { formatLocalTimestamp } = await import('#system/utils/index.mjs');
     createHubPlayLedger({
       eventBus,
       playLedger,
       originHints: loadOriginHints,
-      localTime: () => nowTs24(),
+      // The tick's own instant, in the household zone (as nowTs24 formats now).
+      localTime: (ms) => formatLocalTimestamp(new Date(ms)),
       logger: rootLogger.child({ module: 'hub-play-ledger' }),
     });
   }
