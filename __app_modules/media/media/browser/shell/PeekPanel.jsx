@@ -35,6 +35,7 @@ import { TopMoreMenu } from '@/lib/ui/TopMore.jsx';
 import { rankScreens, screenCanTop, SCREEN_TOP_N } from "../fleet/screenRanking.js";
 import { liveRank } from "../fleet/browserLiveness.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
+import { RehearsalPanel } from "../content-filter/rehearsal/RehearsalPanel.jsx";
 
 export function PeekPanel({ deviceId }) {
   const { enterPeek, exitPeek } = usePeek();
@@ -238,6 +239,8 @@ export function PeekPanel({ deviceId }) {
       />
 
       <SessionControlsPanel target={{ deviceId }} targetName={deviceName(device, deviceId)} />
+      {/* The filter rehearsal: only while this screen filters the film it plays. */}
+      <RehearsalPanel deviceId={deviceId} snapshot={snap} onCommand={handleCommand} />
       {availability.available && <LineUpOffer target={{ deviceId }} targetName={deviceName(device, deviceId)} />}
 
       {queueKeptCount != null && (

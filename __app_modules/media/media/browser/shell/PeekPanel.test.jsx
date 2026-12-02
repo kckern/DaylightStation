@@ -335,3 +335,24 @@ describe('PeekPanel Stop feedback (STEER.3a/AC3)', () => {
     expect(pending).toHaveBeenCalledWith('tv-1', ['state']);
   });
 });
+
+describe('PeekPanel filter rehearsal', () => {
+  it('shows the rehearsal while the screen filters the film it plays, and not otherwise', async () => {
+    const fetchSpy = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({
+      rows: [{ id: 'r1', in: 10, out: 12, effect: 'mute', label: 'Word' }], audit: { fresh: true }, job: null, copyPart: null,
+    }) }));
+    const savedFetch = globalThis.fetch;
+    globalThis.fetch = fetchSpy;
+    try {
+      const view = renderPeekPanel();
+      expect(screen.queryByTestId('cf-rehearsal')).toBeNull();
+      view.unmount();
+      state.snapshot = { ...state.snapshot, filter: { contentId: 'plex:arrival', on: true, profile: 'Family', level: 'refined', part: null } };
+      renderPeekPanel();
+      expect(await screen.findByTestId('cf-rehearsal-row-r1')).toBeInTheDocument();
+      expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/api/v1/content-filter/arrival/review'))).toBe(true);
+    } finally {
+      globalThis.fetch = savedFetch;
+    }
+  });
+});
