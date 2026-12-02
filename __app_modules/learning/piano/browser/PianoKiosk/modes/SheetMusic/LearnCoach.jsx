@@ -95,6 +95,8 @@ const rootOf = (task) => { let at = task; while (at?.parent) at = at.parent; ret
  */
 // The day's warm-up (R4) is free play but belongs to the Gold lane: it leads into the Gold step, never back to a review.
 const inGoldLane = (task) => { for (let at = task; at; at = at.parent) if (isGoldWork(at) || at.reason === 'warm-up') return true; return false; };
+/** A warm-up: R4's free play-through before the day's first Gold step, or R5's one take of a hand before rejoining the hands. */
+const isWarmUp = (task) => task?.reason === 'warm-up' || task?.reason === 'hands-warm-up';
 /** A due review (Stage 4), or a recovery drill under one. */
 const isFreshnessReview = (task) => { const root = rootOf(task); return Boolean(root?.review && root.reason === 'freshness'); };
 /** What a drill's pass card says comes next: a smaller or growing drill by its bars, otherwise its step. */
@@ -188,8 +190,9 @@ export function passageDrill(passage, task, { access = EMPTY, showLocks = false,
       state: skill.ready ? 'complete' : skill.key === current ? 'current' : 'locked', ...(locked ? { locked: true } : {}),
       ...(!skill.ready && preview != null && passFills(task, skill, preview) ? { preview: true } : {}) };
   });
-  // The R4 warm-up (one free play-through before the day's first Gold step) is no plan step: it leads the Gold lap's sets.
-  if (task?.reason === 'warm-up') steps.unshift({ id: task.key, title: task.label, display: { key: task.label, hand: null, hand_label: null, icon: null },
+  // A warm-up is no plan step: R4's (one free play-through before the day's first Gold step) leads the Gold lap's sets, R5's
+  // (one take of a hand before rejoining the hands) the Silver lap's.
+  if (isWarmUp(task)) steps.unshift({ id: task.key, title: task.label, display: { key: task.label, hand: null, hand_label: null, icon: null },
     requirement: { required_passes: 1 }, pass_count: 0, passed: false, state: 'current' });
   return { projection: { id: `learn:${passage?.id}`, title: barsOf(passage), displaySingleStep: true, steps },
     stepId: steps.some((step) => step.id === current) ? current : null };
@@ -279,7 +282,9 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const goldHeldToday = Boolean(coach.projection.goldOpensOn) && Boolean(certification.silver) && lane !== 'gold';
   const replayTask = certification.silver ? (replayKey ? projected?.skills.find((skill) => skill.key === replayKey) ?? null : goldHeldToday ? replayStart : null) : null;
   // The coach's pick, unless it is Gold work (the Gold lap's walk names the unit; its steps come from `goldNext`/`goldDrill`).
-  const silverNext = (recommended && !isGoldWork(recommended) ? recommended : null) ?? projected?.skills.find((task) => task.track === 'silver' && !task.ready);
+  // A unit opened off the lap's recommendation still plays its hands warm-up first when one is due (R5).
+  const silverNext = (recommended && !isGoldWork(recommended) ? recommended : null) ?? coach.projection.handsWarmUp?.[segment.id]
+    ?? projected?.skills.find((task) => task.track === 'silver' && !task.ready);
   // The day's warm-up (R4) comes before any Gold resume, a drill left from another day included.
   const goldFirst = goldNext?.reason === 'warm-up' ? goldNext : goldDrill ?? goldNext;
   // THE REVIEW QUEUE (Stage 4): this unit's due review comes before its own lap, recommended and never forced: a child who
@@ -371,8 +376,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     // A review check is judged on the same bar its refresh reads (M3), without moving the bar or logging a bar take.
     const reviewBar = played.assist === 'none' && played.review ? projected?.silverBar ?? null : null;
     const message = coachFeedback(raw, played, { barLabel: (start, end) => measureRangeLabel(measuresRef.current, start, end), bar: silverBar ?? reviewBar });
-    // A warm-up (R4, the free play-through before the day's first Gold step) is done by any take: never a "try again".
-    const passed = ['silver', 'passed', 'silver-count', 'silver-allowed', 'gold-open', 'still-sharp'].includes(message.reason) || played.reason === 'warm-up';
+    // A warm-up (R4 before the day's first Gold step, R5 a hand before rejoining the hands) is done by any take: never a "try again".
+    const passed = ['silver', 'passed', 'silver-count', 'silver-allowed', 'gold-open', 'still-sharp'].includes(message.reason) || isWarmUp(played);
     if (silverBar) {
       const taken = silverBarTake(silverBar, raw);
       logger.info('piano.learn.silver-bar', { scoreId: score.id, unit: segment.id, kind: silverBar.kind, cleanliness: roundScore(taken.cleanliness), counted: taken.counted,
@@ -440,7 +445,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     setMoment({ ...moment, advanced: true });
     // A chosen step stays chosen until its set is clear, so its next rep follows.
     const played = moment.step ?? moment.task;
-    const cleared = (played.depth ?? 0) > 0 || played.reason === 'warm-up' || isMemoryTask(played) || projected?.skills.find((skill) => skill.key === played.key)?.ready === true;
+    const cleared = (played.depth ?? 0) > 0 || isWarmUp(played) || isMemoryTask(played) || projected?.skills.find((skill) => skill.key === played.key)?.ready === true;
     setSelected(cleared ? null : played); setRun(null); setRunNumber((number) => number + 1);
   }, [moment, celebrated, projected, holding]);
   const momentDone = () => {
@@ -487,10 +492,10 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     const steps = drill.projection.steps;
     const index = steps.findIndex((step) => step.id === rootOf(played).key);
     // A warm-up is its own one-take set and gone once played: its card names what follows, not the set.
-    const step = (played.depth ?? 0) === 0 && played.reason !== 'warm-up' ? steps[index] : null;
+    const step = (played.depth ?? 0) === 0 && !isWarmUp(played) ? steps[index] : null;
     const upNext = task && task.key !== played.key ? task : null;
     if (!step) return { id, score: raw.score ?? null,
-      copy: { eyebrow: barsOf(segment), headline: played.reason === 'warm-up' ? 'Warmed up' : Number.isFinite(raw.score) ? `${Math.round(raw.score * 100)}%` : 'Passed', line: upNext ? `Next: ${nextName(upNext, segment, measures)}` : 'Again' } };
+      copy: { eyebrow: barsOf(segment), headline: isWarmUp(played) ? 'Warmed up' : Number.isFinite(raw.score) ? `${Math.round(raw.score * 100)}%` : 'Passed', line: upNext ? `Next: ${nextName(upNext, segment, measures)}` : 'Again' } };
     const repCount = step.requirement.required_passes;
     return { id, score: raw.score ?? null, setIndex: index + 1, setCount: steps.length, repIndex: Math.max(1, step.pass_count), repCount,
       setClear: step.passed, next: { key: step.passed && upNext ? setName(rootOf(upNext)) : step.display.key, hand: null } };

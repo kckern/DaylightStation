@@ -334,6 +334,33 @@ describe('Silver in LearnCoach', () => {
     expect(h.lab.coachingTask).toMatchObject({ skill: 'rhythm', mode: 'cued' });
   });
 
+  it('rejoining the hands on a later day opens on each hand once (R5): any take is "Warmed up", then the left hand, then together', async () => {
+    const plan = planOf([seg('a', 0, 3)]);
+    const hand = (skill) => plan.tasks.find((t) => t.passageId === 'a' && t.skill === skill);
+    // Each hand learned on 11-17, both hands missed that day; today is 11-18.
+    let state = apply(apply(apply(null, plan, hand('right'), clean('r'), '2026-11-17'), plan, hand('left'), clean('l'), '2026-11-17'),
+      plan, hand('together'), messy('t'), '2026-11-17');
+    let coach = fakeCoach(plan, state, '2026-11-18');
+    coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); });
+    const view = render(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />);
+    expect(h.lab.coachingTask).toMatchObject({ reason: 'hands-warm-up', mode: 'free', label: 'Warm up: right hand', parts: ['rh'] });
+    // It is drawn as the current set, ahead of the hands' own steps.
+    expect(h.lab.drill.projection.steps[0]).toMatchObject({ title: 'Warm up: right hand', state: 'current' });
+    // A failed take: still warmed up, never a "try again".
+    await finish({ ...messy('w1'), criteria: { completeness: 0.5, cleanliness: 0.3 } });
+    expect(coach.record).toHaveBeenCalledTimes(1);
+    expect(h.lab.resultLabel).toBeNull();
+    expect(h.lab.card?.copy?.headline).toBe('Warmed up');
+    expect(state.handWarmups).toEqual({ a: { dayKey: '2026-11-18', parts: ['rh'] } });
+    coach = { ...coach, state, projection: projectCoach({ plan, state, dayKey: '2026-11-18' }) };
+    view.rerender(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />);
+    expect(h.lab.coachingTask).toMatchObject({ reason: 'hands-warm-up', label: 'Warm up: left hand', parts: ['lh'] });
+    await finish(clean('w2'));
+    coach = { ...coach, state, projection: projectCoach({ plan, state, dayKey: '2026-11-18' }) };
+    view.rerender(<LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />);
+    expect(h.lab.coachingTask).toMatchObject({ skill: 'together' });
+  });
+
   it('with the overnight hold on, on the day the piece got Silver a certified unit opens on Silver practice; "Back to Gold" lets a picked Gold step play', async () => {
     const plan = planOf([seg('a', 0, 3)], { goldHoldOvernight: true });
     const state = apply(null, plan, plan.tasks.find((t) => t.assist === 'none'), clean('s-a'), '2026-11-18');

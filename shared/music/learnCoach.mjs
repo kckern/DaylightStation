@@ -149,12 +149,14 @@ export function coachTaskKey(task) {
   const noBeatTag = task.reason === 'no-beat' ? [['no-beat']] : [];
   // The R4 warm-up has its own key too: a free play-through before Gold, it proves nothing.
   const warmUpTag = task.reason === 'warm-up' ? [['warm-up']] : [];
+  // The R5 hands warm-up too, one per hand: a free take of one hand before rejoining them, it proves nothing.
+  const handsWarmUpTag = task.reason === 'hands-warm-up' ? [['hands-warm-up', partsOf(task.parts)[0]]] : [];
   // The optional From memory step (Stage 6) has its own key too: it is the mastery step's take with the music hidden, never mastery.
   const memoryTag = task.hideNotation === true ? [['memory']] : [];
   if (task.assist === 'none') return JSON.stringify(['silver-check', task.scoreId, task.fingerprint, task.range.start, task.range.end, partsOf(task.parts)]);
   return JSON.stringify([task.scoreId, task.fingerprint, task.range.start, task.range.end,
     partsOf(task.parts), task.mode, task.mode === 'free' ? null : task.tempoPercent, canonical(task.criteria),
-    ...(task.authoredStage != null ? [[task.authoredSeries, task.authoredStage]] : []), ...rhythmTag, ...stepDownTag, ...noBeatTag, ...warmUpTag, ...memoryTag]);
+    ...(task.authoredStage != null ? [[task.authoredSeries, task.authoredStage]] : []), ...rhythmTag, ...stepDownTag, ...noBeatTag, ...warmUpTag, ...handsWarmUpTag, ...memoryTag]);
 }
 
 export function makeCoachTask(plan, spec) {
@@ -724,6 +726,33 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
     const pending = segment.skills.filter((task) => task.track === 'silver' && !task.ready);
     return (plan.certification.testOutFirst !== false && !touched(segment) && pending.find((task) => task.assist === 'none')) || pending[0];
   };
+  // R5, THE HANDS WARM-UP (2026-12-02, owner): a passage coming back on a later day to its first both-hands step (`together`,
+  // or a later both-hands step while `together` has no achievement) plays each hand once first, right then left, one free
+  // take each, when both hands were learned on an EARLIER household day and neither hand was played on it today. Any judged
+  // take clears that hand for the day (`state.handWarmups[unit] = { dayKey, parts }`); it proves nothing (its own key tag).
+  // Not for a passage with Silver (R4 covers it), a join, or an authored ladder.
+  const handNames = { right: 'rh', left: 'lh' };
+  const handsWarmUp = (segment) => {
+    if (!dayKey || isJoin(segment) || segment.authoredLadder || segment.certification.silver) return null;
+    const step = nextStep(segment);
+    if (!step || !(step.parts.includes('rh') && step.parts.includes('lh'))) return null;
+    const together = segment.skills.find((task) => task.skill === 'together');
+    if (together && current.achievements[together.key]) return null;
+    const hands = segment.skills.filter((task) => handNames[task.skill]);
+    if (!hands.length || !hands.every((task) => {
+      const earned = current.achievements[task.key]?.dayKey;
+      return /^\d{4}-\d{2}-\d{2}$/.test(String(earned ?? '')) && earned < String(dayKey).slice(0, 10);
+    })) return null;
+    const handPlayedToday = current.evidence.some((item) => item.dayKey === dayKey && item.task?.passageId === segment.id
+      && item.task.parts?.length === 1 && (item.task.parts[0] === 'rh' || item.task.parts[0] === 'lh'));
+    if (handPlayedToday) return null;
+    const warmed = current.handWarmups?.[segment.id]?.dayKey === dayKey ? current.handWarmups[segment.id].parts ?? [] : [];
+    const part = partsOf(hands.map((task) => handNames[task.skill])).find((hand) => !warmed.includes(hand));
+    return part ? makeCoachTask(plan, { passageId: segment.id, skill: 'hands-warm-up', reason: 'hands-warm-up',
+      label: part === 'rh' ? 'Warm up: right hand' : 'Warm up: left hand', parts: [part], mode: 'free', track: 'silver', depth: 0,
+      range: { start: segment.inMeasure, end: segment.outMeasure }, criteria: { ...plan.criteria } }) : null;
+  };
+  const lapStep = (segment) => handsWarmUp(segment) ?? nextStep(segment);
   const inOrder = [...open.filter((segment) => !setAsideToday(segment.id)), ...open.filter((segment) => setAsideToday(segment.id))];
   const by = (value) => Object.fromEntries(segments.map((segment) => [segment.id, value(segment)]));
   const byPassage = (value) => Object.fromEntries(passages.map((segment) => [segment.id, value(segment)]));
@@ -784,7 +813,7 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
     .slice(0, Math.max(0, REVIEWS_PER_SITTING - reviewedToday))
     .map(({ task }) => ({ ...task, review: true, reason: 'freshness' }));
   // The unit the lap walks to next, without the reviews (the home strip's next unit).
-  const lapNext = drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(nextStep).find(Boolean) ?? null);
+  const lapNext = drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(lapStep).find(Boolean) ?? null);
   const recommended = drill ?? dueReviews[0] ?? lapNext;
   // The board's Review button: the first queued review, else a mastery review of a Gold unit (offered, never recommended).
   const review = dueReviews[0] ?? (reviewTask ? { ...reviewTask, review: true } : null);
@@ -792,6 +821,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
   return { segments, recommended, review, state: current, lap, lapProgress, baseBpm,
     goldResume: ((task) => ((current.ladder ?? 1) < LADDER_REVISION && bypassesUntriedGoldStep(segments, current, task) ? null : task))(liveResume(plan, segments, current.goldResume)),
     gold: goldMap,
+    // R5: each unit's hands warm-up when one is due now (the right hand, then the left), else null.
+    handsWarmUp: by(handsWarmUp),
     // The unit's Gold step when the child chooses Gold, the consolidation hold set aside (equal to `gold` when nothing is held).
     goldOnChoice,
     // FROM MEMORY (Stage 6): a Gold unit's optional memory step, else null. Offered by the kiosk, never recommended.
@@ -1102,7 +1133,7 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   // Starting a take on a passage set aside today brings it back: the learner chose
   // it, so it is coached again (smaller steps, and "come back later" once more).
   // Choosing the R4 warm-up writes nothing: it is no step to resume, and it must not overwrite the saved one.
-  if (event.type === 'selection' && (task.reason === 'warm-up' || isMemoryTask(task))) return current;
+  if (event.type === 'selection' && (task.reason === 'warm-up' || task.reason === 'hands-warm-up' || isMemoryTask(task))) return current;
   if (event.type === 'selection') {
     const { [task.passageId]: _returned, ...setAside } = current.setAside ?? {};
     return { ...current, revision: current.revision + 1, [slot]: task,
@@ -1132,6 +1163,13 @@ function applyCoachEventToState(state, event, { plan, now, dayKey, legacy = {} }
   // R4: a warm-up take, passed or missed, clears the unit's warm-up for the day and proves nothing (no evidence, no counts).
   if (task.reason === 'warm-up') return { ...current, revision: current.revision + 1, warmups: { ...current.warmups, [task.passageId]: dayKey ?? null },
     resume: current.resume?.key === task.key ? null : current.resume ?? null };
+  // R5: a hands warm-up take, passed or missed, clears that hand for the day and proves nothing (no evidence, no counts, no
+  // step-back, no set-aside, no R3 regression).
+  if (task.reason === 'hands-warm-up') {
+    const prior = current.handWarmups?.[task.passageId];
+    const parts = partsOf([...(prior?.dayKey === (dayKey ?? null) ? prior.parts ?? [] : []), ...task.parts]);
+    return { ...current, revision: current.revision + 1, handWarmups: { ...current.handWarmups, [task.passageId]: { dayKey: dayKey ?? null, parts } } };
+  }
   const result = event.result;
   if (isMemoryTask(task)) return applyMemory(plan, current, task, result, { now, dayKey, legacy });
   if (chosenTempo(task)) return applyChosenTempo(current, task, result, { plan, now, dayKey, id: event.id, slot });

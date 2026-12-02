@@ -2666,6 +2666,24 @@ warm-up is `piano.learn.coach.step` / `piano.learn.coach.take` with `reason` / `
 `shared/music/learnCoach.consolidation.test.mjs` (including the day-two journey: piece Silver on day one holds Gold;
 on day two the first stop is the warm-up, then the Gold step) and `LearnCoach.silver.test.jsx`.
 
+**R5, the hands warm-up before rejoining the hands on a later day** (2026-12-02). A passage that learned each hand
+on an earlier household day and comes back to join them plays each hand once first. It applies when the passage's
+next Bronze-lap step (`nextStep`) is a both-hands step (`together`, or a later both-hands step while `together` has
+no achievement), every hand step (`right`, `left`) has an achievement from an EARLIER household day, and no take of
+either hand on that passage was judged today. The recommendation is then a hands warm-up: `reason` and `skill`
+`'hands-warm-up'`, labelled "Warm up: right hand" (`parts ['rh']`), then "Warm up: left hand" (`parts ['lh']`), free,
+`track 'silver'`, depth 0, the whole passage's bars. The step itself follows. It is produced where the Bronze lap
+picks its step (`recommended`) and per unit in `projection.handsWarmUp[unit]` (null when none is due), which the
+kiosk falls back to on a passage opened off the recommendation. ANY judged take of it, passed or missed, clears that
+hand for the day: `state.handWarmups[unitId] = { dayKey, parts }` (additive state, read with `?.`); a take with no
+notes received does not. Like R4 it proves nothing: no evidence, no counts, no achievement, its own key tag
+(`['hands-warm-up', part]`), no recovery step-back, no set-aside, never R3; choosing one writes no `selection`. It
+does not apply to a passage that already has Silver (R4 covers it), to joins, to authored ladders, or when either
+hand was played on the passage today. The kiosk treats it like R4's (`isWarmUp` in `LearnCoach.jsx`: any take
+passes, the pass card reads "Warmed up", it is drawn as a one-take set leading the Silver lap's strip), but it is not
+Gold lane. Logs: `reason` / `taskReason` `hands-warm-up`. Tests: `shared/music/learnCoach.handsWarmup.test.mjs` and
+`LearnCoach.silver.test.jsx`.
+
 ### Freshness: a due unit's coin is drawn dull
 
 A certified unit comes due to be played again on an expanding schedule. A due unit's coin is drawn dull, and the
