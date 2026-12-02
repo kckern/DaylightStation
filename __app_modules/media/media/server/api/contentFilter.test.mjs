@@ -287,3 +287,58 @@ describe('start a filter from its subtitles', () => {
     expect(jobs.enqueue).not.toHaveBeenCalled();
   });
 });
+
+describe('rehearsal flags: grown-ups only, by from the sign-in', () => {
+  function gated() {
+    const review = { setVerdict: vi.fn(async () => ({ verdict: 'redo' })), clearVerdict: vi.fn(async () => ({})), get: async () => ({}) };
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      if (req.headers['x-user']) req.user = JSON.parse(req.headers['x-user']);
+      if (req.headers['x-roles']) req.roles = JSON.parse(req.headers['x-roles']);
+      next();
+    });
+    app.use('/cf', createContentFilterRouter({ getContentFilter: { execute: async () => null }, contentFilterReview: review, jobs: jobsStub(), logger: { info() {}, warn() {}, error() {}, debug() {} } }));
+    return { app, review };
+  }
+  const flag = { span: { in: 1, out: 2 }, verdict: 'redo', reason: 'timing', source: 'rehearsal', deviceId: 'tv-1', by: 'spoof' };
+  const user = (sub, roles) => JSON.stringify({ sub, roles });
+
+  it('no user: 401, nothing stored', async () => {
+    const { app, review } = gated();
+    const res = await request(app).put('/cf/5/review/cue:va1').send(flag);
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe('Sign in to flag');
+    expect(review.setVerdict).not.toHaveBeenCalled();
+  });
+  it('a non-grown-up user: 403', async () => {
+    const { app, review } = gated();
+    const res = await request(app).put('/cf/5/review/cue:va1').set('x-user', user('kid', ['member'])).send(flag);
+    expect(res.status).toBe(403);
+    expect(review.setVerdict).not.toHaveBeenCalled();
+  });
+  it('a grown-up: by is the sign-in, not the body', async () => {
+    const { app, review } = gated();
+    const res = await request(app).put('/cf/5/review/cue:va1').set('x-user', user('grownup', ['parent'])).send(flag);
+    expect(res.status).toBe(200);
+    expect(review.setVerdict.mock.calls[0][2]).toMatchObject({ by: 'grownup', source: 'rehearsal', deviceId: 'tv-1' });
+  });
+  it('LAN-trust roles without a user do not count', async () => {
+    const { app } = gated();
+    const res = await request(app).put('/cf/5/review/cue:va1').set('x-roles', JSON.stringify(['admin'])).send(flag);
+    expect(res.status).toBe(401);
+  });
+  it('DELETE ?source=rehearsal: 401 without a user, clears as the grown-up', async () => {
+    const { app, review } = gated();
+    expect((await request(app).delete('/cf/5/review/cue:va1?source=rehearsal')).status).toBe(401);
+    const res = await request(app).delete('/cf/5/review/cue:va1?source=rehearsal').set('x-user', user('grownup', ['parent']));
+    expect(res.status).toBe(200);
+    expect(review.clearVerdict).toHaveBeenCalledWith(expect.objectContaining({ by: 'grownup' }));
+  });
+  it('a plain workshop PUT with no user is unchanged', async () => {
+    const { app, review } = gated();
+    const res = await request(app).put('/cf/5/review/cue:va1').send({ span: { in: 1, out: 2 }, by: 'admin' });
+    expect(res.status).toBe(200);
+    expect(review.setVerdict).toHaveBeenCalled();
+  });
+});

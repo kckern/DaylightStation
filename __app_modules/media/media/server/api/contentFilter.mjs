@@ -11,6 +11,18 @@ import { asyncHandler } from '#system/http/middleware/index.mjs';
  * ratingKey is the Plex rating key (contentId `plex:<ratingKey>`); it is
  * digit-sanitized to prevent path traversal.
  */
+const GROWN_UP_ROLES = ['parent', 'guardian', 'admin', 'sysadmin', 'owner'];
+/** A token user (req.user) with a grown-up role. LAN-trust req.roles without a user never count. */
+export function isGrownUp(req) {
+  const roles = req?.user?.roles;
+  return !!req?.user && Array.isArray(roles) && roles.some((r) => GROWN_UP_ROLES.includes(r));
+}
+function rehearsalGate(req, res) {
+  if (!req.user) { res.status(401).json({ error: 'Sign in to flag' }); return false; }
+  if (!isGrownUp(req)) { res.status(403).json({ error: 'Only a grown-up can flag' }); return false; }
+  return true;
+}
+
 export function createContentFilterRouter({ getContentFilter, contentFilterScenes = null, contentFilterArt = null, contentFilterReview = null, contentFilterLibrary = null, contentFilterClips = null, jobs = null, logger = console } = {}) {
   if (!getContentFilter || typeof getContentFilter.execute !== 'function') {
     throw new Error('createContentFilterRouter requires getContentFilter');
@@ -422,9 +434,12 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
     router.put('/:ratingKey/review/:rowId', asyncHandler(async (req, res) => {
       if (!ROW.test(req.params.rowId)) return res.status(400).json({ error: 'invalid row id' });
       const b = req.body || {};
+      const rehearsal = b.source === 'rehearsal';
+      if (rehearsal && !rehearsalGate(req, res)) return;
       try {
         const mark = await contentFilterReview.setVerdict(key(req), req.params.rowId, {
-          verdict: b.verdict ?? 'approve', reason: b.reason, change: b.change, span: b.span, by: b.by, dwellMs: b.dwellMs, replays: b.replays,
+          verdict: b.verdict ?? 'approve', reason: b.reason, change: b.change, span: b.span, by: rehearsal ? req.user.sub : b.by, dwellMs: b.dwellMs, replays: b.replays,
+          ...(rehearsal ? { source: 'rehearsal', deviceId: b.deviceId } : {}),
         });
         if (b.verdict === 'remove' || b.change || mark.reenabled) reaudit(res, key(req));
         const { reenabled: _re, ...stored } = mark;
@@ -433,8 +448,10 @@ export function createContentFilterRouter({ getContentFilter, contentFilterScene
     }));
     router.delete('/:ratingKey/review/:rowId', asyncHandler(async (req, res) => {
       if (!ROW.test(req.params.rowId)) return res.status(400).json({ error: 'invalid row id' });
+      const rehearsal = req.query?.source === 'rehearsal';
+      if (rehearsal && !rehearsalGate(req, res)) return;
       try {
-        await contentFilterReview.clearVerdict({ ratingKey: key(req), rowId: req.params.rowId, by: req.body?.by ?? req.query?.by });
+        await contentFilterReview.clearVerdict({ ratingKey: key(req), rowId: req.params.rowId, by: rehearsal ? req.user.sub : (req.body?.by ?? req.query?.by) });
         reaudit(res, key(req));
         res.json({ ok: true });
       } catch (e) { send(res, e); }
