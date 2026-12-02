@@ -38,3 +38,29 @@ describe('ContentQueryService.search: one row per text item', () => {
     expect(items).toHaveLength(2);
   });
 });
+
+describe('ContentQueryService.searchStream: one row per text item', () => {
+  it('streams a chapter matched by two sources once', async () => {
+    const svc = setup({
+      readalong: [chapter({ kind: 'heading' })],
+      text: [chapter({ kind: 'phrase', block: 3 })],
+    });
+    const ids = [];
+    for await (const ev of svc.searchStream({ text: 'success among the poor' })) {
+      if (ev.event === 'results') ids.push(...ev.items.map(i => i.id));
+    }
+    expect(ids).toEqual(['readalong:scripture/bom/sebom/34541']);
+  });
+
+  it('never merges two results that carry no match', async () => {
+    const svc = setup({
+      a: [{ id: 'plex:1', title: 'Alma Story', source: 'a', metadata: {} }],
+      b: [{ id: 'plex:1', title: 'Alma Story', source: 'b', metadata: {} }],
+    });
+    const ids = [];
+    for await (const ev of svc.searchStream({ text: 'alma story' })) {
+      if (ev.event === 'results') ids.push(...ev.items.map(i => i.id));
+    }
+    expect(ids).toEqual(['plex:1', 'plex:1']);
+  });
+});

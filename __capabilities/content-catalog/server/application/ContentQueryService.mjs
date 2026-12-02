@@ -461,6 +461,14 @@ export class ContentQueryService extends IContentQueryPort {
         const key = `${source}|${item?.id}`;
         if (emittedIds.has(key)) return false;
         emittedIds.add(key);
+        // A text item that says how it matched is one row across sources (a chapter by
+        // its heading from readalong and by a verse's words from text): the first to
+        // arrive is kept; a stream cannot take a row back to rerank it.
+        if (item?.metadata?.match?.kind && item.id) {
+          const matchKey = `match|${item.id}`;
+          if (emittedIds.has(matchKey)) return false;
+          emittedIds.add(matchKey);
+        }
         return true;
       });
 
