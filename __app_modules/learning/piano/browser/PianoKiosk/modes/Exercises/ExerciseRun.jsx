@@ -1696,6 +1696,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       if (!keyEndedDemoRef.current) {
         keyEndedDemoRef.current = true;
         listenSettleRef.current = null;
+        // The demonstration's own notes are released one by one; no all-notes-off over the child's key.
+        demo.releaseForKey(held);
         demoOnKeyRef.current();
       }
     }

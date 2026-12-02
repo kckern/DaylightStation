@@ -623,7 +623,10 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   while the coach plays the bars stops them and is the take's first note** (owner, hands on the keys): the
   run hears it (`ExerciseRun` `demonstration.onKey`, called once, a chord included), logs
   `piano.learn.listen.stop` `reason: 'key'`, and plays the key on as if at "Play the first note to begin"
-  with no listen-settle wait: a free take grades it, a cued take counts in from it. A Listen the child
+  with no listen-settle wait: a free take grades it, a cued take counts in from it. The piano plays its own
+  sound, so that stop sends no all-notes-off: the demonstration releases only its own notes still held or
+  still due (`useRunDemonstration` `releaseForKey`), never a pitch the child is holding. Stop, the end and
+  leaving keep the panic. A Listen the child
   chose keeps playing under their keys (children play along with it) and keeps the settle rule above. The flag
   is the kiosk's: it is stripped before a selection or a take is sent to the coach. Logs:
   `piano.learn.control` `listen` with `auto: true`, and `piano.learn.listen` `auto: true`.

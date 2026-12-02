@@ -40,12 +40,16 @@ export default function useRunDemonstration({ expectation, active, playing = tru
   const [sounding, setSounding] = useState(NO_NOTES);
   const [progress, setProgress] = useState(0);
   const sent = useRef(false);
+  // The demonstration's own notes handed to the piano and not yet released: pitch -> due time of its note-on
+  // (performance.now() domain). A key that ends the coach's Listen releases only these (`releaseForKey`).
+  const outstanding = useRef(new Map());
+  const keyReleased = useRef(false);
   const onDoneRef = useRef(onDone); onDoneRef.current = onDone;
   const transport = useScoreTransport({ timeline,
     onSchedule: (event, at) => {
       sent.current = true;
-      if (event.type === 'note_on') sendNoteAt?.(event.note, event.velocity ?? 80, at);
-      else sendNoteOffAt?.(event.note, at);
+      if (event.type === 'note_on') { outstanding.current.set(event.note, at); sendNoteAt?.(event.note, event.velocity ?? 80, at); }
+      else { outstanding.current.delete(event.note); sendNoteOffAt?.(event.note, at); }
     },
     onEvent: (event) => {
       if (event.type === 'step') setIndex(event.index);
@@ -55,17 +59,37 @@ export default function useRunDemonstration({ expectation, active, playing = tru
     onDone: () => { setProgress(1); setSounding(NO_NOTES); onDoneRef.current?.(); },
   });
   const silence = useCallback(() => {
+    outstanding.current.clear();
     if (!sent.current) return;
     sendPanic?.();
     // MIDI's timestamp queue cannot be recalled; flush it after the lookahead.
     globalThis.setTimeout(() => sendPanic?.(), transport.lookaheadMs + 60);
   }, [sendPanic, transport.lookaheadMs]);
   const { play, pause, stop, seek, getPosition } = transport;
+  /**
+   * A KEY ended the coach's Listen (LISTEN FIRST, 2026-12-02): the piano plays its own sound, so an all-notes-off would
+   * cut the note the child just struck. Stop scheduling, and release only the demonstration's own notes still held or
+   * still due, each after its own note-on; never a pitch the child is holding (`keep`). No panic on this path: the
+   * deactivation that follows skips it once.
+   */
+  const releaseForKey = useCallback((keep = []) => {
+    stop();
+    keyReleased.current = true;
+    const now = globalThis.performance?.now?.() ?? Date.now();
+    for (const [note, onAt] of outstanding.current) {
+      if (keep.includes(note)) continue;
+      sendNoteOffAt?.(note, Math.max(now, Number.isFinite(onAt) ? onAt + 1 : now));
+    }
+    outstanding.current.clear();
+  }, [stop, sendNoteOffAt]);
   const live = active && timeline.length > 0;
   useEffect(() => {
     if (!live) return undefined;
     seek(0); setIndex(-1); setSounding(NO_NOTES); setProgress(0);
-    return () => { stop(); setIndex(-1); setSounding(NO_NOTES); setProgress(0); silence(); };
+    return () => {
+      stop(); setIndex(-1); setSounding(NO_NOTES); setProgress(0);
+      if (keyReleased.current) { keyReleased.current = false; outstanding.current.clear(); } else silence();
+    };
   }, [live, seek, stop, silence]);
   useEffect(() => {
     if (!live) return;
@@ -77,5 +101,5 @@ export default function useRunDemonstration({ expectation, active, playing = tru
     const timer = globalThis.setInterval(() => setProgress(Math.min(1, getPosition() / Math.max(1, totalMs))), 100);
     return () => globalThis.clearInterval(timer);
   }, [live, playing, getPosition, totalMs]);
-  return { active: live, index, sounding, progress, totalMs };
+  return { active: live, index, sounding, progress, totalMs, releaseForKey };
 }
