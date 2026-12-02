@@ -388,7 +388,7 @@ export class ContentFilterReview {
           const { parent, ...rest } = refined.certification;
           const certification = { ...rest, level: rest.level === 'parent' ? 'machine' : (rest.level || 'none') };
           await this.#repo.saveRefinedEdl(await this.#repo.getEdl(ratingKey), { ...refined, certification });
-          mark.withdrew = { parent };
+          mark.withdrew = { parent, machineAt: rest.machine?.at ?? null };
           this.#logger.info?.('content-filter.signoff.withdrawn', { ratingKey, by: mark.by, reason: 'rehearsal-flag', rowId, deviceId: mark.deviceId ?? null });
         }
       }
@@ -427,7 +427,7 @@ export class ContentFilterReview {
       await this.#repo.appendReviewHistory(ratingKey, entry);
       this.#logger.info?.('content_filter.review.verdict.recorded', { ratingKey, rowId, kind: entry.kind, category: entry.category, verdict, reason: entry.reason, by: mark.by });
       // `reenabled` is a signal to the caller (re-audit), not part of the stored mark.
-      return priorIds.length && verdict !== 'remove' ? { ...mark, reenabled: true } : mark;
+      return priorIds.length && verdict !== 'remove' && !rehearsal ? { ...mark, reenabled: true } : mark;
     });
   }
 
@@ -456,9 +456,9 @@ export class ContentFilterReview {
         // A TV flag only sits on top of the earlier mark: put that back; nothing it applied is reverted.
         if (mark.prior) next = { ...next, review: { ...review, [rowId]: mark.prior } };
         if (mark.withdrew) {
-          const f = await this.#film(ratingKey).then((x) => x, () => null);
+          const f = await this.#film(ratingKey).then((x) => x, (e) => { this.#logger.warn?.('content-filter.review.undo.film-load-failed', { ratingKey, rowId, error: e?.message }); return null; });
           const cert = f?.refined?.certification;
-          if (cert && !cert.parent && cert.level === 'machine') {
+          if (cert && !cert.parent && cert.level === 'machine' && (cert.machine?.at ?? null) === (mark.withdrew.machineAt ?? null)) {
             await this.#repo.saveRefinedEdl(f.raw, { ...f.refined, certification: { ...cert, parent: mark.withdrew.parent, level: 'parent' } });
           }
         }

@@ -531,6 +531,16 @@ describe('ContentFilterReview rehearsal flags', () => {
     expect(state.override.review['cue:va1'].verdict).toBe('approve');
     expect(state.refined.certification).toMatchObject({ level: 'parent', parent: { by: 'grownup', at: 'y' } });
   });
+  it('undo does not restore an approval onto a filter re-certified after the flag', async () => {
+    const { review, state } = setup({ state: approved() });
+    await review.setVerdict('9', 'cue:va1', { verdict: 'approve', span: [110.2, 110.6], by: 'grownup' });
+    await flag(review);
+    state.refined.certification = { level: 'machine', machine: { at: 'later' } };
+    await review.clearVerdict({ ratingKey: '9', rowId: 'cue:va1', by: 'grownup' });
+    expect(state.override.review['cue:va1'].verdict).toBe('approve');
+    expect(state.refined.certification.parent).toBeUndefined();
+    expect(state.refined.certification.level).toBe('machine');
+  });
   it('re-flag keeps the first prior', async () => {
     const { review, state } = setup({ state: approved() });
     await review.setVerdict('9', 'cue:va1', { verdict: 'approve', span: [110.2, 110.6] });
