@@ -166,10 +166,14 @@ export function ItemActionRow({
   // the Play control's main part and its ▾ both play shuffled.
   const [shuffleOn, setShuffleOn] = useContainerShuffle(collection ? contentId : null);
   const shuffled = collection && shuffleOn && !on;
-  const playLabel = on ? `Start over on ${on.name}`
-    : shuffled ? labelsFor(item, { verb: 'Shuffle' }).sentence
-    : cont ? `${cont.label}${elsewhere ? ` on ${whereName}` : where.source === 'ask' ? ' on…' : ' here'}`
-      : resumable ? resumeLabel(sentence, resumeAt) : sentence;
+  const plainLabel = cont ? `${cont.label}${elsewhere ? ` on ${whereName}` : where.source === 'ask' ? ' on…' : ' here'}`
+    : resumable ? resumeLabel(sentence, resumeAt) : sentence;
+  const shuffleLabel = collection ? labelsFor(item, { verb: 'Shuffle' }).sentence : null;
+  const playLabel = on ? `Start over on ${on.name}` : shuffled ? shuffleLabel : plainLabel;
+  // The Shuffle switch flips the label; the other one is laid in the same
+  // cell, unseen, so the control keeps the wider width and nothing beside it
+  // moves (owner, 2026-12-01).
+  const spareLabel = collection && !on ? (shuffled ? plainLabel : shuffleLabel) : null;
   // Play the next part; `targetIds` when one was picked from the list.
   const playContinue = (targetIds = null) => {
     const episode = { id: cont.contentId, title: cont.title, type: 'episode', itemType: 'leaf' };
@@ -215,7 +219,12 @@ export function ItemActionRow({
               if (route === 'ask') setChooseOpen(true);
             }}
           >
-            {playLabel}
+            <span className="detail-play-label">
+              <span>{playLabel}</span>
+              {spareLabel && spareLabel !== playLabel && (
+                <span className="detail-play-label-spare" aria-hidden="true" data-testid={`${ids.play}-spare`}>{spareLabel}</span>
+              )}
+            </span>
           </Button>
           <DestinationMenu
             opened={chooseOpen}
