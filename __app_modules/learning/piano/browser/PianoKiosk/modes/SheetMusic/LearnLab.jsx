@@ -475,7 +475,10 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
             </> : null}
         </div>}
       </div>
-      {!keyOnly && <div className="piano-learn-lab__settings">
+      {/* The settings slot exists only on a timed step (the speed and the click are a beat's): there it keeps its
+          width through the step, its buttons removed during a take; on a free step it is not drawn at all, so an
+          empty reserved region never costs the piece its name (2026-12-02). */}
+      {!keyOnly && timedMode && <div className="piano-learn-lab__settings">
         {track && !(takeUnderWay || listening) && <LearnTempoTrack stops={track.stops} ladder={track.ladder} earned={track.earned} value={tempoPercent} stepPercent={track.stepPercent}
           scoreBpm={scoreBpm > 0 ? scoreBpm : null} onChange={chooseTempo} onOpenChange={setSheetOpen} />}
         {timedMode && !(takeUnderWay || listening) && <LearnClickVolume level={clickLevel} onChange={selectClickLevel} onOpenChange={setSheetOpen} />}

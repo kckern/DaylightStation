@@ -2635,7 +2635,9 @@
   &__bars { flex: 0 0 auto; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
   // The step in the line's own colour: the prompt beside it ("Play the first note to begin") is the green one.
   &__step { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 1.3rem; font-weight: 800; text-overflow: ellipsis; }
-  &__bars + &__step::before { content: '·'; margin: 0 0.6rem; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
+  // The bars' dot is their own (the step always follows them). Not a `bars + step` rule: the office scopes this
+  // file under :where(), which splits a sibling combinator and dropped the dot there (2026-12-02).
+  &__bars::after { content: '·'; margin: 0 0.6rem; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
   // THE PROMPT SLOT: as wide as what it shows, up to its width; the heading has the rest (owner, 2026-11-29:
   // a fixed 37rem slot cut "Play it…" and the piece's name with ~400px of it empty). Ready: how to start.
   // Counting: the count. During a take: nothing (the tablet's Pause). After a take: the way on.
@@ -2847,7 +2849,8 @@
   &[data-slots] &__pip.is-half { width: 1.6rem; }
   &__bar {
     display: flex; gap: 0.5rem; margin: 0; padding: 0 0.75rem; list-style: none;
-    & + & { border-left: 4px solid var(--piano-fg); }
+    // Not `& + &`: the office scopes this file under :where(), which splits a sibling combinator.
+    &:not(:first-child) { border-left: 4px solid var(--piano-fg); }
     &:first-child { padding-left: 0; }
     &:last-child { padding-right: 0; }
   }

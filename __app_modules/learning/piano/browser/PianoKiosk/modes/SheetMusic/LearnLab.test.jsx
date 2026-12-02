@@ -360,6 +360,13 @@ describe('LearnLab', () => {
     expect(slot()).not.toBeNull();
   });
 
+  it('a free step draws no settings slot at all, so its empty room goes to the piece\'s title', () => {
+    render(<LearnLab {...base} onListen={vi.fn()} />);
+    expect(document.querySelector('.piano-learn-lab__settings')).toBeNull();
+    phase('running');
+    expect(document.querySelector('.piano-learn-lab__settings')).toBeNull();
+  });
+
   it('the speed sheet offers each stop as a button: no slider, no slower or faster', () => {
     render(<LearnLab {...base} rung={{ ...rung, mode: 'cued', tempoPercent: 60 }} tempo={{ tempoMap: [{ onsetQuarter: 0, bpm: 120 }], tempoSource: 'musicxml' }} />);
     expect(screen.getByRole('button', { name: /^Speed/ })).toHaveTextContent('60%');

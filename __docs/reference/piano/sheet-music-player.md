@@ -483,7 +483,8 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
   `cue-restart` then, a phase of its own that counts as a take under way: Pause, no settings); empty on a
   the way on after a result) with the run's count-in in it while counting, and on the tablet the
   actions beside it; the **settings** (the speed button, `100%` with the flag at full speed, and the
-  click volume button), removed with their slot kept during a take or Listen; then **Back** (‹, named
+  click volume button), removed with their slot kept during a take or Listen, and on a free step not drawn at all
+  (no slot: the room goes to the piece's title); then **Back** (‹, named
   where it goes: `Back to score`), and last the player's avatar and name (on the office too, which draws
   no actions). No status-line control is ever shown through `opacity`,
   `visibility: hidden` or an `is-quiet` state. Every band (status line, score, coach rail) has a fixed
