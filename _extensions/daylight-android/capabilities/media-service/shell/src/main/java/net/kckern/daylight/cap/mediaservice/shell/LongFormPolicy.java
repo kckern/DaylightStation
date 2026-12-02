@@ -34,23 +34,21 @@ final class LongFormPolicy implements Player.Listener {
     private final Supplier<String> speedKey;
     private final LongForm.SpeedMemory memory;
     private final LongSupplier clock;
-    /** The session's step backs (shared with the starts, ResumeStepBack), and the wall clock it records this one's by. */
+    /** The session's start step backs (ResumeStepBack): a pause before one has had its step back. */
     private final ResumeStepBack.Ledger stepBacks;
-    private final LongSupplier wall;
     private long pausedAt;
     private boolean applying;
     /** The speed this policy set last: its own change, heard back later, is not a choice. */
     private float applied = 1f;
 
     LongFormPolicy(Player player, BooleanSupplier longForm, BooleanSupplier video, Supplier<String> speedKey, SharedPreferences prefs, LongSupplier clock) {
-        this(player, longForm, video, speedKey, prefs, clock, null, System::currentTimeMillis);
+        this(player, longForm, video, speedKey, prefs, clock, null);
     }
 
     LongFormPolicy(Player player, BooleanSupplier longForm, BooleanSupplier video, Supplier<String> speedKey, SharedPreferences prefs,
-                   LongSupplier clock, ResumeStepBack.Ledger stepBacks, LongSupplier wall) {
+                   LongSupplier clock, ResumeStepBack.Ledger stepBacks) {
         this.player = player;
         this.stepBacks = stepBacks;
-        this.wall = wall;
         this.longForm = longForm;
         this.video = video;
         this.speedKey = speedKey;
@@ -104,14 +102,12 @@ final class LongFormPolicy implements Player.Listener {
         long was = pausedAt;
         pausedAt = 0;
         if (was <= 0 || !(longForm.getAsBoolean() || video.getAsBoolean())) return;
-        String id = currentId();
         // A start since this pause stepped back from home's place already: one step back per resume.
-        if (stepBacks != null && stepBacks.remoteSince(id, was)) return;
+        if (stepBacks != null && stepBacks.remoteSince(currentId(), was)) return;
         long back = LongForm.resumeRewindMs(clock.getAsLong() - was, video.getAsBoolean());
         if (back <= 0) return;
         long to = Math.max(0, player.getCurrentPosition() - back);
         player.seekTo(to);
-        if (stepBacks != null) stepBacks.local(id, wall.getAsLong());
         Log.i(TAG, "resume rewind " + back / 1000 + " s");
     }
 

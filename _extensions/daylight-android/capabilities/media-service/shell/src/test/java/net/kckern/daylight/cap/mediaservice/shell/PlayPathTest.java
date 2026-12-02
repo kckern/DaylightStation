@@ -162,6 +162,9 @@ public class PlayPathTest {
         assertFalse("no list", FirstTap.races(Collections.singletonList("p:plex:7"), null, -1));
         assertFalse("a list itself", FirstTap.races(Collections.singletonList("c:plex:5"), null, -1));
         assertFalse("a place asked for", FirstTap.races(Collections.singletonList("p:plex:7|plex:5"), null, 5_000));
+        assertFalse("the beginning asked for (Play from the start)", FirstTap.races(Collections.singletonList("p:plex:7|plex:5"), null, 0));
+        assertTrue("no place named (the session's unset position)",
+                FirstTap.races(Collections.singletonList("p:plex:7|plex:5"), null, androidx.media3.common.C.TIME_UNSET));
         assertFalse("two ids", FirstTap.races(Arrays.asList("p:a|b", "p:c|b"), null, -1));
         assertFalse("a search", FirstTap.races(Collections.singletonList("p:a|b"), Collections.singletonList("words"), -1));
         assertEquals("p:plex:7", FirstTap.alone("p:plex:7|plex:5"));

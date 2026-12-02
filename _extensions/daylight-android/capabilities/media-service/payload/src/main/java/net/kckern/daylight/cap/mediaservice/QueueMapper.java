@@ -74,7 +74,11 @@ final class QueueMapper {
         return t;
     }
 
-    /** An answer's {@code lastPlayedAt} (ISO 8601 with an offset) as epoch ms; 0 when absent or not a time. */
+    /**
+     * An answer's {@code lastPlayedAt} as epoch ms; 0 when absent or not a time. Home always writes it ISO 8601
+     * with the household offset ({@code 2026-11-26T21:15:00-08:00}); a stamp without an offset (a bare
+     * {@code lastPlayed}) is not read, since the phone does not know home's zone.
+     */
     static long lastPlayedAtMs(JSONObject item) {
         String iso = Json.str(item, "lastPlayedAt");
         if (iso.isEmpty() || iso.length() > 40) return 0;

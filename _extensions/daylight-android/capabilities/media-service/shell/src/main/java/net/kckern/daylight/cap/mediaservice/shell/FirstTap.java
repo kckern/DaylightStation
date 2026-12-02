@@ -39,9 +39,13 @@ final class FirstTap {
     private boolean fullDone, fullOk;
     private Use decided;
 
-    /** Whether a request is raced: one leaf with its list, not a search, no place asked for. */
+    /**
+     * Whether a request is raced: one leaf with its list, not a search, no place asked for. A place is
+     * any position of 0 or more (0 is Play from the start: never home's place, never stepped back);
+     * none is named when it is negative (C.TIME_UNSET).
+     */
     static boolean races(List<String> ids, List<String> queries, long startPositionMs) {
-        if (ids == null || ids.size() != 1 || startPositionMs > 0) return false;
+        if (ids == null || ids.size() != 1 || startPositionMs >= 0) return false;
         String id = ids.get(0);
         if (id == null || !id.startsWith("p:")) return false;
         int bar = id.indexOf('|');

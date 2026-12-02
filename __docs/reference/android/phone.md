@@ -1428,14 +1428,16 @@ and the screen remote.
   more) after the audiobookshelf app: the shuffle slot becomes the **speed** (the speed
   sheet, 0.5× to 3×); remaining time is counted at that speed; resuming after a pause steps back a
   little (under 10 s none, under a minute 3 s, under 5 minutes 10 s, under 30 minutes
-  20 s, else 30 s). A start from home's resume position steps back by the same table for
-  the time since home last heard that place (the answer's `lastPlayedAt`; `ResumeStepBack`),
-  once per resume: a start that stepped back is noted in the session's ledger and
-  `LongFormPolicy` adds nothing for a pause before it, and a pause the session already stepped
-  back for (after home last heard the item) is not stepped back again at the start. Never below
-  0; never on a position the caller names (Play from the start, a search hit's verse or
-  paragraph: `LibraryCallback.EXTRA_NO_STEP_BACK`); an item without `lastPlayedAt` starts at
-  home's place as before. The speed is kept in the phone's session (`LongFormPolicy`, prefs
+  20 s, else 30 s). A start from a resume position steps back by the same table for the
+  time since that place was heard (`ResumeStepBack`; a video at most 5 s, as its pause): home's
+  place uses the answer's `lastPlayedAt`; a kept copy's own place (offline, or a place heard here
+  and not yet sent) uses when the phone heard it; home's place for a kept copy uses home's recent
+  row's `lastPlayedAt` when the row has one with an offset, else none. Once per resume: a start
+  that stepped back is noted in the session's ledger and `LongFormPolicy` adds nothing for a pause
+  before it. Never below 0; never on a position the caller names (Play from the start, which is
+  never raced (`FirstTap.races` refuses any position of 0 or more), a search hit's verse or
+  paragraph: `LibraryCallback.EXTRA_NO_STEP_BACK`); an item with no known time starts at its
+  place as before. The speed is kept in the phone's session (`LongFormPolicy`, prefs
   `daylight.playback`), so the notification and the car follow it: remembered per
   collection (its household list, else its album) with the latest choice as the default
   for a new one, and **never applied to music**, whoever asks.

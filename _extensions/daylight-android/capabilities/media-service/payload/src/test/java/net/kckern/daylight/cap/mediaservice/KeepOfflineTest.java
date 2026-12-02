@@ -61,6 +61,26 @@ public class KeepOfflineTest {
         assertEquals(70_000, byOwnId.startPositionMs);
     }
 
+    /** Readalong spec 5.9: a kept item steps back by the time since the phone heard it, when the place is the phone's own. */
+    @Test public void offlineThePhonesOwnPlaceSaysWhenItWasHeard() throws Exception {
+        KeptCollections kept = new KeptCollections(tmp.newFolder("kept"));
+        PendingProgress positions = new PendingProgress(new java.io.File(tmp.newFolder("p"), "positions.json"));
+        kept.save("plex:10", "A book", null, tracks("plex:11", "plex:12", "plex:13"), 1);
+        positions.keep(new JSONObject().put("assetId", "plex:12").put("seconds", 404).put("observedAt", 1_700_000_000_000L));
+        Resolver.Resolved r = Offline.resolve("p:plex:12", kept, positions);
+        assertEquals(404_000, r.startPositionMs);
+        assertEquals(1_700_000_000_000L, r.tracks.get(1).lastPlayedAtMs);
+        assertEquals("only the start track", 0, r.tracks.get(0).lastPlayedAtMs);
+        // Home's place kept for the next play: its time is not the phone's to give.
+        positions.keep(new JSONObject().put("assetId", "plex:12").put("seconds", 404).put("observedAt", 1_700_000_000_000L).put("fromHome", true));
+        assertEquals(0, Offline.resolve("p:plex:12", kept, positions).tracks.get(1).lastPlayedAtMs);
+        // A finished part: the next one from its start, no time.
+        positions.keep(new JSONObject().put("assetId", "plex:12").put("seconds", 600).put("observedAt", 1_700_000_000_000L));
+        Resolver.Resolved next = Offline.resolve("c:plex:10", kept, positions);
+        assertEquals(0, next.startPositionMs);
+        assertEquals(0, next.tracks.get(next.startIndex).lastPlayedAtMs);
+    }
+
     @Test public void progressWaitsNewestFirstPerItem() throws Exception {
         PendingProgress pending = new PendingProgress(new java.io.File(tmp.newFolder("q"), "pending.json"));
         pending.keep(new JSONObject().put("assetId", "plex:12").put("seconds", 100));

@@ -45,6 +45,12 @@ final class Offline {
             if (whole && start + 1 < tracks.size()) start++;
             startMs = 0;
         }
+        // The phone's own place says when it was heard (the shell steps back by the time away, spec 5.9);
+        // home's place kept here for the next play (fromHome) carries no time of the phone's.
+        if (startMs > 0) {
+            JSONObject b = positions.get(tracks.get(start).id);
+            if (b != null && !b.optBoolean("fromHome", false)) tracks.get(start).lastPlayedAtMs = Math.max(0, b.optLong("observedAt", 0));
+        }
         return new Resolver.Resolved(tracks, start, Math.max(0, startMs), true);
     }
 

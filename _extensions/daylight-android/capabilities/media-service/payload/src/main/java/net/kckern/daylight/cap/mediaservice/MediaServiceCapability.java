@@ -1894,23 +1894,37 @@ public final class MediaServiceCapability implements Capability {
             at = 0;
         } else if (!health.down(clock.getAsLong())) {
             String id = tracks.get(start).id;
-            Long home = homePlace(id);
+            HomePlace home = homePlace(id);
             if (home != null && pending().get(id) == null) {
                 long dur = tracks.get(start).durationMs;
-                at = dur > 0 && home * 1000 >= dur - 1000 ? 0 : home * 1000;
+                at = dur > 0 && home.seconds * 1000 >= dur - 1000 ? 0 : home.seconds * 1000;
+                // Home's place, with home's time when its row says one (else none: no step back).
+                tracks.set(start, tracks.get(start).withId(id));
+                tracks.get(start).lastPlayedAtMs = home.lastPlayedAtMs;
             }
         }
         flushSoon();
         return new Resolver.Resolved(tracks, start, Math.max(0, at), true);
     }
 
+    /** Home's place for an item: seconds, and when it was heard (epoch ms; 0 when its row does not say, with an offset). */
+    static final class HomePlace {
+        final long seconds;
+        final long lastPlayedAtMs;
+
+        HomePlace(long seconds, long lastPlayedAtMs) {
+            this.seconds = seconds;
+            this.lastPlayedAtMs = lastPlayedAtMs;
+        }
+    }
+
     /**
      * Home's place for one item in seconds, if it answers within {@link #PLACE_WAIT_MS};
      * null otherwise. A later answer is kept as the phone's place for the next play.
      */
-    private Long homePlace(String contentId) {
+    private HomePlace homePlace(String contentId) {
         if (Ephemeral.isShare(contentId)) return null;
-        java.util.concurrent.CompletableFuture<Long> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+        java.util.concurrent.CompletableFuture<HomePlace> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
                 JSONObject recent = api.recent(100);
                 health.answered();
@@ -1923,7 +1937,7 @@ public final class MediaServiceCapability implements Capability {
                         positions().keep(new JSONObject().put("assetId", contentId).put("seconds", seconds)
                                 .put("observedAt", clock.getAsLong()).put("fromHome", true));
                     }
-                    return seconds >= 0 ? seconds : null;
+                    return seconds >= 0 ? new HomePlace(seconds, QueueMapper.lastPlayedAtMs(it)) : null;
                 }
                 return null;
             } catch (Exception unreachable) {
@@ -1955,7 +1969,12 @@ public final class MediaServiceCapability implements Capability {
         long ms = Math.max(0, unsent.optLong("seconds", 0)) * 1000;
         long dur = r.tracks.get(r.startIndex).durationMs;
         if (ms <= 0 || (dur > 0 && ms >= dur - 1000)) return r;
-        return new Resolver.Resolved(r.tracks, r.startIndex, ms, r.selectionResolved);
+        // The phone's place, with the time the phone heard it (the shell's step back, spec 5.9).
+        List<Track> tracks = new ArrayList<>(r.tracks);
+        Track start = tracks.get(r.startIndex).withId(tracks.get(r.startIndex).id);
+        start.lastPlayedAtMs = Math.max(0, unsent.optLong("observedAt", 0));
+        tracks.set(r.startIndex, start);
+        return new Resolver.Resolved(tracks, r.startIndex, ms, r.selectionResolved);
     }
 
     private void flushPendingOnce() {

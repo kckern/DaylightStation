@@ -65,7 +65,7 @@ public class DaylightMediaService extends MediaLibraryService {
     private MediaLibrarySession session;
     private LibraryCallback callback;
     private LongFormPolicy longFormPolicy;
-    /** The session's step backs on resuming (a pause's and a start's from home's place): one per resume (ResumeStepBack). */
+    /** The session's start step backs from home's place, so a pause before one is not stepped back again (ResumeStepBack). */
     final ResumeStepBack.Ledger stepBacks = new ResumeStepBack.Ledger();
     /** The queue in regions (QueueController): the one writer of the player's list. */
     private QueueController queue;
@@ -574,7 +574,7 @@ public class DaylightMediaService extends MediaLibraryService {
                     return LongForm.speedKey(NodeItems.listId(item), album == null ? null : album.toString());
                 },
                 getSharedPreferences(LongFormPolicy.PREFS, MODE_PRIVATE), SystemClock::elapsedRealtime,
-                stepBacks, System::currentTimeMillis);
+                stepBacks);
         player.addListener(longFormPolicy);
         // Kept automatically while you listen (spec §3.10): see AutoKeeper.
         player.addListener(new AutoKeeper(this, player));

@@ -12,41 +12,37 @@ public class ResumeStepBackTest {
     private static final long NOW = 1_800_000_000_000L;
 
     @Test public void stepsBackByTheSameTableAsAPause() {
-        assertEquals("a day away: 30 s", 210_000, ResumeStepBack.startMs(240_000, true, NOW - 24 * HOUR, NOW, 0));
-        assertEquals("10 minutes away: 20 s", 220_000, ResumeStepBack.startMs(240_000, true, NOW - 600_000, NOW, 0));
-        assertEquals("2 minutes away: 10 s", 230_000, ResumeStepBack.startMs(240_000, true, NOW - 120_000, NOW, 0));
-        assertEquals("30 s away: 3 s", 237_000, ResumeStepBack.startMs(240_000, true, NOW - 30_000, NOW, 0));
-        assertEquals("5 s away: none", 240_000, ResumeStepBack.startMs(240_000, true, NOW - 5_000, NOW, 0));
+        assertEquals("a day away: 30 s", 210_000, ResumeStepBack.startMs(240_000, true, false, NOW - 24 * HOUR, NOW));
+        assertEquals("10 minutes away: 20 s", 220_000, ResumeStepBack.startMs(240_000, true, false, NOW - 600_000, NOW));
+        assertEquals("2 minutes away: 10 s", 230_000, ResumeStepBack.startMs(240_000, true, false, NOW - 120_000, NOW));
+        assertEquals("30 s away: 3 s", 237_000, ResumeStepBack.startMs(240_000, true, false, NOW - 30_000, NOW));
+        assertEquals("5 s away: none", 240_000, ResumeStepBack.startMs(240_000, true, false, NOW - 5_000, NOW));
         for (long away : new long[] { 5_000, 30_000, 120_000, 600_000, 24 * HOUR }) {
-            assertEquals(240_000 - LongForm.resumeRewindMs(away), ResumeStepBack.startMs(240_000, true, NOW - away, NOW, 0));
+            assertEquals(240_000 - LongForm.resumeRewindMs(away), ResumeStepBack.startMs(240_000, true, false, NOW - away, NOW));
+        }
+    }
+
+    @Test public void aVideoStepsBackAsItsPauseDoesAtMostFiveSeconds() {
+        assertEquals(235_000, ResumeStepBack.startMs(240_000, false, true, NOW - 24 * HOUR, NOW));
+        assertEquals(237_000, ResumeStepBack.startMs(240_000, false, true, NOW - 30_000, NOW));
+        for (long away : new long[] { 5_000, 30_000, 120_000, 24 * HOUR }) {
+            assertEquals(240_000 - LongForm.resumeRewindMs(away, true), ResumeStepBack.startMs(240_000, false, true, NOW - away, NOW));
         }
     }
 
     @Test public void neverBelowZero() {
-        assertEquals(0, ResumeStepBack.startMs(12_000, true, NOW - 24 * HOUR, NOW, 0));
+        assertEquals(0, ResumeStepBack.startMs(12_000, true, false, NOW - 24 * HOUR, NOW));
     }
 
     @Test public void unchangedWithoutAPlaceATimeOrALongItem() {
-        assertEquals("no place: the beginning", 0, ResumeStepBack.startMs(0, true, NOW - 24 * HOUR, NOW, 0));
-        assertEquals("no time known", 240_000, ResumeStepBack.startMs(240_000, true, 0, NOW, 0));
-        assertEquals("music", 240_000, ResumeStepBack.startMs(240_000, false, NOW - 24 * HOUR, NOW, 0));
-        assertEquals("a time in the future (clocks apart)", 240_000, ResumeStepBack.startMs(240_000, true, NOW + 60_000, NOW, 0));
-    }
-
-    @Test public void notAgainForAPauseTheSessionAlreadySteppedBackFor() {
-        long heard = NOW - 24 * HOUR;
-        assertEquals("the session stepped back after home last heard it: home's place is already after that step",
-                240_000, ResumeStepBack.startMs(240_000, true, heard, NOW, heard + 60_000));
-        assertEquals("a pause home heard after the session's step back is a new one",
-                210_000, ResumeStepBack.startMs(240_000, true, heard, NOW, heard - 60_000));
+        assertEquals("no place: the beginning", 0, ResumeStepBack.startMs(0, true, false, NOW - 24 * HOUR, NOW));
+        assertEquals("no time known", 240_000, ResumeStepBack.startMs(240_000, true, false, 0, NOW));
+        assertEquals("music", 240_000, ResumeStepBack.startMs(240_000, false, false, NOW - 24 * HOUR, NOW));
+        assertEquals("a time in the future (clocks apart)", 240_000, ResumeStepBack.startMs(240_000, true, false, NOW + 60_000, NOW));
     }
 
     @Test public void theLedgerKnowsEachItemsLastStepBack() {
         ResumeStepBack.Ledger l = new ResumeStepBack.Ledger();
-        assertEquals(0, l.localAt("talk:a"));
-        l.local("talk:a", 500);
-        assertEquals(500, l.localAt("talk:a"));
-        assertEquals("another item's is not this one's", 0, l.localAt("talk:b"));
         assertFalse(l.remoteSince("talk:a", 100));
         l.remote("talk:a", 1_000);
         assertTrue("a pause before the start that stepped back from home's place is that start's", l.remoteSince("talk:a", 900));
@@ -55,8 +51,6 @@ public class ResumeStepBackTest {
         assertFalse("another item", l.remoteSince("talk:b", 900));
         assertFalse("no pause", l.remoteSince("talk:a", 0));
         assertFalse(l.remoteSince(null, 900));
-        l.local(null, 5);
-        assertEquals(0, l.localAt(null));
     }
 
     @Test public void aStartAnswerStepsBackItsStartTrackOnceAndSaysSo() throws Exception {
@@ -69,6 +63,12 @@ public class ResumeStepBackTest {
         ResumeStepBack.Ledger l = new ResumeStepBack.Ledger();
         assertEquals(210_000, ResumeStepBack.start(r, l, NOW, 7_000));
         assertTrue("recorded, so the session's own step back is not added", l.remoteSince("readalong:scripture/bom/sebom/2", 6_000));
+    }
+
+    @Test public void aVideoStartAnswerStepsBackAtMostFiveSeconds() throws Exception {
+        TrackAnswer r = TrackAnswer.parse("{\"ok\":true,\"startPositionMs\":240000,\"tracks\":["
+                + "{\"id\":\"plex:9\",\"url\":\"https://h/9\",\"video\":true,\"lastPlayedAtMs\":" + (NOW - 24 * HOUR) + "}]}");
+        assertEquals(235_000, ResumeStepBack.start(r, new ResumeStepBack.Ledger(), NOW, 7_000));
     }
 
     @Test public void aStartAnswerWithoutATimeIsAsBefore() throws Exception {

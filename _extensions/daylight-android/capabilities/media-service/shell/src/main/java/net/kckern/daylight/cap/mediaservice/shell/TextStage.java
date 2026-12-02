@@ -671,7 +671,7 @@ final class TextStage {
 
     /**
      * {@link #open(String, String, long, long)}, with when home last heard the item's place
-     * ({@code lastPlayedAtMs}, epoch ms; 0 unknown): {@code text.resume} says the whole hours away.
+     * ({@code lastPlayedAtMs}, epoch ms; 0 unknown): {@code text.resume} says the hours away, rounded.
      */
     void open(String itemId, String itemKind, long now, long startPositionMs, long lastPlayedAtMs) {
         noteShown(true);
@@ -908,8 +908,9 @@ final class TextStage {
 
     /**
      * The resume line and {@code text.resume}, once per item, the first time the text is placed with
-     * a duration: the block it opened at, "Resumed near verse 14" for 4 s. {@code awayHours} (whole
-     * hours since home last heard the place) only when home said when (its {@code lastPlayedAt}).
+     * a duration: the block it opened at, "Resumed near verse 14" for 4 s. {@code awayHours} (hours
+     * since the place was heard, rounded to the nearest) only when that time is known (home's
+     * {@code lastPlayedAt}, or the phone's own for a kept copy).
      */
     private void resumeOnce() {
         if (resumeDecided || resumeFromMs < 0 || !hasText() || lastDurationMs <= 0) return;
