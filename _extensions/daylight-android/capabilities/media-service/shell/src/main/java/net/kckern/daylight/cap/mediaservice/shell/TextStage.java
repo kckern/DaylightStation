@@ -21,6 +21,7 @@ import net.kckern.daylight.shellkit.UiTelemetry;
 import org.json.JSONObject;
 
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Now playing's text stage (spec 5.1, 5.2, 5.5 to 5.8): the header (title, byline), the
@@ -91,9 +92,108 @@ final class TextStage {
         static Answer failed(String why) { return new Answer(Kind.FAILED, null, "", "", why, false, false); }
     }
 
+    /** The text-anchor op's answer, read (B3's shapes). */
+    static final class AnchorReply {
+        enum Kind { NOW, QUEUED, REFUSED }
+
+        final Kind kind;
+        /** Home's merged timing on {@link Kind#NOW} (null when it sent none). */
+        final JSONObject timing;
+        /** Why it was refused: home's (order, rev, not-timed, position), emulator_read_only, or offline. */
+        final String why;
+        /** Home itself answered the refusal (it was sent). */
+        final boolean byHome;
+
+        AnchorReply(Kind kind, JSONObject timing, String why, boolean byHome) {
+            this.kind = kind; this.timing = timing; this.why = why; this.byHome = byHome;
+        }
+
+        /** The snackbar's words (spec 12). */
+        String words() {
+            switch (kind) {
+                case NOW: return TextWords.ANCHOR_OK;
+                case QUEUED: return TextWords.ANCHOR_QUEUED;
+                default: return TextWords.ANCHOR_REFUSED;
+            }
+        }
+
+        /** {@code text.anchor}'s {@code sent}: now (home answered), queued, or none (never reached home). */
+        String sent() {
+            if (kind == Kind.QUEUED) return "queued";
+            return kind == Kind.NOW || byHome ? "now" : "none";
+        }
+    }
+
+    /** An anchor made here ({@link #makeAnchor}): {@code accepted} false when it would put blocks out of order. */
+    static final class Made {
+        final String id, rev, kind;
+        final int block;
+        final long positionMs, deltaMs;
+        final boolean accepted;
+
+        Made(String id, String rev, String kind, int block, long positionMs, long deltaMs, boolean accepted) {
+            this.id = id; this.rev = rev; this.kind = kind; this.block = block;
+            this.positionMs = positionMs; this.deltaMs = deltaMs; this.accepted = accepted;
+        }
+    }
+
     /** The text stage's decisions. Pure. */
     static final class Rules {
         private Rules() { }
+
+        /** A block's place in the text, 0 to 100 ({@code text.seek}'s blockPct). */
+        static int blockPct(int block, int blocks) {
+            if (blocks <= 1 || block <= 0) return 0;
+            if (block >= blocks - 1) return 100;
+            return Math.round(100f * block / (blocks - 1));
+        }
+
+        /** The position minus what the timing said for the block (0 when the block has no start). */
+        static long anchorDelta(long[] starts, int block, long positionMs) {
+            if (starts == null || block < 0 || block >= starts.length || starts[block] < 0) return 0;
+            return positionMs - starts[block];
+        }
+
+        /** Where a tap on {@code block} plays from: its start, or -1 (a heading, a note, no timing yet). */
+        static long seekTarget(long[] starts, int block) {
+            if (starts == null || block < 0 || block >= starts.length) return -1;
+            return starts[block] < 0 ? -1 : starts[block];
+        }
+
+        /** Undo's position: the one before the tap, only while the same item plays; else -1. */
+        static long undoTarget(String tappedItem, String currentItem, long before) {
+            if (before < 0 || tappedItem == null || !tappedItem.equals(currentItem)) return -1;
+            return before;
+        }
+
+        /** The seek snackbar's words; "about" unless home measured it and no anchor here moved it. Null for an untimed block. */
+        static String seekWords(TextModel m, int block, boolean localAnchors) {
+            String name = m == null ? null : m.blockName(block);
+            if (name == null) return null;
+            TextModel.Source s = localAnchors ? TextModel.Source.ANCHORED : m.source;
+            return TextWords.seek(name, s);
+        }
+
+        /** Home's own anchors (its starts when its timing is anchored), the ones it checks a new anchor against; else null. */
+        static long[] homeAnchors(TextModel m) {
+            return m != null && m.source == TextModel.Source.ANCHORED ? m.homeStarts : null;
+        }
+
+        /** The text-anchor op's reply (null: it never reached the payload). */
+        static AnchorReply anchorReply(String reply) {
+            if (reply == null) return new AnchorReply(AnchorReply.Kind.REFUSED, null, "offline", false);
+            JSONObject o;
+            try { o = new JSONObject(reply); } catch (Exception unreadable) {
+                return new AnchorReply(AnchorReply.Kind.REFUSED, null, "offline", false);
+            }
+            if (o.optBoolean("ok", false)) {
+                if ("queued".equals(o.optString("sent", ""))) return new AnchorReply(AnchorReply.Kind.QUEUED, null, "", false);
+                return new AnchorReply(AnchorReply.Kind.NOW, o.optJSONObject("timing"), "", true);
+            }
+            if (o.optBoolean("refused", false)) return new AnchorReply(AnchorReply.Kind.REFUSED, null, o.optString("why", ""), true);
+            String error = o.optString("error", "");
+            return new AnchorReply(AnchorReply.Kind.REFUSED, null, error.isEmpty() ? "offline" : error, false);
+        }
 
         /**
          * The stage for an item: a non-text item is the cover's; the next item of a queue keeps
@@ -187,6 +287,8 @@ final class TextStage {
     private final Activity activity;
     private final Host host;
     private final SharedPreferences prefs;
+    /** "The reading is here" anchors made on this phone, until home has them (kept across restarts). */
+    private final TextAnchors anchors;
     private final LinearLayout root;
     private final LinearLayout header;
     private final TextView headTitle, headBy;
@@ -214,6 +316,7 @@ final class TextStage {
         this.host = host;
         this.prefs = a.getSharedPreferences(TextPrefs.PREFS, Context.MODE_PRIVATE);
         step = TextPrefs.step(prefs);
+        anchors = TextAnchors.parse(prefs.getString(TextAnchors.PREF, null));
         root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
 
@@ -410,6 +513,11 @@ final class TextStage {
         switch (a.kind) {
             case TEXT:
                 cancelTimers();
+                // A queued anchor home refused since: this phone's anchors for the item go, home's timing stands.
+                boolean dropped = a.anchorRefused && anchors.clear(id);
+                if (a.anchorRefused) host.note("text.anchor.result", "result", "refused", "why", "queued");
+                dropped |= anchors.reconcile(id, a.model.rev, Rules.homeAnchors(a.model));
+                if (dropped) saveAnchors();
                 draw(a.model, a.from, parseMs, now);
                 return Show.TEXT;
             case NONE:
@@ -479,11 +587,73 @@ final class TextStage {
     private void place(long positionMs, long durationMs, boolean animate) {
         if (!hasText() || durationMs <= 0) return;
         if (marks == null || marksFor != durationMs) {
-            starts = TextTiming.starts(model, durationMs, null);
+            Map<Integer, Long> local = anchors.of(id, model.rev);
+            starts = TextTiming.starts(model, durationMs, local.isEmpty() ? null : local);
             marks = TextTiming.marks(starts, durationMs);
             marksFor = durationMs;
         }
         reading.setPosition(marks, positionMs, animate);
+    }
+
+    /** The last position a tick gave for this item (what a tap's Undo and an anchor are measured from). */
+    long positionMs() { return lastPositionMs; }
+
+    /** Whether anchors made here move this item's timing (the seek words say "about"). */
+    boolean hasLocalAnchors() { return hasText() && !anchors.of(id, model.rev).isEmpty(); }
+
+    /** {@code text.seek}'s and {@code text.anchor}'s timing word: home's source, anchored once an anchor here moved it. */
+    String timingWord() {
+        if (!hasText()) return "none";
+        return TextTiming.sourceWith(model, anchors.of(id, model.rev)).name().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * "The reading is here" on {@code block} at the current position: recorded and re-fitted at
+     * once (the mark moves on this call) when it keeps the blocks in order; a {@link Made} with
+     * {@code accepted} false, and nothing changed, when it would not (home would refuse it).
+     * Null when there is nothing to anchor (no text, an untimed block, no duration yet).
+     */
+    Made makeAnchor(int block) {
+        if (!hasText() || starts == null || Rules.seekTarget(starts, block) < 0 || model.rev.isEmpty()) return null;
+        long at = lastPositionMs;
+        long delta = Rules.anchorDelta(starts, block, at);
+        boolean ok = anchors.put(id, model.rev, block, at, Rules.homeAnchors(model));
+        if (ok) {
+            saveAnchors();
+            refit();
+        }
+        return new Made(id, model.rev, kind, block, at, delta, ok);
+    }
+
+    /**
+     * Home's (or the payload's) answer to an anchor made here. Taken: home's merged timing replaces
+     * the text's and what home now has is no longer kept here. Queued: the anchor stays here until
+     * home has it. Refused: it is dropped and the timing is home's again (never one that differs).
+     */
+    void onAnchorReply(Made made, AnchorReply r) {
+        if (made == null || r == null) return;
+        boolean current = hasText() && made.id.equals(id) && made.rev.equals(model.rev);
+        boolean changed = false, retimed = false;
+        if (r.kind == AnchorReply.Kind.REFUSED) {
+            changed = anchors.remove(made.id, made.rev, made.block);
+        } else if (r.kind == AnchorReply.Kind.NOW && r.timing != null && current) {
+            model = model.withTiming(r.timing);
+            retimed = true;
+            changed = anchors.reconcile(id, model.rev, Rules.homeAnchors(model));
+        }
+        if (changed) saveAnchors();
+        if (current && (changed || retimed)) refit();
+    }
+
+    /** The marks are built again from the timing and the anchors, and the view moves now. */
+    private void refit() {
+        marks = null;
+        marksFor = -1;
+        if (lastDurationMs > 0) place(lastPositionMs, lastDurationMs, false);
+    }
+
+    private void saveAnchors() {
+        prefs.edit().putString(TextAnchors.PREF, anchors.toJson().toString()).apply();
     }
 
     /** Follow again ({@code why}: seek, …) when a text is drawn. */

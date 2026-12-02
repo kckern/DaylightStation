@@ -94,6 +94,20 @@ final class TextModel {
         return new TextModel(answer, blocks);
     }
 
+    /**
+     * The same text with home's newer {@code timing} (an anchor's answer): same blocks, same rev.
+     * This one when there is no timing or it cannot be read.
+     */
+    TextModel withTiming(JSONObject timing) {
+        if (timing == null) return this;
+        try {
+            TextModel next = parse(new JSONObject(raw.toString()).put("timing", timing));
+            return next == null ? this : next;
+        } catch (Exception unreadable) {
+            return this;
+        }
+    }
+
     private static Block block(JSONObject b) {
         if (b == null) return new Block("note", "", "", Collections.emptyList(), "", 0);
         String t = b.optString("t", "");

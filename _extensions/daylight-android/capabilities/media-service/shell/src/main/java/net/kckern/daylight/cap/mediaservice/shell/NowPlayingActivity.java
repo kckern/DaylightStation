@@ -3067,9 +3067,113 @@ public class NowPlayingActivity extends Activity {
                 if (show == TextStage.Show.COVER_WITH_SNACK) snack(TextWords.NONE);
             }
         }
-        // A queued anchor home refused: the timing is home's again (this phone keeps no anchor of its own yet).
+        // A queued anchor home refused: TextStage dropped this phone's anchors for the item; the timing is home's again.
         if (a.anchorRefused && show == TextStage.Show.TEXT) snack(TextWords.ANCHOR_REFUSED);
         render();
+    }
+
+    // ── touch on the text (spec 5.4, 4.4) ─────────────────────────────────────
+
+    /**
+     * A tap on a timed block (or Play from here): plays from its start, on this phone or the
+     * screen (an absolute seek, P16), with a tick and 6 s of "Playing from about verse 21 · Undo".
+     * Undo goes back to the position before the tap while the same item plays.
+     */
+    private void playFromBlock(int block) {
+        MediaController c = controller;
+        TextModel m = textStage.model();
+        long to = TextStage.Rules.seekTarget(textStage.starts(), block);
+        String words = TextStage.Rules.seekWords(m, block, textStage.hasLocalAnchors());
+        if (c == null || m == null || to < 0 || words == null || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return;
+        final String item = textStage.id();
+        final String kind = textStage.kind();
+        final String timing = textStage.timingWord();
+        final int pct = TextStage.Rules.blockPct(block, m.blocks.size());
+        final long before = textStage.positionMs();
+        seekText(c, to);
+        textStage.reading().performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "undone", false);
+        Log.i(TAG, "text seek block " + block + " (" + pct + "%)");
+        QueueSnackbar.show(this, words, () -> {
+            MediaController cc = controller;
+            MediaItem now = cc == null ? null : cc.getCurrentMediaItem();
+            long back = TextStage.Rules.undoTarget(item, now == null ? null : now.mediaId, before);
+            if (cc == null || back < 0 || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return;
+            seekText(cc, back);
+            note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "undone", true);
+        });
+    }
+
+    /** A seek from the text: held on this phone until the stream catches up, and the text follows again. */
+    private void seekText(MediaController c, long ms) {
+        if (!remote()) localSeek.ask(ms);
+        c.seekTo(ms);
+        clock.reset();
+        textStage.follow("seek");
+        tickPosition();
+    }
+
+    /** Press and hold on a timed block: a sheet titled with its name (spec 5.4). */
+    private void blockSheet(int block) {
+        TextModel m = textStage.model();
+        String title = m == null ? null : m.sheetTitle(block);
+        if (title == null || TextStage.Rules.seekTarget(textStage.starts(), block) < 0) return;
+        net.kckern.daylight.shellkit.ItemSheet.of(this, "NowPlaying")
+                .heading(title, null)
+                .row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play, TextWords.PLAY_FROM_HERE, () -> playFromBlock(block))
+                .row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_flag, TextWords.READING_IS_HERE, () -> readingHere(block))
+                .row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_copy, TextWords.COPY, () -> copyBlock(block))
+                .show();
+    }
+
+    /** Copy: the block's words and where they are from, to the clipboard. */
+    private void copyBlock(int block) {
+        TextModel m = textStage.model();
+        String text = m == null ? null : m.copyText(block);
+        if (text == null) return;
+        android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clip == null) return;
+        String label = m.sheetTitle(block);
+        clip.setPrimaryClip(android.content.ClipData.newPlainText(label == null ? TextWords.COPY : label, text));
+        snack(TextWords.COPIED);
+        note("text.copy", "kind", textStage.kind());
+    }
+
+    /**
+     * The reading is here (spec 4.4): the anchor applies here at once (the mark moves now), then
+     * is posted on the worker. An anchor out of order with the known ones is refused here and
+     * never posted. Home's answer decides the words, and a refusal takes the anchor back.
+     */
+    private void readingHere(int block) {
+        TextStage.Made made = textStage.makeAnchor(block);
+        if (made == null) return;
+        if (!made.accepted) {
+            snack(TextWords.ANCHOR_REFUSED);
+            note("text.anchor.result", "result", "refused", "why", "order", "local", true);
+            Log.i(TAG, "text anchor block " + block + " refused here (out of order)");
+            return;
+        }
+        Log.i(TAG, "text anchor block " + block + " delta " + made.deltaMs);
+        try {
+            io.execute(() -> {
+                String reply;
+                try { reply = media.textAnchor(made.id, made.block, made.positionMs, made.rev, 10_000); }
+                catch (Exception unavailable) { reply = null; }
+                final TextStage.AnchorReply r = TextStage.Rules.anchorReply(reply);
+                main.post(() -> onAnchorReply(made, r));
+            });
+        } catch (java.util.concurrent.RejectedExecutionException closing) {
+            onAnchorReply(made, TextStage.Rules.anchorReply(null));
+        }
+    }
+
+    private void onAnchorReply(TextStage.Made made, TextStage.AnchorReply r) {
+        textStage.onAnchorReply(made, r);
+        note("text.anchor", "kind", made.kind, "deltaMs", made.deltaMs, "sent", r.sent());
+        if (r.kind == TextStage.AnchorReply.Kind.NOW) note("text.anchor.result", "result", "ok");
+        else if (r.kind == TextStage.AnchorReply.Kind.REFUSED) note("text.anchor.result", "result", "refused", "why", r.why);
+        Log.i(TAG, "text anchor block " + made.block + " " + r.kind.name().toLowerCase(java.util.Locale.ROOT) + (r.why.isEmpty() ? "" : " (" + r.why + ")"));
+        if (!isFinishing()) snack(r.words());
     }
 
     /** A short line over the bottom of the screen (shell-kit Snack). */
@@ -4361,6 +4465,9 @@ public class NowPlayingActivity extends Activity {
         textStage = new TextStage(this, new TextStage.Host() {
             @Override public void askText(String id) { if (id.equals(detailFor)) NowPlayingActivity.this.askText(id, textFromTextStage); }
             @Override public void note(String name, Object... kv) { NowPlayingActivity.this.note(name, kv); }
+            @Override public void onBlockTap(int block) { playFromBlock(block); }
+            @Override public void onBlockHold(int block, View anchor) { blockSheet(block); }
+            @Override public void onReadingHere(int block) { readingHere(block); }
         }, compactControls());
         textStage.view().setVisibility(View.GONE);
         stageBox.addView(textStage.view(), new FrameLayout.LayoutParams(-1, -1));
