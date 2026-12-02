@@ -2133,11 +2133,21 @@ that nothing was recorded.
 > pre-flight's replies arrive inside the normal ~600 ms window, the adapter
 > keeps listening up to 3 s more. Replies that turn up late prove the printer is
 > there and its link is too degraded to carry a raster, so the job is refused
-> before a byte goes out and the child gets the retryable `print_failed`. Total
-> silence through that grace is still "unknown" and prints. This came from
-> 2026-10-10, when an agenda went out over a link swinging 16–1455 ms RTT: the
-> pre-flight answered nothing, the 225 KB job took 132 s rather than the usual
-> 6–11 s, and metres of raster came out printed as text.
+> before a byte goes out and the child gets the retryable `print_failed`. This
+> came from 2026-10-10, when an agenda went out over a link swinging 16–1455 ms
+> RTT: the pre-flight answered nothing, the 225 KB job took 132 s rather than the
+> usual 6–11 s, and metres of raster came out printed as text.
+>
+> Total silence through that grace is "unknown" and prints, but only for a
+> printer that has never answered. Once a printer (by host:port) has answered
+> any status read since the backend started, pre-flight or post-job, a
+> pre-flight that stays silent through the grace is refused as `link_slow` too
+> (`reason: 'silent-after-answering'`). This is in memory only, so the first
+> job after a restart behaves as before. A refused job is never dispatched, so a
+> printer with `fallback:` hands it to the next printer in its route
+> (`thermalPrinter.route.failover`). This came from 2026-12-02, when a printer
+> that had verified a job minutes earlier went silent on a ~800 ms RTT link and
+> a 66 KB receipt came out garbled.
 
 The personal card is NFC, not a printed barcode. A child taps it on the reader in
 the school room and a **sectioned daily agenda** prints — one block per assigned

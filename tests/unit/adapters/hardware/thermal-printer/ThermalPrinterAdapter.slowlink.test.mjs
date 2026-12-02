@@ -16,6 +16,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { ThermalPrinterAdapter } from '#adapters/hardware/thermal-printer/ThermalPrinterAdapter.mjs';
+import { ThermalPrinterRegistry } from '#adapters/hardware/thermal-printer/ThermalPrinterRegistry.mjs';
 
 const HEALTHY = [0x16, 0x12, 0x12, 0x12];
 const ESC_AT = Buffer.from([0x1b, 0x40]);
@@ -98,4 +99,70 @@ describe('ThermalPrinterAdapter slow-link pre-flight', () => {
     expect(result.dispatched).toBe(true);
     expect(connections[0].jobBytes().includes(ESC_AT)).toBe(true);
   }, 20000);
+});
+
+/**
+ * A printer that HAS answered, then goes totally silent (2026-12-02 incident).
+ *
+ * The downstairs printer verified a job, answered 3 of 4 a few minutes later,
+ * then a 66 KB receipt's pre-flight got nothing at all — through the late grace
+ * too — on a link averaging ~800 ms RTT. Silence read as "unknown", the raster
+ * was written, and it came out garbled. Silence from a printer that is known to
+ * answer is not "unknown": it is the link.
+ */
+describe('ThermalPrinterAdapter silent-after-answering pre-flight', () => {
+  it('refuses with link_slow, writing no job bytes, once this printer has answered before', async () => {
+    const logger = quietLogger();
+    let silent = false;
+    const { factory, connections } = delayedTransport(() => (silent ? null : 20));
+    const adapter = makeAdapter(factory, logger);
+
+    const first = await adapter.print(textJob);
+    expect(first.dispatched).toBe(true);
+
+    silent = true;
+    const before = connections.length;
+    const result = await adapter.print(textJob);
+
+    expect(result).toMatchObject({ dispatched: false, verified: false, verification: 'faulted' });
+    expect(result.faults).toEqual(['link_slow']);
+    expect(connections[before].jobBytes()).toHaveLength(0);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'thermalPrinter.preflight.refused',
+      expect.objectContaining({ faults: ['link_slow'], reason: 'silent-after-answering' }),
+    );
+  }, 20000);
+
+  it('still prints when a printer that has NEVER answered stays silent', async () => {
+    const { factory } = delayedTransport(() => null);
+    const adapter = makeAdapter(factory, quietLogger());
+
+    expect((await adapter.print(textJob)).dispatched).toBe(true);
+    expect((await adapter.print(textJob)).dispatched).toBe(true);
+  }, 30000);
+
+  it('fails a refused job over to the next printer in the route', async () => {
+    let silent = false;
+    const primary = delayedTransport(() => (silent ? null : 20));
+    const backup = delayedTransport(() => 20);
+    const registry = new ThermalPrinterRegistry({ logger: quietLogger() });
+    const mk = (host, factory) => new ThermalPrinterAdapter(
+      { host, port: 9100, timeout: 5000, upsideDown: false },
+      { logger: quietLogger(), createTransport: factory, statusSettleMs: 5 },
+    );
+    registry.register('downstairs', mk('10.20.30.50', primary.factory), { isDefault: true, fallback: ['upstairs'] });
+    registry.register('upstairs', mk('10.20.30.137', backup.factory));
+    const route = registry.resolve();
+
+    expect((await route.print(textJob)).printedOn).toBe('downstairs');
+
+    silent = true;
+    const primaryBefore = primary.connections.length;
+    const result = await route.print(textJob);
+
+    expect(result).toMatchObject({ dispatched: true, printedOn: 'upstairs', failedOver: true });
+    expect(result.tried).toEqual(['downstairs', 'upstairs']);
+    expect(primary.connections[primaryBefore].jobBytes()).toHaveLength(0);
+    expect(backup.connections.some((c) => c.jobBytes().includes(ESC_AT))).toBe(true);
+  }, 30000);
 });

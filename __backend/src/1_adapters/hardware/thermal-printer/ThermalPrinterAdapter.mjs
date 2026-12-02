@@ -126,6 +126,15 @@ const STATUS_REPLY_GRACE_MS = 200;
  * job is refused before a byte of it is written. Total silence through the
  * late grace stays "unknown" and prints as before. (Not a second probe: the
  * first probe's late replies would land inside it and read as prompt.)
+ *
+ * 2026-12-02: total silence is "unknown" only for a printer that has never
+ * answered. The downstairs printer verified a job, answered 3 of 4 six minutes
+ * later, then gave a 66 KB receipt's pre-flight no reply at all on a link
+ * averaging ~800 ms RTT — and the receipt came out garbled. So once a printer
+ * (by host:port) has answered any status read in this process, a pre-flight
+ * that stays silent through the late grace is `link_slow` too
+ * (`reason: 'silent-after-answering'`), refused before any job byte, and a
+ * route's fallback printer takes the job.
  */
 const STATUS_PROBE_WINDOW_MS = STATUS_QUERIES.length * STATUS_QUERY_GAP_MS + STATUS_REPLY_GRACE_MS;
 const SLOW_LINK_LATE_GRACE_MS = 3000;
@@ -337,6 +346,14 @@ export class ThermalPrinterAdapter {
   #createTransport;
   #needsResync = false;
   #statusSettleMs;
+  /**
+   * `host:port` → when that printer last answered a status query (pre-flight
+   * or post-job, `answered >= 1`). In memory only: after a restart the first
+   * silent pre-flight is "unknown" again and prints, as it always has. Keyed by
+   * target rather than held as one flag because a job's `config` may name
+   * another printer. See SILENT AFTER ANSWERING in `#executePrintJob`.
+   */
+  #answeredAt = new Map();
 
   /**
    * @param {PrinterConfig} config
@@ -530,6 +547,7 @@ export class ThermalPrinterAdapter {
           return;
         }
         const status = await this.#queryStatusOn(device);
+        this.#noteAnswered(`${this.#host}:${this.#port}`, status);
         finish(status || { success: false, error: 'Query processing error' });
       });
     });
@@ -1063,14 +1081,27 @@ export class ThermalPrinterAdapter {
           const statusCapable = typeof device.read === 'function';
           let preflight = null;
           if (statusCapable) {
+            const target = `${config.host}:${config.port}`;
             preflight = await this.#queryStatusOn(device, { lateGraceMs: SLOW_LINK_LATE_GRACE_MS });
+            let slowReason = null;
             if (preflight?.answered && preflight.firstReplyMs > STATUS_PROBE_WINDOW_MS) {
-              preflight = { ...preflight, linkSlow: true };
+              slowReason = 'late-replies';
+            } else if (preflight?.success && !preflight.answered && this.#answeredAt.has(target)) {
+              // SILENT AFTER ANSWERING (2026-12-02). Total silence is "unknown"
+              // only for a printer we have never heard from. This one has
+              // answered in this process's lifetime, so its silence through the
+              // late grace is the link — the same link that garbled a 66 KB
+              // receipt that night. Refuse before a byte goes out.
+              slowReason = 'silent-after-answering';
             }
+            if (slowReason) preflight = { ...preflight, linkSlow: true };
+            this.#noteAnswered(target, preflight);
             const faults = faultsIn(preflight);
             if (faults) {
               this.#logger.warn?.('thermalPrinter.preflight.refused', {
-                target: `${config.host}:${config.port}`, faults,
+                target, faults,
+                ...(slowReason ? { reason: slowReason } : {}),
+                lastAnsweredAt: this.#answeredAt.get(target) ?? null,
                 firstReplyMs: preflight?.firstReplyMs ?? null, ...logContext,
               });
               // Not a byte of the job goes out. Refusing here is the whole
@@ -1208,6 +1239,11 @@ export class ThermalPrinterAdapter {
    *   delay from the first query to the first reply byte, or null), or null if
    *   the exchange could not even be attempted.
    */
+  /** Remember that `target` answered, when this status read got any reply. */
+  #noteAnswered(target, status) {
+    if (status?.success && (status.answered || 0) >= 1) this.#answeredAt.set(target, Date.now());
+  }
+
   async #queryStatusOn(device, { lateGraceMs = 0 } = {}) {
     return new Promise((resolve) => {
       try {
