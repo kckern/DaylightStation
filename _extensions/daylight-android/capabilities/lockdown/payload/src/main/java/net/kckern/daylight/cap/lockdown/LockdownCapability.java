@@ -627,6 +627,8 @@ public final class LockdownCapability implements Capability, LockdownControl {
             if (a11y.startActivity(intent)) {
                 how = "accessibility";
             } else {
+                // Said first: the HOME this sends is the recall's, and must not count as a person's press.
+                if (home.homeIsKiosk) surface.syntheticHomeAhead();
                 boolean homePressed = home.homeIsKiosk && a11y.home();
                 boolean asked = surface.bringToFront();
                 // Said as it is. A start from the service context does not throw when

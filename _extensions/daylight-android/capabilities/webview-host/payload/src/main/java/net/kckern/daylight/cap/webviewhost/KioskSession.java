@@ -95,6 +95,8 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
     private final BridgeTokens tokens = new BridgeTokens(sessionKey);
     private final RendererLossPolicy rendererLosses = new RendererLossPolicy();
     private final NavigationPolicy.BounceGuard bounces = new NavigationPolicy.BounceGuard();
+    /** webview.homeButton's debounce and the recall's own HOME, kept across WebView rebuilds. */
+    private final HomePress homePress;
     /** Said once per payload: a WebView that cannot inject at document start gets no bridge. */
     private boolean bridgeUnavailableNoted;
     private final ExecutorService bridgeExec = Executors.newSingleThreadExecutor(r -> {
@@ -141,7 +143,13 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
     private String overlayWebUrl;
     private String overlayWebGravity;
 
-    KioskSession(CoreContext core) { this.core = core; }
+    KioskSession(CoreContext core) { this(core, System::currentTimeMillis); }
+
+    /** The clock is for webview.homeButton's debounce; tests pass their own. */
+    KioskSession(CoreContext core, java.util.function.LongSupplier clock) {
+        this.core = core;
+        this.homePress = new HomePress(clock);
+    }
 
     void start(Context context) { app = context.getApplicationContext(); }
 
@@ -300,7 +308,66 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
         }
     }
 
-    @Override public void onHostNewIntent(Object intent) { openPendingLink(true); }
+    @Override public void onHostNewIntent(Object intent) {
+        boolean linkOpened = openPendingLink(true);
+        Intent i = intent instanceof Intent ? (Intent) intent : null;
+        homeIntent(i == null ? null : i.getAction(), i == null ? null : i.getCategories(), linkOpened);
+    }
+
+    /**
+     * webview.homeButton, for one intent delivered to the running kiosk Activity. Only a
+     * HOME intent (a Home press once the kiosk is the home app) does anything. Main thread.
+     * Returns what was decided, for the tests.
+     */
+    HomePress.Kind homeIntent(String action, java.util.Collection<String> categories, boolean linkOpened) {
+        String mode = str("webview.homeButton");
+        HomePress.Kind kind = homePress.decide(action, categories, mode);
+        if (kind == HomePress.Kind.NOT_HOME) return kind;
+        String did = kind.name().toLowerCase(java.util.Locale.ROOT);
+        try {
+            if (linkOpened) {
+                // A link that was waiting for the window was opened by this same intent; it stands.
+                did = "link";
+            } else if (kind == HomePress.Kind.RELOAD) {
+                if (!homeActions.reloadStart()) did = "no-window";
+            } else if (kind == HomePress.Kind.PAGE) {
+                homeActions.pageEvent();
+            }
+        } catch (RuntimeException e) {
+            did = "failed";
+            note("home press failed: " + e);
+        }
+        note("home pressed: " + did + " (webview.homeButton=" + mode + ")");
+        // What was done, never the page's address: the log store is read by people.
+        try {
+            JSONObject data = new JSONObject().put("action", did).put("mode", mode);
+            net.kckern.daylight.core.LogEvents.emit("kiosk.home-pressed", "failed".equals(did) ? "warn" : "info", data);
+        } catch (Exception ignored) { }
+        return kind;
+    }
+
+    /** What a Home press does to the window. A seam: the JVM tests have no WebView. Main thread. */
+    interface HomeActions {
+        /** Load the start URL (or say it is not configured). False when there is no WebView. */
+        boolean reloadStart();
+        /** daylight:home to the page. */
+        void pageEvent();
+    }
+
+    HomeActions homeActions = new HomeActions() {
+        @Override public boolean reloadStart() {
+            if (web == null) return false;
+            String start = startUrl();
+            if (start.isEmpty()) { showNotConfigured(); return true; }
+            shortcutLaunch = null;
+            trust.loadedByApp();
+            load(start);
+            return true;
+        }
+        @Override public void pageEvent() { emit("home", new JSONObject()); }
+    };
+
+    @Override public void syntheticHomeAhead() { homePress.syntheticAhead(); }
 
     // ── the WebView (main thread) ─────────────────────────────────────────────
 

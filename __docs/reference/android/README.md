@@ -398,7 +398,8 @@ breaks a rule fails the build's tests. Settings with a rule today:
 | Key | Rule |
 |-----|------|
 | `bluetooth.mode` | `roles` or `gamepad` |
-| `webview.backButton` | `page`, `reload` or `ignore` |
+| `webview.backButton` | `page`, `reload`, `ignore` or `history` |
+| `webview.homeButton` | `reload`, `page` or `ignore` |
 | `webview.loadTimeoutSec` | 1 to 600 |
 | `recovery.reloadOnPageFailureSec`, `recovery.rendererUnresponsiveSec` | 0 to 3600 |
 | `recovery.maxRetrySec` | 0 to 86400 |
@@ -488,7 +489,8 @@ declare none.
 | `webview-host` | `webview.startUrl` | STRING | empty | a device file's value must be https |
 | `webview-host` | `webview.bridgeOrigins` | STRING | empty |  |
 | `webview-host` | `webview.allowedOrigins` | STRING | empty | origins the main frame may navigate to beyond the start URL's |
-| `webview-host` | `webview.backButton` | STRING | `reload` | `page`, `reload`, `ignore` |
+| `webview-host` | `webview.backButton` | STRING | `reload` | `page`, `reload`, `ignore`, `history` (the phone and the game tablet) |
+| `webview-host` | `webview.homeButton` | STRING | `ignore` | `reload`, `page`, `ignore`; `reload` on the Shield. Acts only once the kiosk is the home app (kiosk.md, "The home app") |
 | `webview-host` | `webview.interceptKeys` | STRING | empty |  |
 | `webview-host` | `webview.loadTimeoutSec` | INTEGER | 20 | 1 to 600 |
 | `webview-host` | `webview.allowMic` | BOOLEAN | false | true in the kiosk device files |

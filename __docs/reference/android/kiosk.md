@@ -87,6 +87,7 @@ device is built; a build test fails a start URL that is not https.
 | `webview.bridgeOrigins` | empty | Comma-separated origins given the bridge, the microphone and the camera. Empty means the origin of the start URL |
 | `webview.allowedOrigins` | empty | Comma-separated origins the main frame may navigate to beyond the start URL's own. Empty (every device's default) means the start origin only |
 | `webview.backButton` | `reload` | `reload`, `page` (the page gets `daylight:back`), `ignore`, or `history` (step back through the page history, then put the app behind the previous one; the phone's value) |
+| `webview.homeButton` | `ignore` | What a Home press does once lockdown has made the kiosk the home app (see "The home app" under `lockdown`): `reload` (load the start URL), `page` (the page gets `daylight:home`), or `ignore` (the page comes forward unchanged). Read at each press. Presses within 2 s count as one. `devices/shield.yml` sets `reload`; every other device keeps `ignore` |
 | `webview.interceptKeys` | empty | Key names sent to the page as `daylight:key` and kept from the system, for example `VolumeUp,VolumeDown` |
 | `webview.loadTimeoutSec` | 20 | A load not finished by then is stopped and counted as failed |
 | `webview.allowMic`, `webview.allowCamera` | false | Grant a page request from an allowed origin, when the app holds the Android permission and the page was not opened by a link without the install key (the phone's rule; a kiosk has no link activity). The three kiosk device files set both to true |
@@ -190,6 +191,7 @@ Calls return at once; what they start happens afterwards. Events are DOM
 | `daylight:resume` | `{awayMs, from}` | The kiosk Activity came back to the front; `from` is the package that was there, or null |
 | `daylight:pause` | `{to}` | Another app took the front |
 | `daylight:back` | `{}` | Back was pressed, in back mode `page` only |
+| `daylight:home` | `{}` | Home was pressed, in home mode `page` only, and not within 2 s of the last press acted on |
 | `daylight:screen` | `{on}` | The display turned on or off |
 | `daylight:key` | `{code, action}` | A key in `webview.interceptKeys` |
 | `daylight:network` | `{connected}` | The network came or went |
@@ -315,6 +317,32 @@ is the only thing that does. Enabled, this app is a candidate; it becomes the ho
 app when chosen on the device (`cmd package set-home-activity` with the alias's
 name). `GET /lockdown` reports `homeAlias` (`enabled` or `disabled`) beside
 `homeIsKiosk`, which is what the system resolves HOME to, read every five seconds.
+
+**A Home press.** Once the alias is the home app, a Home press starts the kiosk
+Activity through it. The Activity is `singleTask`, so a running one gets the
+intent in `onNewIntent`, which the shell forwards to the payload
+(`KioskController.onHostNewIntent`). Without `webview.homeButton` that only brought
+the page forward. Now the payload looks at the intent:
+
+- Only an `ACTION_MAIN` intent with `CATEGORY_HOME` counts. The shell's own start,
+  a recall (`kioskIntent()`, an explicit intent with no category), a load asked for
+  over the API and a link all leave the page alone.
+- Lockdown's recall can fall back to pressing Home itself through the accessibility
+  service (when the start from the accessibility context failed and HOME is the
+  kiosk). It says so first (`KioskSurface.syntheticHomeAhead()`), and the one HOME
+  intent within 3 s after that is taken to be the recall's and is not acted on.
+- `webview.homeButton` decides the rest: `reload` loads the start URL (not the
+  current page, as Back's `reload` does), `page` sends `daylight:home`, `ignore` does
+  nothing. Presses within 2 s of the last one acted on are dropped, so a held or
+  repeated Home reloads once. A link that was waiting for the window and was opened
+  by the same intent stands, and nothing is reloaded over it.
+- A Home press while the kiosk Activity does not exist creates it, and a new
+  Activity loads the start URL anyway.
+
+Every press is noted in the shell log (`home pressed: <action>`) and sent to the log
+store as `kiosk.home-pressed` `{action, mode}`, where `action` is `reload`, `page`,
+`ignore`, `debounced`, `recall`, `link`, `no-window` or `failed`. The page's address
+is not logged.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
@@ -755,6 +783,7 @@ What an operator used to Fully will notice.
 |---|---|---|
 | Authentication | A password in every URL | A token in the `X-Daylight-Token` header; never in a URL or a log line |
 | Back button | Whatever an injected script made of it (a reload, on these kiosks) | `webview.backButton`: `reload` by default, `page` hands it to the page as `daylight:back`, `ignore` drops it. No script is injected |
+| Home button | Went to whatever the home app was (Projectivy on the Shield) | `webview.homeButton`: `reload` on the Shield, `ignore` (the page comes forward unchanged) elsewhere, `page` hands it to the page as `daylight:home`. Acts only once lockdown has made the app the home app |
 | Reload when the network returns | Every page was reloaded (`reloadOnWifiOn`, `reloadOnInternet`) | Only a page in a failed state. A healthy page keeps running and its own sockets reconnect |
 | A page that failed to load | Chrome's error page until a timed reload | A local error page naming the URL and the error, retried with doubling backoff |
 | Unlock and maintenance mode | Unlocked until someone locked again | An unlock always ends: an hour at most by the API, ten minutes by the PIN. Maintenance mode is an unlock with a duration |

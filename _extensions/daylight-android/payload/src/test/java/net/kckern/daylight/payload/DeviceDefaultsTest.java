@@ -176,6 +176,25 @@ public class DeviceDefaultsTest {
     }
 
     /**
+     * webview.homeButton: the Shield's Home press reloads the start page. Every other
+     * device keeps the declared fallback, ignore, unless its file says otherwise.
+     */
+    @Test public void theShieldReloadsOnHomeAndOtherKiosksLeaveThePageAlone() throws Exception {
+        java.util.List<String> entries = java.util.Arrays.asList(DeviceConfig.CAPABILITY_ENTRIES);
+        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) return;
+        CoreRuntime core = TestCore.create(tmp.newFolder());
+        for (String entry : entries) core.add((Capability) Class.forName(entry).getDeclaredConstructor().newInstance());
+        JSONObject defaults = new JSONObject(DeviceConfig.DEFAULTS_JSON);
+        core.prepare(defaults);
+        if ("shield".equals(DeviceConfig.DEVICE_ID)) {
+            assertEquals("reload", core.settings().get("webview.homeButton"));
+            assertTrue("devices/shield.yml must state webview.homeButton", defaults.has("webview.homeButton"));
+        } else if (!defaults.has("webview.homeButton")) {
+            assertEquals("ignore", core.settings().get("webview.homeButton"));
+        }
+    }
+
+    /**
      * The page bridge's pinMedia and canPinMedia are offered only where the device lists
      * media-service (it provides the MediaPinner). No kiosk may: a kiosk's page must not
      * be able to change anything on the device's home screen.
