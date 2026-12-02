@@ -1117,11 +1117,17 @@ void setup() {
 #if BARCODE_ENABLED
   g_bootSalt = (uint16_t)(esp_random() & 0xFFFF);
   {
+    // SW = our own restart (/reboot, OTA). PANIC / watchdogs = a crash: the
+    // outbox survives one, not two in a row (a scan whose replay crashes the
+    // board must not loop it forever). Anything else cleared RTC RAM.
     esp_reset_reason_t r = g_resetReason;
-    bool softReset = r == ESP_RST_SW || r == ESP_RST_PANIC || r == ESP_RST_INT_WDT ||
-                     r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
-    g_scansRestored = g_outbox.restore(softReset, millis());
+    scan_outbox::ResetKind why =
+        r == ESP_RST_SW ? scan_outbox::kSoftware
+      : (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT) ? scan_outbox::kCrash
+      : scan_outbox::kPowerOn;
+    g_scansRestored = g_outbox.restore(why, millis());
     if (g_scansRestored) relayLogf("[barcode] restored %u unacked scan(s) across the reset", (unsigned)g_scansRestored);
+    else if (why == scan_outbox::kCrash) relayLogLine("[barcode] outbox not restored (empty, or a second crash in a row)");
   }
 #endif
   if (esp_core_dump_image_check() == ESP_OK && esp_core_dump_get_summary(&g_crash) == ESP_OK) {

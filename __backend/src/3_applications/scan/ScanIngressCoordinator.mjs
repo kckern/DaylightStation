@@ -94,7 +94,7 @@
  */
 
 import { ScanDispatcher, emit } from '#apps/scan/ScanDispatcher.mjs';
-import { isStaleReplay, maxReplayAgeMs } from './scanReplayPolicy.mjs';
+import { isStaleReplay, maxReplayAgeMs, replayClassOf } from './scanReplayPolicy.mjs';
 import { PREFIX_REGISTRY, LEGACY_NUTRITION_TAGS } from '#domains/scan/ScanCode.mjs';
 import { KNOWN_COMMANDS } from '#domains/barcode/BarcodeCommandMap.mjs';
 import { TriggerEvent } from "../../../../__capabilities/device-dispatch/server/domain/TriggerEvent.mjs";
@@ -725,9 +725,10 @@ export function createScanDispatch(deps = {}) {
     namespace,
     handle: (scan) => {
       const delayedMs = timing?.delayedMs;
-      if (isStaleReplay(namespace, delayedMs)) {
+      const replayClass = replayClassOf(namespace, scan?.raw);
+      if (isStaleReplay(replayClass, delayedMs)) {
         emit(barcodeLogger, 'info', 'scan.replay.stale', {
-          device: scan?.device ?? null, namespace, delayedMs, maxAgeMs: maxReplayAgeMs(namespace), eventId: eventId ?? null,
+          device: scan?.device ?? null, namespace, replayClass, delayedMs, maxAgeMs: maxReplayAgeMs(replayClass), eventId: eventId ?? null,
         });
         return { status: 'stale', ok: false, message: 'This scan waited too long to act. Scan it again.' };
       }

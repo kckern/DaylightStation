@@ -61,12 +61,15 @@ action whether a late scan may still act (`scanReplayPolicy.mjs`: a book for
   `sendTXT()` returned true, which only means lwIP took the bytes. A socket the
   backend had already dropped (a deploy, or one of this link's several
   reconnects an hour) still accepts the write, and the scan was lost silently.
-- **Old backend.** No `hello-ack` within 3 s of connecting puts the link in
+- **Old backend.** No `hello-ack` within 8 s of connecting (and none yet this
+  boot — once a backend has acked, later links start in ack mode) puts the link in
   `legacy` mode: send and forget, the old behaviour. So flashing before or after
   the backend deploy are both safe.
 - **Bounds.** 24 scans; on overflow the oldest is dropped (`dropped_scans`).
   The outbox is in RTC memory: it survives a software reset (`/reboot`, an OTA
-  reboot, a panic, the task watchdog), not a power cut.
+  reboot, a panic, the task watchdog), not a power cut. It survives only ONE
+  crash in a row: a second panic/watchdog reset within a minute of uptime
+  discards it, so a scan that crashes the board on replay cannot loop it.
 - **Ids.** `<bootCount>-<salt>-<seq>`: the NVS boot counter keeps them unique
   across reboots, the per-boot random salt keeps them unique if NVS is erased.
 - **`/status` → `barcode`:** `pending_scans`, `unacked_sent`, `ack_mode`

@@ -28,12 +28,19 @@ namespace scan_outbox {
 constexpr uint32_t kMax = 24;              // scans held at most; oldest dropped beyond
 constexpr uint32_t kCodeMax = 128;         // matches the decode queue's slot size
 constexpr uint32_t kIdMax = 28;
-constexpr uint32_t kAckProbeMs = 3000;     // wait this long after connect for hello-ack
+// Wait this long after connect for hello-ack. Generous: the hello and its
+// answer share a marginal Wi-Fi link with BLE, and once a backend has acked in
+// this boot the relay stays in ack mode anyway (see linkUp).
+constexpr uint32_t kAckProbeMs = 8000;
 constexpr uint32_t kAckResendMs = 15000;   // re-send a scan still unacked after this long
 constexpr uint32_t kMagic = 0x5343414EUL;  // "SCAN"
-constexpr uint32_t kVersion = 1;           // bump whenever Entry/Store change shape
+constexpr uint32_t kVersion = 2;           // bump whenever Entry/Store change shape
+
+constexpr uint32_t kCrashStableMs = 60000;  // a crash after this much uptime is not "consecutive"
 
 enum AckMode : uint8_t { kProbing = 0, kAcks = 1, kLegacy = 2 };
+// What ended the previous life, as far as the outbox cares.
+enum ResetKind : uint8_t { kPowerOn = 0, kSoftware = 1, kCrash = 2 };
 
 struct Entry {
   char     code[kCodeMax];
@@ -48,6 +55,7 @@ struct Store {
   uint32_t version;
   uint32_t uptimeMs;  // clock at the last tick() -- ages restored entries
   uint32_t count;
+  uint32_t crashStreak;  // consecutive crash resets the outbox has survived
   Entry    items[kMax];
   uint32_t crc;       // over count + items
 };
@@ -69,9 +77,17 @@ class Outbox {
   explicit Outbox(Store& s) : s_(s) {}
 
   /** At boot. Keeps the store only after a software reset that left it intact. */
-  uint32_t restore(bool softReset, uint32_t now) {
+  //
+  // CRASH LOOP GUARD. A scan whose replay crashes the board would otherwise be
+  // restored and replayed forever. The outbox survives ONE crash reset (panic
+  // or watchdog); a second crash before the board has run kCrashStableMs
+  // discards it. A clean software reset clears the streak.
+  uint32_t restore(ResetKind why, uint32_t now) {
     bool intact = s_.magic == kMagic && s_.version == kVersion && s_.count <= kMax && s_.crc == checksum();
-    if (!softReset || !intact) { reset(); return 0; }
+    if (why == kPowerOn || !intact) { reset(0); return 0; }
+    uint32_t streak = why == kCrash ? s_.crashStreak + 1 : 0;
+    if (streak >= 2) { reset(streak); return 0; }
+    s_.crashStreak = streak;
     for (uint32_t i = 0; i < s_.count; i++) {
       Entry& e = s_.items[i];
       e.code[kCodeMax - 1] = 0; e.id[kIdMax - 1] = 0;
@@ -83,14 +99,17 @@ class Outbox {
     return s_.count;
   }
 
-  void reset() {
+  void reset(uint32_t crashStreak = 0) {
     memset(&s_, 0, sizeof(s_));
-    s_.magic = kMagic; s_.version = kVersion;
+    s_.magic = kMagic; s_.version = kVersion; s_.crashStreak = crashStreak;
     seal();
   }
 
   /** Every loop: lets restore() age entries if a software reset follows. */
-  void tick(uint32_t now) { s_.uptimeMs = now; }
+  void tick(uint32_t now) {
+    s_.uptimeMs = now;
+    if (s_.crashStreak && now > kCrashStableMs) { s_.crashStreak = 0; seal(); }
+  }
 
   /** Hold a new scan. Returns true when it pushed the oldest one out. */
   bool add(const char* code, uint32_t now, uint32_t bootCount, uint16_t salt) {
@@ -106,13 +125,17 @@ class Outbox {
     return dropped;
   }
 
-  void linkUp(uint32_t now) { mode_ = kProbing; linkUpAt_ = now; }
+  // Once a backend has acked in this boot, later links start in ack mode:
+  // a hello-ack that arrives late (or is lost) must not drop a reconnect into
+  // legacy send-and-forget. (A rollback to a backend that never acks then
+  // costs replays it cannot dedupe -- far rarer than a slow answer.)
+  void linkUp(uint32_t now) { mode_ = ackedThisBoot_ ? kAcks : kProbing; linkUpAt_ = now; }
   void linkDown() {
     for (uint32_t i = 0; i < s_.count; i++) s_.items[i].sent = 0;
-    mode_ = kProbing;
+    mode_ = ackedThisBoot_ ? kAcks : kProbing;
     seal();
   }
-  void helloAck() { mode_ = kAcks; }
+  void helloAck() { mode_ = kAcks; ackedThisBoot_ = true; }
 
   /** The backend has this scan. Returns its age in ms, or -1 if unknown. */
   int64_t ack(const char* id, uint32_t now) {
@@ -181,6 +204,7 @@ class Outbox {
   uint32_t seq_ = 0;
   uint32_t linkUpAt_ = 0;
   AckMode  mode_ = kProbing;
+  bool     ackedThisBoot_ = false;
 };
 
 }  // namespace scan_outbox

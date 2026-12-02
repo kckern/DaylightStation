@@ -161,3 +161,43 @@ describe('replayed scans: per-action age limit', () => {
     expect(h.execute).toHaveBeenCalledTimes(1);
   });
 });
+
+// Review 2026-12-02: `sch:` console tokens start media, launches and prints —
+// live actions. Only `sch:r1:` result records are records.
+describe('replayed school scans: live tokens vs result records', () => {
+  const MIN = 60_000;
+  function schoolHarness() {
+    const handleScan = vi.fn(async () => ({ ok: true }));
+    const execute = vi.fn(async () => ({ ok: true }));
+    const h = build();
+    const scan = createScanDispatch({
+      ...h.deps,
+      schoolLifecycle: { handlesCode: (code) => code.startsWith('sch:'), handleScan },
+      schoolCalcResultImporter: { execute },
+    });
+    return { scan, handleScan, execute, barcodeLogger: h.barcodeLogger };
+  }
+
+  it('refuses a select/media school token that waited 45 s', async () => {
+    const h = schoolHarness();
+    await h.scan.handleScan({ device: 'fridge', route: 'nutribot', code: 'sch:select_unit:u1', delayedMs: 45_000 });
+    await h.scan.handleScan({ device: 'fridge', route: 'nutribot', code: 'sch:media_action:play', delayedMs: 45_000 });
+    expect(h.handleScan).not.toHaveBeenCalled();
+    expect(h.barcodeLogger.info).toHaveBeenCalledWith('scan.replay.stale', expect.objectContaining({ namespace: 'school', replayClass: 'school' }));
+  });
+
+  it('still acts on a school token that waited a few seconds', async () => {
+    const h = schoolHarness();
+    await h.scan.handleScan({ device: 'fridge', route: 'nutribot', code: 'sch:select_unit:u1', delayedMs: 5_000 });
+    expect(h.handleScan).toHaveBeenCalledTimes(1);
+  });
+
+  it('imports an sch:r1: result record held eight minutes, refuses one held eleven', async () => {
+    const h = schoolHarness();
+    await h.scan.handleScan({ device: 'fridge', route: 'nutribot', code: 'sch:r1:abc', delayedMs: 8 * MIN });
+    await h.scan.handleScan({ device: 'fridge', route: 'nutribot', code: 'sch:r1:def', delayedMs: 11 * MIN });
+    await new Promise((r) => setImmediate(r));
+    expect(h.execute).toHaveBeenCalledTimes(1);
+    expect(h.execute.mock.calls[0][0]).toMatchObject({ record: 'sch:r1:abc' });
+  });
+});

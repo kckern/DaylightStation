@@ -231,8 +231,12 @@ flapping is **held on the relay and replayed** — it is not lost. Three parts, 
   reboot, a panic, the task watchdog) but **not a power cut**. It is validated by magic, layout
   version and CRC; anything else starts empty.
 - **Ack negotiation.** On each connect the relay sends its `hello`; a backend that acks answers
-  `{"type":"hello-ack","scanAck":1}`. With no answer inside 3 s the link runs **legacy**:
-  send-and-forget, exactly the old behaviour, so an old backend is never fed replays.
+  `{"type":"hello-ack","scanAck":1}`. With no answer inside 8 s the link runs **legacy**:
+  send-and-forget, exactly the old behaviour, so an old backend is never fed replays. Once a
+  backend has acked during this boot, later links start in ack mode without waiting.
+- **Crash loop guard.** The outbox survives one panic or watchdog reset; a second crash before
+  the board has run a minute discards it, so a scan whose replay crashes the board cannot loop
+  it forever. A clean software reset (`/reboot`, OTA) clears the streak.
   `/status` shows `barcode.ack_mode` (`ack` | `legacy` | `probing`), `pending_scans`,
   `unacked_sent`, `acked_scans`, `resent_scans`, `restored_scans`; the hello frame carries
   `pending_scans` too.
@@ -251,13 +255,16 @@ flapping is **held on the relay and replayed** — it is not lost. Three parts, 
 
 | Namespace | Acts if it waited at most | Why |
 |---|---|---|
-| `book`, `worksheet`, `school`, `product` | 10 min | A record: the book read, the sheet done, the food eaten is still true minutes later. Ten minutes covers a deploy with a wide margin without letting a long outage surface into another session. |
+| `book`, `worksheet`, `product`, and `sch:r1:` result records (class `school-record`) | 10 min | A record: the book read, the sheet done, the food eaten, the SchoolCalc result is still true minutes later. Ten minutes covers a deploy with a wide margin without letting a long outage surface into another session. |
+| `school` (every other `sch:` token: select a unit, lesson media, next subject, learning actions, print a document) | 30 s | Console actions that start media, launches or prints for someone at the screen. |
 | `nutrition` (scale composition cards) | 2 min | Tied to the live weight on the pan; the scale's own outage limit. |
 | `economy` (bank redemption) | 1 min | Someone is standing at the bank screen. |
 | `content`, `command` (play / queue / screen commands) | 30 s | A film that starts by itself minutes later is a fault, not a delivery. |
 | anything else | 30 s | Unknown actions are presumed live. |
 
-A scan past its limit is logged as `scan.replay.stale` (with `namespace`, `delayedMs`,
+The policy key is the scan's replay class: its namespace, except that `school` splits by
+prefix (`replayClassOf`). A scan past its limit is logged as `scan.replay.stale` (with
+`namespace`, `replayClass`, `delayedMs`,
 `maxAgeMs`) and its handler is skipped; it is still logged as `barcode_relay.scan` and still
 written to the day log. A fresh scan (no `delayedMs`) is never stale.
 

@@ -6,15 +6,15 @@ const MIN = 60_000;
 
 describe('scan replay age policy', () => {
   it('lets a record-keeping scan act up to ten minutes late', () => {
-    for (const ns of ['book', 'worksheet', 'school', 'product']) {
+    for (const ns of ['book', 'worksheet', 'school-record', 'product']) {
       expect(maxReplayAgeMs(ns)).toBe(10 * MIN);
       expect(isStaleReplay(ns, 10 * MIN)).toBe(false);
       expect(isStaleReplay(ns, 10 * MIN + 1)).toBe(true);
     }
   });
 
-  it('refuses a late play/command scan after 30 s: nobody is waiting at the screen any more', () => {
-    for (const ns of ['content', 'command']) {
+  it('refuses a late play/command or live school token after 30 s: nobody is waiting at the screen any more', () => {
+    for (const ns of ['content', 'command', 'school']) {
       expect(isStaleReplay(ns, 30_000)).toBe(false);
       expect(isStaleReplay(ns, 30_001)).toBe(true);
     }
@@ -39,5 +39,14 @@ describe('scan replay age policy', () => {
       expect(isStaleReplay(ns, null)).toBe(false);
       expect(isStaleReplay(ns, Number.NaN)).toBe(false);
     }
+  });
+});
+
+describe('replay class', () => {
+  it('splits school by prefix: sch:r1: is a record, every other sch: token is live', async () => {
+    const { replayClassOf } = await import('./scanReplayPolicy.mjs');
+    expect(replayClassOf('school', 'sch:r1:abc')).toBe('school-record');
+    expect(replayClassOf('school', 'sch:select_unit:u1')).toBe('school');
+    expect(replayClassOf('book', 'sch:r1:abc')).toBe('book');
   });
 });
