@@ -277,6 +277,13 @@ export class ContentQueryService extends IContentQueryPort {
     }
 
     perf.mergeMs = Math.round(performance.now() - mergeStart);
+
+    // Each text result's list (metadata.listId), timed apart in the perf line.
+    if (this.#textContainerOf && merged.items?.length) {
+      const listStart = performance.now();
+      merged = { ...merged, items: await this.#withTextLists(merged.items) };
+      perf.textListMs = Math.round(performance.now() - listStart);
+    }
     perf.totalMs = Math.round(performance.now() - searchStart);
 
     // Log performance summary
@@ -301,7 +308,6 @@ export class ContentQueryService extends IContentQueryPort {
       this.#logger.info?.('content-query.search.perf', logData) ?? this.#logger.info?.(logData);
     }
 
-    if (merged.items?.length) merged = { ...merged, items: await this.#withTextLists(merged.items) };
     return { ...merged, _perf: perf };
   }
 

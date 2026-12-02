@@ -2370,7 +2370,10 @@ public class NowPlayingActivity extends Activity {
         // A verse or paragraph from search: the text opens there once it comes (openAtSearchBlock).
         searchBlock = Starting.block(intent.hasExtra(Starting.EXTRA_BLOCK), intent.getIntExtra(Starting.EXTRA_BLOCK, -1));
         searchBlockFor = searchBlock < 0 ? "" : TextIds.leafCanonical(s.tappedId());
-        searchBlockShown = false;
+        // The hit's item already up with its text: no new text answer will arm it, so it is armed now.
+        boolean upNow = searchBlock >= 0 && !textStage.id().isEmpty() && TextIds.leafCanonical(textStage.id()).equals(searchBlockFor);
+        searchBlockShown = TextStage.Rules.searchBlockNow(upNow, textStage.hasText());
+        searchBlockSeen = upNow;
         s.video = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
         frame = null;
         if (play && remote()) {
@@ -3452,8 +3455,10 @@ public class NowPlayingActivity extends Activity {
      */
     private int searchBlock = -1;
     private String searchBlockFor = "";
-    /** The search hit's text is up: the block is played from once its start is known (the first tick with a duration). */
+    /** Armed: the search hit's text is up, so the block plays once its start is known (TextStage.Rules.searchBlockStep). */
     private boolean searchBlockShown;
+    /** The search hit's item has been up since the tap: another item after it drops the block. */
+    private boolean searchBlockSeen;
 
     /** Asks for {@code forId}'s text (track-text); the answer is TextStage's. Never on a rotation or a stage switch. */
     private void askText(String forId, boolean fromTextStage) {
@@ -3510,12 +3515,24 @@ public class NowPlayingActivity extends Activity {
      * snackbar whose Undo goes back to where the item started (spec 10.3). Once.
      */
     private void playSearchBlock() {
-        if (searchBlock < 0 || !searchBlockShown || textStage.starts() == null) return;
-        if (!TextIds.leafCanonical(textStage.id()).equals(searchBlockFor)) return;
-        int block = searchBlock;
-        searchBlock = -1;
-        searchBlockShown = false;
-        if (playFromBlock(block)) textStage.reading().wash(block);
+        if (searchBlock < 0) return;
+        String now = textStage.id().isEmpty() ? "" : TextIds.leafCanonical(textStage.id());
+        if (!now.isEmpty() && now.equals(searchBlockFor)) searchBlockSeen = true;
+        switch (TextStage.Rules.searchBlockStep(searchBlockShown, searchBlockSeen, now, searchBlockFor, textStage.starts() != null, starting != null)) {
+            case DROP:
+                searchBlock = -1;
+                searchBlockShown = searchBlockSeen = false;
+                return;
+            case PLAY: {
+                int block = searchBlock;
+                searchBlock = -1;
+                searchBlockShown = searchBlockSeen = false;
+                if (playFromBlock(block)) textStage.reading().wash(block);
+                return;
+            }
+            default:
+                return;
+        }
     }
 
     // ── touch on the text (spec 5.4, 4.4) ─────────────────────────────────────

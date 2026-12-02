@@ -2108,7 +2108,8 @@ public final class BrowseActivity extends Activity {
         ImageView img = new ImageView(this);
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
         img.setClipToOutline(true);
-        net.kckern.daylight.shellkit.CoverGlyph.behind(img, t, net.kckern.daylight.shellkit.CoverGlyph.of(browsable
+        // A text search row without art: its kind's glyph (book, hymnal, person), never a music note.
+        net.kckern.daylight.shellkit.CoverGlyph.behind(img, t, net.kckern.daylight.shellkit.CoverGlyph.of(searchText ? TextRows.glyph(n) : browsable
                 ? (MediaKind.hasBooks(pageKind) ? "book" : rowKind.isEmpty() ? MediaKind.childKind(pageKind, id) : rowKind)
                 : MediaKind.spoken(pageKind) ? "book" : "track"), dp(ROW_COVER_DP), dp(Space.S));
         loadCover(img, cover, 144);
@@ -2457,7 +2458,8 @@ public final class BrowseActivity extends Activity {
         net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "Browse")
                 .item(cover.isEmpty() ? art : cover, net.kckern.daylight.shellkit.CoverFace.glyphKind(
                         net.kckern.daylight.shellkit.CoverFace.isVideo(n.optBoolean("video"), n.optString("kind")),
-                        MediaKind.spoken(kind) ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK),
+                        text ? net.kckern.daylight.shellkit.CoverGlyph.of(TextRows.glyph(n))
+                                : MediaKind.spoken(kind) ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK),
                         text ? TextRows.title(n) : name, said, "");
         for (MediaKind.RowAction a : actions) {
             if (text && textRowAction(sheet, a, n)) continue;
@@ -2597,10 +2599,16 @@ public final class BrowseActivity extends Activity {
             case GO_TO_ALBUM:
                 sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_album, TextRows.goToWords(n), () -> goToText(n));
                 return true;
+            case KEEP_TRACK: {
+                String one = n.optString("id", "");
+                sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_download, TextRows.keepOneWords(n.optString("textKind")),
+                        () -> { action("keep_track"); KeepFlow.start(this, KeepChoices.trackKeepId(one), name); });
+                return true;
+            }
             case KEEP_ALBUM: {
                 boolean scripture = "scripture".equals(n.optString("textKind"));
                 String whole = scripture ? TextRows.bookName(n) : n.optString("conference", "");
-                sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_album, whole.isEmpty() ? KeepChoices.words(KeepChoices.ALBUM) : "Keep " + whole,
+                sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_album, TextRows.keepWholeWords(whole),
                         () -> textList(n, list -> {
                             if (list.isEmpty()) { Toast.makeText(this, "Can't find it now", Toast.LENGTH_SHORT).show(); return; }
                             action("keep_album");

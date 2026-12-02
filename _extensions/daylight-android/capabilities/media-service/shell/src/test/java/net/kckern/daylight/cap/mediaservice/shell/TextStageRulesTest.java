@@ -232,4 +232,23 @@ public class TextStageRulesTest {
         assertFalse("built for this duration", TextStage.Rules.marksDue(true, 600_000, true, 600_000));
         assertTrue("the duration changed", TextStage.Rules.marksDue(true, 601_000, true, 600_000));
     }
+
+    /** A verse of the chapter already up with its text: armed at the tap; otherwise when the text answers. */
+    @Test public void aSearchBlockIsArmedAtOnceForTheItemUpWithItsText() {
+        assertTrue(TextStage.Rules.searchBlockNow(true, true));
+        assertFalse("another item is up", TextStage.Rules.searchBlockNow(false, true));
+        assertFalse("its text is not up yet", TextStage.Rules.searchBlockNow(true, false));
+    }
+
+    @Test public void aSearchBlockPlaysOnceReadyAndIsDroppedWhenItsItemGoes() {
+        String alma = "readalong:scripture/bom/sebom/34541", other = "readalong:scripture/bom/sebom/1";
+        TextStage.Rules.SearchStep W = TextStage.Rules.SearchStep.WAIT, P = TextStage.Rules.SearchStep.PLAY, D = TextStage.Rules.SearchStep.DROP;
+        assertEquals("the old item, before the tap's item came", W, TextStage.Rules.searchBlockStep(false, false, other, alma, true, true));
+        assertEquals("a start landing (no item)", W, TextStage.Rules.searchBlockStep(true, true, "", alma, false, true));
+        assertEquals("not armed yet", W, TextStage.Rules.searchBlockStep(false, true, alma, alma, true, false));
+        assertEquals("no starts yet", W, TextStage.Rules.searchBlockStep(true, true, alma, alma, false, false));
+        assertEquals("the tap's load still landing", W, TextStage.Rules.searchBlockStep(true, true, alma, alma, true, true));
+        assertEquals(P, TextStage.Rules.searchBlockStep(true, true, alma, alma, true, false));
+        assertEquals("its item went: no stale seek later", D, TextStage.Rules.searchBlockStep(true, true, other, alma, true, false));
+    }
 }

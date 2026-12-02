@@ -147,6 +147,28 @@ public class TextRowsTest {
         assertEquals("Play from the start", TextRows.playFromStartWords("chapter"));
     }
 
+    @Test public void keepSaysWhatItKeeps() {
+        assertEquals("Keep this chapter", TextRows.keepOneWords("scripture"));
+        assertEquals("Keep this talk", TextRows.keepOneWords("talk"));
+        assertEquals("Keep this hymn", TextRows.keepOneWords("hymn"));
+        assertEquals("Keep this poem", TextRows.keepOneWords("poem"));
+        assertEquals("Keep Alma", TextRows.keepWholeWords("Alma"));
+        assertEquals("Keep October 2025", TextRows.keepWholeWords("October 2025"));
+        assertEquals("Keep the collection", TextRows.keepWholeWords(""));
+        assertEquals("Keep the collection", TextRows.keepWholeWords(null));
+    }
+
+    @Test public void aTextRowWithoutArtShowsItsKindsGlyph() throws Exception {
+        assertEquals("book", TextRows.glyph(row(CHAPTER)));
+        assertEquals("book", TextRows.glyph(row(VERSE_WORDS)));
+        assertEquals("book", TextRows.glyph(row(POEM)));
+        assertEquals("book", TextRows.glyph(row(BOOK)));
+        assertEquals("hymn", TextRows.glyph(row(HYMN)));
+        assertEquals("lecture", TextRows.glyph(row(TALK)));
+        assertEquals("talk-speaker", TextRows.glyph(row(SPEAKER)));
+        assertNull(TextRows.glyph(row("{\"title\":\"Limelight\",\"kind\":\"track\"}")));
+    }
+
     @Test public void theNowPlayingByline() throws Exception {
         assertEquals("Elder Gary E. Stevenson", TextRows.byline(row(TALK)));
         assertEquals("e. e. cummings", TextRows.byline(row(POEM)));

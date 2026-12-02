@@ -400,7 +400,9 @@ result on the page it answers, a chapter, a talk or a poem, `metadata.listId`: t
 `text:poem/<coll>`), from `TextCollectionAdapter.containerOf` (injected as
 `textContainerOf` in `api-context.mjs`). Hymns, containers and other items get none; a
 failed lookup leaves the row without it. The phone queues the rest of the book,
-conference or collection after a tapped result with it, and opens it for Go to.
+conference or collection after a tapped result with it, and opens it for Go to. The
+step's time is `perf.textListMs` in `content-query.search.perf`.
+
 `RelevanceScoringService` passes any result carrying `metadata.match.kind` with that
 kind's rank (reference 3000; book 1950, heading and name 1900, all below an exact
 title and above any partial title; phrase 900, words 700), so

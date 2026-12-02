@@ -12,4 +12,13 @@ public class CoverGlyphTest {
         assertEquals(CoverGlyph.Kind.BOOK, CoverGlyph.of("lecture"));
         assertEquals(CoverGlyph.Kind.ALBUM, CoverGlyph.of(null));
     }
+
+    /** Scripture and poems draw an open book, a hymn the hymnal (readalong spec 10.2). */
+    @Test public void textKindsHaveTheirGlyphs() {
+        assertEquals(CoverGlyph.Kind.BOOK, CoverGlyph.of("chapter"));
+        assertEquals(CoverGlyph.Kind.BOOK, CoverGlyph.of("verse"));
+        assertEquals(CoverGlyph.Kind.BOOK, CoverGlyph.of("poem"));
+        assertEquals(CoverGlyph.Kind.BOOK, CoverGlyph.of("scripture-book"));
+        assertEquals(CoverGlyph.Kind.HYMN, CoverGlyph.of("hymn"));
+    }
 }

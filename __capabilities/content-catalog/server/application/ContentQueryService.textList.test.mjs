@@ -50,6 +50,12 @@ describe('ContentQueryService.search: a text result names its list', () => {
     expect(items.find(i => i.id === chapter.id).metadata.match).toEqual({ kind: 'reference' });
   });
 
+  it('times the step in the perf answer (content-query.search.perf)', async () => {
+    const svc = setup([chapter], async (id) => containers[id] ?? null);
+    const { _perf } = await svc.search({ text: 'alma' });
+    expect(typeof _perf.textListMs).toBe('number');
+  });
+
   it('a failed lookup leaves the row without a listId', async () => {
     const svc = setup([chapter], async () => { throw new Error('index away'); });
     const { items } = await svc.search({ text: 'alma' });

@@ -156,12 +156,37 @@ final class TextStage {
             return positionMs - starts[block];
         }
 
-        /** Where a tap on {@code block} plays from: its start, or -1 (a heading, a note, no timing yet). */
         /** The marks (the blocks' starts) are to be built: text and a duration, and none built for that duration yet. */
         static boolean marksDue(boolean hasText, long durationMs, boolean haveMarks, long marksFor) {
             return hasText && durationMs > 0 && (!haveMarks || marksFor != durationMs);
         }
 
+        /** What a search hit's block (Starting.EXTRA_BLOCK) does on a tick (readalong spec 10.3). */
+        enum SearchStep { WAIT, PLAY, DROP }
+
+        /**
+         * A search hit's block is armed at the tap when its item is the one already up with its
+         * text (no new text answer will come to arm it); otherwise when that text answers.
+         */
+        static boolean searchBlockNow(boolean sameLeaf, boolean hasText) { return sameLeaf && hasText; }
+
+        /**
+         * A search hit's block on a tick: played once it is armed, its item is up, the blocks' starts
+         * are known and no start is still landing (the tap's own load would put the place back);
+         * dropped once its item was up and another one is now (no stale seek on a later return);
+         * else it waits (the old item, or none while the start lands).
+         *
+         * @param nowLeaf the item the text is open for ("" while a start lands), canonical
+         * @param forLeaf the hit's item, canonical
+         * @param seen    {@code forLeaf} has been the item up since the tap
+         */
+        static SearchStep searchBlockStep(boolean armed, boolean seen, String nowLeaf, String forLeaf, boolean startsKnown, boolean startLanding) {
+            boolean same = !nowLeaf.isEmpty() && nowLeaf.equals(forLeaf);
+            if (!same) return seen && !nowLeaf.isEmpty() ? SearchStep.DROP : SearchStep.WAIT;
+            return armed && startsKnown && !startLanding ? SearchStep.PLAY : SearchStep.WAIT;
+        }
+
+        /** Where a tap on {@code block} plays from: its start, or -1 (a heading, a note, no timing yet). */
         static long seekTarget(long[] starts, int block) {
             if (starts == null || block < 0 || block >= starts.length) return -1;
             return starts[block] < 0 ? -1 : starts[block];

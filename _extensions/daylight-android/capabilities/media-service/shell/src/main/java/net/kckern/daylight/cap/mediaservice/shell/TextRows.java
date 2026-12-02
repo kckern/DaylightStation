@@ -250,6 +250,37 @@ final class TextRows {
         }
     }
 
+    /** Keep on one text item (spec 12): "Keep this chapter", "Keep this talk", "Keep this hymn", "Keep this poem". */
+    static String keepOneWords(String textKind) {
+        switch (textKind == null ? "" : textKind) {
+            case "scripture": return "Keep this chapter";
+            case "talk": return "Keep this talk";
+            case "hymn": return "Keep this hymn";
+            case "poem": return "Keep this poem";
+            default: return "Keep this track";
+        }
+    }
+
+    /** Keep on the whole it is in: "Keep Alma", "Keep October 2025"; "Keep the collection" with no name. */
+    static String keepWholeWords(String name) {
+        return name == null || name.trim().isEmpty() ? "Keep the collection" : "Keep " + name.trim();
+    }
+
+    /**
+     * The glyph word (CoverGlyph.of) a text search row shows before or without its cover: an open
+     * book for scripture and poems, the hymnal for a hymn, a conference talk's book (lecture), a
+     * person for a speaker; null for a row that is not text (the caller's own rule).
+     */
+    static String glyph(JSONObject row) {
+        if (textKind(row).isEmpty()) return null;
+        switch (row.optString("kind", "")) {
+            case "hymn": return "hymn";
+            case "talk-speaker": return "talk-speaker";
+            case "lecture": return "lecture";
+            default: return "book";
+        }
+    }
+
     /** A verse's Play from the start plays its chapter. */
     static String playFromStartWords(String rowKind) {
         return "verse".equals(MediaKind.normal(rowKind)) ? "Play the chapter from the start" : "Play from the start";
