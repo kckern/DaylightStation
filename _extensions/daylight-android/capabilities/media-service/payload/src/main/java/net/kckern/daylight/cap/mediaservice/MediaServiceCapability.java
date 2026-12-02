@@ -792,17 +792,22 @@ public final class MediaServiceCapability implements Capability {
         health.answered();
         anchors().sent(id, block);
         JSONObject timing = answer == null ? null : answer.optJSONObject("timing");
+        // Home took it. What follows only refreshes the text held in memory: nothing in it may turn the anchor into a failure.
         if (timing != null) {
-            JSONObject warm = details.get(DetailCache.textKey(id));
-            JSONObject kept = keptText().read(id);
-            JSONObject base = warm != null && warm.optJSONObject("text") != null ? warm : kept;
-            if (base != null) {
-                JSONObject text = new JSONObject(base.getJSONObject("text").toString()).put("timing", timing);
-                JSONObject next = new JSONObject().put("text", text).put("etag", answer.optString("etag", ""));
-                // Over a kept copy, the newer one in memory is what the next open shows (the kept file is refreshed by the keeper).
-                String replaces = kept != null ? kept.optString("etag", "") : (warm != null ? warm.optString("replaces", null) : null);
-                if (replaces != null) next.put("replaces", replaces);
-                remember(id, next);
+            try {
+                JSONObject warm = details.get(DetailCache.textKey(id));
+                JSONObject kept = keptText().read(id);
+                JSONObject base = warm != null && warm.optJSONObject("text") != null ? warm : kept;
+                if (base != null && base.optJSONObject("text") != null) {
+                    JSONObject text = new JSONObject(base.getJSONObject("text").toString()).put("timing", timing);
+                    JSONObject next = new JSONObject().put("text", text).put("etag", answer.optString("etag", ""));
+                    // Over a kept copy, the newer one in memory is what the next open shows (the kept file is refreshed by the keeper).
+                    String replaces = kept != null ? kept.optString("etag", "") : (warm != null ? warm.optString("replaces", null) : null);
+                    if (replaces != null) next.put("replaces", replaces);
+                    remember(id, next);
+                }
+            } catch (Exception cacheOnly) {
+                // the held text stays as it was; the next open asks home (If-None-Match) and learns the new timing
             }
         }
         return answer == null ? new JSONObject() : answer;

@@ -3170,8 +3170,8 @@ public class NowPlayingActivity extends Activity {
             try {
                 r = TextStage.Rules.anchorReply(media.textAnchor(made.id, made.block, made.positionMs, made.rev, 10_000));
             } catch (net.kckern.daylight.api.PayloadPort.NotReadyException absent) {
-                // No payload attached in time: nothing will send it (an interrupted wait is not that: it waits)
-                r = Thread.currentThread().isInterrupted() ? TextStage.Rules.anchorReply(null) : TextStage.Rules.anchorAbsent();
+                // The request never reached a payload (none attached in time, or the wait was interrupted): nothing will send it
+                r = TextStage.Rules.anchorAbsent();
             } catch (Exception unanswered) {
                 r = TextStage.Rules.anchorReply(null);   // the payload may still have it: it waits, never refused here
             }

@@ -179,6 +179,20 @@ public class TextOpsTest {
         assertEquals("\"e9\"", warm.getString("etag"));
     }
 
+    @Test public void aBrokenCachedCopyNeverTurnsATakenAnchorIntoAFailure() throws Exception {
+        // a kept file with no text, and one that is not JSON at all: refreshing them is only a cache refresh
+        for (String kept : new String[] { new JSONObject().put("id", TALK).put("etag", "\"k1\"").put("savedAt", 1).toString(), "{not json" }) {
+            File f = cap.keptText().fileFor(TALK);
+            f.getParentFile().mkdirs();
+            Files.write(f.toPath(), kept.getBytes(StandardCharsets.UTF_8));
+            api.responses.put("text-anchor " + TALK, "{\"timing\":{\"source\":\"anchored\",\"starts\":[1000]},\"etag\":\"\\\"e9\\\"\"}");
+            JSONObject r = anchor(0, 1000);
+            assertTrue(r.getBoolean("ok"));
+            assertEquals("now", r.getString("sent"));
+            assertTrue(cap.anchors().isEmpty());
+        }
+    }
+
     @Test public void anAnchorOfflineWaitsAndGoesWhenHomeAnswers() throws Exception {
         api.down = true;
         JSONObject r = anchor(3, 4000);
