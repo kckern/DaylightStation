@@ -1722,8 +1722,10 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     logger: rootLogger.child({ module: 'display-api' })
   });
 
-  const { householdMediaMemory, mediaHouse } = await createMediaApiRuntime({
-    configService, mediaProgressMemory, contentServices, deviceLivenessService, playLedger, rootLogger, v1Routers, mediaServices, eventBus, loadOriginHints, contentRegistry, notificationStack, contentProxyService
+  const { householdMediaMemory, mediaHouse, occasions: mediaOccasions } = await createMediaApiRuntime({
+    configService, mediaProgressMemory, contentServices, deviceLivenessService, playLedger, rootLogger, v1Routers, mediaServices, eventBus, loadOriginHints, contentRegistry, notificationStack, contentProxyService,
+    // Occasions (job 3): one typed decision per candidate, nightly only.
+    decisionGateway: scopedGateway(decisionGateway, { app: 'media', feature: 'occasions' }),
   });
 
   // Livestream engine — concrete adapters composed here, injected as factories
@@ -4462,10 +4464,19 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     costReader: aiUsageLedger,
   });
 
+  // Media occasions (job 3): rebuilt nightly, and once after boot when the
+  // stored file is a day old. Production (or ENABLE_CRON) only: the rebuild
+  // calls the decision gateway, and a dev backend must not.
+  let occasionsJob = null;
+  if (mediaOccasions && enableScheduler && (process.env.NODE_ENV === 'production' || process.env.ENABLE_CRON === 'true')) {
+    const { registerOccasionsJob } = await import("../../__app_modules/media/media/server/composition/occasions-job.mjs");
+    occasionsJob = registerOccasionsJob({ occasions: mediaOccasions, mediaExecutor, householdId, logger: rootLogger.child({ module: 'media-occasions' }) });
+  }
+
   // Compose the canonical jobs.yml store with the newsreporter store. Order is
   // [yaml, newsreporter] so jobs.yml ids win on collision.
   const compositeJobStore = new CompositeJobDatastore({
-    stores: [schedulingJobStore, newsReporter.jobDatastore],
+    stores: [schedulingJobStore, newsReporter.jobDatastore, ...(occasionsJob ? [occasionsJob.jobStore] : [])],
     logger: rootLogger.child({ module: 'scheduling-jobs' }),
   });
 
