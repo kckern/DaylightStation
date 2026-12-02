@@ -318,10 +318,12 @@ Media bridge) subscribe with `subscribeMountedMediaOperations` and are named in
   (`requireObserver: true`). In the bridge's instance-swap window it has no
   subscription yet; the operation then waits rather than playing on both
   screens while the handoff executor times out.
-- The same operation id sent twice: before the operation starts, the repeat
-  joins it (observer ids are merged and the stricter observer rule wins).
-  After it started, a repeat that differs, or names an observer the start was
-  not proven to, is refused with `RENDERER_OPERATION_CONFLICT`.
+- The same operation id sent twice: before the operation starts, a repeat of
+  the same execution (same content, target, autoplay and format) joins it
+  (observer ids are merged and the stricter observer rule wins); any
+  difference is `RENDERER_OPERATION_CONFLICT`. After it started, a repeat
+  that differs, or names an observer the start was not proven to, is refused
+  with `RENDERER_OPERATION_CONFLICT`.
 
 On 2026-12-01 the held card's Lower quality restarted a fitness video at 0:00
 from 1743 s: the adoption carried the right target, but its operation required
@@ -339,7 +341,8 @@ replaced that default.
 
 A `renderer-operation-waiting` with no `renderer-operation-started` for the same
 `operationId` is an operation that never started; look for a `playback.started`
-at `currentTime: 0` after it.
+with `data.currentTime:0` after it (that event's fields are top-level under
+`data.`, not under `data.payload.`).
 
 ```bash
 # Where quality changes resumed, and from which source
