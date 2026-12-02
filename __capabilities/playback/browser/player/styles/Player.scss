@@ -490,7 +490,7 @@
 // and a half-faded frozen frame under a spinner said otherwise. It offers only
 // what this surface can do; sizes read from a bench and a couch.
 .loading-overlay.loading-overlay--held {
-    background: #0b0b0b;
+    background: var(--ds-screen-background);
     pointer-events: auto;
     // Everything below is sized from the PLAYER's box (cqh/cqw), so the card
     // reads the same full-screen on a TV, in the fitness pane and on the
@@ -554,7 +554,6 @@
     border-radius: 1.4cqh;
     font-family: inherit;
     font-size: clamp(1.1rem, 3.1cqh, 2rem);
-    text-align: left;
 }
 .player-held-card .player-held-card__action .ds-touch__label {
     min-width: 0;
