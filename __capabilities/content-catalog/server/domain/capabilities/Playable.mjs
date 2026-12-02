@@ -24,6 +24,7 @@ export class PlayableItem extends Item {
    * @param {string} [props.description] - Item description
    * @param {Object} [props.metadata] - Additional metadata
    * @param {string} [props.lastPlayed] - ISO timestamp of last play
+   * @param {string} [props.lastPlayedAt] - When the resume position was last heard (ISO with offset); set only beside a resume position
    * @param {number} [props.playCount] - Number of times played
    * @param {number} [props.watchProgress] - Explicit watch progress percentage (0-100)
    * @param {boolean} [props.shuffle] - Whether to shuffle playback (default: false)
@@ -58,6 +59,9 @@ export class PlayableItem extends Item {
     // Which file the audio is ("<partId>:<updatedAt>" for Plex), when the source knows:
     // a phone that kept the track re-downloads when it changes. Omitted otherwise.
     if (props.fileVersion) this.fileVersion = String(props.fileVersion);
+    // When its resume position was last heard, ISO with the household offset (a client steps back by how
+    // long the listener was away). Only beside a resume position on a resumable item; omitted otherwise.
+    if (props.lastPlayedAt && this.resumable && this.resumePosition > 0) this.lastPlayedAt = String(props.lastPlayedAt);
   }
 
   /**

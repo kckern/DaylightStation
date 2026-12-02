@@ -50,6 +50,9 @@ export function toQueueItem(item) {
     resumable: item.resumable,
     resumePosition: item.resumePosition,
     watchProgress: item.watchProgress,
+    // When that place was last heard (ISO with the household offset): only beside a resume
+    // position on a resumable item. The phone steps back by the time away (readalong spec 5.9).
+    ...(item.lastPlayedAt && item.resumable && item.resumePosition > 0 ? { lastPlayedAt: item.lastPlayedAt } : {}),
 
     // Behavior flags
     shuffle: item.shuffle || false,

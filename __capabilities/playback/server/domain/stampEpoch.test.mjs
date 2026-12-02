@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { stampEpoch } from './stampEpoch.mjs';
+import { stampEpoch, stampIso } from './stampEpoch.mjs';
 
 const LA = 'America/Los_Angeles';
 
@@ -36,5 +36,26 @@ describe('stampEpoch', () => {
   it('is null for nonsense', () => {
     expect(stampEpoch('yesterday', LA)).toBeNull();
     expect(stampEpoch(null, LA)).toBeNull();
+  });
+});
+
+describe('stampIso', () => {
+  it('writes a stored stamp as ISO with the household offset', () => {
+    expect(stampIso('2026-11-26 12:00:00', LA)).toBe('2026-11-26T12:00:00-08:00');
+    expect(stampIso('2026-07-01 12:00:00', LA)).toBe('2026-07-01T12:00:00-07:00');
+    // A UTC stamp (the media-server sync wrote these) in the household zone.
+    expect(stampIso('2026-11-26T20:00:00.000Z', LA)).toBe('2026-11-26T12:00:00-08:00');
+    expect(stampIso('2026-11-26 12:00:00', 'UTC')).toBe('2026-11-26T12:00:00+00:00');
+    expect(stampIso('2026-11-26 12:00:00', 'Asia/Kolkata')).toBe('2026-11-26T12:00:00+05:30');
+  });
+
+  it('reads back as the same instant', () => {
+    expect(Date.parse(stampIso('2026-11-01 01:30:00', LA))).toBe(stampEpoch('2026-11-01 01:30:00', LA));
+  });
+
+  it('is null for nonsense or nothing', () => {
+    expect(stampIso('yesterday', LA)).toBeNull();
+    expect(stampIso(null, LA)).toBeNull();
+    expect(stampIso('', LA)).toBeNull();
   });
 });

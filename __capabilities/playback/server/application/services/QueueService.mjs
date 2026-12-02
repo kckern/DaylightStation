@@ -1,6 +1,7 @@
 import { PlayableItem } from "../../../../content-catalog/server/items.mjs";
 import { DefaultMediaProgressClassifier } from "../../domain/services/DefaultMediaProgressClassifier.mjs";
 import { isResumeWorthy } from "../../domain/services/isResumeWorthy.mjs";
+import { stampIso } from "../../domain/stampEpoch.mjs";
 import { QueueService as QueuePolicy } from "../../../../content-catalog/server/queue-policy.mjs";
 import { orderWatchedByRecency, isOrderedWork, libraryKindMap } from "../../../../content-catalog/server/queue-policy.mjs";
 
@@ -18,13 +19,16 @@ export class QueueService extends QueuePolicy {
    *   `play_on_demand.library_kinds` (library title or section id → music|books|talks),
    *   read on every queue so a config reload applies. Without it only items that declare
    *   `metadata.libraryKind` (books|talks) are ordered works.
+   * @param {string} [deps.timeZone] - the household zone: what a bare stored `lastPlayed`
+   *   means, and the offset a resumed item's `lastPlayedAt` is written with.
    */
-  constructor({ mediaProgressMemory, classifier, random, libraryKinds = null } = {}) {
+  constructor({ mediaProgressMemory, classifier, random, libraryKinds = null, timeZone = 'UTC' } = {}) {
     super();
     this.mediaProgressMemory = mediaProgressMemory;
     this.classifier = classifier || new DefaultMediaProgressClassifier();
     this.random = random;
     this.libraryKinds = typeof libraryKinds === 'function' ? libraryKinds : () => null;
+    this.timeZone = timeZone;
   }
 
   /** True when these playables are a book, talk series or course heard as audio (see orderedWork.mjs). */
@@ -213,6 +217,8 @@ export class QueueService extends QueuePolicy {
       duration: item.duration,
       resumable: item.resumable,
       resumePosition: state.playhead,
+      // When that place was heard (readalong spec 5.9): the phone steps back by the time away.
+      lastPlayedAt: state.playhead > 0 ? stampIso(state.lastPlayed, this.timeZone) : null,
       playbackRate: item.playbackRate,
       thumbnail: item.thumbnail,
       description: item.description,
