@@ -56,12 +56,17 @@ one is marked **Off** and can still be picked), then pick the playlist. The
 chip starts at **This phone** for a new widget, so a widget is local unless you
 change it; reconfiguring a speaker widget starts on its speaker. The speaker
 widget shows a small badge on its cover with the speaker's first word
-("Bedroom"). A tap opens Now playing on the speaker, which shows "Checking
-<speaker>…" and then starts the playlist there, shuffled as staged. If the
-speaker is already playing, it keeps playing; Now playing shows it and offers
-**Play <playlist> here**. If the speaker could not be checked, it offers **Play
-<playlist> there**. To move a widget back to the phone, reconfigure it and set
-the chip to **This phone**.
+("Bedroom"). A tap plays the playlist on the speaker without opening the app:
+the card says **Starting…** (a speaker takes 15 to 20 seconds), then **Playing
+on <speaker>**, and the phone's media notification for the speaker (pause,
+next, volume) appears. If the speaker is already playing something, nothing is
+replaced: the card says so, and a second tap within 30 seconds plays the
+playlist there anyway. A refusal from home or the speaker shows as its own
+sentence on the card, and a speaker that has left the household's list says it
+is not available, with nothing played. The chooser reads the household's list
+each time it opens, so a renamed or new speaker shows under its current name.
+To move a widget back to the phone, reconfigure it and set the chip to **This
+phone**.
 
 Tap a phone widget to play or pause in place. The idle card shows playlist artwork. During
 playback, available track artwork replaces it and three bars animate in the

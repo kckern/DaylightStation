@@ -17,35 +17,35 @@ import java.util.Map;
  * assignment ({@code button.<id>.target}, {@code button.<id>.targetName}); absent or
  * {@code local} is this phone, so every widget placed before this existed stays local.
  *
- * A speaker widget's tap opens Now playing on that speaker and starts the playlist there
- * (the same hand-over Browse's Play on uses: media-service's Starting extras, named by
- * string, because this module cannot see that one). A local widget keeps its play
- * service path, unchanged. Pure apart from the preference reads and writes, so a JVM test
- * covers each rule.
+ * A speaker widget's tap starts the playlist on that speaker with no window: media-service's
+ * SpeakerStartService (named by string, because this module cannot see that one) does what
+ * Now playing does for the same start and says how it went on the card (shell-kit
+ * SpeakerWidgetState). A local widget keeps its play service path, unchanged. Pure apart
+ * from the preference reads and writes, so a JVM test covers each rule.
  */
 final class WidgetTarget {
     static final String LOCAL = "local";
-    /** media-service's Now playing, by name (this shell depends only on shell-kit). */
+    /** media-service's Now playing, by name: what the media notifications open (for the identity rule below). */
     static final String NOW_PLAYING = "net.kckern.daylight.cap.mediaservice.shell.NowPlayingActivity";
+    /** media-service's background start for a speaker widget, by name (this shell depends only on shell-kit). */
+    static final String SPEAKER_SERVICE = "net.kckern.daylight.cap.mediaservice.shell.SpeakerStartService";
 
-    // media-service's extras (NowPlayingActivity.EXTRA_TARGET, Starting.*): checked against
-    // those constants by media-service's SpeakerBusyTest.
+    // SpeakerStartService's extras (SpeakerStart.EXTRA_*): checked against those constants by
+    // media-service's SpeakerStartTest.
+    static final String EXTRA_WIDGET = "widget";
     static final String EXTRA_TARGET = "target";
     static final String EXTRA_TARGET_NAME = "targetName";
-    static final String EXTRA_PLAY = "starting.play";
     static final String EXTRA_SHUFFLE = "starting.shuffle";
-    static final String EXTRA_ASK_IF_BUSY = "starting.askIfBusy";
     static final String EXTRA_ID = "starting.id";
     static final String EXTRA_TITLE = "starting.title";
-    static final String EXTRA_SUBTITLE = "starting.subtitle";
     static final String EXTRA_ART = "starting.art";
 
     /**
      * A speaker widget's tap has its own action and data, one per widget: Intent.filterEquals
-     * ignores extras, and the two media notifications open the same Now playing with neither
-     * (request codes 0 and 1), so without these a widget with id 0 or 1 would share their
-     * PendingIntent and a notification tap could start this playlist on the speaker. Now
-     * playing reads only the extras; an explicit component needs no intent-filter.
+     * ignores extras, and the media notifications' PendingIntents set neither (request codes 0
+     * and 1), so with these no widget's tap can ever be taken for another widget's or for a
+     * notification's. The service reads only the extras; an explicit component needs no
+     * intent-filter.
      */
     static final String SPEAKER_ACTION = "net.kckern.daylight.action.SPEAKER_WIDGET";
 
@@ -56,7 +56,7 @@ final class WidgetTarget {
         return component + "|" + (action == null ? "" : action) + "|" + (data == null ? "" : data);
     }
 
-    static String speakerIdentity(int widgetId) { return identity(NOW_PLAYING, SPEAKER_ACTION, speakerData(widgetId)); }
+    static String speakerIdentity(int widgetId) { return identity(SPEAKER_SERVICE, SPEAKER_ACTION, speakerData(widgetId)); }
 
     private WidgetTarget() { }
 
@@ -145,6 +145,52 @@ final class WidgetTarget {
         return out;
     }
 
+    /**
+     * The chooser's speakers once the household's list answered: the fresh list replaces the
+     * cached one (a renamed speaker takes its new name, a removed one goes, a new one is added),
+     * keeping each still-listed speaker's "Off" mark. A fresh list that could not be read leaves
+     * the cached one as it was.
+     */
+    static List<Speaker> refreshed(List<Speaker> cached, String freshJson) {
+        if (freshJson == null) return cached == null ? new ArrayList<>() : cached;
+        List<Speaker> fresh = speakers(freshJson);
+        if (fresh.isEmpty() && !listParses(freshJson)) return cached == null ? new ArrayList<>() : cached;
+        if (cached != null) {
+            for (Speaker f : fresh) for (Speaker c : cached) if (c.id.equals(f.id)) f.off = c.off;
+        }
+        return fresh;
+    }
+
+    private static boolean listParses(String json) {
+        try {
+            new JSONArray(json);
+            return true;
+        } catch (Exception unreadable) {
+            return false;
+        }
+    }
+
+    /** The items of a payload "screens" reply ({ok, items:[…]}) as JSON text; null when it has no list. */
+    static String screensItems(String reply) {
+        try {
+            JSONObject r = new JSONObject(reply);
+            if (!r.optBoolean("ok", true)) return null;
+            JSONArray items = r.optJSONArray("items");
+            return items == null ? null : items.toString();
+        } catch (Exception unreadable) {
+            return null;
+        }
+    }
+
+    /**
+     * The name a speaker widget is drawn with: the speaker's name in the latest list when it is
+     * there (a renamed speaker shows its new name), else the name kept when it was chosen.
+     */
+    static String currentName(String target, String keptName, List<Speaker> listed) {
+        if (listed != null) for (Speaker s : listed) if (s.id.equals(target)) return s.name;
+        return keptName == null || keptName.isEmpty() ? target : keptName;
+    }
+
     /** The destination chip is there only when the household has a speaker to send to. */
     static boolean chipShown(List<Speaker> speakers) { return speakers != null && !speakers.isEmpty(); }
 
@@ -181,7 +227,41 @@ final class WidgetTarget {
     static Face face(String target, String targetName, String label, String localAction) {
         if (!remote(target)) return new Face(false, "", label + ", " + localAction);
         String name = targetName == null || targetName.isEmpty() ? target : targetName;
-        return new Face(true, firstWord(name), label + ", on " + name + ". Opens Now playing there");
+        return new Face(true, firstWord(name), label + ", on " + name + ". Plays there");
+    }
+
+    /** What a speaker widget's card shows for its start's phase (shell-kit SpeakerWidgetState). */
+    static final class Card {
+        enum Mark { PLAY, LOADING, PLAYING, PROBLEM }
+        final Mark mark;
+        /** The sentence over the cover; "" for the plain card. */
+        final String words;
+        /** What a screen reader says for the whole card. */
+        final String description;
+
+        Card(Mark mark, String words, String description) {
+            this.mark = mark;
+            this.words = words;
+            this.description = description;
+        }
+    }
+
+    static Card card(net.kckern.daylight.shellkit.SpeakerWidgetState.Phase shown, String label, String speakerName,
+                     String sentence) {
+        net.kckern.daylight.shellkit.SpeakerWidgetState.Phase p =
+                shown == null ? net.kckern.daylight.shellkit.SpeakerWidgetState.Phase.READY : shown;
+        String name = speakerName == null || speakerName.isEmpty() ? "the speaker" : speakerName;
+        String words = net.kckern.daylight.shellkit.SpeakerWidgetState.words(p, speakerName, sentence);
+        Card.Mark mark;
+        switch (p) {
+            case READY: mark = Card.Mark.PLAY; break;
+            case STARTING: mark = Card.Mark.LOADING; break;
+            case PLAYING: mark = Card.Mark.PLAYING; break;
+            default: mark = Card.Mark.PROBLEM;
+        }
+        String head = label + ", on " + name;
+        String description = words.isEmpty() ? head + ". Plays there" : head + ". " + words;
+        return new Card(mark, words, description);
     }
 
     /** "Bedroom Bulb Speaker" → "Bedroom": the badge has room for one word. */
@@ -195,21 +275,19 @@ final class WidgetTarget {
     // ── the tap ──────────────────────────────────────────────────────────────
 
     /**
-     * The extras of a speaker widget's tap: Now playing on {@code target}, starting the list
-     * {@code c:<contentId>} there, shuffled as the playlist is saved, asking first when the
-     * speaker already plays something else. In order, for a test to read.
+     * The extras of a speaker widget's tap: start the list {@code c:<contentId>} on {@code
+     * target} for widget {@code widgetId}, shuffled as the playlist is saved. In order, for a
+     * test to read.
      */
-    static Map<String, Object> handOver(String target, String targetName, String contentId, String label,
-                                        boolean shuffle, String art) {
+    static Map<String, Object> startExtras(int widgetId, String target, String targetName, String contentId, String label,
+                                           boolean shuffle, String art) {
         Map<String, Object> extras = new LinkedHashMap<>();
+        extras.put(EXTRA_WIDGET, widgetId);
         extras.put(EXTRA_TARGET, target);
         extras.put(EXTRA_TARGET_NAME, targetName == null || targetName.isEmpty() ? target : targetName);
-        extras.put(EXTRA_PLAY, true);
         extras.put(EXTRA_SHUFFLE, shuffle);
-        extras.put(EXTRA_ASK_IF_BUSY, true);
         extras.put(EXTRA_ID, "c:" + contentId);
         extras.put(EXTRA_TITLE, label == null ? "" : label.trim());
-        extras.put(EXTRA_SUBTITLE, "");
         extras.put(EXTRA_ART, art == null ? "" : art);
         return extras;
     }

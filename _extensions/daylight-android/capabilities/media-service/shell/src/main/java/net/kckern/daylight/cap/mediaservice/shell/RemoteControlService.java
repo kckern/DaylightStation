@@ -268,7 +268,14 @@ public class RemoteControlService extends MediaSessionService {
         if (noted != null && !noted.equals(device)) NowPlayingNote.update(noted, "", "", false, SystemClock.elapsedRealtime());
         noted = device;
         NowPlayingNote.report(NowPlayingNotes.entry(device, prefs.getString(EXTRA_NAME, device), p));
+        // A speaker widget that says it plays here goes back to its plain card once the speaker stops.
+        boolean playing = p.getPlayWhenReady();
+        if (!playing && !device.equals(stoppedNoted)) net.kckern.daylight.shellkit.SpeakerWidgetState.stoppedOn(this, device);
+        stoppedNoted = playing ? null : device;
     }
+
+    /** The device last told to the speaker widgets as stopped (once per stop, not per event). */
+    private String stoppedNoted;
 
     @Override
     public void onDestroy() {

@@ -63,6 +63,25 @@
                 android:textColor="#F0FFFFFF"
                 android:textSize="9sp"
                 android:visibility="gone" />
+            <!-- A speaker widget's start, in words (WidgetTarget.card): "Starting…", "Playing on …",
+                 or why it did not start. White on a dark scrim along the cover's foot; gone on
+                 the plain card and on every phone widget. -->
+            <TextView
+                android:id="@+id/playlist_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#C0000000"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="4"
+                android:paddingHorizontal="3dp"
+                android:paddingVertical="2dp"
+                android:textColor="#F0FFFFFF"
+                android:textSize="9sp"
+                android:visibility="gone" />
             <!-- A speaker widget's destination (WidgetTarget): a small pill over the cover's top
                  corner, white on a dark scrim so it reads on any cover in light or dark. Gone
                  for a phone widget, so its layout is the same as before. -->
