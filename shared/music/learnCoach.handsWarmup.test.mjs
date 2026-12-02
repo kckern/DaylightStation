@@ -73,6 +73,30 @@ describe('R5: rejoining the hands on a later day starts with each hand', () => {
     expect(event(state, plan, { type: 'selection', task: warm }, TODAY)).toBe(state);
   });
 
+  it('a both-hands drill saved on an earlier day waits behind the hands warm-up, then resumes', () => {
+    const plan = planOf();
+    // Two missed takes of both hands on the earlier day leave a recovery drill to resume.
+    const state = play(handsThenMiss(undefined, plan, 'tail'), plan, step(plan, 'tail', 'together'), missed, EARLIER);
+    expect(state.resume?.depth).toBeGreaterThan(0);
+    const drill = state.resume;
+    const first = view(plan, state).recommended;
+    expect(first).toMatchObject({ reason: 'hands-warm-up', parts: ['rh'] });
+    const afterRight = play(state, plan, first, missed, TODAY);
+    expect(view(plan, afterRight).recommended).toMatchObject({ reason: 'hands-warm-up', parts: ['lh'] });
+    const afterLeft = play(afterRight, plan, view(plan, afterRight).recommended, good, TODAY);
+    expect(afterLeft.resume).toEqual(drill);
+    expect(view(plan, afterLeft).recommended.key).toBe(drill.key);
+  });
+
+  it('a drill started today is never preceded by the warm-up', () => {
+    const plan = planOf();
+    // The warm-up was due, but the child chose both hands directly and missed twice: the drill they earned today goes on.
+    const state = play(play(handsThenMiss(undefined, plan, 'tail'), plan, step(plan, 'tail', 'together'), missed, TODAY),
+      plan, step(plan, 'tail', 'together'), missed, TODAY);
+    expect(state.resume?.depth).toBeGreaterThan(0);
+    expect(view(plan, state).recommended.key).toBe(state.resume.key);
+  });
+
   it('hands earned today: no warm-up', () => {
     const plan = planOf();
     const state = handsThenMiss(undefined, plan, 'tail', TODAY);

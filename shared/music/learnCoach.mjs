@@ -731,6 +731,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
   // take each, when both hands were learned on an EARLIER household day and neither hand was played on it today. Any judged
   // take clears that hand for the day (`state.handWarmups[unit] = { dayKey, parts }`); it proves nothing (its own key tag).
   // Not for a passage with Silver (R4 covers it), a join, or an authored ladder.
+  // The rule reads the GENERATED ladder's hand steps by their skill names (`right`, `left`, `together`); an authored ladder
+  // names its own steps, so it is left out rather than guessed at.
   const handNames = { right: 'rh', left: 'lh' };
   const handsWarmUp = (segment) => {
     if (!dayKey || isJoin(segment) || segment.authoredLadder || segment.certification.silver) return null;
@@ -743,6 +745,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
       const earned = current.achievements[task.key]?.dayKey;
       return /^\d{4}-\d{2}-\d{2}$/.test(String(earned ?? '')) && earned < String(dayKey).slice(0, 10);
     })) return null;
+    // Any judged one-hand take on this passage today counts as the hands played (a hand step, a one-hand recovery drill, a
+    // one-hand beat step): the warm-up is for hands not touched today, whatever the take was.
     const handPlayedToday = current.evidence.some((item) => item.dayKey === dayKey && item.task?.passageId === segment.id
       && item.task.parts?.length === 1 && (item.task.parts[0] === 'rh' || item.task.parts[0] === 'lh'));
     if (handPlayedToday) return null;
@@ -753,6 +757,11 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
       range: { start: segment.inMeasure, end: segment.outMeasure }, criteria: { ...plan.criteria } }) : null;
   };
   const lapStep = (segment) => handsWarmUp(segment) ?? nextStep(segment);
+  // A Silver recovery drill saved on an EARLIER household day (no take on its passage today) waits behind the hands
+  // warm-up too: two missed both-hands takes leave a both-hands drill, and it would otherwise go straight back to both
+  // hands. The drill itself is kept and resumes once both hands are warmed up. A drill started today is never preceded.
+  const drillWarmUp = drill && !isGoldWork(drill) && !current.evidence.some((item) => item.dayKey === dayKey && item.task?.passageId === drill.passageId)
+    ? ((segment) => (segment ? handsWarmUp(segment) : null))(segments.find((segment) => segment.id === drill.passageId)) : null;
   const inOrder = [...open.filter((segment) => !setAsideToday(segment.id)), ...open.filter((segment) => setAsideToday(segment.id))];
   const by = (value) => Object.fromEntries(segments.map((segment) => [segment.id, value(segment)]));
   const byPassage = (value) => Object.fromEntries(passages.map((segment) => [segment.id, value(segment)]));
@@ -813,8 +822,8 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
     .slice(0, Math.max(0, REVIEWS_PER_SITTING - reviewedToday))
     .map(({ task }) => ({ ...task, review: true, reason: 'freshness' }));
   // The unit the lap walks to next, without the reviews (the home strip's next unit).
-  const lapNext = drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(lapStep).find(Boolean) ?? null);
-  const recommended = drill ?? dueReviews[0] ?? lapNext;
+  const lapNext = drillWarmUp ?? drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(lapStep).find(Boolean) ?? null);
+  const recommended = drillWarmUp ?? drill ?? dueReviews[0] ?? lapNext;
   // The board's Review button: the first queued review, else a mastery review of a Gold unit (offered, never recommended).
   const review = dueReviews[0] ?? (reviewTask ? { ...reviewTask, review: true } : null);
   const baseBpm = Number.isFinite(plan.tempoMap?.[0]?.bpm) && plan.tempoMap[0].bpm > 0 ? plan.tempoMap[0].bpm : null;

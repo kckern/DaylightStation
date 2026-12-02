@@ -2674,7 +2674,9 @@ either hand on that passage was judged today. The recommendation is then a hands
 `'hands-warm-up'`, labelled "Warm up: right hand" (`parts ['rh']`), then "Warm up: left hand" (`parts ['lh']`), free,
 `track 'silver'`, depth 0, the whole passage's bars. The step itself follows. It is produced where the Bronze lap
 picks its step (`recommended`) and per unit in `projection.handsWarmUp[unit]` (null when none is due), which the
-kiosk falls back to on a passage opened off the recommendation. ANY judged take of it, passed or missed, clears that
+kiosk falls back to on a passage opened off the recommendation. A Silver recovery drill saved on an earlier household day
+(two missed both-hands takes leave one) waits behind it and resumes once both hands are warmed up; a drill started
+today (any take on the passage today) is never preceded. ANY judged take of it, passed or missed, clears that
 hand for the day: `state.handWarmups[unitId] = { dayKey, parts }` (additive state, read with `?.`); a take with no
 notes received does not. Like R4 it proves nothing: no evidence, no counts, no achievement, its own key tag
 (`['hands-warm-up', part]`), no recovery step-back, no set-aside, never R3; choosing one writes no `selection`. It
