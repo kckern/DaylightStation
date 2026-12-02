@@ -597,7 +597,7 @@ build of that device and names the placeholder, never a value.
 | `notifications` | phone | Deep links through one link activity; the app's own local notifications (`LocalNotices`) | `links.origins` |
 | `bookmarks` | phone | Named pages of the site; the `open` and `bookmark` link kinds | `bookmarks.1` to `bookmarks.8` |
 | `one-tap-actions` | phone | Actions as launcher shortcuts, pinned shortcuts and quick-settings tiles | `actions.*` |
-| `widgets` | phone | A home-screen widget of up to four actions | `widgets.actions` |
+| `widgets` | phone | A home-screen widget of up to four actions, and one-tap playlist widgets that play on this phone or, chosen per widget, on a hub speaker without opening the app (`phone.md`, widgets) | `widgets.actions` |
 | `media-service` | phone | Native audio playback of household media: browse tree, stream resolution, progress reports; a Media3 library session in the shell half | `media.roots`, `media.recentLimit`, `media.pageSize`, `media.controllerPins` |
 | `android-auto` | phone | Declares the media library service to Android Auto. Declarations only, no payload | none |
 | `car-actions` | phone | A templated list of household actions in Android Auto (Car App Library 1.3.0-rc01, phone flavor only), with a voice memo recorded through the car's microphone into the quick-input queue; the car host is held to a pinned certificate | `car.actions`, `car.hostPins` |
