@@ -482,14 +482,26 @@ share. The page logs `search-link` events with the link's host or the bare id on
 
 A source with `resolve` and no `fetch` is **direct** (`isDirectSource`): the link
 names something the house already plays (an audiobook on loan), so nothing is
-fetched. `PlaySharedMedia.accept` asks `resolve(sourceId, { signal })` with an 8 s
-deadline (`SHARE_DIRECT_RESOLVE_MS`; the signal is aborted when it passes):
+fetched. `PlaySharedMedia.accept` answers a Promise for such a link. The same link
+still showing on that screen (its job's `share.jobId` in the session) attaches first,
+without asking the source anything. Otherwise it asks `resolve(sourceId, { signal })`
+with an 8 s deadline (`SHARE_DIRECT_RESOLVE_MS`). The signal is one per call and is
+aborted only when the deadline passes before the answer, so a source must not hand
+it to work other callers share:
 
 | `resolve` answers | What happens |
 |---|---|
-| `{ contentId, load, mediaKind, title, channel, thumbnail, durationSec }` | A job is still created (the phone and a screen's intro follow a share by its job), born `streaming` with `streamContentId = contentId`, `direct: true`, progress 1. A screen is loaded with `{ [load]: contentId }` (`queue=` for a container such as a book) and `share: { jobId }`, as for a video; `phone` loads nothing. The answer is `{ kind: mediaKind, provider, jobId, target, canonicalContentId, direct: true }` |
-| `{ declined: 'not-loaned' \| 'not-audiobook' \| 'unavailable' }` | No job. The answer is `{ declined, kind: 'audio', provider }`; logged `share.media.declined` (info) |
+| `{ contentId, load, mediaKind, title, channel, thumbnail, durationSec }` | A job is still created (the phone and a screen's intro follow a share by its job), born `streaming` with `streamContentId = contentId`, `direct: true`, progress 1. A screen is loaded with `{ queue: contentId, clearRest: true }` for a container such as a book (`load: 'queue'`), else `{ play: contentId }`, with `share: { jobId }` as for a video; `phone` loads nothing. `clearRest` matters on an awake screen: the WebSocket load arrives as `op: 'play-now'`, and the Player takes a share with a `jobId` and no `clearRest` for one shared video (one item, its intro holding `/play`); with `clearRest` it reads `GET /api/v1/queue/<contentId>` and queues every item (from the queue's `startIndex`), each carrying `share: { jobId }` and `resume: false`, as a playlist share's items do. The answer is `{ kind: mediaKind, provider, jobId, target, canonicalContentId, direct: true }` |
+| `{ declined: 'not-loaned' \| 'not-audiobook' \| 'unavailable', mediaKind? }` | No job. The answer is `{ declined, kind, provider }` (`kind` is the answer's `mediaKind`, else `'audio'`); logged `share.media.declined` (info) |
 | a throw, or no answer in 8 s | Declined `unavailable`; logged `share.media.declined` (warn, the error with its URLs redacted) |
+
+**Newest wins, in the order shares were made.** Each share (and each retry) to a
+screen takes a number for that screen. When a direct share's `resolve` answers after
+a newer share to the same screen was made, it does not load or supersede anything:
+its job is created and ended `superseded` at once (`share.media.superseded`), and the
+answer carries `superseded: true`. A decline would be the wrong answer there: the
+book is playable, and a decline sends the share to the Journal. The phone has no
+order to keep.
 
 A direct job is never touched by anything that follows a fetch: no stall deadline,
 no stream fallback, no quickstart, no file index. Its status says `kind` = its
@@ -497,7 +509,9 @@ no stream fallback, no quickstart, no file index. Its status says `kind` = its
 `load` and `mediaKind`. The same link shared again to a screen still showing its job
 attaches (as for a video). A retry of a live direct job moves it (the old screen is
 stopped, the new one loaded); a retry of a failed one resolves the link again, as a
-new job. A preview of a direct link resolves it with a 5 s deadline
+new job, and when that is declined answers `{ ok: false, reason: <the decline> }`
+without counting a retry. A failure notification names it in plain words ("the shared
+audiobook" for direct audio). A preview of a direct link resolves it with a 5 s deadline
 (`SHARE_DIRECT_PREVIEW_MS`): `{ kind, provider, title, channel, thumbnail,
 durationSec }`, or `{ kind: 'audio', provider, castable: false, reason }` when it is
 declined (the phone then offers the share destinations instead).
@@ -554,7 +568,7 @@ only), `share.video.accepted` (`jobId`, `provider`, `sourceId`, `target`),
 `share.fetch.unreachable` (`fetcher`, `reason`), `share.video.progress` (debug,
 every 25%), `share.video.ready`, `share.video.streaming` (`reason`),
 `share.video.previewed` (debug), `share.preview.timeout | failed` (`videoId`), `share.preview.unrouted` (debug; `host`, 100 characters at most), `share.preview.ytdlp-busy` (debug), `share.video.stalled`, `share.video.adopted`, `share.video.screen-loaded`,
-`share.video.failed` (`stage: fetch | screen`), `share.video.retried` (`jobId`, `newJobId`, `target`, `reused`), `share.video.reused` (`jobId`, `file`: a second share took the file on disk), `share.media.accepted` (`jobId`, `provider`, `target`: a direct share), `share.media.attached`, `share.media.declined` (`provider`, `reason`; warn with `error` when `resolve` threw or timed out), `share.declined` (`kind`, `provider`, `reason`, `fallback`: the router sent a declined link on, or `null`), `share.file-index.recorded | stale | write-failed | unreadable`, `share.temp.swept`; the `youtube:` source logs `stream.resolve.selected` with `strategy: 'local-file'` when it plays a fetched file. yt-dlp:
+`share.video.failed` (`stage: fetch | screen`), `share.video.retried` (`jobId`, `newJobId`, `target`, `reused`), `share.video.reused` (`jobId`, `file`: a second share took the file on disk), `share.media.accepted` (`jobId`, `provider`, `target`: a direct share), `share.media.attached`, `share.media.superseded` (a direct share whose resolve ended after a newer share to its screen), `share.media.declined` (`provider`, `reason`; warn with `error` when `resolve` threw or timed out); after it is accepted a direct job emits the same `share.video.*` lines as a video (`screen-loaded`, `origin-fallback`, `load-superseded`, `failed`, `notify-failed`, `stop-failed`, `stop-skipped`, `retried`), each with `direct: true` (query `"share.video" AND data.direct:true`), `share.declined` (`kind`, `provider`, `reason`, `fallback`: the router sent a declined link on, or `null`), `share.file-index.recorded | stale | write-failed | unreadable`, `share.temp.swept`; the `youtube:` source logs `stream.resolve.selected` with `strategy: 'local-file'` when it plays a fetched file. yt-dlp:
 `ytdlp.single.start | done | failed`. Screen: component `share-intro`,
 `share-intro.start | ready | streaming | failed | gone | released | abandon`; component `share-frame`:
 `share-frame.shown` (`jobId`, `contentId`, `playlist`, `index`, `progress`; once per job),

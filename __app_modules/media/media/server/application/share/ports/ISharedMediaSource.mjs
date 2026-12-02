@@ -66,10 +66,13 @@ export class ISharedMediaSource {
    * @name ISharedMediaSource#resolve
    * @function
    * @param {string} sourceId - As `recognize` returned it
-   * @param {{ signal?: AbortSignal }} [options]
+   * @param {{ signal?: AbortSignal }} [options] - `signal` belongs to this one call (the use case makes one per
+   * resolve and aborts it only when its deadline passes first): never hand it to work shared with other callers, such
+   * as a cached lookup another share is also waiting on, or aborting it would fail them too
    * @returns {Promise<{ contentId: string, load: 'play'|'queue', mediaKind: 'audio'|'video',
    *   title: string|null, channel: string|null, thumbnail: string|null, durationSec: number|null }
-   *   | { declined: string }>}  declined: why it is not playable here ('not-loaned', 'not-audiobook', 'unavailable')
+   *   | { declined: string, mediaKind?: 'audio'|'video' }>}  declined: why it is not playable here ('not-loaned',
+   *   'not-audiobook', 'unavailable'); `mediaKind` when the source knows it (else the use case says 'audio')
    */
 
   /**
