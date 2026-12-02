@@ -402,3 +402,20 @@
     overflow-wrap: anywhere;
   }
 }
+
+// Occasions (job 3): a few named tiles on one wrapping line, the first larger.
+.occasion-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-md);
+  align-items: stretch;
+}
+.occasion-tile {
+  display: flex;
+  flex-direction: column;
+  width: 13rem;
+  max-width: 100%;
+  .occasion-tile-name { line-height: 1.2; }
+  .occasion-tile-line { margin-top: auto; padding-top: var(--mantine-spacing-xs); }
+}
+.occasion-tile--large { width: 18rem; }

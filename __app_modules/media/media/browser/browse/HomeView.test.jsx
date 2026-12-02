@@ -154,6 +154,30 @@ beforeEach(() => {
 });
 
 describe('HomeView: sections by job', () => {
+  it('puts Occasions between Carry on and Something for now, and leaves it out quietly when the read fails', async () => {
+    routes({
+      'api/v1/media/occasions': { builtAt: '2026-12-01T03:20:00.000Z', occasions: [
+        { id: 'agenda:evening', name: 'Family Evening', target: 'agenda:evening', kind: 'agenda', mode: 'pick', usualScreen: 'fleet:livingroom-tv' },
+      ] },
+      'api/v1/list/agenda/evening': { items: [{ id: 'a' }] },
+    });
+    const { unmount } = renderHome();
+    await screen.findByTestId('home-occasion-agenda:evening');
+    await screen.findByTestId('home-row-picks');
+    const ids = [...document.querySelectorAll('[data-testid^="home-row-"]')].map(n => n.dataset.testid);
+    expect(ids.indexOf('home-row-occasions')).toBe(ids.indexOf('home-row-carry-on') + 1);
+    expect(ids.indexOf('home-row-picks')).toBe(ids.indexOf('home-row-occasions') + 1);
+    unmount();
+
+    resetApiResourceCache();
+    routes(); // no occasions route: the read fails
+    renderHome();
+    await screen.findByTestId('home-row-picks');
+    await waitFor(() => expect(readCount('api/v1/media/occasions')).toBeGreaterThan(0));
+    expect(screen.queryByTestId('home-row-occasions')).toBeNull();
+    expect(screen.queryByText(/occasions/i)).toBeNull();
+  });
+
   it('renders the sections in job order: Playing now, Carry on, Something for now, Find, then History', async () => {
     renderHome();
     await screen.findByTestId('home-row-carry-on');

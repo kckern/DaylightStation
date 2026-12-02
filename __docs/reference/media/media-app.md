@@ -1544,6 +1544,48 @@ contexts plays come from are the things the start page offers to start.
   made for that occasion (for movie night, family films not yet watched, a
   few suggested first, and **Surprise us**).
 - *Interface.* A small set of named tiles, the likeliest first and larger.
+- *Built* (2026-12-01): `browse/OccasionTiles.jsx` on the start page,
+  between Carry on and Something for now; the rules in
+  `server/domain/occasions.mjs`, the nightly work in
+  `server/application/OccasionsService.mjs`
+  ([technical reference](media-app-technical.md#29b-occasions-job-3)).
+  - *Candidates.* Every programme, menu and watchlist with something to
+    play, except a screen's own home menu (most of its entries open other
+    lists or apps). A weekly list (Family Home Evening, now one Agenda list per
+    week) is one occasion across its weeks: a week's own hymn or clip still
+    counts for it, through the hymn and clip collections its entries name.
+    Then patterns in the history that no list names, by screen and what the
+    sittings hold, seen on five days or more.
+  - *Evidence* from 60 days of sittings: days used, weekdays, usual hour,
+    screens, what a sitting holds, and days that were only a burst of quick
+    starts (someone trying things).
+  - *Classed once a night* (03:20, and after a restart when a day old). The
+    rules settle what they can without asking: never played, or played on
+    fewer than three days → dormant; only bursts → a one-off; only started by
+    a routine or another app → automatic; a pattern with nothing to open
+    (songs on the phone, "films on this screen") is kept but not classed.
+    Each of the rest is one typed decision over the six classes; below 0.6
+    confidence it is uncertain. Only living occasions, and seasonal ones
+    played in the last three weeks, become tiles. On the household's data of
+    2026-12-01: 45 candidates, 12 decisions a night.
+  - *Order.* Usual weekday, usual hour within 90 minutes, and usual screen
+    being this device's or the one it plays to; then how many days. At most
+    six.
+  - *Shows.* Name, screen, and what it would do, read from the list itself:
+    "Next: Genesis 12 · 3 items · 22 min" for a programme or watchlist;
+    "Pick from 33" for a menu; "This week's list" for a weekly list. No
+    tile while its list cannot be read or holds nothing; the first tile is
+    larger; the section is absent when there is nothing to show or the read
+    fails.
+  - *Leads with.* **Start** for a programme or watchlist: the list sent to
+    its usual screen, recorded with the list as launched-from, so the play
+    reads as that occasion. **Pick** for a menu, a weekly list or a series
+    pattern: opens its page. A weekly list is Pick, not Start: its steps
+    include apps (Charades, Gratitude) that only the screen's own menu runs,
+    and Media has no action that opens a menu on another screen.
+  - Logged: `home.occasions-shown {offered, shown, ids}`,
+    `home.occasion-started`, `home.occasion-picked`, and on the server
+    `media.occasions.rebuilt {candidates, living, dormant, calls, ms}`.
 
 **Something for now** (job 5)
 
@@ -1722,12 +1764,18 @@ song, a backing track, a clip, a demo)?" It never runs while a page loads.
 
 Since 2026-12-01 the start page is laid out by job as described in
 [The start page and the household's memory](#the-start-page-and-the-households-memory):
-Playing now, Carry on, Something for now, Find, then History, with no
-sideways rows. What still differs from the standard above:
+Playing now, Carry on, Occasions, Something for now, Find, then History,
+with no sideways rows. What still differs from the standard above:
 
-- **Occasions** (job 3) are not built. The section has its slot (after Carry
-  on), and the household's programmes and lists still have no place on the
-  page.
+- **Occasions** (job 3) are built from lists and history (2026-12-01), but
+  family movie night has no tile yet: the household's films play as a
+  pattern ("films on the living-room TV") that no list names, and the short
+  pick list the standard asks for (family films not yet watched, a few
+  suggested, Surprise us) does not exist, so there is nothing for Pick to
+  open. Such a pattern is kept with its evidence and not classed. A weekly
+  list opens its page instead of starting on its screen (see Occasions).
+  Most household-list plays still carry no launched-from (only Media sends
+  one), so occasions are matched by the items they hold.
 - Carry on keeps only media plays someone would resume, one per series,
   ranked (see Carry on above); its usual time and who started it are not yet
   part of the order.
@@ -1776,8 +1824,8 @@ sideways rows. What still differs from the standard above:
 
 ### Not yet decided
 
-- How often the set of occasions is worked out again, and whether a person
-  can pin or dismiss one by hand.
+- Whether a person can pin or dismiss an occasion by hand (today the set is
+  worked out again every night).
 - Which other apps make app plays (School media lessons, living-room reading
   sessions) and whether Playing now may steer them.
 - Where audience ("who is in the room") comes from and which screens have it.
