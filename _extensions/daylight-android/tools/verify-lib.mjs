@@ -324,6 +324,7 @@ export const EXPECTED_COMPONENTS = {
   // one action id that the payload resolves against the configured and pinned actions.
   'service net.kckern.daylight.cap.mediaservice.shell.PlayActionService': { exported: false, permission: null, foregroundServiceType: ['mediaPlayback'] },
   'service net.kckern.daylight.cap.mediaservice.shell.KeepService': { exported: false, permission: null, foregroundServiceType: ['dataSync'] },
+  'service net.kckern.daylight.cap.mediaservice.shell.SpeakerStartService': { exported: false, permission: null, foregroundServiceType: ['mediaPlayback'] },
   // Bound only by the job scheduler: downloads kept in line with the app closed, and run
   // while Wi-Fi and storage allow (KeepScheduler, in place of Media3's PlatformScheduler).
   'service net.kckern.daylight.cap.mediaservice.shell.KeepJob': { exported: false, permission: 'android.permission.BIND_JOB_SERVICE' },
