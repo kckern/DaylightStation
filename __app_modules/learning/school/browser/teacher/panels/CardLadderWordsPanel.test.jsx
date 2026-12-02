@@ -46,7 +46,7 @@ const word1 = (over = {}) => ({
 });
 
 const payload = (over = {}) => ({
-  learnerId: 'learner_a', package: 'korean-vocab',
+  learnerId: 'learner_a', package: 'korean-vocab', cards: 'standard',
   decksSeen: ['language/korean/week-01-classroom', 'language/korean/week-02-food'],
   droppableDecks: ['language/korean/week-02-food'],
   words: [
@@ -122,12 +122,13 @@ describe('rendering the word table', () => {
     expect(cardLadderAdminApi.words).toHaveBeenCalledWith('learner_a', 'language/korean/week-01-classroom', 'teacher_1');
   });
 
-  it('the state chip reads the sign-off level: Mastered only once signed off, Recognised before it (ruling 2026-09-23)', async () => {
+  it('distinguishes recognized words from independently typed words using the recorded sign-off', async () => {
     cardLadderAdminApi.words.mockResolvedValue(ok(payload({
       words: [
         word1({ state: 'familiar', level: 'learning' }),
         { ...word1({ wordId: 'word_2', term: '배', gloss: 'pear', state: 'mastered', stage: 3, level: 'recognised', recognizedCount: 2, matched: true, typedSignedOff: null }) },
         { ...word1({ wordId: 'word_3', term: '물', gloss: 'water', state: 'mastered', stage: 4, level: 'mastered', recognizedCount: 3, matched: true, typedSignedOff: '2026-09-20' }) },
+        word1({ wordId: 'word_5', term: '꽃', state: 'mastered', typedSignedOff: null }),
         // An older server sends no level: the raw state still labels the chip.
         { ...word1({ wordId: 'word_4', term: '책', gloss: 'book', state: 'introduced' }) },
       ],
@@ -136,9 +137,19 @@ describe('rendering the word table', () => {
     await screen.findByText('배');
     const chip = (term) => screen.getByText(term).closest('tr').querySelector('.teacher-card-ladder__chip');
     expect(chip('사과').textContent).toBe('Learning');
-    expect(chip('배').textContent).toBe('Recognised');
-    expect(chip('물').textContent).toBe('Mastered');
+    expect(chip('배').textContent).toBe('Recognized');
+    expect(chip('물').textContent).toBe('Typed independently');
+    expect(chip('꽃').textContent).toBe('Recognized');
     expect(chip('책').textContent).toBe('Introduced');
+  });
+
+  it('labels a signed-off visible-copy card Mastered', async () => {
+    cardLadderAdminApi.words.mockResolvedValue(ok(payload({ cards: 'see-and-type', words: [
+      word1({ state: 'mastered', level: 'mastered', typedSignedOff: '2026-09-20' }),
+    ] })));
+    mount();
+    const row = (await screen.findByText('사과')).closest('tr');
+    expect(row.querySelector('.teacher-card-ladder__chip').textContent).toBe('Mastered');
   });
 
   it('shows the due day as a date a person reads, not the stored ISO day', async () => {

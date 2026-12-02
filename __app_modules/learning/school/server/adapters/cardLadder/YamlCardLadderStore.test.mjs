@@ -58,6 +58,274 @@ describe('YamlCardLadderStore v3', () => {
   });
 });
 
+describe('YamlCardLadderStore typing recovery', () => {
+  const learnerId = 'test-learner';
+  const pkg = 'korean-vocab';
+  const day = '2026-12-02';
+  const itemId = 'recheck:audio:gawi';
+  const outcome = {
+    itemId, wordId: 'gawi', kind: 'origin', result: 'dont-know', day,
+    cycle: { wordId: 'gawi', queuedDay: day, queuedOrder: 0 },
+  };
+  const statusFile = () => path.join(base(), 'status.yml');
+  const dayFilePath = () => path.join(base(), 'days', day + '.yml');
+
+  function seedStatus() {
+    fs.mkdirSync(base(), { recursive: true });
+    fs.writeFileSync(statusFile(), yaml.dump({
+      schema: 'school.word-ladder-status/v3', words: {
+        gawi: { state: 'mastered', stage: 2, recognizedCount: 3, matched: true, typedSignedOff: '2026-11-28' },
+      },
+    }));
+  }
+
+  function recordResponse(store) {
+    return store.transact(learnerId, pkg, day, ({ status, dayFile }) => {
+      const before = status.words.gawi;
+      const after = {
+        ...before, stage: 1, missStreak: 1, dueDay: '2026-12-03', typedSignedOff: null,
+        typingRecovery: {
+          phase: 'support', queuedDay: day, queuedOrder: 0, supportedDay: null,
+          recognitionPassedDay: null, originTask: '1.4', originOutcome: 'dont-know',
+        },
+      };
+      return {
+        status: { ...status, words: { ...status.words, gawi: after } },
+        dayFile: {
+          ...dayFile,
+          typingRecovery: { slots: [], outcomes: [outcome], pendingWordWrites: { [itemId]: { wordId: 'gawi', before, after } } },
+        },
+      };
+    });
+  }
+
+  function failRename(file, { occurrence = 1 } = {}) {
+    const originalRename = fs.renameSync;
+    let matches = 0;
+    return vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === file && ++matches === occurrence) throw new Error('interrupted publication');
+      return originalRename(from, to);
+    });
+  }
+
+  function recordInterruptedResponse(file, options) {
+    const store = new YamlCardLadderStore({ configService });
+    const rename = failRename(file, options);
+    try {
+      expect(() => recordResponse(store)).toThrow('interrupted publication');
+    } finally {
+      rename.mockRestore();
+    }
+  }
+
+  it('round-trips legacy status and a reopened recovery slot', () => {
+    seedStatus();
+    const store = new YamlCardLadderStore({ configService });
+    expect(store.readStatus(learnerId, pkg).words.gawi.typingRecovery).toBeNull();
+
+    const slot = { wordId: 'gawi', step: 'audio', copyItemId: 'copy:gawi', audioItemId: 'audio:gawi' };
+    store.transact(learnerId, pkg, day, ({ status, dayFile }) => ({
+      status, dayFile: { ...dayFile, typingRecovery: { slots: [slot], outcomes: [], pendingWordWrites: {} } },
+    }));
+
+    const reopened = new YamlCardLadderStore({ configService });
+    expect(reopened.readDay(learnerId, pkg, day).typingRecovery.slots).toEqual([slot]);
+  });
+
+  it('repairs a response when status publication fails after the day write', () => {
+    seedStatus();
+    recordInterruptedResponse(statusFile());
+    expect(yaml.load(fs.readFileSync(statusFile(), 'utf8')).words.gawi.typedSignedOff).toBe('2026-11-28');
+    expect(yaml.load(fs.readFileSync(dayFilePath(), 'utf8')).typingRecovery.outcomes).toEqual([outcome]);
+
+    const reopened = new YamlCardLadderStore({ configService });
+    expect(reopened.readStatus(learnerId, pkg).words.gawi).toMatchObject({
+      typedSignedOff: null, missStreak: 1, typingRecovery: { phase: 'support' },
+    });
+    expect(reopened.readDay(learnerId, pkg, day).typingRecovery).toEqual({
+      slots: [], outcomes: [outcome], pendingWordWrites: {},
+    });
+    expect(new YamlCardLadderStore({ configService }).readStatus(learnerId, pkg).words.gawi.missStreak).toBe(1);
+  });
+
+  it('recovers both word snapshots from an interrupted matching response', () => {
+    seedStatus();
+    const store = new YamlCardLadderStore({ configService });
+    const before = store.readStatus(learnerId, pkg).words.gawi;
+    const after = { ...before, matched: !before.matched };
+    const rename = failRename(statusFile());
+    try {
+      expect(() => store.transact(learnerId, pkg, day, ({ status, dayFile }) => ({
+        status: { ...status, words: { gawi: after, pul: after } },
+        dayFile: { ...dayFile, items: { 'r1:m': { result: { ok: true } } }, typingRecovery: {
+          slots: [], outcomes: [], pendingWordWrites: { 'r1:m': [
+            { wordId: 'gawi', before, after }, { wordId: 'pul', before: null, after },
+          ] },
+        } },
+      }))).toThrow('interrupted publication');
+    } finally {
+      rename.mockRestore();
+    }
+    const reopened = new YamlCardLadderStore({ configService });
+    expect(reopened.readStatus(learnerId, pkg).words).toEqual({ gawi: after, pul: after });
+    expect(reopened.readDay(learnerId, pkg, day).typingRecovery.pendingWordWrites).toEqual({});
+  });
+
+  it('preserves a newer teacher edit and the recorded outcome when the journal is stale', () => {
+    seedStatus();
+    recordInterruptedResponse(statusFile());
+    const status = yaml.load(fs.readFileSync(statusFile(), 'utf8'));
+    status.words.gawi.excluded = true;
+    fs.writeFileSync(statusFile(), yaml.dump(status));
+
+    const reopened = new YamlCardLadderStore({ configService, logger: { warn() {} } });
+    expect(reopened.readDay(learnerId, pkg, day).typingRecovery).toEqual({
+      slots: [], outcomes: [outcome], pendingWordWrites: {},
+    });
+    expect(reopened.readStatus(learnerId, pkg).words.gawi).toMatchObject({
+      excluded: true, typedSignedOff: '2026-11-28', typingRecovery: null,
+    });
+  });
+
+  it('retires the journal after an interrupted cleanup without reapplying the response', () => {
+    seedStatus();
+    recordInterruptedResponse(dayFilePath(), { occurrence: 2 });
+    expect(yaml.load(fs.readFileSync(statusFile(), 'utf8')).words.gawi.missStreak).toBe(1);
+
+    const reopened = new YamlCardLadderStore({ configService });
+    expect(reopened.readDay(learnerId, pkg, day).typingRecovery).toEqual({
+      slots: [], outcomes: [outcome], pendingWordWrites: {},
+    });
+    expect(reopened.readStatus(learnerId, pkg).words.gawi.missStreak).toBe(1);
+  });
+
+  it('replays a prior-day response before the next day transaction starts', () => {
+    seedStatus();
+    recordInterruptedResponse(statusFile());
+    const reopened = new YamlCardLadderStore({ configService });
+    const next = reopened.transact(learnerId, pkg, '2026-12-03', ({ status, dayFile }) => ({
+      status,
+      dayFile: { ...dayFile, activeMs: 1 },
+    }));
+
+    expect(next.status.words.gawi).toMatchObject({ missStreak: 1, typingRecovery: { phase: 'support' } });
+    expect(yaml.load(fs.readFileSync(dayFilePath(), 'utf8')).typingRecovery.pendingWordWrites).toEqual({});
+  });
+
+  it.each(['readDay', 'transact'])('replays a directly readable day through %s when listing is denied', operation => {
+    seedStatus();
+    recordInterruptedResponse(statusFile());
+    const daysDir = path.dirname(dayFilePath());
+    const readdir = fs.readdirSync;
+    const spy = vi.spyOn(fs, 'readdirSync').mockImplementation((dir, ...options) => {
+      if (dir === daysDir) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return readdir(dir, ...options);
+    });
+    try {
+      const reopened = new YamlCardLadderStore({ configService, logger: { warn() {} } });
+      const dayFile = operation === 'readDay'
+        ? reopened.readDay(learnerId, pkg, day)
+        : reopened.transact(learnerId, pkg, day, ({ status, dayFile }) => {
+          expect(status.words.gawi.missStreak).toBe(1);
+          expect(dayFile.typingRecovery.pendingWordWrites).toEqual({});
+          return { status, dayFile: { ...dayFile, activeMs: 1 } };
+        }).dayFile;
+      expect(dayFile.typingRecovery).toEqual({ slots: [], outcomes: [outcome], pendingWordWrites: {} });
+      expect(yaml.load(fs.readFileSync(statusFile(), 'utf8')).words.gawi).toMatchObject({
+        missStreak: 1, typedSignedOff: null, typingRecovery: { phase: 'support' },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['ordinary file', 'unreadable directory'])('still reads status when days is an %s', kind => {
+    seedStatus();
+    const daysDir = path.dirname(dayFilePath());
+    const readdir = fs.readdirSync;
+    const spy = vi.spyOn(fs, 'readdirSync').mockImplementation((dir, ...options) => {
+      if (kind === 'unreadable directory' && dir === daysDir) {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      }
+      return readdir(dir, ...options);
+    });
+    try {
+      if (kind === 'ordinary file') fs.writeFileSync(daysDir, 'not a directory');
+      else fs.mkdirSync(daysDir);
+      const store = new YamlCardLadderStore({ configService, logger: { warn() {} } });
+      expect(store.readStatus(learnerId, pkg).words.gawi.typedSignedOff).toBe('2026-11-28');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each([false, true])('retries a corrupt day repaired in place (intervening transaction: %s)', interveningTransaction => {
+    seedStatus();
+    recordInterruptedResponse(statusFile());
+    const journal = fs.readFileSync(dayFilePath(), 'utf8');
+    fs.writeFileSync(dayFilePath(), 'schema: [broken');
+    const reopened = new YamlCardLadderStore({ configService, logger: { error() {} } });
+    expect(reopened.readStatus(learnerId, pkg).words.gawi.typedSignedOff).toBe('2026-11-28');
+
+    if (interveningTransaction) {
+      reopened.transact(learnerId, pkg, '2026-12-03', ({ status, dayFile }) => ({
+        status, dayFile: { ...dayFile, activeMs: 1 },
+      }));
+    }
+    const daysDir = path.dirname(dayFilePath());
+    const previousDirectoryMtime = fs.statSync(daysDir).mtimeMs;
+    fs.writeFileSync(dayFilePath(), journal);
+    expect(fs.statSync(daysDir).mtimeMs).toBe(previousDirectoryMtime);
+    expect(reopened.readStatus(learnerId, pkg).words.gawi).toMatchObject({
+      missStreak: 1, typingRecovery: { phase: 'support' },
+    });
+    expect(reopened.readDay(learnerId, pkg, day).typingRecovery.pendingWordWrites).toEqual({});
+  });
+
+  it('retries a temporarily unreadable day without caching it as settled', () => {
+    seedStatus();
+    recordInterruptedResponse(statusFile());
+    const store = new YamlCardLadderStore({ configService, logger: { error() {} } });
+    const stat = fs.statSync;
+    const spy = vi.spyOn(fs, 'statSync').mockImplementation((file, ...options) => {
+      if (file === dayFilePath()) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return stat(file, ...options);
+    });
+    try {
+      expect(store.readStatus(learnerId, pkg).words.gawi.typedSignedOff).toBe('2026-11-28');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(store.readStatus(learnerId, pkg).words.gawi.missStreak).toBe(1);
+  });
+
+  it('avoids rescanning an unchanged day history for each new read-only view', () => {
+    seedLegacyPackage();
+    const store = new YamlCardLadderStore({ configService });
+    const view = store.readOnlyView();
+    expect(view.readStatus(learnerId, pkg).decksSeen).toEqual(['deck']);
+
+    const readdir = vi.spyOn(fs, 'readdirSync');
+    try {
+      expect(store.readOnlyView().readStatus(learnerId, pkg).decksSeen).toEqual(['deck']);
+      expect(readdir.mock.calls.filter(([dir]) => dir === path.join(legacyBase(), 'days'))).toHaveLength(0);
+    } finally {
+      readdir.mockRestore();
+    }
+  });
+
+  it('projects a pending word write through a read-only view without changing the files', () => {
+    seedStatus();
+    recordInterruptedResponse(statusFile());
+    const before = snapshot(base());
+    const view = new YamlCardLadderStore({ configService }).readOnlyView();
+
+    expect(view.readStatus(learnerId, pkg).words.gawi).toMatchObject({ missStreak: 1, typingRecovery: { phase: 'support' } });
+    expect(view.readDay(learnerId, pkg, day).typingRecovery.outcomes).toEqual([outcome]);
+    expect(snapshot(base())).toEqual(before);
+  });
+});
+
 describe('YamlCardLadderStore tuning + study days', () => {
   it('reads an empty tuning record when there is no tuning.yml', () => {
     const store = new YamlCardLadderStore({ configService });

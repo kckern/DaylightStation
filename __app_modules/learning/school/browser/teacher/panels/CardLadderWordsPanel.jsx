@@ -38,18 +38,14 @@ const PANEL = 'card-ladder-words';
 const STAGES = [0, 1, 2, 3, 4, 5];
 
 const STATE_LABEL = {
-  new: 'New', introduced: 'Introduced', learning: 'Learning', recognised: 'Recognised', mastered: 'Mastered', tricky: 'Tricky',
+  new: 'New', introduced: 'Introduced', learning: 'Learning', recognised: 'Recognized', mastered: 'Mastered', tricky: 'Tricky',
 };
 
-/**
- * The chip shows the word's sign-off `level` (ruling 2026-09-23): Mastered
- * only once a typed recheck signed it off; verified before that is
- * Recognised; notYet / familiar / claimed read Learning. A server that sends
- * no `level` falls back to the raw state.
- */
-function StateChip({ level, state }) {
-  const value = level ?? state ?? 'new';
-  return <span className={`teacher-card-ladder__chip teacher-card-ladder__chip--${value}`}>{STATE_LABEL[value] ?? value}</span>;
+function StateChip({ word, cards }) {
+  let value = word.level ?? word.state ?? 'new';
+  if (value === 'mastered' || value === 'recognised') value = word.typedSignedOff ? 'mastered' : 'recognised';
+  const label = value === 'mastered' && cards === 'standard' ? 'Typed independently' : STATE_LABEL[value] ?? value;
+  return <span className={`teacher-card-ladder__chip teacher-card-ladder__chip--${value}`}>{label}</span>;
 }
 
 /**
@@ -122,7 +118,7 @@ function DictationSummary({ dictation, words }) {
   );
 }
 
-function WordRow({ word, learnerId, deckId, run, busy, errors }) {
+function WordRow({ word, cards, learnerId, deckId, run, busy, errors }) {
   const cardLadderAdminApi = useCardLadderAdminApi();
   const [stagePick, setStagePick] = useState(String(word.stage ?? 0));
   // Every write re-reads the table, and a refetch can change this word's
@@ -176,7 +172,7 @@ function WordRow({ word, learnerId, deckId, run, busy, errors }) {
     <tr className="teacher-card-ladder__row" data-excluded={word.excluded ? 'true' : 'false'}>
       <td>{word.term}</td>
       <td>{word.gloss}</td>
-      <td><StateChip level={word.level} state={word.state} /></td>
+      <td><StateChip word={word} cards={cards} /></td>
       <td>{word.stage ?? '—'}</td>
       <td>{humanDate(word.dueDay) ?? '—'}</td>
       <td>{word.missStreak ?? 0}</td>
@@ -447,7 +443,7 @@ export default function CardLadderWordsPanel({ learnerId, deckId, title = null, 
           </thead>
           <tbody>
             {words.map((word) => (
-              <WordRow key={word.wordId} word={word} learnerId={learnerId} deckId={deckId} run={run} busy={busy} errors={errors} />
+              <WordRow key={word.wordId} word={word} cards={record.data?.cards} learnerId={learnerId} deckId={deckId} run={run} busy={busy} errors={errors} />
             ))}
           </tbody>
         </table>

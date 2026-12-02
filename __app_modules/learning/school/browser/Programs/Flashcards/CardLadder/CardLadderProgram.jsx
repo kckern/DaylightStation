@@ -45,7 +45,7 @@ const TYPING_DRILL_STEPS = new Set(['copy', 'dictation', 'type']);
 const isTyping = (item) => item?.type === 'copy' || item?.type === 'typed' || (item?.type === 'drill' && TYPING_DRILL_STEPS.has(item.step));
 // A see-and-type quiz or review card is a copy item graded on the first try (task K.1).
 const isGradedCopy = (item) => item?.type === 'copy' && item.graded === true;
-const holdsVerdict = (item) => GRADED.has(item.type) || isGradedCopy(item) || (item.type === 'drill' && HELD_DRILL_STEPS.has(item.step));
+const holdsVerdict = (item) => GRADED.has(item.type) || item.source === 'typing-recovery' || isGradedCopy(item) || (item.type === 'drill' && HELD_DRILL_STEPS.has(item.step));
 
 /**
  * Whether THIS device can offer a microphone, detected fresh for every open.
@@ -389,7 +389,7 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     // sorted-to-notYet flashcard, or a graded quiz answer (choice/typed,
     // which only ever carry a task once they're in a round's quiz phase).
     if (response?.sort === 'notYet') roundRef.current.notYet += 1;
-    if ((item.type === 'choice' || item.type === 'typed' || isGradedCopy(item)) && item.task) roundRef.current.quizzed += 1;
+    if (item.source !== 'typing-recovery' && (item.type === 'choice' || item.type === 'typed' || isGradedCopy(item)) && item.task) roundRef.current.quizzed += 1;
     setProgress(data?.progress ?? null);
     // A retry: the server kept the same item (copy / dictation / tiles miss) — stay on it, say so.
     const showResult = (held) => {

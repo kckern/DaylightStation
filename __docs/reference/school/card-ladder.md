@@ -218,6 +218,7 @@ Mastery: K.1 is in `SIGN_OFF_TASKS` (not `TYPED_TASKS`, which lists the judged
 answers a grown-up may re-grade). A K.1 verify pass is Recognised (mastered
 stage 0); the first K.1 recheck pass signs the card off (Mastered); a recheck
 miss keeps it mastered at stage 1, due the next study day, like a typed miss.
+The teacher Words response includes `cards`. Its signed-off state reads **Mastered** for a visible-copy card and **Typed independently** for a standard vocabulary card.
 `progress.cards` and the open response's `cards` carry the variety; the
 header trail shows Learn › Quiz and the hints use the see-and-type wording
 (`stepHint`). Audio is optional per entry: a card with no `term.mp3` plays
@@ -849,7 +850,8 @@ ended. It skips a day in these cases:
   `goal` / `cap`. A day that only closed idle, on unmount or on leave does not
   qualify.
 
-The digest covers the last 8 study days. Its word summary also counts
+The digest covers the last 8 study days. A pilot recovery word can contribute both its recognition recheck and its independently graded audio follow-up on the same day. Supported copy and audio practice are excluded from tuning counts.
+Its word summary also counts
 `signedOff` — mastered words the typed sign-off has passed. The proposal passes through the
 brakes (`applyTuningProposal`), and applied values merge onto a fresh read of
 `tuning.yml` just before the write. **Dwell counts study days: the dates that

@@ -1,4 +1,5 @@
-import { practiceMenu, startCourseReview, startDictation as startDictationRun } from "../domain/cardLadder/engine.mjs";
+import { needsRecoveryReconciliation, practiceMenu, recordTypingRecoveryServed, startCourseReview, startDictation as startDictationRun } from "../domain/cardLadder/engine.mjs";
+import { pilotAppliesToDay, summarizeTypingRecovery } from "../domain/cardLadder/typingRecovery.mjs";
 import { currentDictation, dictationState } from "../domain/cardLadder/dictation.mjs";
 // __backend/src/3_applications/school/CardLadderSittingService.mjs
 /**
@@ -72,6 +73,15 @@ const ADMIN_DAY_LIST = 60;
 const STUDY_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const REGRADE_REASON = 'Re-graded by a grown-up';
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Record a follow-up in the transaction that hands its prompt to the learner. */
+function withServedItem(ctx, change) {
+  if (!ctx.typingRecoveryEnabled) return change;
+  const next = { ...ctx, ...change };
+  return { ...change, dayFile: recordTypingRecoveryServed(next, currentItem(next)) };
+}
+
+const needsTypingJudge = item => item.type === 'typed' && item.source !== 'typing-recovery';
 
 /** The id of the day's most recently answered item (by its `at`), or null. */
 function lastAnsweredItemId(dayFile) {
@@ -176,6 +186,7 @@ export class CardLadderSittingService {
       const assessment = await this.#courseAccess({ learnerId: userId, deckId });
       if (!assessment || assessment.access?.allowed === false || assessment.stage === 'locked') throw new GuestForbiddenError(assessment?.access?.reason ?? assessment?.message ?? 'Finish the preceding lesson first.');
     }
+    return enrollment;
   }
 
   /** Composed after the course service, which uses our read-only evidence. */
@@ -515,9 +526,12 @@ export class CardLadderSittingService {
     return item;
   }
 
-  #progress({ dayFile, settings, status, day, pool, lexicon = null, sittingId = null, dictation = null }) {
+  #progress({ dayFile, settings, status, day, pool, lexicon = null, sittingId = null, dictation = null }, item = null) {
     const round = dayFile.rounds.find((r) => r.phase !== 'done') ?? null;
-    const rechecksLeft = dayFile.rechecks.order.filter((id) => !dayFile.rechecks.answered[id]).length;
+    const pending = dayFile.rechecks.order.filter((id) => !dayFile.rechecks.answered[id]).length;
+    const followup = item?.source === 'recheck' && pending === 0;
+    const rechecksLeft = pending + (followup ? 1 : 0);
+    const support = item?.source === 'typing-recovery';
     const drill = (dayFile.drills ?? []).find((d) => !d.done) ?? null;
     const run = dayFile.practice;
     const practicing = Boolean(dayFile.doneAt && dayFile.summarySeen && run && run.index < run.queue.length);
@@ -529,7 +543,7 @@ export class CardLadderSittingService {
     if (dictating) phase = 'dictation';
     else if (dayFile.courseReview?.index < dayFile.courseReview?.queue.length) phase = 'course-review';
     else if (rechecksLeft) phase = 'rechecks';
-    else if (drill) phase = 'drill';
+    else if (support || drill) phase = 'drill';
     else if (round) phase = 'round';
     else if (practicing) phase = 'practice';
     return {
@@ -537,7 +551,7 @@ export class CardLadderSittingService {
       // The package's card variety: see-and-type has no Sort and no Match step.
       cards: lexicon?.cards ?? 'standard',
       rechecksLeft,
-      drill: drill ? { at: drill.index + 1, of: drill.steps.length } : null,
+      drill: support ? { at: item.type === 'copy' ? 1 : 2, of: 2 } : drill ? { at: drill.index + 1, of: drill.steps.length } : null,
       practice: practicing ? { mode: run.mode, at: run.index + 1, of: run.queue.length } : null,
       round: round ? {
         index: dayFile.rounds.indexOf(round) + 1, kind: round.kind, extra: round.extra === true, size: round.words.length, phase: round.phase,
@@ -552,7 +566,7 @@ export class CardLadderSittingService {
       // the day has a Review step at all, how many rounds are behind the
       // child, whether today's round work includes new words (a carry round
       // has no Learn), and whether the goal is met (Practice unlocks).
-      rechecksTotal: dayFile.rechecks.order.length,
+      rechecksTotal: dayFile.rechecks.order.length + (dayFile.typingRecovery?.outcomes.filter(e => e.kind === 'served').length ?? 0),
       roundsDone: dayFile.rounds.filter((r) => r.phase === 'done').length,
       // Whether any round today held its guided Match (the trail keeps the step once past it).
       matchToday: dayFile.rounds.some((r) => Boolean(r.match)),
@@ -594,7 +608,7 @@ export class CardLadderSittingService {
     const dayFile = store.readDay(userId, pkg, day);
     const sitting = dayFile.sittings?.[sittingId];
     if (!sitting) throw new EntityNotFoundError('card-ladder sitting', sittingId);
-    await this.#assertStudyAccess(userId, sitting.deckId);
+    const enrollment = await this.#assertStudyAccess(userId, sitting.deckId);
     const { deck, lexicon, pkg: deckPkg } = await this.#load(sitting.deckId);
     // A deck moved to another package must not write across packages.
     if (deckPkg !== pkg) throw new EntityNotFoundError('card-ladder sitting', sittingId);
@@ -602,7 +616,7 @@ export class CardLadderSittingService {
     const media = this.#media(deck, lexicon);
     const settings = this.#daySettings(dayFile, { store, userId, pkg });
     const pool = await this.#pool(status, deck, userId);
-    const ctx = { status, dayFile, day, lexicon, media, pool, settings, learnerId: userId, sittingId };
+    const ctx = { status, dayFile, day, lexicon, media, pool, settings, learnerId: userId, sittingId, typingRecoveryEnabled: pilotAppliesToDay(enrollment.policy.typingRecovery, dayFile) };
     // A dictation run is served only in the sitting that started it; its word state lives in the progress file.
     if (dayFile.dictation && !dayFile.dictation.ended && dayFile.dictation.sittingId === sittingId) {
       const read = this.#readDictation(store, userId, pkg, lexicon, media, deck);
@@ -612,13 +626,13 @@ export class CardLadderSittingService {
         : read.state;
     }
     const deferred = this.#deferUnavailableIntroductions(status, structuredClone(dayFile), pool);
-    if (deferred.length) {
+    if (deferred.length || needsRecoveryReconciliation(ctx)) {
       const out = this.#transact(store, userId, pkg, day, sitting.deckId, ({ status, dayFile }) => {
         this.#deferUnavailableIntroductions(status, dayFile, pool);
         return openDay({ ...ctx, status, dayFile, deckId: deck.id, at: isoWithOffset(this.#now(), this.#timezone), capabilities: dayFile.capabilities });
       });
       ctx.status = out.status; ctx.dayFile = out.dayFile;
-      this.#logger.info?.('school.card-ladder.course-introductions-deferred', { learnerId: userId, deckId: deck.id, wordIds: deferred });
+      if (deferred.length) this.#logger.info?.('school.card-ladder.course-introductions-deferred', { learnerId: userId, deckId: deck.id, wordIds: deferred });
     }
     return { store, pkg, lexicon, media, settings, ctx, day, sitting, deck };
   }
@@ -783,7 +797,7 @@ export class CardLadderSittingService {
   /** Opens (or resumes) today's sitting. Paper attempts fold here — only here, never mid-sitting. */
   async open({ userId, deckId, scenario = null, capabilities = null } = {}) {
     const caps = { microphone: capabilities?.microphone === true };
-    await this.#assertStudyAccess(userId, deckId);
+    const enrollment = await this.#assertStudyAccess(userId, deckId);
     const { deck, lexicon, pkg } = await this.#load(deckId);
     const openedMs = this.#now();
     const day = this.#today(openedMs);
@@ -796,6 +810,7 @@ export class CardLadderSittingService {
     // `#pool` includes this deck; a paper fold only demotes introduced words,
     // so the new-word pool is the same before and after the fold.
     const pool = await this.#pool(before, deck, userId);
+    const dayContext = { day, deckId, pool, media, lexicon, learnerId: userId, sittingId, typingRecoveryEnabled: enrollment.policy.typingRecovery === true };
     let folded = [];
     let foldTransitions = [];
     let changes = { reopened: false, idleClosed: [] };
@@ -808,16 +823,16 @@ export class CardLadderSittingService {
       folded = afterFold.folded;
       foldTransitions = afterFold.transitions;
       deferredCardIds = this.#deferUnavailableIntroductions(afterFold.status, dayFile, pool);
-      const opened = openDay({ status: afterFold.status, dayFile, day, deckId, pool, settings, learnerId: userId, at: isoWithOffset(openedMs, this.#timezone), media, capabilities: caps, lexicon });
+      const opened = openDay({ ...dayContext, status: afterFold.status, dayFile, settings, at: isoWithOffset(openedMs, this.#timezone), capabilities: caps });
       changes = this.#housekeep(opened.dayFile, sittingId, openedMs, { reopen: false });
       opened.dayFile.sittings[sittingId] = { deckId, openedAt: isoWithOffset(openedMs, this.#timezone), closedAt: null, reason: null };
-      return opened;
+      return withServedItem({ ...dayContext, settings }, opened);
     });
     const settings = this.#daySettings(next.dayFile, { store, userId, pkg });
-    const ctx = { status: next.status, dayFile: next.dayFile, day, lexicon, media, pool, settings, learnerId: userId };
+    const ctx = { ...dayContext, status: next.status, dayFile: next.dayFile, settings, typingRecoveryEnabled: next.typingRecoveryEnabled };
     const item = currentItem(ctx);
     this.#logHousekeeping(userId, sittingId, next.dayFile, changes, item);
-    const progress = this.#progress(ctx);
+    const progress = this.#progress(ctx, item);
     this.#logFold(userId, pkg, folded, 'open');
     this.#logTransitions({ learnerId: userId, sittingId, pkg, day }, foldTransitions, next.status.words);
     this.#logger.info?.('school.card-ladder.opened', {
@@ -846,7 +861,7 @@ export class CardLadderSittingService {
     if (replaced) return replaced;
     const item = currentItem(ctx);
     let verdict = null;
-    if (item.id === itemId && item.type === 'typed' && !ctx.dayFile.items[itemId] && typeof response?.typed === 'string') {
+    if (item.id === itemId && needsTypingJudge(item) && !ctx.dayFile.items[itemId] && typeof response?.typed === 'string') {
       const entry = lexicon.entries.get(item.wordId);
       // With meanings: the judge's model tells a synonym from another word by them.
       const otherWords = [
@@ -873,7 +888,7 @@ export class CardLadderSittingService {
       // the typed item now on screen was never judged here. Stale, not a
       // missing verdict.
       const fresh = currentItem({ ...ctx, status, dayFile });
-      if (verdict === null && fresh.type === 'typed' && fresh.id === itemId && !dayFile.items[itemId] && typeof response?.typed === 'string') {
+      if (verdict === null && needsTypingJudge(fresh) && fresh.id === itemId && !dayFile.items[itemId] && typeof response?.typed === 'string') {
         throw new ValidationError('stale item');
       }
       changes = this.#housekeep(dayFile, sittingId, ms);
@@ -882,11 +897,17 @@ export class CardLadderSittingService {
       // answer counts only the time since this one — none of the dictation.
       // A re-sent dictation answer (the item already answered) is dictation time too (M1).
       const dictationAnswer = (fresh.source === 'dictation' && fresh.id === itemId) || dayFile.items?.[itemId]?.source === 'dictation';
-      const timed = dictationAnswer ? { ...dayFile, lastInputAt: ms } : addActiveTime(dayFile, ms);
-      const step = respond({ ...ctx, status, dayFile: timed }, itemId, response, { at, verdict });
+      // A duplicate recovery submission must leave the time available to the
+      // already-presented next item intact.
+      const replayingRecovery = dayFile.items[itemId] && dayFile.typingRecovery?.outcomes.some(event => event.itemId === itemId);
+      let timed = dayFile;
+      if (dictationAnswer) timed = { ...dayFile, lastInputAt: ms };
+      else if (!replayingRecovery) timed = addActiveTime(dayFile, ms);
+      const step = respond({ ...ctx, status, dayFile: timed }, itemId, response, { at, verdict, presentedActiveMs: dayFile.activeMs });
       ({ transitions, graded } = step);
       attempt = step.dictation ?? null;
-      return { status: step.status, dayFile: step.dayFile, result: step.result };
+      // Weekly dictation persists its own next word below and continues inside that run.
+      return attempt ? step : withServedItem(ctx, step);
     });
     const nextCtx = { ...ctx, status: out.status, dayFile: out.dayFile };
     if (attempt?.review) {
@@ -906,7 +927,7 @@ export class CardLadderSittingService {
           learnerId: userId, package: pkg, week: attempt.week, sittingId, wordId: attempt.wordId, error: error.message,
         });
         const at = isoWithOffset(this.#now(), this.#timezone);
-        const ended = this.#transact(store, userId, pkg, day, ctx.dayFile.sittings[sittingId].deckId, ({ status, dayFile }) => ({
+        const ended = this.#transact(store, userId, pkg, day, ctx.dayFile.sittings[sittingId].deckId, ({ status, dayFile }) => withServedItem(ctx, {
           status, dayFile: dayFile.dictation ? { ...dayFile, dictation: { ...dayFile.dictation, ended: 'stopped', endedAt: at } } : dayFile,
         }));
         nextCtx.status = ended.status; nextCtx.dayFile = ended.dayFile; nextCtx.dictation = undefined;
@@ -944,7 +965,7 @@ export class CardLadderSittingService {
     });
     return {
       result: this.#withAnswerAudio(out.result, out.dayFile.items?.[itemId]?.wordId ?? (item.id === itemId ? item.wordId : null), ctx),
-      item: this.#publicItem(nextItem, nextCtx), progress: this.#progress(nextCtx),
+      item: this.#publicItem(nextItem, nextCtx), progress: this.#progress(nextCtx, nextItem),
       ...(attempt ? {
         dictation: {
           wordId: attempt.wordId, step: attempt.step, next: attempt.word.step, pass: attempt.pass, dontKnow: attempt.dontKnow,
@@ -971,12 +992,12 @@ export class CardLadderSittingService {
     const at = isoWithOffset(this.#now(), this.#timezone);
     const out = this.#transact(store, userId, pkg, day, ctx.dayFile.sittings[sittingId].deckId, ({ status, dayFile }) => {
       if (dayFile.dictation?.id === run.id && !dayFile.dictation.ended) dayFile.dictation = { ...dayFile.dictation, ended: 'replaced', endedAt: at };
-      return { status, dayFile };
+      return withServedItem(ctx, { status, dayFile });
     });
     this.#logger.warn?.('school.card-ladder.dictation.replaced', { learnerId: userId, package: pkg, sittingId, week: run.week, listWeek, itemId });
     const nextCtx = { ...ctx, status: out.status, dayFile: out.dayFile };
     const nextItem = currentItem(nextCtx);
-    return { result: null, item: this.#publicItem(nextItem, nextCtx), progress: this.#progress(nextCtx), dictation: { replaced: true, week: listWeek, previousWeek: run.week } };
+    return { result: null, item: this.#publicItem(nextItem, nextCtx), progress: this.#progress(nextCtx, nextItem), dictation: { replaced: true, week: listWeek, previousWeek: run.week } };
   }
 
   /**
@@ -1017,13 +1038,14 @@ export class CardLadderSittingService {
   async get({ userId, sittingId } = {}) {
     const { store, pkg, day, settings, ctx } = await this.#context(userId, sittingId);
     const nowMs = this.#now();
-    // Only write when bookkeeping changes something: a reload is otherwise read-only.
+    // A reload may reopen a sitting or hand off a newly eligible follow-up.
     const probe = this.#housekeep(structuredClone(ctx.dayFile), sittingId, nowMs);
-    if (probe.reopened || probe.idleClosed.length) {
+    const newlyServed = ctx.typingRecoveryEnabled && recordTypingRecoveryServed(ctx, currentItem(ctx)) !== ctx.dayFile;
+    if (probe.reopened || probe.idleClosed.length || newlyServed) {
       let changes = null;
       const out = this.#transact(store, userId, pkg, day, ctx.dayFile.sittings[sittingId].deckId, ({ status, dayFile }) => {
         changes = this.#housekeep(dayFile, sittingId, nowMs);
-        return { status, dayFile };
+        return withServedItem(ctx, { status, dayFile });
       });
       ctx.dayFile = out.dayFile;
       ctx.status = out.status;
@@ -1033,7 +1055,7 @@ export class CardLadderSittingService {
     // A resync or reload re-serves whatever is current; logged so a trace
     // can tell a re-render from a new item.
     this.#logSequencing({ learnerId: userId, sittingId, pkg, day }, { ctx, item, via: 'get' });
-    return { item: this.#publicItem(item, ctx), progress: this.#progress({ ...ctx, settings }) };
+    return { item: this.#publicItem(item, ctx), progress: this.#progress({ ...ctx, settings }, item) };
   }
 
   /**
@@ -1091,7 +1113,7 @@ export class CardLadderSittingService {
       size: out.dayFile.practice?.queue?.length ?? 0, first: item.type,
     });
     this.#logSequencing({ learnerId: userId, sittingId, pkg, day }, { ctx: nextCtx, item, via: 'practice' });
-    return { item: this.#publicItem(item, nextCtx), progress: this.#progress({ ...nextCtx, settings }) };
+    return { item: this.#publicItem(item, nextCtx), progress: this.#progress({ ...nextCtx, settings }, item) };
   }
 
   /**
@@ -1108,7 +1130,7 @@ export class CardLadderSittingService {
     const out = this.#transact(store, userId, pkg, day, ctx.dayFile.sittings[sittingId].deckId, ({ status, dayFile }) => {
       if (!dayFile.sittings?.[sittingId]) throw new EntityNotFoundError('card-ladder sitting', sittingId);
       changes = this.#housekeep(dayFile, sittingId, ms);
-      return learnMore({ ...ctx, status, dayFile: addActiveTime(dayFile, ms) }, { at });
+      return withServedItem(ctx, learnMore({ ...ctx, status, dayFile: addActiveTime(dayFile, ms) }, { at }));
     });
     const nextCtx = { ...ctx, status: out.status, dayFile: out.dayFile };
     const item = currentItem(nextCtx);
@@ -1119,7 +1141,7 @@ export class CardLadderSittingService {
       newIds: round?.newWords ?? [], doneAt: out.dayFile.doneAt ?? null, activeMs: out.dayFile.activeMs,
     });
     this.#logSequencing({ learnerId: userId, sittingId, pkg, day }, { ctx: nextCtx, item, via: 'learn-more', beforeDay: ctx.dayFile });
-    return { item: this.#publicItem(item, nextCtx), progress: this.#progress({ ...nextCtx, settings }) };
+    return { item: this.#publicItem(item, nextCtx), progress: this.#progress({ ...nextCtx, settings }, item) };
   }
 
   /**
@@ -1233,11 +1255,11 @@ export class CardLadderSittingService {
     if (this.#mode !== 'live') throw new ValidationError('card-ladder admin is answered by the live card ladder only');
     if (!this.#teacherGate) throw new ValidationError('teacher gate is not configured');
     this.#teacherGate.assert({ userId: actorId, action: 'card-ladder.admin', context: { learnerId } });
-    await this.#assertAssigned(learnerId, deckId);
+    const enrollment = await this.#assertAssigned(learnerId, deckId);
     const { deck, lexicon, pkg } = await this.#load(deckId);
     const day = this.#today();
     const { store } = this.#stores.open(learnerId, pkg, day, {});
-    return { deck, lexicon, pkg, day, store };
+    return { deck, lexicon, pkg, day, store, typingRecoveryEnabled: enrollment.policy.typingRecovery === true };
   }
 
   #logAdmin({ actorId, learnerId, pkg, day }, action, extra = {}) {
@@ -1313,7 +1335,7 @@ export class CardLadderSittingService {
       this.#logger.warn?.('school.card-ladder.dictation.admin-unavailable', { learnerId, package: pkg, error: error.message });
     }
     return {
-      learnerId, package: pkg, decksSeen: [...status.decksSeen], dictation,
+      learnerId, package: pkg, cards: lexicon.cards ?? 'standard', decksSeen: [...status.decksSeen], dictation,
       droppableDecks: status.decksSeen.filter((id) => !enrolled.has(id)),
       words: ids.filter((id) => lexicon.entries.has(id)).map((id) => {
         const entry = lexicon.entries.get(id);
@@ -1336,11 +1358,13 @@ export class CardLadderSittingService {
    */
   async adminDays({ learnerId, deckId, actorId = null } = {}) {
     const { pkg, store } = await this.#admin({ learnerId, deckId, actorId });
-    const all = store.listDays(learnerId, pkg);
+    const all = store.listDays(learnerId, pkg).map(day => store.readDay(learnerId, pkg, day));
     const days = all.slice(-ADMIN_DAY_LIST).reverse();
+    const typingRecovery = summarizeTypingRecovery(all);
     return {
       learnerId, package: pkg, more: all.length > days.length,
-      days: days.map((day) => daySummary(store.readDay(learnerId, pkg, day))),
+      days: days.map(daySummary),
+      ...(typingRecovery.dailyTimes.length ? { typingRecovery } : {}),
     };
   }
 
@@ -1394,15 +1418,15 @@ export class CardLadderSittingService {
    */
   async adminExclude({ learnerId, deckId, wordId, excluded = true, actorId = null } = {}) {
     if (typeof excluded !== 'boolean') throw new ValidationError('excluded must be true or false');
-    const prepare = async ({ deck, lexicon, pkg, store }) => ({
-      deck, lexicon, media: this.#media(deck, lexicon), pool: await this.#pool(store.readStatus(learnerId, pkg), deck, learnerId),
+    const prepare = async ({ deck, lexicon, pkg, store, typingRecoveryEnabled }) => ({
+      deck, lexicon, typingRecoveryEnabled, media: this.#media(deck, lexicon), pool: await this.#pool(store.readStatus(learnerId, pkg), deck, learnerId),
     });
     return this.#adminWord({ learnerId, deckId, wordId, actorId }, excluded ? 'exclude' : 'include', (word, ctx) => {
-      const next = { ...word, excluded };
+      const next = { ...word, excluded, ...(excluded && word.typingRecovery ? { typingRecovery: null } : {}) };
       if (!excluded || !ctx.dayFile.atOpen) return { word: next };
       const status = { ...ctx.status, words: { ...ctx.status.words, [wordId]: next } };
       const dayFile = excludeWordFromDay(ctx.dayFile, wordId, {
-        status, day: ctx.day, pool: ctx.pool, settings: ctx.settings, learnerId, media: ctx.media, lexicon: ctx.lexicon,
+        status, day: ctx.day, pool: ctx.pool, settings: ctx.settings, learnerId, media: ctx.media, lexicon: ctx.lexicon, typingRecoveryEnabled: ctx.typingRecoveryEnabled,
         at: isoWithOffset(this.#now(), this.#timezone),
       });
       return { word: next, dayFile };

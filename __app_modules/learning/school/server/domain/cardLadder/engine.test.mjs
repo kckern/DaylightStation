@@ -1212,3 +1212,207 @@ describe('ladderMoves', () => {
     expect(ladderMoves(undefined, { a: { state: 'mastered', stage: 0 } })).toBeNull();
   });
 });
+
+describe('engine — daily typing recovery', () => {
+  const nextDay = '2026-09-23';
+  const thirdDay = '2026-09-24';
+  const FAIL = { pass: false, score: 0, judge: 'exact' };
+  const audio = Object.fromEntries([...lexicon.entries.keys()].map(id => [id, { audio: true }]));
+  const mastered = (overrides = {}) => ({
+    ...emptyWordV3(), state: 'mastered', stage: 2, recognizedCount: 3, matched: true,
+    dueDay: D, introducedDay: '2026-09-01', ...overrides,
+  });
+  const queued = (order, queuedDay = D) => ({
+    phase: 'support', queuedDay, queuedOrder: order, originTask: '3.3', originOutcome: 'dont-know',
+    supportedDay: null, recognitionPassedDay: null,
+  });
+  function pilot(words, { day = D, dayFile = emptyDay(day), media = audio } = {}) {
+    const input = { status: { ...emptyStatusV3(), words }, day, dayFile, pool: [], lexicon, media,
+      settings: SET, deckId: 'deck', learnerId: 'learner', at: at(), typingRecoveryEnabled: true };
+    const opened = openDay(input);
+    return { ...input, ...opened, typingRecoveryEnabled: opened.typingRecoveryEnabled };
+  }
+  const reOpen = (ctx, options = {}) => pilot(ctx.status.words, { day: ctx.day, dayFile: ctx.dayFile, ...options });
+  const startMiss = () => step(pilot({ gawi: mastered() }), { typed: '' }, FAIL).ctx;
+  const afterSupport = () => step(step(startMiss(), { typed: '가위' }).ctx, { typed: '가위' }).ctx;
+  const gradeCount = (ctx) => Object.values(ctx.dayFile.items).filter(row =>
+    row.wordId === 'gawi' && row.source === 'recheck' && ['1.4', '3.3'].includes(row.task)).length;
+
+  it('queues a typed lapse and leaves recognition misses on the Familiar path', () => {
+    const ctx = pilot({ gawi: mastered({ typedSignedOff: '2026-09-01' }) });
+    const item = currentItem(ctx);
+    const out = respond(ctx, item.id, { typed: '' }, { at: at(), verdict: FAIL });
+    expect(out.result).toMatchObject({ correct: false, answer: '가위' });
+    expect(out.graded).toMatchObject({ correct: false, source: 'recheck' });
+    expect(out.status.words.gawi).toMatchObject({ missStreak: 1, typedSignedOff: null,
+      typingRecovery: { phase: 'support', queuedDay: D, originTask: item.task, originOutcome: 'dont-know' } });
+    expect(out.dayFile.typingRecovery.pendingWordWrites[item.id]).toEqual([
+      { wordId: 'gawi', before: ctx.status.words.gawi, after: out.status.words.gawi },
+    ]);
+    const repeat = respond({ ...ctx, ...out }, item.id, { typed: '' }, { at: at(), verdict: FAIL });
+    expect(repeat.graded).toBeNull();
+    expect(repeat.dayFile.typingRecovery.outcomes).toHaveLength(1);
+    const near = step(ctx, { typed: '가이' }, { ...FAIL, near: true });
+    expect(near.result.near).toBe(true);
+    expect(near.ctx.status.words.gawi).toEqual({ ...ctx.status.words.gawi, typingRecovery: {
+      ...queued(0), originOutcome: 'incorrect', originTask: item.task,
+    } });
+    const choice = step(pilot({ gawi: mastered({ matched: false }) }), { dontKnow: true });
+    expect(choice.ctx.status.words.gawi).toMatchObject({ state: 'familiar', typingRecovery: null });
+    expect(choice.ctx.dayFile.typingRecovery.outcomes).toEqual([]);
+  });
+
+  it('journals carry verification and every word changed by matching', () => {
+    const waiting = { ...queued(0, '2026-09-20'), phase: 'followup', supportedDay: '2026-09-21' };
+    const carry = { ...emptyWordV3(), state: 'familiar', introducedDay: '2026-09-01', typingRecovery: waiting };
+    let ctx = pilot({ gawi: carry, pul: { ...carry, typingRecovery: null } });
+    while (currentItem(ctx).type === 'flashcard') ctx = step(ctx, { sort: 'claimed' }).ctx;
+    while (currentItem(ctx).type === 'choice') {
+      const before = ctx.status.words;
+      const item = currentItem(ctx);
+      ctx = step(ctx, right(item)).ctx;
+      if (ctx.status.words[item.wordId].state !== before[item.wordId].state) {
+        expect(ctx.dayFile.typingRecovery.pendingWordWrites[item.id]).toEqual([
+          { wordId: item.wordId, before: before[item.wordId], after: ctx.status.words[item.wordId] },
+        ]);
+      }
+    }
+    const match = currentItem(ctx);
+    expect(match.type).toBe('match');
+    const matched = step(ctx, { done: true }).ctx;
+    const writes = matched.dayFile.typingRecovery.pendingWordWrites[match.id];
+    expect(writes).toHaveLength(2);
+    for (const id of ['gawi', 'pul']) {
+      expect(matched.status.words[id].matched).toBe(true);
+      expect(writes).toContainEqual({ wordId: id, before: ctx.status.words[id], after: matched.status.words[id] });
+    }
+  });
+
+  it('limits supported slots to three across sittings', () => {
+    const words = Object.fromEntries([['chaek', 1, D], ['mul', 0, D], ['pul', 2, D], ['gawi', 1, '2026-09-21']]
+      .map(([id, order, day]) => [id, mastered({ dueDay: null, typingRecovery: queued(order, day) })]));
+    let ctx = pilot(words);
+    for (const id of ['gawi', 'mul', 'chaek']) {
+      expect(currentItem(ctx)).toMatchObject({ id: 'recovery:' + id + ':copy', type: 'copy', source: 'typing-recovery' });
+      ctx = step(ctx, { typed: lexicon.entries.get(id).term }).ctx;
+      ctx = reOpen(ctx);
+      expect(currentItem(ctx)).toMatchObject({ id: 'recovery:' + id + ':audio', type: 'typed', source: 'typing-recovery' });
+      ctx = step(ctx, { typed: '' }).ctx;
+    }
+    expect(currentItem(ctx).type).toBe('summary');
+    expect(ctx.dayFile.typingRecovery.slots.map(s => s.wordId)).toEqual(['gawi', 'mul', 'chaek']);
+    expect(ctx.status.words.pul.typingRecovery.phase).toBe('support');
+  });
+
+  it('resumes an open supported slot when an older queued word regains audio', () => {
+    const words = {
+      gawi: mastered({ dueDay: null, typingRecovery: queued(0) }),
+      pul: mastered({ dueDay: null, typingRecovery: queued(1) }),
+    };
+    const opened = pilot(words, { media: { pul: { audio: true } } });
+    expect(currentItem(opened).id).toBe('recovery:pul:copy');
+    const copied = step(opened, { typed: '풀' }).ctx;
+    const resumed = reOpen(copied, { media: audio });
+    expect(currentItem(resumed).id).toBe('recovery:pul:audio');
+    expect(resumed.dayFile.typingRecovery.slots.map(s => s.wordId)).toEqual(['pul']);
+    const finished = step(resumed, { typed: '풀' }).ctx;
+    expect(currentItem(finished).id).toBe('recovery:gawi:copy');
+  });
+
+  it('keeps a signed-off pilot word on recognition while its audio is unavailable', () => {
+    const signed = mastered({ typedSignedOff: '2026-09-13' });
+    const ctx = pilot({ gawi: signed }, { media: {} });
+    expect(currentItem(ctx).type).toBe('choice');
+    const passed = step(ctx, right(currentItem(ctx))).ctx;
+    expect(passed.status.words.gawi.typedSignedOff).toBe('2026-09-13');
+    expect(passed.status.words.gawi.typingRecovery).toBeNull();
+  });
+
+  it('defers before a supported slot and resumes an interrupted audio step on another day', () => {
+    const words = { gawi: mastered({ dueDay: null, typingRecovery: queued(0) }) };
+    const cap = SET.session.capMinutes * 60000;
+    const full = pilot(words, { dayFile: { ...emptyDay(D), activeMs: cap } });
+    expect(currentItem(full).type).toBe('summary');
+    expect(full.dayFile.typingRecovery?.slots ?? []).toEqual([]);
+    const ctx = pilot(words);
+    const copy = currentItem(ctx);
+    expect(copy.type).toBe('copy');
+    const out = respond({ ...ctx, dayFile: { ...ctx.dayFile, activeMs: cap } }, copy.id, { typed: '가위' },
+      { at: at(), presentedActiveMs: ctx.dayFile.activeMs });
+    expect(currentItem({ ...ctx, ...out }).type).toBe('summary');
+    expect(out.dayFile.typingRecovery.slots[0].step).toBe('audio');
+    const resumed = pilot(out.status.words, { day: nextDay });
+    expect(currentItem(resumed).id).toBe('recovery:gawi:audio');
+    const finished = step(resumed, { typed: '가이' });
+    expect(finished.result).toMatchObject({ correct: false, answer: '가위' });
+    expect(finished.ctx.dayFile.typingRecovery.slots.map(s => s.step)).toEqual(['done']);
+    expect(finished.ctx.status.words.gawi.typingRecovery.supportedDay).toBe(nextDay);
+    expect(finished.ctx.status.words.gawi.dueDay).toBe(thirdDay);
+  });
+
+  it('requires independent audio on a later study day', () => {
+    const ctx = afterSupport();
+    expect(ctx.status.words.gawi).toMatchObject({ typedSignedOff: null, missStreak: 1, typingRecovery: { phase: 'followup', supportedDay: D } });
+    expect(gradeCount(ctx)).toBe(1);
+    expect(currentItem(ctx).type).toBe('summary');
+    const today = pilot({ ...ctx.status.words, pul: mastered({ dueDay: null, typingRecovery: queued(1) }) }, { day: nextDay });
+    expect(currentItem(today)).toMatchObject({ wordId: 'gawi', type: 'choice' });
+    const recognized = step(today, right(currentItem(today))).ctx;
+    const followup = currentItem(recognized);
+    expect(followup).toMatchObject({ id: 'recovery:gawi:followup', type: 'typed', task: '1.4', source: 'recheck' });
+    expect(followup.cue).toBeUndefined();
+    const passed = step(recognized, { typed: '가위' }, PASS).ctx;
+    expect(passed.status.words.gawi).toMatchObject({ typedSignedOff: nextDay, typingRecovery: null });
+    expect(gradeCount(passed)).toBe(1);
+    const missed = step(recognized, { typed: '' }, FAIL).ctx;
+    expect(gradeCount(missed)).toBe(1);
+    expect(missed.status.words.gawi).toMatchObject({ typedSignedOff: null, typingRecovery: { phase: 'support', queuedDay: nextDay, originTask: '1.4' } });
+    const oldCycle = ctx.dayFile.typingRecovery.outcomes[0].cycle;
+    const events = missed.dayFile.typingRecovery.outcomes;
+    expect(events.find(e => e.kind === 'followup')).toMatchObject({ result: 'dont-know', cycle: oldCycle });
+    expect(events.find(e => e.kind === 'origin')).toMatchObject({ cycle: { wordId: 'gawi', queuedDay: nextDay } });
+    const failedRecognition = step(today, { dontKnow: true }).ctx;
+    expect(failedRecognition.status.words.gawi).toMatchObject({ state: 'familiar', typingRecovery: { recognitionPassedDay: null } });
+    expect(currentItem(failedRecognition).id).not.toBe('recovery:gawi:followup');
+    // Carry round regains recognition, then its due recheck unlocks audio.
+    let carry = pilot({ gawi: failedRecognition.status.words.gawi }, { day: thirdDay });
+    carry = step(carry, { sort: 'claimed' }).ctx;
+    while (currentItem(carry).type === 'choice') carry = step(carry, right(currentItem(carry))).ctx;
+    expect(carry.status.words.gawi.state).toBe('mastered');
+    const due = pilot(carry.status.words, { day: '2026-09-25' });
+    expect(currentItem(step(due, right(currentItem(due))).ctx).id).toBe('recovery:gawi:followup');
+  });
+
+  it('carries passed recognition when the audio check is deferred', () => {
+    const words = afterSupport().status.words;
+    const dayFile = { ...emptyDay(nextDay), activeMs: SET.session.capMinutes * 60000 };
+    const today = pilot(words, { day: nextDay, dayFile });
+    const checked = step(today, right(currentItem(today))).ctx;
+    expect(checked.status.words.gawi.typingRecovery.recognitionPassedDay).toBe(nextDay);
+    const later = pilot(checked.status.words, { day: thirdDay });
+    const item = currentItem(later);
+    expect(item.id).toBe('recovery:gawi:followup');
+    const served = courseEngine.recordTypingRecoveryServed(later, item);
+    const again = courseEngine.recordTypingRecoveryServed({ ...later, dayFile: served }, item);
+    expect(again.typingRecovery.outcomes.filter(e => e.kind === 'served')).toHaveLength(1);
+    expect(again.typingRecovery.outcomes[0].cycle).toEqual({ wordId: 'gawi', queuedDay: D, queuedOrder: 0 });
+  });
+
+  it('skips recovery for missing audio or excluded cards and uses audio for new sign-offs', () => {
+    const ctx = pilot({ gawi: mastered({ tricky: true, typingRecovery: queued(0), dueDay: null }),
+      pul: mastered({ excluded: true, typingRecovery: queued(1) }), removed: mastered({ typingRecovery: queued(2) }) });
+    expect(ctx.status.words.pul.typingRecovery).toBeNull();
+    expect(ctx.status.words.removed.typingRecovery).toBeNull();
+    const ended = step(ctx, { typed: '틀림' });
+    expect(ended.result).toMatchObject({ correct: false, answer: '가위' });
+    expect(ended.ctx.dayFile.drills).toEqual([]);
+    const skipped = step(ctx, { typed: '' });
+    expect(skipped.result).toMatchObject({ correct: false, skipped: true });
+    expect(currentItem(ended.ctx).type).toBe('summary');
+    const silent = pilot({ gawi: mastered({ typingRecovery: queued(0) }) }, { media: {} });
+    expect(currentItem(silent).type).toBe('choice');
+    expect(currentItem(step(silent, right(currentItem(silent))).ctx).type).toBe('summary');
+    expect(currentItem(pilot({ gawi: mastered() }, { media: {} })).type).toBe('choice');
+    for (const id of ['gawi', 'pul']) expect(currentItem(pilot({ [id]: mastered() })).task).toBe('1.4');
+  });
+});

@@ -6,6 +6,15 @@ import { SetAssignments } from "../../application/usecases/SetAssignments.mjs";
 const DECK = 'language/korean/week-01-classroom';
 
 describe('flashcard enrollment policy.mode', () => {
+  it('accepts the optional boolean typing pilot only for card-ladder enrollments', () => {
+    const validate = policy => validateFlashcardEnrollment({ programId: 'flashcards', deckId: DECK, policy });
+    for (const typingRecovery of [true, false]) {
+      expect(validate({ mode: 'card-ladder', typingRecovery }).enrollment.policy.typingRecovery).toBe(typingRecovery);
+      expect(validate({ mode: 'fsrs', typingRecovery }).errors.join(' ')).toMatch(/typingRecovery/);
+    }
+    expect(validate({ mode: 'card-ladder', typingRecovery: 'true' }).errors.join(' ')).toMatch(/boolean/);
+  });
+
   it('defaults to fsrs and keeps existing FSRS policies unchanged', () => {
     const { errors, enrollment } = validateFlashcardEnrollment({ programId: 'flashcards', deckId: 'biology/cells', policy: { minimumReviews: 2 } });
     expect(errors).toEqual([]);

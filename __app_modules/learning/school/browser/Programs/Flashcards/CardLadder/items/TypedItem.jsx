@@ -85,8 +85,9 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
   // A see-and-type quiz / review card (task K.1): the copy prompt, graded on
   // the first try — its verdict held until Next, like any graded item.
   const gradedCopy = mode === 'copy' && item.graded === true;
-  // graded + practice: cue prompt, verdict held until Next. copy + dictation: retry until it matches.
-  const graded = mode === 'graded' || mode === 'practice' || (dictation && pending) || gradedCopy;
+  const recoveryCopy = mode === 'copy' && item.source === 'typing-recovery';
+  // Recovery copy and supported audio also hold the local verdict until Next.
+  const holdsResult = mode === 'graded' || mode === 'practice' || (dictation && pending) || gradedCopy || recoveryCopy;
   const showsMe = mode === 'practice' || (mode === 'graded' && item.graded === false);
   // Dictation after its second miss shows the word ("It's 가위 — type it"): a copy now.
   const copying = mode === 'copy' || (dictation && Boolean(result?.answer));
@@ -99,7 +100,8 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
   // held with Next, and none of them names the word — a miss steps the word
   // back and the server re-serves it, so the result is never "the answer".
   const dictationRun = item.source === 'dictation';
-  const answered = (graded || dictationRun) && Boolean(result);
+  const answered = (holdsResult || dictationRun) && Boolean(result);
+  const showCopyPrompt = mode === 'copy' && !(recoveryCopy && answered);
   const fieldDisabled = busy || answered;
   // A physical keyboard, on the shared evidence (`lib/hardwareKeyboard.js`:
   // a real letter/digit keypress — never keyCode 229 / Unidentified / a
@@ -167,8 +169,8 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
   // A copy mismatch starts the retry from an empty field. Never select-all: the
   // in-page composer inserts at the caret, so a selection would not be replaced.
   useEffect(() => {
-    if (result && !graded && result.correct === false) { setValue(''); input.current?.focus(); }
-  }, [result, graded]);
+    if (result && !holdsResult && result.correct === false) { setValue(''); input.current?.focus(); }
+  }, [result, holdsResult]);
 
   /**
    * "Closes on the first physical keydown" (spec §6). This has to be a
@@ -226,7 +228,7 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
   const submit = () => {
     if (busy || !value.trim()) return;
     onRespond({ typed: value });
-    if (graded) { input.current?.blur(); stageRef?.current?.focus(); }
+    if (holdsResult) { input.current?.blur(); stageRef?.current?.focus(); }
   };
   const giveUp = () => {
     if (busy || answered) return;
@@ -242,11 +244,11 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
     ? () => playClip(answerAudio, 'term')
     : (mode === 'copy' || (hearsTerm && !answered)) && termAudio
     ? () => playClip(termAudio, 'term')
-    : graded && anchorCueAudio(item, resolveAssetUrl) ? () => playClip(anchorCueAudio(item, resolveAssetUrl), 'gloss') : null;
+    : holdsResult && anchorCueAudio(item, resolveAssetUrl) ? () => playClip(anchorCueAudio(item, resolveAssetUrl), 'gloss') : null;
   // Tab is always mapped — a no-op when there is nothing to hear — so its
   // preventDefault runs and focus never leaves the field.
   useCardLadderKeys({
-    ...(result && (graded || dictationRun) ? { ' ': onContinue, enter: onContinue } : {}),
+    ...(result && (holdsResult || dictationRun) ? { ' ': onContinue, enter: onContinue } : {}),
     tab: hear ?? (() => {}),
     ...(!answered ? { '\\': giveUp } : {}),
   });
@@ -254,12 +256,12 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
   return (
     <section
       className={`wl-item wl-typed${keypadShowing ? ' wl-typed--keypad' : ''}`}
-      aria-label={hearsTerm ? 'Write what you hear' : gradedCopy ? 'Type what you see' : graded ? 'Type the word' : 'Copy the word'}
+      aria-label={hearsTerm ? 'Write what you hear' : (gradedCopy || recoveryCopy) ? 'Type what you see' : holdsResult ? 'Type the word' : 'Copy the word'}
     >
       <div className="wl-prompt">
-        {mode === 'copy' && <FitText role="term" text={word?.term ?? ''} lang={langs.target} onFit={onLayout} />}
+        {showCopyPrompt && <FitText role="term" text={word?.term ?? ''} lang={langs.target} onFit={onLayout} />}
         {hearsTerm && !answered && <TouchButton variant="secondary" keyHint="Tab" onClick={() => termAudio && playClip(termAudio, 'term')}><Icon name="volume" /> Listen</TouchButton>}
-        {graded && !heardSignOff && !gradedCopy && <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} keyHint={answerAudio ? null : 'Tab'} />}
+        {holdsResult && !heardSignOff && mode !== 'copy' && <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} keyHint={answerAudio ? null : 'Tab'} />}
       </div>
       {!answered && (
         <input
@@ -302,22 +304,22 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
           typed={value || null}
           reason={result.reason ?? null}
           audio={answerAudio}
-          gaveUp={result.judge === 'dont-know' || result.dontKnow === true}
+          gaveUp={result.judge === 'dont-know' || result.dontKnow === true || (recoveryCopy && result.skipped === true)}
           match={result.match ?? null}
           near={result.near === true}
         />
       )}
       <div className="wl-controls">
-        {mode === 'copy' && termAudio && <TouchButton variant="secondary" keyHint="Tab" onClick={() => playClip(termAudio, 'term')}><Icon name="volume" /> Hear it</TouchButton>}
+        {showCopyPrompt && termAudio && <TouchButton variant="secondary" keyHint="Tab" onClick={() => playClip(termAudio, 'term')}><Icon name="volume" /> Hear it</TouchButton>}
         {/* A copy mismatch is a retry, not a terminal result — only a GRADED
             result hides the submit button; copy mode keeps it for the retry. */}
-        {(!result || (!graded && !dictationRun && result?.correct === false)) && (
+        {(!result || (!holdsResult && !dictationRun && result?.correct === false)) && (
           <>
             <TouchButton variant="secondary" keyHint="\\" disabled={busy} onClick={giveUp}>{giveUpLabel}</TouchButton>
-            <TouchButton variant="primary" keyHint="Enter" disabled={busy || !value.trim()} onClick={submit}>{busy && graded ? 'Checking…' : 'Enter'}</TouchButton>
+            <TouchButton variant="primary" keyHint="Enter" disabled={busy || !value.trim()} onClick={submit}>{busy && holdsResult ? 'Checking…' : 'Enter'}</TouchButton>
           </>
         )}
-        {!graded && !dictationRun && result?.correct === false && (
+        {!holdsResult && !dictationRun && result?.correct === false && (
           <p className="wl-verdict" role="status">
             {!dictation && 'Try again — copy it exactly.'}
             {/* Dictation reveals the term only after the second miss (the server
@@ -326,7 +328,7 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
             {dictation && result.answer && <>It&apos;s <span lang={langs.target}>{result.answer}</span> — type it</>}
           </p>
         )}
-        {(graded || dictationRun) && result && <TouchButton variant="primary" keyHint="Space" onClick={onContinue}>Next</TouchButton>}
+        {(holdsResult || dictationRun) && result && <TouchButton variant="primary" keyHint="Space" onClick={onContinue}>Next</TouchButton>}
       </div>
       {/* A last resort, not an option: a small icon in the item's corner,
           hidden once a keyboard is known (long-press the field instead). */}

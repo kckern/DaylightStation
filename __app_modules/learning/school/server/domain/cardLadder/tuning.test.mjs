@@ -1,12 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
-  TUNABLE, TUNING_BOUNDS, GROWN_UP_SETTINGS, tunableValues, buildTuningDigest, applyTuningProposal, withTunedValues,
+  TUNABLE, TUNING_BOUNDS, GROWN_UP_SETTINGS, tunableValues, dayStats, buildTuningDigest, applyTuningProposal, withTunedValues,
 } from "./tuning.mjs";
 import { DEFAULT_SETTINGS } from "./settings.mjs";
 import { emptyDay, emptyStatusV3 } from "./statusV3.mjs";
 import { emptyWordV3 } from "./mastery.mjs";
 
 const current = tunableValues(DEFAULT_SETTINGS);
+
+it('counts each independent audio answer alongside recognition and excludes supported retries', () => {
+  const day = emptyDay('2026-12-02');
+  day.rechecks.answered = { gawi: { task: '2.2', correct: true }, pul: { task: '3.1', correct: true } };
+  day.typingRecovery = { slots: [], outcomes: [] };
+  for (const [id, correct] of [['gawi', false], ['pul', true]]) {
+    const itemId = 'recovery:' + id + ':followup';
+    day.items[itemId] = { source: 'recheck', wordId: id, task: '1.4', response: { typed: correct ? '풀' : '' },
+      result: { correct, score: correct ? 10 : 0, judge: correct ? 'exact' : 'dont-know' } };
+    const event = { itemId, wordId: id, task: '1.4', kind: 'followup', result: correct ? 'correct' : 'dont-know',
+      cycle: { wordId: id, queuedDay: '2026-12-01', queuedOrder: 0 } };
+    day.typingRecovery.outcomes.push(event, event);
+  }
+  day.items['recovery:gawi:audio'] = { source: 'typing-recovery', task: '1.4', response: { dontKnow: true }, result: { correct: false } };
+  expect(dayStats(day, DEFAULT_SETTINGS)).toMatchObject({ rechecks: { asked: 4, missed: 1 }, dontKnow: 1, typedScores: [10] });
+});
 
 describe('TUNABLE', () => {
   it('names exactly the five tunables (spec §7, less the retired review.typedEvery) with their steps and bounds', () => {

@@ -35,6 +35,157 @@ describe('CardLadderSittingService — dictation', () => {
   const answer = (service, sittingId, item, response) => service.respond({ userId: 'test-learner', sittingId, itemId: item.id, response });
   const events = (logger, level, name) => logger[level].mock.calls.filter(([event]) => event === name);
 
+  const pilot = [{ programId: 'flashcards', deckId: DECK, policy: { mode: 'card-ladder', typingRecovery: true } }];
+  const who = { userId: 'test-learner', deckId: DECK };
+  function recoveringStore(overrides = {}) {
+    const store = dictationStore({ progress: { week: WEEK, words: { gawi: { step: 'blind', blindPasses: 1 } } } });
+    store.s.status.words.gawi = {
+      state: 'mastered', stage: 2, recognizedCount: 3, matched: true, dueDay: '2026-10-01', introducedDay: '2026-09-01',
+      typingRecovery: { phase: 'support', queuedDay: '2026-09-20', queuedOrder: 0,
+        originTask: '1.4', originOutcome: 'incorrect', supportedDay: null, recognitionPassedDay: null, ...overrides },
+    };
+    return store;
+  }
+
+  it('tells the teacher which card variety earned the sign-off', async () => {
+    const { service } = makeD({ store: dictationStore(), lexiconData: { ...tagged([]), cards: 'see-and-type' }, teacherGate: { assert: vi.fn() } });
+    const words = await service.adminWords({ learnerId: who.userId, deckId: DECK, actorId: 'parent' });
+    expect(words.cards).toBe('see-and-type');
+  });
+
+  it.each(['get', 'respond'])('clears a removed recovery recheck during %s on an active sitting', async method => {
+    const store = recoveringStore({ phase: 'followup', supportedDay: '2026-09-21' });
+    store.s.status.words.gawi.dueDay = TODAY;
+    const lexiconData = tagged([]);
+    const { service } = makeD({ store, programs: pilot, lexiconData });
+    const { sittingId, item } = await service.open(who);
+    expect(item.id).toBe('rc:gawi');
+    lexiconData.entries.delete('gawi');
+    if (method === 'respond') {
+      await expect(answer(service, sittingId, item, { dontKnow: true })).rejects.toThrow('stale item');
+      expect(store.s.status.words.gawi.typingRecovery).toBeNull();
+    }
+    const next = await service.get({ userId: who.userId, sittingId });
+    expect(next.item.type).toBe('summary');
+    expect(store.s.days[TODAY].doneAt).toBeTruthy();
+    expect(store.s.days[TODAY].rechecks.order).toEqual([]);
+    expect(store.s.days[TODAY].items[item.id]).toBeUndefined();
+    expect(store.s.status.words.gawi.typingRecovery).toBeNull();
+  });
+
+  it.each([[false, false], [true, false], [true, true]])('recovers a touched carry quiz with a removed current word (peer %s, recovery already cleared %s)', async (withOther, cleared) => {
+    const store = recoveringStore({ phase: 'followup', supportedDay: '2026-09-21' });
+    store.s.status.words.gawi.dueDay = TODAY;
+    if (withOther) store.s.status.words.pul = { state: 'familiar', introducedDay: '2026-09-01' };
+    const lexiconData = tagged([]);
+    const { service } = makeD({ store, programs: pilot, lexiconData });
+    const { sittingId, item: recognition } = await service.open(who);
+    expect(recognition.id).toBe('rc:gawi');
+    let { item } = await answer(service, sittingId, recognition, { dontKnow: true });
+    while (item.type === 'flashcard') ({ item } = await answer(service, sittingId, item, { sort: 'claimed' }));
+    expect(item).toMatchObject({ source: 'verify', wordId: 'gawi' });
+    const evidence = structuredClone(store.s.days[TODAY].items);
+    lexiconData.entries.delete('gawi');
+    // An earlier service may have saved the cleanup before its first GET failed.
+    if (cleared) store.s.status.words.gawi.typingRecovery = null;
+    const get = () => service.get({ userId: who.userId, sittingId });
+    const next = (await get()).item;
+    expect((await get()).item).toEqual(next);
+    expect(store.s.status.words.gawi.typingRecovery).toBeNull();
+    expect(store.s.days[TODAY].items).toEqual(evidence);
+    await expect(answer(service, sittingId, item, { dontKnow: true })).rejects.toThrow('stale item');
+    if (withOther) {
+      expect(next).toMatchObject({ source: 'verify', wordId: 'pul' });
+      const finished = await answer(service, sittingId, next, { dontKnow: true });
+      expect(finished.item.type).toBe('summary');
+    } else {
+      expect(next.type).toBe('summary');
+    }
+    expect(store.s.days[TODAY].doneAt).toBeTruthy();
+  });
+
+  it('settles a removed supported card on reload without bringing it back in a carry round', async () => {
+    const store = recoveringStore();
+    store.s.status.words.gawi.state = 'familiar';
+    const lexiconData = tagged([]);
+    const { service } = makeD({ store, programs: pilot, lexiconData });
+    const { sittingId, item } = await service.open(who);
+    expect(item.id).toBe('recovery:gawi:copy');
+    lexiconData.entries.delete('gawi');
+    expect((await service.get({ userId: who.userId, sittingId })).item.type).toBe('summary');
+    expect(store.s.days[TODAY].doneAt).toBeTruthy();
+    expect(store.s.days[TODAY].typingRecovery.outcomes).toEqual([]);
+    expect(store.s.status.words.gawi.typingRecovery).toBeNull();
+  });
+
+  it.each([false, true])('retains the completed day’s original pilot membership on a dictation visit (pilot %s)', async marked => {
+    const store = dictationStore();
+    const { service: original } = makeD({ store, programs: marked ? pilot : undefined });
+    await original.open(who);
+    store.s.days[TODAY].doneAt = '2026-09-22T16:30:00-07:00';
+    const { started } = await begin({ store, programs: pilot });
+    expect(started.item.source).toBe('dictation');
+    expect(Boolean(store.s.days[TODAY].typingRecovery)).toBe(marked);
+  });
+
+  it('replays a duplicate recovery response without consuming another slot', async () => {
+    const store = recoveringStore();
+    const weekly = structuredClone(store.s.progress);
+    const { service, judge, advance } = makeD({ store, programs: pilot });
+    const { sittingId, item: copy, progress } = await service.open(who);
+    expect(progress).toMatchObject({ phase: 'drill', drill: { at: 1, of: 2 } });
+    expect(copy).toMatchObject({ type: 'copy', source: 'typing-recovery', word: { term: '가위' } });
+    const { item: audio, progress: copyingDone } = await answer(service, sittingId, copy, { typed: '가위' });
+    expect(copyingDone).toMatchObject({ phase: 'drill', drill: { at: 2, of: 2 } });
+    expect(audio).toMatchObject({ type: 'typed', task: '1.4', source: 'typing-recovery', assets: { audio: expect.any(String) } });
+    expect(JSON.stringify(audio)).not.toContain('가위');
+    // This prompt fits when presented. Charging this response takes the day across the cap.
+    store.s.days[TODAY].activeMs = 15 * 60000 - 31000;
+    const retriedCopy = await answer(service, sittingId, copy, { typed: '가위' });
+    expect(retriedCopy.item).toEqual(audio);
+    expect(store.s.days[TODAY].activeMs).toBe(15 * 60000 - 31000);
+    advance(45000);
+    const miss = await answer(service, sittingId, audio, { typed: '' });
+    expect(miss.result).toMatchObject({ correct: false, dontKnow: true, answer: '가위', audio: expect.any(String) });
+    const after = structuredClone(store.s.status.words.gawi);
+    expect(after.typingRecovery.phase).toBe('followup');
+    const replay = await answer(service, sittingId, audio, { typed: '' });
+    expect(replay.result).toEqual(miss.result);
+    expect(store.s.status.words.gawi).toEqual(after);
+    expect(store.s.days[TODAY].typingRecovery.slots.map(slot => slot.step)).toEqual(['done']);
+    expect(store.s.days[TODAY].typingRecovery.outcomes.map(row => [row.kind, row.result])).toEqual([['copy', 'correct'], ['audio', 'dont-know']]);
+    expect(judge).not.toHaveBeenCalled();
+    expect(store.s.progress).toEqual(weekly);
+    expect(store.s.progressWrites).toEqual([]);
+  });
+
+  it.each(['open', 'get', 'respond'])('records a follow-up handed off by %s exactly once before grading', async via => {
+    const yesterday = '2026-09-21';
+    const store = recoveringStore({ phase: 'followup', supportedDay: yesterday, recognitionPassedDay: via === 'respond' ? null : yesterday });
+    if (via === 'respond') store.s.status.words.gawi.dueDay = TODAY;
+    if (via === 'get') store.s.status.words.pul = { ...store.s.status.words.gawi, typingRecovery: null, dueDay: TODAY };
+    const { service, judge } = makeD({ store, programs: pilot, teacherGate: { assert: vi.fn() } });
+    const { sittingId, item: first } = await service.open(who);
+    const get = () => service.get({ userId: who.userId, sittingId });
+    let item = first;
+    if (via === 'respond') {
+      expect(first.type).toBe('choice');
+      ({ item } = await answer(service, sittingId, first, { choice: first.task === '2.2' ? 'Scissors' : '가위' }));
+    } else if (via === 'get') {
+      expect(first.wordId).toBe('pul');
+      await service.adminExclude({ learnerId: who.userId, deckId: DECK, wordId: 'pul', actorId: 'parent' });
+      ({ item } = await get());
+    }
+    expect(item.id).toBe('recovery:gawi:followup');
+    const serves = () => store.s.days[TODAY].typingRecovery.outcomes.filter(e => e.kind === 'served');
+    expect(serves()).toHaveLength(1);
+    expect(await get()).toMatchObject({ item: { id: item.id }, progress: { phase: 'rechecks', rechecksLeft: 1 } });
+    expect(serves()).toHaveLength(1);
+    await answer(service, sittingId, item, { typed: '가위' });
+    expect(judge).toHaveBeenCalledWith(expect.objectContaining({ heard: true, spelling: true }));
+    expect(store.s.status.words.gawi.typedSignedOff).toBe(TODAY);
+  });
+
   it('leaving mid-run keeps progress; a new sitting resumes each word at its step (Task 3, Review Focus 4)', async () => {
     const store = dictationStore();
     const { service, started, sittingId } = await begin({ store });

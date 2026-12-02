@@ -295,6 +295,20 @@ describe('CardLadderProgram', () => {
     expect(await screen.findByRole('region', { name: 'Flashcard' })).toBeInTheDocument();
   });
 
+  it('holds a supported copy miss until Next even though the server has advanced', async () => {
+    const api = fakeApi();
+    api.open.mockResolvedValue(openWith({ ...copy, source: 'typing-recovery' }));
+    api.respond.mockResolvedValue({ ok: true, status: 200, data: { result: { correct: false, answer: '가위' }, item: stream, progress } });
+    renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api} />);
+    const field = await screen.findByLabelText('Your answer');
+    fireEvent.change(field, { target: { value: '가' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(await screen.findByTestId('wl-result')).toHaveTextContent('가위');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+    expect(await screen.findByRole('region', { name: 'Flashcard' })).toBeVisible();
+  });
+
   it('a copy mismatch keeps the copy item and says try again', async () => {
     const api = fakeApi();
     api.open.mockResolvedValue(openWith(copy));

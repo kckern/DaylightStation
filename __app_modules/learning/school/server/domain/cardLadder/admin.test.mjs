@@ -4,7 +4,7 @@ import { applyGraded, emptyWordV3 } from "./mastery.mjs";
 import { newAllowance, planNextRound } from "./rounds.mjs";
 import { addDays } from "../termVerdict.mjs";
 import { emptyDay } from "./statusV3.mjs";
-import { markMastered, typedAnswers } from "./admin.mjs";
+import { markMastered, typedAnswers, daySummary, dayAnswers } from "./admin.mjs";
 
 const D = '2026-09-22';
 const SET = { round: { size: 5, maxPasses: 3 }, batch: { newPerDay: 4, workingSet: 7 } };
@@ -74,4 +74,19 @@ describe('typedAnswers (a day file\'s judged typed answers)', () => {
       { day: D, itemId: 'rc:mul', at: 'a5', wordId: 'mul', task: '1.4', source: 'recheck', typed: '무', correct: true, score: 6, judge: 'distance', match: null, reason: null, regraded: null },
     ]);
   });
+});
+
+it('shows supported recovery practice in the day detail and reserves grading and regrading for the independent check', () => {
+  const day = emptyDay(D);
+  const rec = { wordId: 'pul', task: '1.4', response: { typed: '풀' }, result: { correct: false } };
+  day.items = {
+    'recovery:pul:copy': { ...rec, task: null, source: 'typing-recovery' },
+    'recovery:pul:audio': { ...rec, source: 'typing-recovery' },
+    'recovery:mul:followup': { ...rec, wordId: 'mul', source: 'recheck', result: { correct: true } },
+  };
+  expect(daySummary(day)).toMatchObject({ answered: 3, graded: 1, correct: 1, missedWords: [] });
+  expect(typedAnswers(day).map(r => r.wordId)).toEqual(['mul']);
+  expect(dayAnswers(day).map(r => [r.kind, r.step, r.correct])).toEqual([
+    ['typing-recovery', 'copy', null], ['typing-recovery', 'audio', null], ['recheck', 'followup', true],
+  ]);
 });

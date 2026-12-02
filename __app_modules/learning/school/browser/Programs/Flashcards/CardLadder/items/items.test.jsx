@@ -166,6 +166,27 @@ describe('TypedItem', () => {
     expect(onRespond).toHaveBeenCalledWith({ typed: '가위' });
   });
 
+  it('reveals the answer on a supported audio give-up', () => {
+    const shared = { langs, resolveAssetUrl: x => x, onRespond: vi.fn(), onContinue: vi.fn() };
+    const copy = { id: 'recovery:gawi:copy', type: 'copy', source: 'typing-recovery', word };
+    const audio = { id: 'recovery:gawi:audio', type: 'typed', task: '1.4', source: 'typing-recovery', assets: { audio: 'aud' } };
+    const view = render(<TypedItem key={copy.id} item={copy} mode="copy" {...shared} />);
+    expect(screen.getByText('가위')).toBeVisible();
+    view.rerender(<TypedItem key={audio.id} item={audio} mode="graded" {...shared} />);
+    expect(screen.queryByText('가위')).toBeNull();
+    expect(screen.queryByText('Scissors')).toBeNull();
+    expect(screen.getByRole('button', { name: /listen/i })).toBeVisible();
+    const field = screen.getByRole('textbox');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(shared.onRespond).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: String.fromCharCode(92), code: 'Backslash' });
+    expect(shared.onRespond.mock.calls).toEqual([[{ typed: '' }]]);
+    view.rerender(<TypedItem key={audio.id} item={audio} mode="graded" {...shared} result={{ correct: false, dontKnow: true, answer: '가위', audio: 'aud' }} />);
+    expect(screen.getByRole('status')).toHaveTextContent("Here's the answer");
+    expect(screen.getByText('가위')).toBeVisible();
+    expect(screen.getByRole('button', { name: /next/i })).toBeEnabled();
+  });
+
   it('a graded 1.4 dictation sign-off plays the term audio on show, offers Listen, shows no cue, and submits for judging', () => {
     playClip.mockClear();
     const onRespond = vi.fn();

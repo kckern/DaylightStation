@@ -122,8 +122,15 @@ export function dayStats(dayFile, settings) {
     for (const id of round.quiz?.failed ?? []) { failedByPile[pileOf(round, id)] += 1; quizzed += 1; }
   }
   const answered = Object.values(dayFile.rechecks?.answered ?? {});
-  // Dictation (spec 2026-11-06) is drilled apart from the ladder: its attempts never tune it.
-  const items = Object.entries(dayFile.items ?? {}).filter(([, item]) => item?.source !== 'dictation');
+  // Weekly dictation and supported practice do not grade the daily ladder.
+  const items = Object.entries(dayFile.items ?? {}).filter(([, item]) => item?.source !== 'dictation' && item?.source !== 'typing-recovery');
+  // The ordinary recheck answer is keyed by word and retains its recognition
+  // grade. The independent answer has its own durable item ID per word/day.
+  for (const [id, item] of items) {
+    if (item?.source === 'recheck' && item.task === '1.4' && id === `recovery:${item.wordId}:followup` && typeof item.result?.correct === 'boolean') {
+      answered.push(item.result);
+    }
+  }
   const typedScores = items.map(([, item]) => typedScoreOf(item, dayFile, settings)).filter((score) => typeof score === 'number');
   const activeMs = dayFile.activeMs ?? 0;
   // Time spent after the credit (practice, Learn more) says nothing about the

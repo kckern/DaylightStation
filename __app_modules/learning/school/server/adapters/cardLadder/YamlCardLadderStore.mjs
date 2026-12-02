@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  copyDirectoryOnce, dirExists, listDirs, listYamlFiles, resolveYamlPath, saveYamlToPathAtomic,
+  copyDirectoryOnce, dirExists, fileSignature, listDirs, listYamlFiles, resolveYamlPath, saveYamlToPathAtomic,
 } from '#system/utils/FileIO.mjs';
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
 import { DomainInvariantError } from '#domains/core/errors/index.mjs';
@@ -9,9 +9,19 @@ import {
   DAY_SCHEMA, SLUG, STATUS_SCHEMA_V3, TUNING_FILE_SCHEMA, TUNING_HISTORY_KEEP, emptyDay, emptyStatusV3, emptyTuning, isDaySchema, isStatusV3Schema,
   migrateStatusV2, normalizeStatusV3,
 } from "../../domain/cardLadder/index.mjs";
+import { normalizeTypingRecovery } from '../../domain/cardLadder/typingRecovery.mjs';
 import { schoolYamlParseCache } from '../persistence/yamlParseCache.mjs';
 
 const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const pendingWordWrites = (dayFile) => {
+  const writes = dayFile.typingRecovery?.pendingWordWrites;
+  // Earlier day files stored the single word directly under the item ID.
+  return Object.entries(isMap(writes) ? writes : {}).flatMap(([itemId, saved]) =>
+    (Array.isArray(saved) ? saved : [saved]).map(write => [itemId, write]));
+};
+const withoutPendingWrites = (dayFile) => ({
+  ...dayFile, typingRecovery: { ...dayFile.typingRecovery, pendingWordWrites: {} },
+});
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // A hand-edited, unquoted `2026-09-21` loads as a Date; days are strings.
 const dayString = (value) => {
@@ -39,6 +49,9 @@ const LEGACY_STORE_DIR = 'word-ladder';
  */
 export class YamlCardLadderStore {
   #configService; #logger; #migrate;
+  // Day writes are atomic renames. While the directory is unchanged, only
+  // retry days whose journal could not be read or published.
+  #dayRecoveryChecks = new Map();
   constructor({ configService, logger = console, migrate = true } = {}) {
     if (typeof configService?.getUserDir !== 'function') {
       throw new InfrastructureError('YamlCardLadderStore requires configService.getUserDir()', { code: 'MISSING_DEPENDENCY' });
@@ -66,6 +79,7 @@ export class YamlCardLadderStore {
     const view = this.#migrate
       ? new YamlCardLadderStore({ configService: this.#configService, logger: this.#logger, migrate: false })
       : this;
+    view.#dayRecoveryChecks = this.#dayRecoveryChecks;
     return {
       readStatus: (userId, pkg) => view.readStatus(userId, pkg),
       readDay: (userId, pkg, day) => view.readDay(userId, pkg, day),
@@ -78,10 +92,11 @@ export class YamlCardLadderStore {
     };
   }
   #load(base, parse, empty, context) {
-    if (!resolveYamlPath(base)) return { state: 'missing', value: empty() };
     try {
+      const file = resolveYamlPath(base);
+      if (!file) return { state: 'missing', value: empty() };
       // Parsed once per change of the file (School's parse cache).
-      const raw = schoolYamlParseCache.loadSync(base);
+      const raw = schoolYamlParseCache.readSync(file, { shared: true });
       return { state: 'ok', value: raw == null ? empty() : parse(raw) };
     } catch (error) {
       // One event for every file kind (`kind: status | day | tuning`).
@@ -93,8 +108,12 @@ export class YamlCardLadderStore {
     const dir = this.#dir(userId, pkg);
     if (!dir) return { state: 'missing', value: emptyStatusV3(), file: null };
     const loaded = this.#load(path.join(dir, 'status'), (raw) => {
-      if (isStatusV3Schema(raw.schema) && isMap(raw.words)) return normalizeStatusV3(raw);
-      return migrateStatusV2(raw);
+      if (!isStatusV3Schema(raw.schema) || !isMap(raw.words)) return migrateStatusV2(raw);
+      const status = normalizeStatusV3(raw);
+      for (const [wordId, word] of Object.entries(status.words)) {
+        if (isMap(word)) status.words[wordId] = { ...word, typingRecovery: normalizeTypingRecovery(word.typingRecovery) };
+      }
+      return status;
     }, emptyStatusV3, { learnerId: userId, package: pkg, file: 'status', kind: 'status' });
     return { ...loaded, file: path.join(dir, 'status.yml') };
   }
@@ -106,7 +125,7 @@ export class YamlCardLadderStore {
       if (!isDaySchema(raw.schema)) throw new Error('invalid day shape');
       return { ...emptyDay(day), ...raw, schema: DAY_SCHEMA };
     }, () => emptyDay(day), { learnerId: userId, package: pkg, file: `days/${day}`, kind: 'day' });
-    return { ...loaded, file: path.join(dir, 'days', `${day}.yml`) };
+    return { ...loaded, day, file: path.join(dir, 'days', `${day}.yml`) };
   }
   #tuning(userId, pkg) {
     const dir = this.#dir(userId, pkg);
@@ -188,11 +207,88 @@ export class YamlCardLadderStore {
     if (!dir) return [];
     return listYamlFiles(path.join(dir, 'days')).filter((name) => DAY.test(name)).sort();
   }
-  readStatus(userId, pkg) { return structuredClone(this.#status(userId, pkg).value); }
-  readDay(userId, pkg, day) { return structuredClone(this.#day(userId, pkg, day).value); }
-  transact(userId, pkg, day, fn) {
+  /**
+   * Repair a response committed to a day file before status publication.
+   * The whole-word comparison also protects teacher changes made since then.
+   * The read-only view projects the repaired status without publishing it.
+   */
+  #reconcile(userId, pkg, currentDay = null) {
     const status = this.#status(userId, pkg);
+    if (!status.file || status.state === 'corrupt') return status;
+    const daysDir = path.join(path.dirname(status.file), 'days');
+    const signature = fileSignature(daysDir);
+    const checked = this.#dayRecoveryChecks.get(daysDir);
+    let days = [];
+    let historyChecked = Boolean(signature);
+    if (historyChecked) {
+      try {
+        days = checked?.signature === signature ? checked.retryDays : this.listDays(userId, pkg);
+      } catch (error) {
+        historyChecked = false;
+        this.#logger.warn?.('school.card-ladder.recovery-days-unreadable', { learnerId: userId, package: pkg, error: error.message });
+      }
+    }
+    if (!historyChecked) this.#dayRecoveryChecks.delete(daysDir);
+    // A specific day can be readable even when directory listing fails.
+    // Its saved responses must be applied before a transaction overwrites it.
+    if (currentDay && pendingWordWrites(currentDay.value).length && !days.includes(currentDay.day)) {
+      days = [...days, currentDay.day].sort();
+    }
+
+    let words = status.value.words;
+    const completed = [];
+    const retryDays = [];
+    for (const day of days) {
+      const dayFile = currentDay?.day === day ? currentDay : this.#day(userId, pkg, day);
+      if (dayFile.state !== 'ok') {
+        retryDays.push(day);
+        continue;
+      }
+      const pending = pendingWordWrites(dayFile.value);
+      if (!pending.length) continue;
+      if (!this.#migrate) retryDays.push(day);
+      for (const [itemId, write] of pending) {
+        const { wordId, before, after } = write ?? {};
+        if (typeof wordId !== 'string' || (before !== null && !isMap(before)) || !isMap(after)) {
+          this.#logger.warn?.('school.card-ladder.recovery-write-invalid', { learnerId: userId, package: pkg, day, itemId });
+          continue;
+        }
+        const current = Object.hasOwn(words, wordId) ? words[wordId] : null;
+        if (isDeepStrictEqual(current, after)) continue;
+        if (isDeepStrictEqual(current, before)) {
+          words = { ...words, [wordId]: after };
+        } else {
+          this.#logger.warn?.('school.card-ladder.recovery-write-superseded', { learnerId: userId, package: pkg, day, itemId, wordId });
+        }
+      }
+      completed.push(dayFile);
+    }
+
+    const changed = words !== status.value.words;
+    if (changed) status.value = { ...status.value, words };
+    if (this.#migrate && completed.length) {
+      if (changed) saveYamlToPathAtomic(status.file, status.value, { noRefs: true });
+      for (const dayFile of completed) {
+        const settledDay = withoutPendingWrites(dayFile.value);
+        saveYamlToPathAtomic(dayFile.file, settledDay, { noRefs: true });
+        dayFile.value = settledDay;
+      }
+    }
+    if (historyChecked) this.#dayRecoveryChecks.set(daysDir, {
+      signature: this.#migrate && completed.length ? fileSignature(daysDir) : signature,
+      retryDays,
+    });
+    return status;
+  }
+  readStatus(userId, pkg) { return structuredClone(this.#reconcile(userId, pkg).value); }
+  readDay(userId, pkg, day) {
     const dayFile = this.#day(userId, pkg, day);
+    if (this.#migrate && pendingWordWrites(dayFile.value).length) this.#reconcile(userId, pkg, dayFile);
+    return structuredClone(dayFile.value);
+  }
+  transact(userId, pkg, day, fn) {
+    const dayFile = this.#day(userId, pkg, day);
+    const status = this.#reconcile(userId, pkg, dayFile);
     if (!status.file || !dayFile.file) throw new InfrastructureError(`cannot resolve card-ladder files for ${userId}`, { code: 'UNKNOWN_USER' });
     if (status.state === 'corrupt' || dayFile.state === 'corrupt') {
       throw new DomainInvariantError(`card-ladder status for '${userId}' is corrupt — refusing to overwrite it`, { code: 'CARD_LADDER_STATUS_CORRUPT' });
@@ -202,11 +298,21 @@ export class YamlCardLadderStore {
     // A day file exists only once the learner opened that day (`listDays` is
     // their study days): a status-only change on a day with no file — a
     // grown-up's word control, a teacher fold — must not create an empty one.
+    const daysDir = path.dirname(dayFile.file);
+    const checked = this.#dayRecoveryChecks.get(daysDir);
+    this.#dayRecoveryChecks.delete(daysDir);
     if (dayFile.state !== 'missing' || !isDeepStrictEqual(next.dayFile, dayFile.value)) {
       saveYamlToPathAtomic(dayFile.file, next.dayFile, { noRefs: true });
     }
     saveYamlToPathAtomic(status.file, next.status, { noRefs: true });
-    return structuredClone(next);
+    const pending = pendingWordWrites(next.dayFile);
+    const settledDay = pending.length ? withoutPendingWrites(next.dayFile) : next.dayFile;
+    if (pending.length) saveYamlToPathAtomic(dayFile.file, settledDay, { noRefs: true });
+    if (checked) this.#dayRecoveryChecks.set(daysDir, {
+      signature: fileSignature(daysDir),
+      retryDays: checked.retryDays.filter(retryDay => retryDay !== day),
+    });
+    return structuredClone({ ...next, dayFile: settledDay });
   }
 }
 export default YamlCardLadderStore;

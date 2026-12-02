@@ -8,16 +8,20 @@
  * summary shows once and then the practice menu (spec §6); only a practice
  * Quiz me grades, exactly like a round's verify.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { DomainInvariantError, ValidationError } from '#domains/core/errors/index.mjs';
 import { hashString, seededShuffle } from "./checkItem.mjs";
-import { PILES, applyGraded, applySort, emptyWordV3, introduce, isDue, isExcluded, markMatched, readyForSignOff } from "./mastery.mjs";
+import { PILES, TYPED_TASKS, applyGraded, applySort, emptyWordV3, introduce, isDue, isExcluded, markMatched, readyForSignOff } from "./mastery.mjs";
 import { channelFor, cueFor, pickMeaningChoices, pickTermChoices } from "./choices.mjs";
-import { extraNewWords, newAllowance, planNextRound } from "./rounds.mjs";
+import { ESTIMATE_MS, extraNewWords, newAllowance, planNextRound } from "./rounds.mjs";
 import { answersMatch } from "./scriptRules.mjs";
 import { drillSteps, matchBoard, tilesFor } from "./drill.mjs";
 import { PRACTICE_MODES, VERIFY_TASKS, buildPractice } from "./practice.mjs";
 import { SEE_AND_TYPE_PRACTICE_MODES, SEE_AND_TYPE_TASK, isSeeAndType } from "./seeAndType.mjs";
 import { BLIND_PASSES_TO_FINISH, applyDictationAttempt, nextDictationWord } from "./dictation.mjs";
+
+import { pilotAppliesToDay, queueTypingRecovery, recoveryDay, recoveryOutcome, selectRecoveryItem, supportSlot } from './typingRecovery.mjs';
+import { addDays } from '../termVerdict.mjs';
 
 const IDLE_CAP_MS = 45000;
 const NOT_YET_GAP = 2;
@@ -38,8 +42,9 @@ export function addActiveTime(dayFile, atMs) {
   return next;
 }
 
-export function openDay({ status, dayFile, day, deckId, pool, settings, learnerId, at, media = {}, capabilities = null, lexicon = null }) {
+export function openDay({ status, dayFile, day, deckId, pool, settings, learnerId, at, media = {}, capabilities = null, lexicon = null, typingRecoveryEnabled = false }) {
   if (typeof at !== 'string' || at.length === 0) throw new ValidationError('at is required');
+  typingRecoveryEnabled = pilotAppliesToDay(typingRecoveryEnabled, dayFile);
   const nextStatus = clone(status);
   if (!nextStatus.decksSeen.includes(deckId)) nextStatus.decksSeen.push(deckId);
   const nextDay = clone(dayFile);
@@ -49,8 +54,15 @@ export function openDay({ status, dayFile, day, deckId, pool, settings, learnerI
   nextDay.practiceRuns ??= 0;
   nextDay.summarySeen ??= false;
   nextDay.capabilities = { microphone: capabilities?.microphone === true };
+  const ctx = { status: nextStatus, dayFile: nextDay, day, pool, settings, learnerId, media, typingRecoveryEnabled, ...(lexicon ? { lexicon } : {}) };
+  if (typingRecoveryEnabled) {
+    recoveryDay(nextDay);
+    for (const [id, word] of Object.entries(nextStatus.words)) {
+      if (word.typingRecovery && unavailableWord(ctx, id)) word.typingRecovery = null;
+    }
+  }
   if (!nextDay.atOpen) {
-    const due = Object.entries(nextStatus.words).filter(([, word]) => isDue(word, day)).map(([id]) => id).sort();
+    const due = Object.entries(nextStatus.words).filter(([id, word]) => isDue(word, day) && ordinaryRecheckAllowed(ctx, id)).map(([id]) => id).sort();
     nextDay.atOpen = {
       dueRechecks: due,
       tricky: Object.entries(nextStatus.words).filter(([, word]) => word.tricky && !isExcluded(word)).map(([id]) => id).sort(),
@@ -69,11 +81,14 @@ export function openDay({ status, dayFile, day, deckId, pool, settings, learnerI
   // stale plan behind.
   const last = nextDay.rounds.at(-1);
   if (last && last.phase !== 'done' && !roundTouched(nextDay, last)) nextDay.rounds.pop();
-  const ctx = { status: nextStatus, dayFile: nextDay, day, pool, settings, learnerId, media, ...(lexicon ? { lexicon } : {}) };
+  else if (typingRecoveryEnabled && carryNeedsRepair(ctx, last)) repairCarryRound(ctx, last);
+  if (typingRecoveryEnabled && dayFile.atOpen) {
+    nextDay.rechecks.order = nextDay.rechecks.order.filter(id => nextDay.rechecks.answered[id] || ordinaryRecheckAllowed(ctx, id));
+  }
   // A day with nothing to do (everything mastered and not due, or the cap
   // already spent) is credited here — `respond` would never run to do it.
   if (!nextDay.doneAt) settleDay(ctx, at);
-  return { status: nextStatus, dayFile: nextDay };
+  return { status: nextStatus, dayFile: nextDay, typingRecoveryEnabled };
 }
 
 /**
@@ -96,6 +111,73 @@ export function excludeWordFromDay(dayFile, wordId, settle = null) {
   return next;
 }
 
+function unavailableWord(ctx, id) {
+  return !hasEntry(ctx, id) || isExcluded(ctx.status.words[id]);
+}
+
+function carryNeedsRepair(ctx, round) {
+  return round?.kind === 'carry' && round.phase !== 'done' && (
+    round.words.some(id => unavailableWord(ctx, id))
+    || (round.phase === 'match' && round.match.wordIds.some(id => unavailableWord(ctx, id)))
+  );
+}
+
+/** Keep the answered quiz prefix and never give a removed prompt's ID to another card. */
+function repairCarryRound(ctx, round) {
+  const keep = id => !unavailableWord(ctx, id);
+  round.words = round.words.filter(keep);
+  if (round.phase === 'stream') {
+    if (!keep(round.stream.queue[0])) round.stream.views++;
+    round.stream.queue = round.stream.queue.filter(keep);
+    round.stream.undo = null;
+    endStreamIfDone(ctx, round);
+  } else if (round.phase === 'quiz') {
+    const quiz = round.quiz;
+    while (quiz.index < quiz.queue.length && !keep(quiz.queue[quiz.index].wordId)) quiz.index++;
+    quiz.queue = [...quiz.queue.slice(0, quiz.index), ...quiz.queue.slice(quiz.index).filter(task => keep(task.wordId))];
+    if (quiz.index === quiz.queue.length) afterQuiz(ctx, round);
+  } else if (round.phase === 'match') {
+    round.match.wordIds = round.match.wordIds.filter(keep);
+    if (round.match.wordIds.length < 2) endRound(ctx, round);
+  } else if (round.phase === 'offer' && !keep(round.offer.wordId)) {
+    finishRound(ctx, round);
+  }
+}
+
+/** A live lexicon or enrollment edit can invalidate a plan between requests. */
+export function needsRecoveryReconciliation(ctx) {
+  return ctx.typingRecoveryEnabled && (
+    carryNeedsRepair(ctx, openRound(ctx))
+    || Object.entries(ctx.status.words).some(([id, word]) => word.typingRecovery && unavailableWord(ctx, id))
+    || ctx.dayFile.rechecks.order.some(id => !ctx.dayFile.rechecks.answered[id] && !ordinaryRecheckAllowed(ctx, id))
+  );
+}
+
+// A recognition pass banked on an earlier day leaves just the audio prompt.
+function ordinaryRecheckAllowed(ctx, id) {
+  if (!ctx.typingRecoveryEnabled) return true;
+  const word = ctx.status.words[id];
+  if (unavailableWord(ctx, id)) return false;
+  const recovery = word?.typingRecovery;
+  return !(recovery?.phase === 'followup' && recovery.recognitionPassedDay
+    && readyForSignOff(word) && ctx.media?.[id]?.audio === true);
+}
+
+export function nextTypingRecoveryItem(ctx) {
+  if (!ctx.typingRecoveryEnabled || ctx.dayFile.doneAt || remainingMs(ctx) < ESTIMATE_MS.recheckTyped) return null;
+  return selectRecoveryItem(ctx);
+}
+
+/** Called when the service hands the prompt to a learner, including an unanswered prompt. */
+export function recordTypingRecoveryServed(ctx, item) {
+  if (!ctx.typingRecoveryEnabled || item?.id !== `recovery:${item?.wordId}:followup`) return ctx.dayFile;
+  const recovery = ctx.status.words[item.wordId]?.typingRecovery;
+  if (recovery?.phase !== 'followup' || ctx.dayFile.typingRecovery?.outcomes.some(e => e.kind === 'served' && e.itemId === item.id)) return ctx.dayFile;
+  const dayFile = clone(ctx.dayFile);
+  recoveryDay(dayFile).outcomes.push(recoveryOutcome(item, ctx.day, recovery, 'served', 'served'));
+  return dayFile;
+}
+
 function hasPendingRecheck(dayFile) {
   return dayFile.rechecks.order.some((id) => !dayFile.rechecks.answered[id]);
 }
@@ -110,6 +192,11 @@ function settleDay(ctx, at) {
   if (ctx.dayFile.doneAt) return;
   if (openRound(ctx) || openDrill(ctx)) return;
   if (!hasPendingRecheck(ctx.dayFile)) {
+    const recovery = nextTypingRecoveryItem(ctx);
+    if (recovery) {
+      if (recovery.source === 'typing-recovery') supportSlot(ctx.dayFile, recovery);
+      return;
+    }
     if (maybeStartTrickyDrill(ctx)) return;
     const upcoming = nextRound(ctx);
     if (upcoming) { ctx.dayFile.rounds.push(upcoming); return; }
@@ -129,11 +216,14 @@ function roundTouched(dayFile, round) {
 // stage ≥ 1) is typed — 3.3 from the cue, or 1.4 dictation from the term audio
 // when there is some, alternating per word from a side seeded by the word id.
 // Every other recheck is recognition: 2.2 and 3.1 alternate the same way.
-function recheckTask(word, wordId, media = {}, seeAndType = false) {
+function recheckTask(word, wordId, media = {}, seeAndType = false, typingRecoveryEnabled = false) {
   if (seeAndType) return SEE_AND_TYPE_TASK;
   const n = (word.rechecks ?? 0) + 1;
   const side = (n + hashString(wordId)) % 2 === 0;
-  if (readyForSignOff(word)) return media.audio === true && !side ? '1.4' : '3.3';
+  if (readyForSignOff(word)) {
+    if (!typingRecoveryEnabled) return media.audio === true && !side ? '1.4' : '3.3';
+    if (!word.typingRecovery && media.audio === true) return word.typedSignedOff && side ? '3.3' : '1.4';
+  }
   return side ? '2.2' : '3.1';
 }
 
@@ -210,6 +300,11 @@ function newDrill(ctx, wordId, source) {
   };
 }
 
+function hasRecoveryPractice(ctx, id) {
+  return ctx.typingRecoveryEnabled && (ctx.status.words[id]?.typingRecovery
+    || ctx.dayFile.typingRecovery?.slots.some(slot => slot.wordId === id));
+}
+
 // Spec §4 Order 2: up to drill.perSitting tricky words per study day, oldest
 // tricky first, from the at-open snapshot, only while the drill estimate fits.
 function maybeStartTrickyDrill(ctx) {
@@ -222,7 +317,7 @@ function maybeStartTrickyDrill(ctx) {
   if (remainingMs(ctx) < DRILL_MS) return false;
   const since = (id) => String(wordOf(ctx.status, id).trickySince ?? '');
   const candidates = (ctx.dayFile.atOpen?.tricky ?? [])
-    .filter((id) => hasEntry(ctx, id) && wordOf(ctx.status, id).tricky && !isExcluded(wordOf(ctx.status, id)) && !drills.some((drill) => drill.wordId === id))
+    .filter((id) => !hasRecoveryPractice(ctx, id) && hasEntry(ctx, id) && wordOf(ctx.status, id).tricky && !isExcluded(wordOf(ctx.status, id)) && !drills.some((drill) => drill.wordId === id))
     .sort((a, b) => since(a).localeCompare(since(b)) || a.localeCompare(b));
   if (!candidates.length) return false;
   drills.push(newDrill(ctx, candidates[0], 'tricky'));
@@ -299,10 +394,11 @@ function openRound(ctx) {
 
 function nextRound(ctx) {
   if (remainingMs(ctx) <= 0) return null;
-  const pool = ctx.pool.filter((id) => wordOf(ctx.status, id).state === 'new' && !isExcluded(wordOf(ctx.status, id)));
+  const pool = ctx.pool.filter((id) => wordOf(ctx.status, id).state === 'new' && !isExcluded(wordOf(ctx.status, id)) && (!ctx.typingRecoveryEnabled || hasEntry(ctx, id)));
   const planned = planNextRound({
     words: ctx.status.words, pool, day: ctx.day, roundedToday: roundedToday(ctx.dayFile),
     settings: ctx.settings, remainingMs: remainingMs(ctx), roundNumber: ctx.dayFile.rounds.length + 1,
+    canCarry: ctx.typingRecoveryEnabled ? id => hasEntry(ctx, id) : undefined,
   });
   return planned ? roundFrom(ctx, planned) : null;
 }
@@ -426,7 +522,9 @@ export function currentItem(ctx) {
   const early = !ctx.dayFile.doneAt ? openPractice(ctx) : null;
   if (early) return practiceItem(ctx, early);
   const pending = ctx.dayFile.rechecks.order.find((id) => !ctx.dayFile.rechecks.answered[id]);
-  if (pending) return gradedItem(ctx, `rc:${pending}`, pending, recheckTask(wordOf(ctx.status, pending), pending, ctx.media?.[pending], isSeeAndType(ctx.lexicon)), 'recheck');
+  if (pending) return gradedItem(ctx, `rc:${pending}`, pending, recheckTask(wordOf(ctx.status, pending), pending, ctx.media?.[pending], isSeeAndType(ctx.lexicon), ctx.typingRecoveryEnabled), 'recheck');
+  const recovery = nextTypingRecoveryItem(ctx);
+  if (recovery) return recovery;
   const drill = openDrill(ctx);
   if (drill) return drillItem(ctx, drill);
   const round = openRound(ctx);
@@ -771,7 +869,7 @@ function startQuiz(ctx, round, { quizNow = false } = {}) {
 function offerFor(ctx, round) {
   if (round.offerSettled || remainingMs(ctx) < DRILL_MS) return null;
   const ranked = round.words
-    .filter((id) => round.stream.latest[id] === 'notYet' && !round.quiz.passed.includes(id) && !isExcluded(wordOf(ctx.status, id)) && hasEntry(ctx, id))
+    .filter((id) => !hasRecoveryPractice(ctx, id) && round.stream.latest[id] === 'notYet' && !round.quiz.passed.includes(id) && !isExcluded(wordOf(ctx.status, id)) && hasEntry(ctx, id))
     .map((id) => [id, round.stream.notYetCount?.[id] ?? 1])
     .sort(([a, x], [b, y]) => (y - x) || a.localeCompare(b));
   return ranked[0]?.[0] ?? null;
@@ -1018,13 +1116,15 @@ function gradedRecord(item, response, result, verdict) {
  * `transitions` lists every word whose state or stage this answer changed, and
  * `graded` is the graded record (or null). A replayed item reports neither.
  */
-export function respond(inputCtx, itemId, response = {}, { at, verdict = null } = {}) {
+export function respond(inputCtx, itemId, response = {}, { at, verdict = null, presentedActiveMs = inputCtx.dayFile.activeMs } = {}) {
   if (typeof at !== 'string' || at.length === 0) throw new ValidationError('at is required');
   if (inputCtx.dayFile.items[itemId]) {
     return { status: inputCtx.status, dayFile: inputCtx.dayFile, result: inputCtx.dayFile.items[itemId].result, transitions: [], graded: null };
   }
   const ctx = { ...inputCtx, status: clone(inputCtx.status), dayFile: clone(inputCtx.dayFile) };
-  const item = currentItem(ctx);
+  // The service charges the time spent answering before this reducer runs.
+  // Validate the item using its presentation budget, then settle with the charged time.
+  const item = currentItem({ ...ctx, dayFile: { ...ctx.dayFile, activeMs: presentedActiveMs } });
   if (item.id !== itemId) throw new ValidationError('stale item');
   validateResponse(item, response);
   if (item.type === 'dictation-ready') {
@@ -1040,6 +1140,14 @@ export function respond(inputCtx, itemId, response = {}, { at, verdict = null } 
   }
   if (item.source === 'dictation') return { ...respondDictation(ctx, item, itemId, response, at), transitions: [], graded: null };
   const out = applyResponse(ctx, item, itemId, response, { at, verdict });
+  if (ctx.typingRecoveryEnabled) {
+    const writes = [];
+    for (const [wordId, after] of Object.entries(out.status.words)) {
+      const before = inputCtx.status.words[wordId] ?? null;
+      if (!isDeepStrictEqual(before, after)) writes.push({ wordId, before, after });
+    }
+    if (writes.length) recoveryDay(out.dayFile).pendingWordWrites[itemId] = writes;
+  }
   return {
     ...out,
     transitions: wordTransitions(inputCtx.status.words, out.status.words, transitionSource(item)),
@@ -1065,6 +1173,62 @@ function itemMeta(item, verdict) {
   return meta;
 }
 
+function respondSupported(ctx, item, response) {
+  const term = ctx.lexicon.entries.get(item.wordId).term;
+  const copy = item.type === 'copy';
+  const result = gaveUp(response) ? gaveUpResult(term, copy)
+    : { correct: answersMatch(response.typed, term, ctx.lexicon.targetScript), answer: term };
+  const before = ctx.status.words[item.wordId];
+  const slot = supportSlot(ctx.dayFile, item);
+  slot.step = copy && result.correct ? 'audio' : 'done';
+  const done = slot.step === 'done';
+  const recovery = { ...before.typingRecovery, supportedDay: ctx.day, phase: done ? 'followup' : 'support' };
+  const after = { ...before, typingRecovery: recovery };
+  // Even a word that waited several days for support owes recognition on the
+  // next study day. A Familiar word re-enters through its normal carry round.
+  if (done && before.state === 'mastered') after.dueDay = addDays(ctx.day, 1);
+  const log = recoveryDay(ctx.dayFile);
+  const outcome = result.skipped ? 'skipped' : result.dontKnow ? 'dont-know' : result.correct ? 'correct' : 'incorrect';
+  log.outcomes.push(recoveryOutcome(item, ctx.day, recovery, copy ? 'copy' : 'audio', outcome));
+  ctx.status.words[item.wordId] = after;
+  return result;
+}
+
+function respondRecheck(ctx, item, response, verdict) {
+  const before = wordOf(ctx.status, item.wordId);
+  const correct = gradedCorrect(ctx, item, response, verdict);
+  const near = !correct && verdict?.near === true;
+  const typed = TYPED_TASKS.includes(item.task);
+  const independent = item.id === `recovery:${item.wordId}:followup`;
+  let word = near ? before : applyGraded(before, { source: 'recheck', correct, day: ctx.day,
+    task: item.task, settings: gradedSettings(ctx.settings) });
+  if (!independent) ctx.dayFile.rechecks.answered[item.wordId] = { task: item.task, correct, ...(near ? { near: true } : {}) };
+  const result = gradedResult(ctx, item, correct, verdict, response);
+  if (ctx.typingRecoveryEnabled) {
+    const log = recoveryDay(ctx.dayFile);
+    const recovery = before.typingRecovery;
+    const outcome = correct ? 'correct' : gaveUp(response) ? 'dont-know' : 'incorrect';
+    if (independent) {
+      log.outcomes.push(recoveryOutcome(item, ctx.day, recovery, 'followup', outcome));
+      if (correct) word = { ...word, typingRecovery: null };
+    }
+    if (typed && !correct) {
+      const order = log.outcomes.filter(e => e.kind === 'origin').length;
+      word = queueTypingRecovery(word, { day: ctx.day, order, task: item.task, outcome });
+      log.outcomes.push(recoveryOutcome(item, ctx.day, word.typingRecovery, 'origin', outcome));
+    } else if (!typed && recovery?.phase === 'followup' && recovery.supportedDay < ctx.day) {
+      if (correct && readyForSignOff(word) && !recovery.recognitionPassedDay) {
+        word = { ...word, typingRecovery: { ...recovery, recognitionPassedDay: ctx.day } };
+        log.outcomes.push(recoveryOutcome(item, ctx.day, recovery, 'eligible', 'correct'));
+      } else if (!correct && recovery.recognitionPassedDay) {
+        word = { ...word, typingRecovery: { ...recovery, recognitionPassedDay: null } };
+      }
+    }
+  }
+  ctx.status.words[item.wordId] = word;
+  return result;
+}
+
 function applyResponse(ctx, item, itemId, response, { at, verdict }) {
   let result = { ok: true };
 
@@ -1079,14 +1243,10 @@ function applyResponse(ctx, item, itemId, response, { at, verdict }) {
     result = stepResult;
   } else if (item.type === 'summary') {
     ctx.dayFile.summarySeen = true;
-  } else if (item.id.startsWith('rc:')) {
-    const correct = gradedCorrect(ctx, item, response, verdict);
-    // A near miss on a spelling card (owner 2026-11-20): not credit, not a drop
-    // back either — the word is left exactly as it was and comes round again.
-    const near = !correct && verdict?.near === true;
-    if (!near) ctx.status.words[item.wordId] = applyGraded(wordOf(ctx.status, item.wordId), { source: 'recheck', correct, day: ctx.day, task: item.task, settings: gradedSettings(ctx.settings) });
-    ctx.dayFile.rechecks.answered[item.wordId] = { task: item.task, correct, ...(near ? { near: true } : {}) };
-    result = gradedResult(ctx, item, correct, verdict, response);
+  } else if (item.source === 'typing-recovery') {
+    result = respondSupported(ctx, item, response);
+  } else if (item.source === 'recheck') {
+    result = respondRecheck(ctx, item, response, verdict);
   } else {
     const round = openRound(ctx);
     if (!round) throw new ValidationError('stale item');

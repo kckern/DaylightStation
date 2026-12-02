@@ -30,9 +30,9 @@ export function carryCandidates(words, day, roundedToday) {
     .map(([id]) => id);
 }
 
-export function planNextRound({ words, pool = [], day, roundedToday = new Set(), settings, remainingMs, roundNumber }) {
+export function planNextRound({ words, pool = [], day, roundedToday = new Set(), settings, remainingMs, roundNumber, canCarry = () => true }) {
   const size = settings.round.size;
-  const carry = carryCandidates(words, day, roundedToday);
+  const carry = carryCandidates(words, day, roundedToday).filter(canCarry);
   const allowance = newAllowance({ words, day, settings });
   const fresh = pool.filter((id) => !roundedToday.has(id) && !isExcluded(words?.[id])).slice(0, allowance);
   const id = `r${roundNumber}`;

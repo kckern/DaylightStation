@@ -38,6 +38,44 @@ describe('CardLadderDaysPanel', () => {
     expect(api.day).not.toHaveBeenCalled();
   });
 
+  it('shows eligible, served, attempted, passed and deferred follow-ups with the observed pass rate', async () => {
+    api.days.mockResolvedValue(ok({ days: [SUMMARY], typingRecovery: {
+      completedDays: 2, eligible: 5, reached: 4, attempted: 3, passed: 2, deferred: 2, dontKnow: 1, incorrect: 0,
+      matchedAudioComparisons: [
+        { priorResult: 'incorrect', followupResult: 'correct', elapsedStudyDays: 1 },
+        { priorResult: 'correct', followupResult: 'dont-know', elapsedStudyDays: 2 },
+      ], englishCueAfterAudio: { attempted: 0, passed: 0 },
+      dailyTimes: [{ day: SUMMARY.day, completed: true, activeMs: SUMMARY.activeMs }],
+    } }));
+    render(<CardLadderDaysPanel learnerId="test-learner" deckId="d" />);
+    const summary = await screen.findByRole('region', { name: 'Typing recovery pilot' });
+    expect(summary).toHaveTextContent('2 of 10 study days completed');
+    expect(summary).toHaveTextContent('5 eligible');
+    expect(summary).toHaveTextContent('4 served');
+    expect(summary).toHaveTextContent('3 attempted');
+    expect(summary).toHaveTextContent('2 passed (67%)');
+    expect(summary).toHaveTextContent('2 deferred');
+    expect(summary).toHaveTextContent('1 Don’t know');
+    expect(summary).toHaveTextContent('0 submitted misses');
+    expect(summary).toHaveTextContent('3 min 27 s');
+    expect(summary).toHaveTextContent('Next study day · 0 of 1 passed before practice, 1 of 1 at follow-up');
+    expect(summary).toHaveTextContent('Later study days · 1 of 1 passed before practice, 0 of 1 at follow-up');
+  });
+
+  it('identifies copy feedback as ungraded practice and the later check as independent audio', async () => {
+    const base = { wordId: 'one', term: '하나', engineCorrect: false, response: { typed: '하' }, answer: '하나' };
+    api.day.mockResolvedValue(ok({ ...DAY, answers: [
+      { ...base, itemId: 'recovery:one:copy', kind: 'typing-recovery', step: 'copy', correct: null },
+      { ...base, itemId: 'recovery:one:followup', kind: 'recheck', step: 'followup', task: '1.4', correct: true },
+    ], recordings: [] }));
+    render(<CardLadderDaysPanel learnerId="test-learner" deckId="d" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Wednesday, Oct 28/ }));
+    const practice = (await screen.findByText('Supported practice · Copy')).closest('li');
+    expect(practice).toHaveTextContent('Correct answer: 하나');
+    expect(within(practice).getByLabelText('Not graded')).toBeInTheDocument();
+    expect(screen.getByText('Recheck · Independent audio follow-up')).toBeInTheDocument();
+  });
+
   it('opens a day into every answer: what was asked, what they did, the verdict and the right answer', async () => {
     render(<CardLadderDaysPanel learnerId="test-learner" deckId="language/korean-3-2/class" title="Korean 3-2" />);
     fireEvent.click(await screen.findByRole('button', { name: /Wednesday, Oct 28/ }));

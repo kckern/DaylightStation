@@ -25,7 +25,9 @@ const PANEL = 'card-ladder-days';
 const VERDICT = { right: '✓', wrong: '✗', ungraded: '—' };
 
 function Answer({ row }) {
+  const supported = row.kind === 'typing-recovery';
   const { section, activity } = describeStep(row);
+  const activityLabel = row.step === 'followup' ? 'Independent audio follow-up' : activity;
   const outcome = outcomeOf(row);
   const typed = typeof row.response?.typed === 'string';
   return (
@@ -35,12 +37,12 @@ function Answer({ row }) {
         <strong>{row.term ?? row.wordId ?? '—'}</strong>
         {row.gloss && <small>{row.gloss}</small>}
       </span>
-      <span className="teacher-ladder-day__step">{section}{activity ? ` · ${activity}` : ''}</span>
+      <span className="teacher-ladder-day__step">{supported ? `Supported practice · ${row.step === 'copy' ? 'Copy' : 'Type from audio'}` : [section, activityLabel].filter(Boolean).join(' · ')}</span>
       <span className="teacher-ladder-day__given">{describeResponse(row.response)}</span>
       <span className="teacher-ladder-day__verdict" aria-label={outcome === 'ungraded' ? 'Not graded' : outcome === 'right' ? 'Right' : 'Wrong'}>
         {VERDICT[outcome]}
       </span>
-      {outcome === 'wrong' && row.answer && <small className="teacher-ladder-day__expected">Correct answer: {row.answer}</small>}
+      {(outcome === 'wrong' || (supported && row.engineCorrect === false)) && row.answer && <small className="teacher-ladder-day__expected">Correct answer: {row.answer}</small>}
       {typed && row.judge && (
         <small className="teacher-ladder-day__judge">
           Judged {row.judge}{row.score != null ? `, ${row.score}/10` : ''}{row.reason ? ` — ${row.reason}` : ''}
@@ -98,6 +100,39 @@ function DayDetail({ learnerId, deckId, day, actorId }) {
   );
 }
 
+function AudioComparison({ label, matches }) {
+  if (!matches.length) return null;
+  const priorPasses = matches.filter(row => row.priorResult === 'correct').length;
+  const laterPasses = matches.filter(row => row.followupResult === 'correct').length;
+  return <p>{label} · {priorPasses} of {matches.length} passed before practice, {laterPasses} of {matches.length} at follow-up</p>;
+}
+
+function TypingRecoverySummary({ report }) {
+  const { completedDays, eligible, reached, attempted, passed, deferred, dontKnow, incorrect,
+    matchedAudioComparisons, englishCueAfterAudio, dailyTimes } = report;
+  return (
+    <section aria-label="Typing recovery pilot">
+      <h3>Typing recovery pilot</h3>
+      <p>{completedDays} of 10 study days completed</p>
+      <p>Independent audio follow-ups · {eligible} eligible · {reached} served · {attempted} attempted · {passed} passed
+        {attempted > 0 && ` (${Math.round(100 * passed / attempted)}%)`} · {deferred} deferred</p>
+      <p>{dontKnow} Don’t know · {incorrect} submitted misses</p>
+      <h4>Same-word audio checks</h4>
+      <AudioComparison label="Next study day" matches={matchedAudioComparisons.filter(row => row.elapsedStudyDays === 1)} />
+      <AudioComparison label="Later study days" matches={matchedAudioComparisons.filter(row => row.elapsedStudyDays > 1)} />
+      <AudioComparison label="Timing unavailable" matches={matchedAudioComparisons.filter(row => !(row.elapsedStudyDays >= 1))} />
+      {!matchedAudioComparisons.length && <p>No comparable earlier audio checks.</p>}
+      <p>English-cue checks after an audio pass · {englishCueAfterAudio.passed} of {englishCueAfterAudio.attempted} passed</p>
+      <details>
+        <summary>Pilot study time</summary>
+        <ul>{dailyTimes.map(row => (
+          <li key={row.day}>{humanDate(row.day) ?? row.day} · {minutesOf(row.activeMs) ?? 'Time unavailable'} · {row.completed ? 'goal met' : 'incomplete'}</li>
+        ))}</ul>
+      </details>
+    </section>
+  );
+}
+
 function DayRow({ summary, open, onToggle, children }) {
   const minutes = minutesOf(summary.activeMs);
   return (
@@ -146,6 +181,7 @@ function Loaded({ learnerId, deckId, title, actorId }) {
     <PanelFrame title={`${title ?? 'Card ladder'} — day by day`} state={record.state} retry={record.retry}
       emptyCopy="No days opened yet for this deck."
       unavailableCopy="Card ladder is not available on this install.">
+      {record.data?.typingRecovery && <TypingRecoverySummary report={record.data.typingRecovery} />}
       <ol className="teacher-ladder-days">
         {(record.data?.days ?? []).map((summary) => (
           <DayRow key={summary.day} summary={summary} open={openDay === summary.day} onToggle={() => toggle(summary.day)}>

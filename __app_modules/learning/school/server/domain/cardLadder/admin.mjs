@@ -56,7 +56,7 @@ function legacyMeta(dayFile, itemId) {
 export function typedAnswers(dayFile) {
   const rows = [];
   for (const [itemId, record] of Object.entries(dayFile?.items ?? {})) {
-    if (typeof record?.response?.typed !== 'string') continue;
+    if (typeof record?.response?.typed !== 'string' || record.source === 'typing-recovery') continue;
     const meta = record.wordId && record.task ? { wordId: record.wordId, task: record.task, source: record.source ?? null } : legacyMeta(dayFile, itemId);
     if (!meta?.wordId || !TYPED_TASKS.includes(meta.task)) continue;
     rows.push({
@@ -88,6 +88,10 @@ function stepFromResponse(response) {
  * step (named by the day's drill plan) · `pN:…` practice.
  */
 function itemKind(dayFile, itemId) {
+  if (dayFile.items[itemId]?.source === 'typing-recovery') {
+    return { kind: 'typing-recovery', step: itemId.endsWith(':copy') ? 'copy' : 'audio' };
+  }
+  if (itemId.startsWith('recovery:') && dayFile.items[itemId]?.source === 'recheck') return { kind: 'recheck', step: 'followup' };
   if (itemId.startsWith('rc:')) return { kind: 'recheck', step: null };
   const intro = /^r\d+:i:[^:]+:([a-z-]+)$/.exec(itemId);
   if (intro) return { kind: 'intro', step: intro[1] };
@@ -119,10 +123,11 @@ export function dayAnswers(dayFile) {
     // Opening the practice menu is navigation, not an answer.
     if (record.response?.menu) continue;
     const legacy = record.wordId ? null : legacyMeta(dayFile, itemId);
-    const kind = itemKind(dayFile, itemId).kind;
-    const step = itemKind(dayFile, itemId).step ?? (kind === 'practice' ? stepFromResponse(record.response) : null);
+    const { kind, step: namedStep } = itemKind(dayFile, itemId);
+    const step = namedStep ?? (kind === 'practice' ? stepFromResponse(record.response) : null);
     const result = record.result ?? {};
     const engineCorrect = typeof result.correct === 'boolean' ? result.correct : null;
+    const effectiveCorrect = typeof record.regraded?.pass === 'boolean' ? record.regraded.pass : engineCorrect;
     rows.push({
       itemId, at: record.at ?? null, kind, step,
       wordId: record.wordId ?? legacy?.wordId ?? null,
@@ -130,7 +135,7 @@ export function dayAnswers(dayFile) {
       source: record.source ?? legacy?.source ?? null,
       response: record.response ?? null,
       // A grown-up's re-grade outranks the engine's verdict; both are kept.
-      correct: typeof record.regraded?.pass === 'boolean' ? record.regraded.pass : engineCorrect,
+      correct: kind === 'typing-recovery' ? null : effectiveCorrect,
       engineCorrect,
       answer: result.answer ?? null,
       score: result.score ?? null,

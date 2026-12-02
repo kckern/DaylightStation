@@ -35,7 +35,7 @@ export function emptyWordV3() {
     state: 'new', stage: null, dueDay: null, missStreak: 0, tricky: false, trickySince: null,
     verifyFailedDay: null, lostMasteredDay: null, notYetCarry: false, introducedDay: null,
     rechecks: 0, lastGraded: null, excluded: false,
-    recognizedCount: 0, matched: false, typedSignedOff: null,
+    recognizedCount: 0, matched: false, typedSignedOff: null, typingRecovery: null,
   };
 }
 

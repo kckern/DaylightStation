@@ -35,6 +35,31 @@ async function walkToGraded(service, opened) {
 }
 
 describe('CardLadderSittingService', () => {
+  it('enables recovery only for the opted-in enrollment', async () => {
+    const userId = 'test-learner';
+    for (const enabled of [true, false]) {
+      const programs = [
+        { programId: 'flashcards', deckId: DECK_OTHER, policy: { mode: 'card-ladder', typingRecovery: !enabled } },
+        { programId: 'flashcards', deckId: DECK, policy: { mode: 'card-ladder', typingRecovery: enabled } },
+      ];
+      const { service } = make({ store: readyStore(0), programs, media: true });
+      const opened = await service.open({ userId, deckId: DECK });
+      expect(opened.item.task).toBe(enabled ? '1.4' : '3.3');
+      expect((await service.get({ userId, sittingId: opened.sittingId })).item).toEqual(opened.item);
+    }
+  });
+
+  it('clears recovery when a teacher excludes a word before the day opens', async () => {
+    const store = readyStore(0);
+    store.s.status.words.gawi.typingRecovery = {
+      phase: 'support', queuedDay: TODAY, queuedOrder: 0, originTask: '1.4', originOutcome: 'incorrect',
+    };
+    const { service } = make({ store, teacherGate: { assert: vi.fn() } });
+    await service.adminExclude({ learnerId: 'test-learner', deckId: DECK, wordId: 'gawi', actorId: 'parent' });
+    expect(store.s.status.words.gawi).toMatchObject({ excluded: true, typingRecovery: null });
+    expect(store.s.days[TODAY].atOpen).toBeNull();
+  });
+
   it('opens a sitting on the first intro flashcard with its word card', async () => {
     const { service } = make();
     const opened = await service.open({ userId: 'test-learner', deckId: DECK });
@@ -1000,6 +1025,22 @@ describe('CardLadderSittingService — grown-up word controls (plan 4 task 4, sp
       answered: 4, graded: 3, correct: 1, missedWords: ['gawi'],
     });
     expect(store.s).toEqual(before);
+  });
+
+  it('keeps the pilot summary when its first ten days fall outside the recent day list', async () => {
+    const store = adminStore();
+    for (let i = 0; i < 72; i++) {
+      const day = new Date(Date.UTC(2026, 6, 1 + i)).toISOString().slice(0, 10);
+      store.s.days[day] = { ...emptyDay(day), doneAt: day + 'T12:00:00Z', activeMs: 1000,
+        ...(i < 10 ? { typingRecovery: { slots: [], outcomes: [] } } : {}) };
+    }
+    store.listDays = () => Object.keys(store.s.days).sort();
+    const { service } = make({ store, teacherGate: gate(), judgementCache: cacheMock() });
+    const report = await service.adminDays(who);
+    expect(report.more).toBe(true);
+    expect(report.days).toHaveLength(60);
+    expect(report.typingRecovery.completedDays).toBe(10);
+    expect(report.typingRecovery.dailyTimes[0].day).toBe('2026-07-01');
   });
 
   it('adminDay gives every answer in order with its word, and the takes kept that day', async () => {
