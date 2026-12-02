@@ -429,8 +429,11 @@ export function buildRequest(device, ports, parsed) {
 
 function tokensPath() {
   if (process.env.DAYLIGHT_ANDROID_TOKENS) return process.env.DAYLIGHT_ANDROID_TOKENS;
-  if (process.env.DAYLIGHT_BASE_PATH) return join(process.env.DAYLIGHT_BASE_PATH, 'data/household/auth/daylight-android.yml');
-  throw new Error('set DAYLIGHT_ANDROID_TOKENS or DAYLIGHT_BASE_PATH to locate the private tokens file');
+  // Legacy location; the tokens now live in Infisical. Run this CLI through
+  // tools/private-from-infisical.sh, which sets DAYLIGHT_ANDROID_TOKENS.
+  const legacy = process.env.DAYLIGHT_BASE_PATH ? join(process.env.DAYLIGHT_BASE_PATH, 'data/household/auth/daylight-android.yml') : null;
+  if (legacy && existsSync(legacy)) return legacy;
+  throw new Error('no tokens file: run through tools/private-from-infisical.sh (it reads the device file from Infisical), or set DAYLIGHT_ANDROID_TOKENS');
 }
 
 /** Removes the token from anything about to be printed: a device, a proxy or an error could echo it. */

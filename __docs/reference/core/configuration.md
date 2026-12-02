@@ -936,13 +936,19 @@ restart; the new token also has to be built into that device's shell.
    host's LAN address, and a reverse proxy in front of it puts its own address in
    the way. Set a broad range at first, log in once (step 5), read the client IP
    of that login in Infisical's audit log (Organization → Audit Logs, event
-   *Universal Auth login*), and narrow the trusted IPs to it.
-2. **Give it a read-only role on one folder.** In the project, Access Control →
-   Roles → Add role, e.g. `daylight-android-reader`: under *Secrets* allow only
-   *Describe* and *Read value*, with conditions `environment` equals `prod` and
-   `secretPath` equals `{infisical-folder}`. No create, edit or delete, no other
-   folder, no other environment. Then Access Control → Machine Identities → Add
-   identity, choose the identity and this role.
+   *Universal Auth login*), and narrow the trusted IPs to it. Audit logs are a
+   paid feature on some plans; with none to read, keep the broad range: the
+   client secret then rests only on the root-only env file, and the identity can
+   read nothing but this project (step 2).
+2. **Give it read-only access to these secrets only.** Custom project roles (a
+   role limited to one folder) need Infisical's Enterprise plan. Without them,
+   keep the secrets in a **dedicated project** that holds nothing else, and add
+   the identity to that project only, with the built-in *Viewer* role (Access
+   Control → Machine Identities → Add identity). Viewer reads every secret in a
+   project, which is why the project must hold only these. Never give the
+   identity Viewer on a shared project. With Enterprise, a custom role allowing
+   only *Describe* and *Read value* on `environment = prod` and `secretPath =
+   {infisical-folder}` can be used instead.
 3. **Write the env file** on `{env.prod_host}` as root, readable by root only:
 
    ```bash
