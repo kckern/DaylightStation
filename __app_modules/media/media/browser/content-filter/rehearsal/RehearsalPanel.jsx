@@ -6,6 +6,7 @@
 // is inside the panel — the Media app has keys of its own.
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Group, Modal, Text } from '@mantine/core';
+import { Button as DsButton } from '@/lib/ui/Button.jsx';
 import { getUser, subscribeToken } from '../../../../../../frontend/src/lib/auth.js';
 import { daylightApiResponse } from '../../../../../../frontend/src/lib/api.mjs';
 import { PublicAuthContext } from '../../../../../../frontend/src/modules/Auth/PublicAuthContext.jsx';
@@ -213,8 +214,8 @@ function RehearsalBody({ deviceId, snapshot, onCommand }) {
             const inHand = row.id === handId;
             return (
               <li key={row.id} className={`cf-rehearsal__row${inHand ? ' is-hand' : ''}`} data-testid={`cf-rehearsal-row-${row.id}`}>
-                <button
-                  type="button"
+                <DsButton
+                  bare
                   className="cf-rehearsal__jump"
                   data-testid={`cf-rehearsal-jump-${row.id}`}
                   aria-current={inHand ? 'true' : undefined}
@@ -223,7 +224,7 @@ function RehearsalBody({ deviceId, snapshot, onCommand }) {
                   <span className="cf-rehearsal__time">{clock(row.in)}</span>
                   <span className="cf-rehearsal__effect">{effectWord(row.effect)}</span>
                   <span className="cf-rehearsal__label">{row.label || row.category || row.kind || 'Part'}</span>
-                </button>
+                </DsButton>
                 <span className="cf-rehearsal__status">
                   {f === 'tv' && <span className="cf-rehearsal__flagged">Flagged on TV</span>}
                   {f === 'redo' && <span className="cf-rehearsal__waiting">Waiting for redo</span>}
