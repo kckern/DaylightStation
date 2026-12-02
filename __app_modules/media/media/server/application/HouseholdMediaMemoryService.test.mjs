@@ -488,3 +488,96 @@ describe('continue listening: text follow-ups (Section N, no legacy, carry-on)',
     expect((await service.carryOn({})).items.map((i) => i.contentId)).toEqual(['readalong:scripture/bom/sebom/99999']);
   });
 });
+
+describe('continue listening: text polish (versions, poems, the cap, the budget)', () => {
+  const R = (contentId, namespaceId, over = {}) => ({ namespaceId, progress: { contentId, playhead: 100, duration: 600, lastPlayed: '2026-10-02 09:00:00', ...over } });
+  function svc(records, { items = {}, lists = {}, containerOf, extra = {} } = {}) {
+    const { deps } = build({ records });
+    deps.contentCatalog.getItem = vi.fn(async (_r, id) => items[id] ?? { id, title: id, metadata: { type: id.startsWith('plex:') ? 'movie' : 'readalong' } });
+    deps.contentCatalog.getList = vi.fn(async (_r, ref) => lists[ref] ?? { items: [] });
+    const textCollections = { containerOf: vi.fn(containerOf) };
+    return { service: new HouseholdMediaMemoryService({ ...deps, textCollections, ...extra }), textCollections, deps };
+  }
+
+  it('one chapter heard in two versions is one row, its listened time counted once', async () => {
+    const { service } = svc([
+      R('readalong:scripture/bom/sebom/34541', 'scriptures', { playhead: 600, duration: 600, listenedSec: 500, lastPlayed: '2026-10-01 09:00:00' }),
+      R('readalong:scripture/bom/rex/34541', 'scriptures', { playhead: 200, duration: 635, listenedSec: 300 }),
+    ], {
+      items: { 'text:scripture/bom/alma': { id: 'text:scripture/bom/alma', title: 'Alma', type: 'book' } },
+      lists: { 'scripture/bom/alma': { items: [
+        { id: 'readalong:scripture/bom/sebom/34540', durationSec: 600, chapter: 31 },
+        { id: 'readalong:scripture/bom/sebom/34541', durationSec: 600, chapter: 32 },
+      ] } },
+      containerOf: async () => 'text:scripture/bom/alma',
+    });
+    const { items } = await service.continueListening({});
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      contentId: 'text:scripture/bom/alma', playContentId: 'readalong:scripture/bom/rex/34541',
+      partTitle: 'Chapter 32', partIndex: 2, partCount: 2, listenedSec: 500,
+    });
+  });
+
+  it('a poem collection is a row', async () => {
+    const { service } = svc([R('readalong:poetry/remedy/02', 'poetry', { playhead: 20, duration: 60, listenedSec: 360 })], {
+      items: { 'text:poem/remedy': { id: 'text:poem/remedy', title: 'Remedy', type: 'series' },
+        'readalong:poetry/remedy/02': { id: 'readalong:poetry/remedy/02', title: 'i thank You God', metadata: { type: 'readalong' } } },
+      lists: { 'poem/remedy': { items: [{ id: 'readalong:poetry/remedy/01', durationSec: 63 }, { id: 'readalong:poetry/remedy/02', durationSec: 60 }] } },
+      containerOf: async () => 'text:poem/remedy',
+    });
+    const { items } = await service.continueListening({});
+    expect(items[0]).toMatchObject({ contentId: 'text:poem/remedy', title: 'Remedy', partTitle: 'i thank You God', partIndex: 2, partCount: 2, textKind: 'poem', type: 'series' });
+  });
+
+  it('looks at 24 text items past the newest 60; the 25th is left out', async () => {
+    const films = Array.from({ length: 60 }, (_, i) => R(`plex:f${i}`, 'plex/6_movies', { lastPlayed: `2026-10-03 10:${String(i).padStart(2, '0')}:00` }));
+    const poems = Array.from({ length: 25 }, (_, i) => R(`readalong:poetry/c${i}/01`, 'poetry', {
+      listenedSec: 400, lastPlayed: `2026-10-02 09:${String(59 - i).padStart(2, '0')}:00`,
+    }));
+    const { service, textCollections } = svc([...films, ...poems], {
+      lists: Object.fromEntries(poems.map((_, i) => [`poem/c${i}`, { items: [{ id: `readalong:poetry/c${i}/01`, durationSec: 60 }] }])),
+      containerOf: async (id) => `text:poem/${id.split('/')[1]}`,
+    });
+    const { items } = await service.continueListening({ limit: 50 });
+    expect(items).toHaveLength(24);
+    expect(items.map((r) => r.contentId)).not.toContain('text:poem/c24');
+    expect(textCollections.containerOf).toHaveBeenCalledTimes(24);
+  });
+
+  it('a talk not in its conference\'s list (a non-talk) still rows under the conference, with no part index', async () => {
+    const { service } = svc([R('talk:ldsgc/ldsgc202510/11', 'talk', { playhead: 100, duration: 400, listenedSec: 360 })], {
+      items: { 'text:talk/ldsgc/ldsgc202510': { id: 'text:talk/ldsgc/ldsgc202510', title: 'October 2025', type: 'series' },
+        'talk:ldsgc/ldsgc202510/11': { id: 'talk:ldsgc/ldsgc202510/11', title: 'Sustaining of General Authorities', metadata: { type: 'talk' } } },
+      lists: { 'talk/ldsgc/ldsgc202510': { items: [{ id: 'talk:ldsgc/ldsgc202510/12', durationSec: 700 }, { id: 'talk:ldsgc/ldsgc202510/13', durationSec: 600 }] } },
+      containerOf: async () => 'text:talk/ldsgc/ldsgc202510',
+    });
+    const { items } = await service.continueListening({});
+    expect(items[0]).toMatchObject({ contentId: 'text:talk/ldsgc/ldsgc202510', partTitle: 'Sustaining of General Authorities', partIndex: null, partCount: 2, remainingSec: 300 });
+  });
+
+  it('a text-source lookup is bounded by the request deadline', async () => {
+    const runtime = { withDeadline: (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('t')), ms))]) };
+    const { service } = svc([R('readalong:poetry/remedy/02', 'poetry', { listenedSec: 400 })], {
+      containerOf: () => new Promise(() => {}),
+      extra: { clock: Date, runtime, describeTimeoutMs: 60_000, carryOnDeadlineMs: 50 },
+    });
+    const started = Date.now();
+    const answer = await service.continueListening({});
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(answer.items).toEqual([]);
+    expect(answer.degraded).toBe(true);
+  });
+
+  it('a text-source lookup is not made once the request deadline has passed', async () => {
+    let now = 0;
+    const { deps } = build({ records: [R('readalong:poetry/remedy/02', 'poetry', { listenedSec: 400 })] });
+    // The lookup answers in time; the clock passes the deadline just after it.
+    deps.contentCatalog.getItem = vi.fn(async (_r, id) => { queueMicrotask(() => { now = 10_000; }); return { id, title: id, metadata: { type: 'readalong' } }; });
+    const textCollections = { containerOf: vi.fn(async () => 'text:poem/remedy') };
+    const service = new HouseholdMediaMemoryService({ ...deps, textCollections, clock: { now: () => now }, carryOnDeadlineMs: 5000 });
+    const answer = await service.continueListening({});
+    expect(textCollections.containerOf).not.toHaveBeenCalled();
+    expect(answer.degraded).toBe(true);
+  });
+});

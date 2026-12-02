@@ -151,6 +151,10 @@ export class TextCollectionAdapter {
   #ttlMs;
   #retryMs;
   #textIndex;
+  /** @type {WeakMap<object, Map<string, string>>} `<vol>/<verseId>` → book id, per chapter index object */
+  #bookByVerse = new WeakMap();
+  /** When the chapter index last came back empty or failed (containerOf waits retryMs). */
+  #indexMissingAt = null;
   /** @type {Map<string, {level?: object, builtAt?: number, building?: Promise, failedAt?: number, error?: Error}>} */
   #levels = new Map();
 
@@ -254,16 +258,44 @@ export class TextCollectionAdapter {
     }
     const key = kind === 'scripture' ? scriptureKey(id) : null;
     if (!key) return null;
+    const books = await this.#booksByVerse();
+    return books?.get(key) ?? null;
+  }
+
+  /**
+   * `<vol>/<verseId>` → `text:scripture/<vol>/<book>`, built once per chapter index
+   * object (the readalong adapter keeps one for its TTL). An empty or failed index (a
+   * mount away) is not asked again for retryMs, so Continue's candidates do not each
+   * rescan an unreachable tree.
+   */
+  async #booksByVerse() {
     const readalong = this.#readalong();
     if (typeof readalong?.scriptureIndex !== 'function') return null;
-    let chapters;
+    if (this.#indexMissingAt != null && this.#now() - this.#indexMissingAt < this.#retryMs) return null;
+    let index;
     try {
-      chapters = onePerVerseId((await readalong.scriptureIndex())?.chapters || []);
+      index = await readalong.scriptureIndex();
     } catch {
+      index = null;
+    }
+    if (!index || typeof index !== 'object') {
+      this.#indexMissingAt = this.#now();
       return null;
     }
-    const chapter = chapters.find(ch => `${ch.volume}/${Number(ch.verseId)}` === key);
-    return chapter ? `text:scripture/${chapter.volume}/${chapter.book}` : null;
+    let books = this.#bookByVerse.get(index);
+    if (!books) {
+      books = new Map();
+      for (const ch of onePerVerseId(index.chapters || [])) {
+        books.set(`${ch.volume}/${Number(ch.verseId)}`, `text:scripture/${ch.volume}/${ch.book}`);
+      }
+      this.#bookByVerse.set(index, books);
+    }
+    if (!books.size) {
+      this.#indexMissingAt = this.#now();
+      return null;
+    }
+    this.#indexMissingAt = null;
+    return books;
   }
 
   /**

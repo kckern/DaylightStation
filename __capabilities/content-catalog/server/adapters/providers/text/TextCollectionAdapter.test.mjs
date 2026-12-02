@@ -474,3 +474,34 @@ describe('containerOf (Continue listening: the collection a text item belongs to
     expect(list.items.map(r => r.chapter)).toEqual([1, 32, 33]);
   });
 });
+
+describe('containerOf caching', () => {
+  it('builds the verse-to-book map once per chapter index', async () => {
+    const index = await f.readalong.scriptureIndex();
+    const chapters = index.chapters;
+    let reads = 0;
+    const proxied = { ...index, get chapters() { reads += 1; return chapters; } };
+    f.readalong.scriptureIndex = vi.fn(async () => proxied);
+    expect(await adapter.containerOf('readalong:scripture/bom/sebom/34541')).toBe('text:scripture/bom/alma');
+    expect(await adapter.containerOf('readalong:scripture/bom/sebom/34584')).toBe('text:scripture/bom/alma');
+    expect(await adapter.containerOf('readalong:scripture/ot/kjvf/1')).toBe('text:scripture/ot/genesis');
+    expect(reads).toBe(1);
+  });
+
+  it('an empty index (a mount away) is not read again for 60 s', async () => {
+    f.readalong.scriptureIndex = vi.fn(async () => ({ chapters: [] }));
+    expect(await adapter.containerOf('readalong:scripture/bom/sebom/34541')).toBeNull();
+    expect(await adapter.containerOf('readalong:scripture/bom/sebom/34584')).toBeNull();
+    expect(f.readalong.scriptureIndex).toHaveBeenCalledTimes(1);
+    clock += 61_000;
+    await adapter.containerOf('readalong:scripture/bom/sebom/34541');
+    expect(f.readalong.scriptureIndex).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed index read is remembered the same way', async () => {
+    f.readalong.scriptureIndex = vi.fn(async () => { throw new Error('mount away'); });
+    expect(await adapter.containerOf('readalong:scripture/bom/sebom/34541')).toBeNull();
+    expect(await adapter.containerOf('readalong:scripture/bom/sebom/34541')).toBeNull();
+    expect(f.readalong.scriptureIndex).toHaveBeenCalledTimes(1);
+  });
+});

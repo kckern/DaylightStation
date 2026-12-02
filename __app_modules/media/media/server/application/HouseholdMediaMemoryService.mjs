@@ -627,25 +627,26 @@ export class HouseholdMediaMemoryService {
     const settings = continueSettings(config);
     const kinds = this.#kinds();
     let textExtra = 0;
+    // Each candidate's text kind, read once (scripture / talk / poem, else null).
     const candidates = continueCandidates(records, {
       removed, nowEpoch: this.#clock.now(), unplayedDays: settings.unplayedDays,
-    }).filter((c, i) => i < CONTINUE_SCAN
-      || (continueTextKindOf(c.contentId) && (textExtra += 1) <= TEXT_CONTINUE_SCAN));
-    const displays = await Promise.all(candidates.map((c) => this.#describe(c.contentId, budget)));
+    }).map((record) => ({ record, textKind: continueTextKindOf(record.contentId) }))
+      .filter(({ textKind }, i) => i < CONTINUE_SCAN || (textKind && (textExtra += 1) <= TEXT_CONTINUE_SCAN));
+    const displays = await Promise.all(candidates.map(({ record }) => this.#describe(record.contentId, budget)));
     const seen = new Set();
     const rows = [];
     // Every progress id folded into a text collection's row (carry on leaves them out).
     const foldedTextIds = new Set();
     for (let i = 0; i < candidates.length; i++) {
-      const current = candidates[i];
+      const { record: current, textKind: candidateTextKind } = candidates[i];
       const display = displays[i];
       if (!display) continue;
       const kind = this.#kindOf(display, kinds);
       // A text item's row is its book, conference or poem collection; one whose
       // collection is not found (no text source, a chapter not in the index) is
       // judged as any other item.
-      const textParent = continueTextKindOf(current.contentId) ? await this.#textContainerOf(current.contentId) : null;
-      const textKind = textParent ? continueTextKindOf(current.contentId) : null;
+      const textParent = candidateTextKind ? await this.#textContainerOf(current.contentId, budget) : null;
+      const textKind = textParent ? candidateTextKind : null;
       if (!isLongFormAudio({ type: display.type, duration: current.duration, textKind }, kind)) continue;
       const parentId = textParent
         || (!textKind && collapsesIntoParent(kind) ? qualifyId(display.parentId, current.contentId) : null);
@@ -720,13 +721,15 @@ export class HouseholdMediaMemoryService {
   }
 
   /** The text: collection (book, conference, poem collection) of a text item, or null. */
-  async #textContainerOf(contentId) {
+  async #textContainerOf(contentId, budget) {
     let source = null;
     try { source = this.#textCollections(); } catch { source = null; }
     if (typeof source?.containerOf !== 'function') return null;
+    if (this.#expired(budget)) { budget.degraded = true; return null; }
     try {
-      return (await source.containerOf(contentId)) || null;
+      return (await this.#withTimeout(source.containerOf(contentId), budget)) || null;
     } catch (error) {
+      if (budget) budget.degraded = true;
       this.#logger.warn?.('media.continue.text_container_failed', { contentId, error: error.message });
       return null;
     }
