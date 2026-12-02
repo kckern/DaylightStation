@@ -5,5 +5,5 @@ export {
 } from './application/QuickInputLedger.mjs';
 export { IQuickInputLedgerStore } from './application/ports/IQuickInputLedgerStore.mjs';
 export { recordedTime, localDayParts } from './application/recordedTime.mjs';
-export { boundUsers, isBoundDevice } from './application/deviceBinding.mjs';
+export { boundUsers, isBoundDevice, deviceKeyOf } from './application/deviceBinding.mjs';
 export { QuickInputEndpoint } from './application/QuickInputEndpoint.mjs';

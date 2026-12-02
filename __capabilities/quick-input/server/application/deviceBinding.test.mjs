@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { boundUsers, isBoundDevice } from './deviceBinding.mjs';
+import { boundUsers, isBoundDevice, deviceKeyOf } from './deviceBinding.mjs';
+import * as publicApi from '../public.mjs';
 import { recordedTime, localDayParts } from './recordedTime.mjs';
 
 test('a device is bound per bot', () => {
@@ -54,4 +55,10 @@ test('a moment is read off the calendar and clock of the zone it is given', () =
   const moment = Date.UTC(2026, 10, 18, 20, 30, 0);
   assert.deepEqual(localDayParts(moment, 'America/Los_Angeles'), { date: '2026-11-18', hour: 12, secondsToMidnight: 11.5 * 3600 });
   assert.deepEqual(localDayParts(moment, 'Asia/Tokyo'), { date: '2026-11-19', hour: 5, secondsToMidnight: 18.5 * 3600 });
+});
+
+test('a household device id names its key; anything else names none', () => {
+  assert.equal(deviceKeyOf('fleet:phone'), 'phone');
+  for (const id of ['browser:abc', 'fleet:', 'phone', null, undefined, 'fleet:a b']) assert.equal(deviceKeyOf(id), null);
+  assert.equal(publicApi.deviceKeyOf, deviceKeyOf);
 });

@@ -41,7 +41,9 @@
  *
  * `input` is { conversationId, username, inputId, body, mimeType, capturedAt, clientFeatures, deviceId }
  * where `capturedAt` is a Date when the client's recorded time was believed
- * and null otherwise.
+ * and null otherwise, `clientFeatures` the client's declared features ([] when
+ * none) and `deviceId` the sending device's `X-Daylight-Device` value (null
+ * when the command named none), for a handler that checks another binding.
  */
 
 import { recordedTime } from './recordedTime.mjs';

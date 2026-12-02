@@ -18,7 +18,9 @@
  *   deviceAllowed(deviceId, username)         -> boolean
  *   conversationFor(username)                 -> string | null
  *   admission({ username, inputId, bytes })   -> { allowed, limit?, retryAfterSeconds? }
- *   submit({ conversationId, username, inputId, body, mimeType, recordedAt, deviceId })
+ *   submit({ conversationId, username, inputId, body, mimeType, recordedAt, deviceId, clientFeatures, wantsFinalReceipt? })
+ *       deviceId: the request's `X-Daylight-Device` value (already admitted by deviceAllowed); clientFeatures:
+ *       the parsed `X-Daylight-Share-Features`; wantsFinalReceipt: `X-Daylight-Capture-Receipt: 1`
  *       -> { kind: 'accepted' | 'duplicate' | 'resumed' | 'empty_transcription'
  *                 | 'unusable_input' | 'daily_limit' | 'unavailable', ... }
  */

@@ -14,7 +14,7 @@
  */
 import { PHONE_TARGET } from '../domain/sharePolicy.mjs';
 import {
-  QuickInputIntake, QuickInputLedger, QuickInputEndpoint, boundUsers,
+  QuickInputIntake, QuickInputLedger, QuickInputEndpoint, boundUsers, deviceKeyOf,
 } from '../../../../../__capabilities/quick-input/server/public.mjs';
 
 export const SHARE_BOT = 'share';
@@ -27,13 +27,15 @@ export function shareTextHandler({ router, target, destinationIds = new Set() })
       // A destination in config with no adapter behind it (not wired here): try again later, not a refusal.
       if (destinationIds.has(target) && !router.gateway?.has(target)) return { unavailable: true };
       // The phone's device key: a declined link falls back to the Journal only where the Journal admits the phone.
-      const deviceKey = /^fleet:([A-Za-z0-9._-]{1,96})$/.exec(String(input.deviceId ?? ''))?.[1] ?? null;
+      const deviceKey = deviceKeyOf(input.deviceId);
       const result = await router.route({ text, target, username: input.username, capturedAt: input.capturedAt, inputId: input.inputId, features: input.clientFeatures ?? [], deviceKey });
       if (!result.routed) {
         // A destination that cannot take it now (not set up, its allowance used) may be tried again.
         if (result.reason === 'daily_limit') return { dailyLimit: { limit: 'inputs', retryAfterSeconds: result.retryAfterSeconds ?? 3600 } };
         if (result.reason === 'unavailable') return { unavailable: true };
         // Nothing here can cast it: a plain, specific answer an old phone build can show.
+        // A declined link (a book not on loan) that could not go to the Journal answers the same: the intake's
+        // `nothing` answer carries only `failure`, so its `declined` reason is not in the reply (it is logged).
         if (result.reason === 'not_castable') return { nothing: 'unusable_input', failure: 'not-castable' };
         return { nothing: 'unusable_input' };
       }

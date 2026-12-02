@@ -31,6 +31,16 @@ export function boundUsers(deviceConfig, bot, kind) {
 }
 
 /**
+ * The household device key a request's `X-Daylight-Device` value names (`fleet:<key>`), or null for
+ * anything else (a browser id, a malformed value, none).
+ * @param {string|null|undefined} deviceId
+ * @returns {string|null}
+ */
+export function deviceKeyOf(deviceId) {
+  return DEVICE_ID.exec(String(deviceId ?? ''))?.[1] ?? null;
+}
+
+/**
  * Whether the device a request names may send for `username`.
  * `deviceId` is the `X-Daylight-Device` value. Only a registered household
  * device (`fleet:<key>`) that lists the user qualifies; a browser id, an
@@ -40,8 +50,8 @@ export function boundUsers(deviceConfig, bot, kind) {
  * @param {(deviceKey: string) => string[]|undefined} usersForDevice
  */
 export function isBoundDevice(deviceId, username, usersForDevice) {
-  const match = DEVICE_ID.exec(String(deviceId ?? ''));
-  if (!match || !username || typeof usersForDevice !== 'function') return false;
-  const users = usersForDevice(match[1]);
+  const key = deviceKeyOf(deviceId);
+  if (!key || !username || typeof usersForDevice !== 'function') return false;
+  const users = usersForDevice(key);
   return Array.isArray(users) && users.includes(username);
 }

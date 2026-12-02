@@ -52,7 +52,7 @@ describe('ShareRouter.route: a declined share goes to the fallback destination',
       { text: 'Listen https://books.example/title/1', url: 'https://books.example/title/1' },
       { username: 'user_1', inputId: 'in_1', capturedAt });
     expect(gateway.allows).toHaveBeenCalledWith('journal', 'phone', 'user_1');
-    expect(logger.info).toHaveBeenCalledWith('share.declined', { kind: 'audio', provider: 'libby', reason: 'not-loaned', fallback: 'journal' });
+    expect(logger.info).toHaveBeenCalledWith('share.declined', { kind: 'audio', provider: 'libby', reason: 'not-loaned', fallback: 'journal', outcome: 'saved' });
     expect(JSON.stringify(logger.info.mock.calls)).not.toContain('books.example');
   });
 
@@ -73,6 +73,29 @@ describe('ShareRouter.route: a declined share goes to the fallback destination',
     expect(await new ShareRouter({ handlers: [declining()], gateway: early, logger: quiet, clock: () => 1_000_000 }).route(input)).toEqual({ routed: false, reason: 'unavailable' });
     expect(refused.deliver).not.toHaveBeenCalled();
     expect(early.deliver).not.toHaveBeenCalled();
+  });
+
+  it('a source that could not answer (declined unavailable) is never saved: unavailable, so the phone tries again', async () => {
+    const gateway = fakeGateway();
+    const logger = logs();
+    const router = new ShareRouter({ handlers: [declining({ declined: 'unavailable', kind: 'audio', provider: 'libby' })], gateway, logger, clock: () => 1_000_000 });
+    expect(await router.route(input)).toEqual({ routed: false, reason: 'unavailable', declined: 'unavailable' });
+    expect(gateway.deliver).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith('share.declined', { kind: 'audio', provider: 'libby', reason: 'unavailable', fallback: null, outcome: 'retry' });
+  });
+
+  it('logs the outcome: refused for a device the journal does not admit, retry when it cannot tell yet', async () => {
+    for (const [allows, outcome] of [[false, 'refused'], [null, 'retry']]) {
+      const logger = logs();
+      await new ShareRouter({ handlers: [declining()], gateway: fakeGateway({ allows }), logger, clock: () => 1_000_000 }).route(input);
+      expect(logger.info).toHaveBeenCalledWith('share.declined', { kind: 'audio', provider: 'libby', reason: 'not-loaned', fallback: 'journal', outcome });
+    }
+  });
+
+  it('the destination is chosen for the stripped text and link', async () => {
+    const gateway = fakeGateway();
+    await new ShareRouter({ handlers: [declining()], gateway, logger: quiet, clock: () => 1_000_000 }).route(input);
+    expect(gateway.defaultFor).toHaveBeenCalledWith({ text: 'Listen https://books.example/title/1', url: 'https://books.example/title/1' });
   });
 
   it('a delivery that fails answers the delivery\'s own reason', async () => {

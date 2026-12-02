@@ -34,7 +34,7 @@ function build({ devices = { phone: { quick_input: { share: ['user_1'] } } }, no
     matches: (url) => url.startsWith('https://video.example/') || url.startsWith('https://books.example/'),
     // A books.example link is recognised and declined (a direct source's book not on loan): no job.
     accept: vi.fn(({ target, url }) => (url.startsWith('https://books.example/')
-      ? { declined: 'not-loaned', kind: 'audio', provider: 'libby' }
+      ? { declined: url.includes('/unavailable/') ? 'unavailable' : 'not-loaned', kind: 'audio', provider: 'libby' }
       : { kind: 'video', provider: 'example', jobId: 's000000000001', target })),
     status: async (id) => (id === 's000000000001' ? { id, state: 'downloading', progress: 0.4 } : null),
     playlistStatus: (pl) => (pl === 'pl-0a1b2c3d' ? { id: pl, kind: 'playlist', title: 'A list', count: 2, items: [{ index: 0, contentId: 'share:pl-0a1b2c3d:0', title: 'One', jobId: 's000000000001' }, { index: 1, contentId: 'share:pl-0a1b2c3d:1', title: 'Two', jobId: null }] } : null),
@@ -428,6 +428,41 @@ describe('share routes', () => {
         expect(journal.deliver).not.toHaveBeenCalled();
       });
 
+      it('a book shared to the phone itself and declined is saved to the journal too', async () => {
+        const journal = journalDestination({ allows: (key) => key === 'phone' });
+        const { app } = build({ journal });
+        const res = await share(app, '/api/v1/share/to/phone/text', 'https://books.example/title/1');
+        expect(res.status).toBe(200);
+        expect(res.body.share).toEqual({ kind: 'journal', ok: true, declined: 'not-loaned' });
+      });
+
+      it('a source that could not answer is a 503 (try again), nothing saved', async () => {
+        const journal = journalDestination();
+        const { app } = build({ journal });
+        const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/unavailable/1');
+        expect(res.status).toBe(503);
+        expect(journal.deliver).not.toHaveBeenCalled();
+      });
+
+      it('a journal that is not available answers 503, and the same input sent again is saved', async () => {
+        const journal = journalDestination();
+        journal.deliver.mockResolvedValueOnce({ ok: false, reason: 'unavailable' });
+        const { app } = build({ journal });
+        const first = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
+        expect(first.status).toBe(503);
+        const again = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
+        expect(again.status).toBe(200);
+        expect(again.body.share).toMatchObject({ kind: 'journal', ok: true, declined: 'not-loaned' });
+        expect(journal.deliver).toHaveBeenCalledTimes(2);
+      });
+
+      it('the journal\'s daily allowance used is a 429 with Retry-After', async () => {
+        const { app } = build({ journal: journalDestination({ reason: 'daily_limit', retryAfterSeconds: 4200 }) });
+        const res = await share(app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
+        expect(res.status).toBe(429);
+        expect(res.headers['retry-after']).toBe('4200');
+      });
+
       it('with no journal set up: not castable', async () => {
         const res = await share(build().app, '/api/v1/share/to/office-tv/text', 'https://books.example/title/1');
         expect(res.status).toBe(422);
@@ -638,6 +673,13 @@ describe('share routes: a link played from the household site', () => {
     expect(res.status).toBe(422);
     expect(res.body).toEqual({ error: 'declined', reason: 'not-loaned' });
     expect(journal.deliver).not.toHaveBeenCalled();
+  });
+
+  it('a declined link whose source could not answer is a 503 (try again)', async () => {
+    const { app } = build({ journal: journalDestination() });
+    const res = await site(app, { url: 'https://books.example/unavailable/1', target: 'office-tv' });
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'declined', reason: 'unavailable' });
   });
 
   it('a request naming no device is a routine carrying the name', async () => {
