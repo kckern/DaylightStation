@@ -369,6 +369,16 @@ public class BrowseTreeTest {
         assertEquals("p:readalong:scripture/x/2", BrowseTree.best(nodes));
     }
 
+    /** Home's speaker row (a list of their talks) is a container the car can open. */
+    @Test public void carSearchKeepsASpeakersListOfTalks() throws Exception {
+        org.json.JSONObject r = new org.json.JSONObject("{\"items\":[{\"id\":\"text:talk/speaker/gary-e-stevenson\",\"title\":\"Gary E. Stevenson\",\"itemType\":\"container\",\"type\":\"speaker\","
+            + "\"metadata\":{\"type\":\"speaker\",\"textKind\":\"talk\",\"talks\":2,\"match\":{\"kind\":\"name\",\"field\":\"speaker\"}}}]}");
+        List<MediaNode> nodes = BrowseTree.fromSearch(r, backend, 10);
+        assertEquals(1, nodes.size());
+        assertEquals("c:text:talk/speaker/gary-e-stevenson", nodes.get(0).id);
+        assertTrue(nodes.get(0).browsable);
+    }
+
     /** A reference found past the limit still leads: the list is cut after it is put first. */
     @Test public void aReferencePastTheLimitStillLeads() throws Exception {
         StringBuilder s = new StringBuilder("{\"items\":[");

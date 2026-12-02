@@ -24,7 +24,7 @@ public final class CoverGlyph {
         switch (kind) {
             case "book": case "books": case "part": case "series": case "lecture": case "talks": case "library-books": case "library-talks":
                 return Kind.BOOK;
-            case "author": case "artist": case "speaker": case "artists":
+            case "author": case "artist": case "speaker": case "artists": case "talk-speaker":
                 return Kind.PERSON;
             case "playlist": case "playlists": case "station": case "lists":
                 return Kind.PLAYLIST;

@@ -219,6 +219,22 @@ public class MediaKindTest {
         assertEquals("First poem", MediaKind.edgeWord("poem", true));
     }
 
+    /** Home's speaker row (text:talk/speaker/<slug>) is a plain list of talks: no person page, no Continue. */
+    @Test public void aTalkSpeakerIsAListOfTalksNotAPersonPage() {
+        assertFalse(MediaKind.detail("talk-speaker"));
+        assertFalse(MediaKind.aboutPerson("talk-speaker"));
+        assertFalse(MediaKind.hasBooks("talk-speaker"));
+        assertNull(MediaKind.actions("talk-speaker", true).primary);
+        assertFalse(MediaKind.actions("talk-speaker", true).has(Action.CONTINUE));
+        assertTrue(MediaKind.listsRows("talk-speaker"));
+        assertTrue(MediaKind.spoken("talk-speaker"));
+        assertEquals(MediaKind.Tap.PLAY_FROM_HERE, MediaKind.rowTap("talk-speaker", false, true));
+        assertEquals("lecture", MediaKind.childKind("talk-speaker", "p:talk:ldsgc/ldsgc202510/13"));
+        assertEquals("Last speaker", MediaKind.edgeWord("talk-speaker", false));
+        assertTrue(MediaKind.searchRowMenu("talk-speaker", "talk").isEmpty());
+        assertEquals("talk-speaker", MediaKind.normal("talk-speaker"));
+    }
+
     @Test public void aTextSearchRowHoldsTheSpecsVerbs() {
         assertEquals(Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK, RowAction.KEEP_ALBUM, RowAction.GO_TO_ALBUM),
                 MediaKind.searchRowMenu("chapter", "scripture"));

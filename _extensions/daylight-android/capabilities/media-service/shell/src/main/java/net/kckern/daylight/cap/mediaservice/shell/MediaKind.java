@@ -10,7 +10,9 @@ import java.util.List;
  * home's (the payload tags each entry from home's library kinds): album, playlist, station,
  * artist (music); author, book, part (books); speaker, series, lecture (talks and courses);
  * chapter, verse, scripture-book (scripture), hymn, poem (readalong spec 10.1; a conference
- * talk is a lecture whose row carries its textKind).
+ * talk is a lecture whose row carries its textKind); talk-speaker, home's list of one
+ * speaker's conference talks (a plain list page: no person page, no actions, its talks
+ * played from the tapped one in home's order).
  *
  * <p>A detail page's actions are an {@link ActionSet}: one primary action (a filled
  * circular button at the header's edge), at most four secondary icon buttons under the
@@ -123,7 +125,7 @@ final class MediaKind {
     static boolean spoken(String kind) {
         switch (normal(kind)) {
             case "book": case "part": case "author": case "series": case "speaker": case "lecture":
-            case "library-books": case "library-talks":
+            case "library-books": case "library-talks": case "talk-speaker":
             case "chapter": case "verse": case "scripture-book": case "poem":
                 return true;
             default:
@@ -269,6 +271,7 @@ final class MediaKind {
             case "season": return "episode";
             case "author": return "book";
             case "speaker": return "series";
+            case "talk-speaker": return "lecture";
             case "artist": return "album";
             default: return "album";
         }
@@ -279,7 +282,7 @@ final class MediaKind {
         String what;
         switch (normal(kind)) {
             case "author": what = "author"; break;
-            case "speaker": what = "speaker"; break;
+            case "speaker": case "talk-speaker": what = "speaker"; break;
             case "book": what = "book"; break;
             case "series": what = "course"; break;
             case "movie": what = "film"; break;

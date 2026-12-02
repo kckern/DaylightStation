@@ -339,9 +339,16 @@ public class LookupTest {
     @Test public void aBookAndASpeakerAreContainers() throws Exception {
         assertEquals("scripture-book", Lookup.kindOf(new JSONObject("{\"id\":\"text:scripture/bom/alma\",\"itemType\":\"container\",\"type\":\"book\","
                 + "\"metadata\":{\"type\":\"book\",\"textKind\":\"scripture\",\"chapters\":63,\"match\":{\"kind\":\"book\"}}}"), KINDS));
-        assertEquals("speaker", Lookup.kindOf(new JSONObject("{\"id\":\"text:talk/speaker/gary-e-stevenson\",\"itemType\":\"container\",\"type\":\"speaker\","
+        // Home's speaker row is a list of talks, not a Plex speaker's person page.
+        assertEquals("talk-speaker", Lookup.kindOf(new JSONObject("{\"id\":\"text:talk/speaker/gary-e-stevenson\",\"itemType\":\"container\",\"type\":\"speaker\","
                 + "\"metadata\":{\"type\":\"speaker\",\"textKind\":\"talk\",\"talks\":2,\"match\":{\"kind\":\"name\",\"field\":\"speaker\"}}}"), KINDS));
-        assertEquals("talks", Lookup.groupOfKind("speaker"));
+        assertEquals("talks", Lookup.groupOfKind("talk-speaker"));
+        JSONObject body = Lookup.groups(new JSONObject("{\"items\":[{\"id\":\"text:talk/speaker/gary-e-stevenson\",\"title\":\"Gary E. Stevenson\",\"itemType\":\"container\",\"type\":\"speaker\","
+                + "\"metadata\":{\"type\":\"speaker\",\"textKind\":\"talk\",\"talks\":2,\"match\":{\"kind\":\"name\",\"field\":\"speaker\"}}}]}"), null, 5, KINDS, "phone", null);
+        JSONObject row = groupNamed(body, "talks").getJSONArray("items").getJSONObject(0);
+        assertEquals("talk-speaker", row.getString("kind"));
+        assertEquals("c:text:talk/speaker/gary-e-stevenson", row.getString("id"));
+        assertTrue(row.getBoolean("browsable"));
     }
 
     @Test public void textGroupsSitBetweenTalksAndAlbums() {

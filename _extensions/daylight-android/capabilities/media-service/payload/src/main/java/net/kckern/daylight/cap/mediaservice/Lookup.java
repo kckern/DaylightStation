@@ -149,14 +149,15 @@ final class Lookup {
     /**
      * The kind of an item home tagged with a textKind: a scripture chapter, or a verse when the
      * match names one; a scripture book (home's book row, a container); a talk (a lecture), or
-     * a speaker's list of talks (home's speaker row); a hymn; a poem. Null for a text container
+     * talk-speaker for home's speaker row ({@code text:talk/speaker/<slug>}: a plain list of
+     * their talks, newest first, never a Plex speaker's person page); a hymn; a poem. Null for a text container
      * of any other type, and for a text item with nothing to play.
      */
     private static String textKindOf(JSONObject item, JSONObject meta, String textKind) {
         String type = Json.first(Json.str(meta, "type"), Json.str(item, "type"));
         if ("container".equals(Json.str(item, "itemType"))) {
             if ("scripture".equals(textKind) && "book".equals(type)) return "scripture-book";
-            if ("talk".equals(textKind) && "speaker".equals(type)) return "speaker";
+            if ("talk".equals(textKind) && "speaker".equals(type)) return "talk-speaker";
             return null;
         }
         if (Json.str(item, "mediaUrl").isEmpty()) return null;
@@ -177,7 +178,7 @@ final class Lookup {
         if (kind == null) return null;
         switch (kind) {
             case "book": case "author": case "part": return "books";
-            case "series": case "speaker": case "lecture": return "talks";
+            case "series": case "speaker": case "lecture": case "talk-speaker": return "talks";
             case "chapter": case "verse": case "scripture-book": return "scripture";
             case "hymn": case "poem": return "hymns";
             case "album": return "albums";

@@ -2473,7 +2473,7 @@ public final class MediaServiceCapability implements Capability {
     /** A kept collection's kind that plays as long audio (a book, a talk): Now playing's Starting frame is a book's. */
     static boolean longKind(String kind) {
         switch (kind == null ? "" : kind) {
-            case "book": case "books": case "part": case "author": case "series": case "speaker": case "lecture": case "talks":
+            case "book": case "books": case "part": case "author": case "series": case "speaker": case "lecture": case "talks": case "talk-speaker":
                 return true;
             default:
                 return false;

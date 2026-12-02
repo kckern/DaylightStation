@@ -979,6 +979,7 @@ public class MediaServiceCapabilityTest {
     @Test public void aKeptBookOpensNowPlayingWithABooksStartingFrame() {
         assertTrue(MediaServiceCapability.longKind("book"));
         assertTrue(MediaServiceCapability.longKind("series"));
+        assertTrue(MediaServiceCapability.longKind("talk-speaker"));
         assertFalse(MediaServiceCapability.longKind("album"));
         assertFalse(MediaServiceCapability.longKind("playlist"));
         assertFalse(MediaServiceCapability.longKind(null));
