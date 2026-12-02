@@ -365,6 +365,15 @@ assert_false "[[ -f '$d1/.playlist_order' ]]" "5d: order file consumed"
 # 6. a play spool event exists for the arm
 assert_true "grep -q '\"event\":\"playback-hub.cast.armed\"' '$TELEMETRY_SPOOL'" "6: cast.armed spooled"
 
+# 7. under errexit (as playback-hub.sh runs), a play to an unpowered public
+# speaker (no mpv, no earlier play job) still answers with its JSON list.
+# A missing .play_job.pid used to end the command after cast.armed: HTTP 500.
+reset; rm -f "$(slot_dir 5)/.play_job.pid"
+out=$( (set -euo pipefail; handle_cmd play grey 461309 --shuffle yes) 2>/dev/null | tail -1); rc=$?
+assert_eq '["grey"]' "$(jq -c .applied <<< "$out" 2>/dev/null)" "7: errexit play with no pid file answers applied"
+assert_true "[[ -f '$(slot_dir 5)/.play_job.pid' ]]" "7: the job was spawned"
+job_wait 5
+
 wait
 teardown_tmp
 finish

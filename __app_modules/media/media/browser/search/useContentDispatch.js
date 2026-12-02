@@ -339,7 +339,15 @@ export function useContentDispatch() {
   // false/omitted every payload is byte-identical to the pre-Task-15 shape.
   const playContainerAsQueue = useCallback((id, item, opts = {}) => {
     const { shuffle = false } = opts;
-    if (controller || Object.keys(quality?.getOverrides(id) ?? {}).length) return runAction(shuffle ? 'shuffle' : 'playNow', id, { ...item, itemType: 'container' }, { collection: true, entry: opts.entry });
+    // A one-off pick from the ▾ list (`opts.targetIds`, [] = here) rides
+    // along: without it runAction falls back to the aim, and a speaker picked
+    // for a shuffle played here instead (2026-12-01).
+    if (controller || Object.keys(quality?.getOverrides(id) ?? {}).length) {
+      return runAction(shuffle ? 'shuffle' : 'playNow', id, { ...item, itemType: 'container' }, {
+        collection: true, entry: opts.entry,
+        ...(Array.isArray(opts.targetIds) ? { targetIds: opts.targetIds } : {}),
+      });
+    }
     const title = item?.title ?? null;
     // `opts.targetIds`: a one-off destination picked for this play (the
     // destination list from a Play control's ▾ or a ▶'s right-click).

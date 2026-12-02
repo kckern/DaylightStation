@@ -443,7 +443,10 @@ describe('DetailView: already playing is shown; only PLAY spins (addendum 5, 6)'
 describe('DetailView: row 1 and More ⋯', () => {
   const officeFleet = { devices: [{ id: 'office-tv', name: 'Office Screen', type: 'linux-pc', content_control: { type: 'websocket' } }], identity: { deviceId: 'browser:me' } };
   const onOffice = (ui) => { habitsStore().recordScreen('video', ['office-tv']); habitsStore().recordScreen('audio', ['office-tv']); return <MantineProvider><FleetContext.Provider value={officeFleet}>{ui}</FleetContext.Provider></MantineProvider>; };
-  const rowOne = () => [...screen.getByTestId('detail-row-one').querySelectorAll('button')].map((b) => b.textContent.trim() || b.getAttribute('aria-label'));
+  // What a person reads: the Play control's spare label (aria-hidden, there
+  // only to hold its width) is left out.
+  const seen = (b) => { const c = b.cloneNode(true); c.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove()); return c.textContent.trim(); };
+  const rowOne = () => [...screen.getByTestId('detail-row-one').querySelectorAll('button')].map((b) => seen(b) || b.getAttribute('aria-label'));
   const menuGroups = () => {
     const groups = [[]];
     for (const el of screen.getByTestId('detail-more-menu').querySelectorAll('[role="menuitem"], .mantine-Menu-divider')) {
@@ -496,6 +499,10 @@ describe('DetailView: row 1 and More ⋯', () => {
     contentState.info = { title: 'Bluey', type: 'show', childCount: 3 };
     render(<MantineProvider><DetailView contentId="plex:9" /></MantineProvider>);
     expect(rowOne()).toEqual(['Play here', 'Choose where to play Bluey', 'More']);
+    // The Shuffle label is laid in unseen so switching Shuffle never moves the row.
+    const spare = screen.getByTestId('detail-row-one').querySelector('.detail-play-label-spare');
+    expect(spare?.textContent).toBe('Shuffle here');
+    expect(spare).toHaveAttribute('aria-hidden', 'true');
     openMore();
     expect(menuGroups()).toEqual([
       ['Shuffle', 'Play Next', 'Play First', 'Add to Queue', 'Add on…'],

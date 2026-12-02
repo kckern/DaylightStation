@@ -137,6 +137,31 @@ describe('useContentDispatch — the ▶ goes where it says (controller-backed)'
     expect(habitsStore().screenFor('video')).toEqual([]);
   });
 
+  // The detail page's Play control ▾ with Shuffle on (2026-12-01): a speaker
+  // picked from the list got the shuffle here, because the controller path
+  // dropped the one-off pick.
+  const playlist = { id: 'plex:461309', title: 'Gentle Christmas', type: 'playlist' };
+  it('a container shuffled onto a screen picked from the ▾ list goes there, not here', async () => {
+    const { result } = renderHook(() => useContentDispatch(), { wrapper });
+    await act(async () => { result.current.playContainerAsQueue('plex:461309', playlist, { targetIds: ['office-tv'], shuffle: true }); await Promise.resolve(); });
+    expect(dispatchToTarget).toHaveBeenCalledWith(expect.objectContaining({ targetIds: ['office-tv'], play: 'plex:461309', shuffle: true }));
+    expect(controller.getSnapshot().currentItem).toBeNull();
+  });
+
+  it('a container played (not shuffled) onto a picked screen goes there too', async () => {
+    const { result } = renderHook(() => useContentDispatch(), { wrapper });
+    await act(async () => { result.current.playContainerAsQueue('plex:461309', playlist, { targetIds: ['office-tv'] }); await Promise.resolve(); });
+    expect(dispatchToTarget).toHaveBeenCalledWith(expect.objectContaining({ targetIds: ['office-tv'], play: 'plex:461309' }));
+    expect(controller.getSnapshot().currentItem).toBeNull();
+  });
+
+  it('Shuffle here (an empty pick) stays here', async () => {
+    aim = { targetIds: ['office-tv'], mode: 'fork' };
+    const { result } = renderHook(() => useContentDispatch(), { wrapper });
+    await act(async () => { result.current.playContainerAsQueue('plex:461309', playlist, { targetIds: [], shuffle: true }); await Promise.resolve(); });
+    expect(dispatchToTarget).not.toHaveBeenCalled();
+  });
+
   it('showing a camera here teaches nothing about where films play', async () => {
     const { result } = renderHook(() => useContentDispatch(), { wrapper });
     habitsStore().recordScreen('video', ['office-tv']);

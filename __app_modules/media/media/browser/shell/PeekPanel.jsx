@@ -207,7 +207,9 @@ export function PeekPanel({ deviceId }) {
           (peek UX 2026-11-27): aimed at this very screen it repeated the
           header's name and room, and its "Busy — started from" repeated the
           Started by line above. */}
-      {!aimIsThisScreen && <GlobalAimLabel />}
+      {/* On another screen's page "Playing on <aim>" read as where THIS
+          screen's item plays (2026-12-01): name it as the next Play. */}
+      {!aimIsThisScreen && <GlobalAimLabel prefix="Your next Play goes to" />}
 
       <SessionControlFrame targetKind="remote">
       {snap?.currentItem && <SeekBar
