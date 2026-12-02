@@ -240,6 +240,26 @@ describe('MediaContentSearch', () => {
     expect(noteSearchWords).toHaveBeenCalledWith('');
   });
 
+  it('cross-scope rows: editions collapse, no link card, and the list on screen is left alone', () => {
+    linkResult = { ...linkResult, item: { id: 'share-link:abc', title: 'A link' } };
+    searchContext = {
+      scopes: [{ key: 'all', label: 'All', params: 'take=50' }, { key: 'music', label: 'Music', params: 'source=plex&plex.libraryId=5' }],
+      currentScopeKey: 'music',
+      currentScope: { key: 'music', label: 'Music', params: 'source=plex&plex.libraryId=5' },
+      scopeError: null,
+      setScopeKey: vi.fn(),
+    };
+    render(<MediaContentSearch />);
+    // The box holds the words, so the link card would lead the main list.
+    fireEvent.input(screen.getByTestId('mock-search-input'), { target: { value: 'persuasion' } });
+    const editions = [
+      { id: 'plex:1', title: 'Persuasion', type: 'movie', year: 1995 },
+      { id: 'plex:2', title: 'Persuasion', type: 'movie', year: 1995 },
+    ];
+    expect(comboboxProps.transformResults(editions, { query: 'persuasion', searching: false, crossScope: true }).map((r) => r.id))
+      .toEqual(['plex:1']);
+  });
+
   it('the box reads "Search media…" in the catalog-wide scope', () => {
     searchContext = {
       scopes: [{ key: 'all', label: 'All', params: '' }],

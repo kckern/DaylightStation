@@ -135,6 +135,7 @@ class PickerScrollAnchor extends Component {
  *   of the keyboard model.
  * @param {Function} [props.describeCrossScope] - passthrough: names the scopes of
  *   those matches (`[{key, label, count}]`).
+ *   They go through `transformResults` too, with `{ crossScope: true }`.
  * @param {({groups, scopedCount, from}) => string} [props.crossScopeTitle] - the
  *   heading over them; defaults to "Not in ‹scope› — found elsewhere".
  * @param {(text: string) => void} [props.onSearchTextChange] - told the words in
@@ -245,9 +246,14 @@ export function ContentCombobox({
   const widenIdx = !isBrowse && scopeEmpty && items.length === 0 ? 0 : -1;
   // What the same words found outside the scope (crossScopeOnEmpty): rows of
   // the keyboard model after everything above, under their own heading.
-  const crossShown = !isBrowse && crossScope?.active
-    ? (crossScope.items ?? []).slice(0, Number.isFinite(collapseAt) ? collapseAt : RENDER_CROSS_MAX)
-    : [];
+  // The host's transformResults runs on them too (Media: editions once, what
+  // was picked for these words first), told it is the cross-scope list so it
+  // leaves its own list's bookkeeping alone.
+  const crossItems = !isBrowse && crossScope?.active ? (crossScope.items ?? []) : [];
+  const crossShown = (transformResults && crossItems.length
+    ? transformResults(crossItems, { query: state.search ?? '', searching: !!crossScope.searching, crossScope: true })
+    : crossItems
+  ).slice(0, Number.isFinite(collapseAt) ? collapseAt : RENDER_CROSS_MAX);
   const crossStartIdx = items.length + (showAllIdx >= 0 ? 1 : 0) + (widenIdx >= 0 ? 1 : 0);
   const crossPending = crossScope?.active && crossScope.searching ? (crossScope.pending ?? []) : [];
   const crossHeading = crossShown.length > 0

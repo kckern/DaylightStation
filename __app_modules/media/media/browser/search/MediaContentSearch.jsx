@@ -118,7 +118,11 @@ export function MediaContentSearch({ inputRef: suppliedInputRef }) {
   const [boxText, setBoxText] = useState('');
   const link = useLinkResult(boxText);
   const linkItem = link.item;
-  const transformResults = useCallback((results, { query = '', searching = false } = {}) => {
+  const transformResults = useCallback((results, { query = '', searching = false, crossScope = false } = {}) => {
+    // The matches found outside the scope: editions once, picks for these
+    // words first; the list on screen (its words, positions, link card) is
+    // not theirs to change.
+    if (crossScope) return rankByHabits(collapseResultEditions(results), scoresFor(query), null);
     queryRef.current = query;
     const collapsed = collapseResultEditions(results);
     const scores = scoresFor(query);

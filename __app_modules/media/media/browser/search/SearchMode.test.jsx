@@ -826,6 +826,19 @@ describe('SearchMode cross-scope matches', () => {
     expect(screen.getByTestId('search-mode-cross-scope-pending')).toHaveTextContent('Still looking in 2 sources');
   });
 
+  it('cross rows put what was picked for these words before first, and list editions once', async () => {
+    const picked = { id: 'plex:2', title: "Donald's Snow Fight (1942)", type: 'movie', thumbnail: null, source: 'plex' };
+    seedHabits().recordPick("donald's snow", picked);
+    const editions = [
+      film,
+      { ...film, id: 'plex:656444' },
+    ];
+    await inMusic({ active: true, searching: false, pending: [], items: [...editions, picked], groups: [{ key: 'video-movies', label: 'Movies', count: 3 }] });
+    const rows = screen.getByTestId('search-mode-cross-scope').querySelectorAll('[data-testid^="search-mode-cross-"]');
+    const ids = [...rows].map((row) => row.getAttribute('data-testid')).filter((id) => /^search-mode-cross-plex:/.test(id));
+    expect(ids).toEqual(['search-mode-cross-plex:2', 'search-mode-cross-plex:656443']);
+  });
+
   it('shows nothing extra when the lookup found nothing', async () => {
     await inMusic({ active: true, searching: false, pending: [], items: [], groups: [] });
     expect(screen.queryByTestId('search-mode-cross-scope')).toBeNull();

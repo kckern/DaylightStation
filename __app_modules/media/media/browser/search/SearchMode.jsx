@@ -477,9 +477,12 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
     if (streamError) mediaLog.loadFailed({ surface: 'search-mode', kind: streamError.kind, error: streamError.message });
   }, [streamError]);
   const showWideningNotice = fellBackToAll && !isSearching && !streamError;
+  // Editions once, and what was picked for these words before first.
   const crossItems = useMemo(
-    () => (crossScope?.active ? collapseResultEditions(crossScope.items ?? []).slice(0, SEARCH_RESULTS_SHOWN) : []),
-    [crossScope],
+    () => (crossScope?.active
+      ? rankByHabits(collapseResultEditions(crossScope.items ?? []), scoresFor(searchText), null).slice(0, SEARCH_RESULTS_SHOWN)
+      : []),
+    [crossScope, scoresFor, searchText],
   );
   const crossPending = crossScope?.active && crossScope.searching ? (crossScope.pending ?? []) : [];
   // The box says which scope it searches while one other than All is on.

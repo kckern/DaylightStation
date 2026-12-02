@@ -866,6 +866,16 @@ describe('ContentCombobox (hook wiring)', () => {
       expect(onSearchTextChange).toHaveBeenLastCalledWith('');
     });
 
+    it('the matches go through transformResults as a cross-scope list (editions, habits)', () => {
+      currentHook = crossHook({ searching: true, pending: ['abs'] });
+      const other = { ...film, id: 'plex:1', title: 'Picked before' };
+      const transformResults = vi.fn((items, opts) => (opts?.crossScope ? [other, ...items] : items));
+      renderCombobox({ scopeLabel: 'Music', widenOnEmpty: 'offer', crossScopeOnEmpty: true, crossScopeTitle: heading, transformResults });
+      expect(transformResults).toHaveBeenCalledWith([film], { query: "donald's snow", searching: true, crossScope: true });
+      const rows = screen.getByTestId('combobox-cross-scope').querySelectorAll('[data-testid^="combobox-option-"]');
+      expect([...rows].map((row) => row.getAttribute('data-testid'))).toEqual(['combobox-option-plex:1', 'combobox-option-plex:656443']);
+    });
+
     it('while other places are still answering, says how many quietly', () => {
       currentHook = crossHook({ searching: true, pending: ['abs', 'files', 'singalong'] });
       renderCombobox({ scopeLabel: 'Music', widenOnEmpty: 'offer', crossScopeOnEmpty: true, crossScopeTitle: heading });
