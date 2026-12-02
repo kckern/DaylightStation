@@ -12,8 +12,10 @@ import {
   LoadingState, ErrorState, EmptyState, StateMessage, SectionCard, StatCard,
   DateStepper, Button, Select, UiIcon, ConfirmModal, FormDialog, ActionMenu,
   Toast, ToastRegion, Skeleton, TouchButton, SubmitButton, PlaybackFrame,
-  TopMoreList, TopMoreMenu,
+  TopMoreList, TopMoreMenu, BootSurface,
 } from '../../lib/ui/index.js';
+import { PlayerHeldCard } from '../../../../__capabilities/playback/browser/player/components/PlayerHeldCard.jsx';
+import { heldRecoveryModel } from '../../../../__capabilities/playback/browser/player/lib/heldRecoveryModel.js';
 
 const tabs = [
   { id: 'controls', label: 'Controls', icon: <IconAdjustments aria-hidden="true" /> },
@@ -23,8 +25,10 @@ const tabs = [
 
 // `primitives` names the lib/ui exports the block shows; DsGallery.test.jsx
 // reads it to prove every visual primitive has a gallery entry.
-function Demo({ primitives, children }) {
-  return <div data-ds-demo={primitives}>{children}</div>;
+// `patterns` names shared components that live outside lib/ui (a capability's
+// own component built from lib/ui parts); the test checks them separately.
+function Demo({ primitives, patterns, children }) {
+  return <div data-ds-demo={primitives} data-ds-pattern={patterns}>{children}</div>;
 }
 
 function OverlayExamples() {
@@ -152,6 +156,46 @@ function FeedbackExamples() {
   );
 }
 
+// The Player's held card on the surfaces it adapts to. Each sits in a 16:9
+// box that is a size container, as the held overlay is, so its cqh sizing
+// reads as it does on a screen.
+const heldExamples = [
+  { title: 'Remote (D-pad), recovery stopped', model: heldRecoveryModel({
+    input: 'remote', state: 'exhausted', positionLabel: '29:03', videoHeight: 1080,
+    canChangeQuality: true, next: { title: 'Chest 2' } }) },
+  { title: 'Remote, waiting for the source', model: heldRecoveryModel({
+    input: 'remote', state: 'source-wait', sourceNotice: 'Fixing this video… · 0:05', next: { title: 'Chest 2' } }) },
+  { title: 'No input: the plan', model: heldRecoveryModel({
+    input: 'none', state: 'exhausted', positionLabel: '29:03', autoAttempt: 0 }) },
+  { title: 'Numpad: a sentence, no buttons', model: heldRecoveryModel({
+    input: 'numpad', state: 'exhausted', positionLabel: '29:03' }) },
+];
+
+function HeldCardExamples() {
+  const [last, setLast] = useState('');
+  return (
+    <Demo patterns="PlayerHeldCard">
+      <SectionCard title="Player held card">
+        <div style={{ display: 'grid', gap: 'var(--ds-space-md)' }}>
+          {heldExamples.map(({ title, model }) => (
+            <figure key={title} style={{ margin: 0 }}>
+              <figcaption>{title}</figcaption>
+              <div style={{
+                containerType: 'size', aspectRatio: '16 / 9', width: '100%', maxWidth: 720,
+                background: 'var(--ds-screen-background)', display: 'flex',
+                alignItems: 'center', justifyContent: 'center',
+              }}>
+                <PlayerHeldCard model={{ ...model, focusable: false }} onAction={(action) => setLast(action.label)} />
+              </div>
+            </figure>
+          ))}
+          {last ? <p role="status">Pressed: {last}</p> : null}
+        </div>
+      </SectionCard>
+    </Demo>
+  );
+}
+
 function KioskExamples() {
   const [presses, setPresses] = useState(0);
   return (
@@ -161,6 +205,14 @@ function KioskExamples() {
           <TouchButton onClick={() => setPresses(n => n + 1)}>Pressed {presses} times</TouchButton>
         </SectionCard>
       </Demo>
+      <Demo primitives="BootSurface">
+        <SectionCard title="Boot surface">
+          <div style={{ position: 'relative', height: 160 }}>
+            <BootSurface tone="app" fill="parent" status="Starting…" />
+          </div>
+        </SectionCard>
+      </Demo>
+      <HeldCardExamples />
       <Demo primitives="PlaybackFrame">
         <SectionCard title="Playback frame">
           <PlaybackFrame header={<strong>Now playing</strong>} controls={<Button density="compact" variant="secondary">Pause</Button>}>

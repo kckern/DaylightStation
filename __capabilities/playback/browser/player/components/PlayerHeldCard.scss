@@ -1,0 +1,87 @@
+// The held card (PlayerHeldCard.jsx). Sized from the Player's box in
+// container units (the held overlay is `container-type: size`), so it reads the
+// same full-screen on a TV, in the fitness pane and on the piano tablet.
+// Painted with --ds-* tokens; the actions are the shared Button.
+
+.player-held-card {
+    box-sizing: border-box;
+    width: min(46rem, 88cqw);
+    padding: 4.5cqh 5cqh;
+    border-radius: 2cqh;
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    color: var(--ds-text-high);
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 1.4cqh;
+}
+.player-held-card__headline {
+    font-size: clamp(1.5rem, 4.6cqh, 3rem);
+    font-weight: 700;
+    line-height: 1.15;
+    text-wrap: balance;
+}
+.player-held-card__detail {
+    font-size: clamp(1.05rem, 2.9cqh, 1.9rem);
+    color: var(--ds-text-mid);
+    font-variant-numeric: tabular-nums;
+}
+.player-held-card__plan {
+    font-size: clamp(1.05rem, 2.9cqh, 1.9rem);
+    font-weight: 600;
+    color: var(--ds-warning);
+    font-variant-numeric: tabular-nums;
+}
+// One column: a long "Skip to …" title fits, and a D-pad moves up and down.
+.player-held-card__actions {
+    display: flex;
+    flex-direction: column;
+    gap: 1.4cqh;
+    margin-top: 1.6cqh;
+}
+// The actions are the design system's Button (.ds-touch): it owns colour,
+// border, the disabled dim and the focus ring. The card keeps only couch-
+// distance size and a left-aligned label. Scoped under the card so the order
+// the stylesheets load in never matters.
+.player-held-card .player-held-card__action {
+    justify-content: flex-start;
+    min-width: 0;
+    min-height: clamp(3rem, 8cqh, 5.5rem);
+    padding: 0 3cqh;
+    border-radius: 1.4cqh;
+    font-family: inherit;
+    font-size: clamp(1.1rem, 3.1cqh, 2rem);
+}
+.player-held-card .player-held-card__action .ds-touch__label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+// The shared ring, thickened to read from the couch.
+.player-held-card .player-held-card__action:focus-visible {
+    outline-width: max(var(--ds-focus-width), 0.5cqh);
+}
+.player-held-card__keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1cqh 3cqh;
+    margin-top: 1cqh;
+    font-size: clamp(0.95rem, 2.4cqh, 1.6rem);
+    color: var(--ds-text-mid);
+}
+.player-held-card__key-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 1cqh;
+}
+.player-held-card__key {
+    font: inherit;
+    font-weight: 700;
+    color: var(--ds-text-high);
+    padding: 0.3cqh 1.2cqh;
+    border-radius: 0.8cqh;
+    border: 1px solid var(--ds-border);
+    background: var(--ds-surface-alt);
+}

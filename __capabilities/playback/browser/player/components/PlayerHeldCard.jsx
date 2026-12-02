@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { Button } from '@/lib/ui/Button.jsx';
+import './PlayerHeldCard.scss';
 
 /**
  * The held card: what a held video says and offers (heldRecoveryModel).

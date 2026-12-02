@@ -70,4 +70,21 @@ describe('DsGallery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dialog with ref', hidden: true }));
     expect(await screen.findByTestId('gallery-dialog-ref')).toBeTruthy();
   });
+
+  it('shows the held card on a D-pad, during a source wait, with no input and on a numpad', () => {
+    const { container } = renderGallery();
+    const section = container.querySelector('[data-ds-pattern~="PlayerHeldCard"]');
+    expect(section).toBeTruthy();
+    const cards = [...section.querySelectorAll('[data-testid="player-held-card"]')];
+    expect(cards).toHaveLength(4);
+    const [dpad, sourceWait, noInput, numpad] = cards;
+    expect([...dpad.querySelectorAll('button')].map((b) => b.dataset.action)).toEqual(['retry', 'skip', 'lower-quality']);
+    dpad.querySelectorAll('button').forEach((b) => expect(b.className).toContain('ds-touch'));
+    expect(sourceWait).toHaveTextContent('Waiting for the video');
+    expect(sourceWait.querySelector('[data-action="retry"]')).toBeNull();
+    expect(noInput.querySelector('[data-testid="player-held-plan"]')).toHaveTextContent('Trying again in 20s');
+    expect(noInput.querySelector('button')).toBeNull();
+    expect(numpad.querySelector('p[data-testid="player-held-keys"]')).toHaveTextContent('Press play/pause to try again.');
+    expect(numpad.querySelector('button')).toBeNull();
+  });
 });
