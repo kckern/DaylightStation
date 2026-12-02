@@ -79,10 +79,16 @@ final class TextAnchors {
         return Collections.unmodifiableMap(new TreeMap<>(e.at));
     }
 
-    /** Drops one anchor (home refused it). True when there was one. */
-    boolean remove(String id, String rev, int block) {
+    /**
+     * Drops the anchor a refusal was about: only while the block still holds {@code positionMs}
+     * (a newer press on the same block stays). True when it was there.
+     */
+    boolean remove(String id, String rev, int block, long positionMs) {
         Entry e = id == null ? null : items.get(id);
-        if (e == null || !e.rev.equals(rev) || e.at.remove(block) == null) return false;
+        if (e == null || !e.rev.equals(rev)) return false;
+        Long at = e.at.get(block);
+        if (at == null || at != positionMs) return false;
+        e.at.remove(block);
         if (e.at.isEmpty()) items.remove(id);
         return true;
     }

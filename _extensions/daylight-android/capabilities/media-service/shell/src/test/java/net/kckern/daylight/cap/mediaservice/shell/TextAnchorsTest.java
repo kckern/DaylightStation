@@ -70,8 +70,9 @@ public class TextAnchorsTest {
         TextAnchors a = new TextAnchors();
         a.put("x", "r", 1, 2_000);
         a.put("x", "r", 3, 9_000);
-        assertTrue(a.remove("x", "r", 1));
-        assertFalse(a.remove("x", "r", 1));
+        assertFalse(a.remove("x", "r", 1, 2_500));   // not the anchor the refusal was about
+        assertTrue(a.remove("x", "r", 1, 2_000));
+        assertFalse(a.remove("x", "r", 1, 2_000));
         assertEquals(1, a.of("x", "r").size());
         assertTrue(a.clear("x"));
         assertTrue(a.of("x", "r").isEmpty());

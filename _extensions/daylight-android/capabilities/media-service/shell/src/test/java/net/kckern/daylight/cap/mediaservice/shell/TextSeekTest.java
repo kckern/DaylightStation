@@ -82,11 +82,39 @@ public class TextSeekTest {
         assertEquals("order", refused.why);
         assertEquals(TextWords.ANCHOR_REFUSED, refused.words());
 
-        assertEquals("emulator_read_only", TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"emulator_read_only\"}").why);
-        assertEquals(TextStage.AnchorReply.Kind.REFUSED, TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"emulator_read_only\"}").kind);
-        assertEquals(TextStage.AnchorReply.Kind.REFUSED, TextStage.Rules.anchorReply(null).kind);
-        assertEquals("offline", TextStage.Rules.anchorReply(null).why);
-        assertEquals(TextStage.AnchorReply.Kind.REFUSED, TextStage.Rules.anchorReply("garbage").kind);
+        TextStage.AnchorReply emulator = TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"emulator_read_only\"}");
+        assertEquals(TextStage.AnchorReply.Kind.REFUSED, emulator.kind);
+        assertEquals("emulator_read_only", emulator.why);
+        assertEquals("none", emulator.sent());
+    }
+
+    @Test public void noAnswerIsNotARefusalTheAnchorWaits() {
+        // the call timed out, was interrupted or Now playing closed: the payload may still send it
+        TextStage.AnchorReply unanswered = TextStage.Rules.anchorReply(null);
+        assertEquals(TextStage.AnchorReply.Kind.QUEUED, unanswered.kind);
+        assertEquals(TextWords.ANCHOR_QUEUED, unanswered.words());
+        assertEquals(TextStage.AnchorReply.Kind.QUEUED, TextStage.Rules.anchorReply("garbage").kind);
+    }
+
+    @Test public void noPayloadAtAllIsARefusal() {
+        TextStage.AnchorReply absent = TextStage.Rules.anchorAbsent();
+        assertEquals(TextStage.AnchorReply.Kind.REFUSED, absent.kind);
+        assertEquals("no_payload", absent.why);
+        assertEquals("none", absent.sent());
+        assertEquals(TextWords.ANCHOR_REFUSED, absent.words());
+    }
+
+    @Test public void anotherRefusalIsNamedByItsStatus() {
+        TextStage.AnchorReply notFound = TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"not_found\",\"status\":404,\"reason\":\"not-found\"}");
+        assertEquals(TextStage.AnchorReply.Kind.REFUSED, notFound.kind);
+        assertEquals("http_404", notFound.why);
+        assertEquals("now", notFound.sent());          // home answered it
+        assertEquals("http_403", TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"backend_refused\",\"status\":403}").why);
+        // the payload's own answers carry no status: named from the error
+        assertEquals("http_400", TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"bad_request\"}").why);
+        assertEquals("http_404", TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"not_found\"}").why);
+        assertEquals("http_503", TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"not_configured\"}").why);
+        assertEquals("http_502", TextStage.Rules.anchorReply("{\"ok\":false,\"error\":\"unreachable\"}").why);
     }
 
     @Test public void homesTimingReplacesTheModelsAndKeepsTheBlocks() throws Exception {

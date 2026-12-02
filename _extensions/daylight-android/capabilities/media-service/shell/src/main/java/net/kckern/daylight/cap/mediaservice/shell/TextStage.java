@@ -179,12 +179,17 @@ final class TextStage {
             return m != null && m.source == TextModel.Source.ANCHORED ? m.homeStarts : null;
         }
 
-        /** The text-anchor op's reply (null: it never reached the payload). */
+        /**
+         * The text-anchor op's reply. Null or unreadable (the call timed out, was interrupted, Now
+         * playing closed): not a refusal; the payload may still send it, so it waits like a queued
+         * one. Refused: home's 409 (its why), emulator_read_only, or any other failed answer, named
+         * http_n by the status the payload gives (home's 4xx) or by its error.
+         */
         static AnchorReply anchorReply(String reply) {
-            if (reply == null) return new AnchorReply(AnchorReply.Kind.REFUSED, null, "offline", false);
+            if (reply == null) return new AnchorReply(AnchorReply.Kind.QUEUED, null, "unanswered", false);
             JSONObject o;
             try { o = new JSONObject(reply); } catch (Exception unreadable) {
-                return new AnchorReply(AnchorReply.Kind.REFUSED, null, "offline", false);
+                return new AnchorReply(AnchorReply.Kind.QUEUED, null, "unanswered", false);
             }
             if (o.optBoolean("ok", false)) {
                 if ("queued".equals(o.optString("sent", ""))) return new AnchorReply(AnchorReply.Kind.QUEUED, null, "", false);
@@ -192,7 +197,24 @@ final class TextStage {
             }
             if (o.optBoolean("refused", false)) return new AnchorReply(AnchorReply.Kind.REFUSED, null, o.optString("why", ""), true);
             String error = o.optString("error", "");
-            return new AnchorReply(AnchorReply.Kind.REFUSED, null, error.isEmpty() ? "offline" : error, false);
+            if ("emulator_read_only".equals(error)) return new AnchorReply(AnchorReply.Kind.REFUSED, null, error, false);
+            int status = o.optInt("status", 0);
+            if (status > 0) return new AnchorReply(AnchorReply.Kind.REFUSED, null, "http_" + status, true);
+            return new AnchorReply(AnchorReply.Kind.REFUSED, null, "http_" + statusOf(error), false);
+        }
+
+        /** No payload is attached to take it at all: refused (nothing will ever send it). */
+        static AnchorReply anchorAbsent() {
+            return new AnchorReply(AnchorReply.Kind.REFUSED, null, "no_payload", false);
+        }
+
+        private static int statusOf(String error) {
+            switch (error) {
+                case "bad_request": return 400;
+                case "not_found": return 404;
+                case "not_configured": return 503;
+                default: return 502;
+            }
         }
 
         /**
@@ -288,7 +310,7 @@ final class TextStage {
     private final Host host;
     private final SharedPreferences prefs;
     /** "The reading is here" anchors made on this phone, until home has them (kept across restarts). */
-    private final TextAnchors anchors;
+    private final TextAnchorState anchors;
     private final LinearLayout root;
     private final LinearLayout header;
     private final TextView headTitle, headBy;
@@ -316,7 +338,7 @@ final class TextStage {
         this.host = host;
         this.prefs = a.getSharedPreferences(TextPrefs.PREFS, Context.MODE_PRIVATE);
         step = TextPrefs.step(prefs);
-        anchors = TextAnchors.parse(prefs.getString(TextAnchors.PREF, null));
+        anchors = new TextAnchorState(TextAnchors.parse(prefs.getString(TextAnchors.PREF, null)));
         root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
 
@@ -425,6 +447,8 @@ final class TextStage {
         shownNoted = false;
         retries = 0;
         openedAt = now;
+        lastPositionMs = 0;
+        lastDurationMs = 0;
         transport.setHymn("hymn".equals(kind));
         if (kind.isEmpty() || id.isEmpty()) {
             phase = Phase.NONE;
@@ -459,6 +483,8 @@ final class TextStage {
         starts = null;
         marks = null;
         marksFor = -1;
+        lastPositionMs = 0;
+        lastDurationMs = 0;
         transport.setHymn("hymn".equals(kind));
         transport.setProgress(0, 0, "", "");
         reading.setLoading(TextWords.LOADING);
@@ -514,10 +540,8 @@ final class TextStage {
             case TEXT:
                 cancelTimers();
                 // A queued anchor home refused since: this phone's anchors for the item go, home's timing stands.
-                boolean dropped = a.anchorRefused && anchors.clear(id);
                 if (a.anchorRefused) host.note("text.anchor.result", "result", "refused", "why", "queued");
-                dropped |= anchors.reconcile(id, a.model.rev, Rules.homeAnchors(a.model));
-                if (dropped) saveAnchors();
+                if (anchors.onText(id, a.model, a.anchorRefused)) saveAnchors();
                 draw(a.model, a.from, parseMs, now);
                 return Show.TEXT;
             case NONE:
@@ -587,7 +611,7 @@ final class TextStage {
     private void place(long positionMs, long durationMs, boolean animate) {
         if (!hasText() || durationMs <= 0) return;
         if (marks == null || marksFor != durationMs) {
-            Map<Integer, Long> local = anchors.of(id, model.rev);
+            Map<Integer, Long> local = anchors.local(id, model);
             starts = TextTiming.starts(model, durationMs, local.isEmpty() ? null : local);
             marks = TextTiming.marks(starts, durationMs);
             marksFor = durationMs;
@@ -599,12 +623,12 @@ final class TextStage {
     long positionMs() { return lastPositionMs; }
 
     /** Whether anchors made here move this item's timing (the seek words say "about"). */
-    boolean hasLocalAnchors() { return hasText() && !anchors.of(id, model.rev).isEmpty(); }
+    boolean hasLocalAnchors() { return hasText() && !anchors.local(id, model).isEmpty(); }
 
     /** {@code text.seek}'s and {@code text.anchor}'s timing word: home's source, anchored once an anchor here moved it. */
     String timingWord() {
         if (!hasText()) return "none";
-        return TextTiming.sourceWith(model, anchors.of(id, model.rev)).name().toLowerCase(Locale.ROOT);
+        return TextTiming.sourceWith(model, anchors.local(id, model)).name().toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -614,15 +638,13 @@ final class TextStage {
      * Null when there is nothing to anchor (no text, an untimed block, no duration yet).
      */
     Made makeAnchor(int block) {
-        if (!hasText() || starts == null || Rules.seekTarget(starts, block) < 0 || model.rev.isEmpty()) return null;
-        long at = lastPositionMs;
-        long delta = Rules.anchorDelta(starts, block, at);
-        boolean ok = anchors.put(id, model.rev, block, at, Rules.homeAnchors(model));
-        if (ok) {
+        if (!hasText()) return null;
+        Made made = anchors.make(model, id, kind, starts, block, lastPositionMs);
+        if (made != null && made.accepted) {
             saveAnchors();
             refit();
         }
-        return new Made(id, model.rev, kind, block, at, delta, ok);
+        return made;
     }
 
     /**
@@ -631,18 +653,10 @@ final class TextStage {
      * home has it. Refused: it is dropped and the timing is home's again (never one that differs).
      */
     void onAnchorReply(Made made, AnchorReply r) {
-        if (made == null || r == null) return;
-        boolean current = hasText() && made.id.equals(id) && made.rev.equals(model.rev);
-        boolean changed = false, retimed = false;
-        if (r.kind == AnchorReply.Kind.REFUSED) {
-            changed = anchors.remove(made.id, made.rev, made.block);
-        } else if (r.kind == AnchorReply.Kind.NOW && r.timing != null && current) {
-            model = model.withTiming(r.timing);
-            retimed = true;
-            changed = anchors.reconcile(id, model.rev, Rules.homeAnchors(model));
-        }
-        if (changed) saveAnchors();
-        if (current && (changed || retimed)) refit();
+        TextAnchorState.Applied a = anchors.onReply(hasText() ? model : null, id, made, r);
+        if (hasText() && a.model != null) model = a.model;
+        if (a.save) saveAnchors();
+        if (a.refit) refit();
     }
 
     /** The marks are built again from the timing and the anchors, and the view moves now. */
@@ -653,7 +667,7 @@ final class TextStage {
     }
 
     private void saveAnchors() {
-        prefs.edit().putString(TextAnchors.PREF, anchors.toJson().toString()).apply();
+        prefs.edit().putString(TextAnchors.PREF, anchors.anchors().toJson().toString()).apply();
     }
 
     /** Follow again ({@code why}: seek, …) when a text is drawn. */

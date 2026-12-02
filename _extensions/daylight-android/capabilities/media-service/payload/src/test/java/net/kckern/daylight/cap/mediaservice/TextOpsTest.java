@@ -235,6 +235,19 @@ public class TextOpsTest {
         assertFalse("said once", trackText(TALK).has("anchorRefused"));
     }
 
+    @Test public void anotherRefusalFromHomeSaysItsStatusAndIsNotQueued() throws Exception {
+        for (int status : new int[] { 400, 403, 404 }) {
+            api.anchorStatus = status;
+            MediaServiceCapability.Outcome o = cap.call(new JSONObject().put("op", "text-anchor").put("id", TALK)
+                    .put("block", 3).put("positionMs", 4000).put("rev", "r1"));
+            assertEquals(status, o.status);
+            assertFalse(o.body.getBoolean("ok"));
+            assertEquals(status, o.body.getInt("status"));
+            assertFalse(o.body.optBoolean("refused"));
+            assertTrue(cap.anchors().isEmpty());
+        }
+    }
+
     @Test public void aBadAnchorIsRefusedHere() throws Exception {
         assertEquals(400, cap.call(new JSONObject().put("op", "text-anchor").put("id", TALK).put("block", -1).put("positionMs", 1).put("rev", "r")).status);
         assertEquals(400, cap.call(new JSONObject().put("op", "text-anchor").put("id", TALK).put("block", 1).put("positionMs", 1)).status);

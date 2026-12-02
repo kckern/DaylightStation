@@ -118,6 +118,8 @@ public class NowPlayingActivity extends Activity {
     private final Runnable ticker = this::tickPosition;
     private final Runnable clearVolumeLine = () -> { volumeLine = ""; render(); };
     private ExecutorService io;
+    /** "The reading is here" posts, apart from io (share polling must not hold an anchor back). */
+    private ExecutorService anchorIo;
     /** Artwork on its own thread: a slow screens list must not hold a cover back. */
     private ExecutorService artIo;
     /** The waveform and lyrics: never behind a screen poll or a cover. */
@@ -316,6 +318,7 @@ public class NowPlayingActivity extends Activity {
         net.kckern.daylight.shellkit.PlaylistArtwork.useKept(new java.io.File(getFilesDir(), "kept-art"));
         UiTelemetry.install(this);
         io = executor("Daylight-nowplaying");
+        anchorIo = executor("Daylight-nowplaying-anchor");
         padIo = executor("Daylight-nowplaying-pad");
         artIo = executor("Daylight-nowplaying-art");
         // The waveform, chapters, lyrics and a text item's text are asked at the same time, never in a row.
@@ -532,6 +535,8 @@ public class NowPlayingActivity extends Activity {
         main.removeCallbacks(hideOverlay);
         if (guardOff != null) { guardOff.run(); guardOff = null; }
         for (ExecutorService e : new ExecutorService[] { io, artIo, padIo, detailIo, startIo }) if (e != null) e.shutdownNow();
+        // An anchor on its way still reaches the payload (it keeps it if home is away): not interrupted.
+        if (anchorIo != null) anchorIo.shutdown();
         if (textStage != null) textStage.release();
         super.onDestroy();
     }
@@ -3134,8 +3139,14 @@ public class NowPlayingActivity extends Activity {
         android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (clip == null) return;
         String label = m.sheetTitle(block);
-        clip.setPrimaryClip(android.content.ClipData.newPlainText(label == null ? TextWords.COPY : label, text));
-        snack(TextWords.COPIED);
+        try {
+            clip.setPrimaryClip(android.content.ClipData.newPlainText(label == null ? TextWords.COPY : label, text));
+        } catch (SecurityException denied) {
+            Log.w(TAG, "text copy: the clipboard refused (" + denied.getClass().getSimpleName() + ")");
+            return;
+        }
+        // Android 13 and later confirm a copy themselves.
+        if (android.os.Build.VERSION.SDK_INT < 33) snack(TextWords.COPIED);
         note("text.copy", "kind", textStage.kind());
     }
 
@@ -3154,16 +3165,25 @@ public class NowPlayingActivity extends Activity {
             return;
         }
         Log.i(TAG, "text anchor block " + block + " delta " + made.deltaMs);
+        Runnable post = () -> {
+            TextStage.AnchorReply r;
+            try {
+                r = TextStage.Rules.anchorReply(media.textAnchor(made.id, made.block, made.positionMs, made.rev, 10_000));
+            } catch (net.kckern.daylight.api.PayloadPort.NotReadyException absent) {
+                // No payload attached in time: nothing will send it (an interrupted wait is not that: it waits)
+                r = Thread.currentThread().isInterrupted() ? TextStage.Rules.anchorReply(null) : TextStage.Rules.anchorAbsent();
+            } catch (Exception unanswered) {
+                r = TextStage.Rules.anchorReply(null);   // the payload may still have it: it waits, never refused here
+            }
+            final TextStage.AnchorReply answer = r;
+            main.post(() -> onAnchorReply(made, answer));
+        };
         try {
-            io.execute(() -> {
-                String reply;
-                try { reply = media.textAnchor(made.id, made.block, made.positionMs, made.rev, 10_000); }
-                catch (Exception unavailable) { reply = null; }
-                final TextStage.AnchorReply r = TextStage.Rules.anchorReply(reply);
-                main.post(() -> onAnchorReply(made, r));
-            });
+            anchorIo.execute(post);
         } catch (java.util.concurrent.RejectedExecutionException closing) {
-            onAnchorReply(made, TextStage.Rules.anchorReply(null));
+            Thread t = new Thread(post, "Daylight-nowplaying-anchor");
+            t.setDaemon(true);
+            t.start();
         }
     }
 

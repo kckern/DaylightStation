@@ -767,7 +767,9 @@ public final class MediaServiceCapability implements Capability {
                 anchors().sent(id, anchor.getInt("block"));
                 return new Outcome(200, Replies.err("refused").put("refused", true).put("why", refused.why));
             }
-            if (refused.status < 500) throw refused;
+            // Any other refusal (400, 403, 404): not queued, and its status said so the phone can name it.
+            if (refused.status < 500) return new Outcome(refused.status, Replies.err(refused.status == 404 ? "not_found" : "backend_refused")
+                    .put("status", refused.status).put("reason", FailureReason.ofStatus(refused.status)));
         } catch (net.kckern.daylight.core.backend.Http.NotSentException notSent) {
             health.failed(clock.getAsLong());
         } catch (java.io.IOException maybeSent) {
