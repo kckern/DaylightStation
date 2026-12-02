@@ -128,12 +128,14 @@ describe('LibbyAdapter', () => {
   });
 
   describe('stream leases are reused while they last (a re-list does not mint a new one per part)', () => {
-    function leaseStore() {
-      const live = new Set();
+    function leaseStore({ now = Date.now, lifeMs = 12 * 3_600_000 } = {}) {
+      const live = new Map();
       let n = 0;
+      const found = (handle) => (live.has(handle) ? { kind: 'found', lease: { absoluteExpiresAt: live.get(handle) } } : { kind: 'gone', reason: 'absent' });
       const leases = {
-        issue: vi.fn(({ part }) => { n += 1; const handle = `h${n}-${part.key}`; live.add(handle); return { handle }; }),
-        resolve: vi.fn((handle) => (live.has(handle) ? { kind: 'found', lease: {} } : { kind: 'gone', reason: 'absent' })),
+        issue: vi.fn(({ part }) => { n += 1; const handle = `h${n}-${part.key}`; live.set(handle, now() + lifeMs); return { handle }; }),
+        peek: vi.fn(found),
+        resolve: vi.fn(found),
         update: vi.fn((handle) => live.has(handle)),
       };
       return { leases, live };
@@ -163,9 +165,9 @@ describe('LibbyAdapter', () => {
       expect(leases.issue).toHaveBeenCalledTimes(2);
     });
 
-    it('a fresh fulfillment of the same loan refreshes the kept lease; a re-borrowed loan gets new leases', async () => {
+    it('a fresh fulfillment of the same borrow keeps the handles without touching the lease; a re-borrowed loan gets new ones', async () => {
       let now = Date.parse('2026-09-22T16:00:00Z');
-      const { leases } = leaseStore();
+      const { leases } = leaseStore({ now: () => now });
       let current = loan;
       const value = new LibbyAdapter({ client: { openLoan: vi.fn(async () => current) }, leases, now: () => now, loanReuseMs: 1000 });
       const first = await value.getList('loan/123456789/9999999');
@@ -174,13 +176,32 @@ describe('LibbyAdapter', () => {
       current = { ...loan, parts: loan.parts.map((p) => ({ ...p, upstreamUrl: `${p.upstreamUrl}?fresh` })) };
       const refetched = await value.getList('loan/123456789/9999999');
       expect(refetched.map((p) => p.mediaUrl)).toEqual(first.map((p) => p.mediaUrl));
-      expect(leases.update).toHaveBeenCalledWith('h1-part-a', expect.objectContaining({ part: current.parts[0] }));
+      // Listing only peeks: the stream refreshes its own part, and a lease is kept alive by plays alone.
+      expect(leases.resolve).not.toHaveBeenCalled();
+      expect(leases.update).not.toHaveBeenCalled();
 
       now += 2000;
       current = { ...loan, expiresAt: loan.expiresAt + 14 * 86_400_000 };
       const reborrowed = await value.getList('loan/123456789/9999999');
       expect(leases.issue).toHaveBeenCalledTimes(4);
       expect(reborrowed[0].mediaUrl).not.toBe(first[0].mediaUrl);
+    });
+
+    it('a kept lease near its absolute end is not handed out again; one with hours left is', async () => {
+      let now = Date.parse('2026-09-22T08:00:00Z');
+      const { leases } = leaseStore({ now: () => now });
+      const value = new LibbyAdapter({ client: { openLoan: vi.fn(async () => loan) }, leases, now: () => now, loanReuseMs: 0 });
+      const first = await value.getList('loan/123456789/9999999');
+
+      now += 2 * 3_600_000; // 10 h left: reused
+      const later = await value.getList('loan/123456789/9999999');
+      expect(later.map((p) => p.mediaUrl)).toEqual(first.map((p) => p.mediaUrl));
+      expect(leases.issue).toHaveBeenCalledTimes(2);
+
+      now += 9 * 3_600_000; // 1 h left: a play starting now would die mid-part
+      const evening = await value.getList('loan/123456789/9999999');
+      expect(leases.issue).toHaveBeenCalledTimes(4);
+      expect(evening[0].mediaUrl).not.toBe(first[0].mediaUrl);
     });
   });
 

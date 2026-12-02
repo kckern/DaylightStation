@@ -56,6 +56,23 @@ export class LibbyStreamLeaseService {
     return { kind: 'found', lease: record };
   }
 
+  /**
+   * Read a lease without counting it as a use: lastAccessAt is left alone, so
+   * listing a book (Continue listening) does not keep its leases alive. An
+   * expired lease is gone, as for resolve.
+   */
+  peek(handle) {
+    const digest = this.#digest(handle);
+    const record = this.#records.get(digest);
+    if (!record) return { kind: 'gone', reason: 'absent' };
+    const now = this.#now();
+    if (now >= record.absoluteExpiresAt || now - record.lastAccessAt > this.#idleMs) {
+      this.#revokeDigest(digest, record);
+      return { kind: 'gone', reason: 'expired' };
+    }
+    return { kind: 'found', lease: record };
+  }
+
   update(handle, { loan, part, verifiedAt = this.#now() } = {}) {
     const resolved = this.resolve(handle);
     if (resolved.kind !== 'found') return false;

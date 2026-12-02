@@ -54,4 +54,15 @@ describe('LibbyStreamLeaseService', () => {
     expect(service.prune()).toBe(1);
     expect(service.inspect()).toEqual([]);
   });
+
+  it('peek reads a lease without counting as a use (listing a book does not keep it alive)', () => {
+    let now = 1_000;
+    const service = new LibbyStreamLeaseService({ now: () => now, idleMs: 100, absoluteMs: 10_000, randomBytes: () => Buffer.alloc(32, 7) });
+    const { handle } = service.issue({ loan: { ...loan, expiresAt: 50_000 }, part });
+    now = 1_080;
+    expect(service.peek(handle)).toMatchObject({ kind: 'found', lease: { partKey: 'part-a', absoluteExpiresAt: 11_000, lastAccessAt: 1_000 } });
+    now = 1_101;
+    expect(service.peek(handle)).toEqual({ kind: 'gone', reason: 'expired' });
+    expect(service.peek('never-issued')).toEqual({ kind: 'gone', reason: 'absent' });
+  });
 });

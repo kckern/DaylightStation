@@ -3,8 +3,14 @@ import { PlayableItem } from "../../../../../../__capabilities/content-catalog/s
 
 // An audiobook: heard in order, resumed in the part you were in (orderedWork.mjs).
 const LIBRARY_KIND = 'books';
-// Part handles kept for reuse; past this the oldest is forgotten (its lease is left to expire).
+// Part handles kept for reuse; past this the oldest is forgotten (its lease is left
+// to expire). Mirrors LibbyStreamLeaseService's maxRecords (512): the store holds no more.
 const MAX_KEPT_HANDLES = 512;
+// A kept handle is handed out again only with this much of its absolute life left
+// (a lease lives at most 12 h from issue and cannot be extended): one minted when
+// Continue listening rendered in the morning must not be the one an evening play
+// starts on, then dies under mid-part.
+const MIN_REUSE_LIFE_MS = 6 * 60 * 60 * 1000;
 
 function parseId(value) {
   const localId = String(value || '').replace(/^libby:/, '');
@@ -67,25 +73,23 @@ export class LibbyAdapter {
   }
 
   /**
-   * The part's stream handle: the one already issued while its lease lives and the
-   * loan is the same borrow (same expiry), else a new one. Re-listing a book (Continue
-   * listening every few minutes) must not mint leases until the store evicts the one
-   * that is playing. A fresh fulfillment of the same borrow refreshes the kept lease.
+   * The part's stream handle: the one already issued while its lease lives (with
+   * MIN_REUSE_LIFE_MS left) and the loan is the same borrow (same expiry), else a
+   * new one. Re-listing a book (Continue listening every few minutes) must not mint
+   * leases until the store evicts the one that is playing. The lease is only peeked:
+   * listing is not a use, and the stream refreshes its own part from the loan.
    */
   #handleFor(parsed, loan, part) {
     const key = `${parsed.cardId}/${parsed.titleId}/${part.key}`;
     const kept = this.#handles.get(key);
-    const sameBorrow = kept && kept.loanExpiresAt === (loan.expiresAt ?? null);
-    if (sameBorrow && typeof this.#leases.resolve === 'function'
-        && this.#leases.resolve(kept.handle)?.kind === 'found') {
-      if (kept.loan === loan || this.#leases.update?.(kept.handle, { loan, part })) {
-        kept.loan = loan;
-        return kept.handle;
-      }
+    if (kept && kept.loanExpiresAt === (loan.expiresAt ?? null) && typeof this.#leases.peek === 'function') {
+      const found = this.#leases.peek(kept.handle);
+      const left = Number(found?.lease?.absoluteExpiresAt) - this.#now();
+      if (found?.kind === 'found' && left >= MIN_REUSE_LIFE_MS) return kept.handle;
     }
     this.#handles.delete(key);
     const { handle } = this.#leases.issue({ loan, part });
-    this.#handles.set(key, { handle, loan, loanExpiresAt: loan.expiresAt ?? null });
+    this.#handles.set(key, { handle, loanExpiresAt: loan.expiresAt ?? null });
     while (this.#handles.size > MAX_KEPT_HANDLES) this.#handles.delete(this.#handles.keys().next().value);
     return handle;
   }
