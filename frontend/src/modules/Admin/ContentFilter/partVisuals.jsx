@@ -100,6 +100,7 @@ export const LEGEND = [
     [sample(IconCircle, 'cf-ico--status is-open'), 'Not reviewed'],
     [sample(IconCircleCheck, 'cf-ico--status is-done'), 'Kept filtered, or Lets play: reviewed'],
     [sample(IconRefresh, 'cf-ico--status is-redo'), 'Redo'],
+    [sample(IconFlag, 'cf-ico--status is-redo'), 'Flagged on TV: a grown-up flagged its timing during a TV rehearsal'],
     [sample(IconPlayerPlay, 'cf-ico--status is-quiet'), 'Plays under your settings'],
   ]],
   ['Effect', [

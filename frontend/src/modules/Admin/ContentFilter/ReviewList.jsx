@@ -4,6 +4,7 @@ import { ActionIcon, Checkbox, Group, Popover, Select, Stack, Text, UnstyledButt
 import { IconHelp } from '@tabler/icons-react';
 import { effectChip } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { DEFAULT_SCOPE, ORDER_SCOPES, plays, scopeRows, tvFlagged } from './reviewScope.js';
+import { useScreenNames } from './useScreenNames.js';
 import { ChannelIcon, EffectIcon, LEGEND, RefiningIcon, StatusIcon, TimingIcon, timingState } from './partVisuals.jsx';
 
 /**
@@ -52,10 +53,10 @@ export function timecode(t) {
  * its plain-text mark and `tone` its colour class (the list draws the icon: partVisuals StatusIcon). A part that plays needs no verdict; one let play by a
  * verdict reads "Let play".
  */
-export function rowStatus(r) {
+export function rowStatus(r, names = null) {
   if (tvFlagged(r)) {
     const word = 'Flagged on TV';
-    return { glyph: '⚑', word, tone: 'redo', title: r.verdict.deviceId ? `${word} (${r.verdict.deviceId})` : word };
+    return { glyph: '⚑', word, tone: 'redo', title: r.verdict.deviceId ? `${word} (${names?.get(r.verdict.deviceId) ?? r.verdict.deviceId})` : word };
   }
   const v = r?.verdict?.verdict || (r?.reviewed ? 'approve' : null);
   if (v === 'approve') return { glyph: '✓', word: 'Kept filtered', tone: 'done' };
@@ -76,6 +77,7 @@ export function ReviewList({ rows = [], reviewed = 0, total = 0, audit = null, s
   // The page owns the scope so the timeline and stepping share it; used on its own the list keeps its own.
   const [own, setOwn] = useState(DEFAULT_SCOPE);
   const [menuFor, setMenuFor] = useState(null);
+  const screenNames = useScreenNames({ enabled: rows.some(tvFlagged) });
   const scope = scopeProp || own;
   const setScope = (patch) => (onScope ? onScope({ ...scope, ...patch }) : setOwn({ ...scope, ...patch }));
   const shown = scopeRows(rows, scope, { refining });
@@ -111,7 +113,7 @@ export function ReviewList({ rows = [], reviewed = 0, total = 0, audit = null, s
             const selected = r.id === selectedId;
             const timing = plays(r) ? null : timingState(r);
             const state = refining[r.id];
-            const status = rowStatus(r);
+            const status = rowStatus(r, screenNames);
             const fx = effectChip(r.effect);
             return (
               <div key={r.id} role="listitem" data-row-id={r.id} title={`${timecode(r.in)}–${timecode(r.out)}`}
@@ -137,7 +139,7 @@ export function ReviewList({ rows = [], reviewed = 0, total = 0, audit = null, s
                   <span className="cf-review__marks">
                     {/* "Not reviewed" on every open row was noise: the hollow circle says it; the word stays for screen readers. */}
                     {status.tone === 'open' ? <VisuallyHidden className="cf-review__status is-open">{status.word}</VisuallyHidden>
-                      : <span className={`cf-review__status is-${status.tone}`}>{status.word}</span>}
+                      : <span className={`cf-review__status is-${status.tone}`} title={status.title}>{status.word}</span>}
                     {state ? <span className="cf-review__refining" title={state}><RefiningIcon state={state} /><VisuallyHidden>{state}</VisuallyHidden></span>
                       : timing ? <TimingIcon row={r} /> : null}
                   </span>

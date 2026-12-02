@@ -33,7 +33,7 @@ export const hasVerdict = (row) => Boolean(row?.verdict || row?.reviewed);
  * Still waiting for a verdict: a filtered part without one. A part that plays needs none, unless the
  * view is the playing parts (then stepping through them is the point).
  */
-export const isOpen = (row, scope = DEFAULT_SCOPE) => tvFlagged(row) || !hasVerdict(row) && (!plays(row) || scope?.show === 'plays');
+export const isOpen = (row, scope = DEFAULT_SCOPE) => tvFlagged(row) || (!hasVerdict(row) && (!plays(row) || scope?.show === 'plays'));
 
 /** Refine already tried this part and left a reason (not found, coarse edges, …): refining again will not pin it. */
 export const triedRefine = (row) => (row?.unsure || []).some((u) => String(u).startsWith('refine-'));

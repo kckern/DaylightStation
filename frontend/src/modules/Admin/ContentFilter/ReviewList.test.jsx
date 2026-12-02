@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { ReviewList, rowStatus, timecode } from './ReviewList.jsx';
+import { LEGEND } from './partVisuals.jsx';
 
 const rows = [
   { id: 'cue:w1', peekId: 'w1', kind: 'words', group: 'profanity', label: 'damn', modality: 'said', in: 70.25, out: 70.6, effect: 'mute', card: null, handFixed: false, unsure: ['safe-window'], timing: 'safe-window', reviewed: null },
@@ -184,5 +185,23 @@ describe('the part menu (owner, 2026-11-22: "right-click and I can change what i
     fireEvent.keyDown(screen.getByRole('button', { name: 'Billboard' }), { key: 'F10', shiftKey: true });
     expect(onPartMenu).toHaveBeenLastCalledWith(rows[1], { x: 600, y: 224 }, 'key');
     expect(onPartMenu).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Flagged on TV in the workshop list', () => {
+  const tv = { id: 'cue:t', kind: 'words', effect: 'mute', verdict: { verdict: 'redo', source: 'rehearsal', deviceId: 'tv-1' } };
+  it('names the screen in the title, falling back to the device id', () => {
+    expect(rowStatus(tv, new Map([['tv-1', 'Office TV']])).title).toBe('Flagged on TV (Office TV)');
+    expect(rowStatus(tv).title).toBe('Flagged on TV (tv-1)');
+  });
+  it('the rendered status word carries the same title', () => {
+    const row = { ...tv, label: 'Flagged part', modality: 'said', in: 1, out: 2, card: null, unsure: [], timing: 'refined', reviewed: null };
+    render(<MantineProvider><ReviewList rows={[row]} audit={{ ok: true, fresh: true }}
+      scope={{ show: 'filtered', kind: 'all', action: 'all', needs: false, group: null, order: 'film' }} onScope={() => {}} /></MantineProvider>);
+    expect(document.querySelector('.cf-review__status').getAttribute('title')).toBe('Flagged on TV (tv-1)');
+  });
+  it('the icon key explains it', () => {
+    const where = LEGEND.find(([t]) => t === 'Where it stands')[1];
+    expect(where.map(([, w]) => w)).toContain('Flagged on TV: a grown-up flagged its timing during a TV rehearsal');
   });
 });
