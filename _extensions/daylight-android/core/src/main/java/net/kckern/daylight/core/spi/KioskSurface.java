@@ -28,6 +28,12 @@ public interface KioskSurface {
      */
     default void syntheticHomeAhead() { }
 
+    /**
+     * The Home announced by {@link #syntheticHomeAhead()} was not sent (the accessibility
+     * press failed). The next HOME intent is a person's again.
+     */
+    default void syntheticHomeCancelled() { }
+
     /** Start another activity, from the kiosk Activity when it is resumed. */
     boolean startActivity(Intent intent);
 

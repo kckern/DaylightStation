@@ -63,6 +63,9 @@ final class HomePress {
     /** Lockdown is about to send a HOME of its own to bring the kiosk back. */
     void syntheticAhead() { syntheticUntil = clock.getAsLong() + SYNTHETIC_WINDOW_MS; }
 
+    /** The announced Home was not sent after all. */
+    void syntheticCancelled() { syntheticUntil = 0; }
+
     /** Decide what one intent delivered to the running kiosk Activity does. */
     Kind decide(String action, Collection<String> categories, String mode) {
         if (!isHomeIntent(action, categories)) return Kind.NOT_HOME;

@@ -129,6 +129,15 @@ public class HomePressTest {
         assertEquals(1, reloads);
     }
 
+    @Test public void aRecallHomeThatWasNotSentSwallowsNoPress() {
+        core.settings().set("webview.homeButton", "reload");
+        session.syntheticHomeAhead();
+        session.syntheticHomeCancelled();
+        now.addAndGet(500);
+        assertEquals("a person's press inside the window is still a press", HomePress.Kind.RELOAD, press());
+        assertEquals(1, reloads);
+    }
+
     @Test public void aRecallHomeThatNeverCameExpires() {
         core.settings().set("webview.homeButton", "reload");
         session.syntheticHomeAhead();

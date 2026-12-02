@@ -331,6 +331,9 @@ the page forward. Now the payload looks at the intent:
   service (when the start from the accessibility context failed and HOME is the
   kiosk). It says so first (`KioskSurface.syntheticHomeAhead()`), and the one HOME
   intent within 3 s after that is taken to be the recall's and is not acted on.
+  When the accessibility press is not sent after all, lockdown takes the
+  announcement back (`syntheticHomeCancelled()`), so a person's Home in those 3 s
+  still counts.
 - `webview.homeButton` decides the rest: `reload` loads the start URL (not the
   current page, as Back's `reload` does), `page` sends `daylight:home`, `ignore` does
   nothing. Presses within 2 s of the last one acted on are dropped, so a held or
@@ -338,6 +341,13 @@ the page forward. Now the payload looks at the intent:
   by the same intent stands, and nothing is reloaded over it.
 - A Home press while the kiosk Activity does not exist creates it, and a new
   Activity loads the start URL anyway.
+- **Unverified on the Shield:** that a Home press reaches the one running kiosk
+  Activity. Android 10 and 11 can start a `singleTask` activity reached through a
+  HOME alias as a second instance in the home task, in which case the press
+  creates a new Activity (it still loads the start URL) instead of reaching
+  `onNewIntent`, and two kiosk windows exist. The Shield cutover checks for it
+  (`dumpsys activity activities | grep -c KioskActivity` must be 1, steps 9, 10
+  and 12) and treats a second instance as a no-go.
 
 Every press is noted in the shell log (`home pressed: <action>`) and sent to the log
 store as `kiosk.home-pressed` `{action, mode}`, where `action` is `reload`, `page`,
@@ -792,10 +802,16 @@ nothing else, so every deliberate change of the default HOME is a config change
 first:
 
 - **A cutover or a rollback** (`__docs/runbooks/android/kiosk-cutover.md` stage 10
-  step 6 and stage 11 step 4): set `component` to the new home (or `watch: false`)
-  and restart the backend *before* switching on the device. devices.yml is read
-  once at startup; until the restart the watchdog still has the old value and
-  sets it back within one interval.
+  step 6 and stage 11 step 4): switch on the device first (`dd lockdown home on`
+  or `off`, then `set-home-activity`), then at once set `component` to the new
+  home (or `watch: false`) and restart the backend. devices.yml is read once at
+  startup, and the restarted watchdog's first read, at boot, then finds HOME
+  already right. In the other order its first read would try to set a component
+  that is not yet a candidate (the alias is still disabled at a cutover) and use
+  up its repair budget. If the old watchdog reads in the minutes between, a
+  cutover loses one repair to the old launcher, which the restarted watchdog
+  undoes at boot; a rollback ends in `device.home.repair_failed` on the disabled
+  alias, which the restart clears.
 - **Someone picks another launcher with "Always"** on the device, or with
   `set-home-activity` by hand: that is reverted at the next read, like any other
   change (`device.home.repaired`). The way out is `watch: false` (or the new

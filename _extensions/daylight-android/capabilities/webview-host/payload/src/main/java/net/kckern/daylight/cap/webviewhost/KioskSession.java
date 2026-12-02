@@ -369,6 +369,8 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
 
     @Override public void syntheticHomeAhead() { homePress.syntheticAhead(); }
 
+    @Override public void syntheticHomeCancelled() { homePress.syntheticCancelled(); }
+
     // ── the WebView (main thread) ─────────────────────────────────────────────
 
     /**
