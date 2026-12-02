@@ -2430,6 +2430,15 @@ fingerings:
   tips of the engraved stems so they stay clear of the beams. A hand-measure
   whose note count differs from its list draws nothing and logs
   `piano.score.fingering-mismatch` `{ measure, hand, notes, fingers }` once.
+- **The reach rule** for fingerings written for a child: no 1–5 span wider than
+  a sixth; the hand moves instead. Within one hand position (the notes between
+  two moves), the note under finger 1 and the note under finger 5 are at most a
+  sixth apart. Write the move into the numbers so the child can see it: a thumb
+  under (or a finger over) on a step, or the same finger twice on a new pitch,
+  which reads as "lift and move the hand". The same finger is also how a leap
+  wider than a sixth is written: an `E4` with finger 1 followed by `D5` with
+  finger 5 looks like one stretch, so write it `5, 5` (or `1, 1` going down)
+  instead.
 
 ### How the kiosk reads it
 
