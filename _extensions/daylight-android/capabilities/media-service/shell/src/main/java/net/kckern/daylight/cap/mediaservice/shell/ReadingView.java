@@ -230,6 +230,24 @@ final class ReadingView extends ScrollView {
         updateChip();
     }
 
+    /** How long a block found by search stays washed in the accent (spec 10.3). */
+    static final long WASH_MS = 1_500;
+
+    /**
+     * The block's background washed in the accent for {@link #WASH_MS} (a verse or paragraph
+     * opened from search, spec 10.3), then back to its own. Nothing for a block not drawn.
+     */
+    void wash(int block) {
+        if (theme == null || model == null || block < 0 || block >= rows.length || rows[block] == null) return;
+        final View row = rows[block];
+        final TextModel washed = model;
+        row.setBackground(theme.round((accent & 0x00FFFFFF) | 0x33000000, dp(4)));
+        row.postDelayed(() -> {
+            // A newer text (another item) rebuilt the rows: this row is gone with it.
+            if (model == washed && theme != null) row.setBackground(theme.pressable(null));
+        }, WASH_MS);
+    }
+
     /** Held again without a touch (the place a recreate kept, where the reader had scrolled away); no telemetry. */
     void holdAgain() {
         follow.userScrolled(SystemClock.elapsedRealtime());

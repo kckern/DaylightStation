@@ -21,6 +21,15 @@ final class SearchState {
      * @param plan    what the retry will do next
      */
     static SearchState of(String q, boolean ok, boolean offline, int count, FailureWords.Cause cause, SearchRetry.Waiting plan) {
+        return of(q, ok, offline, count, cause, plan, false);
+    }
+
+    /**
+     * {@code plexLate}: home answered from the text sources alone (Plex failed): the line says so,
+     * also when nothing matched, so it never reads as "no results" (readalong B14).
+     */
+    static SearchState of(String q, boolean ok, boolean offline, int count, FailureWords.Cause cause, SearchRetry.Waiting plan, boolean plexLate) {
+        if (ok && !offline && plexLate) return new SearchState(TextRows.PLEX_LATE, false);
         if (!ok) return new SearchState(FailureWords.line(cause) + dot(plan), true);
         if (!offline) {
             return count == 0 ? new SearchState("Nothing called \"" + q + "\". Try fewer words.", false) : new SearchState("", false);

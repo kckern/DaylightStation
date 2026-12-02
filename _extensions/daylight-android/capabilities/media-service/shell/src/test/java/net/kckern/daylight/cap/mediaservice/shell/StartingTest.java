@@ -255,6 +255,14 @@ public class StartingTest {
         assertEquals(-1, Starting.playAt(true, -5));
     }
 
+    /** A verse found by search carries its block; block 0 is a block, absent or negative is none. */
+    @Test public void aSearchHitCarriesItsBlock() {
+        assertEquals(0, Starting.block(true, 0));
+        assertEquals(24, Starting.block(true, 24));
+        assertEquals(-1, Starting.block(false, 24));
+        assertEquals(-1, Starting.block(true, -1));
+    }
+
     /** Two requests for one start: a failure of the earlier one must not show once the later one was answered. */
     @Test public void aRefusalStandsOnlyWhenNothingAnsweredTheSameStartSince() {
         assertTrue("nothing answered: it stands", Starting.refusalStands("c:plex:1", 1_000, false));

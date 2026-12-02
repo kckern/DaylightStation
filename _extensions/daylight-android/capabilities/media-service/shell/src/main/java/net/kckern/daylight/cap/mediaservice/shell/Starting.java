@@ -47,6 +47,15 @@ final class Starting {
     /** The tapped row's text kind (home's textKind: scripture, talk, poem, hymn): Now playing opens its text stage at once. */
     static final String EXTRA_TEXT_KIND = "starting.textKind";
     /**
+     * A verse or a paragraph found by search (readalong spec 10.3): its block. Now playing opens
+     * the text at it once the text is there and plays from its start, with the block washed in
+     * the accent and the seek snackbar (Undo: where the item started).
+     */
+    static final String EXTRA_BLOCK = "starting.block";
+
+    /** The block an intent carries for its item, or -1 for none. */
+    static int block(boolean hasExtra, int value) { return hasExtra && value >= 0 ? value : -1; }
+    /**
      * What this phone's player held at the tap (its media id; "" for nothing), from the
      * tapping screen when it knows (Browse's own controller). Without it, Now playing notes
      * the previous item only from what its controller saw before the tap (notePrevious).

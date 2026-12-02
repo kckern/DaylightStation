@@ -413,6 +413,40 @@ public class LookupTest {
         assertNull("nothing text is filed under Tracks", groupNamed(body, "tracks"));
     }
 
+    /** A text row carries the facts of its second line (spec 10.2), read from home's item. */
+    @Test public void aTextRowCarriesItsLineFacts() throws Exception {
+        JSONObject found = new JSONObject("{\"items\":[" +
+            "{\"id\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"subtitle\":\"Some Success among the Poor\",\"duration\":660," +
+            "\"mediaType\":\"audio\",\"mediaUrl\":\"/a\",\"content\":{\"type\":\"verses\",\"data\":[{\"verse\":\"20\",\"text\":\"x\"}," +
+            "{\"verse\":\"21\",\"text\":\"¶ And now as I said ｢3｣ concerning faith—/faith is not to have a perfect knowledge ｟lord｠\"}]}," +
+            "\"metadata\":{\"textKind\":\"scripture\",\"parentTitle\":\"Book of Mormon\",\"reference\":\"Alma 32\",\"match\":{\"kind\":\"reference\",\"verse\":\"21\",\"block\":24}}}," +
+            "{\"id\":\"talk:ldsgc/ldsgc202510/13\",\"title\":\"Blessed Are the Peacemakers\",\"subtitle\":\"Gary E. Stevenson\",\"duration\":780,\"mediaType\":\"video\",\"mediaUrl\":\"/t\"," +
+            "\"metadata\":{\"textKind\":\"talk\",\"picture\":true,\"speaker\":\"Elder Gary E. Stevenson\",\"conference\":\"October 2025\",\"parentTitle\":\"October 2025\",\"match\":{\"kind\":\"name\",\"field\":\"title\"}}}," +
+            "{\"id\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"duration\":240,\"mediaType\":\"audio\",\"mediaUrl\":\"/h\",\"metadata\":{\"textKind\":\"hymn\",\"number\":5}}," +
+            "{\"id\":\"readalong:poetry/remedy/01\",\"title\":\"i thank You God\",\"subtitle\":\"e. e. cummings\",\"duration\":63,\"mediaType\":\"audio\",\"mediaUrl\":\"/p\",\"metadata\":{\"textKind\":\"poem\"}}," +
+            "{\"id\":\"text:scripture/bom/alma\",\"title\":\"Alma\",\"itemType\":\"container\",\"type\":\"book\"," +
+            "\"metadata\":{\"type\":\"book\",\"textKind\":\"scripture\",\"chapters\":63,\"volumeTitle\":\"Book of Mormon\",\"match\":{\"kind\":\"book\"}}}]}");
+        JSONObject body = Lookup.groups(found, null, 5, KINDS, "phone", null);
+        JSONObject verse = body.getJSONObject("reference");
+        assertEquals(660, verse.getLong("durationSec"));
+        assertEquals("Some Success among the Poor", verse.getString("heading"));
+        assertEquals("Book of Mormon", verse.getString("volumeTitle"));
+        assertEquals("Alma 32", verse.getString("reference"));
+        assertEquals("And now as I said concerning faith— faith is not to have a perfect knowledge LORD", verse.getString("verseText"));
+        JSONObject talk = groupNamed(body, "talks").getJSONArray("items").getJSONObject(0);
+        assertEquals("Elder Gary E. Stevenson", talk.getString("speaker"));
+        assertEquals("October 2025", talk.getString("conference"));
+        assertEquals(780, talk.getLong("durationSec"));
+        JSONArray hymns = groupNamed(body, "hymns").getJSONArray("items");
+        assertEquals(5, hymns.getJSONObject(0).getInt("number"));
+        assertEquals("e. e. cummings", hymns.getJSONObject(1).getString("author"));
+        JSONObject book = groupNamed(body, "scripture").getJSONArray("items").getJSONObject(0);
+        assertEquals("scripture-book", book.getString("kind"));
+        assertEquals(63, book.getInt("chapters"));
+        assertEquals("Book of Mormon", book.getString("volumeTitle"));
+        assertFalse(book.has("durationSec"));
+    }
+
     /** Home sends Primary songs to everyone; the phone lists hymns only (singalong:hymn/…). */
     @Test public void onlyHymnsAmongSingalongSongs() throws Exception {
         JSONObject found = new JSONObject("{\"items\":[" +

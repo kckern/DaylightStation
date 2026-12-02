@@ -374,7 +374,7 @@ final class Lookup {
             if (!sub.isEmpty()) o.put("subtitle", sub);
             String art = backend == null ? null : BrowseTree.art(backend, Json.str(item, "thumbnail"));
             if (art != null) o.put("artUrl", art);
-            if (text) textFields(o, meta);
+            if (text) textFields(o, item, meta);
             if (leads) reference = o;
             else buckets[g].put(o);
         }
@@ -389,9 +389,42 @@ final class Lookup {
         return body;
     }
 
-    /** What a text row carries for its line, its tap and its hand-off (readalong spec 10.2, 10.3). */
-    private static void textFields(JSONObject row, JSONObject meta) throws JSONException {
-        row.put("textKind", Json.str(meta, "textKind"));
+    /**
+     * What a text row carries for its line, its tap and its hand-off (readalong spec 10.2, 10.3):
+     * textKind, match as home sent it and the hit's block; the facts its second line is made of
+     * (durationSec; a chapter's heading, volumeTitle and reference; a talk's speaker, conference
+     * and session; a hymn's number; a poem's author; a book's chapters, a speaker's talks); and
+     * for a verse found by reference, that verse's words (verseText, from the chapter home sent
+     * whole), which its second line begins with and Copy falls back to.
+     */
+    private static void textFields(JSONObject row, JSONObject item, JSONObject meta) throws JSONException {
+        String textKind = Json.str(meta, "textKind");
+        row.put("textKind", textKind);
+        boolean container = "container".equals(Json.str(item, "itemType"));
+        long seconds = item.optLong("duration", 0);
+        if (!container && seconds > 0) row.put("durationSec", seconds);
+        putFact(row, "reference", Json.str(meta, "reference"));
+        putFact(row, "conference", Json.str(meta, "conference"));
+        putFact(row, "session", Json.str(meta, "session"));
+        switch (textKind) {
+            case "scripture":
+                putFact(row, "volumeTitle", Json.first(Json.str(meta, "volumeTitle"), Json.str(meta, "parentTitle")));
+                if (!container) putFact(row, "heading", Json.str(item, "subtitle"));
+                if (meta.optInt("chapters", 0) > 0) row.put("chapters", meta.optInt("chapters"));
+                break;
+            case "talk":
+                putFact(row, "speaker", Json.first(Json.str(meta, "speaker"), container ? "" : Json.str(item, "subtitle")));
+                if (meta.optInt("talks", 0) > 0) row.put("talks", meta.optInt("talks"));
+                break;
+            case "hymn":
+                if (meta.optInt("number", 0) > 0) row.put("number", meta.optInt("number"));
+                break;
+            case "poem":
+                putFact(row, "author", Json.first(Json.str(meta, "author"), Json.str(item, "subtitle")));
+                break;
+            default:
+                break;
+        }
         JSONObject match = meta.optJSONObject("match");
         if (match == null) return;
         row.put("match", match);
@@ -399,6 +432,42 @@ final class Lookup {
             int block = match.optInt("block", -1);
             if (block >= 0) row.put("block", block);
         }
+        String verse = Json.str(match, "verse");
+        if ("scripture".equals(textKind) && !verse.isEmpty()) putFact(row, "verseText", verseText(item, verse));
+    }
+
+    private static void putFact(JSONObject row, String key, String value) throws JSONException {
+        if (value != null && !value.isEmpty()) row.put(key, value);
+    }
+
+    /** At most this many characters of a verse ride on a search row (a line's worth and Copy's fallback). */
+    static final int VERSE_TEXT_MAX = 600;
+
+    /**
+     * One verse's words from the chapter's own verses ({@code content.data}: [{verse, text}]),
+     * as read: footnote marks gone, small caps raised, layout marks (§¶ ¶ ▼ ◄ / _) as spaces
+     * (shared/contracts/media/scriptureMarks.mjs). "" when the chapter came without them.
+     */
+    static String verseText(JSONObject item, String verse) {
+        JSONObject content = item == null ? null : item.optJSONObject("content");
+        JSONArray data = content == null ? null : content.optJSONArray("data");
+        for (int i = 0; data != null && i < data.length(); i++) {
+            JSONObject v = data.optJSONObject(i);
+            if (v == null || !verse.equals(Json.str(v, "verse"))) continue;
+            String words = cleanVerse(Json.str(v, "text"));
+            return words.length() > VERSE_TEXT_MAX ? words.substring(0, VERSE_TEXT_MAX) : words;
+        }
+        return "";
+    }
+
+    static String cleanVerse(String raw) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("｢\\d+｣", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("｟(.*?)｠").matcher(s);
+        StringBuffer b = new StringBuffer();
+        while (m.find()) m.appendReplacement(b, java.util.regex.Matcher.quoteReplacement(" " + m.group(1).toUpperCase(Locale.ROOT)));
+        m.appendTail(b);
+        return b.toString().replaceAll("§¶|¶|▼|◄|/|_", " ").replaceAll("\\s+", " ").trim();
     }
 
     /** A film or show found by search: cover, title, "year · library", opened by its page (a video row, as the Movies and Shows levels draw it). */

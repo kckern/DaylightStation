@@ -2367,6 +2367,10 @@ public class NowPlayingActivity extends Activity {
             NowPlayingNote.starting(s.target, targetName, s.title, s.subtitle, s.art, s.askedAt, s.mediaId);
         boolean play = intent.getBooleanExtra(Starting.EXTRA_PLAY, false);
         boolean shuffle = intent.getBooleanExtra(Starting.EXTRA_SHUFFLE, false);
+        // A verse or paragraph from search: the text opens there once it comes (openAtSearchBlock).
+        searchBlock = Starting.block(intent.hasExtra(Starting.EXTRA_BLOCK), intent.getIntExtra(Starting.EXTRA_BLOCK, -1));
+        searchBlockFor = searchBlock < 0 ? "" : TextIds.leafCanonical(s.tappedId());
+        searchBlockShown = false;
         s.video = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
         frame = null;
         if (play && remote()) {
@@ -3295,6 +3299,7 @@ public class NowPlayingActivity extends Activity {
         if (stage == Stage.LYRICS) lyricsView.setPosition(position);
         // The text's mark from the same clock (it never waits for a player report); paused, it stays put.
         textStage.tick(item, position, known ? duration : 0, c != null && c.isPlaying(), stage == Stage.TEXT, now);
+        if (searchBlock >= 0) playSearchBlock();
         // The pause moment the reading's screen-on minute counts from; the minute runs out on a paused tick (1 s).
         boolean playingNow = active(c);
         pausedAtMs = ReadingLifecycle.pausedAt(wasPlaying, playingNow, pausedAtMs, now);
@@ -3440,6 +3445,16 @@ public class NowPlayingActivity extends Activity {
     /** {@code fromTextStage}: the text stage was up from the previous item (none then says so once). */
     private boolean textFromTextStage;
 
+    /**
+     * A verse or paragraph found by search (Starting.EXTRA_BLOCK, spec 10.3): the block the text
+     * opens at and plays from once the text of {@link #searchBlockFor} is there; -1 for none.
+     * Taken once; a text that does not come drops it.
+     */
+    private int searchBlock = -1;
+    private String searchBlockFor = "";
+    /** The search hit's text is up: the block is played from once its start is known (the first tick with a duration). */
+    private boolean searchBlockShown;
+
     /** Asks for {@code forId}'s text (track-text); the answer is TextStage's. Never on a rotation or a stage switch. */
     private void askText(String forId, boolean fromTextStage) {
         textFromTextStage = fromTextStage;
@@ -3478,6 +3493,29 @@ public class NowPlayingActivity extends Activity {
         // A queued anchor home refused: TextStage dropped this phone's anchors for the item; the timing is home's again.
         if (a.anchorRefused && show == TextStage.Show.TEXT) snack(TextWords.ANCHOR_REFUSED);
         render();
+        openAtSearchBlock(forId, show);
+    }
+
+    /** The search hit's item has its text (or has none: the block is dropped). */
+    private void openAtSearchBlock(String forId, TextStage.Show show) {
+        if (searchBlock < 0 || !TextIds.leafCanonical(forId).equals(searchBlockFor)) return;
+        if (show != TextStage.Show.TEXT) { searchBlock = -1; return; }
+        searchBlockShown = true;
+        playSearchBlock();
+    }
+
+    /**
+     * The search hit's block, once its item's text is up and the blocks' starts are known (they
+     * need the item's duration): played from its start, washed in the accent, with the seek
+     * snackbar whose Undo goes back to where the item started (spec 10.3). Once.
+     */
+    private void playSearchBlock() {
+        if (searchBlock < 0 || !searchBlockShown || textStage.starts() == null) return;
+        if (!TextIds.leafCanonical(textStage.id()).equals(searchBlockFor)) return;
+        int block = searchBlock;
+        searchBlock = -1;
+        searchBlockShown = false;
+        if (playFromBlock(block)) textStage.reading().wash(block);
     }
 
     // ── touch on the text (spec 5.4, 4.4) ─────────────────────────────────────
@@ -3487,12 +3525,12 @@ public class NowPlayingActivity extends Activity {
      * screen (an absolute seek, P16), with a tick and 6 s of "Playing from about verse 21 · Undo".
      * Undo goes back to the position before the tap while the same item plays.
      */
-    private void playFromBlock(int block) {
+    private boolean playFromBlock(int block) {
         MediaController c = controller;
         TextModel m = textStage.model();
         long to = TextStage.Rules.seekTarget(textStage.starts(), block);
         String words = TextStage.Rules.seekWords(m, block, textStage.hasLocalAnchors());
-        if (c == null || m == null || to < 0 || words == null || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return;
+        if (c == null || m == null || to < 0 || words == null || !can(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return false;
         final String item = textStage.id();
         final String kind = textStage.kind();
         final String timing = textStage.timingWord();
@@ -3511,6 +3549,7 @@ public class NowPlayingActivity extends Activity {
             seekText(cc, back);
             note("text.seek", "kind", kind, "timing", timing, "blockPct", pct, "target", where, "undone", true);
         });
+        return true;
     }
 
     /** A seek from the text: held on this phone until the stream catches up, and the text follows again. */

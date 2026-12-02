@@ -99,6 +99,10 @@ public final class BrowseActivity extends Activity {
     private final ExecutorService searchIo = Executors.newSingleThreadExecutor();
     /** Screens: the Play on list and the screen commands. */
     private final ExecutorService screenIo = Executors.newSingleThreadExecutor();
+    /** A search text row's book (a volume's level) and Copy's text: never queued behind a search on io. */
+    private final ExecutorService textIo = Executors.newSingleThreadExecutor();
+    /** A volume's level of the text library (its books), by volume, for a chapter's book (TextRows.bookIn). */
+    private final java.util.Map<String, JSONObject> volumeLevels = new java.util.HashMap<>();
     /** The neighbours' pages, fetched ahead so a swipe lands on a drawn page. */
     private final ExecutorService prefetchIo = Executors.newSingleThreadExecutor();
     private final ExecutorService covers = Executors.newFixedThreadPool(2);
@@ -342,6 +346,7 @@ public final class BrowseActivity extends Activity {
         io.shutdownNow();
         searchIo.shutdownNow();
         screenIo.shutdownNow();
+        textIo.shutdownNow();
         prefetchIo.shutdownNow();
         covers.shutdownNow();
         if (pending != null) MediaController.releaseFuture(pending);
@@ -754,8 +759,14 @@ public final class BrowseActivity extends Activity {
         keyed.reset();
     }
 
+    /** The search group of the reference row (drawn above the groups, no heading). */
+    private static final String REFERENCE = "reference";
+    /** The words the results on screen answer: a by-words row draws them in full ink. */
+    private String shownQuery = "";
+
     private void showResults(String q, JSONObject answer, String reason, String failure) {
         clearResults();
+        shownQuery = q;
         searchGroups.clear();
         if (answer == null || !answer.optBoolean("ok", false)) {
             net.kckern.daylight.shellkit.FailureWords.Cause cause = causeOf(answer, reason);
@@ -775,7 +786,11 @@ public final class BrowseActivity extends Activity {
         rememberSearch(q);
         JSONArray groups = answer.optJSONArray("groups");
         boolean offline = answer.optBoolean("offline");
-        int count = 0;
+        // A scripture reference home matched: one row above every group, under no heading (spec 10.1).
+        JSONObject reference = offline ? null : answer.optJSONObject("reference");
+        boolean plexLate = !offline && answer.optBoolean("plexLate");
+        TextRows.Counts texts = TextRows.counts(answer);
+        int count = reference == null ? 0 : 1;
         for (int g = 0; groups != null && g < groups.length(); g++) count += groups.optJSONObject(g).optJSONArray("items").length();
         // Offline answers are what is kept on this phone; the line says why home did not answer.
         net.kckern.daylight.shellkit.FailureWords.Cause offCause = offline ? causeOf(answer, "") : null;
@@ -790,14 +805,24 @@ public final class BrowseActivity extends Activity {
                 String key = groups.optJSONObject(g).optString("key");
                 if ("movies".equals(key) || "shows".equals(key)) videoCount += groups.optJSONObject(g).optJSONArray("items").length();
             }
-            try { UiTelemetry.event("Browse", "search.query", new JSONObject().put("length", q.length()).put("results", count).put("video", videoCount).put("offline", false)); }
+            // Counts only (spec 10.8): never the query, a title or the words.
+            try { UiTelemetry.event("Browse", "search.query", new JSONObject().put("length", q.length()).put("results", count).put("video", videoCount).put("offline", false)
+                    .put("text", texts.text).put("reference", reference != null).put("textMatches", texts.textMatches)
+                    .put("textLate", answer.optBoolean("textLate")).put("plexLate", plexLate)); }
             catch (Exception ignored) { }
         }
         // Only a real empty answer from home says "Nothing called"; kept-only answers say what was searched.
-        SearchState state = SearchState.of(q, true, offline, count, offCause, planned);
+        // Plex failed and the text sources answered: the line says so, also over no results (B3 review).
+        SearchState state = SearchState.of(q, true, offline, count, offCause, planned, plexLate);
         status.setText(state.line);
         if (state.tryAgain) fullRow(link("Try again", "search.retry", () -> runSearch(q)));
         if (count == 0) return;
+        if (reference != null) {
+            List<JSONObject> lead = new ArrayList<>();
+            lead.add(reference);
+            searchGroups.put(REFERENCE, lead);
+            results.addItem(row(reference, REFERENCE));
+        }
         // The group asked for (Now playing's album or artist line) comes first.
         List<JSONObject> ordered = new ArrayList<>();
         for (int g = 0; groups != null && g < groups.length(); g++) {
@@ -2060,7 +2085,9 @@ public final class BrowseActivity extends Activity {
             return compactRow(n, n.optInt("number"), kind, MediaKind.textRowMenu(n.optString("kind", "")));
         }
         final String id = n.optString("id");
-        final String name = n.optString("title", "Untitled");
+        // A search row of scripture, a talk, a hymn or a poem: its own title ("Alma 32:21") and line (spec 10.2).
+        final boolean searchText = searchGroup != null && !n.optString("textKind", "").isEmpty();
+        final String name = searchText ? TextRows.title(n) : n.optString("title", "Untitled");
         final String sub = n.optString("subtitle", "");
         final String cover = n.optString("artUrl", "");
         final boolean browsable = n.optBoolean("browsable", id.startsWith("c:") || id.startsWith("s:") || id.startsWith("a:") || id.startsWith("m:"));
@@ -2076,7 +2103,7 @@ public final class BrowseActivity extends Activity {
         int part = playable && !browsable && !textRow && isPartPage(pageKind) ? RowLine.partNumber(rows, id) : 0;
         if (part > 0) return compactRow(n, part, pageKind, menu);
         String pageArtist = pageArtist();
-        final String line = id.startsWith("m:") ? "" : textRow ? sub : RowLine.of(pageKind, n, pageArtist, bookOf(n));
+        final String line = id.startsWith("m:") ? "" : searchText ? TextRows.line(n) : textRow ? sub : RowLine.of(pageKind, n, pageArtist, bookOf(n));
         boolean playing = isPlayingRow(n);
         ImageView img = new ImageView(this);
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -2087,7 +2114,7 @@ public final class BrowseActivity extends Activity {
         loadCover(img, cover, 144);
         // A list item ROW_DP tall whatever it says: with no second line its name is centred on the cover.
         ListItem row = new ListItem(this, t).leading(img, ROW_COVER_DP).headline(id.startsWith("m:") ? "More" : name);
-        if (!line.isEmpty()) row.supporting(line, 1);
+        if (!line.isEmpty()) row.supporting(searchText && TextRows.byWords(n) ? matchedInk(line, shownQuery) : line, 1);
         double heard = n.optDouble("progress", 0);
         if (textRow && heard > 0 && !Double.isNaN(heard)) {
             // A thin bar under the words once a talk or poem is begun (readalong spec 8.2).
@@ -2111,7 +2138,8 @@ public final class BrowseActivity extends Activity {
                 UiTelemetry.tag(row, "browse.open");
                 openDetail(n, k, searchGroup);
             } else if (tap == MediaKind.Tap.PLAY_FROM_HERE) {
-                play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind) || MediaKind.spoken(rowKind), n.optString("textKind", ""));
+                if (searchText) playText(n, -1, TextRows.startBlock(n));
+                else play(id, false, name, sub, cover, null, -1, MediaKind.spoken(kind) || MediaKind.spoken(rowKind), n.optString("textKind", ""));
             }
         });
         UiTelemetry.tag(row, browsable ? "browse.row" : "browse.track");
@@ -2423,12 +2451,16 @@ public final class BrowseActivity extends Activity {
         // The sheet's header says what a compact row has no second line for: a compilation's own
         // artist, a part's place (RowLine.sheetLine).
         String said = video() ? sub : "level".equals(mode) ? RowLine.sheetLine(kind, n, pageArtist(), partPlaces == null ? null : partPlaces.optJSONObject(contentIdOf(id))) : sub;
+        // A search row of scripture, a talk, a hymn or a poem (spec 10.3): its own words and targets.
+        final boolean text = MODE_SEARCH.equals(mode) && !n.optString("textKind", "").isEmpty();
+        if (text) said = TextRows.line(n);
         net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(this, "Browse")
                 .item(cover.isEmpty() ? art : cover, net.kckern.daylight.shellkit.CoverFace.glyphKind(
                         net.kckern.daylight.shellkit.CoverFace.isVideo(n.optBoolean("video"), n.optString("kind")),
                         MediaKind.spoken(kind) ? net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK : net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK),
-                        name, said, "");
+                        text ? TextRows.title(n) : name, said, "");
         for (MediaKind.RowAction a : actions) {
+            if (text && textRowAction(sheet, a, n)) continue;
             switch (a) {
                 case PLAY_NEXT: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_play_next, "Play next", () -> enqueue(id, true, name)); break;
                 case ADD_TO_QUEUE: sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_queue_add, "Add to queue", () -> enqueue(id, false, name)); break;
@@ -2454,6 +2486,169 @@ public final class BrowseActivity extends Activity {
             }
         }
         sheet.show();
+    }
+
+    // ── search rows of scripture, talks, hymns and poems (readalong spec 10.2, 10.3) ──
+
+    /** A by-words row's line: the query's words in full ink, the rest in the line's own muted ink. */
+    private CharSequence matchedInk(String line, String query) {
+        int[] r = TextRows.highlights(line, query);
+        if (r.length == 0) return line;
+        android.text.SpannableString s = new android.text.SpannableString(line);
+        for (int i = 0; i + 1 < r.length; i += 2) {
+            s.setSpan(new android.text.style.ForegroundColorSpan(t.ink), r[i], r[i + 1], android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return s;
+    }
+
+    /** How long a chapter's tap waits for its volume's books before it plays the chapter alone. */
+    private static final long BOOK_WAIT_MS = 3_000;
+
+    /**
+     * The list a text row plays in and Go to opens (on the main thread; "" for none): a talk's
+     * conference and a poem's collection from the id; a chapter's book from its volume's level,
+     * asked once per page off the main thread; a hymn none.
+     */
+    private void textList(JSONObject n, java.util.function.Consumer<String> then) {
+        String cid = n.optString("contentId", "");
+        String vol = "scripture".equals(n.optString("textKind")) ? TextRows.volume(cid) : "";
+        if (vol.isEmpty()) { then.accept("hymn".equals(n.optString("textKind")) ? "" : TextRows.container(cid)); return; }
+        String book = TextRows.bookName(n);
+        JSONObject known = volumeLevels.get(vol);
+        if (known != null) { then.accept(TextRows.bookIn(known, book)); return; }
+        textIo.execute(() -> {
+            JSONObject level = null;
+            String why = "";
+            try {
+                JSONObject a = new JSONObject(media.textBrowse("scripture/" + vol, BOOK_WAIT_MS));
+                if (a.optBoolean("ok")) level = a; else why = net.kckern.daylight.shellkit.FailureWords.reasonOf(a);
+            } catch (Exception unreachable) { why = unreachable.getClass().getSimpleName(); }
+            JSONObject got = level;
+            String failed = why;
+            main.post(() -> {
+                if (isDestroyed()) return;
+                if (got != null) volumeLevels.put(vol, got);
+                String found = TextRows.bookIn(got, book);
+                // Never the book's name: whether it was found, and why not.
+                if (found.isEmpty()) Log.i(TAG, "search: a chapter's book was not found" + (failed.isEmpty() ? "" : " (" + failed + ")"));
+                then.accept(found);
+            });
+        });
+    }
+
+    /**
+     * A search text row's tap (spec 10.3): Now playing opens at once on the item's header
+     * (Starting: title, byline, cover, textKind, and a verse's or paragraph's block), and the
+     * item plays from itself with its book, conference or collection after it (a hymn alone)
+     * once that is known. {@code atMs} 0: from the start; -1: home's place.
+     */
+    private void playText(JSONObject n, long atMs, int block) {
+        String cid = n.optString("contentId", "");
+        String shown = "p:" + cid;
+        if (cid.isEmpty() || !playGuard.admit("play|" + shown, SystemClock.elapsedRealtime())) return;
+        action("play");
+        String textKind = n.optString("textKind", "");
+        String rowKind = n.optString("kind", "");
+        String name = n.optString("title", "Untitled");
+        Intent now = Starting.put(new Intent(this, NowPlayingActivity.class)
+                .putExtra(NowPlayingActivity.EXTRA_TARGET, NowPlayingActivity.LOCAL)
+                .putExtra(Starting.EXTRA_LONG, MediaKind.spoken(rowKind))
+                .putExtra(Starting.EXTRA_VIDEO, false)
+                .putExtra(Starting.EXTRA_TEXT_KIND, textKind)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP), shown, name, TextRows.byline(n), n.optString("artUrl", ""));
+        if (block >= 0) now.putExtra(Starting.EXTRA_BLOCK, block);
+        MediaController held = controller;
+        boolean connected = held != null && held.isConnected();
+        MediaItem heldItem = connected ? held.getCurrentMediaItem() : null;
+        String previous = Starting.previousAt(connected, heldItem == null ? null : heldItem.mediaId,
+                net.kckern.daylight.shellkit.NowPlayingNote.forTarget(NowPlayingActivity.LOCAL));
+        if (previous != null) now.putExtra(Starting.EXTRA_PREVIOUS, previous);
+        startActivity(now);
+        String source = QueueVerbs.label(shown, name, title, field != null ? field.getText().toString() : "");
+        QueueVerbs.notePlay(source);
+        textList(n, list -> withController(shown, c -> {
+            MediaItem request = QueueTag.request(NowPlayingActivity.playRequest(TextRows.tapId(n, list), false, false), source);
+            if (atMs >= 0) c.setMediaItem(request, atMs);
+            else c.setMediaItem(request);
+            c.prepare();
+            c.play();
+        }));
+    }
+
+    /**
+     * A search text row's hold-sheet verb, when it differs from a music row's (spec 10.3): Play
+     * from the start (a verse's plays its chapter), Copy, Go to its book or conference, Keep its
+     * book or conference. False for the verbs a text row shares with music (Play on, Play next…).
+     */
+    private boolean textRowAction(net.kckern.daylight.shellkit.ItemSheet sheet, MediaKind.RowAction a, JSONObject n) {
+        String name = n.optString("title", "Untitled");
+        switch (a) {
+            case PLAY_FROM_START:
+                sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_replay, TextRows.playFromStartWords(n.optString("kind")),
+                        () -> playText(n, 0, -1));
+                return true;
+            case COPY:
+                sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_copy, TextWords.COPY, () -> copyText(n));
+                return true;
+            case GO_TO_ALBUM:
+                sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_album, TextRows.goToWords(n), () -> goToText(n));
+                return true;
+            case KEEP_ALBUM: {
+                boolean scripture = "scripture".equals(n.optString("textKind"));
+                String whole = scripture ? TextRows.bookName(n) : n.optString("conference", "");
+                sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_album, whole.isEmpty() ? KeepChoices.words(KeepChoices.ALBUM) : "Keep " + whole,
+                        () -> textList(n, list -> {
+                            if (list.isEmpty()) { Toast.makeText(this, "Can't find it now", Toast.LENGTH_SHORT).show(); return; }
+                            action("keep_album");
+                            KeepFlow.start(this, "c:" + list, whole);
+                        }));
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    /** Go to Alma, Go to October 2025: the row's book page (its chapter grid) or its conference. */
+    private void goToText(JSONObject n) {
+        action("go_to_album");
+        boolean scripture = "scripture".equals(n.optString("textKind"));
+        String name = scripture ? TextRows.bookName(n) : n.optString("conference", "");
+        textList(n, list -> {
+            if (isFinishing()) return;
+            if (list.isEmpty()) { Toast.makeText(this, scripture ? "Can't find its book now" : "Can't find its conference now", Toast.LENGTH_SHORT).show(); return; }
+            open(this, "level", "c:" + list, scripture ? "scripture-book" : "series", name,
+                    scripture ? n.optString("volumeTitle", "") : "", "");
+        });
+    }
+
+    /**
+     * Copy on a verse found by search: its words and reference as Now playing copies them
+     * (TextModel.copyText, the text asked of the payload: kept, warm or from home), else the
+     * verse's words the row came with. "Copied".
+     */
+    private void copyText(JSONObject n) {
+        action("copy");
+        String cid = n.optString("contentId", "");
+        int block = n.optInt("block", -1);
+        String fallback = n.optString("verseText", "").isEmpty() ? "" : n.optString("verseText") + "\n— " + TextRows.title(n);
+        textIo.execute(() -> {
+            String words = null;
+            if (block >= 0) {
+                try {
+                    TextStage.Answer a = TextStage.Rules.read(media.trackText(cid, 6_000));
+                    if (a.model != null) words = a.model.copyText(block);
+                } catch (Exception unavailable) { words = null; }
+            }
+            String copy = words != null && !words.isEmpty() ? words : fallback;
+            main.post(() -> {
+                if (isDestroyed()) return;
+                if (copy.isEmpty()) { Toast.makeText(this, TextWords.FAILED, Toast.LENGTH_SHORT).show(); return; }
+                android.content.ClipboardManager clip = getSystemService(android.content.ClipboardManager.class);
+                if (clip != null) clip.setPrimaryClip(android.content.ClipData.newPlainText(TextRows.title(n), copy));
+                Toast.makeText(this, TextWords.COPIED, Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     /** Go to album / artist: the track's own parents (its info's ids). */
