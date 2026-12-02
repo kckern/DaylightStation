@@ -154,10 +154,12 @@ final class QueueMapper {
      * Both are seconds. The player always seeks there itself: an audio stream is the file
      * (byte ranges), and a server-side start (an older backend's offset= on the URL, which
      * fromItem strips) would make the player's clock, and every progress report, count
-     * from 0 instead of the real place.
+     * from 0 instead of the real place. An item whose source said {@code resume: false} starts at 0.
      */
     static long resumeMs(JSONObject item) {
         if (item == null) return 0;
+        // The source said not to resume (a queue item's resume:false): the beginning, as the web Player starts it.
+        if (item.has("resume") && !item.optBoolean("resume", true)) return 0;
         long at = Json.seconds(item, "resume_position");
         if (at == 0 && item.optBoolean("resumable", false)) at = Json.seconds(item, "resumePosition");
         String mediaUrl = mediaUrl(item);

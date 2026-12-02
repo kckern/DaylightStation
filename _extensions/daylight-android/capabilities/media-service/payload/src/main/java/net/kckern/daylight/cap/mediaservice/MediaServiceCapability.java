@@ -1899,7 +1899,7 @@ public final class MediaServiceCapability implements Capability {
                 long dur = tracks.get(start).durationMs;
                 at = dur > 0 && home.seconds * 1000 >= dur - 1000 ? 0 : home.seconds * 1000;
                 // Home's place, with home's time when its row says one (else none: no step back).
-                tracks.set(start, tracks.get(start).withId(id));
+                tracks.set(start, tracks.get(start).copy());
                 tracks.get(start).lastPlayedAtMs = home.lastPlayedAtMs;
             }
         }
@@ -1971,7 +1971,7 @@ public final class MediaServiceCapability implements Capability {
         if (ms <= 0 || (dur > 0 && ms >= dur - 1000)) return r;
         // The phone's place, with the time the phone heard it (the shell's step back, spec 5.9).
         List<Track> tracks = new ArrayList<>(r.tracks);
-        Track start = tracks.get(r.startIndex).withId(tracks.get(r.startIndex).id);
+        Track start = tracks.get(r.startIndex).copy();
         start.lastPlayedAtMs = Math.max(0, unsent.optLong("observedAt", 0));
         tracks.set(r.startIndex, start);
         return new Resolver.Resolved(tracks, r.startIndex, ms, r.selectionResolved);

@@ -263,4 +263,29 @@ public class QueueMapperTest {
         Track none = QueueMapper.fromItem(new JSONObject(base + ",\"resumePosition\":90}"), backend, "s");
         assertFalse("left out of the answer", none.toJson().has("lastPlayedAtMs"));
     }
+    /** A queue item whose source said resume:false starts at 0, as on the web: no place, no time, no step back. */
+    @Test public void resumeFalseStartsAtTheBeginning() throws Exception {
+        String base = "{\"contentId\":\"plex:7\",\"title\":\"T\",\"mediaType\":\"audio\",\"mediaUrl\":\"/s/7\",\"duration\":1800,"
+                + "\"resumable\":true,\"resumePosition\":900,\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\"";
+        JSONObject off = new JSONObject(base + ",\"resume\":false}");
+        assertEquals(0, QueueMapper.resumeMs(off));
+        assertEquals(0, QueueMapper.fromItem(off, backend, "s").lastPlayedAtMs);
+        JSONObject on = new JSONObject(base + ",\"resume\":true}");
+        assertEquals(900_000, QueueMapper.resumeMs(on));
+        assertTrue(QueueMapper.fromItem(on, backend, "s").lastPlayedAtMs > 0);
+        JSONObject unsaid = new JSONObject(base + "}");
+        assertEquals(900_000, QueueMapper.resumeMs(unsaid));
+        assertTrue(QueueMapper.fromItem(unsaid, backend, "s").lastPlayedAtMs > 0);
+    }
+
+    @Test public void aCopyIsTheSameTrackApart() throws Exception {
+        Track t = QueueMapper.fromItem(new JSONObject("{\"contentId\":\"talk:ldsgc/x/1\",\"title\":\"T\",\"mediaType\":\"video\","
+                + "\"mediaUrl\":\"/s/1\",\"duration\":900,\"resumable\":true,\"resumePosition\":90,"
+                + "\"lastPlayedAt\":\"2026-11-26T21:15:00-08:00\",\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}"), backend, "s");
+        Track c = t.copy();
+        assertNotSame(t, c);
+        assertEquals(t.toJson().toString(), c.toJson().toString());
+        c.lastPlayedAtMs = 1;
+        assertTrue(t.lastPlayedAtMs > 1);
+    }
 }

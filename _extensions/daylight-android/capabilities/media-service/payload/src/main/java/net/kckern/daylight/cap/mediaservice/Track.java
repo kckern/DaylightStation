@@ -71,6 +71,9 @@ final class Track {
         return t.video("hls_video");
     }
 
+    /** A copy of this track, everything kept (to change a copy's fields, never a shared track's). */
+    Track copy() { return withId(id); }
+
     /** This track under another content id (a share's own job id over the video's answer), everything else kept. */
     Track withId(String newId) {
         Track t = new Track(newId, url, title, artist, album, artUrl, listId, durationMs, fileVersion).longForm(longForm).text(textKind);
