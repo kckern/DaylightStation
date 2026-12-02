@@ -554,6 +554,47 @@ A playlist tap uses the native play service and keeps the launcher visible.
 The widget provider validates widget ownership before recording an assignment.
 It preserves an existing assignment when a late placement callback arrives.
 
+**Destination: this phone or a hub speaker** (`WidgetTarget`). Almost every widget plays
+on the phone, so the chooser stays a playlist picker: when the cached target list
+(`daylight.home` `screens`) holds at least one `type: speaker` target, the count row gets
+a quiet **On this phone ▾** chip after **Sort ▾**. Its list is **This phone** (checked by
+default), then each speaker by name; a speaker whose session read answers 503 or 404 is
+marked **Off** (still listed); the speakers are read in parallel within 3 s and an open
+list is redrawn once, after every read is done, only if a speaker turned out off. A new placement starts on This phone; reconfiguring a
+speaker widget starts on its stored speaker (This phone if that speaker is no longer
+listed). With no speaker in the list the chip is not drawn and the row is as before.
+
+- **Storage.** `button.<widgetId>.target` (the device id; absent or `local` is this phone)
+  and `button.<widgetId>.targetName` (for drawing), written in the same edit as the
+  assignment (`PlacementStore.assignStaged`) and removed in `onDeleted`. A widget placed
+  from a page, or assigned before destinations existed, is local.
+- **Drawing.** A speaker widget draws its cover with a small badge in the top corner: a
+  speaker icon and the first word of the speaker's name ("Bedroom"), white on a dark
+  scrim so it reads on any cover in light or dark. It shows no phone progress or playing
+  animation (those are this phone's playback of the list). Its content description is
+  "<playlist>, on <speaker>. Opens Now playing there". A local widget draws exactly as
+  before (the badge is `gone`).
+- **Tap.** A speaker widget opens Now playing on the speaker with the same hand-over
+  Browse's Play on uses (`target`, `targetName`, `starting.play`, `starting.shuffle` =
+  the playlist's saved shuffle, `starting.id` = `c:<id>`, title and art), plus
+  `starting.askIfBusy`. Its intent has its own action (`net.kckern.daylight.action.SPEAKER_WIDGET`)
+  and data (`daylight-widget://speaker/<widgetId>`), so its PendingIntent never matches the
+  media notifications' (request codes 0 and 1, same component, no action or data). A local
+  widget keeps the play service path, unchanged.
+- **Checking the speaker first** (`SpeakerBusy`). Now playing shows the list starting
+  with "Checking <speaker>…" while it reads the speaker's session (at most 5 s), then:
+  idle, ended, stopped, error (an allow-list), or a 204, off or not on answer: the start is
+  sent. Any other state, including a missing or unknown one: nothing is sent; the speaker keeps playing and a bar offers
+  "<speaker> is already playing · **Play <playlist> here**" (30 s). The read timed out or
+  failed: nothing is sent; "Couldn't check <speaker> · **Play <playlist> there**". Home
+  unreachable: "Can't reach home". The wording is neutral because the hub's snapshot
+  names a track, not the list it came from. Nothing is sent when Now playing closed,
+  stopped or changed target while reading. A second tap of the same widget while it is
+  being checked does nothing more; while its offer is up it brings the offer back to the
+  front (its 30 s restarted). Once the offer is taken or expires, the next tap is a new start. The read and the load are
+  two requests, so a start from elsewhere in between is replaced like any Play on.
+- **Placing one.** See "Playlist widgets on Apex" in the phone experience guide.
+
 The [phone experience guide](../../../_extensions/daylight-android/PHONE-EXPERIENCE.md)
 covers the playlist visual states, the Apex chooser, and the distinction between
 staging and placement.
@@ -1130,6 +1171,27 @@ and the screen remote.
   in time says "… did not answer in time; it may still happen" and is never re-sent.
   Queue jumps, removes and moves name the entry the person saw, by `queueItemId`.
 - **Volume** is offered only when the screen reports one.
+- **Locked controls.** A target may list the controls it refuses in `config.locked`
+  (`shuffle`, `repeat`, `queueEdit`, `rate`, `subtitles`, `input`); a hub speaker lists
+  them all, a screen sends nothing and behaves as before. `ScreenPlayer.commandsFor`
+  then leaves out shuffle, repeat, `COMMAND_CHANGE_MEDIA_ITEMS` and speed, so Now playing
+  hides those buttons; a tap on a queue row still jumps (`COMMAND_SEEK_TO_MEDIA_ITEM`
+  stays), while swipe-to-remove and a row's **Remove** go. `input` hides the D-pad
+  button and the idle **Browse on <screen>** row; a target whose registry type is
+  `speaker`, or whose id starts with `speaker-`, has no D-pad either, before its session
+  or the target list has answered. The list reaches Now
+  playing as the session extra `locked`.
+- **The server's own words.** A refused command's reply carries the backend's `message`
+  and `error` (and a load's `refusal`), each capped at 200 characters. Only words written
+  for a person are shown: a `message` (any status), or the `error` when the code is
+  `UNSUPPORTED` (a hub speaker's 422, "Speakers cannot shuffle") or the load carries a
+  `refusal`. Every other `error` is technical ("Timeout waiting for ack", "Command
+  failed", "publish failed", "superseded by a newer load", a raw exception message) and
+  is never shown: the fixed lines ("Not confirmed by …", "… could not start it") stay. These lines stay as they
+  were: unreachable ("Can't reach home"), `IDEMPOTENCY_CONFLICT` (nothing), 409
+  `DEVICE_OFFLINE` ("… is off"), 404, `PLAYBACK_OWNER_UNAVAILABLE` ("… isn't playing
+  anything") and `RATE_UNSUPPORTED`. A refused start on a screen shows the load's
+  sentence when it has one, else "… could not start it".
 - **Now playing** reconnects on its own (1 s, doubling to 15 s) when it loses the
   player, retries a failed screen list when opened or when the picker opens, and keeps
   the chosen target across a rotation.

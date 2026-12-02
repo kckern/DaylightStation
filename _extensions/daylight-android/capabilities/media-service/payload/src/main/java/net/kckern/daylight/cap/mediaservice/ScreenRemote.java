@@ -270,7 +270,8 @@ final class ScreenRemote {
         JSONObject reply = Replies.ok().put("status", r.status).put("commandId", commandId).put("accepted", r.ok());
         if (!r.ok()) {
             reply.put("code", answer.optString("code", ""));
-            reply.put("error", answer.optString("error", ""));
+            reply.put("error", capped(answer.optString("error", "")));
+            words(answer, reply);
         }
         return reply;
     }
@@ -306,9 +307,29 @@ final class ScreenRemote {
         JSONObject reply = Replies.ok().put("status", r.status).put("commandId", commandId).put("accepted", ok);
         if (!ok) {
             reply.put("code", answer.optString("code", answer.optString("failedStep", "")));
-            reply.put("error", answer.optString("error", ""));
+            reply.put("error", capped(answer.optString("error", "")));
+            words(answer, reply);
         }
         return reply;
+    }
+
+    /**
+     * The backend's own words on a refusal: its {@code message} and, for a load, the {@code refusal} code
+     * ("UNSUPPORTED" says why in a sentence; a hub speaker's refused load names its reason). Strings only,
+     * capped, so a body never puts anything else on the reply.
+     */
+    static void words(JSONObject answer, JSONObject reply) throws Exception {
+        for (String key : new String[] {"message", "refusal"}) {
+            Object v = answer.opt(key);
+            if (v instanceof String && !((String) v).isEmpty()) reply.put(key, capped((String) v));
+        }
+    }
+
+    /** Longest backend string carried on a reply. */
+    static final int WORDS_MAX = 200;
+
+    static String capped(String s) {
+        return s == null ? "" : s.length() > WORDS_MAX ? s.substring(0, WORDS_MAX) : s;
     }
 
     /**

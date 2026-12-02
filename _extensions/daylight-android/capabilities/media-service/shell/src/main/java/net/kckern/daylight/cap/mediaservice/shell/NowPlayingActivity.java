@@ -137,6 +137,8 @@ public class NowPlayingActivity extends Activity {
     private String remoteStatus = "";
     /** The screen's reach as its session last said (IDLE, OFF, NOT_ON, …); empty for this phone. */
     private String remoteReach = "";
+    /** The target's refused controls (RemoteControlService.EXTRA_LOCKED); "" for a screen. */
+    private String remoteLocked = "";
     /** Over the stage while the screen has nothing to play: what to start there, or a way out. */
     private ScrollView startBox;
     private LinearLayout startList;
@@ -336,7 +338,7 @@ public class NowPlayingActivity extends Activity {
         if (starting == null) frame = openingFrame(target);
         loadScreens();
         // Opened as a screen's remote (the phone home's Connect tab): the pad, at once.
-        if (saved == null && getIntent() != null && getIntent().getBooleanExtra(EXTRA_PAD, false) && remote()) showPad(true);
+        if (saved == null && getIntent() != null && getIntent().getBooleanExtra(EXTRA_PAD, false) && padHere()) showPad(true);
         if (saved == null) openPickerAsked(getIntent());
         render();
         openStageAsked(getIntent());
@@ -404,7 +406,7 @@ public class NowPlayingActivity extends Activity {
         if (asked != null && !asked.isEmpty() && !asked.equals(target)) switchTo(asked, namedIn(intent, asked), intent.getStringExtra(RemoteControlService.EXTRA_SNAPSHOT));
         else if (controller == null && pending == null && started) connect();
         if (!takeShare(intent)) takeStarting(intent);
-        if (intent != null && intent.getBooleanExtra(EXTRA_PAD, false) && remote()) showPad(true);
+        if (intent != null && intent.getBooleanExtra(EXTRA_PAD, false) && padHere()) showPad(true);
         openStageAsked(intent);
         openPickerAsked(intent);
         if (queueStage != null) queueStage.onResume();
@@ -768,6 +770,7 @@ public class NowPlayingActivity extends Activity {
         connectionLine = "";
         remoteStatus = "";
         remoteReach = "";
+        remoteLocked = "";
         shownArtwork = null;
         clock.reset();
         pickedSnapshot = snapshot;
@@ -827,6 +830,14 @@ public class NowPlayingActivity extends Activity {
 
     private boolean remote() { return !LOCAL.equals(target); }
 
+    /**
+     * The D-pad for this target: a remote one that takes input. A speaker is known by its locked "input" once its
+     * session answers, and by its registry type before then (an idle speaker's answer carries no config).
+     */
+    private boolean padHere() {
+        return padOffered(remote(), remoteLocked) && !speakerTarget(prefs().getString("type:" + target, ""), target);
+    }
+
     /** This phone's player error, by cause: home unreachable (it retries) or the item itself. */
     private static String errorLine() {
         String why = PlaybackRecovery.statusNow();
@@ -858,6 +869,7 @@ public class NowPlayingActivity extends Activity {
                             }
                             remoteStatus = extras.getString(RemoteControlService.EXTRA_STATUS, "");
                             remoteReach = extras.getString(RemoteControlService.EXTRA_REACH, "");
+                            remoteLocked = extras.getString(RemoteControlService.EXTRA_LOCKED, "");
                             render();
                         }
                         @Override public void onDisconnected(MediaController c) {
@@ -1972,7 +1984,9 @@ public class NowPlayingActivity extends Activity {
         // No previous item from the tapping screen: the bar's entry, before this start replaces it.
         if (!intent.hasExtra(Starting.EXTRA_PREVIOUS)) s.previousFromNote(NowPlayingNote.forTarget(s.target));
         // The mini player switches to the tapped item at once too, never the previous one (NowPlayingNote holds it).
-        NowPlayingNote.starting(s.target, targetName, s.title, s.subtitle, s.art, s.askedAt, s.mediaId);
+        // A start that asks first (a speaker widget) is noted only once it is sent (startUnlessBusy).
+        if (!(remote() && intent.getBooleanExtra(Starting.EXTRA_ASK_IF_BUSY, false)))
+            NowPlayingNote.starting(s.target, targetName, s.title, s.subtitle, s.art, s.askedAt, s.mediaId);
         boolean play = intent.getBooleanExtra(Starting.EXTRA_PLAY, false);
         boolean shuffle = intent.getBooleanExtra(Starting.EXTRA_SHUFFLE, false);
         s.video = Starting.playsAsVideo(intent.getBooleanExtra(Starting.EXTRA_VIDEO, false), shuffle);
@@ -1980,6 +1994,11 @@ public class NowPlayingActivity extends Activity {
         if (play && remote()) {
             // Play on a screen: the load is sent from here, and this screen shows it starting there.
             String[] load = Starting.screenLoad(s.mediaId);
+            if (load != null && "queue".equals(load[0]) && intent.getBooleanExtra(Starting.EXTRA_ASK_IF_BUSY, false)) {
+                note("player.starting", "how", "screen-if-free");
+                startUnlessBusy(load[1], shuffle, s.title, s.art, s.longForm);
+                return;
+            }
             if (load != null) {
                 note("player.starting", "how", "screen");
                 startOnScreen(load[0], load[1], shuffle, s.title, s.art, s.longForm);
@@ -2358,9 +2377,10 @@ public class NowPlayingActivity extends Activity {
         if (stage == Stage.LYRICS && ((lyrics.isEmpty() && !lyricsLoading) || !set.lyrics)) setStage(Stage.ART);
         if (!hasItem && stage != Stage.ART) setStage(Stage.ART);
 
-        padToggle.setVisibility(remote() ? View.VISIBLE : View.GONE);
+        boolean pad = padHere();
+        padToggle.setVisibility(pad ? View.VISIBLE : View.GONE);
         padToggle.setImageTintList(ColorStateList.valueOf(padShown ? theme.primary : theme.ink));
-        if (!remote() && padShown) showPad(false);
+        if (!pad && padShown) showPad(false);
         // On the pad, the screen's own state (off, not on, can't reach home) when no press is being answered.
         if (padShown && SystemClock.elapsedRealtime() >= padLineUntil) padStatus.setText(line);
 
@@ -3298,6 +3318,7 @@ public class NowPlayingActivity extends Activity {
                     "start.targets", this::openTargets, null));
             return;
         }
+        if (!padHere()) return;
         startList.addView(startHeading("Or"));
         startList.addView(startRow(R.drawable.daylight_np_dpad, "Browse on " + targetName,
                 "Its own menu, with the phone as the remote", "start.browse", () -> showPad(true), null));
@@ -3383,9 +3404,9 @@ public class NowPlayingActivity extends Activity {
                 if (shuffle) request.put("shuffle", true);
                 JSONObject reply = new JSONObject(media.screenCommand(request, PlayBudget.SCREEN_MS));
                 boolean ok = reply.optBoolean("accepted", false);
-                line = ok ? "" : "no_answer".equals(reply.optString("code"))
-                        ? name + " has not answered yet" : name + " could not start it";
-                if (!ok) Log.w(TAG, "start on screen refused " + reply.optInt("status") + " " + reply.optString("code"));
+                line = startLine(reply, name);
+                if (!ok) Log.w(TAG, "start on screen refused " + reply.optInt("status") + " " + reply.optString("code")
+                        + (reply.optString("refusal", "").isEmpty() ? "" : " " + reply.optString("refusal")));
             } catch (Exception failed) {
                 line = "Can't reach home";
                 Log.w(TAG, "start on screen failed", failed);
@@ -3401,6 +3422,118 @@ public class NowPlayingActivity extends Activity {
                 if (!said.isEmpty()) main.postDelayed(() -> { if (said.equals(volumeLine)) { volumeLine = ""; render(); } }, 6000);
             });
         });
+    }
+
+    /** The widget start being checked or offered (SpeakerBusy.Gate): a second tap of it sends nothing more. */
+    private final SpeakerBusy.Gate speakerStart = new SpeakerBusy.Gate();
+    /** The offer on show for the held start (shows it again), or null. */
+    private Runnable speakerOffer;
+    /** The offer went untaken for its time: the next tap is a new start. */
+    private final Runnable speakerOfferExpired = () -> {
+        speakerOffer = null;
+        speakerStart.done();
+        Log.i(TAG, "start on speaker: offer expired untaken");
+    };
+
+    /**
+     * A playlist widget's start on a speaker (SpeakerBusy): the list shows starting ("Checking
+     * Bedroom Bulb Speaker…") while the speaker's session is read, for at most SpeakerBusy.READ_MS.
+     * A free speaker gets the start; a busy one, or a read that did not answer, gets nothing
+     * sent and an offer to start it anyway; home unreachable says so. Nothing is sent when this
+     * screen closed, stopped or moved to another target while reading. The read and the load
+     * are two requests, so a start from elsewhere in between is replaced like any Play on.
+     */
+    private void startUnlessBusy(String listId, boolean shuffle, String title, String art, boolean longForm) {
+        final String device = target, name = targetName;
+        long now = SystemClock.elapsedRealtime();
+        if (!speakerStart.admit(device, listId, now)) {
+            // The same tap again: its offer comes back to the front; while still checking, nothing more.
+            if (speakerOffer != null) speakerOffer.run();
+            note("player.start-repeat", "offer", speakerOffer != null);
+            Log.i(TAG, "start on speaker " + device + ": repeat tap" + (speakerOffer != null ? ", offer shown again" : " dropped"));
+            return;
+        }
+        speakerOffer = null;
+        main.removeCallbacks(speakerOfferExpired);
+        final Starting checking = new Starting(device, "", title, "", art, now);
+        checking.longForm = longForm;
+        checking.live(SpeakerBusy.checking(name));
+        checking.giveUpMs = SpeakerBusy.READ_MS + 1_000;
+        starting = checking;
+        frame = null;
+        render();
+        startIo.execute(() -> {
+            ScreenSnapshot snap = null;
+            try {
+                snap = ScreenSnapshot.parse(new JSONObject(media.screenSession(device, SpeakerBusy.READ_MS)));
+            } catch (Exception unread) {
+                Log.w(TAG, "start on speaker " + device + ": session read failed: " + unread.getClass().getSimpleName());
+            }
+            SpeakerBusy.Decision decision = SpeakerBusy.decide(snap);
+            Log.i(TAG, "start on speaker " + device + ": " + decision);
+            main.post(() -> {
+                if (starting == checking) starting = null;
+                if (!SpeakerBusy.mayAct(isFinishing() || isDestroyed(), started, device, target)) {
+                    speakerStart.done();
+                    Log.i(TAG, "start on speaker " + device + ": not sent, the screen closed while checking");
+                    return;
+                }
+                java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
+                Runnable send = () -> {
+                    if (!sent.compareAndSet(false, true)) return;
+                    main.removeCallbacks(speakerOfferExpired);
+                    speakerOffer = null;
+                    speakerStart.done();
+                    NowPlayingNote.starting(device, name, title, "", art, SystemClock.elapsedRealtime(), "c:" + listId);
+                    startOnScreen("queue", listId, shuffle, title, art, longForm);
+                };
+                switch (decision) {
+                    case SEND:
+                        send.run();
+                        return;
+                    case UNREACHABLE:
+                        speakerStart.done();
+                        volumeLine = "Can't reach home";
+                        render();
+                        main.removeCallbacks(clearVolumeLine);
+                        main.postDelayed(clearVolumeLine, 6000);
+                        return;
+                    default: {
+                        note("player.start-offered", "why", decision == SpeakerBusy.Decision.OFFER_BUSY ? "busy" : "unchecked");
+                        render();
+                        View host = findViewById(android.R.id.content);
+                        if (!(host instanceof FrameLayout)) { speakerStart.done(); return; }
+                        speakerStart.hold();
+                        // Shown now, and again (its time restarted) when the same widget is tapped while it is up.
+                        speakerOffer = () -> {
+                            net.kckern.daylight.shellkit.Snack.show((FrameLayout) host, theme, SpeakerBusy.line(decision, name),
+                                    SpeakerBusy.action(decision, title), () -> {
+                                        if (!SpeakerBusy.mayAct(isFinishing() || isDestroyed(), started, device, target)) {
+                                            speakerOfferExpired.run();
+                                            return;
+                                        }
+                                        note("player.start-offer-taken");
+                                        send.run();
+                                    }, SpeakerBusy.OFFER_MS);
+                            main.removeCallbacks(speakerOfferExpired);
+                            main.postDelayed(speakerOfferExpired, SpeakerBusy.OFFER_MS + 300);
+                        };
+                        speakerOffer.run();
+                    }
+                }
+            });
+        });
+    }
+
+    /**
+     * What a start on a screen says when it did not take: "" when accepted; the load's own sentence when the
+     * backend gave one (a hub speaker's refusal says why); else "has not answered yet" or "could not start it".
+     */
+    static String startLine(JSONObject reply, String name) {
+        if (reply.optBoolean("accepted", false)) return "";
+        if ("no_answer".equals(reply.optString("code"))) return name + " has not answered yet";
+        String said = ScreenPlayer.sentence(reply);
+        return said.isEmpty() ? name + " could not start it" : said;
     }
 
     // ── targets, menus ───────────────────────────────────────────────────────
@@ -4572,6 +4705,22 @@ public class NowPlayingActivity extends Activity {
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    /**
+     * The D-pad is offered for a remote target that takes input: a hub speaker locks "input" (config.locked), a
+     * screen does not send the list.
+     */
+    static boolean padOffered(boolean remote, String lockedWords) {
+        if (!remote) return false;
+        if (lockedWords == null || lockedWords.isEmpty()) return true;
+        for (String w : lockedWords.split(",")) if ("input".equals(w.trim())) return false;
+        return true;
+    }
+
+    /** A hub speaker: its registry type says so, or its id has the speakers' shared prefix (before the list arrives). */
+    static boolean speakerTarget(String type, String id) {
+        return "speaker".equals(type) || (id != null && id.startsWith("speaker-"));
+    }
 
     static String clock(long ms) {
         long s = Math.max(0, ms) / 1000;

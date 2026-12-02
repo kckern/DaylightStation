@@ -49,7 +49,21 @@ assignment through Android. Staging many playlists does not add launcher icons.
 Unstaging removes the playlist from the picker and Drive, while existing widget
 assignments keep their own content ID. Remove an existing widget through Apex.
 
-Tap to play or pause in place. The idle card shows playlist artwork. During
+**A widget for a hub speaker.** Stage the playlist as above and place the widget.
+In the chooser, when the household has a speaker, the row under the filters
+reads **On this phone ▾** after **Sort ▾**. Tap it, pick the speaker (an off
+one is marked **Off** and can still be picked), then pick the playlist. The
+chip starts at **This phone** for a new widget, so a widget is local unless you
+change it; reconfiguring a speaker widget starts on its speaker. The speaker
+widget shows a small badge on its cover with the speaker's first word
+("Bedroom"). A tap opens Now playing on the speaker, which shows "Checking
+<speaker>…" and then starts the playlist there, shuffled as staged. If the
+speaker is already playing, it keeps playing; Now playing shows it and offers
+**Play <playlist> here**. If the speaker could not be checked, it offers **Play
+<playlist> there**. To move a widget back to the phone, reconfigure it and set
+the chip to **This phone**.
+
+Tap a phone widget to play or pause in place. The idle card shows playlist artwork. During
 playback, available track artwork replaces it and three bars animate in the
 badge. The paused card keeps the playhead. When duration is known the card shows
 a thin progress line, and it adds elapsed time, total time, and track count when

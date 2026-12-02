@@ -140,6 +140,16 @@ final class QueueStage {
 
     private QueueController queue() { return remote ? null : QueueController.live(); }
 
+    /**
+     * The queue can be edited (swipe to remove, a row's Remove): always this phone's own; a screen's only while it
+     * offers COMMAND_CHANGE_MEDIA_ITEMS (a hub speaker's config.locked "queueEdit" takes it away; a tap still jumps).
+     */
+    private boolean editable() {
+        if (queue() != null) return true;
+        MediaController c = controller;
+        return c != null && c.isConnected() && c.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS);
+    }
+
     /** The colours follow the cover (Now playing re-themes): called on each fill. */
     private void restyle() {
         DaylightTheme t = theme.get();
@@ -169,7 +179,8 @@ final class QueueStage {
         } else {
             int count = c == null ? 0 : c.getMediaItemCount();
             key = "r|" + count + "|" + (c == null ? -1 : c.getCurrentMediaItemIndex()) + "|" + (c != null && c.isPlaying())
-                    + "|" + (c == null || c.getCurrentMediaItem() == null ? "" : c.getCurrentMediaItem().mediaId);
+                    + "|" + (c == null || c.getCurrentMediaItem() == null ? "" : c.getCurrentMediaItem().mediaId)
+                    + "|" + editable();
         }
         if (key.equals(shownKey)) return;
         shownKey = key;
@@ -523,7 +534,7 @@ final class QueueStage {
         }
 
         @Override public boolean onTouch(View v, MotionEvent e) {
-            boolean swipeable = r.region != Region.NOW && (queue() != null || controller != null);
+            boolean swipeable = r.region != Region.NOW && editable();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     x0 = e.getRawX(); y0 = e.getRawY(); swiping = false; moved = false; longDone = false;
@@ -671,7 +682,7 @@ final class QueueStage {
             sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_album, "Go to album", () -> goTo(item, "albums"));
             sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_person, "Go to artist", () -> goTo(item, "artists"));
         }
-        if (r.region != Region.NOW) {
+        if (r.region != Region.NOW && editable()) {
             sheet.destructive(net.kckern.daylight.shellkit.R.drawable.daylight_ic_delete, r.region == Region.HISTORY ? "Remove from history" : "Remove",
                     () -> removeRow(r));
         }

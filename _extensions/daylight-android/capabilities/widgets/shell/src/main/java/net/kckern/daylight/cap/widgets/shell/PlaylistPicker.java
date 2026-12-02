@@ -135,6 +135,14 @@ final class PlaylistPicker {
     }
 
     static View view(Activity activity, OnPick onPick) {
+        return view(activity, onPick, null);
+    }
+
+    /**
+     * @param trailing a quiet control after "Sort ▾" on the count row (the widget chooser's
+     *                 destination chip), or null for none
+     */
+    static View view(Activity activity, OnPick onPick, View trailing) {
         DrivingRadioSettings settings = new DrivingRadioSettings(activity);
         String[] weekdays = new java.text.DateFormatSymbols().getWeekdays();
 
@@ -175,6 +183,7 @@ final class PlaylistPicker {
         TextView sort = text(activity, "", Type.LABEL, t.primary, true);
         sort.setPadding(dp(activity, Space.M), dp(activity, Space.M), 0, dp(activity, Space.M));
         meta.addView(sort);
+        if (trailing != null) meta.addView(trailing);
         layout.addView(meta, new LinearLayout.LayoutParams(-1, -2));
 
         FrameLayout body = new FrameLayout(activity);
