@@ -3210,11 +3210,12 @@ export class PlexAdapter {
    * one entry per collection: episodes and seasons are offered as their show,
    * tracks as their album. Each entry: { id, type, title, thumbnail, addedAt,
    * latestId, latestTitle } (latest = the newest item added to it).
-   * A Plex failure is logged and answers [].
-   * @param {{since: string, limit?: number, scan?: number}} opts
+   * A Plex failure is logged and answers [] — or, with `strict`, throws (a
+   * caller that must not mistake "Plex is down" for "nothing new").
+   * @param {{since: string, limit?: number, scan?: number, strict?: boolean}} opts
    * @returns {Promise<Object[]>}
    */
-  async getRecentlyAdded({ since, limit = 20, scan = 200 } = {}) {
+  async getRecentlyAdded({ since, limit = 20, scan = 200, strict = false } = {}) {
     const sinceMs = Date.parse(since);
     let metadata = [];
     try {
@@ -3222,6 +3223,7 @@ export class PlexAdapter {
       metadata = response?.MediaContainer?.Metadata ?? [];
     } catch (error) {
       this.logger.warn?.('plex.recently_added.failed', { error: error.message });
+      if (strict) throw error;
       return [];
     }
     const byKey = new Map();
@@ -3245,6 +3247,48 @@ export class PlexAdapter {
     return [...byKey.values()]
       .sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt))
       .slice(0, limit);
+  }
+
+  /**
+   * Films and shows nobody has started, from the named library sections
+   * (the Media start page's "Not watched yet" picks). A show counts only when
+   * none of its episodes is watched. Newest additions first, at most `limit`
+   * per section. Sections of another kind (music, photos) are skipped; a
+   * failing section is logged, left out, and named in `failed` so a caller
+   * can tell "Plex is down" from "nothing unwatched".
+   * @param {{libraryIds: Array<string|number>, limit?: number}} opts
+   * @returns {Promise<{items: Array<{id, type, title, thumbnail, addedAt}>, failed: string[]|null}>}
+   */
+  async getUnwatched({ libraryIds = [], limit = 40 } = {}) {
+    const ids = [...new Set((libraryIds || []).map(String).filter((id) => /^\d+$/.test(id)))];
+    const out = [];
+    const failed = [];
+    for (const id of ids) {
+      let metadata = [];
+      try {
+        const response = await this.client.getContainer(
+          `/library/sections/${id}/all?unwatched=1&sort=addedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=${limit}`,
+        );
+        metadata = response?.MediaContainer?.Metadata ?? [];
+      } catch (error) {
+        this.logger.warn?.('plex.unwatched.failed', { libraryId: id, error: error.message });
+        failed.push(id);
+        continue;
+      }
+      for (const item of metadata) {
+        if (item.type !== 'movie' && item.type !== 'show') continue;
+        if (item.type === 'show' && Number(item.viewedLeafCount) > 0) continue;
+        if (item.type === 'movie' && (Number(item.viewCount) > 0 || Number(item.viewOffset) > 0)) continue;
+        out.push({
+          id: `plex:${item.ratingKey}`,
+          type: item.type,
+          title: item.title ?? null,
+          thumbnail: item.thumb ? `${this.proxyPath}${item.thumb}` : null,
+          addedAt: plexAddedAt(item),
+        });
+      }
+    }
+    return { items: out, failed: failed.length ? failed : null };
   }
 
   async getItemsByLabel(labels, opts = {}) {

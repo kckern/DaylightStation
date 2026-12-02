@@ -162,3 +162,25 @@ describe('playSpan: play a stretch once, then pause (the editing loop, 2026-11-3
   });
 });
 
+
+describe('streamElement (read-only stream element, direct and stream modes)', () => {
+  it('is null unbound and the bound stream element otherwise', () => {
+    previewStore.reset();
+    expect(previewStore.streamElement()).toBeNull();
+    const el = { tagName: 'VIDEO' };
+    const unbind = previewStore.bind({ streamEl: () => el });
+    expect(previewStore.streamElement()).toBe(el);
+    unbind();
+    expect(previewStore.streamElement()).toBeNull();
+  });
+  it('returns the MSE-fed element of stream mode as it does a progressive one, and null for undefined', () => {
+    const progressive = { tagName: 'VIDEO', src: 'http://x/film.mkv' };
+    const mse = { tagName: 'VIDEO', src: 'blob:http://x/abc' };
+    let cur = progressive;
+    const unbind = previewStore.bind({ streamEl: () => cur });
+    expect(previewStore.streamElement()).toBe(progressive);
+    cur = mse; expect(previewStore.streamElement()).toBe(mse);
+    cur = undefined; expect(previewStore.streamElement()).toBeNull();
+    unbind();
+  });
+});

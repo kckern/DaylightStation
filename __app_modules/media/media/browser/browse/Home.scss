@@ -1,12 +1,20 @@
 // frontend/src/modules/Media/browse/Home.scss
-// Start page rows and the picture tile (FIND.7a/9a/10a/12b). Layout only;
-// colours and radii come from the --media-* / Mantine token ramp. One left
-// edge: headings, rows and tiles all start at the content gutter. Rows run the
-// full content width and scroll sideways with snap and NO visible scrollbar;
-// with a pointer, ‹ › step buttons sit at the heading's right end. Every
-// control is at least 44px.
+// The start page by job (media-app.md "Layout rules that follow") and the
+// picture tile. Layout only; colours and radii come from the --media-* /
+// Mantine token ramp. One left edge: headings, lines and tiles all start at
+// the content gutter. NOTHING scrolls sideways: a section is one line of whole
+// tiles (TileLine.jsx hides the ones that do not fit) and "See all (k)" opens
+// the rest as a wrapping grid. Every control is at least 44px.
 @use "../../../../../frontend/src/styles/breakpoints" as *;
 @use "../theme/ink" as *;
+
+.home-view {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.home-section-slot:empty { display: none; }
 
 .home-row {
   display: flex;
@@ -22,45 +30,177 @@
     min-height: 44px;
   }
 
+  .home-row-head-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--mantine-spacing-xs);
+    flex: 0 0 auto;
+
+    .mantine-Button-root { min-height: 44px; }
+  }
+
   .home-row-title {
     font-size: 1.25rem;
     font-weight: 600;
     line-height: 1.3;
     color: var(--media-text);
+    min-width: 0;
   }
 
-  // ‹ › : pointers only — touch scrolls by swipe. Keyboard users reach the row
-  // by focusing a tile (the browser scrolls it into view) and these buttons.
-  .home-row-steps {
-    display: none;
-    align-items: center;
-    gap: 2px;
+  .home-row-title--sub { font-size: 1rem; }
+}
 
-    @media (hover: hover) and (pointer: fine) { display: flex; }
-    &[hidden] { display: none; }
+// One line of whole tiles: no wrap, no scroll; the cells past the fit are
+// hidden by TileLine, so the clip below never cuts a tile in practice.
+.home-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mantine-spacing-md);
+  overflow: hidden;
+  min-width: 0;
+  padding-bottom: 4px;
+}
 
-    .mantine-ActionIcon-root[data-disabled] {
-      background: transparent;
-      opacity: 0.3;
-    }
-  }
+.home-line-cell {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  &[hidden] { display: none; }
+  > .home-tile { max-width: 100%; }
+}
 
-  .home-row-scroll {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--mantine-spacing-md);
-    overflow-x: auto;
-    padding-bottom: 4px;
-    scroll-snap-type: x proximity;
-    scroll-padding-inline: 0;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
-    // Hidden scrollbar, scrolling intact.
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    &::-webkit-scrollbar { display: none; }
+// A section opened whole (See all): its tiles wrap.
+.home-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--mantine-spacing-md);
+}
+
+// Playing now: one dense row per screen.
+.home-now-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+}
+
+.home-now-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-areas:
+    "picture body"
+    "actions actions";
+  align-items: center;
+  column-gap: var(--mantine-spacing-sm);
+  row-gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs);
+  border: 1px solid var(--media-line);
+  border-radius: var(--mantine-radius-md);
+  background: var(--media-surface);
+  min-width: 0;
+
+  @include tablet-up {
+    grid-template-columns: 112px minmax(0, 1fr) auto;
+    grid-template-areas: "picture body actions";
   }
 }
+
+.home-now-picture {
+  grid-area: picture;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--media-ink);
+  img { width: 100%; height: 100%; object-fit: cover; display: block; }
+}
+
+.home-now-body {
+  grid-area: body;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.home-now-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--media-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-now-line {
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  color: var(--media-muted);
+  overflow-wrap: anywhere;
+}
+
+.home-now-line--starting { color: var(--media-text); }
+
+.home-now-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+  .home-now-bar { flex: 1 1 auto; min-width: 48px; max-width: 320px; }
+}
+
+.home-now-left {
+  font-size: 0.75rem;
+  color: var(--media-muted);
+  white-space: nowrap;
+}
+
+.home-now-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  .mantine-Button-root { min-height: 44px; }
+}
+
+// Find: the library's areas, a short fixed set that wraps.
+.home-find-areas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: var(--mantine-spacing-xs);
+}
+
+.home-find-area {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  width: 100%;
+  min-height: 52px;
+  padding: 0 var(--mantine-spacing-sm);
+  border: 1px solid var(--media-line);
+  border-radius: var(--mantine-radius-md);
+  background: var(--media-surface);
+  color: var(--media-text);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  transition: border-color var(--ds-motion-fast) var(--ds-motion-easing);
+
+  svg { flex: 0 0 auto; color: var(--media-muted); }
+  span { min-width: 0; overflow-wrap: anywhere; }
+  &:hover, &:focus-visible { border-color: var(--media-muted); }
+}
+
+.home-find-area--all { color: var(--media-muted); }
+
+.home-row--find .home-row--favourites { margin-top: var(--mantine-spacing-sm); }
 
 .home-tile {
   // Art width by kind; the aspect-ratio makes the height.
@@ -72,13 +212,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  scroll-snap-align: start;
   min-width: 0;
 
   &--wide { --home-tile-ratio: 16 / 9; --home-tile-width: 208px; }
   &--poster { --home-tile-ratio: 2 / 3; --home-tile-width: 136px; }
   &--square { --home-tile-ratio: 1 / 1; --home-tile-width: 152px; }
-  &--now { --home-tile-width: 240px; }
   &--large.home-tile--wide { --home-tile-width: 256px; }
   &--large.home-tile--poster { --home-tile-width: 168px; }
   &--large.home-tile--square { --home-tile-width: 192px; }
@@ -87,7 +225,6 @@
     &--wide { --home-tile-width: 240px; }
     &--poster { --home-tile-width: 152px; }
     &--square { --home-tile-width: 176px; }
-    &--now { --home-tile-width: 280px; }
     &--large.home-tile--wide { --home-tile-width: 296px; }
     &--large.home-tile--poster { --home-tile-width: 184px; }
     &--large.home-tile--square { --home-tile-width: 216px; }
@@ -111,7 +248,6 @@
     img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
     &:hover, &:focus-visible { border-color: var(--media-muted); }
-    &--static { aspect-ratio: 16 / 9; }
   }
 
   .home-tile-placeholder {
@@ -265,21 +401,4 @@
     overflow: hidden;
     overflow-wrap: anywhere;
   }
-
-  .home-tile-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    margin-top: auto;
-  }
-
-  &--now .home-tile-actions :is(button) { min-height: 44px; }
-}
-
-.home-recents-empty {
-  margin: 0;
-  font-size: 0.8125rem;
-  color: var(--media-muted);
 }

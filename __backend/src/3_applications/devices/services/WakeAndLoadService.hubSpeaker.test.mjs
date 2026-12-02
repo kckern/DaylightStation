@@ -137,11 +137,11 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(publishProgress.mock.calls.at(-1)[0].hubAck).toBe('timeout');
   });
 
-  it('unreachable from a network error: SendHubCommand does not say which, so it is answered as sent too', async () => {
+  it('unreachable from a network error: the hub never got it, so it is refused in plain words', async () => {
     const { svc } = makeService({ gateway: fakeGateway(() => {
-      throw new InfrastructureError('connect ECONNREFUSED', { code: 'HUB_NETWORK' });
+      throw new InfrastructureError('connect ECONNREFUSED', { code: 'HUB_NETWORK_ERROR' });
     }) });
-    expect(await play(svc)).toMatchObject({ ok: true, hubAck: 'timeout' });
+    expect(await play(svc)).toMatchObject({ ok: false, failedStep: 'load', refusal: 'unreachable', error: "Couldn't reach the playback hub" });
   });
 
   it('not found: a colour the hub config does not have is refused in plain words', async () => {
@@ -215,6 +215,26 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     const result = await play(svc, { queue: 'plex:100003', op: 'add', itemAction });
     expect(gateway.calls).toHaveLength(0);
     expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-queue' });
+  });
+
+  it('a play of several items as one queue (a History replay) is refused: a speaker plays one thing', async () => {
+    const { svc, gateway } = makeService();
+    const itemAction = { kind: 'playNow', operationId: 'op-3', tappedAt: 1, clearRest: true,
+      item: { contentId: 'plex:100003' }, collectionItems: [{ contentId: 'plex:100003' }, { contentId: 'plex:100004' }] };
+    const result = await play(svc, { play: 'plex:100003', itemAction });
+    expect(gateway.calls).toHaveLength(0);
+    expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-queue' });
+    expect(typeof result.error).toBe('string');
+    expect(result.error).not.toMatch(/no-queue/);
+  });
+
+  it('a play whose collection is a single item still plays it', async () => {
+    const { svc, gateway } = makeService();
+    const itemAction = { kind: 'playNow', operationId: 'op-4', tappedAt: 1,
+      item: { contentId: 'plex:100003' }, collectionItems: [{ contentId: 'plex:100003' }] };
+    const result = await play(svc, { play: 'plex:100003', itemAction });
+    expect(result.refusal).toBeUndefined();
+    expect(gateway.calls.length).toBeGreaterThan(0);
   });
 
   it('a load with nothing to play is refused without calling the hub', async () => {

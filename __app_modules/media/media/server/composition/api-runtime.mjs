@@ -1,4 +1,5 @@
 import { createMediaRouter } from "../api/media.mjs";
+import { householdPersonName } from "./mediaHouse.mjs";
 import { MediaSurfaceConfigService } from "../application/MediaSurfaceConfigService.mjs";
 import { MediaQueueEvents } from "#apps/events/RealtimePublications.mjs";
 import { MediaQueue } from "../domain/entities/MediaQueue.mjs";
@@ -42,6 +43,16 @@ export async function createMediaApiRuntime({ configService, mediaProgressMemory
       // plays recorded before play contexts existed.
       playReadingConfig: () => configService.getHouseholdAppConfig?.(null, 'media') ?? null,
       screenAliases: async (id, householdId) => (screenRegistry ? screenRegistry.aliasesOf(id, householdId) : [id]),
+      // History names the people a play recorded (context.audience user ids),
+      // only when the profile belongs to the asking household.
+      // One rule for household names, shared with started-by (mediaHouse.mjs).
+      householdMember: (userId, householdId) => {
+        const name = householdPersonName(configService)(userId, householdId);
+        return name ? { name } : null;
+      },
+      // The household's zone (system.timezone), which History's day headings
+      // and clock times are read in.
+      timezone: () => configService.getTimezone?.() ?? null,
       logger: rootLogger.child({ module: 'household-media-memory' }),
     });
   }

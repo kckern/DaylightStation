@@ -2,6 +2,8 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { LoadingState } from '../../../lib/ui/index.js';
 import { previewStore, useFilterPreview } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 import { useReviewClips } from './useReviewClips.js';
+import { useReviewPlayback } from './useReviewPlayback.js';
+import { useDirectPlayWatch } from './useDirectPlayWatch.js';
 
 // The Media Player is heavy: load it with the review page only.
 const Player = lazy(() => import('../../../../../__app_modules/media/media/browser/playback.mjs'));
@@ -20,6 +22,12 @@ export const REVIEW_QUALITY = Object.freeze({ maxResolution: 360, maxVideoBitrat
  * (jumpToCue, peek, currentTime). No resume and no progress logging: a review must not move
  * anyone's place.
  *
+ * How the film plays is decided before the Player mounts (useReviewPlayback): `direct` (the file
+ * itself) and `stream` (Plex remuxes without re-encoding) mount the Player with no caps; both are
+ * watched (useDirectPlayWatch) and a decode error or stall falls back, once per film per page load,
+ * to `transcode`: the capped REVIEW_QUALITY stream, started at the position where playback failed.
+ * `pending` shows only the loading state.
+ *
  * Review clips (useReviewClips): short 480p cuts around each part, made ahead by the filter worker.
  * Inside a clip's window the clip plays instead of the stream, so a jump to a part never waits on a
  * live transcode; outside every window the stream plays. A paused stream under a clip is not the
@@ -32,8 +40,14 @@ export function ReviewPlayer({ ratingKey, original = false }) {
     previewStore.forceFilter(ratingKey);
     return () => { previewStore.forceFilter(null); previewStore.clearPending(); };
   }, [ratingKey]);
-  const play = useMemo(() => ({ contentId: `plex:${ratingKey}`, resume: false }), [ratingKey]);
+  const { mode, startSeconds, fallBack } = useReviewPlayback(ratingKey);
+  const capped = mode === 'transcode';
+  const play = useMemo(() => ({
+    contentId: `plex:${ratingKey}`, resume: false,
+    ...(capped && startSeconds != null ? { seconds: startSeconds } : {}),
+  }), [ratingKey, capped, startSeconds]);
   useReviewClips(ratingKey);
+  useDirectPlayWatch({ active: mode === 'direct' || mode === 'stream', ratingKey: String(ratingKey), onFail: fallBack });
   const { clipActive } = useFilterPreview();
   return (
     <div className="cf-review__player" data-original={original || undefined} data-clip={clipActive || undefined}>
@@ -41,8 +55,10 @@ export function ReviewPlayer({ ratingKey, original = false }) {
       <Suspense fallback={<LoadingState label="player" rows={1} />}>
         {/* The auxiliary preview leaves viewing progress and queue commands alone.
             Review owns shortcuts and native controls keep their activation keys. */}
-        <Player play={play} clear={() => {}} playerType="preview" auxiliary ignoreKeys suppressPauseOverlay={clipActive}
-          maxResolution={REVIEW_QUALITY.maxResolution} maxVideoBitrate={REVIEW_QUALITY.maxVideoBitrate} />
+        {mode === 'pending' ? <LoadingState label="player" rows={1} /> : (
+          <Player key={capped ? 'transcode' : 'direct'} play={play} clear={() => {}} playerType="preview" auxiliary ignoreKeys suppressPauseOverlay={clipActive}
+            {...(capped ? { maxResolution: REVIEW_QUALITY.maxResolution, maxVideoBitrate: REVIEW_QUALITY.maxVideoBitrate } : {})} />
+        )}
       </Suspense>
     </div>
   );

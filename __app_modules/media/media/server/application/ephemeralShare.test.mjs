@@ -105,7 +105,7 @@ describe('a share: id is in no household list', () => {
     await expect(memoryService(records).addFavourite(null, { id: SHARE })).rejects.toThrow(/shared video/);
   });
 
-  it('suggestions: time-of-day, favourites and carry-on rows', async () => {
+  it('suggestions: favourites and carry-on rows', async () => {
     const rows = [1, 2, 3].map(() => ledgerRow(SHARE)).concat([1, 2, 3].map(() => ledgerRow(MOVIE)));
     const memory = {
       listFavourites: vi.fn(async () => ({ items: [{ id: SHARE, kind: 'item' }, { id: MOVIE, kind: 'item' }] })),
@@ -116,8 +116,7 @@ describe('a share: id is in no household list', () => {
       describeMany: vi.fn(async (ids) => new Map(ids.map((id) => [id, { title: id, type: 'movie' }]))),
     };
     const service = new MediaSuggestionsService({
-      memory, playLedger: { plays: async (q) => selectPlays(rows, q) }, recentAdditions: { list: async () => [] },
-      screens: { aliasesOf: async (id) => [id] }, nowLocal: () => '2026-10-03 07:30:00',
+      memory, playLedger: { plays: async (q) => selectPlays(rows, q) },
       clock: { now: () => Date.parse('2026-10-03T14:30:00.000Z') }, logger: quiet(),
     });
     const result = await service.suggest({ deviceId: 'fleet:livingroom-tv' });

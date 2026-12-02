@@ -70,8 +70,24 @@ describe('CommandResult', () => {
   describe('REASONS static', () => {
     it('exposes the closed reason enum', () => {
       expect(CommandResult.REASONS).toEqual(
-        ['not-found', 'unreachable', 'contention', 'volume-out-of-bounds', 'invalid-target']
+        ['not-found', 'unreachable', 'contention', 'volume-out-of-bounds', 'invalid-target',
+          'unknown_target', 'session_ended', 'not_allowed', 'not_playing', 'failed', 'bad_request',
+          'unknown_action']
       );
+    });
+    it('keeps a skip message and an unreachable cause', () => {
+      const r = new CommandResult({ skipped: [
+        { color: 'red', reason: 'not_playing', message: "Red isn't playing anything to pause." },
+        { color: 'blue', reason: 'unreachable', cause: 'timeout' }
+      ] });
+      expect(r.skipped).toEqual([
+        { color: 'red', reason: 'not_playing', message: "Red isn't playing anything to pause." },
+        { color: 'blue', reason: 'unreachable', cause: 'timeout' }
+      ]);
+    });
+    it('rejects a cause outside timeout|network and a non-string message', () => {
+      expect(() => new CommandResult({ skipped: [{ color: 'red', reason: 'unreachable', cause: 'dns' }] })).toThrow();
+      expect(() => new CommandResult({ skipped: [{ color: 'red', reason: 'failed', message: 5 }] })).toThrow();
     });
     it('returns a copy (mutation does not leak)', () => {
       const reasons = CommandResult.REASONS;

@@ -355,6 +355,48 @@ def logev(base, device, evt, ledger=True, **fields):
             fh.write(json.dumps(rec) + "\n")
     except OSError:
         pass
+    spool(base, device, evt, fields)
+
+
+# Same event the daemon's logev spools for the log store (telemetry_ship.py
+# sends it on): only ledger-worthy events get here, so a speaker that stays
+# away costs attempt 1, every 30th and the results — not one line per page.
+SPOOL_VALUE_MAX = 500
+
+
+def spool(base, device, evt, fields):
+    try:
+        data = {}
+        for k, v in fields.items():
+            if v is None:
+                continue
+            v = str(v)
+            data[str(k)] = v[:SPOOL_VALUE_MAX] + "..." if len(v) > SPOOL_VALUE_MAX else v
+        slot = str(device["slot"])
+        data["slot"] = slot
+        context = {"app": "playback-hub", "component": "link-keeper", "slot": slot}
+        if device.get("color"):
+            context["color"] = str(device["color"])
+        label = device.get("label") or device.get("name")
+        if label:
+            context["label"] = str(label)
+        failed = any(w in evt for w in ("fail", "error", "unpaired")) or data.get("result") == "fail"
+        line = json.dumps({
+            "event": f"playback-hub.{evt}",
+            "level": "warn" if failed else "info",
+            "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "data": data,
+            "context": context,
+        }, separators=(",", ":"), ensure_ascii=False)
+        tdir = Path(base) / "telemetry"
+        tdir.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(tdir / "spool.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, (line + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------

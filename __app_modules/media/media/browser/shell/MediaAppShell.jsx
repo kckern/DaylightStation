@@ -4,7 +4,7 @@
 // player, dispatch tray) docks between canvas and tab bar on mobile.
 import { PlaybackFrame } from '@/lib/ui/AppFrame.jsx';
 import { useHotkey } from '@/lib/hooks/useHotkey.js';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useContext, useRef, useState } from 'react';
 import { NavProvider, useNav } from "./NavProvider.jsx";
 import { DismissStackProvider } from "@/lib/ui/dismiss/DismissStackProvider.jsx";
 import { Dock } from "./Dock.jsx";
@@ -19,6 +19,7 @@ import { LocalPlaybackOutcomes } from "./LocalPlaybackOutcomes.jsx";
 import { RemoteScreenProblems } from "./RemoteScreenProblems.jsx";
 import { LocalStopFeedbackProvider, useLocalStopFeedbackCount } from "./LocalStopFeedbackContext.jsx";
 import { SearchLauncherContext } from "./SearchLauncherContext.js";
+import { SearchContext } from "../search/SearchProvider.jsx";
 import { PlaybackQualityHost } from "../quality/PlaybackQualityProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import { useReturnFromSearchDetail } from "../search/useReturnFromSearchDetail.js";
@@ -34,6 +35,8 @@ function ShellInner() {
     target?.focus({ preventScroll: true });
   }, []);
   const { pop, depth } = useNav();
+  const search = useContext(SearchContext);
+  const setScopeKey = search?.setScopeKey ?? null;
   const [searchOpen, setSearchOpen] = useState(false);
   // Add to this queue: the one search, for one addition to one screen.
   const [searchAddTo, setSearchAddTo] = useState(null);
@@ -43,6 +46,16 @@ function ShellInner() {
   const searchLauncher = React.useMemo(() => ({
     // The phone tab bar's Search: the one search, at the thumb (RELY.12a).
     openSearch: () => { setSearchAddTo(null); setSearchReturned(false); setSearchOpen(true); },
+    // A start-page Find area: the one search, already narrowed to that scope.
+    // The header's box when it is on screen, else the sheet (keeping the scope).
+    openSearchIn: (scopeKey) => {
+      if (typeof scopeKey === 'string' && scopeKey) setScopeKey?.(scopeKey);
+      const input = searchInputRef.current;
+      if (input?.getClientRects().length) { input.focus(); return; }
+      setSearchAddTo(null);
+      setSearchReturned(true);
+      setSearchOpen(true);
+    },
     openAddToQueue: ({ deviceId, name = null }) => {
       if (typeof deviceId !== 'string' || !deviceId) return;
       mediaLog.addToQueueOpened({ deviceId });
@@ -50,7 +63,7 @@ function ShellInner() {
       setSearchReturned(false);
       setSearchOpen(true);
     },
-  }), []);
+  }), [setScopeKey]);
   // Back from an info view the phone search opened: the search comes back
   // with the same words (SearchMode restores them). On a wider screen the
   // dock's box refocuses instead (MediaContentSearch).

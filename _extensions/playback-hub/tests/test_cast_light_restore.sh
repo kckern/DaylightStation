@@ -42,7 +42,8 @@ count() { local n=0; [[ -f "$CALLS" ]] && n=$(grep -c "^$1 " "$CALLS"); echo "$n
 lit_field() { jq -r '.lit_by_play' "$(slot_dir "$1")/.armed.json" 2>/dev/null; }
 reset() { rm -f "$CALLS"; disarm_slot 5; disarm_slot 1; write_config "${1:-false}"; }
 
-play() { handle_cmd play "$1" 461309 >/dev/null 2>&1; }
+# A play answers at once; its light decision runs in a detached job. Wait for it.
+play() { handle_cmd play "$1" 461309 >/dev/null 2>&1; wait; }
 
 # 1. light off -> turned on and claimed; end of session turns it off
 reset; LIGHT=off; CONNECTED=false
@@ -116,11 +117,46 @@ assert_true 'grep -q "\"evt\":\"cast.light_kept\".*\"reason\":\"handback\"" "$(s
 # 10. stop still restores the light
 reset; LIGHT=off; CONNECTED=false
 play grey
-rm -f "$CALLS"; handle_cmd stop grey >/dev/null 2>&1
-assert_eq "1" "$(count turn_off)" "10: stop turns a lit cast's light off once"
+t0=$(date +%s); rm -f "$CALLS"; out=$(handle_cmd stop grey 2>/dev/null | tail -1)
+wait_off() { local i; for i in $(seq 1 80); do [[ "$(count turn_off)" -ge 1 ]] && return; sleep 0.1; done; }
+wait_off
+assert_eq '["grey"]' "$(jq -c .applied <<< "$out")" "10: stop applied"
+assert_eq "1" "$(count turn_off)" "10: stop turns a lit cast's light off once (detached)"
+
+# 10b. stop answers before Home Assistant does
+reset; LIGHT=off; CONNECTED=false
+play grey
+ha_call_service() { sleep 4; echo "$2 $3" >> "$CALLS"; return 0; }
+t0=$(date +%s); out=$(handle_cmd stop grey 2>/dev/null | tail -1); t1=$(date +%s)
+assert_true "(( t1 - t0 < 3 ))" "10b: stop answers at once ($((t1 - t0)) s)"
+wait_off
+assert_eq "1" "$(count turn_off)" "10b: the light-off still happens"
+
+# 10c. a play that arms again before the detached light-off inherits the claim
+reset; LIGHT=off; CONNECTED=false
+play grey
+ha_call_service() { echo "$2 $3" >> "$CALLS"; return 0; }
+lit=$(armed_locked 5 _armed_take_unlocked "$(slot_dir 5)/.armed.json")
+arm_slot 5 999 "" "" api
+rm -f "$CALLS"
+end_session_light 5 tag "$lit" restore stop detached >/dev/null 2>&1
+assert_eq "0" "$(count turn_off)" "10c: the light is left on for the newer cast"
+assert_eq "true" "$(lit_field 5)" "10c: the newer cast holds the claim"
 
 # 8. arm_slot defaults lit_by_play to false (scheduled fires, older callers)
+disarm_slot 5
 arm_slot 5 461309 "" "" "scheduled:x"
 assert_eq "false" "$(lit_field 5)" "8: arm_slot without the 6th arg writes false"
+
+# 8b. a claim held by the live cast being replaced carries over inside the
+# locked write (a claim landing just before the arm is never lost)
+armed_update 5 '.lit_by_play = true | .light_pending = true | .light_pending_at = 123'
+arm_slot 5 2 "" "" api false
+assert_eq "true" "$(lit_field 5)" "8b: the new arm keeps the claim"
+assert_eq "123" "$(armed_field 5 light_pending_at)" "8b: and its pending marker"
+# 8c. ...but not from a cast that has expired
+armed_update 5 '.expires_at = 1'
+arm_slot 5 3 "" "" api false
+assert_eq "false" "$(lit_field 5)" "8c: an expired cast's claim is not carried"
 
 teardown_tmp; finish

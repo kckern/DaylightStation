@@ -2,7 +2,10 @@
  * PlayCommand Value Object
  * @module domains/playback-hub/value-objects/PlayCommand
  *
- * Describes one playback intent: { action, queue?, volume?, durationMin? }.
+ * Describes one playback intent: { action, queue?, volume?, durationMin?,
+ * shuffle?, start? }. `shuffle` (boolean) and `start` (a content id such as
+ * `plex:582033`) belong to one cast: the backend shuffles, the hub never
+ * reshuffles a cast that carried `shuffle`. Absent stays null (not sent).
  * The hub adapter is responsible for marshaling into the wire format; this VO
  * just enforces shape correctness so impossible commands never reach the gateway.
  */
@@ -20,16 +23,20 @@ export class PlayCommand {
   /** @type {QueueRef|null} */ #queue;
   /** @type {number|null} */ #volume;
   /** @type {number|null} */ #durationMin;
+  /** @type {boolean|null} */ #shuffle;
+  /** @type {string|null} */ #start;
 
   /**
    * @param {{
    *   action: 'play'|'stop'|'pause'|'next'|'prev'|'volume',
    *   queue?: QueueRef|null,
    *   volume?: number|null,
-   *   durationMin?: number|null
+   *   durationMin?: number|null,
+   *   shuffle?: boolean|null,
+   *   start?: string|null
    * }} args
    */
-  constructor({ action, queue = null, volume = null, durationMin = null } = {}) {
+  constructor({ action, queue = null, volume = null, durationMin = null, shuffle = null, start = null } = {}) {
     if (!ACTIONS.includes(action)) {
       throw new ValidationError(
         `PlayCommand.action must be one of ${ACTIONS.join('|')}`,
@@ -75,7 +82,23 @@ export class PlayCommand {
         });
       }
     }
+    if (shuffle !== null && shuffle !== undefined && typeof shuffle !== 'boolean') {
+      throw new ValidationError('shuffle must be a boolean when present', {
+        code: 'INVALID_PLAY_COMMAND',
+        field: 'shuffle',
+        value: shuffle
+      });
+    }
+    if (start !== null && start !== undefined && (typeof start !== 'string' || start.trim().length === 0)) {
+      throw new ValidationError('start must be a non-empty content id when present', {
+        code: 'INVALID_PLAY_COMMAND',
+        field: 'start',
+        value: start
+      });
+    }
     this.#action = action;
+    this.#shuffle = typeof shuffle === 'boolean' ? shuffle : null;
+    this.#start = typeof start === 'string' ? start.trim() : null;
     this.#queue = queue;
     this.#volume = volume;
     this.#durationMin = durationMin;
@@ -100,6 +123,16 @@ export class PlayCommand {
   /** @returns {number|null} */
   get durationMin() {
     return this.#durationMin;
+  }
+
+  /** @returns {boolean|null} null when the cast left shuffling to the hub's config */
+  get shuffle() {
+    return this.#shuffle;
+  }
+
+  /** @returns {string|null} content id to play first, or null */
+  get start() {
+    return this.#start;
   }
 
   /** Allowed action enum (read-only copy). */

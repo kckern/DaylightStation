@@ -17,6 +17,8 @@ export const HOUSEHOLD_PATHS = Object.freeze({
   // shared cache key and follows a browser id adopted after first paint.
   carryOn: `${BASE}/household/carry-on?limit=12`,
   favourites: `${BASE}/household/favourites`,
+  // History (job 6): two weeks of plays in named sittings.
+  history: `${BASE}/household/history?days=14&limit=60`,
 });
 
 export function suggestionsPath(deviceId) {

@@ -476,7 +476,10 @@ test('Media favourites revalidate once with Home and desktop search mounted', as
     const request = route.request();
     const { pathname } = new URL(request.url());
     if (pathname.endsWith('/supervision/bootstrap')) return route.fulfill({ json: { enabled: false } });
-    if (pathname === '/api/v1/media/household/recent') return route.fulfill({ json: { items: [item] } });
+    // The item is one of the start page's picks (Something for now).
+    if (pathname === '/api/v1/media/picks') {
+      return route.fulfill({ json: { date: '2026-12-01', items: [{ id: item.contentId, kind: 'item', title: item.title, type: item.type, reason: { code: 'unwatched', text: 'Not watched yet' } }] } });
+    }
     if (pathname === '/api/v1/media/household/favourites') {
       if (request.method() === 'GET') {
         reads.push(route);
@@ -491,7 +494,7 @@ test('Media favourites revalidate once with Home and desktop search mounted', as
   await page.goto('/media');
   await expect(page.getByRole('textbox', { name: 'Search media…' })).toBeVisible();
   await expect.poll(() => reads.length).toBe(1);
-  const tileId = 'home-tile-recent-plex:123';
+  const tileId = 'home-tile-picks-plex:123';
   const openMenu = () => page.getByTestId(`${tileId}-more`).click();
   await openMenu();
   await page.getByRole('menuitem', { name: 'Add to favourites' }).click();

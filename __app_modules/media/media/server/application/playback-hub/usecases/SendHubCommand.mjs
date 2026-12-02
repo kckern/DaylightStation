@@ -16,12 +16,18 @@
  *         VolumeBounds.max (so a hub-wide volume request never exceeds an
  *         individual headset's safety ceiling).
  *      b. Call `gateway.sendCommand(clamped, [device])`.
- *      c. On `InfrastructureError`, record `skipped[{reason:'unreachable'}]`
- *         for that color — do NOT abort the loop. Other targets still get a
- *         chance to respond.
- *      d. Merge applied + skipped across all per-device results.
+ *      c. On a transport `InfrastructureError` (HUB_TIMEOUT / HUB_NETWORK_ERROR)
+ *         record `skipped[{reason:'unreachable', cause:'timeout'|'network'}]`;
+ *         on any other InfrastructureError (the hub answered, but with an
+ *         error) record `skipped[{reason:'failed', message}]`. Do NOT abort
+ *         the loop: other targets still get a chance to respond.
+ *      d. Merge applied + skipped across all per-device results. A hub skip
+ *         keeps its `reason` and `message` (playback hub README, "Play answers").
  *
- * Returns one merged CommandResult; the API layer renders 200/502 from it.
+ * Returns one merged CommandResult ({applied, skipped}); the API layer renders
+ * 200/502 from it. `supports` says which per-cast fields (`shuffle`, `start`)
+ * the hub has said it understands; both false until the gateway has seen the
+ * hub's features, since the hub deploys separately.
  */
 
 import { PlayCommand } from "../../../domain/playback-hub/value-objects/PlayCommand.mjs";
@@ -29,6 +35,16 @@ import { QueueRef } from "../../../domain/playback-hub/value-objects/QueueRef.mj
 import { CommandResult } from "../../../domain/playback-hub/value-objects/CommandResult.mjs";
 
 const GROUP_TARGETS = new Set(['all', 'all-private', 'all-public']);
+/** The name a person knows a speaker by: its configured label or name, else its color. */
+function speakerLabel(device) {
+  const extras = device?.extras && typeof device.extras === 'object' ? device.extras : {};
+  for (const key of ['label', 'name']) {
+    if (typeof extras[key] === 'string' && extras[key].trim()) return extras[key].trim();
+  }
+  return device?.color?.value ?? 'The speaker';
+}
+
+const TRANSPORT_CAUSE = Object.freeze({ HUB_TIMEOUT: 'timeout', HUB_NETWORK_ERROR: 'network' });
 
 export class SendHubCommand {
   /** @type {import('../ports/IPlaybackHubGateway.mjs').IPlaybackHubGateway} */ #gateway;
@@ -51,48 +67,93 @@ export class SendHubCommand {
   }
 
   /**
+   * Which per-cast fields the hub understands, from the features the gateway
+   * last saw. Both false until seen.
+   * @returns {{shuffle: boolean, start: boolean}}
+   */
+  get supports() {
+    let features = [];
+    try {
+      features = Array.isArray(this.#gateway.features) ? this.#gateway.features : [];
+    } catch {
+      features = [];
+    }
+    return { shuffle: features.includes('shuffle'), start: features.includes('start') };
+  }
+
+  /**
    * @param {{
    *   action: string,
    *   target: string,
    *   contentId?: string,
    *   volume?: number|null,
    *   durationMin?: number|null,
-   *   resumePrevious?: boolean
+   *   resumePrevious?: boolean,
+   *   shuffle?: boolean|null,
+   *   start?: string|null
    * }} input
    * @returns {Promise<CommandResult>}
    */
-  async execute({ action, target, contentId = null, volume = null, durationMin = null, resumePrevious = false } = {}) {
+  async execute({
+    action, target, contentId = null, volume = null, durationMin = null, resumePrevious = false,
+    shuffle = null, start = null
+  } = {}) {
     const config = await this.#repo.getConfig();
     const targets = this.#expandTargets(target, config);
 
     // Build the canonical PlayCommand once — domain invariants enforced here
-    // (action/queue/volume validation).
+    // (action/queue/volume/shuffle/start validation).
     const queue = contentId != null && contentId !== '' ? QueueRef.parse(contentId) : null;
-    const baseCommand = new PlayCommand({ action, queue, volume, durationMin });
+    const baseCommand = new PlayCommand({ action, queue, volume, durationMin, shuffle, start });
 
     const applied = [];
     const skipped = [];
+    const t0 = Date.now();
 
     for (const device of targets) {
       const perDeviceCommand = this.#clampForDevice(baseCommand, device);
+      const color = device.color.value;
       try {
         const result = await this.#gateway.sendCommand(perDeviceCommand, [device]);
-        for (const color of result.applied) applied.push(color);
-        for (const entry of result.skipped) skipped.push({ color: entry.color, reason: entry.reason });
+        for (const c of result.applied) applied.push(c);
+        for (const entry of result.skipped) {
+          const out = { color: entry.color, reason: entry.reason };
+          if (entry.message) out.message = entry.message;
+          if (entry.cause) out.cause = entry.cause;
+          skipped.push(out);
+        }
       } catch (err) {
-        if (err?.name === 'InfrastructureError') {
+        if (err?.name !== 'InfrastructureError') throw err;
+        const cause = TRANSPORT_CAUSE[err.code];
+        if (cause) {
           this.#logger.warn?.('playback-hub.command.gateway_unreachable', {
-            color: device.color.value, error: err.message
+            color, action, cause, code: err.code, error: err.message
           });
-          skipped.push({ color: device.color.value, reason: 'unreachable' });
+          skipped.push({ color, reason: 'unreachable', cause });
         } else {
-          throw err;
+          // The hub answered, with an error (an older hub answers 500 on a
+          // skip). The person reads a sentence; the detail stays in the log.
+          this.#logger.warn?.('playback-hub.command.hub_error', {
+            color, action, code: err.code, status: err.context?.status ?? err.status, error: err.message
+          });
+          skipped.push({
+            color,
+            reason: 'failed',
+            message: `${speakerLabel(device)}: the hub couldn't run that command (it may need an update).`
+          });
         }
       }
     }
 
-    this.#logger.info?.('playback-hub.command.dispatched', {
-      action, target, applied, skipped
+    this.#logger.info?.('playback-hub.command.result', {
+      action,
+      target,
+      targets: targets.map(d => d.color.value),
+      applied,
+      skipped: skipped.map(s => (s.cause ? `${s.color}:${s.reason}:${s.cause}` : `${s.color}:${s.reason}`)),
+      shuffle: baseCommand.shuffle,
+      start: baseCommand.start,
+      ms: Date.now() - t0
     });
 
     return new CommandResult({ applied, skipped });
@@ -140,7 +201,9 @@ export class SendHubCommand {
       action: baseCommand.action,
       queue: baseCommand.queue,
       volume: clamped,
-      durationMin: baseCommand.durationMin
+      durationMin: baseCommand.durationMin,
+      shuffle: baseCommand.shuffle,
+      start: baseCommand.start
     });
   }
 }

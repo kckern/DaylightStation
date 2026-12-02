@@ -212,7 +212,7 @@ function normalizeEvent(event, clientMeta = {}) {
  * one is already set) and the source stays `frontend`.
  */
 const HARNESS_UA = /HeadlessChrome|Playwright|HeadlessFirefox/i;
-const CLIENT_SOURCES = new Set(['frontend', 'android', 'piano-bridge', 'satellite']);
+const CLIENT_SOURCES = new Set(['frontend', 'android', 'piano-bridge', 'satellite', 'playback-hub']);
 function normalizeSource(context) {
   if (!context || typeof context !== 'object') return {};
   const { source, ...rest } = context;

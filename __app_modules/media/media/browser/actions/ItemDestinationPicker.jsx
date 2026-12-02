@@ -6,6 +6,7 @@ import { resultToQueueInput } from "../search/resultToQueueInput.js";
 import { isContainerInput } from "../session/containerExpansion.js";
 import { isShowItem } from "../search/showOn.js";
 import { mediaPlayContext, containerLaunch } from "../lib/mediaPlayContext.js";
+import { compactCollection } from '@shared-contracts/media/item-action.mjs';
 
 /** "Play Sonic the Hedgehog on…" — the one heading names the item. */
 export function pickerHeading(verb, title) {
@@ -39,9 +40,17 @@ export function ItemDestinationPicker({ action, onClose, returnFocusRef }) {
     entry: action.entry,
     launchedFrom: container ? containerLaunch(item.contentId, action.item) : action.launchedFrom,
   });
+  // `action.items`: several leaf items played as one queue (History's ▶).
+  const collectionItems = !adding && Array.isArray(action.items) && action.items.length > 1
+    ? action.items.map(entry => ({ ...resultToQueueInput(entry), playContext: mediaPlayContext({ remote: true, entry: action.entry, launchedFrom: action.launchedFrom }) }))
+    : null;
   const source = {
     [adding ? 'queue' : 'play']: item.contentId, title: item.title,
-    itemAction: { kind: adding ? 'add' : 'playNow', item: { ...item, playContext }, clearRest: !adding && container },
+    // Several items ride a GET query to a screen: compacted (id and title, one shared context).
+    itemAction: compactCollection({
+      kind: adding ? 'add' : 'playNow', item: { ...item, playContext }, clearRest: !adding && (container || !!collectionItems),
+      ...(collectionItems ? { collectionItems } : {}),
+    }),
   };
   return <FormDialog {...modalProps} title={pickerHeading(adding ? 'Add' : (showing ? 'Show' : 'Play'), item.title)}>
     <DispatchTargetPicker source={source} verb={adding ? 'Add' : (showing ? 'Show' : 'Play')} onComplete={onClose} />

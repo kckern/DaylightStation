@@ -13,6 +13,7 @@ vi.mock('../../../lib/hooks/useApiResource.js', () => ({ useApiResource: () => (
 // The review clips (useReviewClips: GET clips, POST clips/want) are not writes these tests are about.
 vi.mock('../../../lib/api.mjs', () => ({ DaylightAPI: async (path, body, method) => { if (!/\/clips(\/|$|\?)/.test(path)) calls.push({ path, body, method }); return {}; } }));
 vi.mock('../../../../../__app_modules/media/media/browser/playback.mjs', () => ({ default: () => <div /> }));
+vi.mock('./useReviewPlayback.js', () => ({ useReviewPlayback: () => ({ mode: 'transcode', reason: 'browser-cannot-play', startSeconds: null, fallBack: () => {} }) }));
 const { railStages, defaultStage } = await import('./railStages.js');
 const { ReviewRail } = await import('./ReviewRail.jsx');
 const { ContentFilterReview } = await import('./ContentFilterAdmin.jsx');

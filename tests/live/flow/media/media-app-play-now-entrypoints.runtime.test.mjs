@@ -78,15 +78,15 @@ async function openPlayNowEntry(sender, entry) {
     await sender.getByTestId('result-more-plex:55854').click();
     await sender.getByTestId('result-action-playNow-plex:55854').click();
   } else {
-    // Home's Recent is the household's list, answered by the seeded household
-    // backend of the acceptance server (Arrival is in the seed). The tap is real.
+    // Arrival is already on the screen, so Home shows it as that screen's
+    // Playing now row (answered by the seeded household backend of the
+    // acceptance server); a fresh start is the row's ⋯ Play Now. The tap is real.
     await sender.getByTestId('app-nav-browse').click();
     await sender.getByTestId('app-nav-home').click();
-    await expect(sender.getByTestId('home-tile-recent-plex:55854')).toBeVisible({ timeout: 10000 });
-    // Arrival is already on the screen, so the tile's disc pauses it ("On
-    // <screen>"); a fresh start is the tile's ⋯ Play Now.
-    await sender.getByTestId('home-tile-recent-plex:55854').getByRole('button', { name: /More actions for/ }).click();
-    await sender.getByTestId('home-tile-recent-plex:55854-verb-playNow').click();
+    const row = sender.getByTestId('home-now-acceptance-media');
+    await expect(row).toContainText('Arrival', { timeout: 10000 });
+    await row.getByRole('button', { name: /More actions for/ }).click();
+    await sender.getByTestId('home-now-acceptance-media-verb-playNow').click();
   }
 }
 

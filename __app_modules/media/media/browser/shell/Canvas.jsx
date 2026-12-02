@@ -2,6 +2,7 @@
 import React from 'react';
 import { useNav } from "./NavProvider.jsx";
 import { HomeView } from "../browse/HomeView.jsx";
+import { HistoryView } from "../browse/HistoryView.jsx";
 import { BrowseView } from "../browse/BrowseView.jsx";
 import { DetailView } from "../browse/DetailView.jsx";
 import { NowPlayingView } from "./NowPlayingView.jsx";
@@ -14,6 +15,8 @@ import { PhoneKeepsView } from "../house/PhoneKeepsView.jsx";
 function renderView(view, params, destinationControlRef) {
   switch (view) {
     case 'home': return <HomeView />;
+    case 'history': return <HistoryView />;
+    case 'home-section': return <HomeView key={params.section} section={params.section ?? null} />;
     case 'browse': return <BrowseView path={params.path ?? ''} label={params.label} containerItem={params.containerItem ?? null}
       breadcrumbs={params.breadcrumbs ?? []} scrollTop={params.scrollTop ?? 0} focusedId={params.focusedId ?? null}
       loadedCount={params.loadedCount ?? 0} />;

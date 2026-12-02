@@ -86,6 +86,30 @@ describe('PlayCommand', () => {
     });
   });
 
+  describe('shuffle and start (optional, per cast)', () => {
+    it('absent stays null', () => {
+      const c = new PlayCommand({ action: 'play', queue: aQueue() });
+      expect(c.shuffle).toBeNull();
+      expect(c.start).toBeNull();
+    });
+    it('accepts booleans for shuffle, false included', () => {
+      expect(new PlayCommand({ action: 'play', queue: aQueue(), shuffle: true }).shuffle).toBe(true);
+      expect(new PlayCommand({ action: 'play', queue: aQueue(), shuffle: false }).shuffle).toBe(false);
+    });
+    it('rejects a non-boolean shuffle', () => {
+      expect(() => new PlayCommand({ action: 'play', queue: aQueue(), shuffle: 'yes' })).toThrow(ValidationError);
+      expect(() => new PlayCommand({ action: 'play', queue: aQueue(), shuffle: 1 })).toThrow(ValidationError);
+    });
+    it('accepts a content id for start', () => {
+      expect(new PlayCommand({ action: 'play', queue: aQueue(), start: 'plex:582033' }).start).toBe('plex:582033');
+    });
+    it('rejects an empty or non-string start', () => {
+      expect(() => new PlayCommand({ action: 'play', queue: aQueue(), start: '' })).toThrow(ValidationError);
+      expect(() => new PlayCommand({ action: 'play', queue: aQueue(), start: '  ' })).toThrow(ValidationError);
+      expect(() => new PlayCommand({ action: 'play', queue: aQueue(), start: 582033 })).toThrow(ValidationError);
+    });
+  });
+
   it('is frozen', () => {
     expect(Object.isFrozen(new PlayCommand({ action: 'stop' }))).toBe(true);
   });

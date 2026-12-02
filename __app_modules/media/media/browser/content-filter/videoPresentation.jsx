@@ -251,6 +251,7 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl: getStream
       position: () => { const t = getMediaEl?.()?.currentTime; return Number.isFinite(t) ? t : null; },
       // The film's length: the stream's, also while a review clip plays.
       duration: () => { const d = getStreamElRef.current?.()?.duration; return Number.isFinite(d) && d > 0 ? d : null; },
+      streamEl: () => getStreamElRef.current?.() ?? null,
       seek,
       play,
       hold,

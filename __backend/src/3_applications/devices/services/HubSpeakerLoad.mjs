@@ -16,12 +16,14 @@
  * Outcomes (`hubAck` on the result):
  *  - `applied`: the colour is in the command's `applied`. Sent; it does not wait
  *    for sound (a speaker that is off takes 12–60 s to page, light and cache).
- *  - `timeout`: the use case reports the colour `unreachable`. An older hub can
- *    hold `/api/play` past the 30 s request timeout for a speaker that is off
- *    and play anyway, and SendHubCommand does not say whether it was a timeout
- *    or a dead network, so every `unreachable` is answered as sent: the Media
- *    app's 60 s rule on the speaker's own state decides between playing and
- *    "Didn't connect" (ops:docs/superpowers/specs/2026-12-01-cast-to-hub-speaker-design.md §3).
+ *  - `timeout`: the use case reports the colour `unreachable` with
+ *    `cause: 'timeout'` (or no cause). An older hub can hold `/api/play` past
+ *    the 30 s request timeout for a speaker that is off and play anyway, so it
+ *    is answered as sent: the Media app's 60 s rule on the speaker's own state
+ *    decides between playing and "Didn't connect"
+ *    (ops:docs/superpowers/specs/2026-12-01-cast-to-hub-speaker-design.md §3).
+ *  - `unreachable` with `cause: 'network'`: the hub never got the request, so
+ *    nothing will play. Refused at once: "Couldn't reach the playback hub".
  *  - any other skip, or an error the use case throws, is a refusal:
  *    `ok:false, failedStep:'load', refusal:<code>, error:<plain words>`. The
  *    skip's own `message` wins over the plain words for its code
@@ -94,6 +96,9 @@ export function speakerPlayRequest(query = {}) {
     try { action = decodeItemAction(query.itemAction); } catch { action = null; }
     if (!action) return { refusal: 'invalid-request' };
     if (!PLAY_ITEM_KINDS.has(action.kind)) return { refusal: 'no-queue' };
+    // Several items played as one queue (History's replay): the hub plays one
+    // thing, so playing the first alone would be something other than asked.
+    if (Array.isArray(action.collectionItems) && action.collectionItems.length > 1) return { refusal: 'no-queue' };
     raw = action.item.contentId; kind = action.kind;
   } else if (QUEUE_OPS.has(query.op) || query['play-next'] != null) {
     return { refusal: 'no-queue' };
@@ -255,7 +260,7 @@ export class HubSpeakerLoad {
     let hubAck = 'applied';
     if (!applied.includes(color)) {
       const skip = (commandResult?.skipped ?? []).find((s) => s?.color === color) ?? null;
-      if (skip?.reason !== 'unreachable') {
+      if (skip?.reason !== 'unreachable' || skip?.cause === 'network') {
         return refuse(speakerRefusalCode(skip?.reason), { message: skip?.message ?? null, detail: skip?.reason ?? null });
       }
       // No answer in time (or no answer at all): the hub may still play it.
