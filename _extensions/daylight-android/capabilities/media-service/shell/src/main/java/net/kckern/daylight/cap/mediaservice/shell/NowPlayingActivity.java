@@ -564,6 +564,8 @@ public class NowPlayingActivity extends Activity {
         }
         started = false;
         startShown = false;
+        // A text drawn with no sound yet is said now: a process killed in the background never reaches onDestroy.
+        if (textStage != null) textStage.stopped();
         pauseShare();
         // Left before the controller connected (Back at once after a tap): the start still goes out.
         // A shared video that turned ready as the person left is not played behind their back.
@@ -4349,7 +4351,10 @@ public class NowPlayingActivity extends Activity {
                 handBackRefused(kind, at, "Could not send that to " + name);
                 return;
             }
-            // The pause may take up to PlayBudget.SCREEN_MS: a start the person makes here meanwhile stands.
+            // The pause may take up to PlayBudget.SCREEN_MS: a start the person makes here meanwhile (a new Starting
+            // or a waiting playId: a tap in Now playing or in browse) stands. Known limit: a real recreate (font,
+            // locale, density, process death) inside that window drops the ack, leaving the screen paused and
+            // nothing playing here; one tap recovers.
             final long madeThen = Starting.made();
             final String playIdThen = playId;
             io.execute(() -> {
@@ -5061,6 +5066,7 @@ public class NowPlayingActivity extends Activity {
             @Override public void onBlockTap(int block) { playFromBlock(block); }
             @Override public void onBlockHold(int block, View anchor) { blockSheet(block); }
             @Override public void onReadingHere(int block) { readingHere(block); }
+            @Override public boolean playWhenReady() { MediaController c = controller; return c == null || c.getPlayWhenReady(); }
         }, compactControls());
         textStage.view().setVisibility(View.GONE);
         stageBox.addView(textStage.view(), new FrameLayout.LayoutParams(-1, -1));

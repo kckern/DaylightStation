@@ -1,23 +1,35 @@
 package net.kckern.daylight.cap.mediaservice;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * How often an automatic keep over a manual one asks home again for the collection's kept
  * texts: at most once per collection per hour (it arrives at every track change while
- * listening; the daily sync covers the rest). Pure but for its own lock; in memory only.
+ * listening; the daily sync covers the rest). The hour counts from a pass that reached home:
+ * one that stopped on home being away is asked again at the next track change. One pass per
+ * collection at a time. Pure but for its own lock; in memory only.
  */
 final class TextRecheck {
     static final long EVERY_MS = 60 * 60_000L;
     private final Map<String, Long> last = new HashMap<>();
+    private final Set<String> running = new HashSet<>();
 
-    /** Whether {@code collectionId}'s texts are due a recheck at {@code now}; when they are, the time is recorded. */
-    synchronized boolean due(String collectionId, long now) {
-        if (collectionId == null || collectionId.isEmpty()) return false;
+    /** Whether a pass over {@code collectionId}'s texts starts at {@code now}; when it does, it is running until {@link #done}. */
+    synchronized boolean begin(String collectionId, long now) {
+        if (collectionId == null || collectionId.isEmpty() || running.contains(collectionId)) return false;
         Long was = last.get(collectionId);
         if (was != null && now >= was && now - was < EVERY_MS) return false;
-        last.put(collectionId, now);
+        running.add(collectionId);
         return true;
+    }
+
+    /** The pass ended; {@code reachedHome}: it got answers (the hour starts), else it stopped with home away. */
+    synchronized void done(String collectionId, long now, boolean reachedHome) {
+        if (collectionId == null) return;
+        running.remove(collectionId);
+        if (reachedHome) last.put(collectionId, now);
     }
 }

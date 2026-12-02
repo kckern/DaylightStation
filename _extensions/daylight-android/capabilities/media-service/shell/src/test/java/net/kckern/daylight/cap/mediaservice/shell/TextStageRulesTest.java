@@ -265,11 +265,17 @@ public class TextStageRulesTest {
     }
     /** text.shown waits for the sound when the text came first, so msAfterSound is negative then (spec 14.1). */
     @Test public void textShownWaitsForTheSoundAndSaysWhichCameFirst() {
-        assertFalse("not drawn yet", TextStage.Rules.shownDue(false, -1, 1_000, false));
-        assertTrue("drawn after the sound started", TextStage.Rules.shownDue(false, 2_000, 1_000, false));
-        assertFalse("drawn first: wait for the sound", TextStage.Rules.shownDue(false, 2_000, -1, false));
-        assertTrue("the item goes with no sound: said then", TextStage.Rules.shownDue(false, 2_000, -1, true));
-        assertFalse("said once", TextStage.Rules.shownDue(true, 2_000, 1_000, true));
+        assertFalse("not drawn yet", TextStage.Rules.shownDue(false, -1, 1_000, false, false));
+        assertTrue("drawn after the sound started", TextStage.Rules.shownDue(false, 2_000, 1_000, false, false));
+        assertFalse("drawn first: wait for the sound", TextStage.Rules.shownDue(false, 2_000, -1, false, false));
+        assertTrue("the item goes with no sound: said then", TextStage.Rules.shownDue(false, 2_000, -1, true, false));
+        assertFalse("said once", TextStage.Rules.shownDue(true, 2_000, 1_000, true, false));
+        // Opened paused: said at draw (paused:true), never held for however long the person waits to press play.
+        assertTrue(TextStage.Rules.shownDue(false, 2_000, -1, false, true));
+        assertFalse(TextStage.Rules.shownDue(true, 2_000, -1, false, true));
+        assertTrue("paused only counts with no sound yet", TextStage.Rules.shownPaused(true, -1));
+        assertFalse(TextStage.Rules.shownPaused(true, 1_000));
+        assertFalse(TextStage.Rules.shownPaused(false, -1));
         assertEquals(Long.valueOf(1_000), TextStage.Rules.msAfterSound(2_000, 1_000));
         assertEquals("the text first", Long.valueOf(-500), TextStage.Rules.msAfterSound(2_000, 2_500));
         assertNull("no sound came", TextStage.Rules.msAfterSound(2_000, -1));

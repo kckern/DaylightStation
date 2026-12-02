@@ -68,6 +68,8 @@ final class TextStage {
         default void onBlockHold(int block, View anchor) { }
         /** TalkBack's "The reading is here" (anchors, a later task). */
         default void onReadingHere(int block) { }
+        /** Whether the player means to play (false: the item was opened paused). */
+        default boolean playWhenReady() { return true; }
     }
 
     /** The track-text op's answer, read (spec 4.2; B3's shapes). */
@@ -233,10 +235,19 @@ final class TextStage {
 
         /**
          * {@code text.shown} is due: the text is drawn and the sound has started, or the item is going with
-         * the text drawn and no sound yet (said then, with no msAfterSound). Said once.
+         * the text drawn and no sound yet (said then, with no msAfterSound), or it was drawn over a paused
+         * item ({@link #shownPaused}). Said once.
          */
-        static boolean shownDue(boolean noted, long shownAt, long soundAt, boolean leaving) {
-            return !noted && shownAt >= 0 && (soundAt >= 0 || leaving);
+        static boolean shownDue(boolean noted, long shownAt, long soundAt, boolean leaving, boolean pausedAtDraw) {
+            return !noted && shownAt >= 0 && (soundAt >= 0 || leaving || pausedAtDraw);
+        }
+
+        /**
+         * {@code text.shown}'s paused: the item was paused when its text was drawn and no sound had started, so it
+         * is said at draw, without msAfterSound (how long the person waits to press play is not a latency).
+         */
+        static boolean shownPaused(boolean pausedAtDraw, long soundAt) {
+            return pausedAtDraw && soundAt < 0;
         }
 
         /** {@code text.shown}'s msAfterSound: negative when the text came first; null when no sound came. */
@@ -504,6 +515,8 @@ final class TextStage {
     private long lastPositionMs, lastDurationMs;
     private long openedAt = -1, soundAt = -1, shownAt = -1;
     private boolean shownNoted;
+    /** The player was paused (not meaning to play) when this item's text was drawn. */
+    private boolean pausedAtDraw;
     private int retries;
     private int step;
     private final Runnable giveUp = this::onGiveUp;
@@ -664,6 +677,7 @@ final class TextStage {
         soundAt = -1;
         shownAt = -1;
         shownNoted = false;
+        pausedAtDraw = false;
         retries = 0;
         openedAt = now;
         lastPositionMs = 0;
@@ -716,6 +730,14 @@ final class TextStage {
         transport.setProgress(0, 0, "", "");
         reading.setLoading(TextWords.LOADING);
         setHeader(title, by);
+    }
+
+    /**
+     * The screen is stopped: a text drawn with no sound yet says {@code text.shown} now (a process
+     * killed in the background never reaches onDestroy). Still once per item.
+     */
+    void stopped() {
+        noteShown(true);
     }
 
     /** The screen is going: no timer may fire (a closed Now playing never says the text failed). */
@@ -831,6 +853,7 @@ final class TextStage {
             }
         });
         shownAt = now;
+        pausedAtDraw = !host.playWhenReady();
         noteShown(false);
     }
 
@@ -961,11 +984,14 @@ final class TextStage {
      * then, without msAfterSound.
      */
     private void noteShown(boolean leaving) {
-        if (model == null || !Rules.shownDue(shownNoted, shownAt, soundAt, leaving)) return;
+        if (model == null || !Rules.shownDue(shownNoted, shownAt, soundAt, leaving, pausedAtDraw)) return;
         shownNoted = true;
         String timing = model.source.name().toLowerCase(Locale.ROOT);
         Long afterSound = Rules.msAfterSound(shownAt, soundAt);
-        if (afterSound != null) {
+        if (Rules.shownPaused(pausedAtDraw, soundAt)) {
+            host.note("text.shown", "kind", kind, "blocks", model.blocks.size(), "timing", timing,
+                    "from", from, "msFromOpen", shownAt - openedAt, "paused", true);
+        } else if (afterSound != null) {
             host.note("text.shown", "kind", kind, "blocks", model.blocks.size(), "timing", timing,
                     "from", from, "msFromOpen", shownAt - openedAt, "msAfterSound", afterSound);
         } else {

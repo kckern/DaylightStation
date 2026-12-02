@@ -88,7 +88,11 @@ final class Starting {
     String textKind = "";
     private boolean failed;
 
-    /** How many starts were made in this process: a hand-back's pause ack plays nothing over one made since. */
+    /**
+     * How many starts were made in this process: a hand-back's pause ack plays nothing over one made since.
+     * Trap for whoever moves the hand-back into the service: {@link #restore} (a recreated Now playing) also
+     * counts, though nobody tapped anything; today the ack's activity is gone by then, so it does not matter.
+     */
     private static final java.util.concurrent.atomic.AtomicLong MADE = new java.util.concurrent.atomic.AtomicLong();
 
     /** The count of starts made so far (TextStage.Rules.handBackStands). */

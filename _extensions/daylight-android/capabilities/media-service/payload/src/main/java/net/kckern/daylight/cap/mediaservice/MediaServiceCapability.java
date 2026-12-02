@@ -664,19 +664,36 @@ public final class MediaServiceCapability implements Capability {
      * A refusal, or home having no text now, leaves what is kept as it was and the next item is
      * asked; unreachable stops the pass (the next sync asks again).
      */
-    private void keepTexts(JSONArray tracks) {
+    private void keepTexts(JSONArray tracks) { keepTexts(tracks, null); }
+
+    /**
+     * Keeps the texts of {@code tracks}' text items. {@code recheck}: the collection an automatic
+     * keep over a manual one names, paced by {@link TextRecheck} (asked only when it has text
+     * tracks; the hour counts only from a pass that reached home).
+     */
+    private void keepTexts(JSONArray tracks, String recheck) {
         List<String> ids = new ArrayList<>();
         for (int i = 0; tracks != null && i < tracks.length(); i++) {
             JSONObject t = tracks.optJSONObject(i);
             if (t != null && Track.isTextKind(t.optString("textKind")) && ContentId.valid(t.optString("id"))) ids.add(t.optString("id"));
         }
         if (ids.isEmpty()) return;
-        try { textKeeper().execute(() -> keepTextsNow(ids)); }
-        catch (java.util.concurrent.RejectedExecutionException stopping) { /* the next sync */ }
+        if (recheck != null && !textRecheck.begin(recheck, clock.getAsLong())) return;
+        try {
+            textKeeper().execute(() -> {
+                boolean reached = false;
+                try { reached = keepTextsNow(ids); }
+                finally { if (recheck != null) textRecheck.done(recheck, clock.getAsLong(), reached); }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException stopping) {
+            if (recheck != null) textRecheck.done(recheck, clock.getAsLong(), false);   // the next sync
+        }
     }
 
-    private void keepTextsNow(List<String> ids) {
+    /** Asks home for each text; false when it stopped because home could not be reached. */
+    private boolean keepTextsNow(List<String> ids) {
         int written = 0, same = 0, failed = 0;
+        boolean reached = true;
         for (String id : ids) {
             if (!textKeeping.add(id)) continue;
             try {
@@ -696,6 +713,7 @@ public final class MediaServiceCapability implements Capability {
             } catch (java.io.IOException unreachable) {
                 health.failed(clock.getAsLong());
                 failed++;
+                reached = false;
                 break;
             } catch (Exception notNow) {
                 failed++;
@@ -706,6 +724,7 @@ public final class MediaServiceCapability implements Capability {
         if (core != null && (written > 0 || failed > 0)) {
             core.shell().note("MEDIA", "keep: text kept " + written + ", unchanged " + same + ", not now " + failed);
         }
+        return reached;
     }
 
     synchronized PendingAnchors anchors() {
@@ -1392,7 +1411,7 @@ public final class MediaServiceCapability implements Capability {
         JSONObject existing = kept().tombstoned(cid) ? null : kept().get(cid);
         if (auto && existing != null && !KeptCollections.auto(existing)) {
             // Sent at every track change while listening: the texts are asked again once an hour at most.
-            if (textRecheck.due(cid, clock.getAsLong())) keepTexts(existing.optJSONArray("tracks"));
+            keepTexts(existing.optJSONArray("tracks"), cid);
             return new Outcome(200, keepAnswer(cid, existing.optString("title"), existing.optString("art", null),
                     existing.optJSONArray("tracks"), false, existing.optString("kind")).put("manual", true));
         }

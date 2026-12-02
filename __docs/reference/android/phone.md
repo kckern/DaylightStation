@@ -798,9 +798,11 @@ A playing screen is paused first, as a move to a screen pauses this phone, and t
 once the screen took the pause; refused or unanswered (a speaker another phone controls), nothing
 starts here and the screen's own sentence shows (`TextStage.Rules.handBackRefusal`, the
 `ScreenPlayer.commandLine` words). A paused screen's item starts here paused at its place.
-The pause can take up to `PlayBudget.SCREEN_MS`: a start the person makes here meanwhile
-stands, and the ack plays nothing over it (`TextStage.Rules.handBackStands`: the count of
-starts, `Starting.made()`, or the waiting play request changed since the hand-back).
+The pause can take up to `PlayBudget.SCREEN_MS`. A start the person makes through Now playing
+or browse meanwhile (a new `Starting`, counted by `Starting.made()`, or a new waiting `playId`)
+stands, and the ack plays nothing over it (`TextStage.Rules.handBackStands`). Known limit: a
+real recreate of Now playing inside that window (a font, locale or density change, process
+death) drops the ack, so the screen is left paused and nothing plays here; one tap recovers.
 Telemetry `player.hand-back {kind, atMs, screenPlayed, screenPaused: taken | refused, result:
 started | refused | superseded}`. Anything else switches as before: the phone shows its own queue.
 
