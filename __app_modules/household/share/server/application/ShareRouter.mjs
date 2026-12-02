@@ -3,7 +3,7 @@
  * URL in the shared text and hands it to the first handler that takes it.
  *
  * A handler (registered by the app that owns that kind of thing):
- *   kind                         'video', ...
+ *   kind                         'media', ... (logs only; each answer names its own kind)
  *   matches(url) -> boolean
  *   accept({ url, target, username, inputId, origin? }) -> summary | Promise<summary>   (returns at once;
  *                                work runs on; origin: who asked, for a link played from the household site)

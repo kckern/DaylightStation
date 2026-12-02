@@ -818,9 +818,9 @@ export class PlaySharedMedia {
     if (!found) return null;
     // A client that does not advertise playlist support is shown what it understands: a bare playlist link is
     // not described (an old phone shows no preview for it), a video in a playlist is the video.
-    // The bare `{ kind: 'video' }` is what the router answered for it when this returned null and
-    // the handler's kind was 'video'; the household site's link search still offers it as a video
-    // (a screen plays the whole list), so the wire value stays 'video' whatever the handler's kind.
+    // The bare `{ kind: 'video' }` is the body the router sent for it when this returned null and the
+    // handler's kind was 'video': kept byte-identical. Neither the phone nor the site's link search
+    // shows a preview for it (no title, channel or length).
     const playlists = features.includes('playlist');
     if (found.playlistId && !found.sourceId && !playlists) return { kind: 'video' };
     const wantsList = Boolean(found.playlistId) && typeof found.source.playlist === 'function';
