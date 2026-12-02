@@ -148,8 +148,14 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
     /** The clock is for webview.homeButton's debounce; tests pass their own. */
     KioskSession(CoreContext core, java.util.function.LongSupplier clock) {
         this.core = core;
+        this.clock = clock;
         this.homePress = new HomePress(clock);
     }
+
+    /** For the debounces of webview.homeButton and webview.keyActions. */
+    private final java.util.function.LongSupplier clock;
+    /** When each key in webview.keyActions last acted. Main thread only. */
+    private final java.util.Map<String, Long> keyActedAt = new java.util.HashMap<>();
 
     void start(Context context) { app = context.getApplicationContext(); }
 
@@ -278,8 +284,9 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
             if (!down) hideCustomView();
             return true;
         }
-        KeyRouter.Decision d = KeyRouter.route(ev.getKeyCode(), down, backMode,
-                KeyRouter.parseIntercept(str("webview.interceptKeys")));
+        KeyRouter.Decision d = KeyRouter.route(ev.getKeyCode(), down, ev.getRepeatCount(), backMode,
+                KeyRouter.parseIntercept(str("webview.interceptKeys")),
+                KeyRouter.parseKeyActionsOrEmpty(str("webview.keyActions")));
         try {
             switch (d.kind) {
                 case PASS: return false;
@@ -288,6 +295,7 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
                     if (ev.getRepeatCount() == 0) emit("key", new JSONObject().put("code", d.code).put("action", d.action));
                     return true;
                 case BACK_EVENT: emit("back", new JSONObject()); return true;
+                case KEY_ACTION: keyAction(d.code, d.action); return true;
                 case HISTORY:
                     // Not a kiosk: Back leaves the app once the page history is used up.
                     if ("phone".equals(core.deviceId()) && (errorPage && shortcutLaunch != null
@@ -344,6 +352,36 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
             net.kckern.daylight.core.LogEvents.emit("kiosk.home-pressed", "failed".equals(did) ? "warn" : "info", data);
         } catch (Exception ignored) { }
         return kind;
+    }
+
+    /**
+     * webview.keyActions, for the first press of a key it names. "start" loads the start
+     * URL through the same path as a Home press in reload mode. Like a Home press, a key
+     * acts once within HomePress.DEBOUNCE_MS (2 s) of the time it last acted: the
+     * Shield's remote sends two Rewind keydowns about 180 ms apart for one press. Main
+     * thread. Returns what was done, for the tests.
+     */
+    String keyAction(String code, String action) {
+        long now = clock.getAsLong();
+        Long last = keyActedAt.get(code);
+        boolean debounced = last != null && now - last < HomePress.DEBOUNCE_MS;
+        if (!debounced) keyActedAt.put(code, now);
+        String did;
+        try {
+            if (debounced) did = "debounced";
+            else if ("start".equals(action)) did = homeActions.reloadStart() ? "start" : "no-window";
+            else did = "unknown";
+        } catch (RuntimeException e) {
+            did = "failed";
+            note("key action failed: " + e);
+        }
+        note("key " + code + ": " + did + " (webview.keyActions)");
+        // The key and what was done, never the page's address.
+        try {
+            JSONObject data = new JSONObject().put("key", code).put("action", did);
+            net.kckern.daylight.core.LogEvents.emit("kiosk.key-action", "failed".equals(did) ? "warn" : "info", data);
+        } catch (Exception ignored) { }
+        return did;
     }
 
     /** What a Home press does to the window. A seam: the JVM tests have no WebView. Main thread. */

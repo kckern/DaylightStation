@@ -3,7 +3,7 @@
 How a physical scan reaches the DaylightStation backend and reaches the domain that owns it.
 
 The ingest path is a **Zebra DS2278 bridged over Bluetooth LE by an ESP32**
-(`_extensions/content-barcode-relay`, firmware shared with `_extensions/food-scale-relay`) that streams scans into the **WebSocket event bus**. The previous
+(`_extensions/content-barcode-relay`, firmware shared with `_extensions/kitchen-relay`) that streams scans into the **WebSocket event bus**. The previous
 **USB HID → MQTT** path (`_extensions/barcode-scanner` + `scanner.py` + Mosquitto) has been
 **retired** (commit `f9418c018`). The old integration docs are kept but marked superseded:
 [`integrations/barcode-scanner.md`](../integrations/barcode-scanner.md),
@@ -23,9 +23,10 @@ settled to get here: `ops:docs/plans/2026-07-28-universal-scan-vocabulary-design
 Zebra DS2278  (HID Bluetooth Low Energy, Discoverable)
      │  BLE HID keyboard reports (service 0x1812)
      ▼
-ESP32  M5Stack ATOM Lite  — NimBLE HID *central*        [_extensions/food-scale-relay/firmware]
+ESP32  M5Stack ATOM Lite  — NimBLE HID *central*        [_extensions/kitchen-relay/firmware]
      │  claims the HID service, bonds, decodes keystrokes, flushes on a 150ms idle gap
-     │  WS: { source:'barcode-relay', type:'scan', device, route:'content|nutribot', code, ts }
+     │  WS: { source:'kitchen-relay', type:'scan', device, route:'content|nutribot', code, eventId, ts, delayed_ms? }
+     │  ◄── { type:'scan-ack', eventId }   (held in the relay's outbox until then; see Outage queue and replay)
      ▼
 WebSocketEventBus  (/ws)  .onClientMessage
      ▼
@@ -211,6 +212,76 @@ Persistence records what was scanned, before any routing. It is unaffected by th
 
 ---
 
+## Outage queue and replay
+
+A scan made while the backend is down (a deploy, a crash) or while the relay's WebSocket is
+flapping is **held on the relay and replayed** — it is not lost. Three parts, one per layer.
+
+**Relay outbox** (`_extensions/kitchen-relay/firmware/include/ScanOutbox.h`, host test
+`firmware/test/scan_outbox.cpp`):
+
+- Every scan goes into a bounded outbox (24 scans; on overflow the **oldest** is dropped and
+  counted as `barcode.dropped_scans` on `/status`) with its capture time and a stable
+  `eventId` of the form `<bootCount>-<salt>-<seq>`.
+- It leaves the outbox only when the backend answers `{"type":"scan-ack","eventId":…}`. A write
+  into a socket the backend had already dropped is therefore **not** a delivery: on the next
+  connect everything unacked is sent again, oldest first, with `delayed_ms`. On a live link a scan
+  still unacked after 15 s is re-sent.
+- The outbox lives in RTC memory: it survives a **software** reset (the `/reboot` endpoint, an OTA
+  reboot, a panic, the task watchdog) but **not a power cut**. It is validated by magic, layout
+  version and CRC; anything else starts empty.
+- **Ack negotiation.** On each connect the relay sends its `hello`; a backend that acks answers
+  `{"type":"hello-ack","scanAck":1}`. With no answer inside 8 s the link runs **legacy**:
+  send-and-forget, exactly the old behaviour, so an old backend is never fed replays. Once a
+  backend has acked during this boot, later links start in ack mode without waiting.
+- **Crash loop guard.** The outbox survives one panic or watchdog reset; a second crash before
+  the board has run a minute discards it, so a scan whose replay crashes the board cannot loop
+  it forever. A clean software reset (`/reboot`, OTA) clears the streak.
+  `/status` shows `barcode.ack_mode` (`ack` | `legacy` | `probing`), `pending_scans`,
+  `unacked_sent`, `acked_scans`, `resent_scans`, `restored_scans`; the hello frame carries
+  `pending_scans` too.
+
+**Backend dedupe** (`BarcodeFirmwareGateway` + `createBarcodeRelay`):
+
+- A scan carrying a firmware-made `eventId` is marked `eventIdOrigin: 'device'` and acked back
+  to the socket it came on — duplicate or not, or the relay would replay it forever.
+- `createBarcodeRelay` remembers `device + eventId` for **15 minutes** (longer than any replay may
+  still act) and drops a repeat: no dispatch, no day-log line, no broadcast;
+  `barcode_relay.scan.duplicate` is logged instead. Ids the server mints (old firmware, legacy
+  boards) are never deduped — two real scans of the same book are two scans.
+
+**Replay age, per action** (`3_applications/scan/scanReplayPolicy.mjs`). A replayed scan carries
+`delayedMs`. Whether it may still act depends on what it does:
+
+| Namespace | Acts if it waited at most | Why |
+|---|---|---|
+| `book`, `worksheet`, `product`, and `sch:r1:` result records (class `school-record`) | 10 min | A record: the book read, the sheet done, the food eaten, the SchoolCalc result is still true minutes later. Ten minutes covers a deploy with a wide margin without letting a long outage surface into another session. |
+| `school` (every other `sch:` token: select a unit, lesson media, next subject, learning actions, print a document) | 30 s | Console actions that start media, launches or prints for someone at the screen. |
+| `nutrition` (scale composition cards) | 2 min | Tied to the live weight on the pan; the scale's own outage limit. |
+| `economy` (bank redemption) | 1 min | Someone is standing at the bank screen. |
+| `content`, `command` (play / queue / screen commands) | 30 s | A film that starts by itself minutes later is a fault, not a delivery. |
+| anything else | 30 s | Unknown actions are presumed live. |
+
+The policy key is the scan's replay class: its namespace, except that `school` splits by
+prefix (`replayClassOf`). A scan past its limit is logged as `scan.replay.stale` (with
+`namespace`, `replayClass`, `delayedMs`,
+`maxAgeMs`) and its handler is skipped; it is still logged as `barcode_relay.scan` and still
+written to the day log. A fresh scan (no `delayedMs`) is never stale.
+
+**Deploy order.** Either order is safe. New backend + old firmware: no `eventId`, so nothing is
+deduped or acked, and the hello-ack is ignored by the old firmware — only the replay-age rule is
+new (an old relay's held `content` scan older than 30 s no longer plays). Old backend + new
+firmware: no hello-ack, so the relay runs legacy send-and-forget; the old backend keeps the
+firmware's `eventId` as the scan's id.
+
+**Relay watchdog.** After a backend restart the watchdog has no record of the board's boot
+counter, so the first hello is logged as `relay_watchdog.first_seen`, not `relay_watchdog.boot`,
+unless the board's `uptime_s` shows it booted after the backend started. (Before 2026-12-02
+every deploy logged a "boot" for a board that had been up for days.) The watchdog never
+power-cycles the relay; it only alerts after 12 h of silence.
+
+---
+
 ## Configuration
 
 | File | Keys | Purpose |
@@ -231,7 +302,7 @@ total over the routes that can actually arrive.
 
 Full detail: [`_extensions/content-barcode-relay/`](../../../_extensions/content-barcode-relay/README.md)
 and its `DEV-STATUS.md`. **The firmware itself lives in
-[`_extensions/food-scale-relay/firmware`](../../../_extensions/food-scale-relay/firmware)** — one
+[`_extensions/kitchen-relay/firmware`](../../../_extensions/kitchen-relay/firmware)** — one
 M5Stack ATOM Lite maintains both the scanner's HID link and the kitchen scale's BLE link, because
 both radios are LE and do not contend the way the retired Classic-SPP path did.
 
@@ -271,7 +342,7 @@ both radios are LE and do not contend the way the retired Classic-SPP path did.
 | Content dispatch (screen broadcast, ack, fallback) | `__backend/src/3_applications/trigger/ContentDispatcher.mjs` |
 | Nutrition routing decision | `__backend/src/3_applications/nutribot/lib/routeNutribotScan.mjs` |
 | Event bus | `__backend/src/0_system/eventbus/` |
-| Firmware (shared with the food scale) | `_extensions/food-scale-relay/firmware/src/main.cpp` |
+| Firmware (shared with the food scale) | `_extensions/kitchen-relay/firmware/src/main.cpp` |
 
 Tests: `tests/unit/domains/scan/ScanCode.test.mjs`,
 `tests/unit/applications/scan/ScanDispatcher.test.mjs`,
@@ -302,6 +373,7 @@ Other unclaimed codes may still produce an Outcome that relay ingress does not r
 | A fridge-sheet code reaches a product lookup, or vice versa | It should not: claim is not success. Check `form` in the `scan-handled` debug event to see which resolution step claimed the code. |
 | A UPC does nothing on a content reader | Working as designed — a bare UPC is unclaimed by shape and falls to the reader's route. Set that reader's `route: nutribot` in `barcode-relay.yml`, or print a prefixed code. |
 | Backend refuses to boot with `scanDispatch: bad dependencies` | A wiring bug in `app.mjs`'s `createScanDispatch({...})` call, not a config problem. The message names every missing, malformed and unrecognised argument. |
+| Scans made during a deploy never arrived | Relay `/status` → `barcode.pending_scans`, `ack_mode`, `dropped_scans`, `recent_logs` (`held (ws down)`, `sent held … late`). In the log store: `barcode_relay.scan` with `delayedMs`, `scan.replay.stale`, `barcode_relay.scan.duplicate`. A power cut on the relay clears the outbox. |
 | No scans reach the backend at all | ESP UDP log on `:9999` — is `ble=1` (bonded) and `ws=1` (bus connected)? Is `WS_HOST` pointed at the backend? |
 | History file not written | Persistence needs `dataDir` (it's passed in `app.mjs`); check `barcode_relay.persist.failed` logs and dir permissions. |
 | Content approved but screen doesn't change | TV off / FKB down → the 2 s ack times out and `loadFallback` runs; verify the screen's `on_script` in `devices.yml`. |

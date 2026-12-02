@@ -142,6 +142,22 @@ export class ConfigService {
     return this.#config.auth?.households?.[hid]?.[service] ?? null;
   }
 
+  /**
+   * Re-read a household auth entry from an external secrets source (Infisical),
+   * rate-limited there. Null when no external source holds it.
+   * @returns {Promise<object>|null}
+   */
+  refreshHouseholdAuth(service, householdId = null) {
+    const hid = householdId ?? this.getDefaultHouseholdId();
+    return this.#secretsHandler?.refreshHouseholdAuth?.(hid, service) ?? null;
+  }
+
+  /** 'infisical' when the value in effect came from Infisical, else 'file'. */
+  householdAuthSource(service, householdId = null) {
+    const hid = householdId ?? this.getDefaultHouseholdId();
+    return this.#secretsHandler?.householdAuthSource?.(hid, service) ?? 'file';
+  }
+
   // ─── Apps ──────────────────────────────────────────────────
 
   getAppConfig(appName, pathStr = null) {

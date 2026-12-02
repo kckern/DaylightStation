@@ -32,7 +32,7 @@ persistent home preference (`dd lockdown owner resume`), which survives reboots.
 | `{laptop-address}:{port}` | this machine's LAN address and a free port, for `--serve-bad-payload` |
 | `<pk-receiver>` | `net.kckern.portalkeys/net.kckern.portalkeys.PortalAdminReceiver` |
 
-Set `DAYLIGHT_ANDROID_TOKENS` to the private tokens file before `dd` or `acc`.
+Run `dd` and `acc` through `_extensions/daylight-android/tools/private-from-infisical.sh` (it writes the device file from Infisical for that one command; see the [kiosk cutover runbook](kiosk-cutover.md), "Placeholders").
 
 **What `acc` does to the device.** A plain `acc` only reads (GETs, plus one LogsQL
 query with `--log-store`). `--active` also reloads the page, loads the start URL,

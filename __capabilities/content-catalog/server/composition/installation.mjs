@@ -89,6 +89,7 @@ export function createCatalogSources(config, deps = {}, { curriculumEnrichment }
         householdsBasePath: config.householdsBasePath || null,
         contentRegistry: registry,
         scriptureResolver: ScriptureResolver,
+        logger: deps.logger?.child?.({ module: 'local-content-adapter' }) || deps.logger || null,
       }),
       { category: 'local', provider: 'local-content' }
     );

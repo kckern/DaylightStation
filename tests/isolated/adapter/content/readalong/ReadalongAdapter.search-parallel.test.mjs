@@ -29,3 +29,20 @@ describe('ReadalongAdapter.search resolves matches together', () => {
     expect(items.map((i) => i.title)).toEqual(matches.map((m) => m.localId).filter((id) => !id.endsWith('/3')));
   });
 });
+
+// 2026-12-02: the scripture chapter list and headings are read at boot, so the
+// first keystroke after a restart does not parse ~1,600 chapter files.
+describe('ReadalongAdapter.prepareSearch', () => {
+  it('reads the scripture search cache ahead with the version and defaults search uses', async () => {
+    const adapter = new ReadalongAdapter({ dataPath: '/mock/readalong', mediaPath: '/mock/media' });
+    const prepareSearch = vi.fn(async () => ({ chapters: 1582 }));
+    adapter._loadManifest = () => ({ defaults: { bom: { text: 'sebom' } } });
+    adapter._loadResolver = async () => ({ search: () => [], prepareSearch });
+
+    await expect(adapter.prepareSearch()).resolves.toEqual({ entries: 1582 });
+    expect(prepareSearch).toHaveBeenCalledWith('/mock/readalong/scripture', {
+      version: 'nirv',
+      defaults: { bom: { text: 'sebom' } },
+    });
+  });
+});

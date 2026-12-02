@@ -4,7 +4,7 @@
  * and how it matched; non-talks are left out; hymns come only from the singalong source
  * (one id per hymn) and poems only from readalong. Real temp tree.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -103,7 +103,7 @@ describe('LocalContentAdapter.search: no hymn, Primary song or poem twins', () =
   });
 });
 
-describe('LocalContentAdapter.search: the talk names are read once per conference folder', () => {
+describe('LocalContentAdapter.search: the talk names come from the search index', () => {
   it('a talk whose video is missing is neither a row nor in the speaker count', async () => {
     const items = await search('gary stevenson');
     expect(items[0].metadata.talks).toBe(2);
@@ -111,17 +111,30 @@ describe('LocalContentAdapter.search: the talk names are read once per conferenc
     expect(await search('no video yet')).toEqual([]);
   });
 
-  it('a second search answers from the names already read (an in-place edit waits for a folder change)', async () => {
+  it('a rebuild re-reads only a changed conference folder (an in-place edit waits for a folder change)', async () => {
     const file = path.join(root, 'content/readalong/talks/ldsgc/ldsgc202510/13.yaml');
-    await search('peace in');
-    fs.writeFileSync(file, 'title: Renamed in Place\nspeaker: By Sister Ana Reyes\nduration: 600\ncontent: [p]\n');
-    expect((await search('peace in')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
-    expect(await search('renamed in place')).toEqual([]);
-    // A file added to the folder changes its signature: the folder is read again.
-    await new Promise(r => setTimeout(r, 20));
-    write(path.join(root, 'content/readalong/talks/ldsgc/ldsgc202510/14.yaml'), 'title: Brand New Talk\nspeaker: By Elder Q\ncontent: [p]\n');
-    write(path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202510/14.mp4'), 'x');
-    expect((await search('brand new')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/14']);
-    expect((await search('renamed in place')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(start);
+      await search('peace in');
+      fs.writeFileSync(file, 'title: Renamed in Place\nspeaker: By Sister Ana Reyes\nduration: 600\ncontent: [p]\n');
+      expect((await search('peace in')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
+      // Past the index lifetime the folder, unchanged, keeps the names already read.
+      vi.setSystemTime(start + 11 * 60 * 1000);
+      await adapter.prepareSearch();
+      expect(await search('renamed in place')).toEqual([]);
+      // A file added to the folder changes its signature: the next build reads it again.
+      await new Promise(r => setTimeout(r, 20));
+      write(path.join(root, 'content/readalong/talks/ldsgc/ldsgc202510/14.yaml'), 'title: Brand New Talk\nspeaker: By Elder Q\ncontent: [p]\n');
+      write(path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202510/14.mp4'), 'x');
+      vi.setSystemTime(start + 22 * 60 * 1000);
+      await search('brand new');
+      await adapter.prepareSearch();
+      expect((await search('brand new')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/14']);
+      expect((await search('renamed in place')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

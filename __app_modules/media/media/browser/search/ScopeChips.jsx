@@ -18,7 +18,7 @@
 // component mounts unchanged inside the desktop popover header (here, via
 // MediaContentSearch) and the full-screen mobile Search Mode surface
 // (Task 13).
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { IconRefresh } from '@tabler/icons-react';
 import { useSearchContext } from "./useSearchContext.js";
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
@@ -38,6 +38,16 @@ export function ScopeChips() {
     );
     return owner?.key ?? null;
   });
+
+  // The row scrolls sideways beside the box: keep the chosen scope in sight,
+  // so a narrowed search always shows what it is narrowed to (2026-12-02).
+  const rootRef = useRef(null);
+  const firstRenderRef = useRef(true);
+  useEffect(() => {
+    if (firstRenderRef.current) { firstRenderRef.current = false; return; }
+    const chip = [...(rootRef.current?.querySelectorAll('.media-scope-chip[aria-pressed="true"]') ?? [])][0];
+    chip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [currentScopeKey]);
 
   const selectScope = (scope) => {
     setScopeKey(scope.key);
@@ -67,7 +77,7 @@ export function ScopeChips() {
   const childScopes = Array.isArray(expandedScope?.children) ? expandedScope.children : [];
 
   return (
-    <div className="media-scope-chips" data-testid="scope-chips">
+    <div className="media-scope-chips" data-testid="scope-chips" ref={rootRef}>
       <div className="media-scope-chip-row" role="group" aria-label="Search scope">
         {scopes.map((scope) => (
           <Button bare

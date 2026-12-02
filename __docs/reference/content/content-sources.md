@@ -233,8 +233,9 @@ Reads files from the local filesystem. Behavior varies by `content_format` confi
   searches never walk the tree per keystroke — per-search walks of ~450k entries starved the other sources (photo libraries
   timed out at 3 s only while a walk ran). Excluded by default: `video/fitness/` and `fitness/` (workout footage and session
   snapshots); `files.includeExcluded=true` searches them with a direct walk. Override the list with `mediaSearchExcludePaths`.
-- **Index at boot**: boot calls `ContentQueryService.prepareSearch()` without waiting; every adapter with a `prepareSearch()` (`files`, `singalong`, `abs`, the immich sources) builds its index then, logged as `content-query.search-index.ready` `{source, buildMs, entries}` (or `.failed`). A `files` search that arrives during the first build waits up to 1.5 s, then matches the names walked so far and returns `partial: true` — never a timeout.
+- **Index at boot**: boot calls `ContentQueryService.prepareSearch()` without waiting; every adapter with a `prepareSearch()` (`files`, `singalong`, `local-content`, `readalong`, `abs`, the immich sources) builds its index then, logged as `content-query.search-index.ready` `{source, buildMs, entries}` (or `.failed`). A `files` search that arrives during the first build waits up to 1.5 s, then matches the names walked so far and returns `partial: true` — never a timeout.
 - **Search (`singalong` source)**: matches titles, first lines and numbers in an index of `{collection, number, title, first line}` (TTL 10 minutes, stale served while rebuilding); only the matches are built with `getItem`, each once per index. Every collection unless the query narrows it with `singalong.collection` (the phone sends `hymn`: Primary and sacred songs are left out of the phone's search only) or a prefix alias (`primary:<text>`, `hymn:<text>`: `ContentQueryAliasResolver` passes the alias's collection as `<source>.collection`); a number matches only when it is the whole query ("5", "hymn 5"). Building every song per search (~650 YAML + audio scans + MP3 header reads) took ~1 s alone and 8 s (its budget) beside the other sources.
+- **Search (`local-content` source)**: conference talks only (hymns and Primary songs come from `singalong`, poems from `readalong`). Matches an index of every talk's folded title and speaker words (non-talks and talks without their video left out) — TTL 10 minutes, stale served while rebuilding, one build shared by every caller, a failed build logged as `local-content.search-index.failed` and an unreadable folder as `local-content.search-index.folder-skipped`. A rebuild re-reads only the conferences whose data or video folder changed (folder signature), with asynchronous reads that yield between talks; an in-place edit of a talk file is seen once its folder changes or after a restart. A keystroke inside the index lifetime reads no files until something matches, and only the matches are built (per search, since talks carry watch progress). It used to parse every talk and song per keystroke, with a directory scan per song to find its file: ~2,100 synchronous file calls per keystroke on the data mount, which held the event loop while every other source of an everything search waited (2026-12-02: 6–9 s).
 
 #### Data/Media Path Split
 
@@ -344,9 +345,15 @@ through `scripture-guide` to the chapter holding those verses. A book name, with
 without a chapter ("Nephi", "1 Nephi", "Alma 32", "Doctrine and Covenants", "D&C",
 "Moses"), matches the book slugs in the chapter file names (`<firstVerseId>-<book>-<chapter>.yml`),
 whole word or a 3+ letter word prefix; when several books match, each one's first
-chapter leads. Otherwise chapter headings are searched (cached per version folder, the
-cache filled by the `text` source's boot warm-up), by whole words with the last perhaps
-typed in part. "JS-H" and "JS-M" (any dash) are read as "jsh" / "jsm".
+chapter leads. Otherwise chapter headings are searched, by whole words with the last
+perhaps typed in part. The chapter list and the headings are cached for 10 minutes (the
+version folder's signature is checked once per window, not once per chapter; a changed
+folder is re-read in the background, 16 files at a time, while the known headings keep
+answering) and read ahead at boot by `ReadalongAdapter.prepareSearch()` and the `text`
+source's warm-up, with asynchronous reads; a keystroke that matches nothing touches no
+files. Before 2026-12-02 every keystroke listed each volume and stat'ed the folder once
+per chapter (~1,600 synchronous stats). "JS-H" and "JS-M" (any dash) are read as
+"jsh" / "jsm", and only text shaped like a reference reaches the reference parser.
 A requested `version` (the Media Scripture scope sends `readalong.version=nirv`)
 applies only to volumes that have it; any other volume reads its manifest default,
 then its first folder. A version never drops a volume. With no version asked for, each

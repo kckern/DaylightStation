@@ -247,6 +247,17 @@
   text-transform: none;
 }
 
+// What a scope that found little found elsewhere (cross-scope): a rule above
+// its heading sets it apart from the scope's own rows.
+.content-combobox-cross-scope {
+  border-top: 1px solid var(--ds-border);
+  margin-top: 2px;
+}
+
+.content-combobox-cross-scope-pending {
+  padding: 2px var(--mantine-spacing-sm) var(--mantine-spacing-xs);
+}
+
 .content-combobox-idle-clear {
   font-size: var(--mantine-font-size-xs);
   color: var(--mantine-color-dimmed);

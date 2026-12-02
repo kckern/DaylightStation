@@ -1,6 +1,6 @@
 // __backend/src/1_adapters/content/readalong/resolvers/scripture.mjs
 import { lookupReference, generateReference } from 'scripture-guide';
-import { listDirs, dirExists, listYamlFiles, loadContainedYaml, fileSignature } from '#system/utils/FileIO.mjs';
+import { listDirs, dirExists, listYamlFiles, loadContainedYaml, fileSignature, loadYamlFromPathAsync } from '#system/utils/FileIO.mjs';
 import path from 'path';
 import { foldWords, nameMatches } from '../../../../domain/text/nameMatch.mjs';
 
@@ -361,30 +361,103 @@ function searchByBookName(index, text) {
 }
 
 /**
+ * How long a search reuses its chapter list and headings before looking at the
+ * disk again. Every keystroke of every scope that includes readalong used to
+ * list each volume's chapter directory and stat that directory once per
+ * chapter (~1,600 synchronous stats) before it could say "no match", holding
+ * the event loop on the data mount while every other source of an everything
+ * search waited (2026-12-02). A chapter added or rewritten on disk is found
+ * within this window.
+ */
+const SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
+
+/** The chapter index per (data path, version, defaults), with when it was built. */
+const chapterIndexCache = new Map();
+
+function cachedChapterIndex(dataPath, version, defaults) {
+  const key = JSON.stringify([dataPath, version ?? null, defaults ?? {}]);
+  const hit = chapterIndexCache.get(key);
+  if (hit && Date.now() - hit.builtAt < SEARCH_CACHE_TTL_MS) return hit.index;
+  const index = buildChapterIndex(dataPath, version, defaults);
+  chapterIndexCache.set(key, { index, builtAt: Date.now() });
+  return index;
+}
+
+/**
  * Chapter headings per version directory, kept across searches. Every search
- * of every scope that includes readalong falls through to the headings when no
- * book name matches, and reading (or even stat'ing) ~1,600 chapter files on
- * the data mount costs ~0.7 s each time. One stat of the directory says whether
- * the cache is current: an atomic rewrite renames a file into place, which
- * changes the directory's mtime.
+ * that no book name matches falls through to the headings, and reading ~1,600
+ * chapter files on the data mount costs seconds. The directory's signature
+ * says whether the cache is current (an atomic rewrite renames a file into
+ * place, which changes the directory's mtime); it is checked once per
+ * SEARCH_CACHE_TTL_MS per directory, not once per chapter. When it changed,
+ * the directory is re-read in the background (asynchronously, at most
+ * HEADING_READ_LIMIT files at once) while the headings already known keep
+ * answering; the new map replaces them when it is complete.
  */
 const headingCache = new Map();
+const HEADING_READ_LIMIT = 16;
 
-function chapterHeadings(chapter) {
-  const dirSignature = fileSignature(chapter.versionDir);
-  let dirCache = headingCache.get(chapter.versionDir);
-  if (!dirCache || !dirSignature || dirCache.signature !== dirSignature) {
-    dirCache = { signature: dirSignature, files: new Map() };
-    if (dirSignature) headingCache.set(chapter.versionDir, dirCache);
+/** Run `fn` over `items`, at most `limit` at a time. */
+async function eachLimited(items, limit, fn) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next];
+      next += 1;
+      await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+async function readHeadingAsync(versionDir, file) {
+  // Index names carry no extension (listYamlFiles).
+  const base = path.join(versionDir, file.replace(/\.ya?ml$/, ''));
+  const data = (await loadYamlFromPathAsync(`${base}.yml`)) ?? (await loadYamlFromPathAsync(`${base}.yaml`));
+  return headingEntry(data);
+}
+
+/** Re-read a changed directory's headings, then swap them in. */
+function refreshHeadingDir(versionDir, dirCache, signature) {
+  const files = listYamlFiles(versionDir).filter((file) => file !== 'manifest');
+  const fresh = new Map();
+  dirCache.refreshing = eachLimited(files, HEADING_READ_LIMIT, async (file) => {
+    fresh.set(file, await readHeadingAsync(versionDir, file));
+  }).then(() => {
+    headingCache.set(versionDir, { signature, files: fresh, checkedAt: Date.now(), refreshing: null });
+  }, () => {
+    dirCache.refreshing = null;
+  });
+}
+
+function headingDirCache(versionDir) {
+  let dirCache = headingCache.get(versionDir);
+  if (dirCache && Date.now() - dirCache.checkedAt < SEARCH_CACHE_TTL_MS) return dirCache;
+  const signature = fileSignature(versionDir);
+  if (!dirCache || !signature) {
+    dirCache = { signature, files: new Map(), checkedAt: Date.now(), refreshing: null };
+    if (signature) headingCache.set(versionDir, dirCache);
+    return dirCache;
   }
-  const cached = dirCache.files.get(chapter.file);
-  if (cached) return cached;
-  const data = loadContainedYaml(chapter.versionDir, chapter.file.replace(/\.ya?ml$/, ''));
+  dirCache.checkedAt = Date.now();
+  if (dirCache.signature !== signature && !dirCache.refreshing) {
+    try { refreshHeadingDir(versionDir, dirCache, signature); } catch { /* unreadable now: keep what is known */ }
+  }
+  return dirCache;
+}
+
+function headingEntry(data) {
   const firstVerse = Array.isArray(data) ? data[0] : data;
-  const entry = {
+  return {
     titleWords: foldWords(firstVerse?.headings?.title),
     headingWords: foldWords(firstVerse?.headings?.heading)
   };
+}
+
+function chapterHeadings(chapter, dirCache = headingDirCache(chapter.versionDir)) {
+  const cached = dirCache.files.get(chapter.file);
+  if (cached) return cached;
+  const entry = headingEntry(loadContainedYaml(chapter.versionDir, chapter.file.replace(/\.ya?ml$/, '')));
   dirCache.files.set(chapter.file, entry);
   return entry;
 }
@@ -397,8 +470,10 @@ function searchHeadings(index, text, take) {
   const tokens = foldWords(text);
   if (!tokens.length) return [];
   const results = [];
+  const dirCaches = new Map();
   for (const chapter of index) {
-    const { titleWords, headingWords } = chapterHeadings(chapter);
+    if (!dirCaches.has(chapter.versionDir)) dirCaches.set(chapter.versionDir, headingDirCache(chapter.versionDir));
+    const { titleWords, headingWords } = chapterHeadings(chapter, dirCaches.get(chapter.versionDir));
     if (nameMatches(titleWords, tokens) || nameMatches(headingWords, tokens)) {
       results.push(toResult(chapter));
       if (results.length >= take) break;
@@ -582,11 +657,12 @@ export const ScriptureResolver = {
     const text = String(query || '').trim();
     if (!text) return [];
 
-    const index = buildChapterIndex(dataPath, version, defaults);
+    const index = cachedChapterIndex(dataPath, version, defaults);
     // The chapter headings alone (they follow the book rows of a book-name match).
     if (headingsOnly) return searchHeadings(index, text, take).map(r => ({ ...r, matchKind: 'heading' }));
 
-    // 1. A full reference (scripture-guide only answers when a chapter is given).
+    // 1. A full reference. scripture-guide only answers when a chapter is given and
+    // costs ~30 ms of CPU per keystroke, so text without a reference's shape skips it.
     let ref = null;
     // Any dash between a word and a number is read as a space ("alma-32", "1-nephi-3",
     // "d&c—4"); ranges ("3:16–18") are digit-dash-digit and stay. Then the parser is
@@ -644,7 +720,7 @@ export const ScriptureResolver = {
     const { version, defaults = {} } = options;
     const text = String(query || '').trim();
     if (!text || /\d\s*$/.test(text)) return [];
-    const index = buildChapterIndex(dataPath, version, defaults);
+    const index = cachedChapterIndex(dataPath, version, defaults);
     const books = new Map();
     for (const ch of searchByBookName(index, text)) {
       const key = `${ch.volume}/${ch.book}`;
@@ -670,12 +746,37 @@ export const ScriptureResolver = {
    */
   async warmHeadings(dataPath, options = {}) {
     const { version, defaults = {}, yieldToLoop = () => new Promise(resolve => setImmediate(resolve)) } = options;
-    const index = buildChapterIndex(dataPath, version, defaults);
+    const index = cachedChapterIndex(dataPath, version, defaults);
     for (const chapter of index) {
       try { chapterHeadings(chapter); } catch { /* an unreadable chapter is skipped */ }
       await yieldToLoop();
     }
     return index.length;
+  },
+
+  /**
+   * Read the chapter list and every chapter's headings ahead of the first
+   * search (called once at boot). The chapter files are read asynchronously,
+   * so this never holds the event loop the way a first search would.
+   * @param {string} dataPath - Base scripture data path
+   * @param {Object} [options] - Same `version` and `defaults` as search
+   * @returns {Promise<{chapters: number}>}
+   */
+  async prepareSearch(dataPath, options = {}) {
+    const { version, defaults = {} } = options;
+    const index = cachedChapterIndex(dataPath, version, defaults);
+    const dirCaches = new Map();
+    for (const chapter of index) {
+      if (!dirCaches.has(chapter.versionDir)) dirCaches.set(chapter.versionDir, headingDirCache(chapter.versionDir));
+    }
+    // A directory being re-read finishes first; then what is still unknown.
+    await Promise.all([...dirCaches.values()].map((dirCache) => dirCache.refreshing));
+    const missing = index.filter((chapter) => !headingCache.get(chapter.versionDir)?.files.has(chapter.file));
+    await eachLimited(missing, HEADING_READ_LIMIT, async (chapter) => {
+      const entry = await readHeadingAsync(chapter.versionDir, chapter.file);
+      (headingCache.get(chapter.versionDir) ?? dirCaches.get(chapter.versionDir)).files.set(chapter.file, entry);
+    });
+    return { chapters: index.length };
   },
 
   VOLUME_RANGES,

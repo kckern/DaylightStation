@@ -144,6 +144,27 @@ Each device has its own token of at least 32 characters. It is compiled into the
 shell at build time from `{private-tokens-file}`, which lives outside the repo.
 Rotating a token means installing a new shell.
 
+**Where the private file comes from.** Infisical is the source: the secret
+`DAYLIGHT_ANDROID_PRIVATE` in env `prod`, folder `/home/daylight-android`, holds
+the whole file (per-device `{host, token}` entries, the `placeholders:` map, and
+`livingroom-tv`, the backend's id for the Shield, as a copy of `shield`). Beside it,
+`ANDROID_DEBUG_KEYSTORE_B64` holds the debug keystore that signs every installed
+build; an update installs only when it is signed with that same key.
+
+- The backend reads `DAYLIGHT_ANDROID_PRIVATE` at boot and serves it as
+  `getHouseholdAuth('daylight-android')`; see "Secrets from Infisical" in
+  `__docs/reference/core/configuration.md`.
+- A build or CLI run on a laptop goes through
+  `_extensions/daylight-android/tools/private-from-infisical.sh <command>`, which
+  uses the developer's `infisical login`, writes the file to a 0600 temp file for
+  that one command, exports `$DAYLIGHT_ANDROID_TOKENS`, restores
+  `~/.android/debug.keystore` when it is missing or different (backing up the old
+  one under `~/.android/_backups/`), and deletes the temp file afterwards.
+- `data/household/auth/daylight-android.yml` in the data tree is the legacy copy.
+  The backend falls back to it when Infisical is not configured or fails, and the
+  CLI uses it when `$DAYLIGHT_ANDROID_TOKENS` is unset. It stays until it is
+  removed; edit Infisical, not it.
+
 ## Control API
 
 Served by the payload on `control.port`. Responses are JSON, except
@@ -400,6 +421,7 @@ breaks a rule fails the build's tests. Settings with a rule today:
 | `bluetooth.mode` | `roles` or `gamepad` |
 | `webview.backButton` | `page`, `reload`, `ignore` or `history` |
 | `webview.homeButton` | `reload`, `page` or `ignore` |
+| `webview.keyActions` | comma-separated `Name=action`; a key name from `daylight:key` or `Key<code>` (a code with a name is that key: `Key89` is `MediaRewind`), not `Back`; the action `start`. One action per key per 2 s |
 | `webview.loadTimeoutSec` | 1 to 600 |
 | `recovery.reloadOnPageFailureSec`, `recovery.rendererUnresponsiveSec` | 0 to 3600 |
 | `recovery.maxRetrySec` | 0 to 86400 |
@@ -492,13 +514,14 @@ declare none.
 | `webview-host` | `webview.backButton` | STRING | `reload` | `page`, `reload`, `ignore`, `history` (the phone and the game tablet) |
 | `webview-host` | `webview.homeButton` | STRING | `ignore` | `reload`, `page`, `ignore`; `reload` on the Shield. Acts only once the kiosk is the home app (kiosk.md, "The home app") |
 | `webview-host` | `webview.interceptKeys` | STRING | empty |  |
+| `webview-host` | `webview.keyActions` | STRING | empty | `Name=action` pairs; the one action is `start` (load the start URL). `MediaRewind=start` on the Shield |
 | `webview-host` | `webview.loadTimeoutSec` | INTEGER | 20 | 1 to 600 |
 | `webview-host` | `webview.allowMic` | BOOLEAN | false | true in the kiosk device files |
 | `webview-host` | `webview.allowCamera` | BOOLEAN | false | true in the kiosk device files |
 | `webview-host` | `webview.showWhenLocked` | BOOLEAN | false | true in the kiosk device files |
 | `webview-host` | `webview.allowMixedContent` | BOOLEAN | false |  |
 | `webview-host` | `webview.debugging` | BOOLEAN | false |  |
-| `webview-host` | `webview.launchOnBoot` | BOOLEAN | false |  |
+| `webview-host` | `webview.launchOnBoot` | BOOLEAN | false | A coexistence switch on the Shield: false until its cutover (runbook step 9), then true |
 | `webview-host` | `recovery.reloadOnPageFailureSec` | INTEGER | 30 | 0 to 3600 |
 | `webview-host` | `recovery.maxRetrySec` | INTEGER | 300 | 0 to 86400 |
 | `webview-host` | `recovery.reloadOnNetworkReturn` | BOOLEAN | true |  |
@@ -597,7 +620,7 @@ build of that device and names the placeholder, never a value.
 | `notifications` | phone | Deep links through one link activity; the app's own local notifications (`LocalNotices`) | `links.origins` |
 | `bookmarks` | phone | Named pages of the site; the `open` and `bookmark` link kinds | `bookmarks.1` to `bookmarks.8` |
 | `one-tap-actions` | phone | Actions as launcher shortcuts, pinned shortcuts and quick-settings tiles | `actions.*` |
-| `widgets` | phone | A home-screen widget of up to four actions | `widgets.actions` |
+| `widgets` | phone | A home-screen widget of up to four actions, and one-tap playlist widgets that play on this phone or, chosen per widget, on a hub speaker without opening the app (`phone.md`, widgets) | `widgets.actions` |
 | `media-service` | phone | Native audio playback of household media: browse tree, stream resolution, progress reports; a Media3 library session in the shell half | `media.roots`, `media.recentLimit`, `media.pageSize`, `media.controllerPins` |
 | `android-auto` | phone | Declares the media library service to Android Auto. Declarations only, no payload | none |
 | `car-actions` | phone | A templated list of household actions in Android Auto (Car App Library 1.3.0-rc01, phone flavor only), with a voice memo recorded through the car's microphone into the quick-input queue; the car host is held to a pinned certificate | `car.actions`, `car.hostPins` |
@@ -941,9 +964,15 @@ which is the Portal's device default.
 `flagReportViewIds` and `canRequestTouchExplorationMode` come from the piano's
 service and are not used on the Portal; touch exploration is requested by nothing.
 
-The backend's arcade Bluetooth adapter calls the Shield's `/bluetooth` API without
-a token today. It must send the device's token before the Shield can switch; that
-change belongs to the backend.
+The backend's arcade Bluetooth service reaches a device whose
+`content_control.provider` is `daylight-android` on its control port, through the
+same REST client as the other kiosk calls, and sends the device token as
+`X-Daylight-Token` (`DaylightAndroidBluetoothAdapter`, chosen in
+`__app_modules/games/arcade/server/composition/arcadeBluetooth.mjs`). The device
+still opts in with a `bluetooth_bridge` block; a `url` in it is ignored. Until the
+Shield's backend entry switches provider at the cutover, the calls go to
+audio-bridge's own port with no token, as before. See
+[RetroArch integration](../integrations/retroarch.md) for the error mapping.
 
 ## Lifeline
 
@@ -1006,8 +1035,10 @@ a shell built from this revision or later.
 
 `cli/daylight-device.cli.mjs` talks to any device by name. It reads the device's
 address and token from `{private-tokens-file}` (`$DAYLIGHT_ANDROID_TOKENS`, or
-`$DAYLIGHT_BASE_PATH/data/household/auth/daylight-android.yml`) and the ports from
-the device file.
+the legacy `$DAYLIGHT_BASE_PATH/data/household/auth/daylight-android.yml`) and the
+ports from the device file. To read it from Infisical, run it through the wrapper:
+`_extensions/daylight-android/tools/private-from-infisical.sh node cli/daylight-device.cli.mjs <device> ...`
+(with `DAYLIGHT_SKIP_KEYSTORE=1` when no build follows).
 
 `node cli/daylight-device.cli.mjs help` prints every command. `dd` below stands
 for `node cli/daylight-device.cli.mjs <device>`.

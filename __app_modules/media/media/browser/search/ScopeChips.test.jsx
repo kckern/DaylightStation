@@ -198,3 +198,24 @@ describe('ScopeChips', () => {
     expect(screen.getByTestId('scope-chip-video-shows')).toBeInTheDocument();
   });
 });
+
+// 2026-12-02: the dock's chip row scrolls sideways, so the chosen chip could
+// sit out of sight beside the box. The chosen scope is brought into view.
+describe('ScopeChips keeps the chosen scope in view', () => {
+  it('scrolls the pressed chip into view when the scope changes', () => {
+    const scrolled = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView(options) { scrolled.push([this.getAttribute('data-testid'), options]); };
+    try {
+      scopes = baseScopes;
+      currentScopeKey = 'all';
+      const view = render(<ScopeChips />);
+      scrolled.length = 0;
+      currentScopeKey = 'books';
+      view.rerender(<ScopeChips />);
+      expect(scrolled).toEqual([['scope-chip-books', { block: 'nearest', inline: 'nearest' }]]);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});

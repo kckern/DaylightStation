@@ -30,6 +30,15 @@ import {
   fileSignature
 } from '#system/utils/FileIO.mjs';
 
+// Search reads an in-memory index of every talk's title and speaker instead of
+// the files. It used to parse every talk and every song per keystroke, with a
+// directory scan per song to find its file: ~2,100 synchronous file calls per
+// keystroke, which on the data mount held the event loop for seconds while every
+// other source waited (2026-12-02: an everything search sat 6-9 s). Reused this
+// long; an older index is served while the next one builds. A talk added on disk
+// shows up within it. (Songs and poems are searched by singalong and readalong.)
+const SEARCH_INDEX_TTL_MS = 10 * 60 * 1000;
+
 // Threshold for considering an item "watched" (90%)
 const WATCHED_THRESHOLD = 90;
 
@@ -283,6 +292,7 @@ export class LocalContentAdapter {
     // Filesystem-backed scripture resolution is supplied by composition. This
     // keeps this adapter from reaching into the readalong adapter directly.
     this.scriptureResolver = config.scriptureResolver || null;
+    this.logger = config.logger || null;
     this._durationCache = new Map();
   }
 
@@ -1514,6 +1524,10 @@ export class LocalContentAdapter {
    * songs are searched by the singalong source (one id per song, `singalong:hymn/<n>`,
    * so the `hymn:` / `primary:` twins are never returned), poems by readalong (from
    * `readalong/poetry`). Scriptures use reference parsing in readalong.
+   *
+   * Matches are read from the search index (see SEARCH_INDEX_TTL_MS), so a
+   * keystroke reads no files until something matches; only the matches are
+   * built.
    * @param {Object} query
    * @param {string} query.text - Search text (min 2 chars)
    * @param {string} [query.mediaType] - Filter by media type
@@ -1533,8 +1547,8 @@ export class LocalContentAdapter {
    * `{kind: 'name', field: 'title'|'speaker'}` (a title match wins). When two or more
    * talks match on one speaker, a speaker row leads them: `text:talk/speaker/<slug>`
    * (the text: source's list of their talks), titled with the name, `talks` = the count.
-   * Matched against the talk-name cache (_talkNames: newest conference first); only the
-   * first `limit` rows are built.
+   * Matched against the search index (newest conference first); only the first
+   * `limit` rows are built.
    * @param {string} searchText - Search text as typed
    * @param {number} limit - Max results
    * @returns {Promise<Array>}
@@ -1546,7 +1560,7 @@ export class LocalContentAdapter {
     if (!query.length) return [];
 
     let names = [];
-    try { names = await this._talkNames(); } catch { names = []; }
+    try { names = (await this._searchIndex()).talks; } catch { names = []; }
     const matches = [];
     for (const talk of names) {
       const field = nameMatches(talk.titleWords, query) ? 'title'
@@ -1576,50 +1590,91 @@ export class LocalContentAdapter {
   }
 
   /**
+   * Build the search index ahead of the first search (called once at boot).
+   * Waits for a build already under way rather than the index it replaces.
+   * @returns {Promise<{entries: number}>}
+   */
+  async prepareSearch() {
+    const index = await (this._searchIndexState?.building ?? this._searchIndex());
+    return { entries: index.talks.length };
+  }
+
+  /**
+   * The search index (see SEARCH_INDEX_TTL_MS). One build at a time, shared by
+   * every caller; a stale index is served while its replacement builds.
+   * @private
+   */
+  _searchIndex() {
+    const state = this._searchIndexState ?? {};
+    if (state.index && Date.now() - state.builtAt < SEARCH_INDEX_TTL_MS) {
+      return Promise.resolve(state.index);
+    }
+    if (!state.building) {
+      const stale = Boolean(state.index);
+      const building = this._buildSearchIndex().then((index) => {
+        this._searchIndexState = { index, builtAt: Date.now(), building: null };
+        return index;
+      }, (error) => {
+        this._searchIndexState = { ...this._searchIndexState, building: null };
+        this.logger?.warn?.('local-content.search-index.failed', { error: error?.message || String(error), stale });
+        throw error;
+      });
+      // A rebuild behind a served index has no caller waiting on it.
+      building.catch(() => {});
+      this._searchIndexState = { ...state, building };
+      return stale ? Promise.resolve(state.index) : building;
+    }
+    return state.index ? Promise.resolve(state.index) : state.building;
+  }
+
+  /**
    * Every talk's title and speaker, for search: newest conference first, each in
    * file-number order. Non-talks (isNonTalkTitle) and talks whose video is not there
    * are left out once, here, so a speaker row's count is the speaker page's count (the
    * text: source reads the same talks through ReadalongAdapter.talkEntries).
    *
-   * Kept per conference until that conference's data folder or video folder changes
-   * (fileSignature: a file added, removed or renamed). An in-place edit of a talk file
-   * does not change its folder and is not seen until the folder changes or a restart.
-   * Read asynchronously, yielding between talks; one read at a time is shared.
-   * @returns {Promise<Array<{talkPath: string, titleWords: string[], nameWords: string[], speakerSlug: string, speaker: string}>>}
+   * A rebuild re-reads only the conferences whose data folder or video folder changed
+   * (fileSignature: a file added, removed or renamed); the rest come from the last
+   * build. An in-place edit of a talk file does not change its folder and is not seen
+   * until the folder changes or a restart. Talk files are read asynchronously,
+   * yielding between talks, so a build never holds the event loop. A folder that
+   * cannot be read is logged and left out; the rest of the index is still built.
+   * @returns {Promise<{talks: Array<{talkPath: string, titleWords: string[], nameWords: string[], speakerSlug: string, speaker: string}>}>}
    * @private
    */
-  _talkNames() {
-    if (!this._talkNamesReading) {
-      this._talkNamesReading = this._readTalkNames().finally(() => { this._talkNamesReading = null; });
-    }
-    return this._talkNamesReading;
-  }
-
-  /** @private */
-  async _readTalkNames() {
+  async _buildSearchIndex() {
+    const scan = (folder, list) => {
+      try {
+        return list();
+      } catch (error) {
+        this.logger?.warn?.('local-content.search-index.folder-skipped', { folder, error: error?.message || String(error) });
+        return [];
+      }
+    };
     const basePath = path.resolve(this.dataPath, 'readalong', 'talks');
     const videoBase = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
-    if (!dirExists(basePath)) return [];
+    if (!dirExists(basePath)) return { talks: [] };
     if (!this._talkNameCache) this._talkNameCache = new Map();
     const conferencePattern = /^[a-z]+\d{6}$/i;
 
     // Conference folders: <series>/<conf> and, from before series folders, <conf>.
     const folders = [];
-    for (const entry of readDirectory(basePath, { withFileTypes: true })) {
+    for (const entry of scan(basePath, () => readDirectory(basePath, { withFileTypes: true }))) {
       if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.startsWith('_')) continue;
       if (conferencePattern.test(entry.name)) {
         folders.push({ folderId: entry.name, conf: entry.name });
         continue;
       }
-      for (const sub of listEntries(path.join(basePath, entry.name))) {
-        if (conferencePattern.test(sub) && dirExists(path.join(basePath, entry.name, sub))) {
+      const seriesPath = path.join(basePath, entry.name);
+      for (const sub of scan(seriesPath, () => listEntries(seriesPath))) {
+        if (conferencePattern.test(sub) && dirExists(path.join(seriesPath, sub))) {
           folders.push({ folderId: `${entry.name}/${sub}`, conf: sub });
         }
       }
     }
     folders.sort((a, b) => b.conf.slice(-6).localeCompare(a.conf.slice(-6)) || a.folderId.localeCompare(b.folderId));
 
-    const all = [];
+    const talks = [];
     const seen = new Set();
     for (const { folderId } of folders) {
       seen.add(folderId);
@@ -1628,21 +1683,31 @@ export class LocalContentAdapter {
       const signature = `${fileSignature(dataDir) || ''}|${fileSignature(videoDir) || ''}`;
       const cached = this._talkNameCache.get(folderId);
       if (cached && cached.signature === signature) {
-        all.push(...cached.talks);
+        talks.push(...cached.talks);
         continue;
       }
-      const talks = await this._readConferenceNames(folderId, dataDir, videoDir);
-      this._talkNameCache.set(folderId, { signature, talks });
-      all.push(...talks);
+      const read = await this._readConferenceNames(folderId, dataDir, videoDir);
+      if (!read) continue;
+      this._talkNameCache.set(folderId, { signature, talks: read });
+      talks.push(...read);
     }
     for (const key of this._talkNameCache.keys()) if (!seen.has(key)) this._talkNameCache.delete(key);
-    return all;
+    return { talks };
   }
 
-  /** One conference's talk names (non-talks and talks without video left out). @private */
+  /**
+   * One conference's talk names (non-talks and talks without video left out), or
+   * null when its folder cannot be read (logged; tried again on the next build).
+   * @private
+   */
   async _readConferenceNames(folderId, dataDir, videoDir) {
     let files = [];
-    try { files = await readDirectoryAsync(dataDir); } catch { return []; }
+    try {
+      files = await readDirectoryAsync(dataDir);
+    } catch (error) {
+      this.logger?.warn?.('local-content.search-index.folder-skipped', { folder: dataDir, error: error?.message || String(error) });
+      return null;
+    }
     const names = files.filter(f => /\.ya?ml$/.test(f) && !f.startsWith('.'))
       .map(f => ({ file: f, name: f.replace(/\.ya?ml$/, '') }))
       .filter(({ name }) => name !== 'index' && name !== 'manifest')
@@ -1658,7 +1723,7 @@ export class LocalContentAdapter {
       let hasVideo = false;
       try { hasVideo = await fileExistsAsync(path.join(videoDir, `${name}.mp4`)); } catch { hasVideo = false; }
       if (!hasVideo) continue;
-      const meta = await loadYamlFromPathAsync(path.join(dataDir, file));
+      const meta = await loadYamlFromPathAsync(path.join(dataDir, file)).catch(() => null);
       if (!meta || Array.isArray(meta) || isNonTalkTitle(meta.title)) continue;
       const speaker = meta.speaker ? String(meta.speaker) : '';
       talks.push({

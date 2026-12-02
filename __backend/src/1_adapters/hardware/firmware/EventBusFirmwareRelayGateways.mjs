@@ -27,23 +27,37 @@ export class BarcodeFirmwareGateway extends BaseGateway {
   constructor({ eventBus, defaultDevice, defaultRoute, timezone }) { super({ eventBus }); this.defaultDevice = defaultDevice; this.defaultRoute = defaultRoute; this.timezone = timezone; }
   subscribe(listener) {
     return this.eventBus.onClientMessage((clientId, frame) => {
-      if (!['barcode-relay', 'kitchen-relay'].includes(frame?.source) || frame.type !== 'scan') return;
+      if (!['barcode-relay', 'kitchen-relay'].includes(frame?.source)) return;
+      // SCAN ACKS (2026-12-02). Firmware that keeps each scan until the backend
+      // acknowledges it learns from this answer to its hello that acks will
+      // come; without it (an older backend) it falls back to send-and-forget,
+      // so a backend that never acks is never flooded with replays.
+      if (frame.type === 'hello') { this.eventBus.sendToClient?.(clientId, { type: 'hello-ack', scanAck: 1 }); return; }
+      if (frame.type !== 'scan') return;
       const code = typeof frame.code === 'string' ? frame.code.trim() : ''; if (!code) return;
       const device = typeof frame.device === 'string' && frame.device ? frame.device : this.defaultDevice;
       const route = ['content', 'nutribot'].includes(frame.route) ? frame.route : this.defaultRoute;
       // Distinct scans in the same second are distinct servings. Downstream
       // retries retain this identity instead of deduplicating on wall-clock text.
-      const eventId = typeof frame.eventId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(frame.eventId) ? frame.eventId : randomUUID();
+      const deviceEventId = typeof frame.eventId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(frame.eventId) ? frame.eventId : null;
+      const eventId = deviceEventId ?? randomUUID();
+      // Only a device-made id survives a replay, so only it may be deduped on.
+      const eventIdOrigin = deviceEventId ? 'device' : 'server';
       // `ts` stays the receive time (day-log bucketing and every consumer read
       // it). The reader's own timing rides beside it: the firmware sends its
       // capture clock as `ts` (uptime ms) and `delayed_ms` only when a scan
       // waited in its offline queue, so a held or batched scan is visible.
       const received = new Date();
       const delayedMs = Number.isFinite(Number(frame.delayed_ms)) && Number(frame.delayed_ms) > 0 ? Math.round(Number(frame.delayed_ms)) : 0;
-      const event = { source: 'barcode-relay', device, route, code, eventId, ts: formatLocalTimestamp(received, this.timezone),
+      const event = { source: 'barcode-relay', device, route, code, eventId, eventIdOrigin, ts: formatLocalTimestamp(received, this.timezone),
         receivedAt: received.toISOString(), capturedAt: new Date(received.getTime() - delayedMs).toISOString(), delayedMs,
         deviceMs: Number.isFinite(Number(frame.ts)) ? Number(frame.ts) : null };
-      listener(event, { clientId }); this.publish(device, event);
+      const outcome = listener(event, { clientId });
+      // Acked once the relay handler has taken it (or knows it already has):
+      // a duplicate is acked too, or the device would replay it forever.
+      if (deviceEventId) this.eventBus.sendToClient?.(clientId, { type: 'scan-ack', eventId: deviceEventId });
+      if (outcome === 'duplicate') return;
+      this.publish(device, event);
     });
   }
   publish(_device, event) { this.emit('barcode-relay', event); }
@@ -79,7 +93,8 @@ export class RelayWatchdogFirmwareGateway {
     return this.eventBus.onClientMessage((_clientId, frame) => {
       if (!frame?.source || !sources[frame.source]) return;
       listener({ relayId: frame.source, kind: frame.type === 'hello' ? 'hello' : 'heartbeat',
-        bootCount: Number.isFinite(frame.boot_count) ? frame.boot_count : undefined, lastReset: frame.last_reset ?? null });
+        bootCount: Number.isFinite(frame.boot_count) ? frame.boot_count : undefined, lastReset: frame.last_reset ?? null,
+        uptimeS: Number.isFinite(frame.uptime_s) ? frame.uptime_s : undefined });
     });
   }
 }

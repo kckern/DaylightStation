@@ -89,12 +89,13 @@ device is built; a build test fails a start URL that is not https.
 | `webview.backButton` | `reload` | `reload`, `page` (the page gets `daylight:back`), `ignore`, or `history` (step back through the page history, then put the app behind the previous one; the phone's value) |
 | `webview.homeButton` | `ignore` | What a Home press does once lockdown has made the kiosk the home app (see "The home app" under `lockdown`): `reload` (load the start URL), `page` (the page gets `daylight:home`), or `ignore` (the page comes forward unchanged). Read at each press. Presses within 2 s count as one. `devices/shield.yml` sets `reload`; every other device keeps `ignore` |
 | `webview.interceptKeys` | empty | Key names sent to the page as `daylight:key` and kept from the system, for example `VolumeUp,VolumeDown` |
+| `webview.keyActions` | empty | Keys the kiosk acts on itself, as comma-separated `Name=action` pairs. The one action is `start`: load the start URL, as a Home press in `reload` mode does. The key acts on its first press; its repeats and its release are kept from the page and the system, and it wins over `webview.interceptKeys`. Like a Home press, a key acts once within 2 s: the Shield's remote sends two Rewind keydowns about 180 ms apart for one press. A name may be `Key` and a key code; a code that has a name is that key (`Key89` is `MediaRewind`, `Key4` is `Back`). `Back` is refused (`webview.backButton` decides it); a list that does not parse is refused when set. Each press logs `kiosk.key-action` `{key, action}`, `action` `start`, `debounced`, `no-window` or `failed`. `devices/shield.yml` sets `MediaRewind=start`, Fully's mapping (see "Differences from Fully") |
 | `webview.loadTimeoutSec` | 20 | A load not finished by then is stopped and counted as failed |
 | `webview.allowMic`, `webview.allowCamera` | false | Grant a page request from an allowed origin, when the app holds the Android permission and the page was not opened by a link without the install key (the phone's rule; a kiosk has no link activity). The three kiosk device files set both to true |
 | `webview.showWhenLocked` | false | Show the window over the lock screen. The Activity does not until the payload tells it; applied when the Activity attaches and when the setting changes. The three kiosk device files set it to true (a kiosk with a swipe keyguard shows its page after a wake); the phone's says false |
 | `webview.allowMixedContent` | false | |
 | `webview.debugging` | false | Remote WebView inspection |
-| `webview.launchOnBoot` | false | Start the kiosk Activity when the payload starts and none exists |
+| `webview.launchOnBoot` | false | Start the kiosk Activity when the payload starts and none exists: at boot, after a payload update, and when the process is restarted. On the Shield it is a coexistence switch: false while Fully runs the screen (it would put this app over Fully each time), set true at the cutover |
 | `recovery.reloadOnPageFailureSec` | 30 | First retry of a failed page; doubles up to `recovery.maxRetrySec` (300). 0 disables page retries; a renderer that keeps dying is slowed down all the same |
 | `recovery.reloadOnNetworkReturn` | true | Reload when the network returns, only for a page in a failed state |
 | `recovery.rendererUnresponsiveSec` | 30 | End a renderer unresponsive this long; 0 disables |
@@ -884,7 +885,8 @@ at that device's cutover and off again in a rollback.
 | `midi.enabled` | Piano tablet | The BLE-MIDI link to the instrument. This is the existing setting: the connector reads it at every scan and connect decision, and a change reconnects |
 | `speaker.enabled` | Piano tablet | The A2DP connector and the audio route guard together |
 | `mic.enabled` | Shield | The microphone stream and its port |
-| `lease.enabled` | Shield | The lease loop |
+| `lease.enabled` | Shield | The lease loop. Not turned on at the Shield's cutover: the lease is not provisioned (see the Shield runbook, step 11) |
+| `webview.launchOnBoot` | Shield | Starting the kiosk Activity when the payload starts. While Fully runs the screen it would put this app over Fully at each boot, payload update and process restart |
 
 `speaker.enabled` used to mean "the Bluetooth panel disconnected the speaker on
 purpose" and gated the connector alone. That meaning moved to a new setting,
@@ -901,6 +903,7 @@ What an operator used to Fully will notice.
 | Authentication | A password in every URL | A token in the `X-Daylight-Token` header; never in a URL or a log line |
 | Back button | Whatever an injected script made of it (a reload, on these kiosks) | `webview.backButton`: `reload` by default, `page` hands it to the page as `daylight:back`, `ignore` drops it. No script is injected |
 | Home button | Went to whatever the home app was (Projectivy on the Shield) | `webview.homeButton`: `reload` on the Shield, `ignore` (the page comes forward unchanged) elsewhere, `page` hands it to the page as `daylight:home`. Acts only once lockdown has made the app the home app |
+| Rewind key | Mapped to the start page on the Shield: Fully's `keyMappings` is `89=fully://action/loadStartUrl` (read from the live device 2026-12-01), and 30 days of logs show no `MediaRewind` reaching the page | `webview.keyActions`: `MediaRewind=start` on the Shield loads the start URL, once per 2 s; no other device maps a key. The page never sees Rewind, as under Fully. So ArtMode's Rewind cycle (`ArtMode.jsx`, `cycleKeys: [Tab, MediaRewind]` in the living-room screen config) stays shadowed on the Shield as it is today; `Tab` still cycles. See `ops:docs/_wip/bugs/2026-06-19-artmode-mediarewind-double-fire.md` |
 | Reload when the network returns | Every page was reloaded (`reloadOnWifiOn`, `reloadOnInternet`) | Only a page in a failed state. A healthy page keeps running and its own sockets reconnect |
 | A page that failed to load | Chrome's error page until a timed reload | A local error page naming the URL and the error, retried with doubling backoff |
 | Unlock and maintenance mode | Unlocked until someone locked again | An unlock always ends: an hour at most by the API, ten minutes by the PIN. Maintenance mode is an unlock with a duration |

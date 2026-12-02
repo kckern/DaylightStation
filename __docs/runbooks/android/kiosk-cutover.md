@@ -85,7 +85,9 @@ is checked in stage 2:
 - **The old helpers keep their hardware.** Every coexistence switch in the device
   file is off (`hid.enabled`, `volumeKeys.enabled`, `presence.enabled` on the
   Portal; `midi.enabled`, `speaker.enabled` on the piano tablet; `mic.enabled`,
-  `lease.enabled` on the Shield). They are turned on in stage 10, one at a time.
+  `lease.enabled`, `webview.launchOnBoot` on the Shield). They are turned on in
+  stage 10, one at a time; the Shield's `lease.enabled` stays off until the lease
+  is provisioned.
 - **Lockdown is off**, and with it the watcher that would recall this app over Fully.
 
 Stage 10 is the switch. Stage 11 is the way back, and it must be read before
@@ -125,18 +127,33 @@ Nothing in this file names a real device. Substitute as you go.
 | `dd` | `node cli/daylight-device.cli.mjs <device>` |
 | `fkb` | `node cli/fkb.cli.mjs`, pointed at this device |
 
-`dd` reads the device's address and token from the private tokens file. Never
-paste a token into a command, a note or this file.
+`dd` reads the device's address and token from the private device file. Since
+2026-12-01 that file lives only in Infisical (secret `DAYLIGHT_ANDROID_PRIVATE`
+in the DaylightStation project, folder `{infisical-folder}`; see
+`__docs/reference/core/configuration.md`, "Secrets from Infisical"). Run `dd`,
+`acc` and Gradle through `_extensions/daylight-android/tools/private-from-infisical.sh`, which writes it
+to a private temp file for that one command and removes it after:
+`tools/private-from-infisical.sh node ../../cli/daylight-device.cli.mjs <device> status`.
+Never paste a token into a command, a note or this file.
 
 ## Stage 0. Before any device
 
-- [ ] The build is green from a clean tree: `./gradlew build --rerun-tasks` in
-      `_extensions/daylight-android`.
+- [ ] The build is green from a clean tree: `tools/private-from-infisical.sh
+      ./gradlew build --rerun-tasks` in `_extensions/daylight-android`. The full
+      build includes the piano's synth, which needs a sfizz tree
+      (`DAYLIGHT_SFIZZ_DIR`); for another device, build and test its own tasks
+      (`:payload:test<Device>DebugUnitTest :shell:check<Device>MergedManifest
+      :shell:assemble<Device>Debug`).
 - [ ] `node _extensions/daylight-android/tools/verify-build.mjs <device> --legacy`
       prints one `✓` line for the device. Note the version code and the baked
       payload hash it prints.
-- [ ] The private tokens file has the device's `host`, `token` and every
-      placeholder its device file uses. A missing one fails the build and names it.
+- [ ] The device file in Infisical has the device's `host`, `token`, every
+      placeholder its device file uses, and an entry under the device's backend id
+      (the backend looks a token up by its own device id: copy the device's
+      `{host, token}` or use a YAML alias). A missing placeholder fails the build
+      and names it. Edit the secret in Infisical; the backend reads it at boot
+      (`secrets.infisical.loaded` lists its keys), so restart the backend after
+      adding an entry.
 - [ ] The backend adapters for this app are deployed, and the device's entry in the
       backend's device config still says `provider: fully-kiosk`. It changes in
       stage 10 and not before.
@@ -625,7 +642,9 @@ the device and time to spare. Stage 8 is complete on this device.
        would have no exit. The Shield has no touch screen and gets none.
 3. [ ] Save the device’s original `content_control` and `volume` blocks. Keep the
        device host, set `content_control.provider: daylight-android`, `port: 8780`
-       and `auth_ref: daylight-android`, and select `volume.provider: daylight-android`.
+       and `auth_ref: daylight-android`, and select `volume.provider: daylight-android`
+       (not on the Shield: its TV volume goes through Home Assistant and it gets no
+       `volume:` block; see the Shield runbook, step 8).
        Volume inherits the content endpoint unless its own host, port or auth reference
        overrides it. Verify all three resolve to this same device. Restart the backend (the device adapters are built at
        start; a config reload does not switch them). The admin console's actions now
@@ -639,7 +658,9 @@ the device and time to spare. Stage 8 is complete on this device.
        - Piano tablet: `dd settings set midi.enabled true` (`dd post /loopback`
          echoes), `dd settings set speaker.enabled true` (`dd get /speaker`).
        - Shield: `dd settings set mic.enabled true` (`dd get /mic/status`:
-         `running: true`), `dd settings set lease.enabled true`.
+         `running: true`), and at the home switch `dd settings set webview.launchOnBoot true`.
+         `lease.enabled` stays false: the lease is not provisioned at the cutover
+         (Shield runbook, step 11).
        `dd status` shows each under `switches` with `active: true`. A switch that
        reads `setting: true`, `active: false` carries an `error`: the old helper
        still holds the part.

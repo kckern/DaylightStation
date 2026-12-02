@@ -63,6 +63,7 @@ vi.mock("../../../../../__capabilities/content-catalog/browser/picker-controller
     fellBackToAll: comboExtra.fellBackToAll ?? false,
     scopeEmpty: comboExtra.scopeEmpty ?? false,
     widenSearch: comboExtra.widenSearch ?? (() => {}),
+    crossScope: comboExtra.crossScope,
   }),
 }));
 
@@ -223,6 +224,25 @@ describe('SearchMode', () => {
     await screen.findByTestId('scope-chip-ambient');
     expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('scope-chip-all')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  // Review fix (2026-12-02): the box mounts empty and restores its words a
+  // moment later. That empty first render must not read as "the box was
+  // emptied", or coming back with words drops the scope they were searched in.
+  it('coming back with words in the box keeps the scope they were searched in', async () => {
+    comboState = { search: 'gentle', results: [] };
+    sessionStorage.setItem('media-app.last-search', 'gentle');
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('scope-chip-ambient'));
+    expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('search-mode-close'));
+    // The real hook mounts with an empty box, then the restore types the words.
+    comboState = { search: '', results: [] };
+    fireEvent.click(screen.getByTestId('harness-return'));
+    await screen.findByTestId('scope-chip-ambient');
+    expect(handleInputSpy).toHaveBeenCalledWith('gentle');
+    expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'true');
+    sessionStorage.clear();
   });
 
   it('✕ closes the surface', async () => {
@@ -761,5 +781,101 @@ describe('SearchMode: a pasted video link', () => {
     const rows = [...list.querySelectorAll('li.result-row')];
     expect(rows[0].getAttribute('data-testid')).toBe('search-mode-link');
     expect(list.textContent).toContain('Zoo Day');
+  });
+});
+
+// 2026-12-02: a film searched under a Music scope came back empty twice. A
+// picked scope that finds nothing now looks elsewhere in the background and
+// shows what it found under a heading that names where.
+describe('SearchMode cross-scope matches', () => {
+  const film = { id: 'plex:656443', title: "Donald's Snow Fight", type: 'movie', thumbnail: null, source: 'plex', metadata: { librarySectionID: 6 } };
+  beforeEach(() => {
+    scopeConfig = [
+      { key: 'all', label: 'All', params: 'take=50' },
+      { key: 'music', label: 'Music', params: 'source=plex&plex.libraryId=5' },
+      { key: 'video-movies', label: 'Movies', params: 'source=plex&plex.libraryId=6,12' },
+    ];
+  });
+
+  async function inMusic(crossScope, extra = {}) {
+    comboState = { search: "donald's snow", results: [] };
+    comboExtra = { scopeEmpty: true, crossScope, ...extra };
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('scope-chip-music'));
+  }
+
+  it('asks the hook to look elsewhere, and names the scope each match belongs to', async () => {
+    await inMusic(undefined);
+    expect(comboArgs.crossScopeOnEmpty).toBe(true);
+    expect(comboArgs.describeCrossScope([film])).toEqual([{ key: 'video-movies', label: 'Movies', count: 1 }]);
+  });
+
+  it('under "Not in Music — found in Movies", one ▶ plays the match; Search everything stays', async () => {
+    dispatchLeafVerbMock.mockReturnValue('cast');
+    await inMusic({ active: true, searching: false, pending: [], items: [film], groups: [{ key: 'video-movies', label: 'Movies', count: 1 }] });
+
+    expect(screen.getByTestId('search-mode-scope-empty')).toHaveTextContent('Nothing for “donald\'s snow” in Music');
+    expect(screen.getByTestId('search-mode-widen')).toBeInTheDocument();
+    expect(screen.getByTestId('search-mode-cross-scope-heading')).toHaveTextContent('Not in Music — found in Movies');
+    fireEvent.click(screen.getByTestId('result-play-all-plex:656443'));
+    expect(dispatchLeafVerbMock).toHaveBeenCalledWith('playNow', 'plex:656443', expect.objectContaining({ id: 'plex:656443' }), expect.anything());
+  });
+
+  it('while other places are still answering, says how many', async () => {
+    await inMusic({ active: true, searching: true, pending: ['abs', 'files'], items: [film], groups: [{ key: 'video-movies', label: 'Movies', count: 1 }] });
+    expect(screen.getByTestId('search-mode-cross-scope-pending')).toHaveTextContent('Still looking in 2 sources');
+  });
+
+  it('cross rows put what was picked for these words before first, and list editions once', async () => {
+    const picked = { id: 'plex:2', title: "Donald's Snow Fight (1942)", type: 'movie', thumbnail: null, source: 'plex' };
+    seedHabits().recordPick("donald's snow", picked);
+    const editions = [
+      film,
+      { ...film, id: 'plex:656444' },
+    ];
+    await inMusic({ active: true, searching: false, pending: [], items: [...editions, picked], groups: [{ key: 'video-movies', label: 'Movies', count: 3 }] });
+    const rows = screen.getByTestId('search-mode-cross-scope').querySelectorAll('[data-testid^="search-mode-cross-"]');
+    const ids = [...rows].map((row) => row.getAttribute('data-testid')).filter((id) => /^search-mode-cross-plex:/.test(id));
+    expect(ids).toEqual(['search-mode-cross-plex:2', 'search-mode-cross-plex:656443']);
+  });
+
+  it('shows nothing extra when the lookup found nothing', async () => {
+    await inMusic({ active: true, searching: false, pending: [], items: [], groups: [] });
+    expect(screen.queryByTestId('search-mode-cross-scope')).toBeNull();
+  });
+
+  it('the box says which scope it searches while one is on', async () => {
+    comboState = { search: '', results: [] };
+    render(<Harness />);
+    expect(screen.getByTestId('search-mode-input')).toHaveAttribute('placeholder', 'Search media…');
+    fireEvent.click(await screen.findByTestId('scope-chip-music'));
+    expect(screen.getByTestId('search-mode-input')).toHaveAttribute('placeholder', 'Search Music…');
+  });
+
+  it('emptying the box after a search in Music returns the scope to All', async () => {
+    // The box mounts empty, then the words arrive (as with the real hook).
+    comboState = { search: '', results: [] };
+    const view = render(<Harness />);
+    await screen.findByTestId('scope-chip-music');
+    comboState = { search: 'gentle christmas', results: [] };
+    view.rerender(<Harness />);
+    fireEvent.click(screen.getByTestId('scope-chip-music'));
+    expect(screen.getByTestId('scope-chip-music')).toHaveAttribute('aria-pressed', 'true');
+    comboState = { search: '', results: [] };
+    view.rerender(<Harness />);
+    await waitFor(() => expect(screen.getByTestId('scope-chip-all')).toHaveAttribute('aria-pressed', 'true'));
+  });
+});
+
+// Item 2 of the 2026-12-02 report: an everything search shows each source's
+// results as they arrive, with a quiet line while others are still answering.
+describe('SearchMode partial results', () => {
+  it('renders the Plex answer while slower sources are still pending', async () => {
+    comboState = { search: 'donald', results: [{ id: 'plex:656443', title: "Donald's Snow Fight", type: 'movie', thumbnail: null }] };
+    comboExtra = { isSearching: true, pendingSources: ['abs', 'files', 'singalong'] };
+    render(<Harness />);
+    expect(await screen.findByTestId('search-mode-result-plex:656443')).toBeInTheDocument();
+    expect(screen.queryByTestId('search-mode-loading')).toBeNull();
+    expect(screen.getByTestId('stream-status-line')).toHaveTextContent('3 sources still answering');
   });
 });
