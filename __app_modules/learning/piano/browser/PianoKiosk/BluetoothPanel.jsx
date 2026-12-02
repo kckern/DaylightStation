@@ -105,8 +105,10 @@ export default function BluetoothPanel({ onBack }) {
   const intents = useRef(null);
   if (!intents.current) intents.current = Object.fromEntries(Object.keys(ROWS).map((row) => [row, createSettle()]));
   const loggedContradiction = useRef({});
-  // lastError belongs to the most recently accepted command: the bridge clears it on every accept.
-  const lastAccepted = useRef(null);
+  // A bridge error is pinned on the most recently accepted command's row only when it is new
+  // since that accept: the bridge does not clear lastError on every accept (stop scan, unpair,
+  // an audio disconnect of a device already gone keep the old one).
+  const lastAccepted = useRef(null); // { row, errorAtAccept }
   const scanRequested = useRef(false);
   const latestState = useRef(null);
 
@@ -143,7 +145,8 @@ export default function BluetoothPanel({ onBack }) {
           const view = settle.view();
           if (view.phase !== 'pending') continue;
           const { value, busy } = ROWS[row].value(view.target, next);
-          const error = row === lastAccepted.current ? reason : null;
+          const accepted = lastAccepted.current;
+          const error = accepted?.row === row && reason && reason !== accepted.errorAtAccept ? reason : null;
           if (settle.reading({ value, startedAt, busy, error }) === 'closed') {
             logger.info('piano.bluetooth.intent-closed', { row, address: view.target.address, target: view.target.on ? 'on' : 'off' });
           }
@@ -197,7 +200,7 @@ export default function BluetoothPanel({ onBack }) {
       if (controller.signal.aborted) return;
       if (action === 'scan/stop') scanRequested.current = false;
       settle.accepted(token, Date.now());
-      lastAccepted.current = row;
+      lastAccepted.current = { row, errorAtAccept: errorText(latestState.current?.lastError) };
       logger.info('piano.bluetooth.accepted', { row, action });
     } catch (failure) {
       if (controller.signal.aborted) return;

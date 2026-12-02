@@ -95,6 +95,31 @@ describe('Bluetooth in the piano kiosk', () => {
     expect(logs.warn).toHaveBeenCalledWith('piano.bluetooth.intent-contradicted', expect.objectContaining({ row: 'midi', reason: 'MIDI device did not answer' }));
   });
 
+  it('a bridge error left over from an earlier press never contradicts a later accepted Forget', async () => {
+    current.devices = [device()];
+    current.lastError = 'Pair the audio device before connecting';
+    await mount();
+    fetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ ok: false, code: 'audio_failed', error: 'Pair the audio device before connecting' }) });
+    await press('Connect audio');
+    await press('Forget');
+    await press('Confirm forget');
+    expect(sent('unpair')).toHaveLength(1);
+    await tick();
+    expect(screen.getByRole('button', { name: 'Forgetting…' })).toBeTruthy();
+    expect(screen.queryByText(/wasn't forgotten/)).toBeNull();
+    expect(logs.warn).not.toHaveBeenCalledWith('piano.bluetooth.intent-contradicted', expect.objectContaining({ row: 'bond' }));
+  });
+
+  it('an accepted pair followed by a fresh pairing failure contradicts with the bridge\'s reason', async () => {
+    current.devices = [device({ bond: 'none' })];
+    await mount();
+    await press('Pair');
+    current.lastError = 'Pairing was cancelled or failed';
+    await tick();
+    expect(screen.getByRole('alert')).toHaveTextContent("Piano speaker didn't pair: Pairing was cancelled or failed");
+    expect(logs.warn).toHaveBeenCalledWith('piano.bluetooth.intent-contradicted', expect.objectContaining({ row: 'bond', reason: 'Pairing was cancelled or failed' }));
+  });
+
   it('after 15 s without the bridge agreeing, shows the actual with words naming the device', async () => {
     current.devices = [device()];
     await mount();
