@@ -375,6 +375,8 @@ Logged: `text.index.built {collections, entries, docs, words, ms, bytes}`, `text
 `RelevanceScoringService` passes any result carrying `metadata.match.kind` with that
 kind's rank (reference 3000, book 2400, heading/name 2200, phrase 900, words 700), so
 "john 3:16" is not dropped against the title "John 3".
+An item matched two ways (a chapter by its heading and by a verse's words) is one row in
+`ContentQueryService.search`: the best-ranked match is kept.
 
 **Multi-version support**: The manifest's `defaults` section maps collection sections to preferred text and audio versions. The resolver produces separate `textPath` and `audioPath`, allowing different text and audio recordings for the same content (e.g., read KJV text while listening to a dramatized NRSV recording).
 

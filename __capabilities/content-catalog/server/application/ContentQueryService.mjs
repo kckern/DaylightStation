@@ -677,6 +677,15 @@ export class ContentQueryService extends IContentQueryPort {
       }
       // Sort by match quality, with category breaking ties
       items = this.#sortByRelevance(items, query.text);
+      // A text item matched two ways (a chapter by its heading and by the words of a
+      // verse, from two sources) is one row: the first, best-ranked match is kept.
+      const matchedIds = new Set();
+      items = items.filter((item) => {
+        if (!item?.metadata?.match?.kind || !item.id) return true;
+        if (matchedIds.has(item.id)) return false;
+        matchedIds.add(item.id);
+        return true;
+      });
     }
 
     // Generic secondary ranking. Callers declare a list of weighted factors
