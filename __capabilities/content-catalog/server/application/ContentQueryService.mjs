@@ -34,10 +34,13 @@ export class ContentQueryService extends IContentQueryPort {
    */
   #clock;
   #unwatchedCache = new Map();
+  /** (id) → the text: container a text item plays in, or null (TextCollectionAdapter.containerOf). */
+  #textContainerOf = null;
 
-  constructor({ contentCatalog, mediaProgressMemory = null, prefixAliases = {}, logger = console, aliasResolver = null, adapterTimeoutMs = 3000, sourceTimeoutsMs = {}, deadline = { run: work => work }, clock = () => Date.now() }) {
+  constructor({ contentCatalog, mediaProgressMemory = null, prefixAliases = {}, logger = console, aliasResolver = null, adapterTimeoutMs = 3000, sourceTimeoutsMs = {}, deadline = { run: work => work }, clock = () => Date.now(), textContainerOf = null }) {
     super();
     this.#clock = clock;
+    this.#textContainerOf = typeof textContainerOf === 'function' ? textContainerOf : null;
     if (!contentCatalog?.search) throw new Error('ContentQueryService requires contentCatalog');
     this.#contentCatalog = contentCatalog;
     this.#mediaProgressMemory = mediaProgressMemory;
@@ -298,7 +301,26 @@ export class ContentQueryService extends IContentQueryPort {
       this.#logger.info?.('content-query.search.perf', logData) ?? this.#logger.info?.(logData);
     }
 
+    if (merged.items?.length) merged = { ...merged, items: await this.#withTextLists(merged.items) };
     return { ...merged, _perf: perf };
+  }
+
+  /**
+   * Each playable text result (a chapter, a talk, a poem; never a hymn or a container)
+   * with `metadata.listId`: the text: container it plays in, so a caller queues the rest
+   * of the book, conference or collection after it (readalong B14). Only the page being
+   * answered is looked up; a failed lookup leaves the row as it was.
+   */
+  async #withTextLists(items) {
+    if (!this.#textContainerOf) return items;
+    return Promise.all(items.map(async (item) => {
+      const meta = item?.metadata;
+      if (!meta?.textKind || meta.textKind === 'hymn' || meta.listId || !item.id) return item;
+      if (item.itemType === 'container' || String(item.id).startsWith('text:')) return item;
+      let listId = null;
+      try { listId = await this.#textContainerOf(item.id); } catch { listId = null; }
+      return listId ? { ...item, metadata: { ...meta, listId } } : item;
+    }));
   }
 
   /**
