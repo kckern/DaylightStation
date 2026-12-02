@@ -220,4 +220,16 @@ public class TextStageRulesTest {
         assertEquals("screen", TextStage.Rules.seekTargetWord(true));
         assertEquals("local", TextStage.Rules.seekTargetWord(false));
     }
+
+    /**
+     * The blocks' starts are due whenever there is text and a duration, whatever stage is up (a
+     * search hit plays from its block with the cover showing), once per duration.
+     */
+    @Test public void marksAreDueWithTextAndADurationWhateverTheStage() {
+        assertTrue(TextStage.Rules.marksDue(true, 600_000, false, -1));
+        assertFalse("no duration yet", TextStage.Rules.marksDue(true, 0, false, -1));
+        assertFalse("no text", TextStage.Rules.marksDue(false, 600_000, false, -1));
+        assertFalse("built for this duration", TextStage.Rules.marksDue(true, 600_000, true, 600_000));
+        assertTrue("the duration changed", TextStage.Rules.marksDue(true, 601_000, true, 600_000));
+    }
 }

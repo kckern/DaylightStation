@@ -419,10 +419,10 @@ public class LookupTest {
             "{\"id\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"subtitle\":\"Some Success among the Poor\",\"duration\":660," +
             "\"mediaType\":\"audio\",\"mediaUrl\":\"/a\",\"content\":{\"type\":\"verses\",\"data\":[{\"verse\":\"20\",\"text\":\"x\"}," +
             "{\"verse\":\"21\",\"text\":\"¶ And now as I said ｢3｣ concerning faith—/faith is not to have a perfect knowledge ｟lord｠\"}]}," +
-            "\"metadata\":{\"textKind\":\"scripture\",\"parentTitle\":\"Book of Mormon\",\"reference\":\"Alma 32\",\"match\":{\"kind\":\"reference\",\"verse\":\"21\",\"block\":24}}}," +
+            "\"metadata\":{\"textKind\":\"scripture\",\"parentTitle\":\"Book of Mormon\",\"reference\":\"Alma 32\",\"listId\":\"text:scripture/bom/alma\",\"match\":{\"kind\":\"reference\",\"verse\":\"21\",\"block\":24}}}," +
             "{\"id\":\"talk:ldsgc/ldsgc202510/13\",\"title\":\"Blessed Are the Peacemakers\",\"subtitle\":\"Gary E. Stevenson\",\"duration\":780,\"mediaType\":\"video\",\"mediaUrl\":\"/t\"," +
             "\"metadata\":{\"textKind\":\"talk\",\"picture\":true,\"speaker\":\"Elder Gary E. Stevenson\",\"conference\":\"October 2025\",\"parentTitle\":\"October 2025\",\"match\":{\"kind\":\"name\",\"field\":\"title\"}}}," +
-            "{\"id\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"duration\":240,\"mediaType\":\"audio\",\"mediaUrl\":\"/h\",\"metadata\":{\"textKind\":\"hymn\",\"number\":5}}," +
+            "{\"id\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"duration\":240,\"mediaType\":\"audio\",\"mediaUrl\":\"/h\",\"metadata\":{\"textKind\":\"hymn\",\"number\":5,\"listId\":\"text:hymn\"}}," +
             "{\"id\":\"readalong:poetry/remedy/01\",\"title\":\"i thank You God\",\"subtitle\":\"e. e. cummings\",\"duration\":63,\"mediaType\":\"audio\",\"mediaUrl\":\"/p\",\"metadata\":{\"textKind\":\"poem\"}}," +
             "{\"id\":\"text:scripture/bom/alma\",\"title\":\"Alma\",\"itemType\":\"container\",\"type\":\"book\"," +
             "\"metadata\":{\"type\":\"book\",\"textKind\":\"scripture\",\"chapters\":63,\"volumeTitle\":\"Book of Mormon\",\"match\":{\"kind\":\"book\"}}}]}");
@@ -432,6 +432,7 @@ public class LookupTest {
         assertEquals("Some Success among the Poor", verse.getString("heading"));
         assertEquals("Book of Mormon", verse.getString("volumeTitle"));
         assertEquals("Alma 32", verse.getString("reference"));
+        assertEquals("text:scripture/bom/alma", verse.getString("listId"));
         assertEquals("And now as I said concerning faith— faith is not to have a perfect knowledge LORD", verse.getString("verseText"));
         JSONObject talk = groupNamed(body, "talks").getJSONArray("items").getJSONObject(0);
         assertEquals("Elder Gary E. Stevenson", talk.getString("speaker"));
@@ -439,6 +440,8 @@ public class LookupTest {
         assertEquals(780, talk.getLong("durationSec"));
         JSONArray hymns = groupNamed(body, "hymns").getJSONArray("items");
         assertEquals(5, hymns.getJSONObject(0).getInt("number"));
+        assertFalse("a hymn plays alone", hymns.getJSONObject(0).has("listId"));
+        assertFalse("no listId from an older home", talk.has("listId"));
         assertEquals("e. e. cummings", hymns.getJSONObject(1).getString("author"));
         JSONObject book = groupNamed(body, "scripture").getJSONArray("items").getJSONObject(0);
         assertEquals("scripture-book", book.getString("kind"));

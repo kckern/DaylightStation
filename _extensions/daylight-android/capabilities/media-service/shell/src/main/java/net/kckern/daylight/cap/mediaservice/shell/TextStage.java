@@ -157,6 +157,11 @@ final class TextStage {
         }
 
         /** Where a tap on {@code block} plays from: its start, or -1 (a heading, a note, no timing yet). */
+        /** The marks (the blocks' starts) are to be built: text and a duration, and none built for that duration yet. */
+        static boolean marksDue(boolean hasText, long durationMs, boolean haveMarks, long marksFor) {
+            return hasText && durationMs > 0 && (!haveMarks || marksFor != durationMs);
+        }
+
         static long seekTarget(long[] starts, int block) {
             if (starts == null || block < 0 || block >= starts.length) return -1;
             return starts[block] < 0 ? -1 : starts[block];
@@ -760,19 +765,25 @@ final class TextStage {
         lastPositionMs = positionMs;
         lastDurationMs = durationMs;
         if (playing && soundAt < 0) soundAt = now;
+        // The starts are known whatever stage is up: a search hit plays from its block over the cover too.
+        buildMarks(durationMs);
         if (visible) place(positionMs, durationMs, playing);
         // the text was not in view when it came (the cover is up): no resume line later
         else if (hasText() && durationMs > 0) resumeDecided = true;
     }
 
+    /** The blocks' starts and marks for this text and duration (pure TextTiming; once per duration). */
+    private void buildMarks(long durationMs) {
+        if (!Rules.marksDue(hasText(), durationMs, marks != null, marksFor)) return;
+        Map<Integer, Long> local = anchors.local(id, model);
+        starts = TextTiming.starts(model, durationMs, local.isEmpty() ? null : local);
+        marks = TextTiming.marks(starts, durationMs);
+        marksFor = durationMs;
+    }
+
     private void place(long positionMs, long durationMs, boolean animate) {
         if (!hasText() || durationMs <= 0) return;
-        if (marks == null || marksFor != durationMs) {
-            Map<Integer, Long> local = anchors.local(id, model);
-            starts = TextTiming.starts(model, durationMs, local.isEmpty() ? null : local);
-            marks = TextTiming.marks(starts, durationMs);
-            marksFor = durationMs;
-        }
+        buildMarks(durationMs);
         reading.setPosition(marks, positionMs, animate);
         resumeOnce();
     }

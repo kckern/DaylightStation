@@ -224,6 +224,16 @@ final class TextRows {
         return "";
     }
 
+    /**
+     * The list home says the row plays in (its listId, a {@code text:} id), "" for a hymn (it
+     * plays alone), or null when home did not say (an older home: the caller works it out).
+     */
+    static String listOf(JSONObject row) {
+        if ("hymn".equals(textKind(row))) return "";
+        String told = row.optString("listId", "");
+        return told.startsWith("text:") ? told : null;
+    }
+
     /** What a tap plays: the item, with its list after it ({@code p:<id>|<list>}); a hymn alone. */
     static String tapId(JSONObject row, String listId) {
         String id = row.optString("contentId", "");

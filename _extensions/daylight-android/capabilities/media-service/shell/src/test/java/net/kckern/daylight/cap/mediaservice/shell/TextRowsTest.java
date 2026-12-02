@@ -127,6 +127,13 @@ public class TextRowsTest {
         assertEquals("", TextRows.bookIn(null, "Alma"));
     }
 
+    @Test public void homesListIdLeadsAndAHymnHasNone() throws Exception {
+        assertEquals("text:scripture/bom/alma", TextRows.listOf(row(CHAPTER).put("listId", "text:scripture/bom/alma")));
+        assertNull("an older home: worked out by the caller", TextRows.listOf(row(CHAPTER)));
+        assertNull("not a text: id", TextRows.listOf(row(TALK).put("listId", "plex:9")));
+        assertEquals("", TextRows.listOf(row(HYMN).put("listId", "text:hymn")));
+    }
+
     @Test public void aTapPlaysFromItselfWithItsListAfterIt() throws Exception {
         assertEquals("p:talk:ldsgc/ldsgc202510/13|text:talk/ldsgc/ldsgc202510", TextRows.tapId(row(TALK), "text:talk/ldsgc/ldsgc202510"));
         assertEquals("p:singalong:hymn/5", TextRows.tapId(row(HYMN), "text:hymn"));

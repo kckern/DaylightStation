@@ -393,7 +393,8 @@ final class Lookup {
      * What a text row carries for its line, its tap and its hand-off (readalong spec 10.2, 10.3):
      * textKind, match as home sent it and the hit's block; the facts its second line is made of
      * (durationSec; a chapter's heading, volumeTitle and reference; a talk's speaker, conference
-     * and session; a hymn's number; a poem's author; a book's chapters, a speaker's talks); and
+     * and session; a hymn's number; a poem's author; a book's chapters, a speaker's talks); the
+     * {@code text:} list home says it plays in (listId: a book, conference or collection); and
      * for a verse found by reference, that verse's words (verseText, from the chapter home sent
      * whole), which its second line begins with and Copy falls back to.
      */
@@ -406,6 +407,9 @@ final class Lookup {
         putFact(row, "reference", Json.str(meta, "reference"));
         putFact(row, "conference", Json.str(meta, "conference"));
         putFact(row, "session", Json.str(meta, "session"));
+        // The book, conference or collection home says it plays in (a hymn has none).
+        String listId = Json.str(meta, "listId");
+        if (!container && !"hymn".equals(textKind) && listId.startsWith("text:") && ContentId.valid(listId)) row.put("listId", listId);
         switch (textKind) {
             case "scripture":
                 putFact(row, "volumeTitle", Json.first(Json.str(meta, "volumeTitle"), Json.str(meta, "parentTitle")));

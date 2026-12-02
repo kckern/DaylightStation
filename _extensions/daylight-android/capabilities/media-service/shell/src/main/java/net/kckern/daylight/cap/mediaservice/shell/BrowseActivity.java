@@ -2505,12 +2505,16 @@ public final class BrowseActivity extends Activity {
     private static final long BOOK_WAIT_MS = 3_000;
 
     /**
-     * The list a text row plays in and Go to opens (on the main thread; "" for none): a talk's
-     * conference and a poem's collection from the id; a chapter's book from its volume's level,
-     * asked once per page off the main thread; a hymn none.
+     * The list a text row plays in and Go to opens (on the main thread; "" for none): home's
+     * listId on the row; from an older home without it, a talk's conference and a poem's
+     * collection from the id, a chapter's book from its volume's level (asked once per page off
+     * the main thread); a hymn none.
      */
     private void textList(JSONObject n, java.util.function.Consumer<String> then) {
         String cid = n.optString("contentId", "");
+        // Home names it (metadata.listId); the lookups below are only for an older home that does not.
+        String told = TextRows.listOf(n);
+        if (told != null) { then.accept(told); return; }
         String vol = "scripture".equals(n.optString("textKind")) ? TextRows.volume(cid) : "";
         if (vol.isEmpty()) { then.accept("hymn".equals(n.optString("textKind")) ? "" : TextRows.container(cid)); return; }
         String book = TextRows.bookName(n);
