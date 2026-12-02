@@ -343,8 +343,9 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     setSelected(wanted ?? null); setRun(null); setResult(null); setMoment(null); setOffer(null);
     if (wanted) {
       setLane(inGoldLane(wanted) ? 'gold' : null);
-      // A review shares its step's key, but playing it again is the review, not Silver practice.
-      if (isGoldWork(wanted) || wanted.review) setReplayKey(null);
+      // A review shares its step's key, but playing it again is the review, not Silver practice. A held check is the coach's
+      // own task ("Back to the check"), not a replay: pinning it would hold `next` on the check after it opens Gold.
+      if (isGoldWork(wanted) || wanted.review || wanted.reason === 'silver-bar') setReplayKey(null);
       else if (certification.silver && projected?.skills.some((skill) => skill.key === wanted.key)) setReplayKey(wanted.key);
     }
     setRunNumber((number) => number + 1);
@@ -586,7 +587,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       begin(replayStart); } } : null;
   const forwardMove = !replaying ? null : checkTask
     ? { label: 'Back to the check', to: checkTask, go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: false, to: 'check' });
-      setReplayKey(null); begin(checkTask); } }
+      begin(checkTask); } }
     : { label: 'Back to Gold', to: goldTarget, go: () => { logger.info('piano.learn.coach.silver-again', { scoreId: score.id, passageId: segment.id, on: false });
       setReplayKey(null); setLane('gold'); begin(null); setLane('gold'); } };
   const silverToggle = !certification.silver ? null

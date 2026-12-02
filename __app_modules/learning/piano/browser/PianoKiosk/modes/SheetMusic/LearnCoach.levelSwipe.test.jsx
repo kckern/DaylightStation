@@ -49,7 +49,7 @@ const swipe = (dx) => {
  * Passage a got Bronze under an older (looser) bar, so it stands on its held clean check (`reason: 'silver-bar'`): the owner's
  * Jesu, Joy case. Its Gold one-hand steps are earned (so its Gold lap exists); b is untouched, so the piece is on the Bronze lap.
  */
-const heldCheck = () => {
+const heldCheck = (projectionOf = (projection) => projection) => {
   const segments = [seg('a', 0, 3), seg('b', 4, 7)];
   const config = { scoreId: 'score', fingerprint: 'fp', segments, tempoMap: [{ onsetQuarter: 0, bpm: 120 }] };
   const oldPlan = createCoachPlan({ ...config, certification: { testOutFirst: false, ...OLD_SILVER_POLICY } });
@@ -59,9 +59,10 @@ const heldCheck = () => {
   const { silverBar: _b, silverFails: _f, ...rest } = earned;
   let state = rest;
   let coach = fakeCoach(plan, state);
+  coach.projection = projectionOf(coach.projection, plan);
   const ui = () => <LearnCoach score={{ id: 'score', musicXml: '<x />' }} plan={plan} segment={plan.segments[0]} coach={coach} onBack={vi.fn()} onPassageChange={vi.fn()} />;
   let view = null;
-  coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); coach = { ...coach, state, projection: projectCoach({ plan, state, dayKey: DAY }) }; view.rerender(ui()); });
+  coach.record = vi.fn((task, result) => { state = apply(state, plan, task, result); coach = { ...coach, state, projection: projectionOf(projectCoach({ plan, state, dayKey: DAY }), plan) }; view.rerender(ui()); });
   view = render(ui());
   return { plan };
 };
@@ -199,5 +200,31 @@ describe('the drill\'s level ladder goes back a level', () => {
     heldCheck();
     await act(async () => { swipe(60); });
     expect(h.lab.readyHint ?? null).toBeNull();
+  });
+
+  it('a hands warm-up (R5) on a certified unit offers no way back or forward: no button, no coin, no chevron, no swipe, no hint', async () => {
+    // The coach hands this certified unit its R5 warm-up (one take of a hand before rejoining the hands).
+    heldCheck((projection, plan) => {
+      const right = plan.tasks.find((t) => t.passageId === 'a' && t.skill === 'right');
+      const warm = { ...right, key: 'a:hands-warm-up:rh', reason: 'hands-warm-up', mode: 'free', parts: ['rh'], label: 'Warm up: right hand' };
+      return { ...projection, recommended: warm, handsWarmUp: { a: warm } };
+    });
+    expect(h.lab.coachingTask).toMatchObject({ reason: 'hands-warm-up' });
+    for (const name of ['Practice Bronze', 'Back to the check', 'Back to Gold']) expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(ladder().querySelectorAll('.piano-level-ladder__rungs button')).toHaveLength(0);
+    expect(ladder().querySelector('.piano-level-ladder__chevron')).toBeNull();
+    expect(h.lab.readyHint ?? null).toBeNull();
+    await act(async () => { swipe(60); });
+    await act(async () => { swipe(-60); });
+    expect(swipes()).toEqual([]);
+    expect(h.lab.coachingTask).toMatchObject({ reason: 'hands-warm-up' });
+  });
+
+  it('"Back to the check" leaves no replay pinned: the check is the coach\'s task again, and the way back is offered', async () => {
+    heldCheck();
+    await act(async () => { swipe(60); });
+    await act(async () => { fireEvent.click(button('Back to the check')); });
+    expect(h.lab.coachingTask).toMatchObject({ reason: 'silver-bar' });
+    expect(button('Practice Bronze')).toBeInTheDocument();
   });
 });

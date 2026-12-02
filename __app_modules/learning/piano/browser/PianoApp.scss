@@ -2613,11 +2613,12 @@
   &__avatar .piano-avatar { width: 100%; height: 100%; object-fit: cover; font-size: 1.1rem; }
   // What to do, then which bars, on one line.
   &__heading { flex: 1 1 auto; display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.1; }
-  &__heading strong { flex: 0 0 auto; max-width: 100%; min-width: 0; overflow: hidden; font-size: 1.45rem; font-weight: 800; text-overflow: ellipsis; }
+  &__heading strong { flex: 0 1 auto; max-width: 100%; min-width: 0; overflow: hidden; font-size: 1.45rem; font-weight: 800; text-overflow: ellipsis; }
   &__heading span { flex: 0 0 auto; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
   &__heading span::before { content: '·'; margin-right: 0.6rem; }
-  // The piece's title gives way first: it alone shrinks to an ellipsis; the step (above) shrinks only when it
-  // alone outruns the line, and the bars never do. Nothing is cut while the line has room (owner, 2026-11-29).
+  // The piece's title gives way first (it shrinks a hundred times faster), then the step's sentence ellipsizes;
+  // the bars never do, so a long step ("Play it with no wrong notes to open Gold") never pushes "Bars 1–5" off the
+  // line with its separator left dangling (2026-12-02). Nothing is cut while the line has room (owner, 2026-11-29).
   &__heading span.piano-learn-lab__piece { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   // THE PROMPT SLOT: as wide as what it shows, up to its width; the heading has the rest (owner, 2026-11-29:
   // a fixed 37rem slot cut "Play it…" and the piece's name with ~400px of it empty). Ready: how to start.
