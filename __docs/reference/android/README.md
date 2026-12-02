@@ -400,7 +400,7 @@ breaks a rule fails the build's tests. Settings with a rule today:
 | `bluetooth.mode` | `roles` or `gamepad` |
 | `webview.backButton` | `page`, `reload`, `ignore` or `history` |
 | `webview.homeButton` | `reload`, `page` or `ignore` |
-| `webview.keyActions` | comma-separated `Name=action`; a key name from `daylight:key` or `Key<code>`, not `Back`; the action `start` |
+| `webview.keyActions` | comma-separated `Name=action`; a key name from `daylight:key` or `Key<code>` (a code with a name is that key: `Key89` is `MediaRewind`), not `Back`; the action `start`. One action per key per 2 s |
 | `webview.loadTimeoutSec` | 1 to 600 |
 | `recovery.reloadOnPageFailureSec`, `recovery.rendererUnresponsiveSec` | 0 to 3600 |
 | `recovery.maxRetrySec` | 0 to 86400 |

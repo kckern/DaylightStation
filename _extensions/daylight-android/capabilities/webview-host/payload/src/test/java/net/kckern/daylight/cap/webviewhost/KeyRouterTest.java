@@ -91,6 +91,9 @@ public class KeyRouterTest {
         java.util.Map<String, String> actions = KeyRouter.parseKeyActions(" MediaRewind = start , Key175=start,");
         assertEquals(2, actions.size());
         assertEquals("start", actions.get("Key175"));
+        assertEquals("a key code with a name is stored under its name",
+                java.util.Collections.singletonMap("MediaRewind", "start"), KeyRouter.parseKeyActions("Key89=start"));
+        assertEquals(Kind.KEY_ACTION, KeyRouter.route(REWIND, true, 0, "page", NONE, KeyRouter.parseKeyActions("Key89=start")).kind);
         assertNull(KeyRouter.keyActionsProblem(""));
         assertNull(KeyRouter.keyActionsProblem("MediaRewind=start"));
     }
@@ -100,6 +103,7 @@ public class KeyRouterTest {
         assertNotNull("unknown action", KeyRouter.keyActionsProblem("MediaRewind=reboot"));
         assertNotNull("unknown key", KeyRouter.keyActionsProblem("Rewind=start"));
         assertNotNull("Back is webview.backButton's", KeyRouter.keyActionsProblem("Back=start"));
+        assertNotNull("Back by its key code too", KeyRouter.keyActionsProblem("Key4=start"));
         assertTrue("a list that does not parse does nothing", KeyRouter.parseKeyActionsOrEmpty("Rewind=start").isEmpty());
     }
 }

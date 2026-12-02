@@ -65,7 +65,8 @@ final class KeyRouter {
 
     /**
      * webview.keyActions: "Name=action" pairs, comma-separated, for example
-     * "MediaRewind=start". A name is one of the names above or "Key" and a key code.
+     * "MediaRewind=start". A name is one of the names above or "Key" and a key code; a
+     * key code that has a name is stored under that name, so Key89 is MediaRewind.
      * Back is not allowed (webview.backButton decides it). Throws on anything else, so the
      * setting's rule can refuse it whole.
      */
@@ -78,6 +79,8 @@ final class KeyRouter {
             int eq = p.indexOf('=');
             if (eq <= 0) throw new IllegalArgumentException("'" + p + "' is not Name=action");
             String key = p.substring(0, eq).trim(), action = p.substring(eq + 1).trim();
+            // A key code that has a name is the named key: Key89 is MediaRewind, Key4 is Back.
+            if (key.matches("Key[0-9]{1,4}")) key = name(Integer.parseInt(key.substring(3)));
             if (!knownName(key)) throw new IllegalArgumentException("'" + key + "' is not a key name");
             if ("Back".equals(key)) throw new IllegalArgumentException("Back is set by webview.backButton");
             if (!java.util.Arrays.asList(KEY_ACTIONS).contains(action)) {

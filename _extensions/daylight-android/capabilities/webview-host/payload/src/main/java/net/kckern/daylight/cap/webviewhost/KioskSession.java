@@ -148,8 +148,14 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
     /** The clock is for webview.homeButton's debounce; tests pass their own. */
     KioskSession(CoreContext core, java.util.function.LongSupplier clock) {
         this.core = core;
+        this.clock = clock;
         this.homePress = new HomePress(clock);
     }
+
+    /** For the debounces of webview.homeButton and webview.keyActions. */
+    private final java.util.function.LongSupplier clock;
+    /** When each key in webview.keyActions last acted. Main thread only. */
+    private final java.util.Map<String, Long> keyActedAt = new java.util.HashMap<>();
 
     void start(Context context) { app = context.getApplicationContext(); }
 
@@ -350,13 +356,20 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
 
     /**
      * webview.keyActions, for the first press of a key it names. "start" loads the start
-     * URL through the same path as a Home press in reload mode. Main thread. Returns what
-     * was done, for the tests.
+     * URL through the same path as a Home press in reload mode. Like a Home press, a key
+     * acts once within HomePress.DEBOUNCE_MS (2 s) of the time it last acted: the
+     * Shield's remote sends two Rewind keydowns about 180 ms apart for one press. Main
+     * thread. Returns what was done, for the tests.
      */
     String keyAction(String code, String action) {
+        long now = clock.getAsLong();
+        Long last = keyActedAt.get(code);
+        boolean debounced = last != null && now - last < HomePress.DEBOUNCE_MS;
+        if (!debounced) keyActedAt.put(code, now);
         String did;
         try {
-            if ("start".equals(action)) did = homeActions.reloadStart() ? "start" : "no-window";
+            if (debounced) did = "debounced";
+            else if ("start".equals(action)) did = homeActions.reloadStart() ? "start" : "no-window";
             else did = "unknown";
         } catch (RuntimeException e) {
             did = "failed";

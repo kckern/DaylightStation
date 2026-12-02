@@ -181,7 +181,12 @@ public class DeviceDefaultsTest {
      */
     @Test public void theShieldReloadsOnHomeAndOtherKiosksLeaveThePageAlone() throws Exception {
         java.util.List<String> entries = java.util.Arrays.asList(DeviceConfig.CAPABILITY_ENTRIES);
-        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) return;
+        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) {
+            // No kiosk window on this device: its file must not set what only the window reads.
+            assertFalse("devices/" + DeviceConfig.DEVICE_ID + ".yml sets webview.homeButton without webview-host",
+                    new JSONObject(DeviceConfig.DEFAULTS_JSON).has("webview.homeButton"));
+            return;
+        }
         CoreRuntime core = TestCore.create(tmp.newFolder());
         for (String entry : entries) core.add((Capability) Class.forName(entry).getDeclaredConstructor().newInstance());
         JSONObject defaults = new JSONObject(DeviceConfig.DEFAULTS_JSON);
@@ -200,7 +205,12 @@ public class DeviceDefaultsTest {
      */
     @Test public void theShieldLoadsTheStartPageOnRewind() throws Exception {
         java.util.List<String> entries = java.util.Arrays.asList(DeviceConfig.CAPABILITY_ENTRIES);
-        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) return;
+        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) {
+            // No kiosk window on this device: its file must not set what only the window reads.
+            assertFalse("devices/" + DeviceConfig.DEVICE_ID + ".yml sets webview.keyActions without webview-host",
+                    new JSONObject(DeviceConfig.DEFAULTS_JSON).has("webview.keyActions"));
+            return;
+        }
         CoreRuntime core = TestCore.create(tmp.newFolder());
         for (String entry : entries) core.add((Capability) Class.forName(entry).getDeclaredConstructor().newInstance());
         JSONObject defaults = new JSONObject(DeviceConfig.DEFAULTS_JSON);
