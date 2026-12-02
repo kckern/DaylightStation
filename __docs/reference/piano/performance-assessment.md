@@ -262,6 +262,11 @@ Every listing reads a learner's whole history: one YAML file per attempt,
 hundreds per learner. `YamlPianoAttemptStore` keeps each parsed record in
 memory, keyed by the file's mtime and size, and parses again only when the
 file changes (`save` and `void` both rewrite it). It hands out clones.
+Records are parsed with js-yaml's YAML 1.2 core schema (written with the
+`yaml` package's `stringify`): the same values as `YAML.parse`, about ten
+times faster. The cache is empty after every start, so the first listing
+parses the whole history; with the `yaml` package that was ~5 s of blocked
+event loop for the household's ~4,700 records (2026-12-01).
 
 Before this cache, every kiosk poll that reached `requirementStatuses` (via
 `GetPlayableUnits`) parsed every file again. On 2026-09-25 a CPU profile showed

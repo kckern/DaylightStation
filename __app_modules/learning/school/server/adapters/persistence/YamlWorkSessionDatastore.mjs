@@ -24,6 +24,12 @@ import {
 const SESSION_ID_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 const MONTH_RE = /^\d{4}-\d{2}$/;
 
+// How long one cold read scope may reuse its household scan. A scope is one
+// cold compute (a board answer, a term-day replay) and normally settles in
+// well under this; the cap only bounds a pathological one, so a listing is
+// never older than this plus the scan itself.
+const SCOPE_MEMO_MAX_AGE_MS = 10_000;
+
 const dumpYaml = (value) => yaml.dump(value, { indent: 2, lineWidth: -1, noRefs: true });
 const isSafeSessionId = (id) => typeof id === 'string' && SESSION_ID_RE.test(id);
 // Total over junk entries: a malformed line sorts to the front rather than throwing.
@@ -57,6 +63,19 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
   // own process's writes.
   #scan = null;
   #writes = 0;
+  // The read stage timer (application/readStages.mjs), optional. Inside one
+  // cold read scope the household scan is done once and shared by every
+  // listing in it: a cold preview lists three times in a row (projection,
+  // offers, makeup), ~800 stats in the 2026-12-01 benchmark. Keyed by
+  // `#writes`, so an append through this store is seen by the next listing
+  // even inside the scope; it dies with the scope, so another process's edit
+  // is seen by the next scope that starts after it (a read that joins scoped
+  // work already in flight can still miss it, for at most ~10 s plus the
+  // compute). Outside a scope (the day-complete gate, scans, CLIs) there is
+  // no memo: every listing stats every file. Payouts read through the term
+  // grid's `term-day` scopes, so they are scoped.
+  #readScope;
+  #now;
 
   constructor(config = {}) {
     super();
@@ -65,6 +84,8 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
     }
     this.#configService = config.configService;
     this.#logger = config.logger || console;
+    this.#readScope = config.readScope ?? null;
+    this.#now = typeof config.now === 'function' ? config.now : () => Date.now();
   }
 
   #root() { return this.#configService.getHouseholdPath('school/records/sessions'); }
@@ -300,9 +321,34 @@ export class YamlWorkSessionDatastore extends IWorkSessionRepository {
     return out; // months already newest-first
   }
 
-  /** The current household scan, joined while it runs (see `#scan`). */
+  /**
+   * The household scan for this listing: the one this read scope already did
+   * (see `#readScope`), else the one in flight (see `#scan`), else a new one.
+   */
   #scanAll() {
     const writes = this.#writes;
+    const memo = this.#readScope?.scopeMemo?.() ?? null;
+    const kept = memo?.get(this);
+    if (kept && kept.writes === writes && this.#now() - kept.at <= SCOPE_MEMO_MAX_AGE_MS) {
+      return this.#stage('sessions.scan.reused', () => kept.promise);
+    }
+    const at = this.#now();
+    const promise = this.#stage('sessions.scan', () => this.#sharedScan(writes));
+    if (memo) {
+      const entry = { writes, at, promise };
+      memo.set(this, entry);
+      // A failed scan is never reused.
+      promise.catch(() => { if (memo.get(this) === entry) memo.delete(this); });
+    }
+    return promise;
+  }
+
+  #stage(name, fn) {
+    return typeof this.#readScope?.stage === 'function' ? this.#readScope.stage(name, fn) : fn();
+  }
+
+  /** The current household scan, joined while it runs (see `#scan`). */
+  #sharedScan(writes) {
     if (this.#scan && this.#scan.writes === writes) return this.#scan.promise;
     const scan = { writes, promise: this.#scanMonths() };
     this.#scan = scan;

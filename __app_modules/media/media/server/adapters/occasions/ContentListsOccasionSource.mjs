@@ -49,6 +49,24 @@ export function agendaList(series, plans = []) {
   return { id: `agenda:${series.series_id}`, kind: 'agenda', title: series.title ?? series.series_id, weekly: true, entries };
 }
 
+/**
+ * A list's display name. A menu label wins; a title that is only the file name
+ * ("lds", "office-program") is tidied: hyphens to spaces, words capitalised,
+ * a word with no vowel read as an acronym ("lds" → "LDS", "tv" → "TV").
+ * A title someone wrote (any capital letter or space) is kept as written.
+ * @param {{id:string, title?:string|null}} list
+ * @param {string|null|undefined} label
+ */
+export function displayTitle(list, label = null) {
+  if (typeof label === 'string' && label.trim()) return label.trim();
+  const slug = String(list?.id ?? '').split(':').pop();
+  const title = typeof list?.title === 'string' && list.title.trim() ? list.title.trim() : slug;
+  if (/[A-Z\s]/.test(title)) return title;
+  return title.split(/[-_]+/).filter(Boolean)
+    .map((word) => (/[aeiouy]/i.test(word) ? word[0].toUpperCase() + word.slice(1) : word.toUpperCase()))
+    .join(' ');
+}
+
 export class ContentListsOccasionSource {
   #listAdapter; #agendaAdapter; #householdId; #logger;
 
@@ -64,6 +82,20 @@ export class ContentListsOccasionSource {
   }
 
   async lists() {
+    const out = await this.#readLists();
+    // The name a person sees: the label a menu gives the list (the home menu's
+    // "Music"), else its title tidied when it is only the file name. A
+    // programme's slot label ("Course") names the slot, not the list.
+    const labels = new Map();
+    for (const list of out.filter((l) => l.kind === 'menu')) {
+      for (const entry of list.entries || []) {
+        if (entry?.label && typeof entry.input === 'string' && !labels.has(entry.input.trim())) labels.set(entry.input.trim(), entry.label);
+      }
+    }
+    return out.map((list) => ({ ...list, title: displayTitle(list, labels.get(list.id)) }));
+  }
+
+  async #readLists() {
     const out = [];
     const adapter = this.#listAdapter?.() ?? null;
     if (adapter && typeof adapter._getAllListNames === 'function') {
