@@ -6,7 +6,8 @@
  *
  *   state: downloading -> ready | streaming | failed
  *     ready      the video is fetched; `media` is its opaque resource
- *     streaming  it could not be fetched; it plays from `streamContentId` instead
+ *     streaming  it could not be fetched; it plays from `streamContentId` instead. A DIRECT share
+ *                (a source that resolves, never fetches) is born here: `direct: true`, `load`, `mediaKind`
  *   progress: 0..1, real bytes from the fetcher (1 only when ready)
  *
  * Reference: __docs/reference/core/share.md
@@ -148,6 +149,16 @@ export class ShareJobs {
     const job = this.#jobs.get(id);
     if (!job || job.state !== 'downloading') return;
     Object.assign(job, { state: 'streaming', progress: 1, streamContentId, error: reason, updatedAt: this.#clock() });
+  }
+
+  /**
+   * A DIRECT share: nothing is fetched, the job plays its content id from the start. `load` is how a screen is
+   * told to play it (`queue` for a container, `play` for one item); `mediaKind` is 'audio' or 'video'.
+   */
+  direct(id, { streamContentId, load = 'play', mediaKind = 'video' }) {
+    const job = this.#jobs.get(id);
+    if (!job || job.state !== 'downloading') return;
+    Object.assign(job, { state: 'streaming', progress: 1, direct: true, load, mediaKind, streamContentId, updatedAt: this.#clock() });
   }
 
   /**

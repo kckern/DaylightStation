@@ -3,8 +3,10 @@
 Anything shared from the phone (Android's share sheet → **Daylight**) arrives
 through one intake. The backend finds the URL in the shared text and hands it to
 the first handler that takes it. A handler belongs to the app that owns that
-kind of thing. Today there is one handler: a **video link**, which plays on a
-screen.
+kind of thing. Today there is one handler: a **media link**, which plays on a
+screen. Its sources are either **fetched** (a video fetched to a file, below) or
+**direct** (a link that already names something the house plays, with no fetch:
+see "Direct sources").
 
 A shared video plays as **itself**: the screen is told to play the video's own
 content id (`youtube:<videoId>`, a playlist `youtube:list/<listId>`), and the
@@ -133,7 +135,7 @@ devices:
 | `GET /api/v1/share/targets` | `{ defaultTarget, targets: [{ id, label, device }], phone: true }`. `device` is the household device (`devices.yml` id) the target plays on, or `null` when no such device is configured (`shareTargetsView`). `phone: true` says this server takes a share for the phone itself (an older server omits it) |
 | `POST /api/v1/share/link` | A link played from the household site (Media's search). JSON only (`415` otherwise): `{ url, target, from? }`. `target` must be a configured screen target (`phone` is refused, `400 unknown target`), `url` http(s) of at most 2048 characters (`400 bad url`). The same handler as a share: `200 { kind, provider, jobId, target, attached? }`, or `422 { error: 'unusable_input' }` for a link nothing handles. See "Played from Media's search" |
 | `POST /api/v1/share/jobs/<job>/retry` | Body `{ target? }` (a configured target or `phone`; none means the job's own). Tries a share again, see Retry below |
-| `GET /api/v1/share/preview?url=<url>` | What a link is, before anything is shared: `{ kind: 'video', provider, title, channel, thumbnail, durationSec }`. Any field the source could not find is `null`, except `thumbnail`, which for a YouTube link is always set (see below). A link a handler takes but cannot describe is still `200`; a `200` with `title`, `channel` and `durationSec` all `null` means "no preview" for the client (show the first line of the shared text instead). `404 { error: 'no_handler' }` for a URL nothing handles, `400 { error: 'bad url' }` for a missing, malformed or non-http(s) URL. It never fetches the video and never starts a job |
+| `GET /api/v1/share/preview?url=<url>` | What a link is, before anything is shared: `{ kind: 'video', provider, title, channel, thumbnail, durationSec }` (a direct link: `kind` is its media kind, and a declined one answers `castable: false, reason`; see "Direct sources"). Any field the source could not find is `null`, except `thumbnail`, which for a YouTube link is always set (see below). A link a handler takes but cannot describe is still `200`; a `200` with `title`, `channel` and `durationSec` all `null` means "no preview" for the client (show the first line of the shared text instead). `404 { error: 'no_handler' }` for a URL nothing handles, `400 { error: 'bad url' }` for a missing, malformed or non-http(s) URL. It never fetches the video and never starts a job |
 | `GET /api/v1/share/jobs/<job>` | `{ id, kind, state: downloading \| ready \| streaming \| failed, progress, title, channel, thumbnail, durationSec, failed, failure, target, stage, provenance: { provider, logo, accent } }`. `404 { state: 'gone' }` for a job nobody holds |
 | `GET /api/v1/share/jobs/<job>/thumbnail` | The job's own thumbnail, relayed (`image/jpeg|png|webp|gif`, `Cache-Control: private, max-age=300`). `404` when the job has none or the fetch failed; `400` for a bad id. See below |
 | `GET /api/v1/share/jobs/<job>/media` | The fetched video, with Range. `404` until it is fetched |
@@ -474,6 +476,30 @@ named by `from` (or "Media app").
 **Logs.** The route logs nothing of the link; the handler logs the video id as for any
 share. The page logs `search-link` events with the link's host or the bare id only.
 
+## Direct sources
+
+A source with `resolve` and no `fetch` is **direct** (`isDirectSource`): the link
+names something the house already plays (an audiobook on loan), so nothing is
+fetched. `PlaySharedMedia.accept` asks `resolve(sourceId, { signal })` with an 8 s
+deadline (`SHARE_DIRECT_RESOLVE_MS`; the signal is aborted when it passes):
+
+| `resolve` answers | What happens |
+|---|---|
+| `{ contentId, load, mediaKind, title, channel, thumbnail, durationSec }` | A job is still created (the phone and a screen's intro follow a share by its job), born `streaming` with `streamContentId = contentId`, `direct: true`, progress 1. A screen is loaded with `{ [load]: contentId }` (`queue=` for a container such as a book) and `share: { jobId }`, as for a video; `phone` loads nothing. The answer is `{ kind: mediaKind, provider, jobId, target, canonicalContentId, direct: true }` |
+| `{ declined: 'not-loaned' \| 'not-audiobook' \| 'unavailable' }` | No job. The answer is `{ declined, kind: 'audio', provider }`; logged `share.media.declined` (info) |
+| a throw, or no answer in 8 s | Declined `unavailable`; logged `share.media.declined` (warn, the error with its URLs redacted) |
+
+A direct job is never touched by anything that follows a fetch: no stall deadline,
+no stream fallback, no quickstart, no file index. Its status says `kind` = its
+`mediaKind`, `canonicalContentId` = its content id; its `item` carries `direct`,
+`load` and `mediaKind`. The same link shared again to a screen still showing its job
+attaches (as for a video). A retry of a live direct job moves it (the old screen is
+stopped, the new one loaded); a retry of a failed one resolves the link again, as a
+new job. A preview of a direct link resolves it with a 5 s deadline
+(`SHARE_DIRECT_PREVIEW_MS`): `{ kind, provider, title, channel, thumbnail,
+durationSec }`, or `{ kind: 'audio', provider, castable: false, reason }` when it is
+declined (the phone then offers the share destinations instead).
+
 ## Pieces
 
 | Layer | File | What |
@@ -484,7 +510,7 @@ share. The page logs `search-link` events with the link's host or the bare id on
 | API | `household/share/server/api/share.mjs` | The routes above (`/link`: the site's way in) |
 | Browser | `media/media/browser/search/link/` | Media's search: `linkCandidate` (what to ask about; screens from targets), `shareLinkApi` (no request logging of the link), `useLinkResult` (the card, its ▶ and ⋯) |
 | Application | `media/media/server/application/share/PlaySharedMedia.mjs` | The media handler (today: shared videos): job, fetch, stream fallback, stall deadline, screen load, adoption after a restart, failure handling |
-| Application | `media/media/server/application/share/ports/ISharedMediaSource.mjs` | `recognize`, `fetch` (→ an opaque media resource), `stored`, `cancel`, `streamContentId`, `contentIdFor` (the video's own id: what a screen plays), `listContentIdFor` (a playlist's own id, optionally from a video on), `label` (its untitled video's name), `imageHosts` (the only hosts the relay fetches its stills from), optional `playlist` (items name their own `url`: the use case builds no service's link) |
+| Application | `media/media/server/application/share/ports/ISharedMediaSource.mjs` | `recognize`, then `fetch` (→ an opaque media resource) for a fetched source or `resolve` (→ a content id, no fetch) for a direct one, `stored`, `cancel`, `streamContentId`, `contentIdFor` (the video's own id: what a screen plays), `listContentIdFor` (a playlist's own id, optionally from a video on), `label` (its untitled video's name), `imageHosts` (the only hosts the relay fetches its stills from), optional `playlist` (items name their own `url`: the use case builds no service's link) |
 | Application | `media/media/server/application/share/ShareJobs.mjs` | Jobs in memory |
 | Application | `media/media/server/application/share/ports/IShareFileIndex.mjs` | Which fetched file holds which video (`record`, `lookup(provider, sourceId)`, `forget`) |
 | Adapter | `__backend/src/1_adapters/video/ShareFileIndex.mjs` | That index: every entry in memory, the durable ones (the fetch service's files) in `household/share/file-index.yml`; 200 at most; swept with the files |
@@ -526,7 +552,7 @@ only), `share.video.accepted` (`jobId`, `provider`, `sourceId`, `target`),
 `share.fetch.unreachable` (`fetcher`, `reason`), `share.video.progress` (debug,
 every 25%), `share.video.ready`, `share.video.streaming` (`reason`),
 `share.video.previewed` (debug), `share.preview.timeout | failed` (`videoId`), `share.preview.unrouted` (debug; `host`, 100 characters at most), `share.preview.ytdlp-busy` (debug), `share.video.stalled`, `share.video.adopted`, `share.video.screen-loaded`,
-`share.video.failed` (`stage: fetch | screen`), `share.video.retried` (`jobId`, `newJobId`, `target`, `reused`), `share.video.reused` (`jobId`, `file`: a second share took the file on disk), `share.file-index.recorded | stale | write-failed | unreadable`, `share.temp.swept`; the `youtube:` source logs `stream.resolve.selected` with `strategy: 'local-file'` when it plays a fetched file. yt-dlp:
+`share.video.failed` (`stage: fetch | screen`), `share.video.retried` (`jobId`, `newJobId`, `target`, `reused`), `share.video.reused` (`jobId`, `file`: a second share took the file on disk), `share.media.accepted` (`jobId`, `provider`, `target`: a direct share), `share.media.attached`, `share.media.declined` (`provider`, `reason`; warn with `error` when `resolve` threw or timed out), `share.file-index.recorded | stale | write-failed | unreadable`, `share.temp.swept`; the `youtube:` source logs `stream.resolve.selected` with `strategy: 'local-file'` when it plays a fetched file. yt-dlp:
 `ytdlp.single.start | done | failed`. Screen: component `share-intro`,
 `share-intro.start | ready | streaming | failed | gone | released | abandon`; component `share-frame`:
 `share-frame.shown` (`jobId`, `contentId`, `playlist`, `index`, `progress`; once per job),

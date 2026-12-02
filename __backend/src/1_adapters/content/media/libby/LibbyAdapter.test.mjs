@@ -126,4 +126,84 @@ describe('LibbyAdapter', () => {
     await value.resolvePlayables('loan/123456789/9999999');
     expect(openLoan).toHaveBeenCalledTimes(2);
   });
+
+  describe('stream leases are reused while they last (a re-list does not mint a new one per part)', () => {
+    function leaseStore() {
+      const live = new Set();
+      let n = 0;
+      const leases = {
+        issue: vi.fn(({ part }) => { n += 1; const handle = `h${n}-${part.key}`; live.add(handle); return { handle }; }),
+        resolve: vi.fn((handle) => (live.has(handle) ? { kind: 'found', lease: {} } : { kind: 'gone', reason: 'absent' })),
+        update: vi.fn((handle) => live.has(handle)),
+      };
+      return { leases, live };
+    }
+
+    it('getList twice issues one lease per part, not two; a gone lease is issued again', async () => {
+      const { leases, live } = leaseStore();
+      const value = new LibbyAdapter({ client: { openLoan: vi.fn(async () => loan) }, leases });
+      const first = await value.getList('loan/123456789/9999999');
+      const second = await value.getList('loan/123456789/9999999');
+      expect(leases.issue).toHaveBeenCalledTimes(2);
+      expect(second.map((p) => p.mediaUrl)).toEqual(first.map((p) => p.mediaUrl));
+
+      live.delete('h1-part-a');
+      const third = await value.getList('loan/123456789/9999999');
+      expect(leases.issue).toHaveBeenCalledTimes(3);
+      expect(third[0].mediaUrl).toBe('/api/v1/proxy/libby/stream/h3-part-a');
+      expect(third[1].mediaUrl).toBe(first[1].mediaUrl);
+    });
+
+    it('a part item and the list share the part\'s lease', async () => {
+      const { leases } = leaseStore();
+      const value = new LibbyAdapter({ client: { openLoan: vi.fn(async () => loan) }, leases });
+      const [a] = await value.getList('loan/123456789/9999999');
+      const again = await value.getItem('loan/123456789/9999999/part/part-a');
+      expect(again.mediaUrl).toBe(a.mediaUrl);
+      expect(leases.issue).toHaveBeenCalledTimes(2);
+    });
+
+    it('a fresh fulfillment of the same loan refreshes the kept lease; a re-borrowed loan gets new leases', async () => {
+      let now = Date.parse('2026-09-22T16:00:00Z');
+      const { leases } = leaseStore();
+      let current = loan;
+      const value = new LibbyAdapter({ client: { openLoan: vi.fn(async () => current) }, leases, now: () => now, loanReuseMs: 1000 });
+      const first = await value.getList('loan/123456789/9999999');
+
+      now += 2000;
+      current = { ...loan, parts: loan.parts.map((p) => ({ ...p, upstreamUrl: `${p.upstreamUrl}?fresh` })) };
+      const refetched = await value.getList('loan/123456789/9999999');
+      expect(refetched.map((p) => p.mediaUrl)).toEqual(first.map((p) => p.mediaUrl));
+      expect(leases.update).toHaveBeenCalledWith('h1-part-a', expect.objectContaining({ part: current.parts[0] }));
+
+      now += 2000;
+      current = { ...loan, expiresAt: loan.expiresAt + 14 * 86_400_000 };
+      const reborrowed = await value.getList('loan/123456789/9999999');
+      expect(leases.issue).toHaveBeenCalledTimes(4);
+      expect(reborrowed[0].mediaUrl).not.toBe(first[0].mediaUrl);
+    });
+  });
+
+  it('two parts of one book on a cold cache open the loan once', async () => {
+    let release;
+    const openLoan = vi.fn(() => new Promise((resolve) => { release = () => resolve(loan); }));
+    const value = new LibbyAdapter({ client: { openLoan }, leases: { issue: ({ part }) => ({ handle: part.key }) } });
+    const both = Promise.all([
+      value.getItem('loan/123456789/9999999/part/part-a'),
+      value.getItem('loan/123456789/9999999/part/part-b'),
+    ]);
+    await Promise.resolve();
+    release();
+    const [a, b] = await both;
+    expect(openLoan).toHaveBeenCalledTimes(1);
+    expect([a.id, b.id]).toEqual(['libby:loan/123456789/9999999/part/part-a', 'libby:loan/123456789/9999999/part/part-b']);
+  });
+
+  it('a failed open is not kept: the next call opens again', async () => {
+    const openLoan = vi.fn().mockRejectedValueOnce(new Error('sidecar down')).mockResolvedValue(loan);
+    const value = new LibbyAdapter({ client: { openLoan }, leases: { issue: ({ part }) => ({ handle: part.key }) } });
+    await expect(value.getItem('loan/123456789/9999999')).rejects.toThrow('sidecar down');
+    await expect(value.getItem('loan/123456789/9999999')).resolves.toMatchObject({ title: 'A Test Book' });
+    expect(openLoan).toHaveBeenCalledTimes(2);
+  });
 });

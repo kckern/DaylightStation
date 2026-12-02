@@ -3,6 +3,8 @@ import { PlayableItem } from "../../../../../../__capabilities/content-catalog/s
 
 // An audiobook: heard in order, resumed in the part you were in (orderedWork.mjs).
 const LIBRARY_KIND = 'books';
+// Part handles kept for reuse; past this the oldest is forgotten (its lease is left to expire).
+const MAX_KEPT_HANDLES = 512;
 
 function parseId(value) {
   const localId = String(value || '').replace(/^libby:/, '');
@@ -18,6 +20,8 @@ export class LibbyAdapter {
   #now;
   #loanReuseMs;
   #loanWindows = new Map();
+  #opening = new Map();
+  #handles = new Map();
 
   constructor({ client, leases, proxyPath = '/api/v1/proxy/libby/stream', now = Date.now, loanReuseMs = 60_000 } = {}) {
     if (!client?.openLoan) throw new Error('LibbyAdapter requires client');
@@ -40,8 +44,18 @@ export class LibbyAdapter {
     const cached = this.#loanWindows.get(key);
     if (cached && now < cached.reuseUntil && now < cached.loanExpiresAt) return cached.loan;
 
+    // Two parts of one book on a cold cache share one open (one sidecar fulfillment).
+    const inFlight = this.#opening.get(key);
+    if (inFlight) return inFlight;
     this.#loanWindows.delete(key);
+    const opening = this.#open(parsed, key);
+    this.#opening.set(key, opening);
+    try { return await opening; } finally { this.#opening.delete(key); }
+  }
+
+  async #open(parsed, key) {
     const loan = await this.#client.openLoan({ cardId: parsed.cardId, titleId: parsed.titleId });
+    const now = this.#now();
     const loanExpiresAt = Number.isFinite(loan?.expiresAt) ? loan.expiresAt : Infinity;
     const reuseUntil = Math.min(now + this.#loanReuseMs, loanExpiresAt);
     if (now < reuseUntil) this.#loanWindows.set(key, { loan, reuseUntil, loanExpiresAt });
@@ -52,8 +66,32 @@ export class LibbyAdapter {
     return `/api/v1/proxy/libby/cover/${encodeURIComponent(parsed.cardId)}/${encodeURIComponent(parsed.titleId)}`;
   }
 
-  #partItem(parsed, loan, part) {
+  /**
+   * The part's stream handle: the one already issued while its lease lives and the
+   * loan is the same borrow (same expiry), else a new one. Re-listing a book (Continue
+   * listening every few minutes) must not mint leases until the store evicts the one
+   * that is playing. A fresh fulfillment of the same borrow refreshes the kept lease.
+   */
+  #handleFor(parsed, loan, part) {
+    const key = `${parsed.cardId}/${parsed.titleId}/${part.key}`;
+    const kept = this.#handles.get(key);
+    const sameBorrow = kept && kept.loanExpiresAt === (loan.expiresAt ?? null);
+    if (sameBorrow && typeof this.#leases.resolve === 'function'
+        && this.#leases.resolve(kept.handle)?.kind === 'found') {
+      if (kept.loan === loan || this.#leases.update?.(kept.handle, { loan, part })) {
+        kept.loan = loan;
+        return kept.handle;
+      }
+    }
+    this.#handles.delete(key);
     const { handle } = this.#leases.issue({ loan, part });
+    this.#handles.set(key, { handle, loan, loanExpiresAt: loan.expiresAt ?? null });
+    while (this.#handles.size > MAX_KEPT_HANDLES) this.#handles.delete(this.#handles.keys().next().value);
+    return handle;
+  }
+
+  #partItem(parsed, loan, part) {
+    const handle = this.#handleFor(parsed, loan, part);
     return new PlayableItem({
       id: `libby:loan/${parsed.cardId}/${parsed.titleId}/part/${part.key}`,
       source: 'libby', title: part.title || `${loan.title} — Part ${part.index + 1}`,
