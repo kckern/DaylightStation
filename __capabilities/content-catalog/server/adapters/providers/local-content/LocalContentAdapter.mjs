@@ -450,7 +450,10 @@ export class LocalContentAdapter {
     // Build watch map with multi-format key matching
     const watchMap = await this._buildTalkWatchMap();
 
-    const enrichedItems = folder.children.map(child => {
+    // Never pick a non-talk (the sustaining, the audit report) while the folder has talks.
+    const talks = folder.children.filter(child => !isNonTalkTitle(child.title));
+    const candidates = talks.length ? talks : folder.children;
+    const enrichedItems = candidates.map(child => {
       const normalized = this._normalizeTalkId(child.localId);
       const percent = watchMap.get(normalized) || 0;
       return { ...child, percent, watched: percent >= WATCHED_THRESHOLD };
@@ -604,6 +607,9 @@ export class LocalContentAdapter {
     if (list.children) {
       for (const child of list.children) {
         if (child.isPlayable && child.isPlayable()) {
+          // A conference's non-talks (the sustaining, the audit report) are left out of its
+          // queue, as in the text: source and search; each still plays by its own id.
+          if (isNonTalkTitle(child.title)) continue;
           // Leaf item - add directly
           playables.push(child);
         } else if (child.itemType === 'container') {

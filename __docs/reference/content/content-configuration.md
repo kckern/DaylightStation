@@ -393,7 +393,10 @@ it (its speaker names are mis-encoded). With no session, a conference is one lis
 order.
 
 **Non-talks.** Items of a conference that are not talks are left out of the library, the
-conference's queue, speaker pages and talk search (they still play by their id): titles
+conference's queue (the `text:` conference, and a `talk:` conference queued through
+local-content), speaker pages and talk search, and are never the talk picked from a
+`talk:<series>/<conf>` id (which plays one unwatched talk); each still plays by its own id.
+They are the titles
 starting with "Sustaining of", "The Church Audit", "Church Auditing" or "Statistical
 Report", and the title "Introduction", compared without case. The one list is
 `isNonTalkTitle` in `__capabilities/content-catalog/server/domain/text/textIds.mjs`.
