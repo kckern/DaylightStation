@@ -8,7 +8,7 @@
 //                    Put it back (RQ-STEER-21)
 //  ScreenStopControl — Stop, plus "and turn the screen off" where supported
 //                    (RQ-STEER-11)
-import React, { useEffect, useReducer, useState } from 'react';
+import React, { useEffect, useReducer } from 'react';
 import { Button, Group, Menu, Text } from '@mantine/core';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { useKeyedSubmission } from '@/lib/ui/useKeyedSubmission.js';
@@ -17,6 +17,8 @@ import { startStatusLine, startedByText, rowNotes } from "./houseCopy.js";
 import { useStartedBy } from "./useHouseSignals.js";
 import { useScreenActions, supportsScreenOff } from "./screenActions.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
+import { useIntent } from "../peek/useIntent.js";
+import { showsIntent } from "../peek/intent.js";
 import "./House.scss";
 
 const TONE_CLASS = { progress: 'house-line--progress', ok: 'house-line--ok', failed: 'house-line--failed' };
@@ -65,18 +67,21 @@ export function StartedByLine({ deviceId, info, contentId = null }) {
 
 export function AddOnlyNotice({ deviceId, name, controls }) {
   const { addOnlyOff } = useScreenActions();
-  const [busy, setBusy] = useState(false);
-  if (!controls?.addOnly) return null;
+  // The same toggle:addOnly intent More ⋯ reads (peek/intentControls.js):
+  // Turn off hides the notice at once, a refused one brings it back, and the
+  // button is never disabled while one is pending.
+  const intent = useIntent(deviceId, 'toggle:addOnly');
+  const on = intent?.showIntent ? intent.value : controls?.addOnly;
+  if (!on) return null;
   return (
-    <Group gap="xs" wrap="nowrap" className="house-notice" data-testid={`house-add-only-${deviceId}`}>
+    <Group gap="xs" wrap="nowrap" className="house-notice" data-testid={`house-add-only-${deviceId}`} data-intent={showsIntent(intent?.state) ? intent.state : undefined}>
       <Text size="xs" className="house-notice-text">{ADD_ONLY_COPY.onNotice}</Text>
       <Button
         size="xs"
         variant="default"
         className="house-action"
         data-testid={`house-add-only-off-${deviceId}`}
-        loading={busy}
-        onClick={async () => { setBusy(true); await addOnlyOff({ deviceId, name }); setBusy(false); }}
+        onClick={() => { addOnlyOff({ deviceId, name }); }}
       >
         Turn off
       </Button>

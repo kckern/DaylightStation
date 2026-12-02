@@ -148,6 +148,8 @@ export const mediaLog = {
   sessionControlCommand:  info('session-controls.command'),
   sessionControlResult:   info('session-controls.result'),
   sessionControlFailed:   warn('session-controls.failed'),
+  // A queued press a newer one replaced before it was sent (Ser).
+  sessionControlSuperseded: debug('session-controls.superseded'),
   sleepTimerChanged:      info('session-controls.sleep-timer'),
   countdownChanged:       info('session-controls.countdown'),
   endOfQueueResult:       info('session-controls.end-of-queue'),

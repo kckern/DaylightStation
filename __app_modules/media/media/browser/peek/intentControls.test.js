@@ -117,6 +117,10 @@ describe('CONTROL_SPECS: shuffle, repeat, the session toggles, sleep and end-of-
     expect(say(addOnly.words.contradicted, { screen })).toBe("Office didn't change Queue what others send");
   });
 
+  it('sleep reads a minutes timer with neither minutes nor seconds left as unknown', () => {
+    expect(CONTROL_SPECS.sleep.read({ controls: { sleepTimer: { mode: 'minutes' } } })).toBeUndefined();
+  });
+
   it('sleep reads mode + minutes and matches them within a minute; off is null', () => {
     const spec = CONTROL_SPECS.sleep;
     expect(spec.read({ controls: { sleepTimer: null } })).toBeNull();

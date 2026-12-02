@@ -69,7 +69,8 @@ export function sleepOf(timer) {
   if (timer.mode !== 'minutes') return undefined;
   const minutes = Number.isFinite(timer.minutes) ? timer.minutes
     : Number.isFinite(timer.remainingSeconds) ? Math.round(timer.remainingSeconds / 60) : null;
-  return { mode: 'minutes', minutes };
+  // Neither: nothing to compare, so it neither closes nor contradicts.
+  return minutes == null ? undefined : { mode: 'minutes', minutes };
 }
 
 /** Sleep's tolerance: the same mode, and for minutes within one minute. */

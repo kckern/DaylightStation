@@ -29,6 +29,7 @@ import { createFleetStore } from "../fleet/fleetStore.js";
 import { createAckRouter } from "../peek/ackRouter.js";
 import { createIntentStore } from "../peek/intent.js";
 import { createRemoteSessionController } from "../peek/RemoteSessionController.js";
+import mediaLog from "../logging/mediaLog.js";
 
 const T0 = Date.parse('2026-12-02T12:00:00.000Z');
 const iso = (ms) => new Date(ms).toISOString();
@@ -138,6 +139,20 @@ describe('Shuffle and Repeat (M17, M18)', () => {
 });
 
 describe('Stop after this one and Queue what others send (M22)', () => {
+  it('a press replaced in the queue before it was sent is logged superseded, never as a result', async () => {
+    mediaLog.sessionControlResult.mockClear();
+    mediaLog.sessionControlSuperseded?.mockClear?.();
+    render(<Providers><Menus /></Providers>);
+    const toggle = () => screen.getByTestId('stop-after-current');
+    fireEvent.click(toggle()); // sent: true
+    fireEvent.click(toggle()); // queued: false
+    fireEvent.click(toggle()); // replaces it: true, never sent false
+    await flush();
+    expect(mediaLog.sessionControlSuperseded).toHaveBeenCalledWith(expect.objectContaining({ target: 'office', action: 'setStopAfterCurrent', value: false }));
+    expect(mediaLog.sessionControlResult).not.toHaveBeenCalledWith(expect.objectContaining({ value: false }));
+    expect(mediaLog.sessionControlResult.mock.calls.filter(([e]) => e.action === 'setStopAfterCurrent')).toHaveLength(0);
+  });
+
   it('Stop after this one shows the check at once; a second tap sends the opposite', async () => {
     render(<Providers><Menus /></Providers>);
     const toggle = () => screen.getByTestId('stop-after-current');

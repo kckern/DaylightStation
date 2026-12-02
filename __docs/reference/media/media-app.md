@@ -260,7 +260,10 @@ send, words })`; adopting another control is that call plus its tolerance.
     `snapshot.controls.stopAfterCurrent` / `.addOnly`; equal). The check shows
     at once and the menu (held open) shows the asked state; a second tap sends
     the opposite of what shows. Words: "Office didn't change Stop after this
-    one".
+    one". The Devices row's "Queue what others send is on" notice
+    (`house/RowExtras.jsx` `AddOnlyNotice`) reads the same `toggle:addOnly`
+    intent: its Turn off hides the notice at once (it comes back if the screen
+    refuses), and the button is never disabled while it is pending.
   - **Sleep timer** (`sleep`: `{ mode: 'minutes', minutes }`, `{ mode:
     'atEnd' }`, or `null` for off, from `snapshot.controls.sleepTimer`; mode
     equal, minutes within ±1). While it is open the menu shows the asked timer
@@ -275,7 +278,13 @@ send, words })`; adopting another control is that call plus its tolerance.
   waits for another: the session runner no longer has a single `busy` slot,
   and Cancel on the next-episode countdown goes out while Play now is still
   in flight. Only Put it back keeps a per-action guard against a double send.
-  A refusal still also records the failure through the outcome system.
+  A refusal still also records the failure through the outcome system. A
+  queued press that a newer one replaced before it was sent logs
+  `session-controls.superseded`, not `session-controls.result`. This device's
+  own controls (the local session, no intents) run the same surfaces; they
+  differ only in no longer being disabled while a command settles, since the
+  shared `busy` guard is gone. Local commands apply synchronously, so a second
+  press acts on the state the first already set.
   Peek no longer predicts play/pause or locks Stop through `useStatusOverlay`
   (that hook stays for the playback-hub admin, and for Peek's Next/Prev until
   they move). Queue edits and the rest adopt the same store later.

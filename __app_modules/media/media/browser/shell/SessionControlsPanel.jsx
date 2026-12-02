@@ -105,6 +105,9 @@ export function useSessionControlRun(target, targetName = null) {
         reason: result.error ?? result.code ?? 'The screen did not confirm the change',
         targetId, targetName: isLocal ? null : targetName,
       });
+    } else if (!isLocal && result?.superseded) {
+      // Replaced in the Ser queue by a newer press: never sent, so no result.
+      mediaLog.sessionControlSuperseded({ target: targetId, action, ...(value !== undefined ? { value } : {}) });
     } else if (!isLocal) {
       mediaLog.sessionControlResult({ target: targetId, action, ok: true });
     }
