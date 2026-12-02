@@ -713,6 +713,19 @@ const Player = forwardRef(function Player(props, ref) {
     } catch { /* renderer cancellation is best-effort */ }
   }, []);
 
+  // The operation whose wait was last logged: a refusal is logged once per
+  // operation, not on every registration that retries it. Reasons:
+  // no-observer (one is required, none named), observer-gone (a named id is
+  // no longer subscribed), observer-not-ready (subscribed, has not acked).
+  const loggedWaitingOperationRef = useRef(null);
+  const logOperationWaiting = useCallback((pending, reason) => {
+    if (loggedWaitingOperationRef.current === pending.operationId) return;
+    loggedWaitingOperationRef.current = pending.operationId;
+    playbackLog('renderer-operation-waiting', {
+      reason, operationId: pending.operationId, source: pending.source ?? null,
+    }, { level: 'warn' });
+  }, []);
+
   const tryStartMountedRendererOperation = useCallback(() => {
     const pending = pendingRendererOperationRef.current;
     const registration = mountedMediaRegistrationRef.current;
@@ -727,7 +740,10 @@ const Player = forwardRef(function Player(props, ref) {
       || !Object.isFrozen(registration.rendererToken)) return false;
     if (typeof access?.beginMountedPlaybackOperation !== 'function'
       || access.getMediaEl?.() !== registration.node) return false;
-    if (pending.requireObserver && pending.requiredObserverIds.length === 0) return false;
+    if (pending.requireObserver && pending.requiredObserverIds.length === 0) {
+      logOperationWaiting(pending, 'no-observer');
+      return false;
+    }
 
     const binding = Object.freeze({
       operationId: pending.operationId,
@@ -738,20 +754,28 @@ const Player = forwardRef(function Player(props, ref) {
     });
     for (const observerId of pending.requiredObserverIds) {
       const observer = mountedOperationObserversRef.current.get(observerId);
-      if (typeof observer !== 'function') return false;
+      // The id is no longer subscribed: the observer went away.
+      if (typeof observer !== 'function') { logOperationWaiting(pending, 'observer-gone'); return false; }
       let ack = null;
-      try { ack = observer(binding); } catch { return false; }
+      try { ack = observer(binding); } catch { logOperationWaiting(pending, 'observer-not-ready'); return false; }
       if (!ack || ack.ready !== true
         || ack.operationId !== binding.operationId
         || ack.node !== binding.node
         || ack.resolvedGeneration !== binding.resolvedGeneration
-        || ack.rendererToken !== binding.rendererToken) return false;
+        || ack.rendererToken !== binding.rendererToken) {
+        logOperationWaiting(pending, 'observer-not-ready');
+        return false;
+      }
     }
 
     registration.operationProof = pending.requiredObserverIds.length > 0;
 
     pending.started = true;
     pending.rendererToken = registration.rendererToken;
+    // Close the waiting line: an operation logged as waiting says when it started.
+    if (loggedWaitingOperationRef.current === pending.operationId) {
+      playbackLog('renderer-operation-started', { operationId: pending.operationId, waited: true }, { level: 'info' });
+    }
     try {
       const result = access.beginMountedPlaybackOperation(registration.rendererToken);
       if (result && typeof result.catch === 'function') {
@@ -770,7 +794,7 @@ const Player = forwardRef(function Player(props, ref) {
       return false;
     }
     return true;
-  }, []);
+  }, [logOperationWaiting]);
 
   const computeRemountDelayMs = useCallback((attempt = 1) => {
     const normalizedAttempt = Math.max(1, attempt);
@@ -1293,7 +1317,11 @@ const Player = forwardRef(function Player(props, ref) {
         && currentPending.targetSeconds === targetSeconds
         && currentPending.autoplay === autoplay
         && currentPending.format === format
-        && currentPending.requireObserver === requireObserver;
+        // Before it starts, a repeat may name an observer the first delivery
+        // could not (a session bridge in its instance-swap window); the
+        // repeat joins it and the operation then waits for that observer
+        // (beginRendererBoundary merges). Once started, the rule is fixed.
+        && (!currentPending.started || currentPending.requireObserver === requireObserver);
       const addsObserverAfterStart = currentPending.started
         && requiredObserverIds.some((observerId) => !currentPending.requiredObserverIds.includes(observerId));
       if (!sameExecution || addsObserverAfterStart) {
@@ -1328,6 +1356,9 @@ const Player = forwardRef(function Player(props, ref) {
           ...currentPending.requiredObserverIds,
           ...requiredObserverIds,
         ])];
+        // The stricter rule wins: a repeat never releases an observer an
+        // earlier delivery required.
+        currentPending.requireObserver = currentPending.requireObserver || requireObserver;
       }
       tryStartMountedRendererOperation();
       return { ok: true, operationId, duplicate: true };
@@ -1354,6 +1385,7 @@ const Player = forwardRef(function Player(props, ref) {
       format,
       requiredObserverIds,
       requireObserver,
+      source: request.source ?? 'owner',
       baselineNode: mounted?.node ?? null,
       baselineGeneration: mounted?.resolvedGeneration ?? mountedMediaGenerationRef.current,
       cancelled: false,
@@ -2609,12 +2641,28 @@ const Player = forwardRef(function Player(props, ref) {
     // its live edge, with no renderer boundary or start seek, as a local
     // adoption does (PlayerBridge). The boundary refuses live by design.
     const adoptsLive = adoptedCurrent?.isLive === true || adopted.currentItem?.isLive === true;
+    // Which observers must ack the new renderer before its operation starts.
+    // A caller that names them (the session bridge) is taken as given; a
+    // local caller (the held card's Lower quality, the quality ladder) names
+    // none, so the Player's own subscribers count, as at the repeat restart
+    // and Stop then Play boundaries. With no observer at all the operation
+    // starts its own seek; a caller may still insist on one
+    // (`requireObserver: true`, a handoff) and then fails closed without it.
+    // Before this the operation waited for an observer nobody supplied and
+    // the 480p stream played from 0:00 (garage-tv 2026-12-01, plex:696320
+    // held at 1743.6 s).
+    const observerIds = Array.isArray(options.requiredObserverIds)
+      ? options.requiredObserverIds
+      : [...mountedOperationObserversRef.current.keys()];
     const boundaryRequest = adoptedCurrent?.contentId == null || adoptsLive ? null : {
       operationId: options.operationId ?? options.transferId,
       expectedContentId: adoptedCurrent.contentId,
       targetSeconds: adopted.position,
       autoplay: options.autoplay !== false,
-      requiredObserverIds: options.requiredObserverIds,
+      requiredObserverIds: observerIds,
+      requireObserver: typeof options.requireObserver === 'boolean'
+        ? options.requireObserver
+        : observerIds.length > 0,
       source: 'legacy-adoption',
       target: options.reason === 'recovery-quality' ? options.target : undefined,
       format: adoptedCurrent.format,
@@ -2672,9 +2720,18 @@ const Player = forwardRef(function Player(props, ref) {
     const native = _getMediaElFallback();
     const paused = overlayProps?.userIntent === 'paused'
       || (overlayProps?.userIntent == null && playbackMetrics.pauseIntent !== 'system' && playbackMetrics.isPaused === true);
+    // Where the new stream starts: the element's own clock when it maps to
+    // content seconds, else the last reported position, else the item's
+    // explicit start. Logged so a resume at the wrong place shows its source.
+    const nativePosition = readContentPosition(native?.currentTime, effectiveMeta?.contentTimeline);
+    const position = nativePosition
+      ?? (playbackMetrics.seconds > 0 ? playbackMetrics.seconds : explicitStartSeconds ?? 0);
+    const positionSource = nativePosition != null ? 'native'
+      : playbackMetrics.seconds > 0 ? 'metrics'
+        : explicitStartSeconds != null ? 'explicit' : 'none';
+    playbackLog('quality-change-position', { reason, position, source: positionSource, paused }, { level: 'info' });
     const snapshot = { sessionId: playerInstanceId, currentItem: item, queue: ownedQueue,
-      position: readContentPosition(native?.currentTime, effectiveMeta?.contentTimeline)
-        ?? (playbackMetrics.seconds > 0 ? playbackMetrics.seconds : explicitStartSeconds ?? 0),
+      position,
       state: paused ? 'paused' : 'playing',
       config: { shuffle: shuffleOn, repeat: repeatMode, shader: effectiveShader,
         volume: sessionVolume * 100, playbackRate: sessionPlaybackRate },

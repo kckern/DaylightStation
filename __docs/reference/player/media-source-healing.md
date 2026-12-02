@@ -197,7 +197,8 @@ on the same owner visit, queue and confirmed position. The held overlay offers
 focusable Retry, Quality and manual Skip. Retry calls the existing owner's
 transport recovery action, preserves deliberate pause and rolling accounting,
 and displays any rolling-cap delay. Quality opens the existing quality UI and
-adopts the changed snapshot. A held report or renderer clear cannot advance the
+adopts the changed snapshot, resuming at the held position (see
+[Where a quality change resumes](playback-quality.md#where-a-quality-change-resumes)). A held report or renderer clear cannot advance the
 queue. Audio/live/continuous terminal policy and the excluded audio storm guard
 remain unchanged. Backend healing and the existing polling cadence are preserved.
 

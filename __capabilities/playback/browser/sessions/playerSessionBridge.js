@@ -745,9 +745,14 @@ export function createPlayerSessionBridge({
     },
     adoptAndBeginHandoffStart({ operationId, snapshot, targetSeconds }) {
       // A moved play continues someone's play: its context says `resumed`.
+      // The handoff's start is proven by this bridge's observer. In the
+      // instance-swap window there is no subscription yet (no observer ids);
+      // the operation must then wait, not start, or the handoff executor
+      // times out while this screen plays alongside the source.
       const adopted = this.adopt({ ...withCurrentInitiation(snapshot, 'resumed'), position: targetSeconds }, {
         operationId,
         autoplay: snapshot.state !== 'paused',
+        requireObserver: true,
       });
       return adopted?.ok ? { ok: true, operationId } : adopted;
     },

@@ -684,8 +684,30 @@ describe('createPlayerSessionBridge', () => {
     })).toEqual({ ok: true, operationId: 'paused-start' });
     expect(adoptSessionSnapshot).toHaveBeenCalledWith(
       { state: 'paused', position: 17 },
-      expect.objectContaining({ operationId: 'paused-start', autoplay: false }),
+      expect.objectContaining({ operationId: 'paused-start', autoplay: false, requiredObserverIds: ['observer'], requireObserver: true }),
     );
+    bridge.stop();
+  });
+
+  it('a handoff insists on its observer even in the instance-swap window; a plain adopt does not', () => {
+    const adoptSessionSnapshot = vi.fn(() => ({ ok: true }));
+    // No subscribeMountedMediaOperations: the bridge holds no subscription for
+    // this handle, so it names no observer ids.
+    const handle = {
+      ...makeHandle({ el: makeMediaEl({ paused: true }), meta: { contentId: 'plex:a', format: 'video' } }),
+      getPlayerInstanceId: () => 'swap-player',
+      getPlaybackIdentity: () => ({ ownerInstanceId: 'owner', playbackRevision: 1, queueRevision: 1 }),
+      adoptSessionSnapshot,
+    };
+    const bridge = startBridge(() => handle);
+    bridge.queueController.adoptAndBeginHandoffStart({
+      operationId: 'move', snapshot: { state: 'playing', position: 30 }, targetSeconds: 30,
+    });
+    // Starting here would play on both screens while the handoff times out.
+    expect(adoptSessionSnapshot.mock.calls[0][1]).toMatchObject({ requiredObserverIds: [], requireObserver: true });
+    bridge.queueController.adopt({ state: 'playing', position: 0 }, { operationId: 'send' });
+    expect(adoptSessionSnapshot.mock.calls[1][1].requiredObserverIds).toEqual([]);
+    expect(adoptSessionSnapshot.mock.calls[1][1].requireObserver).toBeUndefined();
     bridge.stop();
   });
 
