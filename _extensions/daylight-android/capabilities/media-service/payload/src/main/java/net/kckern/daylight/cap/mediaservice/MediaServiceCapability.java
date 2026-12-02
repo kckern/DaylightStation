@@ -315,6 +315,7 @@ public final class MediaServiceCapability implements Capability {
             for (JSONObject body : pending().waiting()) pending().sent(body.optString("assetId"));
         }
         announceIdentity();
+        sweepKeptTextTmp();
         // Progress kept while offline goes out as soon as the payload runs with a backend.
         ExecutorService w0 = worker;
         if (w0 != null) w0.execute(this::flushPending);
@@ -643,6 +644,12 @@ public final class MediaServiceCapability implements Capability {
         return textKeeper;
     }
 
+    /** A kept text half-written when the process died ({@code .tmp}) is removed, on the text keeper's thread. */
+    private void sweepKeptTextTmp() {
+        try { textKeeper().execute(() -> keptText().sweep()); }
+        catch (java.util.concurrent.RejectedExecutionException stopping) { /* the next start */ }
+    }
+
     /** The text keeping asked so far has run (tests). */
     void awaitKeptTexts() throws Exception {
         textKeeper().submit(() -> { }).get(30, java.util.concurrent.TimeUnit.SECONDS);
@@ -652,8 +659,8 @@ public final class MediaServiceCapability implements Capability {
      * Keeps the text of each text item in a kept collection's {@code tracks} (spec 6.1), in the
      * background. Each is asked of home with the kept copy's ETag (If-None-Match): a 304 keeps it,
      * a new answer replaces it (the ETag changes with the text or its timing, unlike {@code rev}).
-     * A failure, or home having no text now, leaves what is kept as it was; unreachable stops
-     * the pass (the next sync asks again).
+     * A refusal, or home having no text now, leaves what is kept as it was and the next item is
+     * asked; unreachable stops the pass (the next sync asks again).
      */
     private void keepTexts(JSONArray tracks) {
         List<String> ids = new ArrayList<>();
@@ -676,8 +683,14 @@ public final class MediaServiceCapability implements Capability {
                 MediaApi.TextReply r = api.text(id, tag.isEmpty() ? null : tag);
                 health.answered();
                 if (r == null || r.text == null) { same++; continue; }   // 304, or no text now: what is kept stays
+                // Removed while its text was on the way: no text is kept for what no keep holds.
+                if (kept().holding(id) == null) continue;
                 keptText().write(id, r.text, r.etag, clock.getAsLong());
                 written++;
+            } catch (MediaApi.Refused refused) {
+                // Home answered for this one (none, or failed on it): the others are still asked.
+                if (refused.status >= 500) health.failed(clock.getAsLong());
+                failed++;
             } catch (java.io.IOException unreachable) {
                 health.failed(clock.getAsLong());
                 failed++;
@@ -1376,6 +1389,7 @@ public final class MediaServiceCapability implements Capability {
         boolean auto = "keep".equals(mode) && request.optBoolean("auto", false);
         JSONObject existing = kept().tombstoned(cid) ? null : kept().get(cid);
         if (auto && existing != null && !KeptCollections.auto(existing)) {
+            keepTexts(existing.optJSONArray("tracks"));
             return new Outcome(200, keepAnswer(cid, existing.optString("title"), existing.optString("art", null),
                     existing.optJSONArray("tracks"), false, existing.optString("kind")).put("manual", true));
         }
@@ -1385,7 +1399,8 @@ public final class MediaServiceCapability implements Capability {
         if (!manualOnly.isEmpty() && "keep".equals(mode) && existing != null) {
             List<String> had = KeptCollections.only(existing);
             if (had.isEmpty()) {
-                // Already kept whole: nothing narrower to do.
+                // Already kept whole: nothing narrower to do (its texts are asked again all the same).
+                keepTexts(existing.optJSONArray("tracks"));
                 return new Outcome(200, keepAnswer(cid, existing.optString("title"), existing.optString("art", null),
                         existing.optJSONArray("tracks"), false, existing.optString("kind")));
             }
@@ -1485,6 +1500,7 @@ public final class MediaServiceCapability implements Capability {
             if (had > 0 && dropped.size() > had * MAX_RELEASE_SHARE) {
                 // Half a list gone at once is more likely a short answer than an edit: keep it all.
                 if (core != null) core.shell().note("MEDIA", "keep: download.release_refused (" + dropped.size() + " of " + had + ")");
+                keepTexts(before.optJSONArray("tracks"));
                 return new Outcome(200, keepAnswer(cid, title, art, before.optJSONArray("tracks"), cut, kind)
                         .put("releaseRefused", dropped.size()));
             }

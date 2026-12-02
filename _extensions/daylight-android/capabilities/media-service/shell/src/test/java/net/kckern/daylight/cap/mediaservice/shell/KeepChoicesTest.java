@@ -117,4 +117,17 @@ public class KeepChoicesTest {
         assertEquals("Keep the playlist", KeepChoices.textWords("list", "hymn", ""));
         assertFalse("one choice keeps at once", KeepChoices.asks(KeepChoices.ofText("hymn", "", ""), false));
     }
+
+    /** A hymn played from home's hymnal (a text: list) never offers the playlist: it would keep every hymn. */
+    @Test public void aHymnFromTheHymnalOffersOnlyItself() {
+        assertEquals(Collections.singletonList("track"), KeepChoices.ofText("hymn", "", "text:hymn"));
+        assertEquals(Collections.singletonList("track"), KeepChoices.ofText("hymn", "", "text:hymn/favourites"));
+    }
+
+    /** Only a book's list is a scripture whole: a volume (text:scripture/bom) never is. */
+    @Test public void aVolumeIsNeverTheWholeOfAChapter() {
+        assertEquals("", KeepChoices.textWhole("scripture", "readalong:scripture/bom/sebom/31103", "text:scripture/bom"));
+        assertEquals("", KeepChoices.textWhole("scripture", "readalong:scripture/bom/sebom/31103", "text:scripture/bom/alma/x"));
+        assertEquals("text:scripture/dc/dc", KeepChoices.textWhole("scripture", "readalong:scripture/dc/rex/1", "text:scripture/dc/dc"));
+    }
 }

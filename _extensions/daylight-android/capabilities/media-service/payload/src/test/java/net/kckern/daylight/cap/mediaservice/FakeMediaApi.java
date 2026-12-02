@@ -169,6 +169,8 @@ class FakeMediaApi implements MediaApi {
     final Map<String, Long> delayMs = new java.util.concurrent.ConcurrentHashMap<>();
     /** Ids whose text route answers like a home older than the route. */
     final java.util.Set<String> routeMissing = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** A status the text route refuses with, by id (502: home failed on that one). */
+    final Map<String, Integer> textStatus = new java.util.concurrent.ConcurrentHashMap<>();
     /** The ETag the text route sends, by id (none when absent). */
     final Map<String, String> textEtags = new java.util.concurrent.ConcurrentHashMap<>();
     /** The If-None-Match each text call carried, in order ("" for none). */
@@ -196,6 +198,8 @@ class FakeMediaApi implements MediaApi {
         delay(call);
         if (down) throw new IOException("no route to host");
         if (routeMissing.contains(contentId)) throw new Refused("text", 404, true, "");
+        Integer status = textStatus.get(contentId);
+        if (status != null) throw new Refused("text", status);
         String body = responses.get(call);
         if ("none".equals(body)) return null;
         if (body == null) throw new Refused("text", 404, false, "");

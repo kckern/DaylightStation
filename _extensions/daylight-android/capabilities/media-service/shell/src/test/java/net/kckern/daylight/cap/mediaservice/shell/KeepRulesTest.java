@@ -167,4 +167,13 @@ public class KeepRulesTest {
         assertEquals("v2", KeepRules.recordedVersion("track:plex:1@v2"));
         assertEquals("", KeepRules.recordedVersion("track:plex:1"));
     }
+
+    /** A failed sound download over a talk's mp4 is retried under the sound's own key, never the mp4's. */
+    @Test public void aFailedSoundIsRetriedUnderItsOwnKey() {
+        String mp4Key = "track:talk:ldsgc/ldsgc202510/12", sound = mp4Key + "@" + KeepRules.SOUND_MARK;
+        java.util.Set<String> failed = new java.util.HashSet<>(Collections.singletonList(sound));
+        assertEquals(sound, KeepRules.retryKey(failed, mp4Key, java.util.Arrays.asList(mp4Key, sound)));
+        assertEquals("the kept copy itself failed", mp4Key, KeepRules.retryKey(Collections.singleton(mp4Key), mp4Key, Collections.singletonList(mp4Key)));
+        assertEquals("", KeepRules.retryKey(Collections.<String>emptySet(), mp4Key, java.util.Arrays.asList(mp4Key, sound)));
+    }
 }

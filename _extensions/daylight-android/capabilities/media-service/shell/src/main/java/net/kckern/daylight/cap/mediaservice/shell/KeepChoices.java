@@ -48,10 +48,15 @@ final class KeepChoices {
      */
     static List<String> ofText(String textKind, String wholeId, String playlistId) {
         if ("hymn".equals(textKind)) {
-            return playlistId != null && playlistId.contains(":") ? Arrays.asList(TRACK, LIST) : Collections.singletonList(TRACK);
+            // home's hymnal (a text: list) is never "the playlist": it would keep every hymn
+            boolean playlist = playlistId != null && playlistId.contains(":") && !playlistId.startsWith("text:");
+            return playlist ? Arrays.asList(TRACK, LIST) : Collections.singletonList(TRACK);
         }
         return wholeId != null && !wholeId.isEmpty() ? Arrays.asList(TRACK, ALBUM) : Collections.singletonList(TRACK);
     }
+
+    /** A scripture book's list: {@code text:scripture/<vol>/<book>}, never a volume or anything deeper. */
+    private static final java.util.regex.Pattern BOOK_LIST = java.util.regex.Pattern.compile("^text:scripture/[^/]+/[^/]+$");
 
     /** A text item's row words: "Keep this chapter" · "Keep Alma" · "Keep October 2025" · "Keep the collection" · "Keep the playlist". */
     static String textWords(String choice, String textKind, String wholeName) {
@@ -70,7 +75,7 @@ final class KeepChoices {
      */
     static String textWhole(String textKind, String mediaId, String listId) {
         switch (textKind == null ? "" : textKind) {
-            case "scripture": return listId != null && listId.startsWith("text:scripture/") ? listId : "";
+            case "scripture": return listId != null && BOOK_LIST.matcher(listId).matches() ? listId : "";
             case "talk":
             case "poem": return TextRows.container(mediaId);
             default: return "";

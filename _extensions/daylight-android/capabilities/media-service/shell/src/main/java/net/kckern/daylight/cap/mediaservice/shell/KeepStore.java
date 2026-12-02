@@ -1147,8 +1147,12 @@ final class KeepStore {
                     JSONArray tracks = fresh.optJSONArray("tracks");
                     for (int i = 0; tracks != null && i < tracks.length(); i++) {
                         JSONObject t = tracks.getJSONObject(i);
-                        String key = keyFor(t.optString("id"));
-                        if (!retryDue.contains(key)) continue;
+                        String cur = keyFor(t.optString("id"));
+                        List<String> keys = new ArrayList<>();
+                        for (Map.Entry<String, String> r : replacing.entrySet()) if (cur.equals(r.getValue())) keys.add(r.getKey());
+                        keys.add(cur);
+                        String key = KeepRules.retryKey(retryDue, cur, keys);
+                        if (key.isEmpty()) continue;
                         prefs.edit().putBoolean("reresolved." + key, true).apply();
                         fetchAgain(key, t.optString("url"), prefs.getString("reason." + key, ""));
                     }

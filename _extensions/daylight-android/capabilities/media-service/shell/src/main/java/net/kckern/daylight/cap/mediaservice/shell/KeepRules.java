@@ -179,6 +179,16 @@ final class KeepRules {
 
     private static boolean isSound(String url) { return !TalkStage.pictureUrl(url).isEmpty(); }
 
+    /**
+     * The download of a kept track to retry: the first of its {@code keys} (the copy replacing it,
+     * then the copy played) that is due a retry, "" for none. A talk's sound fetched beside its mp4
+     * is retried under its own key; the mp4 is left as it is.
+     */
+    static String retryKey(java.util.Set<String> retryDue, String playKey, java.util.List<String> keys) {
+        for (String k : keys) if (k != null && retryDue.contains(k)) return k;
+        return "";
+    }
+
     /** The version a new copy's key records once it is the copy played: its file version, without the sound mark. */
     static String recordedVersion(String key) {
         int at = key == null ? -1 : key.indexOf('@');

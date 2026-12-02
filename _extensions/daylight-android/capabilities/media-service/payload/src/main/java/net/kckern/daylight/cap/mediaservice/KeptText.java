@@ -61,6 +61,14 @@ final class KeptText {
         }
     }
 
+    /** Removes {@code .tmp} files a write left when the process died before its rename; answers how many. */
+    synchronized int sweep() {
+        File[] stray = dir.listFiles((d, n) -> n.endsWith(".tmp"));
+        int gone = 0;
+        if (stray != null) for (File f : stray) if (f.delete()) gone++;
+        return gone;
+    }
+
     /** The bytes the track's kept text takes on the phone (0 when none): the kept size line counts it. */
     long bytes(String trackId) {
         if (!ContentId.valid(trackId)) return 0;

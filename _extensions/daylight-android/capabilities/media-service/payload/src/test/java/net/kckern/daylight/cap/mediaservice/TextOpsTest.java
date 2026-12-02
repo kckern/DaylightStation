@@ -651,4 +651,67 @@ public class TextOpsTest {
         assertFalse(t.has("picture"));
         assertEquals("audio/mp4", t.getString("mime"));
     }
+
+    /** A text home refuses (404, or a 502 on one talk) never stops the others' texts; only unreachable does. */
+    @Test public void aRefusedTextNeverStopsTheRestOfTheKeep() throws Exception {
+        talksQueued();
+        api.responses.remove("text " + TALK);   // 404
+        keepOp("c:" + CONF, "keep");
+        cap.awaitKeptTexts();
+        assertNull(cap.keptText().read(TALK));
+        assertNotNull("the next talk's text is kept", cap.keptText().read(TALK2));
+        assertFalse("a 404 is an answer, not home down", cap.health.down(now));
+    }
+
+    @Test public void aFailingTextOnOneTalkStillKeepsTheNext() throws Exception {
+        talksQueued();
+        api.textStatus.put(TALK, 502);
+        keepOp("c:" + CONF, "keep");
+        cap.awaitKeptTexts();
+        assertNull(cap.keptText().read(TALK));
+        assertNotNull(cap.keptText().read(TALK2));
+    }
+
+    /** A keep removed while its texts were being fetched leaves no text behind. */
+    @Test public void noTextIsWrittenForATrackNoKeepHolds() throws Exception {
+        talksQueued();
+        api.delayMs.put("text " + TALK, 300L);
+        keepOp(TALK, "keep");
+        call(new JSONObject().put("op", "unkeep").put("id", TALK));
+        cap.awaitKeptTexts();
+        assertNull(cap.keptText().read(TALK));
+    }
+
+    /** Already kept whole, or a re-sync whose release was refused: the texts are revalidated all the same. */
+    @Test public void theEarlyAnswersOfAKeepStillRevalidateTheTexts() throws Exception {
+        talksQueued();
+        keepOp(TALK, "keep");
+        cap.awaitKeptTexts();
+        api.textEtags.put(TALK, "\"e2\"");
+        api.responses.put("text " + TALK, TEXT.replace("\"r1\"", "\"r2\""));
+        // A scoped keep of what is kept whole answers early.
+        call(new JSONObject().put("op", "keep").put("id", "p:" + TALK).put("mode", "keep").put("only", new JSONArray().put(TALK)));
+        cap.awaitKeptTexts();
+        assertEquals("\"e2\"", cap.keptText().read(TALK).getString("etag"));
+        // A re-sync that would drop more than half of a list keeps it all, and its texts are asked.
+        keepOp("c:" + CONF, "keep");
+        cap.awaitKeptTexts();
+        api.textEtags.put(TALK2, "\"f2\"");
+        api.responses.put("queue " + CONF, new JSONObject().put("items", new JSONArray()
+                .put(talkItem("talk:ldsgc/ldsgc202510/14"))).toString());
+        JSONObject r = keepOp("c:" + CONF, "refresh");
+        assertTrue(r.toString(), r.optInt("releaseRefused", 0) > 0);
+        cap.awaitKeptTexts();
+        assertEquals("\"f2\"", cap.keptText().read(TALK2).getString("etag"));
+    }
+
+    @Test public void leftoverTmpFilesAreSweptOnStart() throws Exception {
+        File dir = cap.keptText().fileFor(TALK).getParentFile();
+        dir.mkdirs();
+        File stray = new File(dir, KeptCollections.fileName(TALK) + ".tmp");
+        Files.write(stray.toPath(), "{".getBytes(StandardCharsets.UTF_8));
+        cap.start();
+        cap.awaitKeptTexts();
+        assertFalse(stray.exists());
+    }
 }
