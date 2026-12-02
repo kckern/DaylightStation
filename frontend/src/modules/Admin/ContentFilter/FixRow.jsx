@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NUDGE_SEC } from './useReviewKeys.js';
 import { Button } from '@mantine/core';
+import { Button as DsButton } from '../../../lib/ui/Button.jsx';
 import { IconArrowBackUp, IconChevronDown, IconMinus, IconPlus, IconRestore } from '@tabler/icons-react';
 import { fineTimecode } from './TimingStrip.jsx';
 import { EffectMenu, blurCaption, isCurrentEffect } from './EffectMenu.jsx';
@@ -70,11 +71,11 @@ export function FixRow({ open = false, row = null, span = [0, 0], activeEdge = 0
             <span key={name} className="cf-fix__edge">
               <Button size="compact-sm" variant="default" className="cf-fix__step" disabled={stepOff} aria-label={`${name} 50 ms earlier`}
                 onClick={() => { onActiveEdge(edge); onNudge(edge, -NUDGE_SEC); }}><IconMinus size={14} aria-hidden="true" /></Button>
-              <button type="button" className="cf-fix__chip" aria-pressed={activeEdge === edge} onClick={() => onActiveEdge(edge)}
+              <DsButton bare className="cf-fix__chip" aria-pressed={activeEdge === edge} onClick={() => onActiveEdge(edge)}
                 title={`${name} edge: , and . nudge it`}>
                 <span className="cf-fix__chip-name">{name}</span>
                 <span className="cf-fix__time">{fineTimecode(span[edge])}</span>
-              </button>
+              </DsButton>
               <Button size="compact-sm" variant="default" className="cf-fix__step" disabled={stepOff} aria-label={`${name} 50 ms later`}
                 onClick={() => { onActiveEdge(edge); onNudge(edge, NUDGE_SEC); }}><IconPlus size={14} aria-hidden="true" /></Button>
             </span>
