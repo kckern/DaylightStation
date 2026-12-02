@@ -250,7 +250,7 @@ export default function OfficeSheetMusic({
     if (id === 'leave') { onDeactivate?.('menu-leave'); return; }
     drillAction(id)?.onSelect?.();
   }, [logger, scoreId, backToPieces, onDeactivate, drillAction]);
-  const claim = useMemo(() => musicClaim({ menuOpen, edges }), [menuOpen, edges]);
+  const claim = useMemo(() => musicClaim({ menuOpen, edges, held: activeNotes }), [menuOpen, edges, activeNotes]);
   // The menu's passage map row: Learn draws the piece's passages into it while the menu is open in a piece.
   const [menuMapEl, setMenuMapEl] = useState(null);
 
@@ -302,7 +302,7 @@ export default function OfficeSheetMusic({
           {scoreId && (
             <ActivePianoProvider pianoId="office" basePath="/" config={config}>
               <PianoUserContext.Provider value={userValue}>
-                <OfficeMidiProvider activeNotes={activeNotes} subscribe={subscribe} subscribeRaw={subscribeRaw} claimed={claim}>
+                <OfficeMidiProvider activeNotes={activeNotes} subscribe={subscribe} subscribeRaw={subscribeRaw} claimed={claim} edges={edges}>
                   <PianoPlaybackProvider>
                     <IsolatedMemoryRouter>
                       <div className="office-sheet-music__learn">

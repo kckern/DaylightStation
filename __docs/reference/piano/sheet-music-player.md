@@ -2178,7 +2178,15 @@ piece, a result, the "who is practising" row. A hold ring says the hold is count
   and highest keys for the menu" (`ExerciseRun` `exitHint`).
   `OfficeMidiProvider` claims every key and the pedal away from the music (`musicClaim`), and a key
   still held when the menu closes stays out of the music until it is released.
-- **The two edge keys never reach a take**, at its start or in it: they are claimed always.
+- **An edge key alone is music; the two together are not.** A score may ask for the board's lowest
+  or highest note (E1 under a left-hand line), so `musicClaim` claims the edge keys only while BOTH
+  are down. The held-note map follows that rule (`visibleNotes`), and so do the note events: one
+  shared upstream subscription runs every event through `createEdgeGate`, which tracks the edge keys
+  from the events themselves so the second edge is caught on its own note-on. When it lands, both
+  edges stay out of the music until each is released (a finger still resting on one after the other
+  lets go is not a fresh note), and a first edge that already reached the take as a note gets a
+  note-off (`synthetic: 'edge-hold'`): that one press is graded like any other note. Until
+  2026-12-02 the edges were claimed always, which left every E1 or G7 in a score unplayable.
 - **Closing it gives every key back to the music.** Resume continues the same take; it never starts
   a new one.
 - **The hold again closes Sheet Music** (the same as Leave), and the ring says so: `HOLD TO CLOSE

@@ -2,8 +2,9 @@
 //
 // In Sheet Music on the office screen this is the one gesture that is not
 // music: held 2 s it opens the menu. The two edge keys come from the office
-// keyboard's configured range (E1 and G7 on the 76-key board), and the host
-// keeps them from ever reaching a take as notes.
+// keyboard's configured range (E1 and G7 on the 76-key board). Each is music on
+// its own; the host keeps them out of a take only while both are held
+// (`musicClaim` in OfficeMidiProvider).
 import { useEffect, useRef, useState } from 'react';
 
 const EMPTY = new Map();
