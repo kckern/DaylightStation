@@ -1204,13 +1204,15 @@ off; the flag is an ordinary review mark with extra fields, written through the 
   redo that waits for the next refine; nothing is re-enabled (a rehearsal flag never takes the `reenabled` path).
 - **`prior`.** The mark the flag replaced (an approve, an earlier ruling), or null. Flagging a part that is
   already TV-flagged keeps the first `prior`.
-- **Withdraw on flag.** A rehearsal flag on a film with a parent sign-off withdraws it at once: certification
-  drops from `parent` to `machine` and the mark records `withdrew: { parent, machineAt }` (`content-filter.signoff.withdrawn`,
-  reason `rehearsal-flag`). Only a rehearsal flag does this; a flag on a film already at machine level withdraws nothing.
-- **Undo.** `DELETE ?source=rehearsal` on a TV-flagged mark puts `prior` back, and restores the parent sign-off
-  only when the film is still at machine level with the same machine certification (`machine.at` equals
-  `withdrew.machineAt`). A refine or a new sign-off in between means nothing is restored. Nothing the flag applied
-  is reverted.
+- **Withdraw on flag.** Every rehearsal flag on a film with a standing parent sign-off withdraws it at once, including a
+  re-flag of an already TV-flagged part: certification drops from `parent` to `machine` and the mark records
+  `withdrew: { parent, machineAt }` (`content-filter.signoff.withdrawn`, reason `rehearsal-flag`). Write order: the
+  certification is saved first, then the mark. If the second write fails the approval stays withdrawn with no mark
+  behind it: re-approve the film. A flag on a film already at machine level withdraws nothing.
+- **Undo.** `DELETE ?source=rehearsal` on a TV-flagged mark puts `prior` back. It restores the parent sign-off only
+  when the certification's machine stamp is present and unchanged (`machine.at` equals `withdrew.machineAt`) and no
+  other TV flag is open. Whenever identity is uncertain (stamp missing, refine or new sign-off in between) the
+  approval stays withdrawn. Nothing the flag applied is reverted.
 - **The grown-up gate.** The remote's flag and its undo (`DELETE ...?source=rehearsal`) need a token user: 401 `Sign in to flag`
   without one, 403 `Only a grown-up can flag` unless a role is parent, guardian, admin, sysadmin or owner (`isGrownUp`,
   `contentFilter.mjs`). LAN trust (`req.roles` with no user) does not count. `by` comes from the token (`sub`), never the body.
@@ -1218,6 +1220,10 @@ off; the flag is an ordinary review mark with extra fields, written through the 
   mark is no longer a TV flag. A workshop undo of a TV flag (no `?source`) is ungated, like any workshop verdict.
 - **Approval returns with the last flag.** Several TV flags can be open at once. Undoing one hands the withdrawn sign-off
   (`withdrew`) on to another open flag; the approval is restored only when the last open TV flag is undone.
+- **Workshop display.** A TV-flagged part reads "Flagged on TV (<screen name>)" in its tooltip (the raw device id when the
+  screen has no name) and sorts first. The legend line reads "Flagged on TV: a grown-up flagged its timing during a TV
+  rehearsal". On a phone (under 420 px) a row with a text status wraps it under the label; a check mark stays inline.
+- **Runbook.** Readiness check and the flag round-trip: [content-filter-tv-rehearsal.md](../../runbooks/content-filter-tv-rehearsal.md).
 - **Review payload.** `tvFlags` counts TV-flagged parts; they are not counted in the other `redo`s, and `redo`
   (and `rowsOpen`) include them. While any exist, the first line of `missing` is "N part(s) flagged on TV", so
   sign-off is not ready. `copyPart` is the copy (Plex part id) the household's times were measured on

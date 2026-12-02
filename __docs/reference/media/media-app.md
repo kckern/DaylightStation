@@ -2373,6 +2373,9 @@ panel shows only while `filter.on` is true and `filter.contentId` is the same ti
 - **Reads.** One review read per film (and on **Reload the list**), never a poll; failure shows **Try again**.
   Log events: `content_filter.rehearsal.opened`, `.jump`, `.checked`, `.flagged`, `.unflagged`, `.flag-failed`,
   `.load-failed` (app `media`); the screen logs `content-filter.screen-state.published`.
+- **Before family viewing.** A read-only readiness CLI and the flag round-trip are in
+  [content-filter-tv-rehearsal.md](../../runbooks/content-filter-tv-rehearsal.md). A flag withdraws a standing parent approval;
+  undo restores it only when the certification stamp is unchanged and no other TV flag is open.
 
 ### Remote control feels local
 
