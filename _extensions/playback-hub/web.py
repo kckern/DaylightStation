@@ -178,19 +178,39 @@ def mpv_command(sock_path, cmd):
         s.connect(str(sock_path))
         payload = json.dumps({"command": cmd}) + "\n"
         s.sendall(payload.encode())
+        # mpv sends events (`{"event": ...}`) to every client, so the first
+        # line on a fresh connection can be an event rather than the reply.
+        # Reading that line as the answer made a property look unset at random
+        # (a slot reporting nothing playing while it played). The reply is the
+        # first line without an "event" key.
         data = b""
         while True:
+            while b"\n" in data:
+                line, data = data.split(b"\n", 1)
+                if not line.strip():
+                    continue
+                msg = json.loads(line)
+                if isinstance(msg, dict) and "event" in msg:
+                    continue
+                s.close()
+                return msg
             chunk = s.recv(4096)
             if not chunk:
                 break
             data += chunk
-            if b"\n" in data:
-                break
         s.close()
-        line = data.split(b"\n")[0]
-        return json.loads(line)
+        msg = json.loads(data) if data.strip() else None
+        return None if isinstance(msg, dict) and "event" in msg else msg
     except Exception:
         return None
+
+def plex_id_from_path(path):
+    """The Plex id of a cache file (`<plex_id>.mp3`), or None for any other path."""
+    if not isinstance(path, str) or not path:
+        return None
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem if stem.isdigit() else None
+
 
 def queue_from_mpv_playlist(entries):
     """Turn mpv's `playlist` property into the remote's queue.
@@ -207,11 +227,7 @@ def queue_from_mpv_playlist(entries):
         plex_id = None
         title = None
         if isinstance(entry, dict):
-            filename = entry.get("filename")
-            if isinstance(filename, str) and filename:
-                stem = os.path.splitext(os.path.basename(filename))[0]
-                if stem.isdigit():
-                    plex_id = stem
+            plex_id = plex_id_from_path(entry.get("filename"))
             t = entry.get("title")
             if isinstance(t, str) and t:
                 title = t
@@ -460,6 +476,7 @@ def slot_status(device, bt_records=None, bt_ok=False):
     volume = None
     playlist_count = None
     paused = False
+    track_id = None       # the playing file's Plex id (cache files are <id>.mp3)
 
     if playing and sock_path.exists():
         r = mpv_command(sock_path, ["get_property", "media-title"])
@@ -486,6 +503,9 @@ def slot_status(device, bt_records=None, bt_ok=False):
         r = mpv_command(sock_path, ["get_property", "pause"])
         if r and "data" in r:
             paused = bool(r["data"])
+        r = mpv_command(sock_path, ["get_property", "path"])
+        if r and isinstance(r.get("data"), str):
+            track_id = plex_id_from_path(r["data"])
 
     # Armed state — set by scheduled fires + /api/play. Drives the
     # public-class auto-play gate.
@@ -509,12 +529,16 @@ def slot_status(device, bt_records=None, bt_ok=False):
     if session is not None:
         current_queue_id = (device["wind_down"]["fallback_queue"] if session.get("phase") == "fallback"
                             else device.get("queue"))
+    # A loaded file is enough: mpv's `media-title` is unset between files and
+    # while one loads, and requiring it made a playing slot read as idle for
+    # those moments. `title` rides along only when mpv has one.
     now_playing = None
-    if playing and title and current_queue_id:
-        now_playing = {
-            "queue": {"source": "plex", "id": str(current_queue_id)},
-            "title": title,
-        }
+    loaded = bool(title) or (isinstance(playlist_pos, int) and not isinstance(playlist_pos, bool)
+                             and playlist_pos >= 0)
+    if playing and loaded and current_queue_id:
+        now_playing = {"queue": {"source": "plex", "id": str(current_queue_id)}}
+        if title:
+            now_playing["title"] = title
 
     # ── Postmortem observability fields (Unit G). All defensive: missing
     # files yield 0 / None, never an exception. ──
@@ -557,6 +581,7 @@ def slot_status(device, bt_records=None, bt_ok=False):
         "now_playing": now_playing,
         "volume": volume,
         "playlist_count": playlist_count,
+        "track_id": track_id,
         "armed_source": armed_source,
         # ── Postmortem observability (Unit G) ──
         "file_playlist_count": file_count,

@@ -107,18 +107,33 @@ describe('the path', () => {
     expect(railModel({ segments: projection.segments, projection: { ...projection, recommended: null }, selectedId: null }).target.kind).toBe('again');
   });
 
+  it('on the day the piece got Silver the target rests and the caption says Gold opens tomorrow', () => {
+    const plan = planOf(2);
+    const state = earn(plan, bronze(plan, null, ['m0-3', 'm4-7']), 'join:m0-3:m4-7', 'silver', 'j');
+    const rail = model(plan, state);
+    expect(rail.lap).toBe('gold');
+    expect(rail).toMatchObject({ caption: 'Gold opens tomorrow', target: { passageId: 'm0-3', kind: 'rest' }, nextId: null });
+    // A unit the child picks is still the target (its Gold steps can be chosen; only the recommendation waits).
+    expect(model(plan, state, 'm4-7')).toMatchObject({ caption: 'Play B again', target: { passageId: 'm4-7', kind: 'selected' } });
+    // The next day Gold is the target again.
+    const tomorrow = projectCoach({ plan, state, dayKey: '2026-11-19' });
+    expect(railModel({ segments: tomorrow.segments, projection: tomorrow }).target.kind).toBe('next');
+  });
+
   it('opens out for Gold once the piece is played through: silver links, A in time', () => {
     const plan = planOf(2);
     let state = bronze(plan, null, ['m0-3', 'm4-7']);
     state = earn(plan, state, 'join:m0-3:m4-7', 'silver', 'j');
-    const rail = model(plan, state);
+    // The day after piece Silver, when the Gold lap's Gold steps open.
+    const projection = projectCoach({ plan, state, dayKey: '2026-11-19' });
+    const rail = railModel({ segments: projection.segments, projection });
     expect(rail.lap).toBe('gold');
     expect(path(rail)).toBe('A:silver*> B:silver');
     expect(links(rail)).toEqual(['joined']);
     expect(rail).toMatchObject({ caption: 'A in time', target: { passageId: 'm0-3', kind: 'next' } });
     expect(rail.ladder).toMatchObject({ current: 'gold', text: 'Gold · 0 of 2' });
     // While a join's Silver lands the host holds the Silver drawing: the whole piece is one coin.
-    expect(path(model(plan, state, 'join:m0-3:m4-7', { lap: 'silver' }))).toBe('A–B:joined*>');
+    expect(path(railModel({ segments: projection.segments, projection, selectedId: 'join:m0-3:m4-7', lap: 'silver' }))).toBe('A–B:joined*>');
     for (const [passage, ids] of [['m0-3', ['c', 'd']], ['m4-7', ['e', 'f']]]) for (const id of ids) state = earn(plan, state, passage, 'mastery', id);
     const gold = model(plan, state, null, { polish: { gem: true, diamond: true } });
     expect(path(gold)).toBe('A:gold> B:gold');
@@ -143,7 +158,9 @@ describe('the path', () => {
   it('has no joins for a one-passage piece, whose Bronze is the piece played through', () => {
     const plan = planOf(1); const state = earn(plan, null, 'm0-3', 'silver', 'a');
     const rail = model(plan, state);
-    expect(path(rail)).toBe('A:silver*>');
+    // Piece Silver today: nothing is next until Gold opens tomorrow, and the target rests on A.
+    expect(path(rail)).toBe('A:silver>');
+    expect(rail).toMatchObject({ caption: 'Gold opens tomorrow', target: { kind: 'rest' } });
     expect(rail.cards).toHaveLength(1);
     // No Silver rung: the one passage's Bronze is the piece played through.
     expect(rail.ladder.levels.map((item) => `${item.level}:${item.state}`)).toEqual(['bronze:earned', 'gold:current', 'diamond:later']);
@@ -211,5 +228,35 @@ describe('a step down', () => {
     expect(rail.tokens.filter((token) => token.isStepDown).map((token) => token.letter)).toEqual(['C–D']);
     expect(rail.names).toMatchObject({ 'm0-3': 'A', 'join:m8-11:m12-15': 'C–D', 'join:m0-3:m12-15': 'All' });
     expect(railModel({ segments: projection.segments, projection, selectedId: 'join:m0-3:m12-15' }).caption).toBe('Play it all');
+  });
+});
+
+describe('freshness (Stage 3: drawn only)', () => {
+  // A rollout day in the past, so these certificates keep their natural first review day.
+  const freshPlan = (count) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'f', certification: OLD_SILVER_POLICY, freshness: { rolloutDay: '2026-01-01' },
+    segments: Array.from({ length: count }, (_, index) => segment(index)) });
+  const earnOn = (plan, state, passage, dayKey) => applyCoachEvent(state, { id: `${passage}-${dayKey}`, type: 'outcome', result: pass,
+    task: plan.tasks.find((task) => task.passageId === passage && task.skill === 'silver') }, { plan, now: `${dayKey}T20:00:00.000Z`, dayKey });
+
+  it('dulls a due unit\'s token and leaves a fresh one, never changing its state, words or shape', () => {
+    const plan = freshPlan(3);
+    const state = earnOn(plan, earnOn(plan, null, 'm0-3', '2026-11-10'), 'm4-7', '2026-11-18');
+    const projection = projectCoach({ plan, state, dayKey: '2026-11-18' });
+    expect(projection.freshness['m0-3']).toMatchObject({ due: true });
+    expect(projection.freshness['m4-7']).toMatchObject({ due: false });
+    const rail = railModel({ segments: projection.segments, projection });
+    expect(rail.tokens.map((token) => [token.letter, token.state, token.dull])).toEqual([['A', 'silver', true], ['B', 'silver', false], ['C', 'todo', false]]);
+    expect(rail.tokens[0].label).toBe('A, bars 1–4, Bronze');
+    // The board draws the same cards.
+    expect(rail.cards.find((card) => card.id === 'm0-3')).toMatchObject({ state: 'silver', dull: true });
+    // Without freshness nothing is dull.
+    expect(railModel({ segments: projection.segments, projection: { ...projection, freshness: undefined } }).tokens.some((token) => token.dull)).toBe(false);
+  });
+
+  it('takes freshness passed beside the projection', () => {
+    const plan = freshPlan(2);
+    const projection = projectCoach({ plan, state: earnOn(plan, null, 'm0-3', '2026-11-18'), dayKey: '2026-11-18' });
+    const rail = railModel({ segments: projection.segments, projection, freshness: { 'm0-3': { due: true } } });
+    expect(rail.tokens[0]).toMatchObject({ state: 'silver', dull: true });
   });
 });

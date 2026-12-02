@@ -669,6 +669,17 @@ describe('RemoteSessionController', () => {
     });
   });
 
+  it('offers no speed where the snapshot locks the rate (a playback-hub speaker)', () => {
+    const { fleetStore, ctl } = setup();
+    const off = { available: false, reason: 'This speaker plays at normal speed' };
+    fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'idle', currentItem: null, config: { locked: ['rate'] } } });
+    expect(ctl.capabilities.speed).toEqual(off);
+    fleetStore.receive({ deviceId: 'tv', snapshot: {
+      state: 'playing', currentItem: { contentId: 'plex:3', format: 'audio', duration: 200 }, config: { locked: ['rate'] },
+    } });
+    expect(ctl.capabilities).toMatchObject({ seekable: true, speed: off });
+  });
+
   it('offers speed only for an item a native video or audio renderer plays', () => {
     const { fleetStore, ctl } = setup();
     for (const format of ['readalong', 'singalong', 'image', 'composite', 'app', 'game', 'readable_paged', 'readable_flow', 'webview']) {

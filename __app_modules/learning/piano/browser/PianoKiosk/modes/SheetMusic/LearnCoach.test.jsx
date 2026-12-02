@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import KeyboardOnlyContext from './office/KeyboardOnlyContext.js';
 import { PianoFullscreenProvider, usePianoFullscreen } from '../../PianoFullscreenContext.jsx';
-import LearnCoach, { coachTempoTrack, passageDrill, passFills, recoveryWording, nextName, silverReplayStart } from './LearnCoach.jsx';
+import LearnCoach, { AUTO_STEP_CLEAN, coachTempoTrack, nextRungOffer, passageDrill, passFills, recoveryWording, nextName, silverReplayStart } from './LearnCoach.jsx';
 import { applyCoachEvent, coachFeedback, coachTaskKey, createCoachPlan, projectCoach, silverBarProgress, silverBarWords } from '../../../../../../../shared/music/learnCoach.mjs';
 import { OLD_SILVER_POLICY } from '../../../../../../../shared/music/__fixtures__/oldSilverPolicy.mjs';
 const h = vi.hoisted(() => ({ profile: 'guest', lab: null, labs: 0,
@@ -53,6 +53,14 @@ describe('LearnCoach', () => {
   expect(drill.projection.steps[0].requirement.required_passes).toBe(2);
   expect(drill.stepId).toBe(rhythm.key);
  });
+ it('draws the R4 warm-up as the first set of the Gold lap, current, one take', () => {
+  const segment = projectCoach({ plan }).segments[0];
+  const warm = { ...segment.skills.find((skill) => skill.skill === 'together'), key: 'warm', skill: 'warm-up', label: 'Warm up', reason: 'warm-up', track: 'gold', required: null };
+  const drill = passageDrill(segment, warm);
+  expect(drill.projection.steps.map((step) => step.display.key)).toEqual(['Warm up', 'Rhythm', 'Right 50%', 'Left 50%', '50%', '70%', '85%', '100%']);
+  expect(drill.projection.steps[0]).toMatchObject({ id: 'warm', state: 'current', requirement: { required_passes: 1 }, pass_count: 0, passed: false });
+  expect(drill.stepId).toBe('warm');
+ });
  it('counts banked takes as reps, and a drill belongs to the step it came from', () => {
   const segment = projectCoach({ plan }).segments[0];
   const skills = segment.skills.map((skill, index) => index === 0 ? { ...skill, ready: true } : index === 3 ? { ...skill, successes: 5 } : skill);
@@ -62,6 +70,22 @@ describe('LearnCoach', () => {
   expect(drill.projection.steps[0]).toMatchObject({ passed: true, pass_count: 1, state: 'complete' });
   expect(drill.projection.steps[3]).toMatchObject({ passed: false, pass_count: 0 });
   expect(passageDrill({ ...segment, skills }, { key: 'custom', skill: 'custom' }).stepId).toBeNull();
+ });
+ it('logs the unit\'s freshness once when the passage opens', () => {
+  const freshness = { a: { level: 0, lapses: 0, dueDay: '2026-12-02', due: true } };
+  const projection = { ...projectCoach({ plan }), freshness };
+  const coach = { profileId: 'learner4', loaded: true, projection, state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
+  h.log.sampled.mockClear();
+  const { rerender } = render(<LearnCoach {...props} coach={coach} />);
+  rerender(<LearnCoach {...props} coach={{ ...coach, projection: { ...projection } }} />);
+  const calls = h.log.sampled.mock.calls.filter(([event]) => event === 'piano.learn.freshness');
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1]).toEqual({ scoreId: 'score', passageId: 'a', level: 0, lapses: 0, dueDay: '2026-12-02', due: true });
+ });
+ it('logs nothing for a unit with no certificate', () => {
+  h.log.sampled.mockClear();
+  render(<LearnCoach {...props} coach={{ profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() }} />);
+  expect(h.log.sampled.mock.calls.filter(([event]) => event === 'piano.learn.freshness')).toHaveLength(0);
  });
  it('tells the coach a step was chosen only when the take begins', () => {
   const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
@@ -325,7 +349,9 @@ describe('LearnCoach', () => {
   it('does not resume a saved step the mode now locks', () => {
    const silver = plan.tasks.find((task) => task.skill === 'silver'); const mastery = plan.tasks.find((task) => task.skill === 'mastery');
    const done = { status: 'completed', inputContractVersion: 'onsets-v1', criteria: { completeness: 1, cleanliness: 1 }, diagnostics: { expected_notes: 8, matched_notes: 8 }, spans: {} };
-   let state = applyCoachEvent(null, { id: 'check', type: 'outcome', task: silver, result: done }, { plan, now: '2026-11-19T18:00:00Z', dayKey: '2026-11-19' });
+   // Piece Silver the day before (Gold opens the day after it), and the hands played together today (so no warm-up is due).
+   let state = applyCoachEvent(null, { id: 'check', type: 'outcome', task: silver, result: done }, { plan, now: '2026-11-18T18:00:00Z', dayKey: '2026-11-18' });
+   state = applyCoachEvent(state, { id: 'together', type: 'outcome', task: plan.tasks.find((task) => task.skill === 'together'), result: done }, { plan, now: '2026-11-19T17:00:00Z', dayKey: '2026-11-19' });
    state = applyCoachEvent(state, { id: 'pick', type: 'selection', task: mastery }, { plan, now: '2026-11-19T18:01:00Z', dayKey: '2026-11-19' });
    const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan, state, dayKey: '2026-11-19' }), state, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
    expect(coach.projection.goldResume.skill).toBe('mastery');
@@ -404,6 +430,65 @@ describe('the chosen tempo on a coached step', () => {
   // No smaller step is offered for a miss at a chosen tempo.
   expect(screen.queryByRole('button', { name: /slower|^Practice / })).toBeNull();
  });
+ describe('the next-rung offer (Stage 6, Task 17)', () => {
+  const together = () => segment.skills.find((s) => s.skill === `timed-${ladder[0]}`);
+  const clean = { criteria: { completeness: 1, cleanliness: 1, placement: 1 } };
+  const nextStop = () => coachTempoTrack(segment, together()).stops.find((stop) => stop > together().tempoPercent);
+  it('offers the next stop of the step\'s own tempo track after a clean cued pass', () => {
+   expect(nextStop()).toBeGreaterThan(together().tempoPercent);
+   expect(nextRungOffer({ task: together(), result: clean, passage: segment })).toEqual({ percent: nextStop() });
+   // One hand with the beat climbs its own track.
+   const right = segment.skills.find((s) => s.skill === `timed-${ladder[0]}-rh`);
+   expect(nextRungOffer({ task: right, result: clean, passage: segment })).toEqual({ percent: coachTempoTrack(segment, right).stops.find((stop) => stop > right.tempoPercent) });
+  });
+  it('offers nothing on rhythm, no-beat, warm-up, review, free or drill tasks, a take under AUTO_STEP_CLEAN, the top rung, or a chosen-tempo take', () => {
+   const base = together();
+   const none = (task, result = clean) => expect(nextRungOffer({ task, result, passage: segment })).toBeNull();
+   none(step('rhythm'));
+   none({ ...base, mode: 'free', tempoPercent: null, reason: 'no-beat', parent: base, depth: 1 });
+   none({ ...base, mode: 'free', tempoPercent: null, reason: 'warm-up' });
+   none({ ...base, review: true, reason: 'freshness' });
+   none(step('together'));
+   none({ ...base, reason: 'slower-beat', parent: base, depth: 1 });
+   none(base, { criteria: { completeness: 1, cleanliness: AUTO_STEP_CLEAN - 0.05, placement: 1 } });
+   none(step('mastery'));
+   none({ ...base, tempoPercent: nextStop(), stepTempoPercent: base.tempoPercent });
+   expect(nextRungOffer({ task: base, result: { criteria: { completeness: 1, cleanliness: AUTO_STEP_CLEAN, placement: 1 } }, passage: segment })).toEqual({ percent: nextStop() });
+  });
+  it('a clean pass offers "Try it faster"; taking it plays the next take at that stop, and a pass tests the step out', async () => {
+   const coach = goldCoach();
+   const view = render(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   act(() => h.lab.onPickStep({ id: together().key }));
+   await act(async () => { h.lab.onStarted(); h.lab.onOutcome({ ...passed, assessmentId: 'n1' }, { tempoPercent: together().tempoPercent }); });
+   view.rerender(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   // The step needs two good takes: its next rep waits, with the offer beside it.
+   expect(h.lab.coachingTask.key).toBe(together().key);
+   const offer = screen.getByRole('button', { name: `Try it faster · ${nextStop()}%` });
+   expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.next-rung-offer', expect.objectContaining({ from: together().tempoPercent, to: nextStop() }));
+   fireEvent.click(offer);
+   expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.next-rung-taken', expect.objectContaining({ from: together().tempoPercent, to: nextStop() }));
+   expect(h.lab.tempoChoice.value).toBe(nextStop());
+   expect(screen.queryByRole('button', { name: /Try it faster/ })).toBeNull();
+   await act(async () => { h.lab.onStarted(); h.lab.onOutcome({ ...passed, assessmentId: 'n2' }, { tempoPercent: nextStop() }); });
+   const played = coach.record.mock.calls.at(-1)[0];
+   expect(played).toMatchObject({ tempoPercent: nextStop(), stepTempoPercent: together().tempoPercent });
+   const after = coach.projection.segments[0].skills;
+   expect(after.find((s) => s.key === together().key).ready).toBe(true);
+   // A chosen-tempo pass offers no further rung.
+   view.rerender(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   expect(screen.queryByRole('button', { name: /Try it faster/ })).toBeNull();
+  });
+  it('a pass under AUTO_STEP_CLEAN offers nothing', async () => {
+   const coach = goldCoach();
+   const view = render(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   act(() => h.lab.onPickStep({ id: together().key }));
+   const rough = { ...passed, assessmentId: 'r1', criteria: { completeness: 1, cleanliness: 0.85, placement: 1 } };
+   await act(async () => { h.lab.onStarted(); h.lab.onOutcome(rough, { tempoPercent: together().tempoPercent }); });
+   view.rerender(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
+   expect(h.lab.coachingTask.key).toBe(together().key);
+   expect(screen.queryByRole('button', { name: /Try it faster/ })).toBeNull();
+  });
+ });
  it('Skip rhythm lives on the result card: offered after any miss, never in the header', async () => {
   const coach = goldCoach();
   render(<LearnCoach {...props} coach={coach} skipping={{ default: 'open' }} />);
@@ -455,9 +540,211 @@ describe('Silver bar words', () => {
     let state; for (let i = 0; i < 5; i += 1) state = fail(state, `f${i}`);
     expect(coachFeedback(taken(0.96), check, { bar: barFor(state) })).toMatchObject({ title: 'Close enough: that one counts', reason: 'silver-allowed' });
   });
+  it('a review check is judged on the unit\'s bar, as its refresh is: under the allowance it is still sharp; a pass the bar does not count is not (M3)', () => {
+    const review = { ...check, review: true, reason: 'freshness' };
+    let state; for (let i = 0; i < 5; i += 1) state = fail(state, `f${i}`);
+    expect(coachFeedback(taken(0.96), review, { bar: barFor(state) })).toMatchObject({ title: 'Still sharp!', reason: 'still-sharp' });
+    expect(coachFeedback(taken(0.96), review, { bar: barFor(undefined) }).reason).not.toBe('still-sharp');
+    // A close review take gets the review's words, never the Silver check's.
+    expect(coachFeedback(taken(0.96), review, { bar: barFor(undefined) })).toMatchObject({ title: 'Almost: one more clean run keeps it sharp', reason: 'review-close' });
+    let five; for (let i = 0; i < 5; i += 1) five = fail(five, `g${i}`);
+    const used = { ...five, silverBar: { a: { clean: 0, allowed: 1, lastDay: '2026-12-01' } } };
+    expect(coachFeedback(taken(0.96), check, { bar: barFor(used) }).reason).toBe('silver-close');
+    expect(coachFeedback(taken(0.96), review, { bar: barFor(used) }).reason).toBe('review-close');
+    expect(coachFeedback(taken(1), review, { bar: barFor(undefined) }).reason).toBe('still-sharp');
+  });
   it('asks for a clean check to open Gold when Silver was earned under an older bar', () => {
     expect(silverBarWords('passage')).toBe('Play it with no wrong notes to open Gold');
     expect(silverBarWords('pair')).toBe('Play it with no wrong notes to open Gold');
     expect(silverBarWords('wide')).toBe('Play it once more to open Gold');
   });
+});
+
+// Stage 4: the in-piece review queue on the kiosk (recommended first, skippable after one try, pays nothing).
+describe('due reviews', () => {
+ const DAY = '2026-12-01';
+ const plan2 = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: { testOutFirst: false, ...OLD_SILVER_POLICY }, freshness: { rolloutDay: '2026-11-01' },
+  segments: [{ id: 'a', barLabel: 'Bars 1–4', inMeasure: 0, outMeasure: 3, playableParts: ['rh', 'lh'] }, { id: 'b', barLabel: 'Bars 5–8', inMeasure: 4, outMeasure: 7, playableParts: ['rh', 'lh'] }] });
+ const task = (id, skill) => plan2.tasks.find((t) => t.passageId === id && t.skill === skill);
+ const reviewCoach = () => {
+  let n = 0;
+  let state = ['right', 'left', 'together', 'silver'].reduce((s, skill) => applyCoachEvent(s, { id: `y${n += 1}`, type: 'outcome', task: task('a', skill), result: passed }, { plan: plan2, now: '2026-11-30T18:00:00Z', dayKey: '2026-11-30' }), null);
+  const apply = (event) => { state = applyCoachEvent(state, event, { plan: plan2, now: `${DAY}T18:00:00Z`, dayKey: DAY }); };
+  return { profileId: 'learner4', loaded: true, get projection() { return projectCoach({ plan: plan2, state, dayKey: DAY }); }, get state() { return state; }, saveStatus: 'saved',
+   selectTask: vi.fn(), setAside: vi.fn(), skipRhythm: vi.fn(),
+   record: vi.fn((played, raw) => apply({ id: raw.assessmentId, type: 'outcome', task: played, result: raw })),
+   skipReview: vi.fn((played) => apply({ id: `skip${n += 1}`, type: 'review-skip', task: played })) };
+ };
+ const at = (id, coach, extra = {}) => <LearnCoach {...props} plan={plan2} segment={plan2.segments.find((s) => s.id === id)} coach={coach} skipping={{ default: 'open' }} {...extra} />;
+ const missed = { ...passed, verdict: { passed: false }, criteria: { completeness: .5, cleanliness: 1 } };
+
+ it('a unit with a due review opens on it, ahead of its Gold lap', () => {
+  render(at('a', reviewCoach()));
+  expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', assist: 'none', review: true, reason: 'freshness' });
+ });
+ it('another unit says "Quick check first" with a button that opens the review; it is never forced', () => {
+  const onPassageChange = vi.fn();
+  render(at('b', reviewCoach(), { onPassageChange }));
+  expect(h.lab.coachingTask.passageId).toBe('b');
+  expect(screen.getByText('Quick check first: bars 1–4')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Play the quick check, bars 1–4' }));
+  expect(onPassageChange).toHaveBeenCalledWith('a');
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.review.open', expect.objectContaining({ passageId: 'a', from: 'b' }));
+ });
+ it('a passing review says "Still sharp!" with no ceremony, and earns nothing', async () => {
+  const coach = reviewCoach();
+  const before = { ...coach.state.achievements };
+  render(at('a', coach));
+  await outcome({ ...passed, assessmentId: 'review-pass' });
+  expect(coach.record).toHaveBeenCalledWith(expect.objectContaining({ review: true, reason: 'freshness' }), expect.anything());
+  expect(h.lab.ceremony).toBeNull();
+  expect(h.lab.card.copy.headline).toBe('Still sharp!');
+  expect(coach.state.achievements).toEqual(before);
+  expect(coach.state.retention.a).toMatchObject({ level: 1, lastDay: DAY });
+  expect(coach.projection.dueReviews).toEqual([]);
+ });
+ it('Skip is offered only after one try, on the result card, and leaves the review for today', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  expect(screen.queryByRole('button', { name: 'Skip the quick check' })).toBeNull();
+  await outcome({ ...missed, assessmentId: 'review-miss' });
+  fireEvent.click(screen.getByRole('button', { name: 'Skip the quick check' }));
+  expect(coach.skipReview).toHaveBeenCalledWith(expect.objectContaining({ passageId: 'a', review: true, reason: 'freshness' }));
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.review.skip', expect.objectContaining({ passageId: 'a' }));
+  expect(coach.state.reviewSkipped).toEqual({ a: DAY });
+  expect(h.lab.coachingTask.review).toBeFalsy();
+ });
+ it('a passed no-beat drill returns to its Gold step, not to the review recommended meanwhile', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  act(() => h.lab.onPickStep({ id: task('a', 'mastery').key }));
+  const lostTimed = { ...passed, verdict: { passed: false }, criteria: { completeness: .4, cleanliness: .7, placement: .3 } };
+  await outcome({ ...lostTimed, assessmentId: 'm1' });
+  await outcome({ ...lostTimed, assessmentId: 'm2' });
+  fireEvent.click(screen.getByRole('button', { name: 'Play it without the beat' }));
+  expect(h.lab.coachingTask.reason).toBe('no-beat');
+  await outcome({ ...passed, assessmentId: 'nb1' });
+  await outcome({ ...passed, assessmentId: 'nb2' });
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'mastery' });
+  expect(h.lab.coachingTask.review).toBeFalsy();
+ });
+ it('"Go for Gold" leaves a review for the unit\'s Gold lap without skipping it', () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  fireEvent.click(screen.getByRole('button', { name: 'Go for Gold' }));
+  expect(h.lab.coachingTask).toMatchObject({ reason: 'warm-up' });
+  expect(coach.skipReview).not.toHaveBeenCalled();
+  expect(coach.projection.dueReviews.map((t) => t.passageId)).toEqual(['a']);
+ });
+ it('after "Go for Gold" the warm-up keeps the Gold lane: the next step is the Gold step, not the review (I1)', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  fireEvent.click(screen.getByRole('button', { name: 'Go for Gold' }));
+  expect(h.lab.coachingTask).toMatchObject({ reason: 'warm-up' });
+  await outcome({ ...passed, assessmentId: 'warm' });
+  await act(async () => {});
+  expect(h.lab.coachingTask.track).toBe('gold');
+  expect(h.lab.coachingTask.reason).not.toBe('warm-up');
+  expect(h.lab.coachingTask.review).toBeFalsy();
+ });
+ it('on the day of piece Silver a due unit opens on its review, not on Silver practice (I2)', () => {
+  let n = 0;
+  const play = (s, t, dayKey) => applyCoachEvent(s, { id: `z${n += 1}`, type: 'outcome', task: t, result: passed }, { plan: plan2, now: `${dayKey}T18:00:00Z`, dayKey });
+  let state = ['right', 'left', 'together', 'silver'].reduce((s, skill) => play(s, task('a', skill), '2026-11-30'), null);
+  state = ['right', 'left', 'together', 'silver'].reduce((s, skill) => play(s, task('b', skill), DAY), state);
+  state = play(state, plan2.tasks.find((t) => t.passageId === 'join:a:b' && t.assist === 'none'), DAY);
+  const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan: plan2, state, dayKey: DAY }), state, saveStatus: 'saved',
+   selectTask: vi.fn(), setAside: vi.fn(), skipRhythm: vi.fn(), record: vi.fn(), skipReview: vi.fn() };
+  expect(coach.projection.goldOpensOn).toBe('2026-12-02');
+  render(at('a', coach));
+  expect(h.lab.coachingTask).toMatchObject({ passageId: 'a', review: true, reason: 'freshness' });
+ });
+ it('Try again on a missed review plays the review again, not Silver practice (I3)', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  await outcome({ ...missed, assessmentId: 'r-miss' });
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(h.lab.coachingTask).toMatchObject({ review: true, reason: 'freshness' });
+  expect(screen.queryByRole('button', { name: 'Back to Gold' })).toBeNull();
+  await outcome({ ...passed, assessmentId: 'r-pass' });
+  expect(screen.queryByRole('button', { name: 'Back to Gold' })).toBeNull();
+ });
+ it('Skip is not offered after a take that received no notes (M2)', async () => {
+  const coach = reviewCoach();
+  render(at('a', coach));
+  await outcome({ ...missed, assessmentId: 'silent', diagnostics: { expected_notes: 8, matched_notes: 0 }, verdict: { passed: false } });
+  expect(screen.queryByRole('button', { name: 'Skip the quick check' })).toBeNull();
+ });
+ it('the first take of a no-beat step-back lights the keys; the takes after it ease back (Stage 5, hint fade)', async () => {
+  const coach = reviewCoach(); coach.dayKey = DAY;
+  const view = render(at('a', coach, { assist: { keyboardHints: null } }));
+  // Before any step-back there is no regression to tell LearnLab about.
+  expect(h.lab.assist?.regression ?? null).toBeNull();
+  act(() => h.lab.onPickStep({ id: task('a', 'mastery').key }));
+  const lostTimed = { ...passed, verdict: { passed: false }, criteria: { completeness: .4, cleanliness: .7, placement: .3 } };
+  await outcome({ ...lostTimed, assessmentId: 'hf1' });
+  await outcome({ ...lostTimed, assessmentId: 'hf2' });
+  fireEvent.click(screen.getByRole('button', { name: 'Play it without the beat' }));
+  expect(h.lab.coachingTask.reason).toBe('no-beat');
+  expect(h.lab.assist).toMatchObject({ keyboardHints: null, regression: 'first' });
+  await outcome({ ...lostTimed, assessmentId: 'hf3' });
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(h.lab.coachingTask.reason).toBe('no-beat');
+  expect(h.lab.assist.regression).toBe('later');
+  view.unmount();
+ });
+});
+
+describe('From memory (Stage 6, Task 18)', () => {
+ const DAY = '2026-11-20';
+ const take = (state, skill, i, result = passed) => applyCoachEvent(state, { id: `g${skill}${i}`, type: 'outcome', task: plan.tasks.find((t) => t.passageId === 'a' && t.skill === skill), result },
+  { plan, now: `${DAY}T12:00:00Z`, dayKey: DAY });
+ const silverState = () => ['right', 'left', 'together', 'silver', 'silver'].reduce((s, skill, i) => take(s, skill, i), null);
+ const goldState = () => ['mastery', 'mastery'].reduce((s, skill, i) => take(s, skill, 10 + i), silverState());
+ const coachFrom = (initial) => {
+  let state = initial;
+  const record = vi.fn((task, raw) => { state = applyCoachEvent(state, { id: raw.assessmentId, type: 'outcome', task, result: raw }, { plan, now: `${DAY}T13:00:00Z`, dayKey: DAY }); });
+  return { profileId: 'learner4', loaded: true, dayKey: DAY, get projection() { return projectCoach({ plan, state, dayKey: DAY }); }, get state() { return state; },
+   saveStatus: 'saved', selectTask: vi.fn(), record };
+ };
+ beforeEach(() => { h.log.info.mockClear(); });
+ it('a Gold unit offers From memory (touch); the take hides the music and has no tempo track', () => {
+  const coach = coachFrom(goldState());
+  expect(coach.projection.certifications.a.gold).not.toBeNull();
+  render(<LearnCoach {...props} coach={coach} />);
+  fireEvent.click(screen.getByRole('button', { name: 'From memory' }));
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'memory', hideNotation: true, tempoPercent: 100 });
+  expect(h.lab.tempoChoice).toBeNull();
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.memory.open', expect.objectContaining({ passageId: 'a' }));
+ });
+ it('a unit without Gold offers none, and the office screen draws none', () => {
+  render(<LearnCoach {...props} coach={coachFrom(silverState())} />);
+  expect(screen.queryByRole('button', { name: 'From memory' })).toBeNull();
+ });
+ it('a miss offers only Back and costs nothing', async () => {
+  const coach = coachFrom(goldState());
+  const before = coach.state;
+  render(<LearnCoach {...props} coach={coach} />);
+  fireEvent.click(screen.getByRole('button', { name: 'From memory' }));
+  const missed = { ...passed, assessmentId: 'mm1', verdict: { passed: false }, criteria: { completeness: 0.4, cleanliness: 0.7, placement: 0.3 } };
+  await outcome(missed);
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.memory', expect.objectContaining({ passed: false }));
+  expect(screen.getByText('Not from memory yet')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /slower|without the beat|^Practice /i })).toBeNull();
+  expect(coach.state).toBe(before);
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(h.lab.coachingTask.skill).not.toBe('memory');
+ });
+ it('a pass says so on the card, saves state.memory, and returns to the coach\'s step', async () => {
+  const coach = coachFrom(goldState());
+  const view = render(<LearnCoach {...props} coach={coach} />);
+  fireEvent.click(screen.getByRole('button', { name: 'From memory' }));
+  await outcome({ ...passed, assessmentId: 'mp1' });
+  view.rerender(<LearnCoach {...props} coach={coach} />);
+  expect(h.log.info).toHaveBeenCalledWith('piano.learn.coach.memory', expect.objectContaining({ passed: true }));
+  expect(coach.state.memory.a).toMatchObject({ dayKey: DAY });
+  expect(h.lab.card.copy).toMatchObject({ headline: 'From memory!' });
+  expect(h.lab.coachingTask.skill).not.toBe('memory');
+ });
 });

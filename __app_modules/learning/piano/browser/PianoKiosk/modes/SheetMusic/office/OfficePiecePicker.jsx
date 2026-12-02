@@ -40,7 +40,7 @@ function PieceProgress({ piece, level }) {
       <span className="office-piece-key__progress" data-coins="">
         {piece.passages.map((passage) => (
           <i key={passage.id} data-passage={passage.state} data-current={passage.id === focus?.id || undefined}>
-            <PassageCoin state={passage.state} size="100%" />
+            <PassageCoin state={passage.state} size="100%" dull={passage.due === true} />
           </i>
         ))}
       </span>

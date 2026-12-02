@@ -2,6 +2,9 @@
 // the drill) and the passage board. Spec: ops:docs/superpowers/specs/2026-11-23-piano-learn-rail-path-design.md
 import { passageProgress } from '../../../../../../../shared/music/learnCoach.mjs';
 
+/** The words on the rail and the home strip on the day the piece got Silver, while its Gold steps wait for tomorrow. */
+export const GOLD_OPENS_TOMORROW = 'Gold opens tomorrow';
+
 /** The narrowest token a child can reliably tap, the size it has when there is room, and the link between two. */
 export const TOKEN_MIN_PX = 44;
 export const TOKEN_MAX_PX = 56;
@@ -75,7 +78,7 @@ export function railFits(tokenCount, width) { return !pathLayout(tokenCount, wid
  * the target (the selected unit, else the next); `caption` names its task in child words.
  * `lap` ('silver' | 'gold') forces a lap's drawing (a ceremony holds the Silver path while it lands).
  */
-export function railModel({ segments = [], projection, selectedId = null, polish = null, lap: forcedLap = null, stepDown = null }) {
+export function railModel({ segments = [], projection, selectedId = null, polish = null, lap: forcedLap = null, stepDown = null, freshness = projection?.freshness }) {
   const passages = segments.filter((segment) => segment.kind !== 'join');
   const joins = segments.filter((segment) => segment.kind === 'join');
   const tiles = passages.map((segment, index) => passageTile(segment, index));
@@ -111,8 +114,11 @@ export function railModel({ segments = [], projection, selectedId = null, polish
   const picked = selectedId != null ? unitById.get(selectedId) ?? null : null;
   const recommended = unitById.get(projection?.recommended?.passageId) ?? null;
   const next = recommended;
+  // On the day the piece got Silver the Gold lap's Gold steps wait for tomorrow (`projection.goldOpensOn`): with nothing
+  // else recommended the target RESTS on the first passage, and the caption says when Gold opens.
+  const resting = Boolean(projection?.goldOpensOn);
   const target = picked ? { unit: picked, kind: 'selected' } : recommended ? { unit: recommended, kind: 'next' }
-    : passages[0] ? { unit: passages[0], kind: 'again' } : null;
+    : passages[0] ? { unit: passages[0], kind: resting ? 'rest' : 'again' } : null;
 
   // The coach's lap (2026-11-23 night): no join is offered while a passage is still short of Bronze.
   const coachLap = projection?.lap ?? (!allBronze ? 'bronze' : !pieceSilver && joinTotals.total > 0 ? 'silver' : !allGold ? 'gold' : 'diamond');
@@ -126,14 +132,16 @@ export function railModel({ segments = [], projection, selectedId = null, polish
 
   // The seam after passage k belongs to exactly one join (the one whose left half ends there).
   const seamJoin = (k) => joins.find((join) => span(halves(join)[0] ?? join)[1] === k) ?? null;
+  // FRESHNESS (Stage 3, drawn only): a due unit's coin is dull. Its state, words and shape never change.
+  const dull = (unit) => Boolean(freshness?.[unit.id]?.due);
   const tokenOf = (unit) => {
     const [from, to] = span(unit);
-    if (!isJoin(unit)) return { ...tiles[from], from, to };
+    if (!isJoin(unit)) return { ...tiles[from], from, to, dull: dull(unit) };
     const state = cert(unit).gold ? 'gold' : cert(unit).silver ? 'joined' : 'socket';
     const name = state === 'socket' ? pairOf(unit) : nameOf(unit);
     const bars = barsOf(unit);
     const detail = state === 'socket' ? (lap === 'gold' ? 'not in time yet' : 'not played through yet') : STATE_WORDS[state];
-    return { id: unit.id, kind: state === 'socket' ? 'socket' : 'join', letter: name, bars, state, final: unit.final === true, from, to, ring: lap === 'gold' ? 'gold' : 'silver',
+    return { id: unit.id, kind: state === 'socket' ? 'socket' : 'join', letter: name, bars, state, final: unit.final === true, from, to, ring: lap === 'gold' ? 'gold' : 'silver', dull: state !== 'socket' && dull(unit),
       steps: { done: 0, total: 0 }, underway: false, detail, label: `${name}, ${lowerBars(bars)}, ${detail}` };
   };
   const tokens = [];
@@ -170,7 +178,7 @@ export function railModel({ segments = [], projection, selectedId = null, polish
   // A step down (a join missed twice in one half) practises that half first: the caption names it, and its
   // token wears the ring of the unit being worked on.
   const stepUnit = stepDown ? unitById.get(stepDown) ?? null : null;
-  const caption = stepUnit && target && covers(target.unit, stepUnit) && target.unit.id !== stepUnit.id
+  const caption = target?.kind === 'rest' ? GOLD_OPENS_TOMORROW : stepUnit && target && covers(target.unit, stepUnit) && target.unit.id !== stepUnit.id
     ? `Play ${nameOf(stepUnit)} first` : captionFor(target);
   const targetId = target?.unit.id ?? null;
   // The token that holds the target: itself, or the fold around it.

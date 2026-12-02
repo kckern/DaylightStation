@@ -25,6 +25,7 @@ import { ActionIcon, Button, Loader, Switch, UnstyledButton } from '@mantine/cor
 import {
   IconBrowser, IconCheck, IconDeviceDesktop, IconDeviceLaptop, IconDeviceMobile,
   IconDeviceTablet, IconDeviceTv, IconSpeakerphone, IconAlertCircle, IconMinus, IconPlus,
+  IconChevronDown, IconChevronRight,
 } from '@tabler/icons-react';
 import { useDispatchTargetPicker, HERE_ID } from "./useDispatchTargetPicker.js";
 import { useDevice } from "../fleet/useDevice.js";
@@ -86,6 +87,9 @@ function ReplacePrompt({ id, what, confirmLabel, onConfirm }) {
   );
 }
 
+/** Why a speaker row cannot take a film. */
+const SOUND_ONLY_REASON = 'Sound only: plays music, not films';
+
 const VOLUME_STEP = 5;
 const ACTIVE_STATES = new Set(['playing', 'paused', 'buffering', 'stalled']);
 
@@ -138,10 +142,11 @@ function RowVolume({ deviceId, name, volume }) {
 function PickerRow({
   testId, Icon, name, meta, metaTone, usual = false, pressed, showCheck, pending, replaceWhat, confirmLabel,
   onPress, onConfirm, autoFocus, statusTestId, busy = false, playingThis = false, disabled = false, trailing = null,
+  soundOnly = false,
 }) {
   const statusId = React.useId();
   return (
-    <div className={`cast-row${pending ? ' cast-row--asking' : ''}${pressed && showCheck ? ' cast-row--selected' : ''}${disabled ? ' cast-row--disabled' : ''}`}
+    <div className={`cast-row${pending ? ' cast-row--asking' : ''}${pressed && showCheck ? ' cast-row--selected' : ''}${disabled || soundOnly ? ' cast-row--disabled' : ''}`}
       data-state={busy ? 'busy' : playingThis ? 'playing-this' : metaTone}>
       <UnstyledButton
         data-testid={testId}
@@ -151,8 +156,9 @@ function PickerRow({
         aria-describedby={meta ? statusId : undefined}
         aria-busy={busy || undefined}
         disabled={disabled}
+        aria-disabled={soundOnly || undefined}
         data-autofocus={autoFocus || undefined}
-        onClick={onPress}
+        onClick={soundOnly ? undefined : onPress}
       >
         <Icon className="cast-row__icon" size={20} stroke={1.6} aria-hidden />
         <span className="cast-row__text">
@@ -180,7 +186,7 @@ function PickerRow({
   );
 }
 
-function DeviceRow({ device, pressed, showCheck, usual, pending, verb, onSelect, onConfirm, autoFocus, sourceContentId, aimed, chooseOnly = false }) {
+function DeviceRow({ device, pressed, showCheck, usual, pending, verb, onSelect, onConfirm, autoFocus, sourceContentId, aimed, chooseOnly = false, soundOnly = false }) {
   // One install of a phone (`phone#<installId>`) reads its phone's own status.
   const fleetId = device.fleetId ?? device.id;
   const { entry } = useDevice(fleetId);
@@ -197,8 +203,9 @@ function DeviceRow({ device, pressed, showCheck, usual, pending, verb, onSelect,
       statusTestId={`picker-device-status-${device.id}`}
       Icon={Icon}
       name={deviceName(device)}
-      meta={metaLine(deviceLocation(device), status.text)}
-      metaTone={status.tone}
+      meta={soundOnly ? metaLine(deviceLocation(device), SOUND_ONLY_REASON) : metaLine(deviceLocation(device), status.text)}
+      metaTone={soundOnly ? 'off' : status.tone}
+      soundOnly={soundOnly}
       usual={usual}
       pressed={pressed}
       showCheck={showCheck}
@@ -265,6 +272,44 @@ function DriftWarning({ targetIds, devices }) {
   return <div role="status" data-testid="picker-drift-warning" className="cast-picker-note">{text}</div>;
 }
 
+/**
+ * "Speakers and headphones (N)": the sound-only devices, after the screens.
+ * Collapsed until a person opens it, or until one of its devices is chosen,
+ * aimed, asking, or the usual one for this item. For a film the rows stay
+ * disabled: there is no path for only a film's sound.
+ */
+function SpeakersSection({ outputs, disabled, kind, autoOpen, holdsSelection, renderRow }) {
+  const [userOpen, setUserOpen] = React.useState(null);
+  // Never closed over a selection the person has made.
+  const open = holdsSelection || (userOpen ?? (autoOpen && !disabled));
+  const listId = React.useId();
+  if (outputs.length === 0) return null;
+  const toggle = () => {
+    if (open && holdsSelection) return;
+    const next = !open;
+    setUserOpen(next);
+    mediaLog.pickerSpeakersToggled({ open: next, count: outputs.length, kind: kind ?? 'unknown', disabled });
+  };
+  const Chevron = open ? IconChevronDown : IconChevronRight;
+  return (
+    <div className="cast-picker__speakers" data-testid="picker-speakers-section">
+      <UnstyledButton
+        className="cast-picker__speakers-toggle"
+        data-testid="picker-speakers-toggle"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={toggle}
+      >
+        <Chevron size={16} stroke={1.8} aria-hidden />
+        <span>Speakers and headphones ({outputs.length})</span>
+      </UnstyledButton>
+      <div id={listId} className="cast-picker__list" role="group" aria-label="Speakers and headphones" data-testid="picker-speakers" hidden={!open}>
+        {open && outputs.map(renderRow)}
+      </div>
+    </div>
+  );
+}
+
 function Note({ testId, children, tone = 'plain' }) {
   return (
     <div role="status" data-testid={testId} className={`cast-picker-note cast-picker-note--${tone}`}>
@@ -276,7 +321,7 @@ function Note({ testId, children, tone = 'plain' }) {
 
 export function DispatchTargetPicker({ source, onComplete, autoFocus = true, verb = 'Cast', intent = 'dispatch', heading = null }) {
   const {
-    devices, selected, multi, mode, asksKeepOrStop, canSubmit, localPlaying, moveUnavailable, dispatchError,
+    devices, audioOutputs, audioOutputsDisabled, kind, selected, multi, mode, asksKeepOrStop, canSubmit, localPlaying, moveUnavailable, dispatchError,
     usualIds, here, pendingId, localNow, canTop,
     select, toggleMulti, setMode, submit, playHere, confirmReplace,
   } = useDispatchTargetPicker({ source, onComplete, intent });
@@ -287,23 +332,27 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
   const sourceContentId = source?.itemAction?.item?.contentId ?? source?.itemAction?.item?.id
     ?? source?.item?.contentId ?? source?.item?.id ?? source?.play ?? null;
   const hasMoveSnapshot = !!(source?.getSnapshot || source?.snapshot);
-  const selectedDevices = devices.filter((d) => selected.has(d.id));
+  // Sound-only devices are chosen like screens, except for a film (disabled).
+  const pickable = audioOutputsDisabled ? devices : [...devices, ...audioOutputs];
+  const selectedDevices = pickable.filter((d) => selected.has(d.id));
   const targetLabel = selectedDevices.length === 1
     ? deviceName(selectedDevices[0])
     : selectedDevices.length > 1
-      ? aimName(selectedDevices.map((d) => d.id), devices)
+      ? aimName(selectedDevices.map((d) => d.id), pickable)
       : null;
   const usual = new Set(usualIds);
   const showsChecks = multi || isDestination;
-  const showsStopSwitch = (hasMoveSnapshot || asksKeepOrStop) && devices.length > 0 && !isDestination && !source?.brief;
+  const showsStopSwitch = (hasMoveSnapshot || asksKeepOrStop) && pickable.length > 0 && !isDestination && !source?.brief;
   const moveNeedsOne = hasMoveSnapshot && multi && mode === 'transfer' && selectedDevices.length > 1;
   const ctaLabel = isDestination ? `Set destination: ${targetLabel}` : `${verbOn(verb)} ${targetLabel}`;
-  const hasFooter = devices.length > 1 || multi;
+  const hasFooter = pickable.length > 1 || multi;
+  const usualOrChosen = new Set([...selected, ...aimIds, ...usualIds, ...(pendingId ? [pendingId] : [])]);
+  const speakersAutoOpen = audioOutputs.some((d) => usualOrChosen.has(d.id) || usualOrChosen.has(d.fleetId));
 
   return (
     <div data-testid="dispatch-target-picker" className="cast-picker" data-intent={intent}>
       {heading && <div className="cast-picker__heading">{heading}</div>}
-      {devices.length === 0 && (
+      {pickable.length === 0 && (
         <div data-testid="picker-no-devices" className="cast-picker__empty">
           {isDestination ? 'No other screens are available.' : 'No screens are available.'}
         </div>
@@ -338,6 +387,31 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
           )}
         />
       </div>
+      <SpeakersSection
+        outputs={audioOutputs}
+        disabled={audioOutputsDisabled}
+        kind={kind}
+        autoOpen={speakersAutoOpen}
+        holdsSelection={audioOutputs.some((d) => selected.has(d.id))}
+        renderRow={(d) => (
+          <DeviceRow
+            key={d.id}
+            device={d}
+            pressed={selected.has(d.id)}
+            showCheck={showsChecks}
+            usual={usual.has(d.id)}
+            pending={pendingId === d.id}
+            verb={verb}
+            onSelect={select}
+            onConfirm={confirmReplace}
+            autoFocus={false}
+            sourceContentId={sourceContentId}
+            aimed={aimSet.has(d.id)}
+            chooseOnly={isDestination}
+            soundOnly={audioOutputsDisabled}
+          />
+        )}
+      />
       {(here || showsStopSwitch) && (
         <div className="cast-picker__here">
           {here && !multi && (
@@ -373,7 +447,7 @@ export function DispatchTargetPicker({ source, onComplete, autoFocus = true, ver
       {dispatchError && <Note testId="picker-dispatch-failed" tone="error">{dispatchError}</Note>}
       {hasFooter && (
         <div className="cast-picker__footer">
-          {devices.length > 1 && (
+          {pickable.length > 1 && (
             <UnstyledButton
               data-testid="picker-multi-toggle"
               className="cast-picker__multi"

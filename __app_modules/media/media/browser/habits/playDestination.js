@@ -37,6 +37,18 @@ export function canPlayOn(device, kind) {
 }
 
 /**
+ * Does `device` play sound only (a speaker, headphones, the phone app)? The
+ * Play on picker lists these in their own section, apart from the screens.
+ * This is not "can it play": `canPlayOn` stays that rule.
+ */
+export function isAudioOnlyDevice(device) {
+  if (!device?.id) return false;
+  if (device.type === 'browser' || String(device.id).startsWith('browser:')) return false;
+  const k = deviceKind(device);
+  return k === 'speaker' || k === 'phone';
+}
+
+/**
  * Resolve the destination for a play of `kind`.
  * @param {{ aimIds: string[], here?: boolean, learnedIds: string[]|null, devices: object[], localId: string|null, kind: string|null }} input
  * @returns {{ targetIds: string[], source: 'aim'|'learned'|'here', devices: object[] }}

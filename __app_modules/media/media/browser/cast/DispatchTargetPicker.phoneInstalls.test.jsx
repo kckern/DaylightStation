@@ -37,6 +37,8 @@ const withFleet = (ui) => render(
     <FleetContext.Provider value={{ devices: fleetDevices, store: { getEntry: () => null }, registry: { screens: [], roomAdjacency: {} }, identity: null }}>{ui}</FleetContext.Provider>
   </MantineProvider>,
 );
+// The phone plays sound only, so its rows sit in the collapsed speakers section.
+const openSpeakers = () => fireEvent.click(screen.getByTestId('picker-speakers-toggle'));
 const song = { play: 'plex:1', title: 'A song', item: { id: 'plex:1', type: 'track', mediaType: 'audio' } };
 
 describe('Play on: the phone by install', () => {
@@ -45,6 +47,7 @@ describe('Play on: the phone by install', () => {
   it('one live install: one "Phone" row, and the play names no install', () => {
     views = { phone: { installs: [{ installId: A, model: 'SM-S921U', current: true, live: true }] } };
     withFleet(<DispatchTargetPicker source={song} verb="Play" />);
+    openSpeakers();
     expect(screen.getByTestId('picker-device-phone')).toHaveTextContent('Phone');
     expect(screen.queryByTestId(`picker-device-phone#${A}`)).toBeNull();
     fireEvent.click(screen.getByTestId('picker-device-phone'));
@@ -57,6 +60,7 @@ describe('Play on: the phone by install', () => {
       { installId: B, model: 'sdk_gphone64', live: true },
     ] } };
     withFleet(<DispatchTargetPicker source={song} verb="Play" />);
+    openSpeakers();
     expect(screen.queryByTestId('picker-device-phone')).toBeNull();
     expect(screen.getByTestId(`picker-device-phone#${A}`)).toHaveTextContent('Phone · SM-S921U');
     expect(screen.getByTestId(`picker-device-phone#${B}`)).toHaveTextContent('Phone · sdk_gphone64');
@@ -70,6 +74,7 @@ describe('Play on: the phone by install', () => {
       { installId: B, model: 'old phone', live: false, gone: true },
     ] } };
     withFleet(<DispatchTargetPicker source={song} verb="Play" />);
+    openSpeakers();
     expect(screen.getByTestId('picker-device-phone')).toBeTruthy();
     expect(screen.queryByTestId(`picker-device-phone#${B}`)).toBeNull();
   });

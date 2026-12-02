@@ -47,6 +47,29 @@
   gap: 2px;
 }
 
+// "Speakers and headphones (N)": sound-only devices, collapsed by default,
+// after the screens. The header is a quiet text button like "Choose several".
+.cast-picker__speakers {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.cast-picker__speakers-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: var(--mantine-radius-sm);
+  font-size: 0.8125rem;
+  color: var(--media-muted, var(--mantine-color-dark-1));
+  cursor: pointer;
+
+  &:hover { color: var(--media-text, var(--mantine-color-dark-0)); }
+}
+
 // The Cast button portals this picker near the viewport edge: there it is a
 // floating surface of its own, and the whole instance scrolls so a long list
 // never pushes the footer off screen.
@@ -83,7 +106,8 @@
     cursor: default;
     &:hover, &:active { background: none; }
   }
-  &--disabled .cast-row__name { color: var(--media-muted, var(--mantine-color-dark-1)); }
+  &--disabled .cast-row__name,
+  &--disabled .cast-row__icon { color: var(--media-muted, var(--mantine-color-dark-1)); }
 }
 
 .cast-row__spinner { flex-shrink: 0; }

@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('../../../../../../../frontend/src/lib/api.mjs', () => ({ DaylightAPI: api.call }));
 
 import PassagePath from './PassagePath.jsx';
+import { LetterCoin } from './PassageCoin.jsx';
 import PassageBoard from './PassageBoard.jsx';
 import usePieceGemOffer from './usePieceGemOffer.js';
 import { railModel } from './passageRail.js';
@@ -177,6 +178,49 @@ describe('PassagePath', () => {
       expect(source).not.toMatch(/transparent|rgba\(|filter\s*:/);
     }
     for (const file of ['PassagePath.jsx', 'PassageBoard.jsx']) expect(readFileSync(resolve(__dirname, file), 'utf8')).toMatch(/PassageCoin/);
+  });
+});
+
+describe('a dull coin (freshness, Stage 3)', () => {
+  const two = [segment(0, 'gold'), segment(1, 'silver')];
+  const dullModel = () => railModel({ segments: two, projection: { ...projectionOf(two, null), freshness: { p0: { due: true }, p1: { due: false } } } });
+  it('marks a due unit\'s coin dull on the path, the rail and the board, with its state unchanged', () => {
+    for (const variant of ['path', 'rail']) {
+      const { container, unmount } = render(<PassagePath variant={variant} model={dullModel()} />);
+      const coins = [...container.querySelectorAll('svg.piano-letter-coin')];
+      expect(coins.map((coin) => [coin.getAttribute('data-state'), coin.classList.contains('is-dull')])).toEqual([['gold', true], ['silver', false]]);
+      unmount();
+    }
+    render(<PassageBoard title="Minuet in G" model={dullModel()} onClose={vi.fn()} />);
+    const board = screen.getByRole('dialog', { name: 'Passage board' });
+    expect(within(board).getByRole('button', { name: 'A, bars 1–4, Gold' }).querySelector('svg.piano-letter-coin.is-dull[data-state="gold"]')).not.toBeNull();
+    expect(within(board).getByRole('button', { name: 'B, bars 5–8, Bronze' }).querySelector('svg.is-dull')).toBeNull();
+  });
+  it('dulls the metal itself (about 35% less saturated) without opacity or a filter', async () => {
+    const { dulled } = await import('./PassageCoin.jsx');
+    expect(dulled('#808080')).toBe('#808080');
+    const [r, g, b] = dulled('#ff0000').slice(1).match(/../g).map((hex) => parseInt(hex, 16));
+    expect(r).toBeLessThan(255); expect(g).toBeGreaterThan(0); expect(g).toBe(b);
+    const { container } = render(<PassagePath model={dullModel()} />);
+    const dullFill = container.querySelector('svg.piano-letter-coin.is-dull circle').getAttribute('fill');
+    const shiny = render(<PassagePath model={railModel({ segments: two, projection: projectionOf(two, null) })} />).container;
+    const shinyFill = shiny.querySelector('svg.piano-letter-coin[data-state="gold"] circle').getAttribute('fill');
+    expect(dullFill).not.toBe(shinyFill);
+    expect(dullFill).toBe(dulled(shinyFill));
+  });
+});
+
+describe('a dull silver coin reads matte (Stage 3 review)', () => {
+  // Silver is nearly achromatic, so desaturating it alone changes nothing a child can see: the dull coin is darker too.
+  const luminance = (hex) => { const [r, g, b] = hex.slice(1).match(/../g).map((pair) => parseInt(pair, 16)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const coin = (dull) => render(<LetterCoin state="joined" letter="A" dull={dull} />).container.querySelectorAll('svg.piano-letter-coin circle');
+  it('darkens the face by a clear step, and draws the sheen ring in the face colour', () => {
+    const [, freshLight, freshFace] = [...coin(false)].map((circle) => circle.getAttribute('fill'));
+    const [, dullLight, dullFace] = [...coin(true)].map((circle) => circle.getAttribute('fill'));
+    // Relative luminance on the 0-255 scale.
+    expect(luminance(freshFace) - luminance(dullFace)).toBeGreaterThanOrEqual(8);
+    expect(freshLight).not.toBe(freshFace);
+    expect(dullLight).toBe(dullFace);
   });
 });
 

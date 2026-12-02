@@ -202,7 +202,8 @@ describe('the extras drawn on the engraving stay whole',()=>{
      await page.locator('.gate-ceremony').filter({has:page.locator('.gate-ceremony__word',{hasText:'Bronze!'})}).waitFor({timeout:15000});
      await page.locator('.gate-ceremony').waitFor({state:'detached',timeout:20000});
      await page.locator('.piano-passage-path__token').nth(tile).click({timeout:30000});
-     await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Tap the rhythm'}).waitFor({timeout:15000});
+     // The day's first Gold opens on the R4 warm-up (the fixture's server day is not the kiosk's today); the step is picked below.
+     await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Warm up'}).waitFor({timeout:15000});
      await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});await page.waitForTimeout(600);
     }
     await page.locator('button.drill-cluster').and(page.getByRole('button',{name:task,exact:true})).click();await page.locator('.piano-learn-lab__heading strong').filter({hasText:task}).waitFor();
