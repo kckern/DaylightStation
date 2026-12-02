@@ -1,11 +1,11 @@
 // The film's filtered parts for the Media remote's TV rehearsal: one read of
 // the review per film (and on reload — never a poll), the parts this browser
 // has watched through ("checked", per film in localStorage), and the grown-up's
-// timing flag and its undo. Rules live in rehearsalModel.js.
+// timing flag and its undo. Rules live in rehearsalModel.mjs.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { daylightApiResponse } from '../../../../../../frontend/src/lib/api.mjs';
 import { createAppLogger } from '../../../../../../frontend/src/lib/ui/createAppLogger.js';
-import { rehearsalRows } from './rehearsalModel.js';
+import { rehearsalRows } from './rehearsalModel.mjs';
 
 const log = createAppLogger('media').child('cf-rehearsal');
 export const rehearsalLog = log;

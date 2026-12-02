@@ -15,7 +15,7 @@ import { useSessionController } from '../../controller/useSessionController.js';
 import { usePlaybackPosition } from '../../controller/usePlaybackPosition.js';
 import {
   copyState, flagBlock, jumpTarget, nextRow, passedOut, rowFlag, shouldShow,
-} from './rehearsalModel.js';
+} from './rehearsalModel.mjs';
 import { useRehearsal, rehearsalLog as log } from './useRehearsal.js';
 import './RehearsalPanel.scss';
 

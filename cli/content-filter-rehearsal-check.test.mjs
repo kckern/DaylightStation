@@ -40,7 +40,7 @@ describe('checkRehearsal', () => {
   it('reports an unreachable app, not a missing session', async () => {
     const r = await checkRehearsal({ screen: 'tv', base: 'http://x:1', fetchJson: async () => ({ status: 0, body: {} }) });
     expect(r.checks).toEqual([{ name: 'session', verdict: 'FAIL', detail: 'app unreachable at http://x:1' }]);
-    for (const status of [204, 404, 503]) {
+    for (const status of [204, 404]) {
       const q = await checkRehearsal({ screen: 'tv', fetchJson: async () => ({ status, body: {} }) });
       expect(q.checks[0].detail).toBe('tv has no live session (nothing playing?)');
     }
@@ -104,6 +104,45 @@ describe('checkRehearsal', () => {
     expect(r.checks[4].verdict).toBe('FAIL');
     expect(r.checks[4].detail).toMatch(/p1/);
     expect(r.checks[4].detail).toMatch(/p2/);
+  });
+
+  it('review: a stale audit fails and says to wait', async () => {
+    const { fetchJson } = stub({ [SESSION]: { status: 200, body: snap() }, [REVIEW]: { status: 200, body: review({ audit: { fresh: false } }) } });
+    const r = await checkRehearsal({ screen: 'tv', fetchJson });
+    expect(r.checks[3]).toMatchObject({ name: 'review', verdict: 'FAIL', detail: 'the parts list is being rebuilt — wait and run again' });
+    expect(r.ok).toBe(false);
+  });
+
+  it('review: a queued or running refine blocks flags', async () => {
+    for (const status of ['queued', 'running']) {
+      const { fetchJson } = stub({ [SESSION]: { status: 200, body: snap() }, [REVIEW]: { status: 200, body: review({ job: { status } }) } });
+      const r = await checkRehearsal({ screen: 'tv', fetchJson });
+      expect(r.checks[3]).toMatchObject({ verdict: 'FAIL', detail: `a refine is ${status} on this film — flags are blocked until it finishes` });
+    }
+    const { fetchJson } = stub({ [SESSION]: { status: 200, body: snap() }, [REVIEW]: { status: 200, body: review({ job: { status: 'done' } }) } });
+    expect((await checkRehearsal({ screen: 'tv', fetchJson })).ok).toBe(true);
+  });
+
+  it('session: 503 means offline; 204 and 404 mean no live session', async () => {
+    const off = await checkRehearsal({ screen: 'tv', fetchJson: async () => ({ status: 503, body: {} }) });
+    expect(off.checks[0]).toMatchObject({ verdict: 'FAIL', detail: 'tv is offline' });
+    for (const status of [204, 404]) {
+      const q = await checkRehearsal({ screen: 'tv', fetchJson: async () => ({ status, body: {} }) });
+      expect(q.checks[0].detail).toBe('tv has no live session (nothing playing?)');
+    }
+  });
+
+  it('copy: a review with no copyPart passes as unrecorded, not matching', async () => {
+    const { fetchJson } = stub({ [SESSION]: { status: 200, body: snap() }, [REVIEW]: { status: 200, body: review({ copyPart: null }) } });
+    const r = await checkRehearsal({ screen: 'tv', fetchJson });
+    expect(r.checks[4]).toMatchObject({ verdict: 'PASS', detail: 'copy unrecorded' });
+  });
+
+  it('filter-on FAIL never prints undefined', async () => {
+    const { fetchJson } = stub({ [SESSION]: { status: 200, body: snap({ filter: { contentId: 'plex:123', on: false } }) } });
+    const r = await checkRehearsal({ screen: 'tv', fetchJson });
+    expect(r.checks[2].verdict).toBe('FAIL');
+    expect(r.checks[2].detail).not.toMatch(/undefined/);
   });
 
   it('only ever asks for paths and exposes no write helper', async () => {

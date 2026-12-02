@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   LEAD_SEC, rehearsalRows, jumpTarget, nextRow, passedOut,
   copyState, flagBlock, rowFlag, shouldShow,
-} from './rehearsalModel.js';
+} from './rehearsalModel.mjs';
 
 const fresh = { audit: { fresh: true }, job: null, copyPart: 'a' };
 

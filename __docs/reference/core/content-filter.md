@@ -1213,6 +1213,8 @@ off; the flag is an ordinary review mark with extra fields, written through the 
   when the certification's machine stamp is present and unchanged (`machine.at` equals `withdrew.machineAt`) and no
   other TV flag is open. Whenever identity is uncertain (stamp missing, refine or new sign-off in between) the
   approval stays withdrawn. Nothing the flag applied is reverted.
+  Order of writes: the override (the flag is removed) is saved first, then the approval is restored; if the second
+  write fails the film stays withdrawn, never Approved while a flag is open.
 - **The grown-up gate.** The remote's flag and its undo (`DELETE ...?source=rehearsal`) need a token user: 401 `Sign in to flag`
   without one, 403 `Only a grown-up can flag` unless a role is parent, guardian, admin, sysadmin or owner (`isGrownUp`,
   `contentFilter.mjs`). LAN trust (`req.roles` with no user) does not count. `by` comes from the token (`sub`), never the body.

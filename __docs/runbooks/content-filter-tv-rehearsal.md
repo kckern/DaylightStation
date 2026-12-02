@@ -2,12 +2,12 @@
 
 Check that a certified film's filter really lands on the screen the family will watch it on, and that a grown-up
 can flag a part's timing from a phone. Rules and payloads: `__docs/reference/core/content-filter.md` ("TV rehearsal
-flags"), `__docs/reference/media/media-app.md` ("Filter rehearsal"). The readiness CLI only reads: it never writes,
-seeks or sends a device command.
+flags"), `__docs/reference/media/media-app.md` ("Filter rehearsal"). The readiness CLI never flags, seeks or sends a device
+command; reading the review may start the film's check, as the Admin page does.
 
 ## 1. Before family viewing: readiness check
 
-1. Play the film on the screen (`<screen>` is its device id from the device list). It must be playing, not paused on a menu.
+1. Play the film on the screen (`<screen>` is its device id from the device list). Paused on the film is fine; the screen must have the film loaded, not a menu.
 2. Run, from a machine that can reach the app:
 
    ```bash
@@ -23,8 +23,8 @@ seeks or sends a device command.
 | `session` | the screen has a live session with a current item |
 | `filter-reported` | the screen reports filter state for the title it is playing |
 | `filter-on` | the filter is on for this film |
-| `review` | the film has a review with at least one filtered part that acts |
-| `copy` | the screen's copy matches the copy the review was made on (or says it cannot tell: transcode) |
+| `review` | the film has a review with at least one acting part, a fresh parts list, and no refine queued or running |
+| `copy` | the screen's copy matches the copy the review was made on (or says it cannot tell: transcode, or the copy was never recorded) |
 | `flag-roundtrip` | always `MANUAL`: do section 2 |
 
 ## 2. The flag round-trip (manual)
@@ -47,6 +47,7 @@ If the flag's second write fails, the approval is withdrawn with no mark: re-app
 | FAIL sentence | Fix |
 |---------------|-----|
 | `app unreachable at <base>` | the app is down or `--app` is wrong; check the URL and that the app is up |
+| `<screen> is offline` | the screen is not connected; power it on or reload it, then rerun |
 | `<screen> has no live session (nothing playing?)` | start the film on the screen; check the device id |
 | `screen does not report filter state — is it on the new bundle? reload it` | reload the screen (never while someone is using it), then rerun |
 | `screen reports filter for <a> but is playing <b>` | the screen's report is stale; wait a few seconds or reload the screen, then rerun |
@@ -54,3 +55,5 @@ If the flag's second write fails, the approval is withdrawn with no mark: re-app
 | `no filtered parts act on this film` | refine the film in Admin so parts exist and act, then approve |
 | `no review for <ratingKey> (status <n>)` | the film has no review: run Make filter, refine, then approve |
 | `screen plays copy <a> but the review was made on <b>` | the screen has another copy of the film; play the copy the review was made on, or refine against this copy |
+| `the parts list is being rebuilt — wait and run again` | the film's check is running (reading the review starts it); wait a minute and rerun |
+| `a refine is <status> on this film — flags are blocked until it finishes` | wait for the refine in Admin to finish, then rerun |

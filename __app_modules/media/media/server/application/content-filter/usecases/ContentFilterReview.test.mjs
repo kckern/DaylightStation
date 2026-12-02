@@ -621,6 +621,14 @@ describe('ContentFilterReview rehearsal flags', () => {
     const r = await setup({ state }).review.get({ ratingKey: '9' });
     expect(r.signOff.parent).toBeNull();
   });
+  it('undo: saveOverride throwing leaves the approval withdrawn (flag removed first, approval second)', async () => {
+    const { review, state } = setup({ state: approved() });
+    await flag(review);
+    expect(state.refined.certification.parent).toBeUndefined();
+    const { review: r2 } = setup({ state, repoPatch: { saveOverride: async () => { throw new Error('disk'); } } });
+    await expect(r2.clearVerdict({ ratingKey: '9', rowId: 'cue:va1', by: 'grownup' })).rejects.toThrow('disk');
+    expect(state.refined.certification.parent).toBeUndefined();
+  });
   it('a carried-forward re-flag withdraws a parent that is still there and keeps the original approver', async () => {
     const { review, state } = setup({ state: approved() });
     await flag(review);

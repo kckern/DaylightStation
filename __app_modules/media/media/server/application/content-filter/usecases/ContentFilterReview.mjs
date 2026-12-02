@@ -460,6 +460,7 @@ export class ContentFilterReview {
       const review = { ...(override.review || {}) };
       delete review[rowId];
       let next = { ...override, review };
+      let restore = null; // approval restore, run only AFTER the flag is gone
       if (mark?.source === 'rehearsal') {
         // A TV flag only sits on top of the earlier mark: put that back; nothing it applied is reverted.
         if (mark.prior) next = { ...next, review: { ...review, [rowId]: mark.prior } };
@@ -470,14 +471,17 @@ export class ContentFilterReview {
           const f = await this.#film(ratingKey).then((x) => x, (e) => { this.#logger.warn?.('content-filter.review.undo.film-load-failed', { ratingKey, rowId, error: e?.message }); return null; });
           const cert = f?.refined?.certification;
           if (cert && !cert.parent && cert.level === 'machine' && mark.withdrew.machineAt != null && cert.machine?.at === mark.withdrew.machineAt) {
-            await this.#repo.saveRefinedEdl(f.raw, { ...f.refined, certification: { ...cert, parent: mark.withdrew.parent, level: 'parent' } });
+            restore = () => this.#repo.saveRefinedEdl(f.raw, { ...f.refined, certification: { ...cert, parent: mark.withdrew.parent, level: 'parent' } });
           }
         }
       } else if (mark) {
         const refined = await this.#film(ratingKey).then((f) => f.refined, () => null);
         next = ContentFilterReview.#revert(next, mark, { refined, warn: (e, d) => this.#logger.warn?.(e, { ratingKey, rowId, ...d }) });
       }
+      // Flag first, approval second: if the second write fails the film stays withdrawn (no flag, no
+      // approval), never Approved while a flag is still open.
       await this.#repo.saveOverride(ratingKey, next);
+      if (restore) await restore();
       if (mark) {
         const who = String(by || 'admin');
         await this.#repo.appendReviewHistory(ratingKey, {

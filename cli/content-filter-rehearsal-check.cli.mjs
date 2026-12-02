@@ -5,7 +5,7 @@
  * Only GETs. Exit 0 when no check FAILs, else 1.
  */
 import { pathToFileURL } from 'node:url';
-import { copyState } from '../__app_modules/media/media/browser/content-filter/rehearsal/rehearsalModel.js';
+import { copyState } from '../__app_modules/media/media/browser/content-filter/rehearsal/rehearsalModel.mjs';
 
 const bare = (id) => (typeof id === 'string' ? id.replace(/^plex:/, '') : id);
 const MANUAL_DETAIL = 'sign in on the phone, flag one part, see it as Flagged on TV in Admin, undo it — runbook §2';
@@ -18,6 +18,10 @@ export async function checkRehearsal({ screen, fetchJson, base = 'the app' }) {
   const s = await fetchJson(`/api/v1/device/${encodeURIComponent(screen)}/session`);
   if (!s || s.status === 0) {
     add('session', 'FAIL', `app unreachable at ${base}`);
+    return finish();
+  }
+  if (s.status === 503) {
+    add('session', 'FAIL', `${screen} is offline`);
     return finish();
   }
   const snap = s?.status === 200 ? (s.body?.snapshot ?? s.body) : null;
@@ -40,7 +44,7 @@ export async function checkRehearsal({ screen, fetchJson, base = 'the app' }) {
   add('filter-reported', 'PASS', [`on=${filter.on}`, ...['profile', 'level', 'part'].filter((k) => filter[k] != null).map((k) => `${k}=${filter[k]}`)].join(' '));
 
   if (filter.on !== true) {
-    add('filter-on', 'FAIL', `filter is off for this film (level ${filter.level})`);
+    add('filter-on', 'FAIL', `filter is off for this film${filter.level != null ? ` (level ${filter.level})` : ''}`);
     return finish();
   }
   add('filter-on', 'PASS', 'filter is on');
@@ -57,6 +61,15 @@ export async function checkRehearsal({ screen, fetchJson, base = 'the app' }) {
     add('review', 'FAIL', review ? 'no filtered parts act on this film' : `no review for ${rk} (status ${r?.status})`);
     return finish();
   }
+  if (review.audit?.fresh !== true) {
+    add('review', 'FAIL', 'the parts list is being rebuilt — wait and run again');
+    return finish();
+  }
+  const jobStatus = review.job?.status;
+  if (jobStatus === 'queued' || jobStatus === 'running') {
+    add('review', 'FAIL', `a refine is ${jobStatus} on this film — flags are blocked until it finishes`);
+    return finish();
+  }
   add('review', 'PASS', `${acting} acting parts, audit fresh=${review.audit?.fresh ?? null}, copyPart=${review.copyPart ?? null}, tvFlags=${review.tvFlags ?? 0}`);
 
   const copy = copyState(review, filter);
@@ -64,7 +77,8 @@ export async function checkRehearsal({ screen, fetchJson, base = 'the app' }) {
     add('copy', 'FAIL', `screen plays copy ${filter.part} but the review was made on ${review.copyPart}`);
     return finish();
   }
-  add('copy', 'PASS', copy === 'unconfirmed' ? 'copy unconfirmed (transcode)' : `copy matches (${filter.part})`);
+  add('copy', 'PASS', copy === 'unconfirmed' ? 'copy unconfirmed (transcode)'
+    : review.copyPart == null ? 'copy unrecorded' : `copy matches (${filter.part})`);
 
   add('flag-roundtrip', 'MANUAL', MANUAL_DETAIL);
   return finish();
