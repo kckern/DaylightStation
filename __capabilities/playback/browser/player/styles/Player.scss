@@ -510,9 +510,9 @@
     width: min(46rem, 88cqw);
     padding: 4.5cqh 5cqh;
     border-radius: 2cqh;
-    background: #161616;
-    border: 1px solid #2c2c2c;
-    color: #ffffff;
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    color: var(--ds-text-high);
     text-align: left;
     display: flex;
     flex-direction: column;
@@ -526,13 +526,13 @@
 }
 .player-held-card__detail {
     font-size: clamp(1.05rem, 2.9cqh, 1.9rem);
-    color: #c8c8c8;
+    color: var(--ds-text-mid);
     font-variant-numeric: tabular-nums;
 }
 .player-held-card__plan {
     font-size: clamp(1.05rem, 2.9cqh, 1.9rem);
     font-weight: 600;
-    color: #f2c45a;
+    color: var(--ds-warning);
     font-variant-numeric: tabular-nums;
 }
 // One column: a long "Skip to …" title fits, and a D-pad moves up and down.
@@ -542,37 +542,29 @@
     gap: 1.4cqh;
     margin-top: 1.6cqh;
 }
-.player-held-card__action {
+// The actions are the design system's Button (.ds-touch): it owns colour,
+// border, the disabled dim and the focus ring. The card keeps only couch-
+// distance size and a left-aligned label. Scoped under the card so the order
+// the stylesheets load in never matters.
+.player-held-card .player-held-card__action {
+    justify-content: flex-start;
+    min-width: 0;
     min-height: clamp(3rem, 8cqh, 5.5rem);
     padding: 0 3cqh;
     border-radius: 1.4cqh;
-    border: 2px solid #3a3a3a;
-    background: #262626;
-    color: #ffffff;
-    font: inherit;
+    font-family: inherit;
     font-size: clamp(1.1rem, 3.1cqh, 2rem);
-    font-weight: 600;
     text-align: left;
-    cursor: pointer;
+}
+.player-held-card .player-held-card__action .ds-touch__label {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.player-held-card__action--primary {
-    background: #ffffff;
-    border-color: #ffffff;
-    color: #111111;
-}
-.player-held-card__action:disabled {
-    background: #262626;
-    border-color: #3a3a3a;
-    color: #8a8a8a;
-    cursor: default;
-}
-// The D-pad's focus: unmistakable from the couch, on any button colour.
-.player-held-card__action:focus-visible {
-    outline: max(4px, 0.5cqh) solid #4da3ff;
-    outline-offset: max(4px, 0.5cqh);
+// The shared ring, thickened to read from the couch.
+.player-held-card .player-held-card__action:focus-visible {
+    outline-width: max(var(--ds-focus-width), 0.5cqh);
 }
 .player-held-card__keys {
     display: flex;
@@ -580,7 +572,7 @@
     gap: 1cqh 3cqh;
     margin-top: 1cqh;
     font-size: clamp(0.95rem, 2.4cqh, 1.6rem);
-    color: #b0b0b0;
+    color: var(--ds-text-mid);
 }
 .player-held-card__key-pair {
     display: inline-flex;
@@ -590,11 +582,11 @@
 .player-held-card__key {
     font: inherit;
     font-weight: 700;
-    color: #ffffff;
+    color: var(--ds-text-high);
     padding: 0.3cqh 1.2cqh;
     border-radius: 0.8cqh;
-    border: 1px solid #555555;
-    background: #2a2a2a;
+    border: 1px solid var(--ds-border);
+    background: var(--ds-surface-alt);
 }
 
 .loading-overlay .loading-timer{

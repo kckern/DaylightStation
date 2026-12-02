@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
-import { Button } from '@/lib/ui/index.js';
+import { Button } from '@/lib/ui/Button.jsx';
 
 /**
  * The held card: what a held video says and offers (heldRecoveryModel).
@@ -42,7 +42,7 @@ export function PlayerHeldCard({ model, onAction }) {
               key={action.id}
               variant={i === 0 ? 'primary' : 'secondary'}
               density="touch"
-              className={`player-held-card__action${i === 0 ? ' player-held-card__action--primary' : ''}`}
+              className="player-held-card__action"
               data-action={action.id}
               disabled={action.disabled === true}
               onClick={(event) => { event.preventDefault(); event.stopPropagation(); onAction(action); }}

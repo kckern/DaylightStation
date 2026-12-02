@@ -28,6 +28,8 @@ describe('PlayerHeldCard actions', () => {
       expect(b).toHaveAttribute('type', 'button');
     });
     expect(buttons[0]).toHaveClass('ds-touch--primary');
+    // The design system owns the primary look; the card has no modifier of its own.
+    expect(buttons[0]).not.toHaveClass('player-held-card__action--primary');
     expect(buttons[1]).toHaveClass('ds-touch--secondary');
     expect(buttons[2]).toHaveClass('ds-touch--secondary');
     expect(buttons[1]).toHaveTextContent('Lower quality (480p)');
