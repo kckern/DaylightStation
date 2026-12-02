@@ -61,4 +61,45 @@ public class KeyRouterTest {
         assertEquals("MediaPlayPause", KeyRouter.name(85));
         assertEquals("Key999", KeyRouter.name(999));
     }
+    private static final int REWIND = 89;
+
+    @Test public void aKeyActionActsOnceOnItsFirstPressAndSwallowsTheRest() {
+        java.util.Map<String, String> actions = KeyRouter.parseKeyActions("MediaRewind=start");
+        Decision first = KeyRouter.route(REWIND, true, 0, "page", NONE, actions);
+        assertEquals(Kind.KEY_ACTION, first.kind);
+        assertEquals("MediaRewind", first.code);
+        assertEquals("start", first.action);
+        assertEquals("a held key's repeats do nothing more", Kind.CONSUME, KeyRouter.route(REWIND, true, 3, "page", NONE, actions).kind);
+        assertEquals("the release is kept from the page", Kind.CONSUME, KeyRouter.route(REWIND, false, 0, "page", NONE, actions).kind);
+    }
+
+    @Test public void aKeyActionWinsOverInterceptKeysAndLeavesOtherKeysAlone() {
+        java.util.Map<String, String> actions = KeyRouter.parseKeyActions("MediaRewind=start");
+        Set<String> intercept = KeyRouter.parseIntercept("MediaRewind,MediaFastForward");
+        assertEquals(Kind.KEY_ACTION, KeyRouter.route(REWIND, true, 0, "page", intercept, actions).kind);
+        assertEquals(Kind.PAGE_KEY, KeyRouter.route(90, true, 0, "page", intercept, actions).kind);
+        assertEquals(Kind.PASS, KeyRouter.route(85, true, 0, "page", NONE, actions).kind);
+        assertEquals("Back is still webview.backButton's", Kind.BACK_EVENT, KeyRouter.route(KeyRouter.BACK, false, 0, "page", NONE, actions).kind);
+    }
+
+    @Test public void withoutKeyActionsRewindGoesToTheWebView() {
+        assertEquals(Kind.PASS, KeyRouter.route(REWIND, true, "page", NONE).kind);
+        assertEquals(Kind.PASS, KeyRouter.route(REWIND, true, 0, "page", NONE, KeyRouter.parseKeyActions("")).kind);
+    }
+
+    @Test public void keyActionsParseNamesAndKeyCodes() {
+        java.util.Map<String, String> actions = KeyRouter.parseKeyActions(" MediaRewind = start , Key175=start,");
+        assertEquals(2, actions.size());
+        assertEquals("start", actions.get("Key175"));
+        assertNull(KeyRouter.keyActionsProblem(""));
+        assertNull(KeyRouter.keyActionsProblem("MediaRewind=start"));
+    }
+
+    @Test public void keyActionsRefuseWhatTheyDoNotKnow() {
+        assertNotNull("no action", KeyRouter.keyActionsProblem("MediaRewind"));
+        assertNotNull("unknown action", KeyRouter.keyActionsProblem("MediaRewind=reboot"));
+        assertNotNull("unknown key", KeyRouter.keyActionsProblem("Rewind=start"));
+        assertNotNull("Back is webview.backButton's", KeyRouter.keyActionsProblem("Back=start"));
+        assertTrue("a list that does not parse does nothing", KeyRouter.parseKeyActionsOrEmpty("Rewind=start").isEmpty());
+    }
 }

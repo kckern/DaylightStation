@@ -195,6 +195,24 @@ public class DeviceDefaultsTest {
     }
 
     /**
+     * webview.keyActions: the Shield's Rewind loads the start page, as Fully's key mapping
+     * (keycode 89 to loadStartUrl) did. No other device acts on a key unless its file says so.
+     */
+    @Test public void theShieldLoadsTheStartPageOnRewind() throws Exception {
+        java.util.List<String> entries = java.util.Arrays.asList(DeviceConfig.CAPABILITY_ENTRIES);
+        if (!entries.contains("net.kckern.daylight.cap.webviewhost.WebViewHostCapability")) return;
+        CoreRuntime core = TestCore.create(tmp.newFolder());
+        for (String entry : entries) core.add((Capability) Class.forName(entry).getDeclaredConstructor().newInstance());
+        JSONObject defaults = new JSONObject(DeviceConfig.DEFAULTS_JSON);
+        core.prepare(defaults);
+        if ("shield".equals(DeviceConfig.DEVICE_ID)) {
+            assertEquals("MediaRewind=start", core.settings().get("webview.keyActions"));
+        } else if (!defaults.has("webview.keyActions")) {
+            assertEquals("", core.settings().get("webview.keyActions"));
+        }
+    }
+
+    /**
      * The page bridge's pinMedia and canPinMedia are offered only where the device lists
      * media-service (it provides the MediaPinner). No kiosk may: a kiosk's page must not
      * be able to change anything on the device's home screen.

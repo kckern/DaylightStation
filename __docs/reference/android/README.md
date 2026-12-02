@@ -400,6 +400,7 @@ breaks a rule fails the build's tests. Settings with a rule today:
 | `bluetooth.mode` | `roles` or `gamepad` |
 | `webview.backButton` | `page`, `reload`, `ignore` or `history` |
 | `webview.homeButton` | `reload`, `page` or `ignore` |
+| `webview.keyActions` | comma-separated `Name=action`; a key name from `daylight:key` or `Key<code>`, not `Back`; the action `start` |
 | `webview.loadTimeoutSec` | 1 to 600 |
 | `recovery.reloadOnPageFailureSec`, `recovery.rendererUnresponsiveSec` | 0 to 3600 |
 | `recovery.maxRetrySec` | 0 to 86400 |
@@ -492,13 +493,14 @@ declare none.
 | `webview-host` | `webview.backButton` | STRING | `reload` | `page`, `reload`, `ignore`, `history` (the phone and the game tablet) |
 | `webview-host` | `webview.homeButton` | STRING | `ignore` | `reload`, `page`, `ignore`; `reload` on the Shield. Acts only once the kiosk is the home app (kiosk.md, "The home app") |
 | `webview-host` | `webview.interceptKeys` | STRING | empty |  |
+| `webview-host` | `webview.keyActions` | STRING | empty | `Name=action` pairs; the one action is `start` (load the start URL). `MediaRewind=start` on the Shield |
 | `webview-host` | `webview.loadTimeoutSec` | INTEGER | 20 | 1 to 600 |
 | `webview-host` | `webview.allowMic` | BOOLEAN | false | true in the kiosk device files |
 | `webview-host` | `webview.allowCamera` | BOOLEAN | false | true in the kiosk device files |
 | `webview-host` | `webview.showWhenLocked` | BOOLEAN | false | true in the kiosk device files |
 | `webview-host` | `webview.allowMixedContent` | BOOLEAN | false |  |
 | `webview-host` | `webview.debugging` | BOOLEAN | false |  |
-| `webview-host` | `webview.launchOnBoot` | BOOLEAN | false |  |
+| `webview-host` | `webview.launchOnBoot` | BOOLEAN | false | A coexistence switch on the Shield: false until its cutover (runbook step 9), then true |
 | `webview-host` | `recovery.reloadOnPageFailureSec` | INTEGER | 30 | 0 to 3600 |
 | `webview-host` | `recovery.maxRetrySec` | INTEGER | 300 | 0 to 86400 |
 | `webview-host` | `recovery.reloadOnNetworkReturn` | BOOLEAN | true |  |
@@ -941,9 +943,15 @@ which is the Portal's device default.
 `flagReportViewIds` and `canRequestTouchExplorationMode` come from the piano's
 service and are not used on the Portal; touch exploration is requested by nothing.
 
-The backend's arcade Bluetooth adapter calls the Shield's `/bluetooth` API without
-a token today. It must send the device's token before the Shield can switch; that
-change belongs to the backend.
+The backend's arcade Bluetooth service reaches a device whose
+`content_control.provider` is `daylight-android` on its control port, through the
+same REST client as the other kiosk calls, and sends the device token as
+`X-Daylight-Token` (`DaylightAndroidBluetoothAdapter`, chosen in
+`__app_modules/games/arcade/server/composition/arcadeBluetooth.mjs`). The device
+still opts in with a `bluetooth_bridge` block; a `url` in it is ignored. Until the
+Shield's backend entry switches provider at the cutover, the calls go to
+audio-bridge's own port with no token, as before. See
+[RetroArch integration](../integrations/retroarch.md) for the error mapping.
 
 ## Lifeline
 

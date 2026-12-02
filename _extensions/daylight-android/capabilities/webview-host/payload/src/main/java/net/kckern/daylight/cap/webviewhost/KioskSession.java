@@ -278,8 +278,9 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
             if (!down) hideCustomView();
             return true;
         }
-        KeyRouter.Decision d = KeyRouter.route(ev.getKeyCode(), down, backMode,
-                KeyRouter.parseIntercept(str("webview.interceptKeys")));
+        KeyRouter.Decision d = KeyRouter.route(ev.getKeyCode(), down, ev.getRepeatCount(), backMode,
+                KeyRouter.parseIntercept(str("webview.interceptKeys")),
+                KeyRouter.parseKeyActionsOrEmpty(str("webview.keyActions")));
         try {
             switch (d.kind) {
                 case PASS: return false;
@@ -288,6 +289,7 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
                     if (ev.getRepeatCount() == 0) emit("key", new JSONObject().put("code", d.code).put("action", d.action));
                     return true;
                 case BACK_EVENT: emit("back", new JSONObject()); return true;
+                case KEY_ACTION: keyAction(d.code, d.action); return true;
                 case HISTORY:
                     // Not a kiosk: Back leaves the app once the page history is used up.
                     if ("phone".equals(core.deviceId()) && (errorPage && shortcutLaunch != null
@@ -344,6 +346,29 @@ final class KioskSession implements KioskController, KioskSurface, net.kckern.da
             net.kckern.daylight.core.LogEvents.emit("kiosk.home-pressed", "failed".equals(did) ? "warn" : "info", data);
         } catch (Exception ignored) { }
         return kind;
+    }
+
+    /**
+     * webview.keyActions, for the first press of a key it names. "start" loads the start
+     * URL through the same path as a Home press in reload mode. Main thread. Returns what
+     * was done, for the tests.
+     */
+    String keyAction(String code, String action) {
+        String did;
+        try {
+            if ("start".equals(action)) did = homeActions.reloadStart() ? "start" : "no-window";
+            else did = "unknown";
+        } catch (RuntimeException e) {
+            did = "failed";
+            note("key action failed: " + e);
+        }
+        note("key " + code + ": " + did + " (webview.keyActions)");
+        // The key and what was done, never the page's address.
+        try {
+            JSONObject data = new JSONObject().put("key", code).put("action", did);
+            net.kckern.daylight.core.LogEvents.emit("kiosk.key-action", "failed".equals(did) ? "warn" : "info", data);
+        } catch (Exception ignored) { }
+        return did;
     }
 
     /** What a Home press does to the window. A seam: the JVM tests have no WebView. Main thread. */
