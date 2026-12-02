@@ -80,7 +80,7 @@ export function destinationName(targetIds = [], devices = [], localName = null) 
 
 export function AimLabel({
   targetIds = [], devices = [], localName = null, busyOrigin = null,
-  localPlaying = false, mode = 'transfer', compact = false,
+  localPlaying = false, mode = 'transfer', compact = false, prefix = 'Playing on',
 }) {
   const label = aimName(targetIds, devices, localName);
   const behavior = localPlaying && targetIds.length > 0
@@ -88,7 +88,7 @@ export function AimLabel({
     : null;
   return (
     <span className={`cast-aim-label${compact ? ' cast-aim-label--compact' : ''}`} data-testid="aim-label">
-      <span className="cast-aim-label-prefix">Playing on</span>{' '}
+      <span className="cast-aim-label-prefix">{prefix}</span>{' '}
       <strong>{label}</strong>
       {busyOrigin && (
         <span className="cast-aim-busy" data-testid="aim-busy-origin"> · Busy — started from {busyOrigin}</span>
@@ -100,7 +100,7 @@ export function AimLabel({
   );
 }
 
-export function GlobalAimLabel({ compact = false }) {
+export function GlobalAimLabel({ compact = false, prefix = undefined }) {
   const { targetIds, mode } = useCastTarget();
   const { devices, store } = useFleetContext();
   const identity = useContext(ClientIdentityContext);
@@ -118,6 +118,7 @@ export function GlobalAimLabel({ compact = false }) {
       busyOrigin={busyOriginName(targetIds, devices, entries, currentIdentity)}
       localPlaying={localPlaying}
       mode={mode}
+      prefix={prefix}
       compact={compact}
     />
   );
