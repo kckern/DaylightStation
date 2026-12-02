@@ -398,8 +398,11 @@ query): a collection folder gaining, losing or renaming a file, the scripture ma
 edit of a file is not detected until a folder changes or a restart. A collection that
 had documents and builds empty (a media mount away) keeps its previous documents
 (`text.index.kept-previous`). The index query has a 150 ms budget, past which it answers what it found.
-Logged: `text.index.built {collections, entries, docs, words, ms, bytes}`, `text.search
-{words, hits, ms, indexMs, truncated}` (debug, never the query), `text.search.slow`.
+Logged: `text.index.built {collections, entries, docs, words, ms, bytes, failed}`,
+`text.index.changed` (a rebuild started), `text.index.empty`, `text.index.source-failed`,
+`text.index.failed`, `text.search {words, hits, ms, indexMs, truncated}` (debug, never the
+query), `text.search.slow` (the 150 ms passed or the answer was cut short). The full list of
+`text.*` events is in `__docs/reference/media/media-app-technical.md` §2.12.
 
 `ContentQueryService.search` (the non-streaming route) then gives each playable text
 result on the page it answers, a chapter, a talk or a poem, `metadata.listId`: the
