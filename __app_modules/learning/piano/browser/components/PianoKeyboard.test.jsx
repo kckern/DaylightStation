@@ -82,4 +82,28 @@ describe('PianoKeyboard: a miss in Learn', () => {
     expect(container.querySelectorAll('.piano-key.wrong')).toHaveLength(1);
     expect(container.querySelectorAll('.piano-key.target')).toHaveLength(1);
   });
+
+  it('draws held owed keys as correct (green), apart from the still-missing target', () => {
+    const { container } = render(
+      <PianoKeyboard startNote={60} endNote={72} activeNotes={new Map([[60, { velocity: 90 }]])}
+        targetNotes={new Map([[67, { velocity: 1 }]])} correctNotes={new Set([60])} />,
+    );
+    expect(container.querySelector('[data-note="60"]').classList.contains('correct')).toBe(true);
+    expect(container.querySelector('[data-note="67"]').classList.contains('correct')).toBe(false);
+    expect(container.querySelector('[data-note="67"]').classList.contains('target')).toBe(true);
+  });
+
+  it('labels a key with its letter and finger only when told to', () => {
+    const { container } = render(
+      <PianoKeyboard startNote={60} endNote={72} targetNotes={new Map([[62, { velocity: 1 }]])}
+        keyLabels={new Map([[62, { name: 'D', finger: 2 }], [64, { name: 'E' }]])} />,
+    );
+    const d = container.querySelector('[data-note="62"] .piano-key__hint');
+    expect(d.querySelector('.piano-key__hint-name').textContent).toBe('D');
+    expect(d.querySelector('.piano-key__hint-finger').textContent).toBe('2');
+    expect(container.querySelector('[data-note="64"] .piano-key__hint-finger')).toBeNull();
+    expect(container.querySelectorAll('.piano-key__hint')).toHaveLength(2);
+    const plain = render(<PianoKeyboard startNote={60} endNote={72} targetNotes={new Map([[62, { velocity: 1 }]])} />);
+    expect(plain.container.querySelector('.piano-key__hint')).toBeNull();
+  });
 });

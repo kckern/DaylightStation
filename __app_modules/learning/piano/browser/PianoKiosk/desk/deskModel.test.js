@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { piecePolishing, cardBadge, coinLayout, coinSize, lessonNumber, lessonTitle, nextSkill, swipeTarget, mapColumns, mapRows, nextStep, passageBars, passageFaded, pieceCount, pieceFocus, pieceLabel, relativeTime, scoreHeading, shownCard, stripCards, stripGroups } from './deskModel.js';
+import { piecePolishing, quickCheckLabel, cardBadge, coinLayout, coinSize, lessonNumber, lessonTitle, nextSkill, swipeTarget, mapColumns, mapRows, nextStep, passageBars, passageFaded, pieceCount, pieceFocus, pieceLabel, relativeTime, scoreHeading, shownCard, stripCards, stripGroups } from './deskModel.js';
 
 const passages = [{ id: 'a', start: 0, end: 4, state: 'silver' }, { id: 'b', start: 5, end: 8, state: 'todo' }];
 const piece = { total: 2, silver: 1, gold: 0, practicedAt: '2026-11-18T10:00:00Z', next: { passageId: 'b' }, nextPassageId: 'a', passages };
@@ -123,6 +123,8 @@ describe('deskModel', () => {
     expect(nextSkill({ kind: 'piece', piece })).toBe('Settle into a beat');
     expect(nextSkill({ kind: 'piece', piece: { ...piece, next: { passageId: 'a' } } })).toBe('');
     expect(nextSkill({ kind: 'piece', piece: { ...piece, next: null } })).toBe('');
+    // On the day the piece got Silver its Gold steps wait for tomorrow, and the card says so.
+    expect(nextSkill({ kind: 'piece', piece: { ...piece, next: null, goldOpensOn: '2026-11-19' } })).toBe('Gold opens tomorrow');
     expect(nextSkill({ kind: 'piece', piece: { ...piece, gold: 3, polishReady: true } })).toBe('');
     expect(nextSkill({ kind: 'course', course: {} })).toBe('');
   });
@@ -162,3 +164,59 @@ describe('deskModel', () => {
     expect(shownCard({ userId: 'a', cards: [] })).toBeNull();
   });
 });
+
+describe('the Quick check card (Stage 5: due reviews across pieces)', () => {
+  const other = { scoreId: 'files:other.mxl', total: 2, silver: 2, gold: 2, polishReady: true, practicedAt: '2026-11-10T10:00:00Z',
+    passages: [{ id: 'x', start: 0, end: 3, state: 'gold', due: true }, { id: 'y', start: 4, end: 7, state: 'gold' }],
+    review: { scoreId: 'files:other.mxl', passageId: 'x', skill: 'mastery', label: 'Play it at full speed', start: 0, end: 3, dueDay: '2026-11-12' } };
+  const cardsOf = (reviewPiece, own = piece) => stripCards({ pieces: [{ userId: 'a', name: 'A', piece: own, reviewPiece }], courses: [{ userId: 'a', courses: [course] }] });
+
+  it('is its own card beside the child\'s unchanged piece card, shown first', () => {
+    const cards = cardsOf(other);
+    expect(cards.map((card) => card.kind)).toEqual(['review', 'piece', 'course']);
+    const [check, own] = cards;
+    expect(check).toMatchObject({ kind: 'review', key: 'a:review', quickCheck: true, piece: other, review: other.review, opens: 'x' });
+    // The piece card is exactly what it is without a review.
+    expect(own).toEqual(cardsOf(null)[0]);
+    expect(own.quickCheck).toBeUndefined();
+    // Shown first: its time is the child's latest card's, and it leads the ties.
+    expect(shownCard(stripGroups({ pieces: [{ userId: 'a', name: 'A', piece, reviewPiece: other }], courses: [{ userId: 'a', courses: [course] }] })[0]).kind).toBe('review');
+    expect(check.focus.id).toBe('x');
+    expect(cardBadge(check)).toEqual({ level: 'silver', label: 'Quick check' });
+    // The review's bars and words, even on a piece that is open for Polish.
+    expect(nextStep(check)).toBe('Bars 1–4');
+    expect(nextSkill(check)).toBe('Play it at full speed');
+    expect(quickCheckLabel('A', 'Other Song')).toBe('A: Quick check: Other Song');
+  });
+
+  it('an assigned piece the child has not started keeps its Start here card beside the check', () => {
+    const fresh = { scoreId: 'files:assigned.mxl', total: 0, silver: 0, gold: 0, passages: [], fresh: true, practicedAt: null, next: null };
+    const cards = cardsOf(other, fresh);
+    expect(cards.map((card) => card.kind)).toEqual(['review', 'piece', 'course']);
+    expect(nextStep(cards[1])).toBe('Start here');
+  });
+
+  it('a review of a join names its own bars, opens the join, and rings the join\'s first passage (I-A)', () => {
+    const join = { ...other, review: { ...other.review, passageId: 'join:x:y', skill: 'silver', label: 'Play it on your own', start: 0, end: 7 } };
+    const [check] = cardsOf(join);
+    expect(nextStep(check)).toBe('Bars 1–8');
+    expect(check.opens).toBe('join:x:y');
+    expect(check.focus.id).toBe('x');
+  });
+
+  it('without one, the child\'s cards are as before', () => {
+    const cards = cardsOf(null);
+    expect(cards.map((card) => card.kind)).toEqual(['piece', 'course']);
+    expect(cards[0].piece).toBe(piece);
+  });
+
+  it('a piece whose own next step is a review says Quick check on its badge, with the review\'s bars', () => {
+    const reviewing = { ...piece, next: { passageId: 'join:a:b', skill: 'silver', label: 'Play it on your own', start: 0, end: 7, review: true } };
+    const [card] = cardsOf(null, reviewing);
+    expect(cardBadge(card)).toEqual({ level: 'silver', label: 'Quick check' });
+    expect(nextStep(card)).toBe('Bars 1–8');
+    expect(card.opens).toBe('join:a:b');
+  });
+});
+
+

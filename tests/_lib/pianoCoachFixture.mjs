@@ -11,6 +11,7 @@ export function pianoCoachFixture() {
     getPractice: (user, score) => ['learner4', 'learner5'].includes(user) ? structuredClone(records.get(key(user, score)) ?? {}) : null,
     savePractice: (user, score, state) => { if (failure) { failure = false; throw new Error('disk full'); } records.set(key(user, score), structuredClone(state)); },
     isKnownUser: (user) => ['learner4', 'learner5'].includes(user),
+    listPractice: (user) => [...records].filter(([k]) => k.startsWith(`${user}/`)).map(([k, record]) => ({ scoreKey: k.slice(user.length + 1), record: structuredClone(record) })),
   };
   const receiptStore = {
     loadPending: (u, s) => structuredClone(pending.get(key(u, s)) ?? null),

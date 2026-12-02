@@ -55,4 +55,13 @@ describe('CoinIcon (Twemoji coin)', () => {
     expect(svg.getAttribute('role')).toBe('img');
     expect(svg.querySelector('title').textContent).toBe('3 silver');
   });
+
+  it('a full five-role palette draws as given and wins over color and metal; a partial one is ignored', () => {
+    const palette = { rim: '#111111', face: '#222222', highlight: '#333333', inner: '#444444', light: '#555555' };
+    const svg = svgOf(<CoinIcon metal="silver" color="#1e88e5" palette={palette} />);
+    expect(new Set(fills(svg))).toEqual(new Set(Object.values(palette)));
+    const partial = svgOf(<CoinIcon metal="silver" palette={{ rim: '#111111' }} />);
+    expect(new Set(fills(partial))).toEqual(new Set(Object.values(COIN_PALETTES.silver)));
+  });
 });
+

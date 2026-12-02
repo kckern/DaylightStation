@@ -48,7 +48,7 @@ export default function PassageBoard({ title, model, focusId = null, gemOffered 
         <button type="button" className="piano-passage-board__card" data-passage={card.id} data-state={card.state} data-kind={card.kind ?? 'passage'}
           aria-current={card.id === current ? 'step' : undefined} aria-label={card.label} onClick={() => onSelect?.(card.id)}>
           <span className="piano-passage-board__coin">
-            <PassageCoin state={card.state} letter={card.letter} ring={card.ring} tomato={tomatoes} size="100%" />
+            <PassageCoin state={card.state} letter={card.letter} ring={card.ring} tomato={tomatoes} dull={card.dull} size="100%" />
             {card.id === model.outlinedId && <i className="piano-passage-board__play" aria-hidden="true"><Icon name="mode-learn" /></i>}
           </span>
           <strong>{card.bars}</strong>

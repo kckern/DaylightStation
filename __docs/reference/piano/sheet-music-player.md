@@ -503,6 +503,18 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   pass card says `Passed at 75%` / `Everything up to 75% done`. A miss at a chosen tempo changes nothing
   (no step is charged, no smaller step offered); two in a row go back to the step's tempo, and the
   result line says `Back to 50%` (`piano.learn.tempo.snap-back`).
+- **Next rung offer** (Stage 6, the "Auto BPM" idea, as an offer and never an automatic jump). After a passing take of
+  a plan Gold step at its own tempo whose cleanliness is at least `AUTO_STEP_CLEAN` (0.9), while that step's next take
+  waits, the status line shows one touch button **Try it faster · 60%**: the next stop of the step's own tempo track
+  (`nextRungOffer` in `LearnCoach.jsx`, from `coachTempoTrack`, so the plan's rungs, never a list). Tapping it sets the
+  track to that stop; the take that follows is an ordinary chosen-tempo take, so the test-out rules above apply
+  unchanged (a pass tests the step out, a miss changes nothing). Never offered on the rhythm step, the no-beat step, the
+  warm-up, a review, a free or beat task, a recovery drill, a take already at a chosen tempo, or the top rung (score
+  tempo). The pass card itself is a 2.2 s cover that takes no touch (`RepInterstitial`), so the button stands on the
+  status line under it and stays until a take starts or another step is chosen; when the pass clears the step, the
+  next step is faster anyway and nothing is offered. **Touch only:** the office keyboard-only menu has no free key
+  (`office/officeMenu.js` is full, C4 to C5), so the office screen does not draw it. Logs
+  `piano.learn.coach.next-rung-offer` `{ from, to }` when shown and `piano.learn.coach.next-rung-taken` on the tap.
 - **Click volume** (`LearnClickVolume.jsx`): one button, a speaker with level bars, opening an opaque
   sheet of four big level pictures (Soft · Medium · Loud · Max). Each tap sounds two clicks at that
   level (`playClickPair`) and closes the sheet; usable mid-take. Persisted as before (`clickLevel.js`).
@@ -725,7 +737,8 @@ states are written. A one-passage piece has no joins; its Bronze is piece Silver
    goes to the back. A join with no Silver yet (the piece was played through first) is a stop on its next Silver
    step once both its halves have Gold. The target is ONE value, `projection.recommended` with `piece.nextPassageId` (null
    before piece Silver), and the passage rail, the home strip and the step after a celebration read only
-   those. The rhythm and metronome steps are Gold-lap steps.
+   those. The rhythm and metronome steps are Gold-lap steps. The Gold steps are not recommended on the
+   day the piece got Silver; see [Consolidation](#consolidation-gold-the-day-after-piece-silver-and-the-warm-up-r4).
 4. **Diamond**: Polish.
 
 `projectCoach` exposes `lap` (`bronze | silver | gold | diamond`) and `lapProgress`
@@ -739,7 +752,18 @@ recommends C). A drill in progress continues on whatever unit it belongs to. `pi
 (*Play it on your own*); passing it is the metal, with the steps behind it shown done. A
 miss (or any earlier take on it) opens the ladder at the right hand, left hand, together,
 then the check. `sheetmusic.learn.certification.testOutFirst: false` restores the old
-order. Two misses on a whole join drill the hand that broke (when one hand is clearly
+order. **Per learner** (Stage 6): `sheetmusic.learners.<id>.testOutFirst: true | false` sets it for one learner, over
+the household and the piece (`learnerCertification` in `shared/music/learnCoach.mjs`, fed to `resolveLearnPlan` as its
+`user` layer by `learnUserLayer`; the home desk applies the same entry over the household and the piece
+(`pieces.<scoreId>.certification`, merged deeply), so its next step agrees with the drill. The desk cannot see a
+category-level certification: the kiosk keys `categories.<name>` by the score listing's category, which a saved record
+does not carry, so set a learner- or piece-level value when the desk must agree). A
+learner who reads slowly or is new to the hands together opens every new passage on the right hand. **Why not
+placement:** the durable PianoChallenge profile (`PianoChallengeProfileService`, `pianoChallenge.startLevel` in the
+learner's piano preferences) holds one id from the household's game-gate repertoire, written by the PianoChallenge
+placement run and read only by the Games gate as its entry level. It names an ask level (single keys up to notation
+drills), not how a child reads a score or coordinates the hands, so Learn does not map it onto where a piece opens;
+the learner's own setting does that job. Two misses on a whole join drill the hand that broke (when one hand is clearly
 worse) across the whole join, or **the join** (the last bar of the first unit and the first
 bar of the next) when the seam's bars are worse than every bar away from it. Otherwise, when
 the misses sit inside **one half** (it carries at least three quarters of the missed and wrong
@@ -750,8 +774,8 @@ up to the join; a step down that keeps missing can step down again, and inside a
 bar ladder takes over. It is practice, never a demotion: no coin is taken, the half's
 certificate is not asked for again, and the drill has its own key (tagged `step-down`) and
 proves none of the half's steps (no counts, evidence or achievements; `carryGold` ignores
-it). The retention run of the whole piece steps down the same way when it is missed twice
-(a drill under a review is offered even though the piece is certified). The server accepts
+it). A review of a join (see **Review** below) steps down the same way when it is missed twice
+(a drill under a review is offered even though the unit is certified). The server accepts
 a step down only when its bars are exactly the named half's. Words: the result card says
 **Play C–D** (the half's name on the path), the drill's title is `Play C–D`, the path's
 caption `Play C–D first` with the half's token ringed (on the drill's coach rail, the half's coin
@@ -763,16 +787,17 @@ before joins existed (every passage Silver) stays and is never paid twice; that 
 meets the joins next. **Join Gold** unlocks when the join has Silver and both halves are
 Gold: it tests out at score tempo (both hands), then 50%, 75%, 100%. The final join has no
 Learn Gold: its timed play is Polish, which opens (`piece.polishReady`) when every passage
-and every join below the top is Gold. **Retention**: three days after piece Silver, the
-final join's check comes back once as a review (`reason: retention`, the "Review a
-passage" button), then every three days.
+and every join below the top is Gold. The final join is reviewed like any other unit, on
+its check, when its freshness comes due (**Review** below; this replaced the old retention
+run every three days).
 
 Each passage keeps its two certifications: the first moves the learner on, **Gold**
 certifies playing with the metronome at score tempo. Gold is optional and never changes
 the recommended next step. Passing Gold also grants the first certificate.
 
 The recommendation is the first unfinished Silver-track step in the first unit of the
-current lap without its first certificate. A drill in progress comes first. Gold work and
+current lap without its first certificate. A drill in progress comes first, then a due
+review (**Review** below). Gold work and
 reviews keep their own resume slot. On the Gold lap the score offers the next Gold unit.
 A Gold won off the lap (before piece Silver) leaves for the coach's next unit.
 
@@ -855,7 +880,8 @@ all its notes, each struck since the cursor arrived, are down at the same moment
 
 Each saved coaching event stores `learnCoach.summary` in the practice record:
 `total`, `silver`, `gold`, `nextPassageId`, `setAside`, `updatedAt` and `passages[]`
-with `id`, `start`, `end`, `silver` and `gold`. Certification values are timestamps,
+with `id`, `start`, `end`, `silver` and `gold`, and `fresh: { due, nextDueDay, units: [{ id, dueDay, level, due }] }`
+(every certified unit's freshness, how many are due, and the next day one falls due). Certification values are timestamps,
 `legacy`, or null. Logs: `piano.learn.silver-check`, `piano.learn.certified`,
 `piano.learn.set-aside`.
 
@@ -2519,6 +2545,13 @@ passes return to the timed step it came from. Timing-only misses (every note fou
 slower-beat path. A rhythm take, a no-beat take itself and a take already at the deepest drill never step back
 this way, so the old floor (`find-notes`) is still reachable.
 
+**Hint fade.** The child just lost the notes, so the first take of a no-beat step today lights the next key before
+any mistake (`keyboardHintPolicyFor(assist, { regression: 'first' })` answers `always`); once a take of that step is in
+today's evidence, later takes ease back to the default `after-wrong` (`regression: 'later'`). `LearnCoach` works it out
+from the coach state (evidence of the task's key on the household day, `useLearnCoach`'s `dayKey`) and passes it to
+`LearnLab` on the assist (`assist.regression`). A learner's own `keyboardHints` in `sheetmusic.learners` still wins, and
+the Silver check stays dark. Tests: `learnerAssist.test.js`, `LearnCoach.test.jsx` (hint fade).
+
 **Ordering.** A join whose misses sit in one half keeps its smaller-join step first (`smallerStep` is asked
 first and wins when it names a half); R1 then applies to that half's own take. Otherwise `noBeat` comes before
 the smaller steps and `findTheNotes`.
@@ -2549,6 +2582,210 @@ curl -s {env.log_store_url}/select/logsql/query \
 The child's own door into the Silver lane is [Practice Silver (manual door)](#practice-silver-manual-door).
 Tests: `shared/music/learnCoach.regression.test.mjs`; the browser journey in `LearnCoach.journey.test.jsx`.
 
+### Consolidation: Gold the day after piece Silver, and the warm-up (R4)
+
+Timed play on notes learned the same day loads two new demands at once; the next day the notes have settled. So on
+the household day the piece got Silver (the final join's check, or the one passage of a one-passage piece; the day
+is that achievement's `dayKey`, and an achievement without one is not held), the Gold lap's **Gold steps are not recommended**: `projection.gold[unit]` is null
+for every unit and no Gold step becomes `projection.recommended` or `piece.nextPassageId`. What stays recommended
+that day is everything that is not Gold work: a held unit's clean Silver check (`reason: 'silver-bar'`) and a join's
+next Silver step. `projection.goldOpensOn` is the next day (`YYYY-MM-DD`) while the hold applies, else null. Only
+the recommendation waits: a child who picks a Gold step plays it and it records as usual. A piece that got Silver on
+an earlier day is unaffected. Rule: `projectCoach` (`goldHeld`) in `shared/music/learnCoach.mjs`; tests:
+`shared/music/learnCoach.consolidation.test.mjs`.
+
+**On the screen.** With `goldOpensOn` set and nothing else recommended, the rail's target is `kind: 'rest'` on the
+first passage, no token is drawn as next, and the caption reads **Gold opens tomorrow** (`railModel`,
+`GOLD_OPENS_TOMORROW` in `passageRail.js`). A unit the child picks is still the target, with its own caption. The
+home strip says the same words in its what-to-do line (`GetPianoDesk` sends `piece.goldOpensOn`; `nextSkill` in
+`desk/deskModel.js`). Opening a certified unit that day starts its Silver practice (where "Practice Silver" starts,
+`silverReplayStart`), not a Gold step: the toggle (and the office menu's `silver` key) reads **Back to Gold**, and
+choosing it, or picking a Gold set, plays the Gold step the child chose (`LearnCoach.jsx` `goldHeldToday`).
+
+**The day moves on its own.** The kiosk's projection is made for the household day in `useLearnCoach.js` (`today`),
+refreshed at the next household midnight (a timer) and whenever the page comes back into view (`visibilitychange`),
+so `goldOpensOn` and the warm-up change at midnight without waiting for a take.
+
+**R4, the warm-up before the day's first Gold step.** On a unit that has its Silver (a passage's Bronze), the first
+Gold step of a household day is preceded by ONE free play-through of the whole unit, both hands, no beat: `reason`
+and `skill` `'warm-up'`, labelled "Warm up", depth 0, drawn as its own one-take set leading the Gold lap's strip
+(`passageDrill`). It is produced where the Gold
+step is (`projection.gold[unit]`, so also the Gold lap's stop and `recommended`); a held unit's clean check and a
+join's Silver step never get one. It is skipped when the unit was already played that day: a passing free take, any
+Gold take (a child who picks a Gold step directly has warmed up), or the warm-up itself. ANY judged take of it,
+passed or missed, clears it and records `state.warmups[unitId] = dayKey` (additive state, read with `?.`); a take
+with no notes received does not. It proves nothing: no evidence, no counts, no achievement, its own key tag
+(`['warm-up']`) so it can never be counted as the free Silver steps it resembles, and it never steps back, sets aside
+or counts toward R3. The kiosk treats any warm-up take as passed (`LearnCoach.jsx` `finish`: no "try again" card;
+its pass card reads "Warmed up"), and the next take is the Gold step. The warm-up comes before a Gold resume too (a
+drill or step left from another day on a unit that is not the lap's stop). Choosing a warm-up writes no `selection`
+(it is no step to resume and never overwrites `state.resume`). Trouble-spot badges still show on it (it is free play). In the log store a
+warm-up is `piano.learn.coach.step` / `piano.learn.coach.take` with `reason` / `taskReason` `warm-up`. Tests:
+`shared/music/learnCoach.consolidation.test.mjs` (including the day-two journey: piece Silver on day one holds Gold;
+on day two the first stop is the warm-up, then the Gold step) and `LearnCoach.silver.test.jsx`.
+
+### Freshness: a due unit's coin is drawn dull
+
+A certified unit comes due to be played again on an expanding schedule. A due unit's coin is drawn dull, and the
+unit joins the review queue (**Review** below); freshness gates nothing and pays nothing. It never removes a
+coin and never changes a coin's state, shape or words (`STATE_WORDS` is untouched; nothing says "expired").
+
+**The schedule.** Intervals are **1, 3, 7, 16 and 35 days** (`FRESH_INTERVALS` in `shared/music/learnFreshness.mjs`).
+A unit's freshness is read from its newest coin: Gold if it has one, else Silver (a passage's Bronze). With no saved
+entry it is level 0, due the household day after that coin was earned (the achievement's `dayKey`). A passing proof
+on or after the due day moves it up one level and due again after that level's interval (the top level stays at 35
+days). A missed review take on a due unit (a task flagged `review`) puts it back to level 0, due tomorrow, and counts a
+lapse; the coin stays. A review missed on a unit that is not due (early, or before the rollout day) changes nothing. A
+lapse is that day's one write for the unit, so the unit stays at level 0 for the rest of that household day, even if a
+later take passes. Once a unit has a saved entry its schedule runs from that entry: a Gold certificate earned after it does
+not restart the schedule (the entry keeps its level and due day). Saved per unit in additive state:
+`state.retention[unitId] = { level, lapses, lastDay, dueDay }` (read with `?.`; no `COACH_VERSION` change). The
+projection carries `projection.freshness[unitId] = { level, lapses, dueDay, due }`, or null for a unit with no coin.
+
+**What refreshes a unit** (`freshnessUpdate` in `learnCoach.mjs`): only a unit already certified before the take, only
+when it is due, and at most one write per unit per household day (`lastDay`). It takes either a hints-off check
+(`assist: 'none'`) that counted under the unit's current Silver bar (`silverBarTake` counted it `clean` or `allowed`;
+a `close` take does not), or a passing score-tempo mastery take. Never: the note steps, drills (any task with a
+parent), step-downs to a join's half, the no-beat step, the R4 warm-up, or a take at a chosen tempo below score tempo.
+A pass before the due day changes nothing. Any proof take on a due unit counts toward the day's two reviews, whether
+it was played as the queued review or not (a **Practice Silver** check that counts, a passing mastery take): it writes the
+unit's `lastDay`, which is what the cap counts.
+
+**What the dull coin means.** The unit is due to be played again. On the score's path, the drill's coach rail (also
+the office keyboard-only screen's menu map, which draws the same rail) and the passage board, a due unit's token
+carries `dull: true` (`railModel`, from `projection.freshness`) and its lettered coin is drawn with class `is-dull`:
+the same coin and letter, its metal about 35% less saturated and 12% of the way toward a mid grey, so dark rims come out a
+little lighter and light metals a little darker (`dulled` /
+`DULL_SATURATION` / `DULL_DARKEN` in `PassageCoin.jsx`), its light sheen ring drawn in the face colour so it reads
+matte, and no shine animation. Silver is nearly achromatic, so the darkening and the missing sheen are what show on a
+joined coin. All of it is mixed into the coin's own fills, since state is never carried by opacity or a CSS filter. The
+home strip and the office piece picker draw letterless coins from the desk's passages, which carry `due`
+(`GetPianoDesk`, from `projection.freshness`); `PassageCoin` with `dull` passes the same dulled metal to `CoinIcon` as its
+`palette`, with class `is-dull`, so the rail and the desk agree ([home-desk.md](home-desk.md#due-reviews)).
+
+**Rollout seeding.** A coin earned before freshness existed would otherwise all come due on day one. Any certificate
+whose natural first due day falls before the rollout day (or that has no date, such as a legacy one) is spread over
+the seven days from the rollout day, by a stable hash of the unit id, so its due day never moves: an undated
+certificate (legacy, or a coin with no achievement behind it) comes due somewhere from the rollout day to six days
+after it. The rollout day is household config only (`sheetmusic.learn.freshness`; a category, piece or learner layer
+is ignored, because it seeds every piece's old coins), normalised like the certification policy (`normalizeFreshness`,
+which also reads a YAML date or a full timestamp as its day) and carried on the coach plan, so the kiosk, the posted
+plan the server rebuilds and the home desk agree:
+
+```yaml
+sheetmusic:
+  learn:
+    freshness:
+      rolloutDay: '2026-12-08'   # YYYY-MM-DD, quoted; anything invalid falls back to this default
+```
+
+**Logs.** `piano.learn.freshness` (sampled), once per passage open as soon as the unit has a coin:
+`{ scoreId, passageId, level, lapses, dueDay, due }`; and `piano.learn.freshness.piece` (sampled), once per piece open
+once the learner's state has loaded, with every certified unit: `{ scoreId, units: { <unitId>: { dueDay, level, lapses } } }`. Read the spread of seeded due days in the log store after the rollout day. Tests: `shared/music/learnFreshness.test.mjs`, `shared/music/learnCoach.freshness.test.mjs`,
+`passageRail.test.js`, `PassagePath.test.jsx`, `LearnCoach.test.jsx` and the real-Chromium journey in
+`LearnCoach.journey.test.jsx` (a coin earned yesterday is dull, one earned today is bright, both `data-state="silver"`).
+
+### Review: due units first, at most two a day
+
+A certified unit whose freshness is due is reviewed: played once more as its proof, recommended before new work and
+never forced. Reviews pay nothing and never change a certification.
+
+**The queue** (`projection.dueReviews` in `shared/music/learnCoach.mjs`): every unit whose freshness is `due`, oldest
+`dueDay` first, ties in the Gold lap's walk order (`goldLapOrder`; units off the walk last, in plan order), so the first
+review is the next Gold stop. Left out: a unit held on its Silver bar (`silverGated`; its clean check is already
+the recommendation), a unit skipped today (`state.reviewSkipped[unitId] === dayKey`) and a unit set aside today. At most
+**two** a household day (`REVIEWS_PER_SITTING`), counting the reviews already played that day (a refresh or a lapse
+writes `state.retention[unitId].lastDay`, counted by `reviewsPlayedOn`). The two are **one cap across the learner's
+pieces**: `projectCoach({ reviewedElsewhere })` subtracts the reviews played today in their other pieces. The kiosk gets
+that count with the coach state it loads (`GET …/practice/:scoreKey/coach` answers `reviewsToday: { dayKey, elsewhere }`,
+from every other practice record; `reviewedElsewhereOn` counts it only while the household day still matches, and null,
+when the server has no timezone or cannot list the records, means a per-piece cap); the home desk counts it from every
+record itself. So a third review is never recommended after two in other pieces. The kiosk loads the count again
+whenever the page comes back into view (`useLearnCoach`, `visibilitychange`), so reviews played on another screen
+meanwhile count. Known limits: a take still waiting in the kiosk's offline outbox has not reached the server, so other
+screens (and this one after a reload) do not count it until it is saved, and with the server unreachable the cap is per
+piece. Each coach `GET` reads every practice record of the learner once to count (`#reviewsToday`), a cost that grows
+with the number of pieces the learner has opened. With the rollout spread of old coins
+over seven days, no sitting gets more.
+Each entry is the unit's proof task flagged `review: true, reason: 'freshness'`, with the same key as the step:
+
+| Unit | Its review |
+|------|------------|
+| Gold | its score-tempo `mastery` step (else its fastest both-hands timed step) |
+| Silver only (a passage's Bronze, a join's Silver, the final join) | its hints-off check (`assist: 'none'`) |
+
+**Where it is offered.** `recommended` is a live recovery drill first, then the first queued review, then the lap's
+own step (the Gold lap's stop included). `piece.nextPassageId` stays the lap's next unit. The board's **Review a passage**
+button opens `projection.review`: the first queued review, else a mastery review of a Gold unit. In the kiosk
+(`LearnCoach.jsx`) a unit with a due review opens on it. On a review of a unit whose Gold lap is open, **Go for Gold**
+goes to that lap instead and the review stays queued (logged `piano.learn.review.to-gold`). On any other unit of the
+piece, while a review is queued, one line in the status slot says **Quick check first: bars 5–8** with a **Play it**
+button that opens that unit (`piano.learn.review.open`); the office keyboard-only screen draws the line without the
+button, and its passage picker opens the unit.
+
+**Skip.** Skippable after one try: only the result card of a take of the review (or of a drill under it) that received
+notes (not a `no-input` take) offers
+**Skip** (on the office screen, **Skip check** in the menu). It sends `review-skip` (`useLearnCoach.skipReview`), which
+sets `state.reviewSkipped[unitId] = dayKey`: the unit leaves the queue until tomorrow, and a saved review or recovery
+drill on it is no longer resumed (Skip drops the recovery drill too). Nothing is earned, lapsed or refreshed. After a
+missed review the unit has already left the queue for the day: the miss lapsed it, which is that day's write, so a
+Skip there only drops the drill. The coaching service accepts and persists
+it and logs `piano.learn.review.skip`; the kiosk logs the same event with the take's depth.
+
+**A pass** refreshes the unit (`freshnessUpdate`: up one level) and the result card says **Still sharp!** A review check
+is judged on the unit's Silver bar, the same test the refresh uses (`coachFeedback` with `bar`): a take the bar counts,
+under the allowance included, is a pass; one it does not count is not. **Try again** (and the office retry, and the
+board's Review on the current unit) plays the review again, never Silver practice, though it shares the step's key.
+**Go for Gold** keeps the Gold lane through the day's warm-up: the step after the warm-up is the Gold step, not the
+review. On the day a piece got Silver, a due unit still opens on its review, ahead of the Silver practice that day
+otherwise opens on; only a Silver replay the child chose comes first.
+(`coachFeedback` reason `still-sharp`), with no coin, no ceremony and no chime. A review check played whole but not clean
+enough for the bar says **Almost: one more clean run keeps it sharp** (`review-close`), never the Silver check's words.
+
+**A miss** lapses a due unit (level 0, due tomorrow, one more lapse; the coin stays) and the normal recovery follows
+on the second miss: a Gold unit's score-tempo review steps back to **Without the beat** (R1, a notes miss) or the slower
+beat, a Silver unit's check to the usual smaller drills. A lapse is that day's write for the unit, so it does not
+refresh again that day.
+
+**Pays nothing.** A review's key is its step's, and a review take never writes an achievement (`applyCoachEventToState`
+skips the write for a `review` task, so a unit certified only by legacy progress earns no step by being reviewed); it cannot
+change a certification, so the piece log (`piano-piece`) and the household economy see nothing. Tests:
+`shared/music/learnCoach.freshness.test.mjs` (Stage 4), `learnCoach.joins.test.mjs`, `PianoLearnCoachService.test.mjs`
+(a review take pays nothing; `review-skip` persists), `learnCoachClient.test.js`, `LearnCoach.test.jsx` (due reviews) and
+the journeys in `LearnCoach.journey.test.jsx` (a passage opened the day after its Silver opens on its review).
+
+### From memory (optional, after Gold)
+
+The "remove the helpers" rung (Stage 6). A unit with its score-tempo Gold may be played once more with the notation
+hidden and no lit keys, wrong-note ghosts or key labels, whatever the learner's assist settings; the count-in and the
+click still play. It is judged as the mastery step is (its criteria, the placement bar kept: no in-window waiver).
+
+- **The task** (`memoryStep` in `shared/music/learnCoach.mjs`): `{ skill: 'memory', track: 'gold', mode: 'cued',
+  tempoPercent: 100, hideNotation: true, optional: true }`, on every unit with a mastery step (`segment.memory`; the final
+  join has none). It has its own key (tagged `memory`) and is **no plan step**: not in `segment.tasks` or `plan.tasks`,
+  so no ladder pill, Gold lap stop, certificate, test-out or payout sees it, and every existing key is unchanged. A
+  mastery take never credits it; it never credits mastery. `projection.memory[unitId]` is the task while the unit has
+  Gold, else null; it is offered, never recommended.
+- **A pass** writes `state.memory[unitId] = { at, dayKey }` (additive; no `COACH_VERSION` change) and nothing else that
+  pays: no achievement, count, evidence or resume slot. When the unit's freshness is due it is that unit's proof: one
+  refresh per household day (`retention[unitId].lastDay`) and only while the reviews played today in this piece are under
+  `REVIEWS_PER_SITTING` (the coach event has no count of other pieces). The card says **From memory!** with no coin.
+- **A miss** writes nothing: no evidence, no step-back (R1), no R3 count, no lapse. The result card says **Not from memory
+  yet** and offers only **Back** (any key takes it), which returns to the coach's own step. Choosing the step (a
+  `selection`) writes nothing either, so it is never resumed.
+- **The kiosk** (`LearnCoach.jsx`): a **From memory** button on a Gold unit's drill, beside Practice Silver and Later.
+  `LearnLab` hands `hideNotation` to `ExerciseRun`, which passes it to `ScorePassage`: the passage is still engraved
+  (the take's expectation comes from the engraving) but drawn out of sight under a "From memory" panel
+  (`data-hide-notation`, `Exercises.scss`). The bank exercises' `stage === 'recall'` path could not be reused: there the
+  ask comes from a bank instance, here from the engraved score. No tempo track is drawn (score tempo only), and the
+  next-rung offer never applies. **Touch only:** the office keyboard-only menu has no free key (`office/officeMenu.js`
+  is full, C4 to C5), so the office screen does not draw it.
+- **Logs:** `piano.learn.coach.memory.open` on the tap, `piano.learn.coach.memory` `{ passed, completeness, cleanliness,
+  placement }` per take, `piano.learn.coach.memory.back` on Back.
+
+Tests: `shared/music/learnCoach.memory.test.mjs`, `LearnCoach.test.jsx` (From memory), `LearnLab.test.jsx`,
+`ScorePassage.test.jsx`.
+
 ### Per-learner assist (`sheetmusic.learners`)
 
 For a child who is just starting and does not yet know where a printed note lives on the
@@ -2561,7 +2798,8 @@ sheetmusic:
       collection: files:docs/sheet-music/<folder>  # their track: the score grid opens on this tab
       piece: files:docs/sheet-music/<folder>/<file> # their piece: the home strip's card (home-desk.md)
       keyboardHints: always                         # always | after-wrong | never
-      wrongNoteGhosts: true
+      wrongNoteGhosts: false                        # default: on for free note steps
+      testOutFirst: false                           # a new passage opens on the hands, not the check (Test out first)
 ```
 
 Each entry is that one learner's; a key off the roster (or a catch-all like `*`) is refused.
@@ -2571,21 +2809,68 @@ children's tries out of their cards: see [Which piece](home-desk.md#which-piece)
 - **`keyboardHints`** sets how the drill keyboard (drawn for every learner) lights. **`always`** lights the next key
   before any mistake, on every step including the Silver check, and at full strength
   (`ExerciseRun fullKeyboardHints`, so the keyboard drops its readers' `target-dim` half shade);
-  **`after-wrong`** (the default) lights it after a wrong note, pulsing beside the wrong key in red,
-  nothing on the check; **`never`**
-  keeps the keyboard off. The pitch-free rhythm step stays dark.
-- **`wrongNoteGhosts: true`** draws a wrong key on the staff as a see-through red copy of the
+  **`after-wrong`** (the default) lights it after a wrong note, at full strength and pulsing, and
+  keeps it lit until it is played ([Wrong-note hint](#wrong-note-hint)), nothing on the check; **`never`**
+  keeps the keyboard off. The pitch-free rhythm step stays dark. Without a setting, the first take of a no-beat
+  step-back today lights the key before any mistake, and later takes ease back to `after-wrong` (Hint fade, under R1).
+- **`wrongNoteGhosts`** (the played-note ghost) draws a wrong key on the staff as a see-through red copy of the
   owed notehead at the pitch played (`Exercises/scoreWrongGhost.js`, painted by
   `ScorePassage`): moved by letter steps from the owed note, beside it when a second or a
   unison away, with its ledger lines and a hand-drawn sharp or flat. It sits beside the red
   owed note, so the page says both "you played this" and "this is the one to find". It is
   cleared by the next correct note. Drawn in judged (verdict-marked) takes too, from the live
-  wrong pitch.
+  wrong pitch. **On by default on free note steps** (Bronze and Silver practice, hands alone and
+  together, and Custom practice); **off** on the Silver check (`assist: 'none'`: it is the test), on
+  the rhythm step and on timed (cued) steps. `wrongNoteGhosts: false` turns it off for that learner;
+  `true` keeps it on every pitched step, the check and cued steps included (the rhythm step stays
+  dark). `resolveLearnerAssist` answers `true | false | null` (null: the step decides) and
+  `wrongNoteGhostsFor(assist, { mode, rhythm, check })` makes the call.
 - **`collection`** opens that tab of the score grid for the learner, over the remembered tab
   and again when they are picked.
 
 Applies in the coached drill (`LearnLab`) and Custom practice (`CustomLearnSession`).
 Verified in real Chromium by `LearnerAssist.journey.test.jsx`.
+
+### Wrong-note hint
+
+The rule (owner, 2026-12-01): **once a wrong key reveals the answer, it stays revealed until the
+answer is played.** Hands moving do not take it away: lifting the wrong key, holding part of a
+chord, putting a hand back, or a wrong chord still held down. Drawing only: scoring, criteria,
+verdicts and saved data are unchanged.
+
+- **When it clears** (`ExerciseRun nextLastWrong`): the owed onset completes (`onset_complete`, a
+  timed `offbeat` claim), a span or the take ends (`span_complete`, `attempt_complete`, `ignored`
+  `complete` / `terminated`), a cued take's clock passes the note (`miss`), or any event names a
+  different owed event (the cursor left it). A plain `hit` (part of a chord) keeps it. Another
+  wrong key replaces it. A new take starts with none.
+- **The keyboard** (`keyboardHintSets`, footer `PianoKeyboard`): after a wrong key the owed keys
+  still missing are lit at **full strength** and pulse (no `target-dim` half shade): a saturated
+  blue fill (`.target-pulse .piano-key.target`, `#1f8fff`, as strong as the green correct key)
+  breathing between 75% and 100% opacity, never the pale reading tint; before any
+  wrong key `always` keeps its half shade unless the learner has `keyboardHints: always`. Owed keys
+  that are held are drawn **green** (`correctNotes`, `.piano-key.correct`) and drop out of the lit
+  set, so a chord shows what is still missing. A key a correct press answered is also green while
+  it stays down. The wrong key is **red only while it is held**; a note carried over from the last
+  event is held and not owed, and is not drawn red. `KeysAsk` (tiers 0-1) gets the same held-only
+  red.
+- **The staff** keeps its owed-note red on `lastWrong` ("find this one") until the note is played,
+  and the played-note ghost (`wrongNoteGhosts`, on by default on free note steps, see above)
+  stays beside it until the next correct note.
+- **Stuck labels**: from three wrong keys on one note (the stuck ladder's `recue` rung,
+  `stuckLadder.js`; the status-line sentence still waits for `reveal`, six) each lit key carries
+  its letter, spelled as the status line spells it, and the finger number when the event's note carries one
+  (`finger`, as bank drills author it; compiled MusicXML passages carry none today, so Learn shows
+  the letter only). `huntKeyLabels` → `PianoKeyboard keyLabels` → `.piano-key__hint`. Nothing
+  unlit is labelled.
+- **The Silver check** (`assist: 'none'`, keyboard policy `never`) draws no lit key, no green, no
+  ghost and no label at any wrong count; the stuck ladder is not armed. Its feedback is the
+  trouble-spot badges afterwards. (A learner set to `keyboardHints: always` or
+  `wrongNoteGhosts: true` keeps those on the check, as documented above.)
+
+Tests: `ExerciseRun.test.js` (the rule, the field replay, the drawing sets, the labels),
+`ExerciseRun.score.test.jsx` (the run), and in real Chromium `WrongNoteHint.journey.test.jsx`
+(a "Join the hands" step: a wrong key while holding a right one, lift it, lift all, put the right
+hand back, complete the chord; and the Silver check).
 
 The household's First Notes set (`media/docs/sheet-music/first-notes/`) is written for this: ten
 single-note pieces in C position, right hand, finger numbers on every note, 60 bpm, from whole

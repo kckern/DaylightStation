@@ -15,10 +15,19 @@ const distinctRecent = (items) => [...new Map(items.map((item) => [JSON.stringif
 export const coachScopeKey = (scope) => JSON.stringify([scope.profileId, scope.scoreId, scope.fingerprint]);
 const persistent = (scope) => Boolean(scope.profileId && scope.profileId !== 'guest');
 
+/**
+ * Reviews played today in the learner's other pieces, from the coach load (`reviewsToday: { dayKey, elsewhere }`), counted only
+ * while the household day is still the one it was read for. The household's two reviews a day are one cap across pieces (Stage 5).
+ */
+export function reviewedElsewhereOn(reviewsToday, dayKey) {
+  const count = reviewsToday?.elsewhere;
+  return reviewsToday?.dayKey && reviewsToday.dayKey === dayKey && Number.isInteger(count) && count > 0 ? count : 0;
+}
+
 /** Store the plan recipe once per scope, not duplicate task projections. */
 export function serializeCoachPlan(plan) {
   return { version: plan.version, scoreId: plan.scoreId, fingerprint: plan.fingerprint,
-    authoredLadder: plan.authoredLadder, tempoMap: plan.tempoMap, criteria: plan.criteria, certification: plan.certification, goldLadder: plan.goldLadder,
+    authoredLadder: plan.authoredLadder, tempoMap: plan.tempoMap, criteria: plan.criteria, certification: plan.certification, goldLadder: plan.goldLadder, freshness: plan.freshness,
     // Joins are derived by createCoachPlan on the server too; posting them would rebuild joins of joins.
     segments: plan.segments.filter((segment) => segment.kind !== 'join').map((segment) => ({ id: segment.id, inMeasure: segment.inMeasure, outMeasure: segment.outMeasure,
       printedMeasures: segment.printedMeasures, playableParts: segment.playableParts, label: segment.label,
@@ -48,7 +57,7 @@ export function createLearnCoachClient({ request, storage = null, onChange = () 
       try {
         const event = item?.body?.event;
         const recipe = item?.body?.plan;
-        if (!event?.id || !['selection', 'outcome', 'set-aside', 'skip-rhythm'].includes(event.type) || event.profileId !== scope.profileId
+        if (!event?.id || !['selection', 'outcome', 'set-aside', 'skip-rhythm', 'review-skip'].includes(event.type) || event.profileId !== scope.profileId
           || recipe?.scoreId !== scope.scoreId || recipe.fingerprint !== scope.fingerprint
           || (event.type === 'outcome' && (!item.evidence || item.evidence.attempt_id !== event.id))) throw new Error('Unreadable queued take');
         applyCoachEvent(null, event, { plan: createCoachPlan(recipe), ...context() });
@@ -64,13 +73,13 @@ export function createLearnCoachClient({ request, storage = null, onChange = () 
       let restoredPlan = plan;
       if (!restoredPlan && held?.plan) { try { restoredPlan = createCoachPlan(held.plan); } catch (error) { storageError = error.message; } }
       entries.set(key, { scope: { ...scope }, plan: restoredPlan ?? null,
-        ...restoreItems(scope, held), acknowledged: new Set(), serverState: null, legacy: {}, loaded: !persistent(scope), error: null, running: null });
+        ...restoreItems(scope, held), acknowledged: new Set(), serverState: null, legacy: {}, reviewsToday: null, loaded: !persistent(scope), error: null, running: null });
     }
     const entry = entries.get(key);if (plan) entry.plan = plan;return entry;
   };
   const snapshot = (entry) => {
     const state = entry.plan ? entry.items.reduce((current, item) => applyCoachEvent(current, item.body.event, { plan: createCoachPlan(item.body.plan), legacy: entry.legacy, ...context() }), entry.serverState) : entry.serverState;
-    return { scope: entry.scope, state, legacy: entry.legacy, loaded: entry.loaded,
+    return { scope: entry.scope, state, legacy: entry.legacy, reviewsToday: entry.reviewsToday, loaded: entry.loaded,
       revision: entry.serverState?.revision ?? 0, pendingCount: entry.items.length, storageError,
       error: entry.error, recoveryError: entry.quarantined.length ? 'Some earlier practice could not be restored. It is retained on this device; export it for recovery. You can continue practicing.' : null, saveStatus: !persistent(entry.scope) ? 'guest' : entry.error ? 'error' : entry.items.length ? 'pending' : entry.loaded ? 'saved' : 'loading' };
   };
@@ -97,6 +106,8 @@ export function createLearnCoachClient({ request, storage = null, onChange = () 
       entry.serverState = response?.state ?? null;
       entry.legacy = response?.legacy ?? entry.legacy;
     }
+    // Only a load answers it; a saved take's answer leaves it as it was.
+    if (response && 'reviewsToday' in response) entry.reviewsToday = response.reviewsToday ?? null;
     entry.loaded = true;
   };
   const drain = (entry) => {
