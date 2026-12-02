@@ -134,7 +134,15 @@ public class RemoteControlService extends MediaSessionService {
         // Android 12+ may refuse that (a poll is not a tap). Media3 catches it and says so here.
         setListener(new Listener() {
             @Override public void onForegroundServiceStartNotAllowedException() {
+                foreground = false;
+                refusedAt = SystemClock.elapsedRealtime();
                 Log.w(TAG, "Android refused the remote's foreground start; the notification shows when the app is next open");
+                try {
+                    net.kckern.daylight.shellkit.UiTelemetry.event(RemoteControlService.this, "Remote", "remote.foreground-refused",
+                            new JSONObject().put("target", "screen"));
+                } catch (Exception ignored) {
+                    // Telemetry never stops the remote.
+                }
             }
         });
 
@@ -205,6 +213,8 @@ public class RemoteControlService extends MediaSessionService {
             return;
         }
         player.refresh();
+        String device = player.device();
+        if (device != null) speakerCards(device);
         schedule(watched ? WATCHED_MS : playing ? PLAYING_MS : RESTING_MS);
     }
 
@@ -268,19 +278,56 @@ public class RemoteControlService extends MediaSessionService {
         if (noted != null && !noted.equals(device)) NowPlayingNote.update(noted, "", "", false, SystemClock.elapsedRealtime());
         noted = device;
         NowPlayingNote.report(NowPlayingNotes.entry(device, prefs.getString(EXTRA_NAME, device), p));
-        // A speaker widget that says it plays here goes back to its plain card once the speaker stops.
-        boolean playing = p.getPlayWhenReady();
-        if (!playing && !device.equals(stoppedNoted)) net.kckern.daylight.shellkit.SpeakerWidgetState.stoppedOn(this, device);
-        stoppedNoted = playing ? null : device;
+        speakerCards(device);
+    }
+
+    /**
+     * A speaker widget's card follows what this remote reads: one that says it plays on this
+     * speaker goes plain once a real read says the speaker stopped (idle, ended, stopped,
+     * error, off, not on; SpeakerStart.stopped), never on the stand-in before the first read;
+     * while it plays the card's time is kept fresh (SpeakerWidgetState.stillPlaying).
+     */
+    private void speakerCards(String device) {
+        if (player == null || !device.equals(player.device()) || !player.answered()) return;
+        ScreenSnapshot snap = player.snapshot();
+        if (SpeakerStart.stopped(snap)) {
+            if (!device.equals(stoppedNoted)) net.kckern.daylight.shellkit.SpeakerWidgetState.stoppedOn(this, device);
+            stoppedNoted = device;
+        } else {
+            stoppedNoted = null;
+            if (SpeakerStart.playing(snap)) net.kckern.daylight.shellkit.SpeakerWidgetState.stillPlaying(this, device);
+        }
     }
 
     /** The device last told to the speaker widgets as stopped (once per stop, not per event). */
     private String stoppedNoted;
 
+    /** Whether this remote holds the foreground state now (its notification is up). Read by SpeakerStartService, in process. */
+    private static volatile boolean foreground;
+    /** When Android last refused its foreground start (elapsedRealtime; 0 never). */
+    private static volatile long refusedAt;
+
+    static boolean inForeground() { return foreground; }
+
+    static long refusedAt() { return refusedAt; }
+
+    /**
+     * Media3 1.1.1 moves this service into the foreground when the screen plays, by calling
+     * startForegroundService on itself; from Android 12 that can be refused while the app is
+     * in the background, which the Listener above hears (and clears the flag). As in
+     * DaylightMediaService.
+     */
+    @Override
+    public void onUpdateNotification(MediaSession session, boolean startInForegroundRequired) {
+        foreground = startInForegroundRequired;
+        super.onUpdateNotification(session, startInForegroundRequired);
+    }
+
     @Override
     public void onDestroy() {
         main.removeCallbacksAndMessages(null);
         if (noted != null) NowPlayingNote.update(noted, "", "", false, SystemClock.elapsedRealtime());
+        foreground = false;
         if (session != null) { session.release(); session = null; }
         if (player != null) { player.release(); player = null; }
         if (io != null) { io.shutdown(); io = null; }

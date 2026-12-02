@@ -51,6 +51,8 @@ public class ButtonWidgetConfigActivity extends Activity {
         super.onCreate(state);
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         net.kckern.daylight.shellkit.UiTelemetry.install(this);
+        // A cold process: the payload attaches now, so the speaker list read (and the playlists) find it.
+        net.kckern.daylight.shellkit.ShellStart.ensure(this);
         setResult(RESULT_CANCELED);
         widgetId = state == null
                 ? getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -180,16 +182,18 @@ public class ButtonWidgetConfigActivity extends Activity {
                 if (!changed) return;
                 speakers.clear();
                 speakers.addAll(now);
+                listReplaced = true;
+                // An open destination list is left as it is under the finger: the next open shows the
+                // new list, and a pick from the old one is checked against it (pick).
                 applySpeakers();
-                if (destinationSheet != null && destinationSheet.showing()) {
-                    destinationSheet.dismiss();
-                    chooseDestination();
-                }
             });
         }, "Daylight-widget-speakers");
         read.setDaemon(true);
         read.start();
     }
+
+    /** The household's list replaced the cached one: an open destination list is no longer redrawn under the finger. */
+    private boolean listReplaced;
 
     /** How long the household list read may take. */
     static final long LIST_MS = 6_000;
@@ -228,7 +232,8 @@ public class ButtonWidgetConfigActivity extends Activity {
 
     /** The "Off" answers, all at once (OffReader): an open destination list is drawn again, once. */
     void offChanged() {
-        if (isFinishing() || destinationSheet == null || !destinationSheet.showing()) return;
+        // After the household's list replaced the cached one, an open list is never redrawn (the next open has the marks).
+        if (listReplaced || isFinishing() || destinationSheet == null || !destinationSheet.showing()) return;
         destinationSheet.dismiss();
         chooseDestination();
     }
@@ -240,6 +245,11 @@ public class ButtonWidgetConfigActivity extends Activity {
     }
 
     private void pick(String id, String name) {
+        // Picked from a list drawn before the household's list arrived: only a speaker still listed counts.
+        String[] checked = WidgetTarget.pickable(id, name, speakers);
+        if (!checked[0].equals(id)) Log.i(TAG, "widget chooser: the picked speaker left the list, this phone instead");
+        id = checked[0];
+        name = checked[1];
         pickedByHand = true;
         target = id;
         targetName = name;

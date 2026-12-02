@@ -30,8 +30,16 @@ public final class SpeakerWidgetState {
     public static final long START_MS = 60_000;
     /** How long a refusal, a busy speaker or a timeout stays on the card before it settles. */
     public static final long SETTLE_MS = 30_000;
-    /** A "playing" nobody has refreshed in this long is not trusted (the remote stops reading after 10 min idle). */
-    public static final long PLAYING_MAX_MS = 6 * 60 * 60_000L;
+    /**
+     * A "playing" nobody has refreshed in this long is not trusted. The phone's remote refreshes
+     * it about once a minute while it reads the speaker playing (stillPlaying); a card for a
+     * speaker the remote no longer reads goes plain after this, by an alarm (schedule).
+     */
+    public static final long PLAYING_MAX_MS = 10 * 60_000L;
+    /** How often a playing card's time is refreshed at most (a preference write each time). */
+    static final long REFRESH_EVERY_MS = 60_000;
+    /** The longest card words; the card is 50 dp wide at its smallest, nine-point type, four lines. */
+    public static final int CARD_WORDS_MAX = 32;
     /** A STARTING whose service died: drawn as a timeout for SETTLE_MS past START_MS. */
     static final long START_GRACE_MS = 5_000;
 
@@ -72,6 +80,9 @@ public final class SpeakerWidgetState {
         }
     }
 
+    /** Whether a playing card set at {@code at} is due its refresh at {@code now} (stillPlaying). */
+    static boolean refreshDue(long at, long now) { return now - at >= REFRESH_EVERY_MS; }
+
     /** When the card next changes on its own (ms from {@code now}), or -1 when it does not. */
     public static long nextChangeIn(Phase phase, long at, long now) {
         if (phase == null) return -1;
@@ -82,25 +93,49 @@ public final class SpeakerWidgetState {
                 return age < START_MS + START_GRACE_MS + SETTLE_MS ? START_MS + START_GRACE_MS + SETTLE_MS - age : -1;
             case BUSY: case UNCHECKED: case REFUSED: case TIMEOUT:
                 return age < SETTLE_MS ? SETTLE_MS - age : -1;
+            case PLAYING:
+                return age < PLAYING_MAX_MS ? PLAYING_MAX_MS - age : -1;
             default:
                 return -1;
         }
     }
 
     /**
-     * The card's words for a shown phase; "" for the plain card. {@code name}: the speaker's
-     * name; {@code sentence}: what home or the speaker said, for a refusal.
+     * The card's words for a shown phase, short enough for the smallest card (CARD_WORDS_MAX);
+     * "" for the plain card. The whole sentence is {@link #spoken}, for the content description.
+     * {@code sentence}: a refusal's own words, which never go on the card (a server sentence
+     * does not fit); "Can't reach home" is the one kept, being short and the reason.
      */
-    public static String words(Phase shown, String name, String sentence) {
+    public static String words(Phase shown, String sentence) {
+        switch (shown) {
+            case STARTING: return "Starting\u2026";
+            case PLAYING: return "Playing";
+            case BUSY: return "Already playing \u00b7 tap to replace";
+            case UNCHECKED: return "Couldn't check \u00b7 tap to play";
+            case REFUSED: return UNREACHABLE.equals(sentence == null ? "" : sentence.trim()) ? UNREACHABLE : "Couldn't start";
+            case TIMEOUT: return "Didn't start";
+            case GONE: return "Speaker gone \u00b7 choose another";
+            default: return "";
+        }
+    }
+
+    /** What a refused start says when home did not answer. */
+    public static final String UNREACHABLE = "Can't reach home";
+
+    /**
+     * The card's state as a whole sentence, for a screen reader (and the log's reading of it):
+     * {@code name} the speaker's name, {@code sentence} what home or the speaker said.
+     */
+    public static String spoken(Phase shown, String name, String sentence) {
         String n = name == null || name.trim().isEmpty() ? "The speaker" : name.trim();
         String said = sentence == null ? "" : sentence.trim();
         switch (shown) {
-            case STARTING: return "Starting…";
+            case STARTING: return "Starting on " + n;
             case PLAYING: return "Playing on " + n;
-            case BUSY: return n + " is already playing. Tap again to play this there.";
+            case BUSY: return n + " is already playing something else. Tap again to replace it with this playlist.";
             case UNCHECKED: return "Couldn't check " + n + ". Tap again to play this there.";
             case REFUSED: return said.isEmpty() ? n + " couldn't start it" : said;
-            case TIMEOUT: return n + " hasn't started playing";
+            case TIMEOUT: return n + " didn't start playing";
             case GONE: return n + " isn't available any more. Choose another speaker for this widget.";
             default: return "";
         }
@@ -146,6 +181,56 @@ public final class SpeakerWidgetState {
                 .putLong(key(widgetId, "at"), System.currentTimeMillis())
                 .commit();
         PlaylistWidgetState.redraw(context);
+        schedule(context, widgetId, phase, System.currentTimeMillis());
+    }
+
+    /**
+     * A redraw when the card next changes on its own (a "Starting…" whose service died turns
+     * into the timeout card at 65 s; a refusal settles; a playing card nobody refreshed goes
+     * plain), by an inexact alarm that also runs while the phone idles. One per widget: a
+     * later one replaces it. Nothing to wait for: any earlier alarm is cancelled.
+     */
+    static void schedule(Context context, int widgetId, Phase phase, long at) {
+        try {
+            android.app.AlarmManager alarms = context.getSystemService(android.app.AlarmManager.class);
+            if (alarms == null) return;
+            android.content.Intent redraw = new android.content.Intent(PlaylistWidgetState.CHANGED,
+                    android.net.Uri.parse(redrawData(widgetId))).setClassName(context, PlaylistWidgetState.PROVIDER);
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(context, widgetId, redraw,
+                    android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            long in = nextChangeIn(phase, at, System.currentTimeMillis());
+            if (in < 0) { alarms.cancel(pi); return; }
+            alarms.setAndAllowWhileIdle(android.app.AlarmManager.RTC, System.currentTimeMillis() + in + 500, pi);
+        } catch (RuntimeException refused) {
+            android.util.Log.w("Daylight-Widget", "speaker widget redraw not scheduled: " + refused.getClass().getSimpleName());
+        }
+    }
+
+    /** The redraw alarm's data: one per widget, so no two widgets' alarms are the same PendingIntent. */
+    static String redrawData(int widgetId) { return "daylight-widget://speaker-redraw/" + widgetId; }
+
+    /**
+     * The phone's remote reads {@code device} playing: a widget whose card says it plays there
+     * keeps saying so (its time is refreshed at most once a minute, with its alarm).
+     */
+    public static void stillPlaying(Context context, String device) {
+        SharedPreferences p = prefs(context);
+        if (p == null || device == null || device.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        for (java.util.Map.Entry<String, ?> e : p.getAll().entrySet()) {
+            String k = e.getKey();
+            if (!k.startsWith("w.") || !k.endsWith(".phase") || !Phase.PLAYING.name().equals(e.getValue())) continue;
+            String base = k.substring(0, k.length() - "phase".length());
+            if (!device.equals(p.getString(base + "device", ""))) continue;
+            if (!refreshDue(p.getLong(base + "at", 0), now)) continue;
+            p.edit().putLong(base + "at", now).apply();
+            try {
+                int id = Integer.parseInt(base.substring(2, base.length() - 1));
+                schedule(context, id, Phase.PLAYING, now);
+            } catch (NumberFormatException notAWidget) {
+                // Not one of ours.
+            }
+        }
     }
 
     /** Removes what a deleted widget kept. */

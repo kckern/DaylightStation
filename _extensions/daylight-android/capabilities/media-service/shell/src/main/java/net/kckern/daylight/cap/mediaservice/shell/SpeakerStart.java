@@ -29,8 +29,14 @@ final class SpeakerStart {
 
     /** How often the speaker's session is read while it starts. */
     static final long POLL_MS = 2_000;
-    /** How long the household list read at a tap may take when the cached list lacks the speaker. */
-    static final long LIST_MS = 4_000;
+    /** How long the household list read at a tap may take before the cached list is used instead. */
+    static final long LIST_MS = 2_000;
+    /** After "playing": how long the starting notice waits for the remote's own notification to take the foreground. */
+    static final long HANDOFF_MS = 15_000;
+    /** While the starting notice stands in for a refused remote notification: how often the speaker is read. */
+    static final long STANDIN_POLL_MS = 10_000;
+    /** Reads in a row that find the speaker not playing before the stand-in notice goes. */
+    static final int STANDIN_MISSES = 2;
 
     private SpeakerStart() { }
 
@@ -87,6 +93,54 @@ final class SpeakerStart {
         if ("no_answer".equals(reply.optString("code"))) return name + " has not answered yet";
         String said = ScreenPlayer.sentence(reply);
         return said.isEmpty() ? name + " couldn't start it" : said;
+    }
+
+    /**
+     * Whether the speaker has left the household's list, from the freshest list there is: the
+     * payload's list when it answered (LIST_MS), else the cached one. Neither readable: not
+     * known, so not gone (the start goes on and says what home says).
+     */
+    static boolean gone(String freshJson, String cachedJson, String device) {
+        Boolean fresh = listed(freshJson, device);
+        if (fresh != null) return !fresh;
+        return Boolean.FALSE.equals(listed(cachedJson, device));
+    }
+
+    /**
+     * A real read says the speaker stopped: idle (204), off (503), not on (404), or a snapshot
+     * whose state is idle, ended, stopped or error. Never a failed read, a paused speaker, or a
+     * snapshot with no state (those keep a playing card as it is).
+     */
+    static boolean stopped(ScreenSnapshot snap) {
+        if (snap == null || snap.failed()) return false;
+        switch (snap.reach) {
+            case IDLE: case OFF: case NOT_ON: return true;
+            case PLAYING_OR_PAUSED: return snap.stateGiven && SpeakerBusy.FREE.contains(snap.state);
+            default: return false;
+        }
+    }
+
+    /**
+     * A tap on a card that already says this widget's list plays on the speaker: the speaker
+     * still has something in hand (a busy answer) is this list playing, and nothing is sent or
+     * replaced; the card keeps "Playing". A free speaker gets the start as usual.
+     */
+    static boolean alreadyPlayingOwn(boolean cardSaidPlaying, SpeakerBusy.Decision decision) {
+        return cardSaidPlaying && decision == SpeakerBusy.Decision.OFFER_BUSY;
+    }
+
+    /** What the starting notice does while it waits for the remote to take over after "playing". */
+    enum Handoff { WAIT, DONE, FAILED_REFUSED, FAILED_TIMEOUT }
+
+    /**
+     * @param remoteForeground the remote holds the foreground (its notification is up)
+     * @param refusedAt when Android last refused the remote's foreground start (elapsedRealtime, 0 never)
+     * @param since when the wait began (elapsedRealtime)
+     */
+    static Handoff handoff(boolean remoteForeground, long refusedAt, long since, long now) {
+        if (remoteForeground) return Handoff.DONE;
+        if (refusedAt > 0 && refusedAt >= since) return Handoff.FAILED_REFUSED;
+        return now - since >= HANDOFF_MS ? Handoff.FAILED_TIMEOUT : Handoff.WAIT;
     }
 
     /** The speaker reports playing: a session with a snapshot whose state is "playing". */

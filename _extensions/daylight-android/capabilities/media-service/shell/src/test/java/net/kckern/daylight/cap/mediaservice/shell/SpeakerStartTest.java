@@ -69,6 +69,47 @@ public class SpeakerStartTest {
         assertFalse(SpeakerStart.validDevice(""));
     }
 
+    @Test public void theFreshListIsAskedFirstAndTheCacheOnlyWhenItDoesNotAnswer() {
+        String stale = "[{\"id\":\"speaker-white\",\"name\":\"10-SYNC Speaker\",\"type\":\"speaker\"}]";
+        assertFalse("listed fresh, though the cache lacks it", SpeakerStart.gone(LIST, stale, "speaker-grey"));
+        assertTrue("gone from the fresh list, though the cache still has it", SpeakerStart.gone(
+                "[{\"id\":\"speaker-grey\",\"name\":\"G\",\"type\":\"speaker\"}]", stale, "speaker-white"));
+        assertTrue("no answer: the cache decides", SpeakerStart.gone(null, stale, "speaker-grey"));
+        assertFalse(SpeakerStart.gone(null, stale, "speaker-white"));
+        assertFalse("no list at all: not known, not gone", SpeakerStart.gone(null, "", "speaker-grey"));
+        assertEquals(2_000, SpeakerStart.LIST_MS);
+    }
+
+    @Test public void aTapOnACardThatSaysThisListPlaysRestartsNothing() {
+        assertTrue(SpeakerStart.alreadyPlayingOwn(true, SpeakerBusy.Decision.OFFER_BUSY));
+        assertFalse("a free speaker gets the start", SpeakerStart.alreadyPlayingOwn(true, SpeakerBusy.Decision.SEND));
+        assertFalse("not checked: the card says so", SpeakerStart.alreadyPlayingOwn(true, SpeakerBusy.Decision.OFFER_UNCHECKED));
+        assertFalse("a plain card: busy is someone else's", SpeakerStart.alreadyPlayingOwn(false, SpeakerBusy.Decision.OFFER_BUSY));
+    }
+
+    @Test public void onlyARealReadClearsAPlayingCard() throws Exception {
+        assertTrue(SpeakerStart.stopped(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":204}"))));
+        assertTrue(SpeakerStart.stopped(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":503}"))));
+        assertTrue(SpeakerStart.stopped(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"ended\","
+                + "\"queue\":{\"items\":[],\"currentIndex\":-1}}}"))));
+        assertFalse("no answer yet", SpeakerStart.stopped(ScreenSnapshot.unreachable()));
+        assertFalse(SpeakerStart.stopped(null));
+        assertFalse("a backend error", SpeakerStart.stopped(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":500}"))));
+        assertFalse("paused", SpeakerStart.stopped(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{\"state\":\"paused\","
+                + "\"queue\":{\"items\":[],\"currentIndex\":-1}}}"))));
+        assertFalse("no state", SpeakerStart.stopped(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{"
+                + "\"queue\":{\"items\":[],\"currentIndex\":-1}}}"))));
+    }
+
+    @Test public void theNoticeWaitsForTheRemotesNotificationThenSaysWhyNot() {
+        long since = 1_000;
+        assertEquals(SpeakerStart.Handoff.WAIT, SpeakerStart.handoff(false, 0, since, since + 1_000));
+        assertEquals(SpeakerStart.Handoff.DONE, SpeakerStart.handoff(true, 0, since, since + 1_000));
+        assertEquals(SpeakerStart.Handoff.FAILED_REFUSED, SpeakerStart.handoff(false, since + 500, since, since + 1_000));
+        assertEquals("an old refusal is not this one", SpeakerStart.Handoff.WAIT, SpeakerStart.handoff(false, since - 1, since, since + 1_000));
+        assertEquals(SpeakerStart.Handoff.FAILED_TIMEOUT, SpeakerStart.handoff(false, 0, since, since + SpeakerStart.HANDOFF_MS));
+    }
+
     /** The widgets shell names these by string (WidgetTarget); they must stay the same words. */
     @Test public void theWidgetsTapKeysAreTheseExtras() {
         assertEquals("net.kckern.daylight.cap.mediaservice.shell.SpeakerStartService", SpeakerStartService.class.getName());

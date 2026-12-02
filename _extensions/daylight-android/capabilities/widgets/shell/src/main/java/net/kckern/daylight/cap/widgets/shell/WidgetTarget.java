@@ -191,6 +191,17 @@ final class WidgetTarget {
         return keptName == null || keptName.isEmpty() ? target : keptName;
     }
 
+    /**
+     * A pick from the destination list, checked against the speakers listed now: a speaker
+     * still listed, under its current name; this phone for this phone or a speaker that left
+     * the list. {target, name}.
+     */
+    static String[] pickable(String id, String name, List<Speaker> listed) {
+        if (!remote(id)) return new String[] { LOCAL, "" };
+        if (listed != null) for (Speaker s : listed) if (s.id.equals(id)) return new String[] { s.id, s.name };
+        return new String[] { LOCAL, "" };
+    }
+
     /** The destination chip is there only when the household has a speaker to send to. */
     static boolean chipShown(List<Speaker> speakers) { return speakers != null && !speakers.isEmpty(); }
 
@@ -234,7 +245,7 @@ final class WidgetTarget {
     static final class Card {
         enum Mark { PLAY, LOADING, PLAYING, PROBLEM }
         final Mark mark;
-        /** The sentence over the cover; "" for the plain card. */
+        /** The short words over the cover (SpeakerWidgetState.CARD_WORDS_MAX); "" for the plain card. */
         final String words;
         /** What a screen reader says for the whole card. */
         final String description;
@@ -251,7 +262,8 @@ final class WidgetTarget {
         net.kckern.daylight.shellkit.SpeakerWidgetState.Phase p =
                 shown == null ? net.kckern.daylight.shellkit.SpeakerWidgetState.Phase.READY : shown;
         String name = speakerName == null || speakerName.isEmpty() ? "the speaker" : speakerName;
-        String words = net.kckern.daylight.shellkit.SpeakerWidgetState.words(p, speakerName, sentence);
+        String words = net.kckern.daylight.shellkit.SpeakerWidgetState.words(p, sentence);
+        String spoken = net.kckern.daylight.shellkit.SpeakerWidgetState.spoken(p, speakerName, sentence);
         Card.Mark mark;
         switch (p) {
             case READY: mark = Card.Mark.PLAY; break;
@@ -260,7 +272,8 @@ final class WidgetTarget {
             default: mark = Card.Mark.PROBLEM;
         }
         String head = label + ", on " + name;
-        String description = words.isEmpty() ? head + ". Plays there" : head + ". " + words;
+        // The card shows the short words; a screen reader hears the whole sentence (a refusal's own words too).
+        String description = spoken.isEmpty() ? head + ". Plays there" : head + ". " + spoken;
         return new Card(mark, words, description);
     }
 

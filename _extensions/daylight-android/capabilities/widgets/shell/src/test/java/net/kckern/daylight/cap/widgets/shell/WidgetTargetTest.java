@@ -159,7 +159,7 @@ public class WidgetTargetTest {
         assertEquals("speaker-white", WidgetTarget.currentName("speaker-white", "", null));
     }
 
-    @Test public void theCardSaysEachStateInPlainWords() {
+    @Test public void theCardShowsShortWordsAndSpeaksTheWholeSentence() {
         net.kckern.daylight.shellkit.SpeakerWidgetState.Phase P = null;
         WidgetTarget.Card ready = WidgetTarget.card(net.kckern.daylight.shellkit.SpeakerWidgetState.Phase.READY,
                 "4th of July", "Bedroom Bulb Speaker", "");
@@ -173,24 +173,41 @@ public class WidgetTargetTest {
         WidgetTarget.Card playing = WidgetTarget.card(net.kckern.daylight.shellkit.SpeakerWidgetState.Phase.PLAYING,
                 "4th of July", "Bedroom Bulb Speaker", "");
         assertEquals(WidgetTarget.Card.Mark.PLAYING, playing.mark);
-        assertEquals("Playing on Bedroom Bulb Speaker", playing.words);
+        assertEquals("Playing", playing.words);
+        assertEquals("4th of July, on Bedroom Bulb Speaker. Playing on Bedroom Bulb Speaker", playing.description);
         WidgetTarget.Card refused = WidgetTarget.card(net.kckern.daylight.shellkit.SpeakerWidgetState.Phase.REFUSED,
                 "4th of July", "Bedroom Bulb Speaker", "Bedroom Bulb Speaker is off.");
         assertEquals(WidgetTarget.Card.Mark.PROBLEM, refused.mark);
-        assertEquals("the backend's own sentence", "Bedroom Bulb Speaker is off.", refused.words);
-        assertEquals("4th of July, on Bedroom Bulb Speaker. Bedroom Bulb Speaker is off.", refused.description);
+        assertEquals("Couldn't start", refused.words);
+        assertEquals("the server's sentence is spoken", "4th of July, on Bedroom Bulb Speaker. Bedroom Bulb Speaker is off.",
+                refused.description);
         WidgetTarget.Card timeout = WidgetTarget.card(net.kckern.daylight.shellkit.SpeakerWidgetState.Phase.TIMEOUT,
                 "4th of July", "Bedroom Bulb Speaker", "");
         assertEquals(WidgetTarget.Card.Mark.PROBLEM, timeout.mark);
-        assertEquals("Bedroom Bulb Speaker hasn't started playing", timeout.words);
+        assertEquals("Didn't start", timeout.words);
         WidgetTarget.Card gone = WidgetTarget.card(net.kckern.daylight.shellkit.SpeakerWidgetState.Phase.GONE,
                 "4th of July", "10-SYNC Speaker", "");
         assertEquals(WidgetTarget.Card.Mark.PROBLEM, gone.mark);
-        assertTrue(gone.words, gone.words.startsWith("10-SYNC Speaker isn't available"));
+        assertEquals("Speaker gone \u00b7 choose another", gone.words);
+        assertTrue(gone.description, gone.description.contains("10-SYNC Speaker isn't available any more"));
+        WidgetTarget.Card busy = WidgetTarget.card(net.kckern.daylight.shellkit.SpeakerWidgetState.Phase.BUSY,
+                "4th of July", "Bedroom Bulb Speaker", "");
+        assertEquals("Already playing \u00b7 tap to replace", busy.words);
         assertEquals(WidgetTarget.Card.Mark.PLAY, WidgetTarget.card(P, "x", "y", "").mark);
-        for (WidgetTarget.Card c : new WidgetTarget.Card[] { ready, starting, playing, refused, timeout, gone }) {
+        for (WidgetTarget.Card c : new WidgetTarget.Card[] { ready, starting, playing, refused, timeout, gone, busy }) {
             assertFalse("no ids in the words: " + c.words, c.words.contains("speaker-"));
+            assertTrue("fits the card: " + c.words, c.words.length() <= net.kckern.daylight.shellkit.SpeakerWidgetState.CARD_WORDS_MAX);
         }
+    }
+
+    @Test public void aPickFromAListDrawnBeforeTheRefreshIsChecked() {
+        List<WidgetTarget.Speaker> listed = WidgetTarget.speakers(SCREENS);
+        String[] ok = WidgetTarget.pickable("speaker-grey", "Old name", listed);
+        assertEquals("speaker-grey", ok[0]);
+        assertEquals("its current name", "Bedroom Bulb Speaker", ok[1]);
+        assertEquals("a speaker that left the list: this phone", WidgetTarget.LOCAL,
+                WidgetTarget.pickable("speaker-white", "10-SYNC Speaker", listed)[0]);
+        assertEquals(WidgetTarget.LOCAL, WidgetTarget.pickable(WidgetTarget.LOCAL, "", listed)[0]);
     }
 
     @Test public void onlyADeviceIdIsRemote() {
