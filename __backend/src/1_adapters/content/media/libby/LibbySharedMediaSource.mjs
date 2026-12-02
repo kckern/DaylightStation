@@ -8,7 +8,8 @@
  *
  * Only the digit ids are kept from a link; anything else is not this source's (null). The link itself is never
  * logged. The loan list is one `client.sync()`; a sync is reused for SYNC_MEMO_MS so the share sheet's preview
- * and the send that follows it ask Libby once.
+ * and the send that follows it ask Libby once. A title missing from a remembered list is read again before it is
+ * declined (a loan just taken out). A loan with no website identity is declined `not-playable`.
  *
  * Reference: __docs/reference/core/share.md
  */
@@ -63,11 +64,15 @@ export class LibbySharedMediaSource extends ISharedMediaSource {
     if (ids.length > 2 || !DIGITS.test(titleId ?? '') || (cardId !== null && !DIGITS.test(cardId))) {
       return { declined: 'not-loaned' };
     }
-    const state = await this.#sync(signal);
-    const loan = (state?.loans || []).find((item) => String(item?.id) === titleId
+    const find = (state) => (state?.loans || []).find((item) => String(item?.id) === titleId
       && (cardId === null || String(item?.cardId) === cardId));
+    const read = await this.#sync(signal);
+    let loan = find(read.state);
+    // A remembered list that lacks the title may predate a loan just taken out: ask Libby again before declining.
+    if (!loan && read.remembered) loan = find((await this.#sync(signal, { fresh: true })).state);
     const answer = this.#answerFor(loan, titleId);
-    this.#logger.info?.('libby.share.resolved', { titleId, outcome: answer.declined ?? 'played' });
+    if (answer.declined === 'not-playable') this.#logger.warn?.('libby.share.resolved', { titleId, outcome: answer.declined, reason: 'no-website-id' });
+    else this.#logger.info?.('libby.share.resolved', { titleId, outcome: answer.declined ?? 'played' });
     return answer;
   }
 
@@ -75,9 +80,10 @@ export class LibbySharedMediaSource extends ISharedMediaSource {
     if (!loan) return { declined: 'not-loaned' };
     if (loan.type?.id !== 'audiobook') return { declined: 'not-audiobook' };
     const expiresAt = Date.parse(loan.expireDate || loan.expires || '');
-    if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) return { declined: 'not-loaned' };
-    // The player opens the loan through getActiveLoan, which refuses a loan with no website identity.
-    if (!['string', 'number'].includes(typeof loan.websiteId) || !String(loan.websiteId).trim()) return { declined: 'unavailable' };
+    if (Number.isFinite(expiresAt) && expiresAt <= this.#now()) return { declined: 'not-loaned' };
+    // The player opens the loan through getActiveLoan, which refuses a loan with no website identity: asking
+    // again will not change that, so it is not-playable (permanent for this loan), not unavailable (retried).
+    if (!['string', 'number'].includes(typeof loan.websiteId) || !String(loan.websiteId).trim()) return { declined: 'not-playable' };
     return {
       contentId: `libby:loan/${String(loan.cardId)}/${titleId}`, load: 'queue', mediaKind: 'audio',
       title: loan.title || null, channel: loan.firstCreatorName ?? null,
@@ -85,12 +91,13 @@ export class LibbySharedMediaSource extends ISharedMediaSource {
     };
   }
 
-  async #sync(signal) {
+  /** The loan list: the remembered one when it is fresh enough (`remembered: true`), else a new read. */
+  async #sync(signal, { fresh = false } = {}) {
     const memo = this.#memo;
-    if (memo && this.#now() - memo.at < SYNC_MEMO_MS) return memo.state;
+    if (!fresh && memo && this.#now() - memo.at < SYNC_MEMO_MS) return { state: memo.state, remembered: true };
     const state = await this.#client.sync({ signal });
     this.#memo = { at: this.#now(), state };
-    return state;
+    return { state, remembered: false };
   }
 }
 

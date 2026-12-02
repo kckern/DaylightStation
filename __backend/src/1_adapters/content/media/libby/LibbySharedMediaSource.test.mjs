@@ -8,7 +8,9 @@ const loan = (over = {}) => ({
   expireDate: '2999-01-01T00:00:00Z', ...over,
 });
 
-function make(loans = [loan()], { now = () => 1_000 } = {}) {
+const NOW = Date.parse('2026-12-01T12:00:00Z');
+
+function make(loans = [loan()], { now = () => NOW } = {}) {
   const client = { sync: vi.fn(async () => ({ loans })) };
   const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
   return { source: new LibbySharedMediaSource({ client, logger, now }), client, logger };
@@ -32,6 +34,12 @@ describe('LibbySharedMediaSource', () => {
       ['https://SHARE.LIBBYAPP.COM/title/265565', '265565'],
       ['https://libbyapp.com/open/loan/111/265565', '111/265565'],
       ['https://libbyapp.com/open/loan/111/265565?x=1', '111/265565'],
+      // Accepted leniency: the WHATWG URL parser normalises these to the same path before the ids are read.
+      ['https://share.libbyapp.com\\title\\265565', '265565'],
+      ['https://share.libbyapp.com//title//265565', '265565'],
+      ['https://share.libbyapp.com/x/../title/./265565', '265565'],
+      ['https://libbyapp.com//open/loan/111//265565', '111/265565'],
+      ['https://share.libbyapp.com:443/title/265565', '265565'],
     ])('%s -> %s', (url, sourceId) => {
       expect(source.recognize(url)).toEqual({ provider: 'libby', sourceId });
     });
@@ -105,15 +113,23 @@ describe('LibbySharedMediaSource', () => {
       expect(await source.resolve('265565')).toEqual({ declined: 'not-audiobook' });
     });
 
-    it('declines an expired loan (expireDate or expires)', async () => {
-      const past = '2000-01-01T00:00:00Z';
-      expect(await make([loan({ expireDate: past })]).source.resolve('265565')).toEqual({ declined: 'not-loaned' });
-      expect(await make([loan({ expireDate: undefined, expires: past })]).source.resolve('265565')).toEqual({ declined: 'not-loaned' });
+    it('declines a loan expiring at or before now (expireDate or expires), on the injected clock', async () => {
+      const at = new Date(NOW).toISOString();
+      const after = new Date(NOW + 1).toISOString();
+      expect(await make([loan({ expireDate: at })]).source.resolve('265565')).toEqual({ declined: 'not-loaned' });
+      expect(await make([loan({ expireDate: undefined, expires: at })]).source.resolve('265565')).toEqual({ declined: 'not-loaned' });
+      expect((await make([loan({ expireDate: after })]).source.resolve('265565')).contentId).toBe('libby:loan/111/265565');
+      // A date in the real past is still active when the injected clock is earlier.
+      const early = make([loan({ expireDate: '2000-01-01T00:00:00Z' })], { now: () => Date.parse('1999-01-01T00:00:00Z') });
+      expect((await early.source.resolve('265565')).contentId).toBe('libby:loan/111/265565');
     });
 
-    it('declines a loan missing its website identity as unavailable', async () => {
-      const { source } = make([loan({ websiteId: undefined })]);
-      expect(await source.resolve('265565')).toEqual({ declined: 'unavailable' });
+    it('declines a loan missing its website identity as not-playable, at warn', async () => {
+      const { source, logger } = make([loan({ websiteId: undefined })]);
+      expect(await source.resolve('265565')).toEqual({ declined: 'not-playable' });
+      expect(await make([loan({ websiteId: '  ' })]).source.resolve('265565')).toEqual({ declined: 'not-playable' });
+      expect(logger.warn).toHaveBeenCalledWith('libby.share.resolved', { titleId: '265565', outcome: 'not-playable', reason: 'no-website-id' });
+      expect(logger.info).not.toHaveBeenCalled();
     });
 
     it('falls back to the small cover, then null; creator null when absent', async () => {
@@ -146,6 +162,52 @@ describe('LibbySharedMediaSource', () => {
       t = SYNC_MEMO_MS + 1;
       await source.resolve('265565');
       expect(client.sync).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads again before declining a title missing from a remembered list (a loan just taken out)', async () => {
+      let t = 0;
+      const { source, client } = make([], { now: () => t });
+      client.sync.mockResolvedValueOnce({ loans: [] });
+      expect(await source.resolve('265565')).toEqual({ declined: 'not-loaned' });
+      client.sync.mockResolvedValueOnce({ loans: [loan()] });
+      t = 5_000;
+      expect((await source.resolve('265565')).contentId).toBe('libby:loan/111/265565');
+      expect(client.sync).toHaveBeenCalledTimes(2);
+      // The fresh read is remembered: a hit within the window does not ask again.
+      await source.resolve('265565');
+      expect(client.sync).toHaveBeenCalledTimes(2);
+    });
+
+    it('a remembered miss re-read once still declines when Libby agrees', async () => {
+      const { source, client } = make([]);
+      expect(await source.resolve('265565')).toEqual({ declined: 'not-loaned' });
+      expect(await source.resolve('265565')).toEqual({ declined: 'not-loaned' });
+      expect(client.sync).toHaveBeenCalledTimes(2);
+    });
+
+    it('passes the signal to the new sync when the memo has expired', async () => {
+      let t = 0;
+      const { source, client } = make([loan()], { now: () => t });
+      await source.resolve('265565');
+      t = SYNC_MEMO_MS + 1;
+      const signal = new AbortController().signal;
+      await source.resolve('265565', { signal });
+      expect(client.sync).toHaveBeenLastCalledWith({ signal });
+    });
+
+    it('two concurrent resolves: one aborted, the other plays', async () => {
+      const { source, client } = make();
+      client.sync.mockImplementation(({ signal } = {}) => new Promise((resolve, reject) => {
+        if (signal?.aborted) { reject(new Error('aborted')); return; }
+        signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        setTimeout(() => resolve({ loans: [loan()] }), 5);
+      }));
+      const a = new AbortController();
+      const first = source.resolve('265565', { signal: a.signal });
+      const second = source.resolve('265565', { signal: new AbortController().signal });
+      a.abort();
+      await expect(first).rejects.toThrow('aborted');
+      expect((await second).contentId).toBe('libby:loan/111/265565');
     });
 
     it('does not remember a failed sync', async () => {
