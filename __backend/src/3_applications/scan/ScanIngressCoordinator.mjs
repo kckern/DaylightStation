@@ -94,6 +94,7 @@
  */
 
 import { ScanDispatcher, emit } from '#apps/scan/ScanDispatcher.mjs';
+import { isStaleReplay, maxReplayAgeMs } from './scanReplayPolicy.mjs';
 import { PREFIX_REGISTRY, LEGACY_NUTRITION_TAGS } from '#domains/scan/ScanCode.mjs';
 import { KNOWN_COMMANDS } from '#domains/barcode/BarcodeCommandMap.mjs';
 import { TriggerEvent } from "../../../../__capabilities/device-dispatch/server/domain/TriggerEvent.mjs";
@@ -716,7 +717,27 @@ export function createScanDispatch(deps = {}) {
     return { status: 'logged', effect: { upc: body, conversationId } };
   };
 
-  const buildHandlers = (ts, eventId = null, timing = null) => {
+  // A scan the relay held through an outage carries `delayedMs`. Whether it
+  // may still act depends on what it does (scanReplayPolicy.mjs): a book is
+  // still worth recording minutes later, a "play this" is not. The gate wraps
+  // every handler so no namespace can forget it.
+  const gateReplay = (handlers, timing, eventId) => handlers.map(({ namespace, handle }) => ({
+    namespace,
+    handle: (scan) => {
+      const delayedMs = timing?.delayedMs;
+      if (isStaleReplay(namespace, delayedMs)) {
+        emit(barcodeLogger, 'info', 'scan.replay.stale', {
+          device: scan?.device ?? null, namespace, delayedMs, maxAgeMs: maxReplayAgeMs(namespace), eventId: eventId ?? null,
+        });
+        return { status: 'stale', ok: false, message: 'This scan waited too long to act. Scan it again.' };
+      }
+      return handle(scan);
+    },
+  }));
+
+  const buildHandlers = (ts, eventId = null, timing = null) => gateReplay(buildRawHandlers(ts, eventId, timing), timing, eventId);
+
+  const buildRawHandlers = (ts, eventId = null, timing = null) => {
     const trigger = makeTriggerHandler(ts);
     return [
       { namespace: 'content', handle: trigger },

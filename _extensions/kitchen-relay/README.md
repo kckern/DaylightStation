@@ -38,8 +38,44 @@ No host daemon — **firmware only**, config-driven from the household SSOT
 ```json
 {"source":"kitchen-relay","type":"scale","id":"kitchen-food-scale","grams":240,"stable":true,"unit":"g","ts":123}
 {"source":"kitchen-relay","type":"button","id":"kitchen-food-scale","press":"short","ts":123}
-{"source":"kitchen-relay","type":"scan","device":"nutribot-upc","route":"nutribot","code":"012345678905","ts":123}
+{"source":"kitchen-relay","type":"scan","device":"nutribot-upc","route":"nutribot","code":"012345678905","eventId":"164-a1b2-7","ts":123}
 ```
+
+The backend answers two things on the same socket (both since 2026-12-02):
+`{"type":"hello-ack","scanAck":1}` to each `hello`, and
+`{"type":"scan-ack","eventId":"…"}` to each scan that carried an `eventId`.
+
+## Scan outbox (held until acknowledged)
+
+Every scan sits in an outbox until the backend acks its `eventId`
+([`firmware/include/ScanOutbox.h`](firmware/include/ScanOutbox.h)). Anything
+unacked is sent again, oldest first, on the next connect, with `delayed_ms`; on
+a live link a scan still unacked after 15 s is re-sent. The backend drops a
+replay of a scan it already has by `device + eventId`
+(`__backend/src/3_applications/hardware/barcodeRelay.mjs`) and decides per
+action whether a late scan may still act (`scanReplayPolicy.mjs`: a book for
+10 min, "play this" for 30 s). Full rules:
+[`__docs/reference/barcode-scanning/README.md`](../../__docs/reference/barcode-scanning/README.md#outage-queue-and-replay).
+
+- **Why acks.** Until 2026-12-02 a scan left the queue as soon as
+  `sendTXT()` returned true, which only means lwIP took the bytes. A socket the
+  backend had already dropped (a deploy, or one of this link's several
+  reconnects an hour) still accepts the write, and the scan was lost silently.
+- **Old backend.** No `hello-ack` within 3 s of connecting puts the link in
+  `legacy` mode: send and forget, the old behaviour. So flashing before or after
+  the backend deploy are both safe.
+- **Bounds.** 24 scans; on overflow the oldest is dropped (`dropped_scans`).
+  The outbox is in RTC memory: it survives a software reset (`/reboot`, an OTA
+  reboot, a panic, the task watchdog), not a power cut.
+- **Ids.** `<bootCount>-<salt>-<seq>`: the NVS boot counter keeps them unique
+  across reboots, the per-boot random salt keeps them unique if NVS is erased.
+- **`/status` → `barcode`:** `pending_scans`, `unacked_sent`, `ack_mode`
+  (`ack` | `legacy` | `probing`), `acked_scans`, `resent_scans`,
+  `restored_scans`, `dropped_scans`. Log lines: `held (ws down)`,
+  `sent held … (Ns late)`, `acked … (Ns after capture)`,
+  `restored N unacked scan(s) across the reset`.
+- **Host test:** `g++ -std=c++17 -Wall -Iinclude test/scan_outbox.cpp -o /tmp/scan_outbox && /tmp/scan_outbox`
+  (run in `firmware/`).
 
 Both handlers **also** accept the legacy per-board sources (`food-scale-relay`,
 `barcode-relay`), which is what keeps
@@ -189,7 +225,18 @@ node tools/flash.mjs "$DAYLIGHT_BASE_PATH/data/household/hardware/scales.yml" ki
 Regenerates `config.h`, builds, and pushes via espota to `device.ip`,
 authenticated with the scale's `ota.password`. The password travels through
 `PLATFORMIO_UPLOAD_FLAGS`, never on a command line. Confirm the new image took
-with `GET /status` → `build` (compile timestamp) and `ota: true`.
+with `GET /status` → `build` (compile timestamp) and `ota: true`, and — since
+the outbox firmware — `barcode.ack_mode: "ack"` (the deployed backend answers
+the hello) and `boot.last_reset: "SW"`.
+
+`scales.yml` is on the data volume, which the host's agent user cannot read
+directly; stage it out of the container first and delete the copy afterwards,
+since it holds the WiFi and OTA passwords:
+
+```bash
+sudo docker exec {env.docker_container} sh -c 'cat data/household/hardware/scales.yml' > /tmp/scales.yml
+node tools/flash.mjs /tmp/scales.yml kitchen-food-scale --ota && rm /tmp/scales.yml
+```
 
 - The espota invitation port **3232 is UDP**. A TCP probe always fails and
   means nothing.

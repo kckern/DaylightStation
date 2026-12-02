@@ -43,7 +43,7 @@ function build(over = {}) {
     barcodeLogger,
     now: over.now ?? (() => 0),
   };
-  return { scan: createScanDispatch(deps), execute, handleEvent, barcodeLogger };
+  return { scan: createScanDispatch(deps), execute, handleEvent, barcodeLogger, deps };
 }
 
 const UPC = '037000338369';
@@ -122,5 +122,42 @@ describe('per-scan timestamp binding', () => {
     const h = build({ handleEvent: vi.fn(() => never.promise) });
     const result = await h.scan.handleScan({ device: 'hall', route: 'content', code: 'office:plex:1', ts: 'x' });
     expect(result).toMatchObject({ status: 'dispatched' });
+  });
+});
+
+// 2026-12-02: a scan held in the relay's outage queue arrives minutes late. A
+// book or a food log is still worth recording; a "play this" is not — the
+// child has walked away, and a film starting by itself is a fault.
+describe('replayed scans: per-action age limit', () => {
+  const MIN = 60_000;
+
+  it('does not start a content scan that waited longer than 30 s', async () => {
+    const h = build();
+    const result = await h.scan.handleScan({ device: 'hall', route: 'content', code: 'office:plex:1', ts: 'x', delayedMs: 45_000 });
+    expect(h.handleEvent).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false });
+    expect(h.barcodeLogger.info).toHaveBeenCalledWith('scan.replay.stale', expect.objectContaining({ namespace: 'content', delayedMs: 45_000 }));
+  });
+
+  it('still starts a content scan that waited a few seconds', async () => {
+    const h = build();
+    await h.scan.handleScan({ device: 'hall', route: 'content', code: 'office:plex:1', ts: 'x', delayedMs: 4_000 });
+    expect(h.handleEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('records a book scanned eight minutes ago, refuses one from eleven minutes ago', async () => {
+    const book = { receive: vi.fn(async () => ({ status: 'pending' })) };
+    const h = build();
+    const scan = createScanDispatch({ ...h.deps, book });
+    await scan.handleScan({ device: 'fridge', route: 'nutribot', code: '9780064400558', eventId: 'a', delayedMs: 8 * MIN });
+    await scan.handleScan({ device: 'fridge', route: 'nutribot', code: '9780064400558', eventId: 'b', delayedMs: 11 * MIN });
+    expect(book.receive).toHaveBeenCalledTimes(1);
+    expect(book.receive.mock.calls[0][0]).toMatchObject({ eventId: 'a' });
+  });
+
+  it('logs a food scan held nine minutes', async () => {
+    const h = build();
+    await h.scan.handleScan(productScan({ eventId: 'evt-9', delayedMs: 9 * MIN }));
+    expect(h.execute).toHaveBeenCalledTimes(1);
   });
 });
