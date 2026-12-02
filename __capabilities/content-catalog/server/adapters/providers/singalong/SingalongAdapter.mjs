@@ -41,6 +41,32 @@ const SINGALONG_COLLECTION_TITLES = {
 // served while the next one builds. Songs added on disk show up within it.
 const SEARCH_INDEX_TTL_MS = 10 * 60 * 1000;
 
+/** The one collection search answers when no collection is asked for (spec 10.4; owner: no Primary or sacred songs). */
+const SEARCHED_COLLECTION = 'hymn';
+
+/** Lowercase, "&" as "and", apostrophes dropped, other punctuation a space (as RelevanceScoringService folds). */
+function foldText(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['‘’ʼ]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+/** A song's first line: the first line of its first stanza. */
+function firstLine(verses) {
+  const first = Array.isArray(verses) ? verses[0] : null;
+  return String((Array.isArray(first) ? first[0] : first) ?? '');
+}
+
+/** The song with `metadata.match` saying it matched by name (title, first line or number). */
+function withNameMatch(item) {
+  item.metadata = { ...(item.metadata || {}), match: { kind: 'name' } };
+  return item;
+}
+
 /**
  * Adapter for participatory sing-along content (hymns, primary songs).
  * Uses the 'singalong:' prefix for compound IDs.
@@ -354,28 +380,37 @@ export class SingalongAdapter {
   }
 
   /**
-   * Search singalong content by text
+   * Search singalong content by text (spec 10.4). Without a `collection`, hymns only:
+   * Primary and sacred songs are left out of search (owner). A hymn matches by title,
+   * by its first line, or by number when the whole query is the number ("5", "hymn 5");
+   * a number is never matched inside a longer one. Titles and lines are compared folded
+   * ("&" as "and", apostrophes dropped). Every result carries `metadata.match = {kind:
+   * 'name'}`. Empty text lists the collection, as before.
    * @param {Object} query - Search query
    * @param {string} query.text - Text to search for
-   * @param {string} [query.collection] - Limit to specific collection
+   * @param {string} [query.collection] - Limit to specific collection (default: hymn)
    * @param {number} [query.take] - Limit results
    * @returns {Promise<{items: Array, total: number}>}
    */
   async search(query) {
-    const { text, collection, take = 50 } = query;
-    const searchText = (text || '').toLowerCase();
+    const { text, take = 50 } = query;
+    const collection = query.collection || SEARCHED_COLLECTION;
+    const folded = foldText(text);
+    const numberQuery = /^(?:hymn\s+)?(\d+)$/i.exec(String(text || '').trim());
+    const wanted = numberQuery ? String(Number(numberQuery[1])) : null;
     const items = [];
 
     const index = await this._searchIndex();
     for (const entry of index.entries) {
-      if (collection && entry.collection !== collection) continue;
-      const titleMatch = entry.titleLower.includes(searchText);
-      const numMatch = entry.number.includes(searchText);
-      if (!(titleMatch || numMatch || !searchText)) continue;
+      if (entry.collection !== collection) continue;
+      const matched = !folded
+        || (wanted != null ? String(Number(entry.number)) === wanted
+          : (entry.titleFolded.includes(folded) || entry.firstLineFolded.includes(folded)));
+      if (!matched) continue;
 
       const item = await this._indexedItem(index, entry);
       if (!item) continue;
-      items.push(item);
+      items.push(withNameMatch(item));
       if (items.length >= take) break;
     }
 
@@ -498,7 +533,14 @@ export class SingalongAdapter {
       ));
       songs.forEach(({ number }, i) => {
         const title = metadata[i]?.title || `${coll} ${number}`;
-        entries.push({ collection: coll, number, title: String(title), titleLower: String(title).toLowerCase() });
+        entries.push({
+          collection: coll,
+          number,
+          title: String(title),
+          titleLower: String(title).toLowerCase(),
+          titleFolded: foldText(title),
+          firstLineFolded: foldText(firstLine(metadata[i]?.verses)),
+        });
       });
     }
     return { entries, items: new Map() };

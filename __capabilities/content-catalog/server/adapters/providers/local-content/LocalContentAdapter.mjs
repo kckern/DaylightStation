@@ -5,6 +5,8 @@ import { PlayableItem } from "../../../items.mjs";
 import { ListableItem } from "../../../items.mjs";
 import { wholeMediaTimeline } from "../../../domain/services/wholeMediaTimeline.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
+import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
+import { talkByline } from "../../../domain/text/textBlocks.mjs";
 import { conferenceTitle } from "../../../domain/text/conferenceNames.mjs";
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
@@ -25,6 +27,44 @@ import {
 
 // Threshold for considering an item "watched" (90%)
 const WATCHED_THRESHOLD = 90;
+
+/** Text folded into words: lowercase, "&" as "and", apostrophes dropped, other punctuation a space. */
+function foldWords(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['‘’ʼ“”"]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+}
+
+/**
+ * A talk's title or byline matches the query: the folded query appears in it as typed
+ * ("peacemak"), or every query word is a word of it, the last perhaps typed in part
+ * ("gary stevenson" against "Elder Gary E. Stevenson").
+ * @param {string} field
+ * @param {string[]} query - folded query words
+ */
+function talkNameMatches(field, query) {
+  const words = foldWords(field);
+  if (!words.length) return false;
+  if (words.join(' ').includes(query.join(' '))) return true;
+  return query.every((token, i) => words.includes(token)
+    || (i === query.length - 1 && token.length >= 2 && words.some(w => w.startsWith(token))));
+}
+
+/**
+ * A talk as a search row (spec 10.2): the cleaned speaker as its second line (the item's
+ * subtitle is the speaker line as written, "By Elder … • Of the …") and how it matched.
+ */
+function asTalkSearchResult(item) {
+  const speaker = item.metadata?.speaker;
+  if (speaker) item.subtitle = speaker;
+  item.metadata = { ...(item.metadata || {}), match: { kind: 'name' } };
+  return item;
+}
 
 /**
  * Format a conference folder name to human-readable title
@@ -1476,8 +1516,10 @@ export class LocalContentAdapter {
   }
 
   /**
-   * Search local content (talks, hymns, poems).
-   * Scriptures use reference parsing, not text search.
+   * Search local content: conference talks only (spec 10.2, 10.5). Hymns are searched
+   * by the singalong source (one id per hymn, `singalong:hymn/<n>`, so the `hymn:` twin
+   * is never returned), poems by readalong (from `readalong/poetry`), and Primary songs
+   * are left out of search (owner). Scriptures use reference parsing in readalong.
    * @param {Object} query
    * @param {string} query.text - Search text (min 2 chars)
    * @param {string} [query.mediaType] - Filter by media type
@@ -1486,48 +1528,23 @@ export class LocalContentAdapter {
    */
   async search({ text, mediaType, take = 50 }) {
     if (!text || text.length < 2) return { items: [], total: 0 };
-
-    const searchLower = text.toLowerCase();
-    const results = [];
-
-    // Search talks (by title, speaker in metadata)
-    if (!mediaType || mediaType === 'video') {
-      const talkResults = await this._searchTalks(searchLower, take - results.length);
-      results.push(...talkResults);
-    }
-
-    // Search hymns (by title, number)
-    if (!mediaType || mediaType === 'audio') {
-      if (results.length < take) {
-        const hymnResults = await this._searchSongs('hymn', searchLower, take - results.length);
-        results.push(...hymnResults);
-      }
-
-      // Search primary songs
-      if (results.length < take) {
-        const primaryResults = await this._searchSongs('primary', searchLower, take - results.length);
-        results.push(...primaryResults);
-      }
-
-      // Search poems (by title, author)
-      if (results.length < take) {
-        const poemResults = await this._searchPoems(searchLower, take - results.length);
-        results.push(...poemResults);
-      }
-    }
-
-    return { items: results, total: results.length };
+    if (mediaType && mediaType !== 'video') return { items: [], total: 0 };
+    const items = await this._searchTalks(text, take);
+    return { items, total: items.length };
   }
 
   /**
-   * Search talks by title and speaker
-   * @param {string} searchText - Lowercase search text
+   * Search talks by title and speaker. Each result's subtitle is the cleaned speaker
+   * ("Elder Gary E. Stevenson") and its `metadata.match` is `{kind: 'name'}`.
+   * @param {string} searchText - Search text as typed
    * @param {number} limit - Max results
    * @returns {Promise<Array>}
    * @private
    */
   async _searchTalks(searchText, limit) {
     if (limit <= 0) return [];
+    const query = foldWords(searchText);
+    if (!query.length) return [];
 
     const basePath = path.resolve(this.dataPath, 'readalong', 'talks');
     const mediaBasePath = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
@@ -1555,13 +1572,13 @@ export class LocalContentAdapter {
           const talkPath = `${folderId}/${talkId}`;
           const metadata = loadContainedYaml(basePath, talkPath);
           if (!metadata) continue;
+          // Sustainings, audits, reports and introductions are not talks (P3).
+          if (isNonTalkTitle(metadata.title)) continue;
 
-          const title = (metadata.title || '').toLowerCase();
-          const speaker = (metadata.speaker || '').toLowerCase();
-
-          if (title.includes(searchText) || speaker.includes(searchText)) {
+          const { byline } = talkByline(metadata.speaker);
+          if (talkNameMatches(metadata.title, query) || talkNameMatches(byline, query)) {
             const item = await this._getTalk(talkPath);
-            if (item) results.push(item);
+            if (item) results.push(asTalkSearchResult(item));
           }
         }
       };
@@ -1608,117 +1625,6 @@ export class LocalContentAdapter {
       }
     } catch (err) {
       // Ignore errors, return what we found
-    }
-
-    return results;
-  }
-
-  /**
-   * Search songs by title and number
-   * @param {string} collection - 'hymn' or 'primary'
-   * @param {string} searchText - Lowercase search text
-   * @param {number} limit - Max results
-   * @returns {Promise<Array>}
-   * @private
-   */
-  async _searchSongs(collection, searchText, limit) {
-    if (limit <= 0) return [];
-
-    const basePath = path.resolve(this.dataPath, 'singalong', collection);
-    const results = [];
-
-    try {
-      const files = listYamlFiles(basePath);
-
-      let scanned = 0;
-      for (const file of files) {
-        if (results.length >= limit) break;
-        // Sync YAML loads block the event loop — yield periodically (see
-        // _searchTalks).
-        if (++scanned % 20 === 0) {
-          await new Promise((resolve) => setImmediate(resolve));
-        }
-
-        // Extract number from filename
-        const match = file.match(/^0*(\d+)/);
-        if (!match) continue;
-
-        const number = match[1];
-
-        // Check if search matches number directly
-        if (number === searchText || number.startsWith(searchText)) {
-          const item = await this._getSong(collection, number);
-          if (item) results.push(item);
-          continue;
-        }
-
-        // Load metadata to search title
-        const metadata = loadYamlByPrefix(basePath, number);
-        if (!metadata) continue;
-
-        const title = (metadata.title || '').toLowerCase();
-        if (title.includes(searchText)) {
-          const item = await this._getSong(collection, number);
-          if (item) results.push(item);
-        }
-      }
-    } catch (err) {
-      // Ignore errors
-    }
-
-    return results;
-  }
-
-  /**
-   * Search poems by title and author
-   * @param {string} searchText - Lowercase search text
-   * @param {number} limit - Max results
-   * @returns {Promise<Array>}
-   * @private
-   */
-  async _searchPoems(searchText, limit) {
-    if (limit <= 0) return [];
-
-    const basePath = path.resolve(this.dataPath, 'poetry');
-    const results = [];
-
-    if (!dirExists(basePath)) return [];
-
-    try {
-      const collections = readDirectory(basePath, { withFileTypes: true })
-        .filter(e => e.isDirectory())
-        .map(e => e.name);
-
-      let scanned = 0;
-      for (const collection of collections) {
-        if (results.length >= limit) break;
-
-        const collectionPath = path.join(basePath, collection);
-        const files = listYamlFiles(collectionPath);
-
-        for (const file of files) {
-          if (results.length >= limit) break;
-          // Sync YAML loads block the event loop — yield periodically (see
-          // _searchTalks).
-          if (++scanned % 20 === 0) {
-            await new Promise((resolve) => setImmediate(resolve));
-          }
-
-          const localId = `${collection}/${file}`;
-          const metadata = loadContainedYaml(basePath, localId);
-          if (!metadata) continue;
-
-          const title = (metadata.title || '').toLowerCase();
-          const author = (metadata.author || '').toLowerCase();
-
-          if (title.includes(searchText) || author.includes(searchText)) {
-            const item = await this._getPoem(localId);
-            if (item) results.push(item);
-          }
-        }
-      }
-    } catch (err) {
-      // Ignore errors
     }
 
     return results;

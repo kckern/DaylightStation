@@ -1,0 +1,73 @@
+/**
+ * LocalContentAdapter.search returns conference talks only (plan A14c, spec 10.2, 10.5):
+ * a talk row carries the cleaned speaker as its subtitle, its conference, its text kind
+ * and how it matched; non-talks are left out; hymns come only from the singalong source
+ * (one id per hymn) and poems only from readalong. Real temp tree.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LocalContentAdapter } from './LocalContentAdapter.mjs';
+
+function write(file, body = '') {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+}
+
+let root;
+let adapter;
+
+beforeAll(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-search-'));
+  const content = path.join(root, 'content');
+  const conf = path.join(content, 'readalong/talks/ldsgc/ldsgc202510');
+  write(path.join(conf, '11.yaml'), 'title: Sustaining of General Authorities, Area Seventies, and General Officers\nspeaker: By President Dallin H. Oaks\ncontent: [p]\n');
+  write(path.join(conf, '12.yaml'), 'title: Blessed Are the Peacemakers\nspeaker: By Elder Gary E. Stevenson • Of the Quorum of the Twelve Apostles\nduration: 780\ncontent: [Peacemaking in our communities.]\n');
+  write(path.join(conf, '13.yaml'), 'title: Peace in Christ\nspeaker: By Sister A\nduration: 600\ncontent: [p]\n');
+  const media = path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202510');
+  for (const n of ['11', '12', '13']) write(path.join(media, `${n}.mp4`), 'x');
+  write(path.join(content, 'singalong/hymn/0005-high-on-the-mountain-top.yml'), 'title: High on the Mountain Top\nverses: [[High on the mountain top]]\n');
+  write(path.join(content, 'singalong/primary/0005-child.yml'), 'title: High Child\nverses: [[x]]\n');
+  write(path.join(content, 'poetry/remedy/01.yaml'), 'title: High Peace\nauthor: Wendell Berry\nverses: [[x]]\n');
+  write(path.join(content, 'readalong/poetry/remedy/01.yaml'), 'title: High Peace\nauthor: Wendell Berry\nverses: [[x]]\n');
+  adapter = new LocalContentAdapter({ dataPath: content, mediaPath: path.join(root, 'media') });
+});
+
+afterAll(() => { if (root) fs.rmSync(root, { recursive: true, force: true }); });
+
+const search = async (text) => (await adapter.search({ text })).items;
+
+describe('LocalContentAdapter.search: talks', () => {
+  it('a talk row says who gave it, at which conference, what it is and how it matched', async () => {
+    const [talk, ...rest] = await search('peacemakers');
+    expect(rest).toEqual([]);
+    expect(talk.id).toBe('talk:ldsgc/ldsgc202510/12');
+    expect(talk.subtitle).toBe('Elder Gary E. Stevenson');
+    expect(talk.metadata.conference).toBe('October 2025');
+    expect(talk.metadata.textKind).toBe('talk');
+    expect(talk.metadata.speaker).toBe('Elder Gary E. Stevenson');
+    expect(talk.metadata.match).toEqual({ kind: 'name' });
+  });
+
+  it('finds a talk by its speaker, words in any spacing', async () => {
+    expect((await search('gary stevenson')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/12']);
+  });
+
+  it('leaves out a non-talk (P3)', async () => {
+    expect(await search('sustaining')).toEqual([]);
+    expect(await search('oaks')).toEqual([]);
+  });
+});
+
+describe('LocalContentAdapter.search: no hymn, Primary song or poem twins', () => {
+  it('a hymn title returns no hymn: item (hymns come from singalong)', async () => {
+    const items = await search('high on the mountain');
+    expect(items.filter(i => /^(hymn|primary|poem):/.test(i.id))).toEqual([]);
+  });
+
+  it('a word in a hymn, a Primary song and a poem returns none of them', async () => {
+    expect(await search('high')).toEqual([]);
+    expect(await search('wendell')).toEqual([]);
+  });
+});
