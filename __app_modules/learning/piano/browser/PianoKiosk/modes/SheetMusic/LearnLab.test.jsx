@@ -87,13 +87,40 @@ describe('LearnLab', () => {
   it('the status line says what to do and which bars on one line, with the player; no set or rep count', () => {
     render(<LearnLab {...base} player={{ id: 'learner4', name: 'Learner Four' }} />);
     const status = document.querySelector('.piano-learn-lab__toolbar');
-    // Step, bars, then which piece (the title from the score's id when it carries none).
-    expect(status.querySelector('.piano-learn-lab__heading').textContent).toBe('Right handBars 1–4Score');
+    // Which piece (the title from the score's id when it carries none), the bars, then the step (2026-12-02).
+    expect(status.querySelector('.piano-learn-lab__heading').textContent).toBe('ScoreBars 1–4Right hand');
     expect(status.querySelector('.piano-learn-lab__avatar')).not.toBeNull();
     expect(status.textContent).not.toMatch(/Set \d+ of|Rep \d+ of/);
     // The run draws into the lab's two rails.
     expect(document.querySelector('.piano-learn-lab__rail .piano-learn-lab__rail-middle')).not.toBeNull();
     expect(exercise.props.slots).toEqual({ prompt: expect.any(HTMLElement), rail: expect.any(HTMLElement) });
+  });
+
+  // The status line leads with the piece (owner, 2026-12-02): poster, title · bars, the step; the player at the far right.
+  it('the status line reads poster, title, bars, step, and ends with the player\'s avatar and name', () => {
+    render(<LearnLab {...base} score={{ ...base.score, title: 'Tune', splashImage: '/api/poster.jpg' }} player={{ id: 'learner4', name: 'Learner Four' }} />);
+    const status = document.querySelector('.piano-learn-lab__toolbar');
+    const order = [...status.querySelectorAll('.piano-learn-lab__poster, .piano-learn-lab__piece, .piano-learn-lab__bars, .piano-learn-lab__step, .piano-learn-lab__player')]
+      .map((el) => el.className.match(/piano-learn-lab__(\w+)/)[1]);
+    expect(order).toEqual(['poster', 'piece', 'bars', 'step', 'player']);
+    expect(status.querySelector('.piano-learn-lab__poster img').getAttribute('src')).toMatch(/^\/api\/poster\.jpg\?/);
+    expect(status.querySelector('.piano-learn-lab__piece').textContent).toBe('Tune');
+    expect(status.querySelector('.piano-learn-lab__bars').textContent).toBe('Bars 1–4');
+    expect(status.querySelector('.piano-learn-lab__step').textContent).toBe('Right hand');
+    // The player is the toolbar's last thing, after Back, with the name beside the avatar.
+    expect(status.lastElementChild.classList.contains('piano-learn-lab__player')).toBe(true);
+    expect(status.lastElementChild.querySelector('.piano-learn-lab__avatar')).not.toBeNull();
+    expect(status.lastElementChild.textContent).toContain('Learner Four');
+  });
+
+  it('a piece with no poster shows the tinted note stand-in; keyboard only, the player still ends the line', () => {
+    render(<KeyboardOnlyContext.Provider value={{ input: 'keyboard-only', canListen: false, menuOpen: false, publishStrip: () => {} }}><LearnLab {...base} player={{ id: 'learner4', name: 'Learner Four' }} /></KeyboardOnlyContext.Provider>);
+    const status = document.querySelector('.piano-learn-lab__toolbar');
+    const poster = status.querySelector('.piano-learn-lab__poster [data-stand-in]');
+    expect(poster).not.toBeNull();
+    expect(poster.querySelector('img')).toBeNull();
+    expect(status.firstElementChild.classList.contains('piano-learn-lab__poster')).toBe(true);
+    expect(status.lastElementChild.classList.contains('piano-learn-lab__player')).toBe(true);
   });
 
   it('logs actual preference transitions once and carries semantic selections into the run', () => {
@@ -379,11 +406,11 @@ describe('LearnLab', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('the step instruction is the title and the bars its subtitle', () => {
+  it('the step instruction is the heading\'s strong line, after the bars', () => {
     render(<LearnLab {...base} coachingTask={{ key: 'task' }} onOutcome={vi.fn()} />);
     const heading = document.querySelector('.piano-learn-lab__heading');
     expect(heading.querySelector('strong')).toHaveTextContent('Right hand');
-    expect(heading.querySelector('span')).toHaveTextContent('Bars 1–4');
+    expect(heading.querySelector('.piano-learn-lab__bars')).toHaveTextContent('Bars 1–4');
   });
 
   it('names the piece in the status line', () => {
@@ -791,7 +818,7 @@ describe('LearnLab', () => {
   it('the uncoached lab: Back names its passage, the status line its bars, the rail its sets; no Listen', () => {
     render(<LearnLab {...base} />);
     expect(screen.getByRole('button', { name: 'Back to Segment 1' })).toBeInTheDocument();
-    expect(document.querySelector('.piano-learn-lab__heading span')).toHaveTextContent('Bars 1–4');
+    expect(document.querySelector('.piano-learn-lab__heading .piano-learn-lab__bars')).toHaveTextContent('Bars 1–4');
     expect(screen.queryByText(/Set 1 of 1/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Listen' })).not.toBeInTheDocument();
     expect(exercise.props.stepId).toBe('right:set-1');

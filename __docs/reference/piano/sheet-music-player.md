@@ -405,7 +405,7 @@ under five bands):
 
 | Band | Height | What |
 |------|--------|------|
-| **Status line** (`.piano-learn-lab__toolbar`) | 64 CSS px tablet, 56 office | the player's avatar; `<step instruction> · <bars>` on one line; the **prompt slot** (fixed width: ready, the start prompt; counting, the count; during a take, empty with its width kept; after a take, the way on); tablet only, the speed, the click volume and Back (‹, an icon) at 48px on the far right |
+| **Status line** (`.piano-learn-lab__toolbar`) | 64 CSS px tablet, 56 office | the piece's poster (2:3, the line's height); `<title> · <bars> · <step instruction>` on one line; the **prompt slot** (fixed width: ready, the start prompt; counting, the count; during a take, empty with its width kept; after a take, the way on); tablet only, the speed, the click volume and Back (‹, an icon) at 48px; then, at the far right, the player's avatar and name |
 | **The score** (`.piano-exercise-run__stage`) | the rest | the engraving, edge to edge between the rails; nothing of the run's own is drawn over it |
 | **Coach rail** (`.piano-learn-lab__rail`) | 72 CSS px | three fixed zones: the passage coins (`PassagePath variant="rail"`, about 44px, the unit being drilled ringed, tomatoes and flowers as on the path) · this passage's step dots, or after a take the docked result · the level ladder with its word (`LevelLadder variant="word"`: `Bronze`, no count) |
 
@@ -438,8 +438,10 @@ placement, so a green take earns its credit and the coach moves on. (Until 2026-
 placement against the bar, refused a pass the run had already taken, and the office kiosk sat on the finished
 take with no card and no way on.) If the two ever disagree again, `LearnCoach` logs
 `piano.learn.coach.verdict-disagrees` and starts the next take of the same step instead of waiting.
-The status line also names the piece after the step and bars (`piano-learn-lab__piece`, the first part to
-shrink to an ellipsis). The score's share there is about 70% of the 1280×720 canvas.
+The status line leads with the piece (owner, 2026-12-02): its poster (`score.splashImage`, the same-name sidecar
+scan, else the generated poster; with none, the desk's tinted ♪ stand-in, `PosterArt compact`), then its title
+(`piano-learn-lab__piece`), the bars and the step. The title is the first part to give way (to an ellipsis, then
+wholly, its `·` with it); the step ellipsizes only when too long for the line on its own; the bars never shrink. The score's share there is about 70% of the 1280×720 canvas.
 
 - **Steps per lap.** The progress row shows only the steps of the lap the step
   being played belongs to: on the Bronze/Silver lap the hands, together and the
@@ -473,17 +475,17 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   that cannot be started yet is a disabled button, and outside `strict` its picture
   is dimmed under a small lock (the piano `lock` icon).
 - **The status line** (two rails, 2026-11-24). Regions of fixed width, so nothing
-  shifts between states: the avatar; the step's instruction (`Tap the rhythm`, bold) and, after a `·`
-  on the same line, the bars it covers (`Pickup + bars 1–4`, muted:
+  shifts between states: the piece's poster and title; after a `·` on the same line, the bars (`Pickup + bars 1–4`, muted:
   `barLabel` in `resolveLearnPlan.js` names a printed bar 0 **Pickup**, so 0..4 reads `Pickup + bars 1–4`,
-  1..4 `Bars 1–4`, 0..0 `Pickup`); the **prompt** (`Press a key to start` over `or a pedal` while a
+  1..4 `Bars 1–4`, 0..0 `Pickup`), then after another `·` the step's instruction (`Tap the rhythm`, bold); the **prompt** (`Press a key to start` over `or a pedal` while a
   timed take is ready, `Play the first note to begin` for a free one; nothing during a take, or during
   the 900 ms hold before a missed cue's count restarts, when keys are ignored (`onPhase` reports
   `cue-restart` then, a phase of its own that counts as a take under way: Pause, no settings); empty on a
   the way on after a result) with the run's count-in in it while counting, and on the tablet the
   actions beside it; the **settings** (the speed button, `100%` with the flag at full speed, and the
   click volume button), removed with their slot kept during a take or Listen; then **Back** (‹, named
-  where it goes: `Back to score`). No status-line control is ever shown through `opacity`,
+  where it goes: `Back to score`), and last the player's avatar and name (on the office too, which draws
+  no actions). No status-line control is ever shown through `opacity`,
   `visibility: hidden` or an `is-quiet` state. Every band (status line, score, coach rail) has a fixed
   height, and the prompt slot a fixed width, so nothing moves when a take starts, pauses or ends, when
   the result appears, or while listening (checked box by box in real Chromium:
@@ -2254,8 +2256,8 @@ nor quits it on the hold, until it crashes (`gameOwnsEdgeHold(id, { crashed })`:
 way out on a keyboard-only screen is the launcher's hold-to-quit). Every other game keeps the launcher's tap-to-open, hold-to-quit gesture.
 
 **The drill on the office** is the tablet's two rails (see "Two rails" under the drill screen): a
-56px status line (the avatar, the step and its bars, the prompt slot: how to start, the count,
-`Play any key to try again`), the score, the keyboard row (for every learner: it mirrors the keys
+56px status line (the poster, the title, the bars and the step, the prompt slot: how to start, the count,
+`Play any key to try again`, and the player's avatar and name at the far right), the score, the keyboard row (for every learner: it mirrors the keys
 played), the 72px coach rail; the launcher's `SHEET MUSIC` bar is
 hidden while a drill is open and comes back in the picker. **What is not drawn:** the result's buttons, Back, the tempo track and click volume (both keep their
 defaults), the run's Pause/Listen buttons, the step dots as choices; the coins and ladder are a map,

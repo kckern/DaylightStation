@@ -2433,7 +2433,8 @@ export default function ScorePlayer({ score: scoreMeta }) {
     }
   }, [logger, scoreMeta.id, learnFileVerdict, learnFileCount]);
 
-  const learnScore = useMemo(() => ({ id: scoreMeta.id, title: meta.title, musicXml: scoreMeta.musicXml }), [meta.title, scoreMeta.id, scoreMeta.musicXml]);
+  // The poster rides along for the drill's status line (LearnLab), which leads with the piece.
+  const learnScore = useMemo(() => ({ id: scoreMeta.id, title: meta.title, musicXml: scoreMeta.musicXml, splashImage: scoreMeta.splashImage || null }), [meta.title, scoreMeta.id, scoreMeta.musicXml, scoreMeta.splashImage]);
   const learnSegmentMetadata = useMemo(() => Object.fromEntries(
     learnPlan.segments.map((segment) => [segment.id, { fingerprint: segment.fingerprint }]),
   ), [learnPlan.segments]);

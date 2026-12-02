@@ -2607,21 +2607,35 @@
   position: absolute; inset: 0; z-index: 30; min-height: 0;
   display: flex; flex-direction: column; background: var(--piano-bg);
   > .piano-exercise-run { flex: 1 1 auto; min-height: 0; }
-  // THE STATUS LINE: who, what and which bars, the prompt slot, and (tablet) speed, volume and Back.
+  // THE STATUS LINE (owner, 2026-12-02): the piece first (its poster, then title · bars), what to do, the prompt
+  // slot, (tablet) speed, volume and Back, and the player's avatar and name at the far right.
   &__toolbar { z-index: 20; flex: 0 0 var(--learn-status-h); box-sizing: border-box; height: var(--learn-status-h); display: flex; flex-wrap: nowrap; align-items: center; gap: 0.75rem; padding: 0 0.75rem; overflow: hidden; color: var(--piano-fg); background: var(--piano-surface-1); border-bottom: 1px solid var(--piano-border); }
+  // The piece's poster, 2:3 at the line's height (less a small inset); the ♪ stand-in when there is none (desk PosterArt).
+  &__poster { flex: 0 0 auto; display: flex; height: calc(var(--learn-status-h) - 12px); }
+  &__poster .piano-desk__poster { border-radius: 4px; }
+  &__poster .piano-desk__note { font-size: 1.25rem; }
+  &__poster img { pointer-events: none; user-select: none; }
+  // Far right: who is playing, avatar then name.
+  &__player { flex: 0 0 auto; display: flex; align-items: center; gap: 0.5rem; }
+  &__player-name { font-size: 1.2rem; font-weight: 750; white-space: nowrap; }
   &__avatar { flex: 0 0 auto; display: grid; width: calc(var(--learn-status-h) - 18px); height: calc(var(--learn-status-h) - 18px); overflow: hidden; border-radius: 50%; background: var(--piano-surface-2, #2a2a33); }
   &__avatar .piano-avatar { width: 100%; height: 100%; object-fit: cover; font-size: 1.1rem; }
-  // What to do, then which bars, on one line.
-  &__heading { flex: 1 1 auto; display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.1; }
-  &__heading strong { flex: 0 1 auto; max-width: 100%; min-width: 0; overflow: hidden; font-size: 1.45rem; font-weight: 800; text-overflow: ellipsis; }
-  &__heading span { flex: 0 0 auto; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
-  &__heading span::before { content: '·'; margin-right: 0.6rem; }
-  // The piece's title gives way first, and wholly: its basis is 0, so it only ever takes the room the step and the
-  // bars leave over (ellipsized), and it is at 0 before the step gives up a pixel. A weighted shrink (0 100 auto)
-  // still took a sliver from the step and turned "Join the hands" into "Join the han…" under a long title. Only a
-  // step too long for the line on its own ("Play it with no wrong notes to open Gold") ellipsizes; the bars never
-  // do, so no separator is left dangling (2026-12-02). Nothing is cut while the line has room (owner, 2026-11-29).
-  &__heading span.piano-learn-lab__piece { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  // Title · bars · the step, on one line; the free room is left after the step, before the prompt slot.
+  &__heading { flex: 1 1 auto; display: flex; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.1; }
+  // The piece's title gives way first, and wholly: its basis is 0, so it only ever takes the room the bars and the
+  // step leave over (ellipsized), and it is at 0 before the step gives up a pixel; it grows no wider than its words
+  // (max-width), so a short title leaves no gap before the bars. A weighted shrink (0 100 auto) still took a sliver
+  // from the step and turned "Join the hands" into "Join the han…" under a long title. Its dot is its own (::after,
+  // clipped with it), so a title gone to nothing leaves no separator dangling before the bars. Only a step too long
+  // for the line on its own ("Play it with no wrong notes to open Gold") ellipsizes; the bars never do (2026-12-02).
+  // Nothing is cut while the line has room (owner, 2026-11-29).
+  &__piece { flex: 1 1 0; max-width: max-content; min-width: 0; display: flex; align-items: baseline; overflow: hidden; font-size: 1.3rem; font-weight: 700; }
+  &__piece-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  &__piece::after { content: '·'; flex: 0 0 auto; margin: 0 0.6rem; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
+  &__bars { flex: 0 0 auto; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
+  // The step in the line's own colour: the prompt beside it ("Play the first note to begin") is the green one.
+  &__step { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 1.3rem; font-weight: 800; text-overflow: ellipsis; }
+  &__bars + &__step::before { content: '·'; margin: 0 0.6rem; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
   // THE PROMPT SLOT: as wide as what it shows, up to its width; the heading has the rest (owner, 2026-11-29:
   // a fixed 37rem slot cut "Play it…" and the piece's name with ~400px of it empty). Ready: how to start.
   // Counting: the count. During a take: nothing (the tablet's Pause). After a take: the way on.

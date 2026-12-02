@@ -93,19 +93,28 @@ export { usePrintedTitle };
 
 const PLAY = <span className="piano-desk__play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor" /></svg></span>;
 
-/** A card's tall poster: the picture, or a tinted stand-in with a title when there is none or it fails. */
-export function PosterArt({ src, title }) {
+/**
+ * A card's tall poster: the picture, or a tinted stand-in with a title when there is none or it fails.
+ * `compact` (the Learn drill's status line, ~50px tall): the picture or the ♪ alone, with no play disc
+ * and no title (the line says it beside the poster), fetched at that size.
+ */
+export function PosterArt({ src, title, compact = false }) {
   const [failed, setFailed] = useState(false);
   if (!src || failed) {
     return (
-      <span className="piano-desk__poster" data-stand-in="">
+      <span className="piano-desk__poster" data-stand-in="" data-compact={compact ? '' : undefined}>
         <span className="piano-desk__note" aria-hidden="true"><Icon name="quarter-note" /></span>
-        <span className="piano-desk__stand-in">{title}</span>
-        {PLAY}
+        {!compact && <span className="piano-desk__stand-in">{title}</span>}
+        {!compact && PLAY}
       </span>
     );
   }
-  return <span className="piano-desk__poster"><img src={sized(src, 180, 270)} alt="" decoding="async" onError={() => setFailed(true)} />{PLAY}</span>;
+  return (
+    <span className="piano-desk__poster" data-compact={compact ? '' : undefined}>
+      <img src={compact ? sized(src, 72, 108) : sized(src, 180, 270)} alt="" decoding="async" draggable={false} onError={() => setFailed(true)} />
+      {!compact && PLAY}
+    </span>
+  );
 }
 
 /** The next episode's own still, 16:9, so the child knows the lesson by its picture; a tinted play frame when there is none or it fails. */

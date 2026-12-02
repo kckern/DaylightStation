@@ -15,6 +15,7 @@ import { entryShiftBeats } from '../../../../../../../shared/music/learnCoach.mj
 import { useKeyboardOnly, useKeyStrip } from './office/KeyboardOnlyContext.js';
 import { keyboardHintPolicyFor, wrongNoteGhostsFor } from './learnerAssist.js';
 import ProfileAvatar from '../../../../../../../frontend/src/lib/identity/ProfileAvatar.jsx';
+import { PosterArt } from '../../desk/PianoHomeDesk.jsx';
 import useLearnDrillFullscreen from './useLearnDrillFullscreen.js';
 import { createTouchTally, touchDetail } from './learnTouch.js';
 import { usePianoMidiOptional } from '../../PianoMidiContext.jsx';
@@ -173,7 +174,9 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
     rangeIndices: { start: segment.inMeasure, end: segment.outMeasure },
     activeParts: partsKey ? partsKey.split('\u0000') : [],
     tempoPercent,
-  }), [score, segment.printedMeasures, segment.inMeasure, segment.outMeasure, partsKey, tempoPercent]);
+  // The score's content, not its identity: the poster (`splashImage`, the status line's) can arrive after the
+  // drill opened, and a new run score would restart the take under the child's hands.
+  }), [score?.id, score?.title, score?.musicXml, segment.printedMeasures, segment.inMeasure, segment.outMeasure, partsKey, tempoPercent]); // eslint-disable-line react-hooks/exhaustive-deps -- see above
   // The rhythm step and rung draw the passage as rhythm only: one line per staff, X noteheads (rhythmOnly.js).
   const runScore = useMemo(() => (coachingTask?.rhythm === true && typeof baseRunScore.musicXml === 'string'
     ? { ...baseRunScore, musicXml: toRhythmMusicXml(baseRunScore.musicXml) } : baseRunScore), [baseRunScore, coachingTask?.rhythm]);
@@ -422,15 +425,16 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   return <section className={`piano-learn-lab${coachingTask ? ' piano-learn-lab--coach' : ''}`} role="dialog" aria-modal="true" aria-label={`${passageName} · ${rung.label}`}
     data-input={keyOnly ? 'keyboard-only' : undefined} onPointerDownCapture={logTouch}>
     <header className="piano-learn-lab__toolbar" data-phase={phaseShown}>
-      {/* THE STATUS LINE, left to right (2026-11-24): who is playing, what to do and which bars on one line,
-          the prompt slot (how to start; the count; nothing during a take; the way on after one), and on the
-          tablet the speed, the click volume and Back. Every region keeps its width in every state. */}
-      {player && <span className="piano-learn-lab__avatar"><ProfileAvatar id={player.id} name={player.name ?? player.id} size={96} /></span>}
+      {/* THE STATUS LINE, left to right (owner, 2026-12-02): the piece first (its poster, then title · bars),
+          what to do, the prompt slot (how to start; the count; nothing during a take; the way on after one),
+          on the tablet the speed, the click volume and Back, and the player's avatar and name at the far right
+          (also on the office screen, which has no actions). Every region keeps its width in every state. */}
+      <span className="piano-learn-lab__poster"><PosterArt key={score?.splashImage ?? ''} src={score?.splashImage ?? null} title={pieceTitle} compact /></span>
       <div className="piano-learn-lab__heading">
-        <strong>{rung.label}</strong>
-        {bars && <span>{bars}</span>}
-        {/* Which piece: the status line said only the step and the bars (owner, 2026-11-28: "what is this piece?"). */}
-        {pieceTitle && <span className="piano-learn-lab__piece">{pieceTitle}</span>}
+        {/* Which piece: the status line once said only the step and the bars (owner, 2026-11-28: "what is this piece?"). */}
+        {pieceTitle && <span className="piano-learn-lab__piece"><span className="piano-learn-lab__piece-name">{pieceTitle}</span></span>}
+        {bars && <span className="piano-learn-lab__bars">{bars}</span>}
+        <strong className="piano-learn-lab__step">{rung.label}</strong>
       </div>
       <div className="piano-learn-lab__prompt" data-phase={phaseShown}>
         {/* A save problem is said here, in the slot's own room, never by squeezing the heading. */}
@@ -479,6 +483,10 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       {!keyOnly && <button className="piano-learn-lab__back" type="button" onClick={closeLab} aria-label={coachingTask ? 'Back to score' : `Back to ${segment.label}`}>
         <Icon name="back" />
       </button>}
+      {player && <span className="piano-learn-lab__player">
+        <span className="piano-learn-lab__avatar"><ProfileAvatar id={player.id} name={player.name ?? player.id} size={96} /></span>
+        <span className="piano-learn-lab__player-name">{player.name ?? player.id}</span>
+      </span>}
     </header>
     <ExerciseRun rhythmOnly={rhythm} {...(maxCueRestarts != null ? { maxCueRestarts } : {})}
       key={`${segment.id}:${rung.id}:${take}:${tempoPercent}`} instance={null} score={runScore} intent="practice"
