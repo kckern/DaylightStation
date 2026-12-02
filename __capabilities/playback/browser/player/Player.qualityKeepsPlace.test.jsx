@@ -12,6 +12,14 @@ vi.mock('./components/PlayerOverlayLoading.jsx', () => ({
   PlayerOverlayLoading: (props) => { overlay = props; return null; },
 }));
 
+// The Player's structured log, spied so the tests can read what it said.
+const { playbackLogSpy } = vi.hoisted(() => ({ playbackLogSpy: vi.fn() }));
+vi.mock('./lib/playbackLogger.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  playbackLog: playbackLogSpy,
+}));
+const logged = (event) => playbackLogSpy.mock.calls.filter(([name]) => name === event).map(([, data]) => data);
+
 // The automatic quality ladder: the test steps it down by calling the
 // applyStep the Player hands it.
 let ladder = null;
@@ -21,6 +29,19 @@ vi.mock('./hooks/useQualityLadder.js', () => ({
     return { onStallEvidence: () => {}, recordSeek: () => {}, recordDelivery: () => {}, notice: null };
   },
 }));
+
+// What the /play answer resolves to for a Plex video: catalog end and zero
+// origins (PlexAdapter.describePlayback), unless the fixture says otherwise.
+// Plain data only, as a real /play answer is: a session snapshot built from
+// it must survive structuredClone.
+const QUALITY_FIELDS = ['maxResolution', 'maxVideoBitrate', 'transcode', 'adaptive', 'qualityOverrides'];
+const resolvedMetaFor = (props) => ({
+  ...Object.fromEntries(QUALITY_FIELDS.filter((key) => props[key] !== undefined).map((key) => [key, props[key]])),
+  id: props.contentId, contentId: props.contentId, assetId: props.contentId, plex: props.plex, title: props.title,
+  format: 'video', mediaType: 'video', duration: 2375,
+  contentTimeline: fixture.timeline
+    ?? { expectedEndSeconds: 2375, rendererStartSeconds: 0, contentStartSeconds: 0 },
+});
 
 // One physical renderer per mount. The first one is held at `heldAt` (an
 // exhausted stall); each later one is the re-minted stream.
@@ -51,12 +72,7 @@ vi.mock('./components/SinglePlayer.jsx', () => ({
       });
       const begin = vi.fn(() => ({ ok: true }));
       mounts.push({ node, rendererToken, begin, props });
-      // What the /play answer resolves to for a Plex video: catalog end and
-      // zero origins (PlexAdapter.describePlayback).
-      props.onResolvedMeta?.({
-        ...props, id: props.contentId, assetId: props.contentId, format: 'video', mediaType: 'video', duration: 2375,
-        contentTimeline: { expectedEndSeconds: 2375, rendererStartSeconds: 0, contentStartSeconds: 0 },
-      });
+      props.onResolvedMeta?.(resolvedMetaFor(props));
       props.onMediaRef?.(node, { contentId: props.contentId, rendererToken });
       props.onRegisterMediaAccess?.({
         getMediaEl: () => node,
@@ -80,7 +96,7 @@ const fitnessPlay = {
   mediaType: 'video', type: 'video', title: 'Chest 1', seconds: 0,
 };
 
-beforeEach(() => { mounts.length = 0; overlay = null; fixture = null; ladder = null; });
+beforeEach(() => { mounts.length = 0; overlay = null; fixture = null; ladder = null; playbackLogSpy.mockClear(); });
 afterEach(() => cleanup());
 
 // garage-tv 2026-12-01: the held card's "Lower quality (480p)" on Chest 1,
@@ -92,12 +108,17 @@ afterEach(() => cleanup());
 // operation. That the renderer then seeks to the target (and only then
 // plays, or stays paused) is covered by
 // hooks/useCommonMediaController.rendererBoundary.test.jsx.
-async function lowerQualityFrom(heldAt, { paused = false, ref = null, metricSeconds = heldAt } = {}) {
-  fixture = { heldAt, paused };
+async function lowerQualityFrom(heldAt, { paused = false, ref = null, metricSeconds = heldAt, timeline = null } = {}) {
+  fixture = { heldAt, paused, timeline };
   render(<Player ref={ref} playerType="fitness-video" play={fitnessPlay} />);
   await waitFor(() => expect(mounts).toHaveLength(1));
   await waitFor(() => expect(overlay?.onLowerQuality).toBeTypeOf('function'));
-  act(() => { mounts[0].props.onPlaybackMetrics({ seconds: metricSeconds, isPaused: paused }); });
+  // Player's own mount effect runs after the renderer's and resets what the
+  // renderer reported, so report it again, as a live renderer does.
+  act(() => {
+    mounts[0].props.onResolvedMeta(resolvedMetaFor(mounts[0].props));
+    mounts[0].props.onPlaybackMetrics({ seconds: metricSeconds, isPaused: paused });
+  });
   await waitFor(() => expect(overlay.userIntent).toBe(paused ? 'paused' : 'playing'));
 }
 
@@ -294,8 +315,12 @@ describe('the same operation sent twice', () => {
       expect(ref.current.adoptSessionSnapshot(adoptSnapshot('d1', 300),
         { operationId: 'twice-1', requiredObserverIds: [subscription.observerId] })).toEqual({ ok: true });
     });
-    await waitFor(() => expect(mounts.length).toBeGreaterThanOrEqual(2));
-    const fresh = mounts[mounts.length - 1];
+    // One renderer replacement: the repeat joins the pending operation, it
+    // does not start a second one.
+    await waitFor(() => expect(mounts).toHaveLength(2));
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    expect(mounts).toHaveLength(2);
+    const fresh = mounts[1];
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     expect(fresh.begin).not.toHaveBeenCalled();
     ready = true;
@@ -325,6 +350,64 @@ describe('the same operation sent twice', () => {
     });
     expect(repeat).toEqual({ ok: false, code: 'RENDERER_OPERATION_CONFLICT' });
     expect(mounts[1].begin).toHaveBeenCalledTimes(1);
+    subscription.unsubscribe();
+  });
+});
+
+describe('the logs say where a quality change takes its place', () => {
+  it('reads the element when its clock maps to the content', async () => {
+    // Element 1743.6, last metric 1500: the source decides which one is logged.
+    await lowerQualityFrom(1743.6, { metricSeconds: 1500 });
+    act(() => { overlay.onLowerQuality('480'); });
+    const entries = logged('quality-change-position');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ reason: 'manual-quality', source: 'native', paused: false });
+    expect(entries[0].position).toBeCloseTo(1743.6, 1);
+  });
+
+  it('falls back to the last metric when the element clock cannot be mapped', async () => {
+    // A catalog end with no origins: native seconds are not content seconds.
+    await lowerQualityFrom(1743.6, { metricSeconds: 1500, timeline: { expectedEndSeconds: 2375 } });
+    act(() => { overlay.onLowerQuality('480'); });
+    const entries = logged('quality-change-position');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ reason: 'manual-quality', source: 'metrics', position: 1500 });
+  });
+
+  it('logs an operation that cannot start for want of an observer, once', async () => {
+    const ref = createRef();
+    await lowerQualityFrom(1743.6, { ref });
+    act(() => {
+      ref.current.adoptSessionSnapshot(adoptSnapshot('w1', 300),
+        { operationId: 'wait-1', requiredObserverIds: [], requireObserver: true });
+    });
+    await waitFor(() => expect(mounts).toHaveLength(2));
+    // Every registration retries the start; the log says it once.
+    act(() => {
+      mounts[1].props.onRegisterMediaAccess?.({
+        getMediaEl: () => mounts[1].node, beginMountedPlaybackOperation: mounts[1].begin, cancelMountedPlaybackOperation: vi.fn(),
+      });
+    });
+    const entries = logged('renderer-operation-waiting');
+    expect(entries).toEqual([{ reason: 'no-observer', operationId: 'wait-1', source: 'legacy-adoption' }]);
+    expect(mounts[1].begin).not.toHaveBeenCalled();
+  });
+
+  it('logs an observer that has not acked, once', async () => {
+    const ref = createRef();
+    await lowerQualityFrom(1743.6, { ref });
+    const subscription = ref.current.subscribeMountedMediaOperations(() => ({ ready: false }));
+    act(() => { overlay.onLowerQuality('480'); });
+    await waitFor(() => expect(mounts).toHaveLength(2));
+    act(() => {
+      mounts[1].props.onRegisterMediaAccess?.({
+        getMediaEl: () => mounts[1].node, beginMountedPlaybackOperation: mounts[1].begin, cancelMountedPlaybackOperation: vi.fn(),
+      });
+    });
+    const entries = logged('renderer-operation-waiting');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ reason: 'observer-not-ready', source: 'legacy-adoption' });
+    expect(entries[0].operationId).toEqual(expect.any(String));
     subscription.unsubscribe();
   });
 });
