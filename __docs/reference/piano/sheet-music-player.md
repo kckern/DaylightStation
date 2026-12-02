@@ -856,7 +856,10 @@ note steps (80% clean) and a check with no wrong key at all sits one free step a
 shown (no `assist: 'none'`), all playable parts: `{ skill: 'nearly', label: 'Almost on your own', mode: 'free', track:
 'silver', criteria: { completeness: 1, cleanliness: 0.95 } }`, one pass (`stepPasses`). It is in the generated ladder
 right after `together` (or `notes` for a one-part unit) and before `silver`, only when the unit's Silver bar is 1.0
-(passages and pairs with the defaults; never a `wide` join). Authored ladders are left alone. Its key carries its
+(passages and pairs with the defaults; never a `wide` join), and only while the note steps ask less than 95% (a
+household `criteria.cleanliness` of 0.95 or more would make it repeat `together`). Authored ladders are left alone.
+Its recovery drills are note practice at the note steps' criteria (80%), like a check's drills; the step itself still
+asks 95% when the drill hands back to it. Its key carries its
 criteria, so it is its own step; a `together` take at 95% or better proves it too (the credit any passing take gives the
 steps it meets), so a clean child goes straight on to the check. A learner already past `together` keeps every
 achievement and failed-check count and lands on `nearly`; a unit with Silver shows it done (certified units' Silver

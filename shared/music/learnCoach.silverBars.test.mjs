@@ -379,4 +379,28 @@ describe('Almost on your own: a 95% step before the Silver check', () => {
     expect(silverBarProgress(check(plan, 'p1'), times(undefined, plan, 'p1', FAIL, 2), DAY).allowanceOpen).toBe(false);
     expect(silverBarProgress(check(plan, 'p1'), times(undefined, plan, 'p1', FAIL, 3), DAY).allowanceOpen).toBe(true);
   });
+  it('a drill of nearly is note practice at the note steps\' 80%; nearly itself still asks 95%', () => {
+    const plan = planOf(1);
+    const hands = [['right', 1], ['left', 1], ['together', 0.8]].reduce((s, [skill, clean]) => play(s, plan, stepOf(plan, 'p1', skill), take(clean)), undefined);
+    let state = play(play(hands, plan, stepOf(plan, 'p1', 'nearly'), take(0.9)), plan, stepOf(plan, 'p1', 'nearly'), take(0.9));
+    const drill = view(plan, state).recommended;
+    expect(drill).toMatchObject({ skill: 'nearly', passageId: 'p1' });
+    expect(drill.depth).toBeGreaterThan(0);
+    expect(drill.criteria.cleanliness).toBe(0.8);
+    expect(drill.key).not.toBe(stepOf(plan, 'p1', 'nearly').key);
+    expect(stepOf(plan, 'p1', 'nearly').criteria.cleanliness).toBe(0.95);
+    // A missed drill of the drill keeps 80%.
+    state = play(play(state, plan, drill, take(0.5, 0.5)), plan, drill, take(0.5, 0.5));
+    const deeper = view(plan, state).recommended;
+    expect(deeper).toMatchObject({ skill: 'nearly', passageId: 'p1' });
+    expect(deeper.depth).toBeGreaterThan(drill.depth);
+    expect(deeper.criteria.cleanliness).toBe(0.8);
+  });
+  it('no nearly step when the note steps already ask 95% or more', () => {
+    const at = (cleanliness) => createCoachPlan({ scoreId: 'files:t.mxl', fingerprint: 'c', segments: [seg(1)], criteria: { cleanliness },
+      tempoMap: [{ onsetQuarter: 0, bpm: 100 }], goldLadder: { minBpm: 40 } }).segments[0].tasks.map((t) => t.skill);
+    expect(at(0.95)).not.toContain('nearly');
+    expect(at(1)).not.toContain('nearly');
+    expect(at(0.9)).toContain('nearly');
+  });
 });

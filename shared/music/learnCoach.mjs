@@ -253,7 +253,8 @@ export function createCoachPlan({ scoreId, fingerprint, segments = [], authoredL
   // "ALMOST ON YOUR OWN" (2026-12-02, owner): between the note steps (80% clean) and a check with no wrong key at all, one free
   // step at 95% with the notes still shown, so the jump to the check is not 80% to 100% at once. Only a unit whose Silver bar
   // is 1.0 (a passage, a pair; never a wide join); authored ladders are left alone. Its own key (its criteria), no assist.
-  const nearlyStep = (bar, parts) => (bar.cleanliness === 1 ? [{ skill: 'nearly', label: 'Almost on your own', parts, mode: 'free', ...noteStep,
+  // When the note steps already ask 95% or more, the step would repeat `together` (the same key) or be easier than it: none.
+  const nearlyStep = (bar, parts) => (bar.cleanliness === 1 && (criteria.cleanliness ?? PITCH.cleanliness) < 0.95 ? [{ skill: 'nearly', label: 'Almost on your own', parts, mode: 'free', ...noteStep,
     criteria: { completeness: 1, cleanliness: 0.95 } }] : []);
   // Joins are derived, never input: a plan handed back to this function (the kiosk posts its plan to the
   // server, which rebuilds it) must not turn its own joins into passages.
@@ -999,8 +1000,12 @@ function findTheNotes(plan, task, result) {
     label: 'Find the notes', parent: task, depth: Math.min(MAX_DRILL_DEPTH, (task.depth ?? 0) + 1), reason: 'find-notes', mastery: false, completes: false });
 }
 
-/** A drill is practice of the notes, never the unit's Silver bar: it takes the note steps' criteria and sheds the check's unit kind. */
-const unbarred = (plan, task) => (task.unitKind || task.allowance ? { criteria: { ...plan.criteria }, unitKind: undefined, allowance: undefined } : {});
+/**
+ * A drill is practice of the notes, never the unit's Silver bar: it takes the note steps' criteria and sheds the check's unit kind.
+ * A drill of "Almost on your own" (`nearly`, 95%) takes the note steps' criteria too: 95% on a bar or two rebuilds the wall the
+ * step is there to lower. The step itself still asks 95% when the drill hands back to it. Drills keep `skill`, so deeper ones too.
+ */
+const unbarred = (plan, task) => (task.unitKind || task.allowance || task.skill === 'nearly' ? { criteria: { ...plan.criteria }, unitKind: undefined, allowance: undefined } : {});
 
 function smallerStep(plan, task, result) {
   if ((task.depth ?? 0) >= MAX_DRILL_DEPTH) return null;
