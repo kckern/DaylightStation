@@ -73,4 +73,24 @@ public class KeptTextTest {
         assertNull(k.read(TALK));
         assertNull(k.read("../x"));
     }
+
+    /** Search reads kept texts on every keystroke: the parsed file is held while it is unchanged, read again once it changes. */
+    @Test public void cachedReadHoldsTheTextUntilTheFileChanges() throws Exception {
+        KeptText k = new KeptText(new File(tmp.getRoot(), "kept/text"));
+        assertNull(k.readCached(TALK));
+        k.write(TALK, text("r1"), "\"e1\"", 42);
+        JSONObject a = k.readCached(TALK);
+        assertEquals("r1", a.getJSONObject("text").getString("rev"));
+        assertSame(a, k.readCached(TALK));
+        k.write(TALK, text("r2"), "\"e1\"", 42);   // same length: the write itself says it changed
+        JSONObject b = k.readCached(TALK);
+        assertEquals("r2", b.getJSONObject("text").getString("rev"));
+        // Changed behind its back (another length): the file's size says so.
+        File f = k.fileFor(TALK);
+        Files.write(f.toPath(), new JSONObject().put("id", TALK).put("etag", "\"e3\"").put("text", text("r3-longer")).put("savedAt", 1)
+                .toString().getBytes(StandardCharsets.UTF_8));
+        assertEquals("r3-longer", k.readCached(TALK).getJSONObject("text").getString("rev"));
+        k.forget(Collections.singletonList(TALK));
+        assertNull(k.readCached(TALK));
+    }
 }

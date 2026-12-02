@@ -2065,12 +2065,27 @@ One screen, `BrowseActivity` (not exported), in three modes:
   an empty box (kept on the phone; Clear recent searches). No home: the kept collections
   whose title holds every word, under "Offline · searching what's on this phone" or
   "Home isn't answering · searching what's on this phone", and the line ends "movies and
-  shows need a connection" (video is never kept, so the offline search holds none). The
+  shows need a connection" (video is never kept, so the offline search holds none). Kept
+  text (readalong spec 10.6, `Lookup.offline` with a `KeptTextSource`) is searched too, all
+  under **On this phone**: first a kept chapter the query names as a reference ("alma 32",
+  "alma 32:21": book name, chapter, optional verse against kept titles, a verse row at that
+  verse's block; a reference that is not kept shows nothing), then by name in kept order (a
+  kept collection's title; the kept chapters, talks, hymns and poems of collections whose
+  title did not match, by title, speaker, author or "hymn 5"; numbers are whole words, so
+  never hymn 50; a book's row stands for its chapters), then, for two or more words, the
+  kept texts themselves (every word in one verse, paragraph or stanza, a phrase before
+  scattered words, one row per item at its best block, at most 50, a 400 ms budget). Text
+  rows carry the fields home's rows do (`textKind`, `match` {kind, verse?, block?,
+  snippet?}, `block`, `listId` from the track or its kept `text:` collection, the line's
+  facts), so a tap opens at the block as online. Words fold and snippets cut as home's
+  `TextIndex` (`Lookup.foldWords`, `Lookup.snippetOf`). Kept texts are read through
+  `KeptText.readCached` (held parsed while the file's time and size are unchanged, 160 at
+  most) and their blocks folded once per text object. The
   `search.query` event carries `video`, the count of film and show results. "&" and "and" are the same word
   everywhere a search compares titles: home's relevance filter (`RelevanceScoringService`
   `normalizeText`, which used to drop "&" and score "Snakes & Arrows" 0 for "snakes and
   arrows" although Plex returned it), Plex playlist titles (`PlexAdapter` `andFold`) and the
-  phone's offline search (`Lookup.fold`).
+  phone's offline search (`Lookup.foldWords`).
 - **Library** (Play tab → Browse library): every audio Plex library, then the household's
   list sources (Plex's audio playlists as **Playlists**, programs, watchlists, custom
   lists). Offline: what is kept, "Offline · showing what's on this phone" (or "Home

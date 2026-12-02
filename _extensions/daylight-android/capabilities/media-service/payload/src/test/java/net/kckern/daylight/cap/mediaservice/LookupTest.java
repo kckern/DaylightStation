@@ -179,7 +179,7 @@ public class LookupTest {
         JSONObject out = Lookup.offline(Arrays.asList(new JSONObject().put("contentId", "plex:7").put("title", "Snakes & Arrows")),
                 "Snakes and Arrows");
         assertEquals(1, out.getJSONArray("groups").length());
-        assertEquals("snakes and arrows", Lookup.fold("Snakes  &  Arrows"));
+        assertEquals(Arrays.asList("snakes", "and", "arrows"), Lookup.foldWords("Snakes  &  Arrows"));
     }
 
     @Test public void videoLibrariesComeFromThePlexSectionTypeInHomesOrder() throws Exception {
@@ -461,5 +461,175 @@ public class LookupTest {
         assertFalse(Lookup.listed("singalong:primary/2"));
         assertTrue(Lookup.listed("singalong:hymn/5"));
         assertTrue(Lookup.listed("plex:1"));
+    }
+
+    // ── offline search over kept texts (readalong B15, spec 10.6) ──
+
+    private static java.util.List<JSONObject> keptTexts() throws Exception {
+        return Arrays.asList(
+                new JSONObject("{\"contentId\":\"text:scripture/bom/alma\",\"title\":\"Alma\",\"tracks\":[{\"id\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"textKind\":\"scripture\",\"durationMs\":635000},{\"id\":\"readalong:scripture/bom/sebom/34500\",\"title\":\"Alma 3\",\"textKind\":\"scripture\"}]}"),
+                new JSONObject("{\"contentId\":\"talk:a/b/12\",\"title\":\"Blessed Are the Peacemakers\",\"tracks\":[{\"id\":\"talk:a/b/12\",\"title\":\"Blessed Are the Peacemakers\",\"artist\":\"Elder Gary E. Stevenson\",\"textKind\":\"talk\",\"listId\":\"text:talk/a/b\"}]}"),
+                new JSONObject("{\"contentId\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"tracks\":[{\"id\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"textKind\":\"hymn\"}]}"),
+                new JSONObject("{\"contentId\":\"singalong:hymn/50\",\"title\":\"Come, Ye Children\",\"tracks\":[{\"id\":\"singalong:hymn/50\",\"title\":\"Come, Ye Children\",\"textKind\":\"hymn\"}]}"));
+    }
+
+    private static final KeptTextSource TEXTS = id -> id.equals("readalong:scripture/bom/sebom/34541") ? TextFixtures.alma32()
+            : id.equals("talk:a/b/12") ? TextFixtures.talk() : null;
+
+    private static JSONArray rows(JSONObject body) throws Exception {
+        JSONArray groups = body.getJSONArray("groups");
+        return groups.length() == 0 ? new JSONArray() : groups.getJSONObject(0).getJSONArray("items");
+    }
+
+    private static JSONObject first(JSONObject body) throws Exception { return rows(body).getJSONObject(0); }
+
+    @Test public void offlineMatchesKeptTextByReferenceSpeakerNumberAndWords() throws Exception {
+        java.util.List<JSONObject> kept = Arrays.asList(
+            new JSONObject("{\"contentId\":\"text:scripture/bom/alma\",\"title\":\"Alma\",\"tracks\":[{\"id\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"textKind\":\"scripture\"}]}"),
+            new JSONObject("{\"contentId\":\"talk:a/b/12\",\"title\":\"Blessed Are the Peacemakers\",\"tracks\":[{\"id\":\"talk:a/b/12\",\"title\":\"Blessed Are the Peacemakers\",\"artist\":\"Elder Gary E. Stevenson\",\"textKind\":\"talk\"}]}"),
+            new JSONObject("{\"contentId\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"tracks\":[{\"id\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"textKind\":\"hymn\"}]}"));
+        KeptTextSource texts = id -> id.equals("readalong:scripture/bom/sebom/34541") ? TextFixtures.alma32() : null;
+        assertEquals("readalong:scripture/bom/sebom/34541", first(Lookup.offline(kept, "alma 32", texts)).getString("contentId"));
+        assertEquals("talk:a/b/12", first(Lookup.offline(kept, "stevenson", texts)).getString("contentId"));
+        assertEquals("singalong:hymn/5", first(Lookup.offline(kept, "hymn 5", texts)).getString("contentId"));
+        JSONObject hit = first(Lookup.offline(kept, "concerning faith", texts));
+        assertEquals(4, hit.getInt("block"));
+        assertEquals(0, rows(Lookup.offline(kept, "alma 40", texts)).length());
+    }
+
+    /** A kept chapter found by its reference is a row as online: textKind, match, the book it plays in, the line's facts. */
+    @Test public void offlineReferenceRowCarriesWhatAnOnlineRowCarries() throws Exception {
+        JSONObject body = Lookup.offline(keptTexts(), "Alma 32", TEXTS);
+        assertTrue(body.getBoolean("offline"));
+        assertEquals("On this phone", body.getJSONArray("groups").getJSONObject(0).getString("title"));
+        JSONArray rows = rows(body);
+        assertEquals(1, rows.length());   // never Alma 3 ("3" is a whole number, not a prefix)
+        JSONObject r = rows.getJSONObject(0);
+        assertEquals("p:readalong:scripture/bom/sebom/34541", r.getString("id"));
+        assertEquals("chapter", r.getString("kind"));
+        assertEquals("scripture", r.getString("textKind"));
+        assertEquals("reference", r.getJSONObject("match").getString("kind"));
+        assertEquals("text:scripture/bom/alma", r.getString("listId"));
+        assertEquals("Book of Mormon", r.getString("volumeTitle"));
+        assertEquals("Alma 32", r.getString("reference"));
+        assertEquals(635, r.getLong("durationSec"));
+        assertFalse(r.getBoolean("browsable"));
+        assertTrue(r.getBoolean("playable"));
+    }
+
+    /** "alma 32:21" opens the kept chapter at verse 21: a verse row with its block and words. */
+    @Test public void offlineVerseReferenceFindsTheVerseBlock() throws Exception {
+        JSONObject r = first(Lookup.offline(keptTexts(), "alma 32:21", TEXTS));
+        assertEquals("verse", r.getString("kind"));
+        assertEquals(4, r.getInt("block"));
+        assertEquals("21", r.getJSONObject("match").getString("verse"));
+        assertEquals(4, r.getJSONObject("match").getInt("block"));
+        assertEquals("reference", r.getJSONObject("match").getString("kind"));
+        assertTrue(r.getString("verseText").startsWith("And now as I said concerning faith"));
+        // The reference parses but the chapter is not kept: nothing.
+        assertEquals(0, rows(Lookup.offline(keptTexts(), "alma 40:2", TEXTS)).length());
+    }
+
+    /** A book's row covers its chapters by name: "alma" is the kept book, not every chapter in it. */
+    @Test public void offlineBookNameIsTheBookNotEveryChapter() throws Exception {
+        JSONArray rows = rows(Lookup.offline(keptTexts(), "alma", TEXTS));
+        assertEquals(1, rows.length());
+        assertEquals("c:text:scripture/bom/alma", rows.getJSONObject(0).getString("id"));
+    }
+
+    /** "hymn 5" is hymn 5, never 50; "5" alone is a number too. */
+    @Test public void offlineHymnNumberIsWhole() throws Exception {
+        JSONArray rows = rows(Lookup.offline(keptTexts(), "hymn 5", TEXTS));
+        assertEquals(1, rows.length());
+        JSONObject r = rows.getJSONObject(0);
+        assertEquals("hymn", r.getString("kind"));
+        assertEquals(5, r.getInt("number"));
+        assertFalse(r.has("listId"));   // a hymn plays alone
+        assertEquals("singalong:hymn/5", first(Lookup.offline(keptTexts(), "5", TEXTS)).getString("contentId"));
+    }
+
+    /** A talk by its speaker: one row, not the kept collection again; the talk's facts for its line. */
+    @Test public void offlineTalkBySpeakerIsOneRowWithItsFacts() throws Exception {
+        JSONArray rows = rows(Lookup.offline(keptTexts(), "Stevenson", TEXTS));
+        assertEquals(1, rows.length());
+        JSONObject r = rows.getJSONObject(0);
+        assertEquals("lecture", r.getString("kind"));
+        assertEquals("Elder Gary E. Stevenson", r.getString("speaker"));
+        assertEquals("October 2025", r.getString("conference"));
+        assertEquals("text:talk/a/b", r.getString("listId"));
+        assertEquals("name", r.getJSONObject("match").getString("kind"));
+    }
+
+    /** One word never searches the text (spec 10.4); two or more: every word in one block, the phrase first. */
+    @Test public void offlineWordsInTheTextNeedTwoWordsAndRankPhraseFirst() throws Exception {
+        assertEquals(0, rows(Lookup.offline(keptTexts(), "peacemaking", TEXTS)).length());
+        JSONArray rows = rows(Lookup.offline(keptTexts(), "faith & hope", TEXTS));
+        // The talk's phrase ("faith and hope", block 2) before the chapter's scattered words (verse 21).
+        assertEquals(2, rows.length());
+        JSONObject talk = rows.getJSONObject(0), verse = rows.getJSONObject(1);
+        assertEquals("talk:a/b/12", talk.getString("contentId"));
+        assertEquals("phrase", talk.getJSONObject("match").getString("kind"));
+        assertEquals(2, talk.getInt("block"));
+        assertEquals("Peacemaking needs faith and hope in Christ.", talk.getJSONObject("match").getString("snippet"));
+        assertEquals("verse", verse.getString("kind"));
+        assertEquals("words", verse.getJSONObject("match").getString("kind"));
+        assertEquals("21", verse.getJSONObject("match").getString("verse"));
+        assertEquals(4, verse.getInt("block"));
+    }
+
+    /** Name hits come before text hits: "stevenson faith" is nobody's name, "peacemakers blessed" is a title. */
+    @Test public void offlineNameHitsBeforeTextHits() throws Exception {
+        java.util.List<JSONObject> kept = new java.util.ArrayList<>(keptTexts());
+        // A kept hymn titled with the words a talk paragraph also holds.
+        kept.add(0, new JSONObject("{\"contentId\":\"singalong:hymn/9\",\"title\":\"Faith and Hope\",\"tracks\":[{\"id\":\"singalong:hymn/9\",\"title\":\"Faith and Hope\",\"textKind\":\"hymn\"}]}"));
+        kept.add(1, new JSONObject("{\"contentId\":\"text:poem/x\",\"title\":\"Poems\",\"tracks\":[{\"id\":\"readalong:poetry/x/01\",\"title\":\"A Poem\",\"textKind\":\"poem\",\"artist\":\"Faith Hope\"}]}"));
+        JSONArray rows = rows(Lookup.offline(kept, "faith hope", TEXTS));
+        assertEquals("singalong:hymn/9", rows.getJSONObject(0).getString("contentId"));
+        assertEquals("readalong:poetry/x/01", rows.getJSONObject(1).getString("contentId"));
+        assertEquals("Faith Hope", rows.getJSONObject(1).getString("author"));
+        assertEquals("text:poem/x", rows.getJSONObject(1).getString("listId"));
+        // Then the words in the kept texts, in kept order: Alma 32's verse 21, the talk's paragraph.
+        assertEquals("readalong:scripture/bom/sebom/34541", rows.getJSONObject(2).getString("contentId"));
+        assertEquals("talk:a/b/12", rows.getJSONObject(3).getString("contentId"));
+        assertEquals(1, rows.getJSONObject(3).getInt("block"));
+    }
+
+    /** No kept texts to read (the old overload): names only, and a missing or broken text never fails the search. */
+    @Test public void offlineWithoutTextsStillFindsNames() throws Exception {
+        assertEquals("talk:a/b/12", first(Lookup.offline(keptTexts(), "stevenson")).getString("contentId"));
+        KeptTextSource broken = id -> { throw new IllegalStateException("unreadable"); };
+        assertEquals("singalong:hymn/5", first(Lookup.offline(keptTexts(), "hymn 5", broken)).getString("contentId"));
+        assertEquals(0, rows(Lookup.offline(keptTexts(), "concerning faith", broken)).length());
+    }
+
+    /** The kept file's wrapper ({id, etag, text, savedAt}) reads as its text. */
+    @Test public void offlineReadsTheKeptWrapper() throws Exception {
+        KeptTextSource wrapped = id -> {
+            JSONObject t = TEXTS.text(id);
+            try { return t == null ? null : new JSONObject().put("id", id).put("etag", "\"e\"").put("text", t).put("savedAt", 1); }
+            catch (Exception e) { throw new IllegalStateException(e); }
+        };
+        assertEquals(4, first(Lookup.offline(keptTexts(), "concerning faith", wrapped)).getInt("block"));
+    }
+
+    /** Words fold as home's TextIndex.foldWords (values from the backend, 2026-12-01). */
+    @Test public void foldWordsMatchesHome() {
+        assertEquals(Arrays.asList("zions", "camp", "and", "the", "saints"), Lookup.foldWords("Zion’s Camp & the Saints"));
+        assertEquals(Arrays.asList("rock", "and", "roll", "its", "obriens"), Lookup.foldWords("Rock&Roll—it's  O'Brien's!"));
+        assertEquals(Arrays.asList("ünïcode", "ëlders", "1830", "d", "and", "c", "4"),
+                Lookup.foldWords("Ünïcode Ëlders, 1830: D&C 4"));
+        assertTrue(Lookup.foldWords("  ").isEmpty());
+    }
+
+    /** Snippets cut as home's TextIndex.snippetOf (values from the backend, 2026-12-01). */
+    @Test public void snippetsMatchHome() {
+        String t = TextFixtures.VERSE_21;
+        assertEquals("And now as I said concerning faith—faith is not to have a…",
+                Lookup.snippetOf(t, Arrays.asList("concerning", "faith"), true));
+        assertEquals("…ye have faith ye hope for things which are not seen,…",
+                Lookup.snippetOf(t, Arrays.asList("hope", "perfect"), false));
+        assertEquals("…knowledge of things; therefore if ye have faith ye…",
+                Lookup.snippetOf(t, Arrays.asList("things", "true"), false));
+        assertEquals("Short line here", Lookup.snippetOf("Short line here", Arrays.asList("short", "here"), false));
     }
 }

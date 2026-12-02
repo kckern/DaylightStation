@@ -591,32 +591,384 @@ final class Lookup {
         return out;
     }
 
-    /** Lowercase, with "&" read as "and", so "Snakes and Arrows" finds "Snakes & Arrows" (as home's search does). */
-    static String fold(String text) {
-        return text.toLowerCase(Locale.ROOT).replace("&", " and ").trim().replaceAll("\\s+", " ");
+    /**
+     * Search with no home: the collections kept on this phone whose title holds every word
+     * of the query, as one group ("On this phone"), {groups, offline:true}. No kept texts are
+     * read (names only); {@link #offline(List, String, KeptTextSource)} reads them.
+     */
+    static JSONObject offline(List<JSONObject> kept, String text) throws JSONException {
+        return offline(kept, text, null);
+    }
+
+    /** Words as home folds them (TextIndex.foldWords): lowercase, "&" as "and", apostrophes dropped, any other non-letter, non-digit a break. */
+    static List<String> foldWords(String text) {
+        if (text == null) return java.util.Collections.emptyList();
+        String s = APOSTROPHES.matcher(text.toLowerCase(Locale.ROOT).replace("&", " and ")).replaceAll("");
+        s = NOT_WORD.matcher(s).replaceAll(" ").trim();
+        return s.isEmpty() ? java.util.Collections.<String>emptyList() : java.util.Arrays.asList(s.split(" "));
+    }
+
+    private static final java.util.regex.Pattern APOSTROPHES = java.util.regex.Pattern.compile("['‘’ʼ]");
+    private static final java.util.regex.Pattern NOT_WORD = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+");
+    private static final java.util.regex.Pattern DIGITS = java.util.regex.Pattern.compile("\\d+");
+    private static final java.util.regex.Pattern HYMN_ID = java.util.regex.Pattern.compile("^singalong:hymn/0*(\\d+)$");
+
+    /** Longest snippet in characters of the text, ellipses not counted; characters kept before the first hit (TextIndex). */
+    static final int SNIPPET_CHARS = 60, SNIPPET_LEAD = 20;
+
+    private static final String WORD_EDGE_BEFORE = "(?<![\\p{L}\\p{N}])", WORD_EDGE_AFTER = "(?![\\p{L}\\p{N}])";
+    private static final String SEP = "[^\\p{L}\\p{N}]+", SEP_AMP = "[^\\p{L}\\p{N}]*";
+
+    /** A folded word as a pattern over the original text: apostrophes may sit between letters, "and" may be "&" (TextIndex.wordPattern). */
+    private static String wordPattern(String word) {
+        if ("and".equals(word)) return "(?:and|&)";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < word.length(); ) {
+            int cp = word.codePointAt(i);
+            if (i > 0) b.append("['‘’ʼ]?");
+            b.append(java.util.regex.Pattern.quote(new String(Character.toChars(cp))));
+            i += Character.charCount(cp);
+        }
+        return b.toString();
+    }
+
+    /** The words as one phrase over the original text (TextIndex.phraseRegExp). */
+    private static java.util.regex.Pattern phrasePattern(List<String> words) {
+        StringBuilder body = new StringBuilder(wordPattern(words.get(0)));
+        for (int i = 1; i < words.size(); i++) {
+            if ("and".equals(words.get(i))) {
+                body.append("(?:").append(SEP).append("and|").append(SEP_AMP).append("&)");
+            } else {
+                String sep = "and".equals(words.get(i - 1)) ? "(?:(?<=&)" + SEP_AMP + "|" + SEP + ")" : SEP;
+                body.append(sep).append(wordPattern(words.get(i)));
+            }
+        }
+        return java.util.regex.Pattern.compile(WORD_EDGE_BEFORE + body + WORD_EDGE_AFTER,
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+    }
+
+    private static int find(String src, String pattern) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(WORD_EDGE_BEFORE + pattern + WORD_EDGE_AFTER,
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE).matcher(src);
+        return m.find() ? m.start() : -1;
     }
 
     /**
-     * Search with no home: the collections kept on this phone whose title holds every word
-     * of the query, as one group ("On this phone"), {groups, offline:true}.
+     * Up to SNIPPET_CHARS of the text around the first hit (the phrase, else the first query
+     * word found), cut at word boundaries, "…" where text was cut: home's TextIndex.snippetOf.
      */
-    static JSONObject offline(List<JSONObject> kept, String text) throws JSONException {
-        String[] words = text == null ? new String[0] : fold(text).split("\\s+");
-        JSONArray hits = new JSONArray();
+    static String snippetOf(String text, List<String> words, boolean phrase) {
+        String src = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        if (src.isEmpty() || words.isEmpty()) return src;
+        int at = -1;
+        if (phrase) {
+            java.util.regex.Matcher m = phrasePattern(words).matcher(src);
+            if (m.find()) at = m.start();
+        }
+        for (int i = 0; at < 0 && i < words.size(); i++) at = find(src, wordPattern(words.get(i)));
+        if (at < 0) at = 0;
+        if (src.length() <= SNIPPET_CHARS) return src;
+        int start = Math.max(0, at - SNIPPET_LEAD);
+        int end = Math.min(src.length(), start + SNIPPET_CHARS);
+        if (end == src.length()) start = Math.max(0, end - SNIPPET_CHARS);
+        if (start > 0) {
+            int space = src.indexOf(' ', start);
+            if (space >= 0 && space < at) start = space + 1;
+        }
+        if (end < src.length()) {
+            int space = src.lastIndexOf(' ', end);
+            if (space > Math.max(start, at)) end = space;
+        }
+        String body = src.substring(start, end).trim();
+        return (start > 0 ? "…" : "") + body + (end < src.length() ? "…" : "");
+    }
+
+    /** One searchable block of a kept text: a verse, paragraph or stanza (home's TEXT_BLOCKS), its words folded once. */
+    private static final class Block {
+        final int index;
+        final String n, text;
+        final java.util.Set<String> words;
+        Block(int index, String n, String text) {
+            this.index = index;
+            this.n = n;
+            this.text = text;
+            this.words = new java.util.HashSet<>(foldWords(text));
+        }
+    }
+
+    /** A kept text read for search: its header facts and its searchable blocks. */
+    private static final class Parsed {
+        final String byline, conference;
+        final int number;
+        final List<Block> blocks = new java.util.ArrayList<>();
+        Parsed(JSONObject text) {
+            byline = Json.str(text, "byline");
+            JSONObject context = text.optJSONObject("context");
+            conference = context == null ? "" : Json.str(context, "conference");
+            number = context == null ? 0 : context.optInt("number", 0);
+            JSONArray blocks = text.optJSONArray("blocks");
+            for (int i = 0; blocks != null && i < blocks.length(); i++) {
+                JSONObject b = blocks.optJSONObject(i);
+                String t = b == null ? "" : Json.str(b, "t");
+                if (!"verse".equals(t) && !"para".equals(t) && !"stanza".equals(t)) continue;
+                StringBuilder words = new StringBuilder();
+                JSONArray lines = b.optJSONArray("lines");
+                for (int l = 0; lines != null && l < lines.length(); l++) {
+                    JSONObject line = lines.optJSONObject(l);
+                    if (l > 0) words.append(' ');
+                    if (line != null) words.append(Json.str(line, "text"));
+                }
+                Block block = new Block(i, "verse".equals(t) && b.has("n") && !b.isNull("n") ? String.valueOf(b.opt("n")) : "", words.toString());
+                if (!block.words.isEmpty()) this.blocks.add(block);
+            }
+        }
+
+        Block verse(String n) {
+            for (Block b : blocks) if (n.equals(b.n)) return b;
+            return null;
+        }
+    }
+
+    /**
+     * Kept texts already read for search, by the text object itself (a KeptTextSource answers
+     * the same object while the file is unchanged): a changed file is a new object, and the old
+     * parse goes with the old object.
+     */
+    private static final java.util.Map<JSONObject, Parsed> PARSED = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<JSONObject, Parsed>());
+
+    /** The kept text of a track, parsed; null when none is kept or it cannot be read (never a failed search). */
+    private static Parsed parsed(KeptTextSource texts, String trackId) {
+        if (texts == null) return null;
+        JSONObject got;
+        try { got = texts.text(trackId); } catch (RuntimeException unreadable) { return null; }
+        if (got == null) return null;
+        // The kept file's {id, etag, text, savedAt}, or the text itself.
+        JSONObject text = got.optJSONObject("text") != null && !got.has("blocks") ? got.optJSONObject("text") : got;
+        Parsed p = PARSED.get(text);
+        if (p == null) {
+            p = new Parsed(text);
+            PARSED.put(text, p);
+        }
+        return p;
+    }
+
+    /** At most this many rows found by the words in kept texts, and this long spent finding them. */
+    static final int OFFLINE_TEXT_HITS = 50;
+    static final long OFFLINE_TEXT_BUDGET_MS = 400;
+
+    /** A kept text track and the collection it was found in. */
+    private static final class KeptTrack {
+        final JSONObject collection, track;
+        final String id, textKind;
+        KeptTrack(JSONObject collection, JSONObject track) {
+            this.collection = collection;
+            this.track = track;
+            this.id = track.optString("id");
+            this.textKind = track.optString("textKind", "");
+        }
+    }
+
+    /**
+     * Search with no home (readalong spec 10.6), as one group "On this phone", {groups,
+     * offline:true}: first a kept chapter the query names as a reference ("alma 32", "alma
+     * 32:21": book name, chapter, optional verse, against kept titles; a verse opens at its
+     * block); then by name, in kept order, the kept collections whose title holds every word and
+     * the kept text items (scripture, talks, hymns, poems) of the others by title, speaker,
+     * author or hymn number ("hymn 5", never 50); then, for two or more words, the kept texts
+     * themselves (every word in one verse, paragraph or stanza; a phrase before scattered words;
+     * one row per item, its best block). Text rows carry what home's rows carry (textKind, match,
+     * block, listId, the facts of the line) so a tap opens at the block as online. Words fold as
+     * home folds them. {@code texts} may be null (names only).
+     */
+    static JSONObject offline(List<JSONObject> kept, String text, KeptTextSource texts) throws JSONException {
+        List<String> words = foldWords(text);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        List<KeptTrack> textTracks = new java.util.ArrayList<>();
+        JSONArray references = new JSONArray(), names = new JSONArray();
         for (JSONObject k : kept) {
-            String title = k.optString("title", "");
-            String hay = fold(title);
-            boolean all = true;
-            for (String w : words) if (!w.isEmpty() && !hay.contains(w)) { all = false; break; }
             String cid = k.optString("contentId");
-            if (!all || !ContentId.valid(cid)) continue;
-            JSONObject o = new JSONObject().put("id", MediaId.container(cid)).put("contentId", cid).put("title", title)
-                    .put("kind", "kept").put("browsable", true).put("playable", true);
-            if (k.has("art")) o.put("artUrl", k.optString("art"));
-            hits.put(o);
+            if (!ContentId.valid(cid)) continue;
+            JSONArray tracks = k.optJSONArray("tracks");
+            List<KeptTrack> its = new java.util.ArrayList<>();
+            boolean single = false;
+            for (int i = 0; tracks != null && i < tracks.length(); i++) {
+                JSONObject t = tracks.optJSONObject(i);
+                if (t == null || t.optString("textKind", "").isEmpty() || !ContentId.valid(t.optString("id"))) continue;
+                its.add(new KeptTrack(k, t));
+                if (cid.equals(t.optString("id"))) single = true;
+            }
+            textTracks.addAll(its);
+            // A talk, hymn or poem kept by itself is its text row, not a collection row too.
+            boolean collectionMatched = false;
+            if (!single && !words.isEmpty() && holdsEvery(words, foldWords(k.optString("title", "")))) {
+                collectionMatched = true;
+                if (seen.add(cid)) {
+                    JSONObject o = new JSONObject().put("id", MediaId.container(cid)).put("contentId", cid).put("title", k.optString("title", ""))
+                            .put("kind", "kept").put("browsable", true).put("playable", true);
+                    if (k.has("art")) o.put("artUrl", k.optString("art"));
+                    names.put(o);
+                }
+            }
+            for (KeptTrack kt : its) {
+                if (seen.contains(kt.id)) continue;
+                JSONObject ref = "scripture".equals(kt.textKind) ? reference(kt, words, texts) : null;
+                if (ref != null) { seen.add(kt.id); references.put(ref); continue; }
+                // A kept book's chapters are its row by name ("alma" is the book, not 63 chapters).
+                if (collectionMatched || words.isEmpty()) continue;
+                Parsed p = needsText(kt) ? parsed(texts, kt.id) : null;
+                if (!holdsEvery(words, nameWords(kt, p))) continue;
+                seen.add(kt.id);
+                names.put(textRow(kt, parsed(texts, kt.id), new JSONObject().put("kind", "name"), null));
+            }
+        }
+        JSONArray phrases = new JSONArray(), scattered = new JSONArray();
+        // Words in the text only for two or more words (spec 10.4).
+        if (words.size() >= 2 && texts != null) {
+            java.util.regex.Pattern phrase = phrasePattern(words);
+            java.util.Set<String> wanted = new java.util.HashSet<>(words);
+            long until = System.nanoTime() + OFFLINE_TEXT_BUDGET_MS * 1_000_000L;
+            for (KeptTrack kt : textTracks) {
+                if (phrases.length() >= OFFLINE_TEXT_HITS || System.nanoTime() > until) break;
+                if (seen.contains(kt.id)) continue;
+                Parsed p = parsed(texts, kt.id);
+                if (p == null) continue;
+                Block best = null;
+                boolean bestPhrase = false;
+                for (Block b : p.blocks) {
+                    if (!b.words.containsAll(wanted)) continue;
+                    if (phrase.matcher(b.text).find()) { best = b; bestPhrase = true; break; }
+                    if (best == null) best = b;
+                }
+                if (best == null) continue;
+                seen.add(kt.id);
+                JSONObject match = new JSONObject().put("kind", bestPhrase ? "phrase" : "words").put("block", best.index);
+                if (!best.n.isEmpty()) match.put("verse", best.n);
+                String snippet = snippetOf(best.text, words, bestPhrase);
+                if (!snippet.isEmpty()) match.put("snippet", snippet);
+                (bestPhrase ? phrases : scattered).put(textRow(kt, p, match, null));
+            }
+        }
+        JSONArray hits = new JSONArray();
+        for (JSONArray part : new JSONArray[] { references, names, phrases, scattered }) {
+            for (int i = 0; i < part.length(); i++) {
+                if (part == scattered && hits.length() - references.length() - names.length() >= OFFLINE_TEXT_HITS) break;
+                hits.put(part.get(i));
+            }
         }
         JSONArray groups = new JSONArray();
         if (hits.length() > 0) groups.put(new JSONObject().put("key", "kept").put("title", "On this phone").put("items", hits).put("more", 0));
         return new JSONObject().put("groups", groups).put("offline", true);
+    }
+
+    /** Whether every query word is in {@code hay}: a number as a whole word ("hymn 5" is not 50), other words anywhere in it, as typed so far. */
+    private static boolean holdsEvery(List<String> words, List<String> hay) {
+        if (words.isEmpty()) return false;
+        String joined = " " + String.join(" ", hay) + " ";
+        for (String w : words) {
+            if (DIGITS.matcher(w).matches() ? !hay.contains(w) : !joined.contains(w)) return false;
+        }
+        return true;
+    }
+
+    /** A talk or poem kept without its speaker or author on the track: its kept text's byline has it. */
+    private static boolean needsText(KeptTrack kt) {
+        return ("talk".equals(kt.textKind) || "poem".equals(kt.textKind)) && kt.track.optString("artist", "").isEmpty();
+    }
+
+    /** What a kept text item is found by: its title, its speaker or author, a hymn's "hymn <n>". */
+    private static List<String> nameWords(KeptTrack kt, Parsed p) {
+        List<String> hay = new java.util.ArrayList<>(foldWords(kt.track.optString("title", "")));
+        String who = kt.track.optString("artist", "");
+        if (who.isEmpty() && p != null && ("talk".equals(kt.textKind) || "poem".equals(kt.textKind))) who = p.byline;
+        hay.addAll(foldWords(who));
+        int number = hymnNumber(kt.id);
+        if (number > 0) { hay.add("hymn"); hay.add(String.valueOf(number)); }
+        return hay;
+    }
+
+    private static int hymnNumber(String id) {
+        java.util.regex.Matcher m = HYMN_ID.matcher(id == null ? "" : id);
+        if (!m.matches()) return 0;
+        try { return Integer.parseInt(m.group(1)); } catch (NumberFormatException tooLong) { return 0; }
+    }
+
+    /**
+     * A kept scripture chapter the query names: "book chapter" equal to its title's words, or
+     * "book chapter verse" (a verse row at that verse's block, when its text is kept). Null when
+     * the query names another chapter, or none.
+     */
+    private static JSONObject reference(KeptTrack kt, List<String> words, KeptTextSource texts) throws JSONException {
+        int n = words.size();
+        if (n < 2 || !DIGITS.matcher(words.get(n - 1)).matches()) return null;
+        List<String> title = foldWords(kt.track.optString("title", ""));
+        if (title.equals(words)) return textRow(kt, parsed(texts, kt.id), new JSONObject().put("kind", "reference"), null);
+        if (n < 3 || !DIGITS.matcher(words.get(n - 2)).matches() || !title.equals(words.subList(0, n - 1))) return null;
+        String verse = String.valueOf(Integer.parseInt(words.get(n - 1).length() > 6 ? "0" : words.get(n - 1)));
+        Parsed p = parsed(texts, kt.id);
+        Block b = p == null ? null : p.verse(verse);
+        JSONObject match = new JSONObject().put("kind", "reference");
+        if (b == null) return textRow(kt, p, match, null);
+        match.put("verse", verse).put("block", b.index);
+        // Home's text is already read (marks gone): only its spaces are made one.
+        String said = b.text.replaceAll("\\s+", " ").trim();
+        return textRow(kt, p, match, said.length() > VERSE_TEXT_MAX ? said.substring(0, VERSE_TEXT_MAX) : said);
+    }
+
+    /**
+     * A kept text item as a search row, with the fields {@link #textFields} gives an online one:
+     * kind (chapter or verse, lecture, hymn, poem), textKind, match, block, durationSec, the list
+     * it plays in (the track's own, else the kept {@code text:} collection; a hymn none), and its
+     * line's facts from the track and its kept text.
+     */
+    private static JSONObject textRow(KeptTrack kt, Parsed p, JSONObject match, String verseText) throws JSONException {
+        JSONObject t = kt.track;
+        String id = kt.id, textKind = kt.textKind;
+        String verse = Json.str(match, "verse");
+        String kind;
+        switch (textKind) {
+            case "scripture": kind = verse.isEmpty() ? "chapter" : "verse"; break;
+            case "talk": kind = "lecture"; break;
+            case "hymn": kind = "hymn"; break;
+            case "poem": kind = "poem"; break;
+            default: kind = "track"; break;
+        }
+        String title = t.optString("title", "");
+        JSONObject o = new JSONObject().put("contentId", id).put("title", title.isEmpty() ? "Untitled" : title).put("kind", kind)
+                .put("id", MediaId.leaf(id, null)).put("browsable", false).put("playable", true).put("textKind", textKind);
+        String art = Json.first(t.optString("artUrl", ""), kt.collection.optString("art", ""));
+        if (!art.isEmpty()) o.put("artUrl", art);
+        long seconds = t.optLong("durationMs", 0) / 1000;
+        if (seconds > 0) o.put("durationSec", seconds);
+        if (!"hymn".equals(textKind)) {
+            String listId = t.optString("listId", "");
+            if (!listId.startsWith("text:")) listId = kt.collection.optString("contentId", "");
+            if (listId.startsWith("text:") && ContentId.valid(listId)) o.put("listId", listId);
+        }
+        String byline = p == null ? "" : p.byline;
+        switch (textKind) {
+            case "scripture":
+                putFact(o, "reference", title);
+                putFact(o, "volumeTitle", byline);
+                break;
+            case "talk":
+                putFact(o, "speaker", Json.first(t.optString("artist", ""), byline));
+                putFact(o, "conference", p == null ? "" : p.conference);
+                break;
+            case "hymn": {
+                int number = hymnNumber(id);
+                if (number <= 0 && p != null) number = p.number;
+                if (number > 0) o.put("number", number);
+                break;
+            }
+            case "poem":
+                putFact(o, "author", Json.first(t.optString("artist", ""), byline));
+                break;
+            default:
+                break;
+        }
+        o.put("match", match);
+        if (match.has("block")) o.put("block", match.getInt("block"));
+        if (verseText != null && !verseText.isEmpty()) o.put("verseText", verseText);
+        return o;
     }
 }

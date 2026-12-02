@@ -2396,7 +2396,9 @@ public final class MediaServiceCapability implements Capability {
             throw bad;
         } catch (Exception unreachable) {
             health.failed(clock.getAsLong());
-            body = Lookup.offline(kept().list(), text);
+            // Names, and with two or more words the kept texts themselves (readalong spec 10.6), held parsed while unchanged.
+            KeptText keptTexts = keptText();
+            body = Lookup.offline(kept().list(), text, keptTexts::readCached);
             // Why home did not answer: the phone says "Home isn't answering", not "Offline", for a slow home.
             reason = FailureReason.of(unreachable);
             failure = unreachable.getClass().getSimpleName();
