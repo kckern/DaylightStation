@@ -26,7 +26,14 @@ public class TextPrefsTest {
         assertEquals(TextPrefs.Stage.READ, TextPrefs.stageOf("read", "talk"));
         assertEquals(TextPrefs.Stage.TEXT, TextPrefs.stageOf("text", "scripture"));
         assertEquals(TextPrefs.Stage.BOTH, TextPrefs.stageOf("both", "talk"));
-        for (TextPrefs.Stage st : TextPrefs.Stage.values()) assertEquals(st, TextPrefs.stageOf(TextPrefs.word(st), "talk"));
+        assertEquals(TextPrefs.Stage.COVER, TextPrefs.stageOf("cover", "talk"));
+        assertEquals("a talk word on a hymn: the default", TextPrefs.Stage.TEXT, TextPrefs.stageOf("both", "hymn"));
+        assertEquals(TextPrefs.Stage.TEXT, TextPrefs.stageOf("read", "poem"));
+        assertEquals("text is not a talk stage", TextPrefs.Stage.BOTH, TextPrefs.stageOf("text", "talk"));
+        for (TextPrefs.Stage st : new TextPrefs.Stage[] { TextPrefs.Stage.BOTH, TextPrefs.Stage.READ, TextPrefs.Stage.COVER })
+            assertEquals(st, TextPrefs.stageOf(TextPrefs.word(st), "talk"));
+        for (TextPrefs.Stage st : new TextPrefs.Stage[] { TextPrefs.Stage.TEXT, TextPrefs.Stage.COVER })
+            assertEquals(st, TextPrefs.stageOf(TextPrefs.word(st), "scripture"));
         assertEquals("unknown word: the kind's default", TextPrefs.Stage.BOTH, TextPrefs.stageOf("sideways", "talk"));
     }
 }

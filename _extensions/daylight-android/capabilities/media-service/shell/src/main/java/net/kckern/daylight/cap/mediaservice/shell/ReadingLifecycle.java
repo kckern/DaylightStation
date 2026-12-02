@@ -10,7 +10,11 @@ final class ReadingLifecycle {
 
     static final long AFTER_PAUSE_MS = 60_000;
 
-    /** {@code pausedAtMs}: when the item paused, or -1 when there is no pause to count from. */
+    /**
+     * {@code pausedAtMs}: when the item paused, or -1 when there is no pause to count from.
+     * {@code pausedAtMs} and {@code now} must be read from the same monotonic clock
+     * ({@code SystemClock.elapsedRealtime()}), never wall-clock time.
+     */
     static boolean keepsScreenOn(boolean textInView, boolean playing, long pausedAtMs, long now) {
         if (!textInView) return false;
         if (playing) return true;

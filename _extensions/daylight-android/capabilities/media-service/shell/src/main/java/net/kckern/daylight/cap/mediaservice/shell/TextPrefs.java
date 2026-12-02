@@ -30,18 +30,22 @@ final class TextPrefs {
 
     static String stageKey(String kind) { return "stage.text." + kind; }
 
-    /** The stage to open on: the saved word when it is one, else the kind's default (a talk: BOTH; else TEXT). */
+    /**
+     * The stage to open on: the saved word when it is a stage of this kind (a talk: both, read,
+     * cover; any other text item: text, cover), else the kind's default (a talk: BOTH; else TEXT).
+     */
     static Stage stageOf(String saved, String kind) {
+        boolean talk = "talk".equals(kind);
         if (saved != null) {
             switch (saved.trim().toLowerCase(Locale.ROOT)) {
-                case "text": return Stage.TEXT;
                 case "cover": return Stage.COVER;
-                case "both": return Stage.BOTH;
-                case "read": return Stage.READ;
+                case "text": if (!talk) return Stage.TEXT; break;
+                case "both": if (talk) return Stage.BOTH; break;
+                case "read": if (talk) return Stage.READ; break;
                 default: break;
             }
         }
-        return "talk".equals(kind) ? Stage.BOTH : Stage.TEXT;
+        return talk ? Stage.BOTH : Stage.TEXT;
     }
 
     /** The word saved for {@code stage}. */
