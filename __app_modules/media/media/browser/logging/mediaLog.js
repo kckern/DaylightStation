@@ -161,6 +161,7 @@ export const mediaLog = {
   addToQueueClosed:       info('add-to-queue.closed'),
   lineUpRequested:        info('line-up.requested'),
   lineUpFailed:           warn('line-up.failed'),
+  lineUpHeld:             debug('line-up.held'),
   aimDriftWarned:         info('aim.drift-warned'),
   screenMoveInitiated:    info('screen-move.initiated'),
   screenMoveSucceeded:    info('screen-move.succeeded'),

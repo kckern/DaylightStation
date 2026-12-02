@@ -613,6 +613,12 @@ export function createRemoteSessionController({
       },
     },
 
+    // The drawn position read on demand (a held seek while open, else the
+    // screen's clock): what a low-rate surface (a fleet card, Home "Playing
+    // now") reads on its own 1 Hz tick, so it needs no position subscription.
+    // Null until the screen has reported a position.
+    clock: { read: (at = nowFn()) => (clock.anchor() || held ? drawn(at) : null) },
+
     // The screen's actual position at 1 Hz (no held intent, no glide).
     actualPosition: {
       get: actualPosition.get,

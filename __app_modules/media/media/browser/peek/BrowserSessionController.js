@@ -1,5 +1,6 @@
 import { buildCommandEnvelope } from '@shared-contracts/media/envelopes.mjs';
 import { createPositionChannel } from "../session/positionChannel.js";
+import { createPositionClock } from "./positionClock.js";
 import { normalizePlaybackQualityChange, normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
@@ -18,16 +19,47 @@ function defaultUuid() {
 export function createBrowserSessionController({
   deviceId, callerDeviceId, fleetStore, correlator, randomUuid = defaultUuid, intentStore = null,
   nowFn = () => Date.now(),
+  tickerIntervalMs = 100,
+  setIntervalFn = setInterval,
+  clearIntervalFn = clearInterval,
 }) {
   if (!String(deviceId).startsWith('browser:')) throw new Error('browser deviceId required');
   const targetControlClientId = deviceId.slice('browser:'.length);
   const snapshot = () => fleetStore.getEntry(deviceId)?.snapshot ?? null;
-  const position = createPositionChannel();
-  position.set(snapshot()?.position ?? 0);
+  // The position between the browser's reports (M15): the same clock a
+  // screen's Remote draws (peek/positionClock.js), counting on at the rate
+  // while it plays and gliding over small corrections. Stale or offline, the
+  // clock holds where it is. Ticks only while a seek bar is watching.
+  const position = createPositionChannel({ nowFn });
+  const clock = createPositionClock();
+  const rateOf = (snap) => (Number.isFinite(snap?.config?.playbackRate) && snap.config.playbackRate > 0
+    ? snap.config.playbackRate : 1);
+  const publishPosition = (at = nowFn()) => {
+    if (!clock.anchor()) return;
+    const seconds = clock.read(at);
+    if (position.get().seconds === seconds && position.get().ts) return;
+    position.set(seconds, at);
+  };
+  const reportPosition = (entry) => {
+    const snap = entry?.snapshot;
+    const at = nowFn();
+    if (!snap || entry?.isStale || entry?.offline) {
+      const anchor = clock.anchor();
+      if (anchor?.playing) clock.report({ position: clock.read(at), at, rate: anchor.rate, playing: false });
+    } else if (Number.isFinite(snap.position)) {
+      clock.report({ position: snap.position, at, rate: rateOf(snap), playing: snap.state === 'playing' });
+    }
+    publishPosition(at);
+  };
+  reportPosition(fleetStore.getEntry(deviceId));
+  if (!clock.anchor()) position.set(0);
+  let posSubscribers = 0;
+  let ticker = null;
+  const stopTicker = () => { if (ticker) { clearIntervalFn(ticker); ticker = null; } };
   // A new item ends the old item's quality intent with no words (as a screen's).
   let lastItemKey;
-  const detach = fleetStore.subscribeDevice(deviceId, (entry) => {
-    position.set(entry?.snapshot?.position ?? 0);
+  const detachFleet = fleetStore.subscribeDevice(deviceId, (entry) => {
+    reportPosition(entry);
     const snap = entry?.snapshot;
     if (!snap || entry?.isStale || entry?.offline) return;
     const current = itemOf(snap);
@@ -147,7 +179,21 @@ export function createBrowserSessionController({
     kind: 'remote-browser', id: deviceId,
     getSnapshot: snapshot,
     subscribe: fn => fleetStore.subscribeDevice(deviceId, entry => fn(entry?.snapshot ?? null)),
-    position,
+    position: {
+      get: position.get,
+      subscribe: (fn) => {
+        posSubscribers += 1;
+        if (!ticker) ticker = setIntervalFn(() => publishPosition(), tickerIntervalMs);
+        const unsub = position.subscribe(fn);
+        return () => {
+          unsub();
+          posSubscribers -= 1;
+          if (posSubscribers <= 0) stopTicker();
+        };
+      },
+    },
+    // Null until the browser has reported a position.
+    clock: { read: (at = nowFn()) => (clock.anchor() ? clock.read(at) : null) },
     transport: {
       play: () => setPlayState('playing'), pause: () => setPlayState('paused'),
       toggle: () => setPlayState((intentStore
@@ -196,7 +242,7 @@ export function createBrowserSessionController({
       return { seekable: Number.isFinite(item?.duration) && item.duration > 0, live: item?.isLive === true, reason: null, acked: true,
         speed: { available: false, reason: 'Playback speed is not supported remotely' } };
     },
-    destroy: detach,
+    destroy: () => { stopTicker(); detachFleet(); },
   };
 }
 

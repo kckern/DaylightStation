@@ -4,9 +4,10 @@
 // value while dragging, commits transport.seekAbs on release. Fully
 // keyboard-operable (role="slider", arrow keys / Home / End). Live content
 // gets a LIVE badge instead of a scrubber.
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { useSessionController } from "../controller/useSessionController.js";
 import { usePlaybackPosition } from "../controller/usePlaybackPosition.js";
+import { PeekContext } from "../peek/PeekContext.js";
 import { useKeyedSubmission } from '@/lib/ui/useKeyedSubmission.js';
 import { formatTime } from "./formatTime.js";
 import { commandFailureCopy } from "./stateCopy.js";
@@ -18,6 +19,8 @@ const KEYBOARD_STEP_S = 5;
 export function SeekBar({ target, availability = null, onCommand = null, pendingAction = false }) {
   const { controller, snapshot, transport, capabilities } = useSessionController(target);
   const live = usePlaybackPosition(controller);
+  const intents = useContext(PeekContext)?.intents ?? null;
+  const remoteId = target === 'local' ? null : target?.deviceId ?? null;
   const { pending: pendingGoLive, run: runGoLive } = useKeyedSubmission();
   const [scrub, setScrub] = useState(null);
   const trackRef = useRef(null);
@@ -190,8 +193,12 @@ export function SeekBar({ target, availability = null, onCommand = null, pending
   const onKeyDown = (e) => {
     if (!canSeek) return;
     let next = null;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(duration, clamped + KEYBOARD_STEP_S);
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, clamped - KEYBOARD_STEP_S);
+    // A screen's arrows step from its open seek intent (the spot asked for),
+    // else from the clock drawn here, so presses during the gap add up
+    // (Global Constraints: relative commands step from valueOr).
+    const from = remoteId && intents ? intents.valueOr(remoteId, 'seek', clamped) : clamped;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(duration, from + KEYBOARD_STEP_S);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, from - KEYBOARD_STEP_S);
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = duration;
     if (next == null) return;

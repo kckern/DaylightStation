@@ -237,3 +237,45 @@ describe('BrowserSessionController queue edits (intent store)', () => {
     intentStore.destroy();
   });
 });
+
+describe('browser target position (M15)', () => {
+  it("a browser target's bar counts on between reports", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.parse('2026-12-02T12:00:00.000Z'));
+      let entry = { snapshot: { state: 'playing', position: 30, currentItem: { contentId: 'plex:1', duration: 600 }, queue: { items: [] }, config: { playbackRate: 1 } }, isStale: false, offline: false };
+      const listeners = new Set();
+      const store = {
+        getEntry: () => entry,
+        subscribeDevice: (_id, fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+      };
+      const push = (next) => { entry = next; for (const fn of [...listeners]) fn(entry); };
+      const controller = createBrowserSessionController({
+        deviceId: 'browser:target', callerDeviceId: 'browser:caller', fleetStore: store, correlator: { send: vi.fn() },
+      });
+      const unsub = controller.position.subscribe(() => {});
+      expect(controller.position.get().seconds).toBe(30);
+      vi.advanceTimersByTime(1000);
+      expect(controller.position.get().seconds).toBeCloseTo(31, 1);
+      vi.advanceTimersByTime(2000);
+      expect(controller.position.get().seconds).toBeCloseTo(33, 1);
+      expect(controller.clock.read(Date.now())).toBeCloseTo(33, 1);
+      // A report half a second off glides rather than jumping.
+      push({ ...entry, snapshot: { ...entry.snapshot, position: 33.5 } });
+      expect(controller.position.get().seconds).toBeCloseTo(33, 1);
+      vi.advanceTimersByTime(1000);
+      expect(controller.position.get().seconds).toBeCloseTo(34.5, 1);
+      // A paused target stands still.
+      push({ ...entry, snapshot: { ...entry.snapshot, state: 'paused', position: 40 } });
+      vi.advanceTimersByTime(2000);
+      expect(controller.position.get().seconds).toBe(40);
+      // No ticker once nothing watches the bar.
+      const watching = vi.getTimerCount();
+      unsub();
+      expect(vi.getTimerCount()).toBe(watching - 1);
+      controller.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

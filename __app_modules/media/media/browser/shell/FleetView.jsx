@@ -25,6 +25,7 @@ import AudienceRow from "../fleet/AudienceRow.jsx";
 import { useNav } from "./NavProvider.jsx";
 import { usePeek } from "../peek/usePeek.js";
 import { useIntent } from "../peek/useIntent.js";
+import { useDevicePosition } from "../peek/useDevicePosition.js";
 import { stateColor } from "../theme/mediaTheme.js";
 import { deviceStateLabel } from "./stateCopy.js";
 import Skeleton from '@/lib/ui/Skeleton.jsx';
@@ -75,6 +76,11 @@ function FleetCard({ deviceId, startStatus, startedBy }) {
     ?? (playIntent && playIntent.state !== 'idle' && playIntent.state !== 'sent' ? playIntent.cue : null);
   const item = snap?.currentItem;
   const duration = item?.duration ?? 0;
+  // The screen's clock (the one its Remote draws), re-read once a second
+  // while it plays (peek/useDevicePosition.js).
+  const position = useDevicePosition(deviceId, {
+    entry, playing: !offline && !entry?.isStale && snap?.state === 'playing', remote: !device?.isLocal,
+  }) ?? snap?.position ?? 0;
   const isActive = !offline && !stopping && ACTIVE_STATES.has(devState);
   const isPaused = devState === 'paused';
   const location = deviceLocation(device);
@@ -135,8 +141,8 @@ function FleetCard({ deviceId, startStatus, startedBy }) {
             <Text size="sm" fw={600} lineClamp={1}>{item.title ?? item.contentId}</Text>
             {duration > 0 && (
               <Group gap="xs" wrap="nowrap">
-                <Text size="xs" c="dimmed">{formatTime(snap.position)}</Text>
-                <Progress aria-label={`Playback progress on ${name}`} value={(100 * (snap.position ?? 0)) / duration} size="xs" style={{ flex: 1 }} />
+                <Text size="xs" c="dimmed">{formatTime(position)}</Text>
+                <Progress aria-label={`Playback progress on ${name}`} value={(100 * position) / duration} size="xs" style={{ flex: 1 }} />
                 <Text size="xs" c="dimmed">{formatTime(duration)}</Text>
               </Group>
             )}

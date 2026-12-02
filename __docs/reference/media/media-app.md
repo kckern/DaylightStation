@@ -217,6 +217,15 @@ send, words })`; adopting another control is that call plus its tolerance.
   presses send pause then play.
 - **Wired** for seek (drag and keyboard), the ±10 s steps (they step from the
   held target, `intent.value ?? actual`), speed, and:
+  - **Seek-bar arrows.** Arrow keys step 5 s from the open seek intent's
+    target (`valueOr(deviceId, 'seek', <the drawn position>)`), so three
+    presses during a held seek land 15 s on even while the screen plays.
+    Home and End go to the start and the end.
+  - **Line up with <other>** seeks through the controller's `seekAbs`, which
+    opens the seek intent. A press while that intent still holds the same
+    spot (within the seek tolerance, counting the play since) sends nothing
+    more (`line-up.held`, debug), so a double tap sends one seek; the button
+    stays enabled, and a press to a different spot is a newer seek.
   - **Play/pause** (`playState`, `'playing' | 'paused'`; equal, with buffering
     and stalled counting as playing) on every surface that shows a screen:
     the Remote's play button, the bottom-bar handle, the Devices card, the
@@ -419,6 +428,15 @@ send, words })`; adopting another control is that call plus its tolerance.
   the phone's PositionClock): it counts on at the reported rate, a report less
   than a second off is absorbed over at least 400 ms, and a larger one snaps. A
   held seek that closes hands back the same way.
+- **One clock on every surface.** Each remote controller exposes
+  `clock.read(at)`: the drawn position (a held seek while open, else the
+  screen's clock), null until the screen has reported one. Another browser as
+  the target (`BrowserSessionController`) runs the same clock, so its seek bar
+  counts on between reports too (stale or offline, it holds). The Devices card
+  and the Home "Playing now" row read it once a second while the screen plays
+  (`peek/useDevicePosition.js`: one interval per mounted card or row, cleared
+  on unmount, none while paused or offline); this device's own card carries
+  its last report forward instead (`cast/reportedSpot.js`).
 - **Logs:** `peek.intent.opened|closed|contradicted|timeout|superseded`
   `{deviceId, control, target, actual, ms}` (`closed` adds `outcome`).
 

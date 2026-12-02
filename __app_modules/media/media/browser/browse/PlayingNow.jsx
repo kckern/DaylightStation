@@ -24,6 +24,7 @@ import { useNav } from "../shell/NavProvider.jsx";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
 import { usePlayingOn } from "../fleet/usePlayingOn.js";
 import { useIntent } from "../peek/useIntent.js";
+import { useDevicePosition } from "../peek/useDevicePosition.js";
 import { playStateOf } from "../peek/intentControls.js";
 import AudienceRow from "../fleet/AudienceRow.jsx";
 import { useMoveHere } from "../household/useMoveHere.js";
@@ -85,7 +86,13 @@ function PlayingNowRow({ entry, position, device, fleetEntry, startedBy, startin
     ? [screen, itemTitle].join(' · ')
     : [screen, by ? by.replace(/^Started by/, 'started by') : null].filter(Boolean).join(' · ');
 
-  const position_ = Number.isFinite(snap?.position) ? snap.position : (Number.isFinite(entry.position) ? entry.position : null);
+  // The screen's clock (the one its Remote draws), re-read once a second
+  // while it plays (peek/useDevicePosition.js); before it reports, carry-on's.
+  const clockPosition = useDevicePosition(snap ? deviceId : null, {
+    entry: fleetEntry, playing: Boolean(snap && !fleetEntry?.isStale && snap.state === 'playing'),
+  });
+  const position_ = Number.isFinite(clockPosition) ? clockPosition
+    : (Number.isFinite(snap?.position) ? snap.position : (Number.isFinite(entry.position) ? entry.position : null));
   const duration = snap?.currentItem?.duration ?? snap?.duration ?? entry.duration ?? null;
   const percent = Number.isFinite(position_) && Number.isFinite(duration) && duration > 0
     ? Math.min(100, Math.max(0, (100 * position_) / duration)) : null;

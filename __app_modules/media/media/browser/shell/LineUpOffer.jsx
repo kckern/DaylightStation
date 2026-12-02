@@ -14,6 +14,8 @@ import { useFleetContext } from "../fleet/useFleetContext.js";
 import { deviceName } from "../fleet/deviceDisplay.js";
 import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
+import { PeekContext } from "../peek/PeekContext.js";
+import { seekMatches } from "../peek/intent.js";
 import mediaLog from "../logging/mediaLog.js";
 import { reportedSpot } from "../cast/reportedSpot.js";
 
@@ -52,6 +54,7 @@ export function LineUpOffer({ target, targetName = null }) {
   const { devices = [], store, identity } = useFleetContext();
   const localController = useContext(LocalSessionContext)?.controller ?? null;
   const outcomes = useContext(DispatchContext);
+  const intents = useContext(PeekContext)?.intents ?? null;
   const subscribe = useCallback((notify) => store?.subscribeAll?.(notify) ?? (() => {}), [store]);
   const getAll = useCallback(() => store?.getAll?.() ?? EMPTY, [store]);
   const entries = useSyncExternalStore(subscribe, getAll, getAll);
@@ -79,6 +82,21 @@ export function LineUpOffer({ target, targetName = null }) {
     const fresh = peer.id === 'local'
       ? (localController?.position?.get?.()?.seconds ?? peer.spot)
       : (reportedSpot(store?.getEntry?.(peer.id)?.snapshot, store?.getEntry?.(peer.id)?.receivedAt) ?? peer.spot);
+    // A screen's seek is its seek intent (the controller's seekAbs opens it):
+    // a press while that intent still holds the same spot (a double tap, or
+    // a second press before the screen answers) sends nothing more. Not
+    // disabled meanwhile: a press to a different spot is a newer intent.
+    if (!isLocal && intents && selfId) {
+      const held = intents.view(selfId, 'seek');
+      if (held?.showIntent && seekMatches(fresh, held.target, {
+        elapsedMs: Date.now() - (held.openedAt ?? Date.now()),
+        playing: snapshot?.state === 'playing',
+        rate: Number(snapshot?.config?.playbackRate) > 0 ? Number(snapshot.config.playbackRate) : 1,
+      })) {
+        mediaLog.lineUpHeld({ target: selfId, withId: peer.id, contentId, seconds: Math.round(fresh) });
+        return;
+      }
+    }
     mediaLog.lineUpRequested({ target: selfId, withId: peer.id, contentId, seconds: Math.round(fresh) });
     let result;
     try { result = await transport.seekAbs?.(fresh); } catch (error) { result = { ok: false, error: error?.message }; }
