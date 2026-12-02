@@ -275,6 +275,7 @@ export class LocalContentAdapter {
     // Filesystem-backed scripture resolution is supplied by composition. This
     // keeps this adapter from reaching into the readalong adapter directly.
     this.scriptureResolver = config.scriptureResolver || null;
+    this.logger = config.logger || null;
     this._durationCache = new Map();
   }
 
@@ -1551,15 +1552,19 @@ export class LocalContentAdapter {
       return Promise.resolve(state.index);
     }
     if (!state.building) {
+      const stale = Boolean(state.index);
       const building = this._buildSearchIndex().then((index) => {
         this._searchIndexState = { index, builtAt: Date.now(), building: null };
         return index;
       }, (error) => {
         this._searchIndexState = { ...this._searchIndexState, building: null };
+        this.logger?.warn?.('local-content.search-index.failed', { error: error?.message || String(error), stale });
         throw error;
       });
+      // A rebuild behind a served index has no caller waiting on it.
+      building.catch(() => {});
       this._searchIndexState = { ...state, building };
-      return state.index ? Promise.resolve(state.index) : building;
+      return stale ? Promise.resolve(state.index) : building;
     }
     return state.index ? Promise.resolve(state.index) : state.building;
   }
@@ -1583,6 +1588,16 @@ export class LocalContentAdapter {
     const readFields = async (dir, files) => Promise.all(files.map((file) =>
       loadYamlFromPathAsync(path.join(dir, file)).catch(() => null)
     ));
+    // A folder that cannot be read (gone mid-scan, permissions) is left out;
+    // the rest of the index is still built.
+    const scan = (folder, list) => {
+      try {
+        return list();
+      } catch (error) {
+        this.logger?.warn?.('local-content.search-index.folder-skipped', { folder, error: error?.message || String(error) });
+        return [];
+      }
+    };
     const lower = (value) => String(value || '').toLowerCase();
 
     // Talks: the conference folders under series folders (from the media
@@ -1594,11 +1609,11 @@ export class LocalContentAdapter {
       const mediaBasePath = path.resolve(this.mediaPath, 'video', 'readalong', 'talks');
       if (dirExists(mediaBasePath)) {
         const conferencePattern = /^[a-z]+\d{6}$/i;
-        for (const entry of listEntries(mediaBasePath)) {
+        for (const entry of scan(mediaBasePath, () => listEntries(mediaBasePath))) {
           if (entry.startsWith('.') || entry.startsWith('_')) continue;
           const entryPath = path.join(mediaBasePath, entry);
-          if (!getFileStats(entryPath)?.isDirectory()) continue;
-          const subEntries = listEntries(entryPath);
+          if (!scan(entryPath, () => [getFileStats(entryPath)])[0]?.isDirectory()) continue;
+          const subEntries = scan(entryPath, () => listEntries(entryPath));
           if (!subEntries.some((e) => conferencePattern.test(e))) continue;
           for (const confEntry of subEntries) {
             if (!conferencePattern.test(confEntry)) continue;
@@ -1607,13 +1622,13 @@ export class LocalContentAdapter {
           }
         }
       }
-      for (const e of readDirectory(talksBase, { withFileTypes: true })) {
+      for (const e of scan(talksBase, () => readDirectory(talksBase, { withFileTypes: true }))) {
         if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('_')) continue;
         talkFolders.push({ folderId: e.name, folderPath: path.join(talksBase, e.name) });
       }
     }
     for (const { folderId, folderPath } of talkFolders) {
-      const files = listYamlFiles(folderPath, { stripExtension: false });
+      const files = scan(folderPath, () => listYamlFiles(folderPath, { stripExtension: false }));
       const metadata = await readFields(folderPath, files);
       files.forEach((file, i) => {
         if (!metadata[i]) return;
@@ -1629,7 +1644,7 @@ export class LocalContentAdapter {
     const songs = { hymn: [], primary: [] };
     for (const collection of Object.keys(songs)) {
       const basePath = path.resolve(this.dataPath, 'singalong', collection);
-      const files = listYamlFiles(basePath, { stripExtension: false })
+      const files = scan(basePath, () => listYamlFiles(basePath, { stripExtension: false }))
         .map((file) => ({ file, match: file.match(/^0*(\d+)/) }))
         .filter(({ match }) => match);
       const metadata = await readFields(basePath, files.map(({ file }) => file));
@@ -1642,10 +1657,10 @@ export class LocalContentAdapter {
     const poems = [];
     const poemsBase = path.resolve(this.dataPath, 'readalong', 'poetry');
     if (dirExists(poemsBase)) {
-      for (const e of readDirectory(poemsBase, { withFileTypes: true })) {
+      for (const e of scan(poemsBase, () => readDirectory(poemsBase, { withFileTypes: true }))) {
         if (!e.isDirectory()) continue;
         const collectionPath = path.join(poemsBase, e.name);
-        const files = listYamlFiles(collectionPath, { stripExtension: false });
+        const files = scan(collectionPath, () => listYamlFiles(collectionPath, { stripExtension: false }));
         const metadata = await readFields(collectionPath, files);
         files.forEach((file, i) => {
           if (!metadata[i]) return;

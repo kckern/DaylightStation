@@ -107,3 +107,44 @@ describe('LocalContentAdapter search index', () => {
     expect(a.entries).toBe(30 + 1 + 1 + 2 + 1);
   });
 });
+
+// Review fixes (2026-12-02): a rebuild that fails behind a served index is
+// logged, never an unhandled rejection; a folder that cannot be read leaves
+// the rest of the index whole.
+describe('LocalContentAdapter search index failures', () => {
+  it('a background rebuild that fails is logged and the old index keeps answering', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.now() + 24 * 60 * 60 * 1000;
+    vi.setSystemTime(start);
+    const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const adapter = new LocalContentAdapter({ dataPath, mediaPath, logger });
+    await adapter.prepareSearch();
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      adapter._buildSearchIndex = () => Promise.reject(new Error('mount gone'));
+      vi.setSystemTime(start + 11 * 60 * 1000);
+      const result = await adapter.search({ text: 'gentle' });
+      expect(result.items.map((item) => item.id)).toContain('hymn:120');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(logger.warn).toHaveBeenCalledWith('local-content.search-index.failed', { error: 'mount gone', stale: true });
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('a folder that cannot be read is skipped; the rest of the index is built', async () => {
+    const hymnDir = path.join(dataPath, 'singalong/hymn');
+    const realList = fs.readdirSync;
+    vi.spyOn(fs, 'readdirSync').mockImplementation((dir, ...rest) => {
+      if (String(dir) === hymnDir) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return realList(dir, ...rest);
+    });
+    const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const adapter = new LocalContentAdapter({ dataPath, mediaPath, logger });
+    const result = await adapter.search({ text: 'gentle' });
+    expect(result.items.map((item) => item.id)).toEqual(['talk:conf202404/talk1', 'primary:5', 'poem:remedy/01']);
+    expect(logger.warn).toHaveBeenCalledWith('local-content.search-index.folder-skipped', expect.objectContaining({ folder: hymnDir, error: 'EACCES' }));
+  });
+});
