@@ -233,6 +233,7 @@ export const mediaLog = {
   screenHandlePlayHere:   info('screen-handle.play-here'),
   // Addendum item 2: the Play on… row's inline volume steps.
   pickerVolumeStep:       info('picker.volume-step'),
+  pickerSpeakersToggled:  debug('picker.speakers-toggled'),
   pickerVolumeFailed:     warn('picker.volume-failed'),
   // Addendum item 5: an item already on a screen — Pause / Open / Start over there.
   playingOnCommand:       info('playing-on.command'),

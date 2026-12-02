@@ -283,7 +283,10 @@ its menu), never hidden. Targets are 40 px on a pointer device, 44 px on touch.
   tablet, speaker, browser — `deviceGlyph()`), its name, and one muted line
   "Room · status" in the same shape on every row (`pickerStatus()`: Ready,
   Off, Playing: <title>, Paused: <title>). The screen this browser usually
-  uses for this kind of thing comes first with a quiet **Usual** tag. Three
+  uses for this kind of thing comes first with a quiet **Usual** tag. Speakers,
+  headphones and the phone app are not rows here: they wait in the collapsed
+  **Speakers and headphones (N)** section below the screens (disabled for a
+  film). Three
   screens show; asleep screens and browser tabs wait under **More (k)** (see
   [Long lists](#long-lists)). **A tap
   is the send.** A screen that is playing something asks in its own row —
@@ -737,8 +740,18 @@ only — typing, scrolling and looking at a detail page write nothing:
   undo a habit, while a new habit takes over within a few plays. Showing a
   camera here teaches nothing.
 
-**Play on… only offers what can play it.** A film never lists a speaker or
-headset; a display listed for the house view only (`fleet: true` with no
+**Play on… only offers what can play it.** Sound-only devices (speakers,
+headphones, the phone app: `isAudioOnlyDevice()` in `habits/playDestination.js`)
+are never among the screens. They sit in their own **Speakers and headphones
+(N)** section after the screens, collapsed by default (the header is a button
+with `aria-expanded`). It opens by itself when one of its devices is chosen,
+aimed, asking, or the Usual one for the item. For music, talks and unknown
+kinds its rows are ordinary tappable rows. For a film or episode the section is
+still listed but every row is disabled (`aria-disabled`, tap does nothing) with
+the line "Sound only: plays music, not films", because there is no path for
+only a film's sound. Toggling it logs `picker.speakers-toggled` (debug).
+`canPlayOn()` remains the can-it-play rule for the learned and header
+destinations. A display listed for the house view only (`fleet: true` with no
 `content_control`, e.g. a gym screen whose page has no receiver) is never
 listed at all. A learned screen is not checked for being awake: sending wakes
 it, as a send to the aim always has. The list is ranked — the screen ▶ would

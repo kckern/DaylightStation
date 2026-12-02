@@ -19,7 +19,7 @@ import { ClientIdentityContext } from "../identity/ClientIdentityProvider.jsx";
 import { describeBusy } from "./castCopy.js";
 import mediaLog from "../logging/mediaLog.js";
 import { itemKind } from "../habits/mediaHabits.js";
-import { canPlayOn } from "../habits/playDestination.js";
+import { canPlayOn, isAudioOnlyDevice } from "../habits/playDestination.js";
 import { usePlayDestination } from "../habits/usePlayDestination.js";
 import { executeItemAction } from "../actions/itemAction.js";
 import { collectionItemsOf } from '@shared-contracts/media/item-action.mjs';
@@ -108,16 +108,27 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
   const preferredIds = learnedFirst && learnedFirst.source !== 'here' ? learnedFirst.targetIds : [];
   const localId = fleet.identity?.deviceId ?? null;
   const isLocalDevice = (device) => device?.isLocal === true || (!!localId && device?.id === localId);
-  const playable = (fleet.devices ?? []).filter(device => canPlayOn(device, kind));
+  const fleetDevices = fleet.devices ?? [];
+  // Screens are what can play this and show a picture; sound-only devices
+  // (speakers, headphones, the phone app) are their own list, offered after
+  // the screens. For a film they are listed but cannot take it.
+  const playable = fleetDevices.filter(device => canPlayOn(device, kind) && !isAudioOnlyDevice(device));
+  const soundOnly = fleetDevices.filter(device => isAudioOnlyDevice(device) && !isLocalDevice(device));
   const weights = screenWeightsFor(sourceItem);
   // Two live installs of a phone are two rows, by model; a play from one names it.
   const { views: phoneViews } = usePhoneKeeps();
   const isPhone = (device) => deviceKind(device) === 'phone';
-  useWatchPhoneKeeps(null, { always: playable.some(isPhone) });
+  useWatchPhoneKeeps(null, { always: playable.some(isPhone) || (kind !== 'video' && soundOnly.some(isPhone)) });
   const devices = expandPhoneInstalls(
     rankScreens(playable.filter(device => !isLocalDevice(device)), { preferredIds, weights }),
     phoneViews, isPhone,
   );
+  const audioOutputs = expandPhoneInstalls(
+    rankScreens(soundOnly, { preferredIds, weights }),
+    phoneViews, isPhone,
+  );
+  // A film cannot be sent to one: there is no path for only its sound.
+  const audioOutputsDisabled = kind === 'video';
   const canTop = screenCanTop({ preferredIds, weights });
   // "Usual" is only ever a learned habit, never the current aim.
   const usualIds = learnedFirst?.source === 'learned' ? learnedFirst.targetIds : [];
@@ -145,7 +156,7 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
   // handoff section, DestinationLine's device sheet). Logged once per open
   // with whatever the fleet offered at that moment.
   const devicesRef = useRef(devices);
-  devicesRef.current = devices;
+  devicesRef.current = audioOutputsDisabled ? devices : [...devices, ...audioOutputs];
   useEffect(() => {
     mediaLog.castSheetOpened({ offeredDeviceIds: devicesRef.current.map((d) => d.id) });
      
@@ -328,7 +339,7 @@ export function useDispatchTargetPicker({ source, onComplete, intent = 'dispatch
   hereRef.current = playHere;
 
   return {
-    devices, selected, multi, mode, asksKeepOrStop, canSubmit, localPlaying, hasPotentialContent, moveSupported, moveUnavailable, dispatchError,
+    devices, audioOutputs, audioOutputsDisabled, kind, selected, multi, mode, asksKeepOrStop, canSubmit, localPlaying, hasPotentialContent, moveSupported, moveUnavailable, dispatchError,
     usualIds, here, pendingId, localNow, canTop,
     select, toggleMulti, setMode, submit, playHere, confirmReplace, cancelReplace,
   };
