@@ -1,3 +1,5 @@
+import { isNonTalkTitle } from "../domain/text/textIds.mjs";
+
 /** Semantic read operations used by the deprecated local-content surface. */
 export class LegacyLocalContentService {
   constructor({ repository, logger = console }) {
@@ -63,6 +65,10 @@ export class LegacyLocalContentService {
         if (conferenceId) children = (await this.repository.getList(`talk:${conferenceId}`))?.children || [];
       }
       children = this.repository.filterPlayableTalks(children);
+      // Never a non-talk (the sustaining, the audit report) while the conference has talks
+      // (as LocalContentAdapter._selectFromFolder); all of them only when there are none.
+      const talks = children.filter(child => !isNonTalkTitle(child.title));
+      if (talks.length > 0) children = talks;
       let selected = null;
       const progress = await this.repository.getTalkProgress();
       if (progress !== null && children.length > 0) {

@@ -95,6 +95,8 @@ describe('LocalContentAdapter conference queue', () => {
     }
   });
 
+  // A series/conference id is not a container here: _selectFromFolder picks one unwatched
+  // talk at random, and never a non-talk while the conference has talks.
   it('a series/conference id picks one talk, never a non-talk', async () => {
     const picked = new Set();
     for (let i = 0; i < 40; i++) {
@@ -103,6 +105,23 @@ describe('LocalContentAdapter conference queue', () => {
       picked.add(items[0].id);
     }
     expect([...picked].sort()).toEqual(['talk:ldsgc/ldsgc202604/12', 'talk:ldsgc/ldsgc202604/15']);
+  });
+
+  it('a conference of non-talks alone still picks one of them (_selectFromFolder falls back to all)', async () => {
+    const only = fs.mkdtempSync(path.join(os.tmpdir(), 'local-talk-nontalks-'));
+    try {
+      const talks = path.join(only, 'content/readalong/talks/ldsgc/ldsgc202605');
+      const videos = path.join(only, 'media/video/readalong/talks/ldsgc/ldsgc202605');
+      write(path.join(talks, '11.yaml'), 'title: Sustaining of General Authorities\nspeaker: By A\ncontent: [One.]\n');
+      write(path.join(talks, '14.yaml'), 'title: Statistical Report\nspeaker: By B\ncontent: [Two.]\n');
+      for (const n of [11, 14]) write(path.join(videos, `${n}.mp4`), '');
+      const a = new LocalContentAdapter({ dataPath: path.join(only, 'content'), mediaPath: path.join(only, 'media') });
+      const items = await a.resolvePlayables('talk:ldsgc/ldsgc202605');
+      expect(items).toHaveLength(1);
+      expect(['talk:ldsgc/ldsgc202605/11', 'talk:ldsgc/ldsgc202605/14']).toContain(items[0].id);
+    } finally {
+      fs.rmSync(only, { recursive: true, force: true });
+    }
   });
 
   it('a non-talk still plays by its own id', async () => {

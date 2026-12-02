@@ -2641,7 +2641,7 @@ public final class BrowseActivity extends Activity {
     /**
      * Copy on a verse found by search: its words and reference as Now playing copies them
      * (TextModel.copyText, the text asked of the payload: kept, warm or from home), else the
-     * verse's words the row came with. "Copied", or "Couldn't copy that" when nothing reached the clipboard.
+     * verse's words the row came with. "Copied" below Android 13 (which confirms a copy itself), or "Couldn't copy that" when nothing reached the clipboard.
      */
     private void copyText(JSONObject n) {
         action("copy");
@@ -2667,7 +2667,8 @@ public final class BrowseActivity extends Activity {
                     Toast.makeText(this, TextWords.COPY_FAILED, Toast.LENGTH_SHORT).show();
                     return;
                 }
-                Toast.makeText(this, TextWords.COPIED, Toast.LENGTH_SHORT).show();
+                // Android 13 and later confirm a copy themselves (as Now playing's Copy).
+                if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this, TextWords.COPIED, Toast.LENGTH_SHORT).show();
             });
         });
     }
