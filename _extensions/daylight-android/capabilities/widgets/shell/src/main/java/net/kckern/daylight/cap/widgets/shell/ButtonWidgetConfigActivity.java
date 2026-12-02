@@ -165,7 +165,7 @@ public class ButtonWidgetConfigActivity extends Activity {
         sheet.show();
     }
 
-    /** Late "Off" answers: an open destination list is drawn again with them. */
+    /** The "Off" answers, all at once (OffReader): an open destination list is drawn again, once. */
     void offChanged() {
         if (isFinishing() || destinationSheet == null || !destinationSheet.showing()) return;
         destinationSheet.dismiss();
@@ -193,14 +193,19 @@ public class ButtonWidgetConfigActivity extends Activity {
 
     /**
      * Reads every speaker's session at once, all within READ_MS overall, on its own threads.
-     * It holds the chooser only weakly and posts to the main looper, so a closed chooser is
-     * neither kept alive nor touched; cancel() (onDestroy) drops every late answer.
+     * The answers are collected and applied together once every read is done (or the time is
+     * up): an open list is redrawn at most once, and only when a speaker turned out to be off,
+     * so nothing jumps under a finger more than that once. It holds the chooser only weakly
+     * and posts to the main looper; cancel() (onDestroy) drops the answers.
      */
     static final class OffReader {
         static final long READ_MS = 3_000;
         private final java.lang.ref.WeakReference<ButtonWidgetConfigActivity> chooser;
         private final java.util.List<WidgetTarget.Speaker> speakers;
+        private final java.util.Set<String> off = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        private final java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger();
         private final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        private final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
         private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
 
         OffReader(ButtonWidgetConfigActivity chooser, java.util.List<WidgetTarget.Speaker> speakers) {
@@ -212,29 +217,38 @@ public class ButtonWidgetConfigActivity extends Activity {
 
         void start() {
             long deadline = android.os.SystemClock.elapsedRealtime() + READ_MS;
+            left.set(speakers.size());
+            // Whatever has answered by then is applied, even if a read is still out.
+            main.postDelayed(this::finish, READ_MS + 100);
             for (WidgetTarget.Speaker s : speakers) {
                 Thread t = new Thread(() -> {
-                    long left = deadline - android.os.SystemClock.elapsedRealtime();
-                    if (left <= 0 || cancelled.get()) return;
-                    boolean off;
                     try {
+                        long wait = deadline - android.os.SystemClock.elapsedRealtime();
+                        if (wait <= 0 || cancelled.get()) return;
                         String body = new org.json.JSONObject().put("op", "screen-session").put("device", s.id).toString();
-                        off = WidgetTarget.offIn(new org.json.JSONObject(
-                                net.kckern.daylight.api.PayloadPort.named("media").call(body, left)));
+                        if (WidgetTarget.offIn(new org.json.JSONObject(
+                                net.kckern.daylight.api.PayloadPort.named("media").call(body, wait)))) off.add(s.id);
                     } catch (Exception unknown) {
-                        return;   // not known: listed without a mark
+                        // Not known: listed without a mark.
+                    } finally {
+                        if (left.decrementAndGet() == 0) main.post(this::finish);
                     }
-                    if (!off || cancelled.get() || android.os.SystemClock.elapsedRealtime() > deadline) return;
-                    main.post(() -> {
-                        if (cancelled.get()) return;
-                        s.off = true;
-                        ButtonWidgetConfigActivity c = chooser.get();
-                        if (c != null) c.offChanged();
-                    });
                 }, "Daylight-widget-speaker");
                 t.setDaemon(true);
                 t.start();
             }
+        }
+
+        /** Once: marks the off speakers and, when that changed anything, redraws an open list. */
+        private void finish() {
+            if (!finished.compareAndSet(false, true) || cancelled.get()) return;
+            boolean changed = false;
+            for (WidgetTarget.Speaker s : speakers) {
+                boolean now = off.contains(s.id);
+                if (now != s.off) { s.off = now; changed = true; }
+            }
+            ButtonWidgetConfigActivity c = chooser.get();
+            if (changed && c != null) c.offChanged();
         }
     }
 

@@ -560,7 +560,7 @@ on the phone, so the chooser stays a playlist picker: when the cached target lis
 a quiet **On this phone ▾** chip after **Sort ▾**. Its list is **This phone** (checked by
 default), then each speaker by name; a speaker whose session read answers 503 or 404 is
 marked **Off** (still listed); the speakers are read in parallel within 3 s and an open
-list redraws as answers arrive. A new placement starts on This phone; reconfiguring a
+list is redrawn once, after every read is done, only if a speaker turned out off. A new placement starts on This phone; reconfiguring a
 speaker widget starts on its stored speaker (This phone if that speaker is no longer
 listed). With no speaker in the list the chip is not drawn and the row is as before.
 
@@ -583,14 +583,15 @@ listed). With no speaker in the list the chip is not drawn and the row is as bef
   widget keeps the play service path, unchanged.
 - **Checking the speaker first** (`SpeakerBusy`). Now playing shows the list starting
   with "Checking <speaker>…" while it reads the speaker's session (at most 5 s), then:
-  idle, ended, error, off or not on: the start is sent. Loading, ready, playing, paused,
-  buffering or stalled: nothing is sent; the speaker keeps playing and a bar offers
+  idle, ended, stopped, error (an allow-list), or a 204, off or not on answer: the start is
+  sent. Any other state, including a missing or unknown one: nothing is sent; the speaker keeps playing and a bar offers
   "<speaker> is already playing · **Play <playlist> here**" (30 s). The read timed out or
   failed: nothing is sent; "Couldn't check <speaker> · **Play <playlist> there**". Home
   unreachable: "Can't reach home". The wording is neutral because the hub's snapshot
   names a track, not the list it came from. Nothing is sent when Now playing closed,
-  stopped or changed target while reading, and a second tap of the same widget within
-  10 s is dropped (one start per tap; the offer sends once). The read and the load are
+  stopped or changed target while reading. A second tap of the same widget while it is
+  being checked does nothing more; while its offer is up it brings the offer back to the
+  front (its 30 s restarted). Once the offer is taken or expires, the next tap is a new start. The read and the load are
   two requests, so a start from elsewhere in between is replaced like any Play on.
 - **Placing one.** See "Playlist widgets on Apex" in the phone experience guide.
 

@@ -15,7 +15,7 @@ public class SpeakerBusyTest {
     }
 
     @Test public void everyStateWithSomethingInHandIsBusy() throws Exception {
-        for (String state : new String[] { "playing", "paused", "loading", "buffering", "stalled", "ready" }) {
+        for (String state : new String[] { "playing", "paused", "loading", "buffering", "stalled", "ready", "casting", "" }) {
             assertEquals(state, SpeakerBusy.Decision.OFFER_BUSY, SpeakerBusy.decide(speaker(state, "plex:999")));
         }
         assertEquals("the same list cannot be told apart: offered too", SpeakerBusy.Decision.OFFER_BUSY,
@@ -26,9 +26,17 @@ public class SpeakerBusyTest {
         assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(speaker("ended", "plex:999")));
         assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(speaker("idle", "plex:999")));
         assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(speaker("error", "plex:999")));
+        assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(speaker("stopped", "plex:999")));
         assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":204}"))));
         assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":503}"))));
         assertEquals(SpeakerBusy.Decision.SEND, SpeakerBusy.decide(ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":404}"))));
+    }
+
+    @Test public void aMissingStateIsOfferedNotSent() throws Exception {
+        ScreenSnapshot noState = ScreenSnapshot.parse(new JSONObject("{\"ok\":true,\"status\":200,\"snapshot\":{"
+                + "\"currentItem\":{\"contentId\":\"plex:9\"},\"queue\":{\"items\":[],\"currentIndex\":-1}}}"));
+        assertFalse(noState.stateGiven);
+        assertEquals(SpeakerBusy.Decision.OFFER_BUSY, SpeakerBusy.decide(noState));
     }
 
     @Test public void aReadThatDidNotAnswerIsOfferedNotSent() throws Exception {
@@ -64,6 +72,15 @@ public class SpeakerBusyTest {
         assertTrue("after the window", gate.admit("speaker-grey", "plex:2", 1_400 + SpeakerBusy.REPEAT_MS));
         gate.done();
         assertTrue("once sent, a new tap is a new start", gate.admit("speaker-grey", "plex:2", 1_400 + SpeakerBusy.REPEAT_MS + 1));
+    }
+
+    @Test public void anOfferHoldsTheTapUntilTakenDismissedOrExpired() {
+        SpeakerBusy.Gate gate = new SpeakerBusy.Gate();
+        assertTrue(gate.admit("speaker-grey", "plex:1", 0));
+        gate.hold();
+        assertFalse("while the offer is up, past the window", gate.admit("speaker-grey", "plex:1", SpeakerBusy.OFFER_MS));
+        gate.done();
+        assertTrue("expired or dismissed: a new tap works", gate.admit("speaker-grey", "plex:1", SpeakerBusy.OFFER_MS + 1));
     }
 
     @Test public void aSpeakerIsKnownByTypeOrIdBeforeItsListArrives() {

@@ -3426,6 +3426,14 @@ public class NowPlayingActivity extends Activity {
 
     /** The widget start being checked or offered (SpeakerBusy.Gate): a second tap of it sends nothing more. */
     private final SpeakerBusy.Gate speakerStart = new SpeakerBusy.Gate();
+    /** The offer on show for the held start (shows it again), or null. */
+    private Runnable speakerOffer;
+    /** The offer went untaken for its time: the next tap is a new start. */
+    private final Runnable speakerOfferExpired = () -> {
+        speakerOffer = null;
+        speakerStart.done();
+        Log.i(TAG, "start on speaker: offer expired untaken");
+    };
 
     /**
      * A playlist widget's start on a speaker (SpeakerBusy): the list shows starting ("Checking
@@ -3439,10 +3447,14 @@ public class NowPlayingActivity extends Activity {
         final String device = target, name = targetName;
         long now = SystemClock.elapsedRealtime();
         if (!speakerStart.admit(device, listId, now)) {
-            note("player.start-repeat-dropped");
-            Log.i(TAG, "start on speaker " + device + ": repeat tap dropped");
+            // The same tap again: its offer comes back to the front; while still checking, nothing more.
+            if (speakerOffer != null) speakerOffer.run();
+            note("player.start-repeat", "offer", speakerOffer != null);
+            Log.i(TAG, "start on speaker " + device + ": repeat tap" + (speakerOffer != null ? ", offer shown again" : " dropped"));
             return;
         }
+        speakerOffer = null;
+        main.removeCallbacks(speakerOfferExpired);
         final Starting checking = new Starting(device, "", title, "", art, now);
         checking.longForm = longForm;
         checking.live(SpeakerBusy.checking(name));
@@ -3469,6 +3481,8 @@ public class NowPlayingActivity extends Activity {
                 java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
                 Runnable send = () -> {
                     if (!sent.compareAndSet(false, true)) return;
+                    main.removeCallbacks(speakerOfferExpired);
+                    speakerOffer = null;
                     speakerStart.done();
                     NowPlayingNote.starting(device, name, title, "", art, SystemClock.elapsedRealtime(), "c:" + listId);
                     startOnScreen("queue", listId, shuffle, title, art, longForm);
@@ -3489,12 +3503,22 @@ public class NowPlayingActivity extends Activity {
                         render();
                         View host = findViewById(android.R.id.content);
                         if (!(host instanceof FrameLayout)) { speakerStart.done(); return; }
-                        net.kckern.daylight.shellkit.Snack.show((FrameLayout) host, theme, SpeakerBusy.line(decision, name),
-                                SpeakerBusy.action(decision, title), () -> {
-                                    if (!SpeakerBusy.mayAct(isFinishing() || isDestroyed(), started, device, target)) return;
-                                    note("player.start-offer-taken");
-                                    send.run();
-                                }, SpeakerBusy.OFFER_MS);
+                        speakerStart.hold();
+                        // Shown now, and again (its time restarted) when the same widget is tapped while it is up.
+                        speakerOffer = () -> {
+                            net.kckern.daylight.shellkit.Snack.show((FrameLayout) host, theme, SpeakerBusy.line(decision, name),
+                                    SpeakerBusy.action(decision, title), () -> {
+                                        if (!SpeakerBusy.mayAct(isFinishing() || isDestroyed(), started, device, target)) {
+                                            speakerOfferExpired.run();
+                                            return;
+                                        }
+                                        note("player.start-offer-taken");
+                                        send.run();
+                                    }, SpeakerBusy.OFFER_MS);
+                            main.removeCallbacks(speakerOfferExpired);
+                            main.postDelayed(speakerOfferExpired, SpeakerBusy.OFFER_MS + 300);
+                        };
+                        speakerOffer.run();
                     }
                 }
             });

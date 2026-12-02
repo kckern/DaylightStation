@@ -10,10 +10,11 @@ import java.util.Set;
  * doing, and is never sent blind. Now playing reads the speaker's session first (READ_MS)
  * and decides:
  *
- *  - free (idle, ended, error, off or not on): the start is sent;
- *  - busy (any state with something in hand: loading, ready, playing, paused, buffering,
- *    stalled; shared/contracts/media/commands.mjs SESSION_STATES): nothing is sent; the
- *    speaker's own item shows with "<speaker> is already playing · Play <list> here";
+ *  - free (an allow-list: idle, ended, stopped, error; or a 204 idle, off or not on answer):
+ *    the start is sent;
+ *  - anything else (loading, ready, playing, paused, buffering, stalled, a missing or
+ *    unknown state): nothing is sent; the speaker's own item shows with "<speaker> is
+ *    already playing · Play <list> here";
  *  - the read did not answer in time or failed: nothing is sent; "Couldn't check <speaker> ·
  *    Play <list> there" lets the person decide;
  *  - home unreachable: the usual "Can't reach home", nothing sent.
@@ -29,9 +30,9 @@ final class SpeakerBusy {
     /** A second tap of the same widget within this long is the same start (Gate). */
     static final long REPEAT_MS = 10_000;
 
-    /** A session state with something in hand: a start would replace it. */
-    static final Set<String> BUSY = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "loading", "ready", "playing", "paused", "buffering", "stalled")));
+    /** The session states with nothing in hand: a start replaces nothing. Any other state is offered. */
+    static final Set<String> FREE = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "idle", "ended", "stopped", "error")));
 
     enum Decision { SEND, OFFER_BUSY, OFFER_UNCHECKED, UNREACHABLE }
 
@@ -43,7 +44,8 @@ final class SpeakerBusy {
         switch (snap.reach) {
             case UNREACHABLE: return Decision.UNREACHABLE;
             case ERROR: return Decision.OFFER_UNCHECKED;
-            case PLAYING_OR_PAUSED: return BUSY.contains(snap.state) ? Decision.OFFER_BUSY : Decision.SEND;
+            case PLAYING_OR_PAUSED:
+                return snap.stateGiven && FREE.contains(snap.state) ? Decision.SEND : Decision.OFFER_BUSY;
             default: return Decision.SEND;   // idle, off, not on: the load wakes or starts it
         }
     }
@@ -67,21 +69,27 @@ final class SpeakerBusy {
 
     /**
      * One start per widget tap: a second tap of the same list on the same speaker while the
-     * first is being checked or offered (REPEAT_MS) is dropped, and an offer sends once.
+     * first is being checked (REPEAT_MS) or its offer is up (held until done) is not a new
+     * start; Now playing brings the offer back to the front instead.
      */
     static final class Gate {
         private String key = "";
         private long at;
+        private boolean held;
 
         boolean admit(String device, String listId, long now) {
             String k = device + "|" + listId;
-            if (k.equals(key) && now - at < REPEAT_MS) return false;
+            if (k.equals(key) && (held || now - at < REPEAT_MS)) return false;
             key = k;
             at = now;
+            held = false;
             return true;
         }
 
-        /** The start was sent or dropped: the next tap is a new start. */
-        void done() { key = ""; }
+        /** The offer is up: the same tap is held until done(), however long it stays. */
+        void hold() { held = true; }
+
+        /** The start was sent, or its offer was dismissed or expired: the next tap is a new start. */
+        void done() { key = ""; held = false; }
     }
 }

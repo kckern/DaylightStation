@@ -90,6 +90,8 @@ final class ScreenSnapshot {
      * subtitles, input). A hub speaker sends it; a screen does not, and then it is empty.
      */
     java.util.Set<String> locked = Collections.emptySet();
+    /** The snapshot named its state (a missing one reads as "idle" in {@link #state}). */
+    boolean stateGiven;
     /** The newest note the screen shows ("Paused by Phone"), or empty. */
     final String note;
     /** The newest note's kind ("replaced", "paused"…) and the session's origin kind ("routine", "device"…); "" when absent. */
@@ -215,6 +217,7 @@ final class ScreenSnapshot {
         parsed.rateLocked = cur != null && (cur.optBoolean("isLive", false) || cur.optBoolean("embed", false)
                 || "embed".equals(cur.optString("format", "")) || "iframe".equals(cur.optString("format", "")));
         parsed.locked = locked(config);
+        parsed.stateGiven = !snap.optString("state", "").isEmpty();
         parsed.rate = rate > 0 && !Double.isNaN(rate) && !Double.isInfinite(rate) ? (float) rate : -1f;
         return parsed;
     }
