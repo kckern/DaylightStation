@@ -10,12 +10,16 @@ import { copyState } from '../__app_modules/media/media/browser/content-filter/r
 const bare = (id) => (typeof id === 'string' ? id.replace(/^plex:/, '') : id);
 const MANUAL_DETAIL = 'sign in on the phone, flag one part, see it as Flagged on TV in Admin, undo it — runbook §2';
 
-export async function checkRehearsal({ screen, fetchJson }) {
+export async function checkRehearsal({ screen, fetchJson, base = 'the app' }) {
   const checks = [];
   const add = (name, verdict, detail) => { checks.push({ name, verdict, detail }); return verdict !== 'FAIL'; };
   const finish = () => ({ checks, ok: !checks.some((c) => c.verdict === 'FAIL') });
 
   const s = await fetchJson(`/api/v1/device/${encodeURIComponent(screen)}/session`);
+  if (!s || s.status === 0) {
+    add('session', 'FAIL', `app unreachable at ${base}`);
+    return finish();
+  }
   const snap = s?.status === 200 ? (s.body?.snapshot ?? s.body) : null;
   const cur = snap?.currentItem;
   if (!cur?.contentId) {
@@ -33,7 +37,7 @@ export async function checkRehearsal({ screen, fetchJson }) {
     add('filter-reported', 'FAIL', `screen reports filter for ${filter.contentId} but is playing ${cur.contentId}`);
     return finish();
   }
-  add('filter-reported', 'PASS', `on=${filter.on} profile=${filter.profile} level=${filter.level} part=${filter.part}`);
+  add('filter-reported', 'PASS', [`on=${filter.on}`, ...['profile', 'level', 'part'].filter((k) => filter[k] != null).map((k) => `${k}=${filter[k]}`)].join(' '));
 
   if (filter.on !== true) {
     add('filter-on', 'FAIL', `filter is off for this film (level ${filter.level})`);
@@ -43,6 +47,10 @@ export async function checkRehearsal({ screen, fetchJson }) {
 
   const rk = bare(cur.contentId);
   const r = await fetchJson(`/api/v1/content-filter/${encodeURIComponent(rk)}/review`);
+  if (!r || r.status === 0) {
+    add('review', 'FAIL', `app unreachable at ${base}`);
+    return finish();
+  }
   const review = r?.status === 200 ? r.body : null;
   const acting = (review?.rows || []).filter((row) => row.acts !== false).length;
   if (!review || acting === 0) {
@@ -86,7 +94,7 @@ async function main() {
       return { status: 0, body: { error: err.message } };
     }
   };
-  const { checks, ok } = await checkRehearsal({ screen, fetchJson });
+  const { checks, ok } = await checkRehearsal({ screen, fetchJson, base });
   for (const c of checks) process.stdout.write(`${c.verdict.padEnd(7)}${c.name.padEnd(16)}${c.detail}\n`);
   process.exit(ok ? 0 : 1);
 }

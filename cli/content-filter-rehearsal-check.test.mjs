@@ -37,6 +37,27 @@ describe('checkRehearsal', () => {
     expect(seen).toEqual([SESSION]);
   });
 
+  it('reports an unreachable app, not a missing session', async () => {
+    const r = await checkRehearsal({ screen: 'tv', base: 'http://x:1', fetchJson: async () => ({ status: 0, body: {} }) });
+    expect(r.checks).toEqual([{ name: 'session', verdict: 'FAIL', detail: 'app unreachable at http://x:1' }]);
+    for (const status of [204, 404, 503]) {
+      const q = await checkRehearsal({ screen: 'tv', fetchJson: async () => ({ status, body: {} }) });
+      expect(q.checks[0].detail).toBe('tv has no live session (nothing playing?)');
+    }
+  });
+
+  it('reports an unreachable app on the review fetch', async () => {
+    const fetchJson = async (p) => (p === SESSION ? { status: 200, body: snap() } : { status: 0, body: {} });
+    const r = await checkRehearsal({ screen: 'tv', base: 'http://x:1', fetchJson });
+    expect(r.checks[3]).toEqual({ name: 'review', verdict: 'FAIL', detail: 'app unreachable at http://x:1' });
+  });
+
+  it('does not print undefined for missing profile or level', async () => {
+    const { fetchJson } = stub({ [SESSION]: { status: 200, body: snap({ filter: { contentId: 'plex:123', on: true } }) }, [REVIEW]: { status: 200, body: review() } });
+    const r = await checkRehearsal({ screen: 'tv', fetchJson });
+    expect(r.checks[1].detail).toBe('on=true');
+  });
+
   it('fails when the screen reports no filter state', async () => {
     const { fetchJson } = stub({ [SESSION]: { status: 200, body: snap({ filter: undefined }) } });
     const r = await checkRehearsal({ screen: 'tv', fetchJson });
