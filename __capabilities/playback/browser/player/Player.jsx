@@ -2609,20 +2609,28 @@ const Player = forwardRef(function Player(props, ref) {
     // its live edge, with no renderer boundary or start seek, as a local
     // adoption does (PlayerBridge). The boundary refuses live by design.
     const adoptsLive = adoptedCurrent?.isLive === true || adopted.currentItem?.isLive === true;
-    const observerIds = Array.isArray(options.requiredObserverIds) ? options.requiredObserverIds : [];
+    // Which observers must ack the new renderer before its operation starts.
+    // A caller that names them (the session bridge) is taken as given; a
+    // local caller (the held card's Lower quality, the quality ladder) names
+    // none, so the Player's own subscribers count, as at the repeat restart
+    // and Stop then Play boundaries. With no observer at all the operation
+    // starts its own seek; a caller may still insist on one
+    // (`requireObserver: true`, a handoff) and then fails closed without it.
+    // Before this the operation waited for an observer nobody supplied and
+    // the 480p stream played from 0:00 (garage-tv 2026-12-01, plex:696320
+    // held at 1743.6 s).
+    const observerIds = Array.isArray(options.requiredObserverIds)
+      ? options.requiredObserverIds
+      : [...mountedOperationObserversRef.current.keys()];
     const boundaryRequest = adoptedCurrent?.contentId == null || adoptsLive ? null : {
       operationId: options.operationId ?? options.transferId,
       expectedContentId: adoptedCurrent.contentId,
       targetSeconds: adopted.position,
       autoplay: options.autoplay !== false,
       requiredObserverIds: observerIds,
-      // An adoption with no observer (a local quality change: the held card,
-      // the quality ladder) starts its own seek; one that names observers
-      // still fails closed when they are gone. Same rule as the repeat restart
-      // and Stop then Play boundaries. Without it the operation waited for an
-      // observer nobody supplied, and the 480p stream played from 0:00
-      // (garage-tv 2026-12-01, plex:696320 held at 1743.6 s).
-      requireObserver: observerIds.length > 0,
+      requireObserver: typeof options.requireObserver === 'boolean'
+        ? options.requireObserver
+        : observerIds.length > 0,
       source: 'legacy-adoption',
       target: options.reason === 'recovery-quality' ? options.target : undefined,
       format: adoptedCurrent.format,
