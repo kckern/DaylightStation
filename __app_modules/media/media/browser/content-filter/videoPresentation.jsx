@@ -10,6 +10,7 @@ import { useBumper } from './useBumper.js';
 import { previewStore, useTimingDrafts } from './preview/previewStore.js';
 import { useSurroundOverride } from "../../../../../__capabilities/playback/browser/surround-override.mjs";
 import { getDeviceFilterStore } from '../../../../../__capabilities/playback/browser/sessions/deviceFilterState.js';
+import { playableContentId } from '../../../../../__capabilities/playback/browser/sessions/playerSessionBridge.js';
 import { useClipStage } from './preview/useClipStage.jsx';
 
 /** A Set that reports every change (the unfiltered-peek ids). */
@@ -172,7 +173,8 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl: getStream
   const screenLevel = filterData?.certification?.level ?? filterData?.edl?.certification?.level ?? 'none';
   const screenPart = partFromSrc(media?.mediaUrl || media?.url || getStreamEl?.()?.currentSrc);
   const screenOn = filterEnabled && hasEdl;
-  const screenContentId = filterContentId ? (String(filterContentId).includes(':') ? String(filterContentId) : `plex:${filterContentId}`) : null;
+  // Exactly what the session bridge reports as currentItem.contentId, so the remote can match them.
+  const screenContentId = filterContentId ? playableContentId(media) : null;
   useEffect(() => {
     const store = getDeviceFilterStore();
     if (filterStatus === 'loading') return;

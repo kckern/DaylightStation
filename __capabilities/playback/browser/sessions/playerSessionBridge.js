@@ -55,6 +55,16 @@ const firstString = (...candidates) => {
   return null;
 };
 
+/** The identity the bridge reports as `currentItem.contentId` for a media object (first string wins). */
+export function playableContentId(meta, hint = null) {
+  const src = (meta && typeof meta === 'object') ? meta : null;
+  const fallback = (hint && typeof hint === 'object') ? hint : null;
+  return firstString(
+    src?.contentId, src?.assetId, src?.id, src?.plex, src?.key,
+    fallback?.contentId, fallback?.assetId, fallback?.plex, fallback?.id,
+  );
+}
+
 /**
  * Normalize legacy Player meta (the /play response shape) into a
  * contract-valid PlayableItem: { contentId, format, title?, thumbnail?,
@@ -70,10 +80,7 @@ export function normalizePlayableItem(meta, hint = null) {
   const fallback = (hint && typeof hint === 'object') ? hint : null;
   if (!src && !fallback) return null;
 
-  const contentId = firstString(
-    src?.contentId, src?.assetId, src?.id, src?.plex, src?.key,
-    fallback?.contentId, fallback?.assetId, fallback?.plex, fallback?.id,
-  );
+  const contentId = playableContentId(src, fallback);
   if (!contentId) return null;
 
   const rawFormat = src?.format ?? fallback?.format;

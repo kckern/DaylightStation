@@ -298,4 +298,22 @@ describe('screen filter state (snapshot.filter)', () => {
     unmount();
     expect(store.get()).toBeNull();
   });
+
+  it.each([
+    ['id and assetId', { id: '42', assetId: 'plex:42' }],
+    ['only plex', { plex: '42' }],
+    ['id and plex', { id: '42', plex: '42' }],
+  ])('publishes the contentId the session bridge reports (%s)', async (_n, media) => {
+    window.history.replaceState({}, '', '/');
+    const fixture = { edl: { cues: [], certification: { level: 'machine' } }, certification: { level: 'machine', ready: true }, profile: { name: 'family', categories: {}, theme: {} }, override: {} };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => fixture })));
+    const { getDeviceFilterStore } = await import('../../../../../__capabilities/playback/browser/sessions/deviceFilterState.js');
+    const { normalizePlayableItem } = await import('../../../../../__capabilities/playback/browser/sessions/playerSessionBridge.js');
+    const contract = await import('../../../../../__capabilities/playback/browser/presentation.mjs');
+    const el = document.createElement('video');
+    const { unmount } = renderHook(() => contract.useVideoPresentation({ media, isPlex: true, getMediaEl: () => el }));
+    const expected = normalizePlayableItem(media).contentId;
+    await waitFor(() => expect(getDeviceFilterStore().get()?.contentId).toBe(expected));
+    unmount();
+  });
 });

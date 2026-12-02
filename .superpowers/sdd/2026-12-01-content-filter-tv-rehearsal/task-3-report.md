@@ -9,3 +9,8 @@ contentId form: `playerSessionBridge` reports `currentItem.contentId` = first of
 
 Behaviour: no publish while status is loading (previous state stands); `set(null)` when no filterContentId or status none; on = mode.enabled && has edl.
 Concerns: none. Note a failed fetch publishes on:false level none (screen shows it is not filtering).
+
+## Fix round 1
+Changes: exported `playableContentId(meta, hint)` from `playerSessionBridge.js` (same firstString order; `normalizePlayableItem` now uses it); `videoPresentation.jsx` publishes `playableContentId(media)`, no invented `plex:` prefix; added a 3-case test (id+assetId, only plex, id+plex) asserting the published contentId equals `normalizePlayableItem(media).contentId`; moved the `snapshot.audience` doc comment back above `validateAudience` in `shapes.mjs`.
+Command: `nice npx vitest run --config tests/_infrastructure/config/vitest.config.mjs __capabilities/playback/browser/sessions shared/contracts/media __app_modules/media/media/browser/content-filter/videoPresentation.test.jsx`
+Output: Test Files 30 passed (30); Tests 412 passed (412). (Includes playerSessionBridge.test.js.)

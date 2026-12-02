@@ -77,7 +77,6 @@ export const LOCKABLE_CONTROLS = Object.freeze(['shuffle', 'repeat', 'queueEdit'
 export const AUDIENCE_ACTIVITIES = Object.freeze(['workout', 'story', 'lesson', 'game', 'video', 'music']);
 export const AUDIENCE_ROLES = Object.freeze(['rider', 'learner', 'player', 'viewer']);
 
-/** `snapshot.audience` — who is using the device (tech doc §9.2). */
 export const FILTER_LEVELS = Object.freeze(['none', 'machine', 'parent']);
 
 /** `snapshot.filter` — is the screen filtering the film it plays. */
@@ -92,6 +91,7 @@ export function validateFilterState(obj) {
   return result(e);
 }
 
+/** `snapshot.audience` — who is using the device (tech doc §9.2). */
 export function validateAudience(obj) {
   const e = [];
   if (!obj || typeof obj !== 'object') return result(['audience: not an object']);
