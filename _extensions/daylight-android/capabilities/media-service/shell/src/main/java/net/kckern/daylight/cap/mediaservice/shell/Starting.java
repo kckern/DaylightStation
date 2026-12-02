@@ -88,7 +88,14 @@ final class Starting {
     String textKind = "";
     private boolean failed;
 
+    /** How many starts were made in this process: a hand-back's pause ack plays nothing over one made since. */
+    private static final java.util.concurrent.atomic.AtomicLong MADE = new java.util.concurrent.atomic.AtomicLong();
+
+    /** The count of starts made so far (TextStage.Rules.handBackStands). */
+    static long made() { return MADE.get(); }
+
     Starting(String target, String mediaId, String title, String subtitle, String art, long askedAt) {
+        MADE.incrementAndGet();
         this.target = nz(target);
         this.mediaId = nz(mediaId);
         this.title = nz(title);

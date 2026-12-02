@@ -172,8 +172,8 @@ public class KeepRulesTest {
     @Test public void aFailedSoundIsRetriedUnderItsOwnKey() {
         String mp4Key = "track:talk:ldsgc/ldsgc202510/12", sound = mp4Key + "@" + KeepRules.SOUND_MARK;
         java.util.Set<String> failed = new java.util.HashSet<>(Collections.singletonList(sound));
-        assertEquals(sound, KeepRules.retryKey(failed, mp4Key, java.util.Arrays.asList(mp4Key, sound)));
-        assertEquals("the kept copy itself failed", mp4Key, KeepRules.retryKey(Collections.singleton(mp4Key), mp4Key, Collections.singletonList(mp4Key)));
-        assertEquals("", KeepRules.retryKey(Collections.<String>emptySet(), mp4Key, java.util.Arrays.asList(mp4Key, sound)));
+        assertEquals(sound, KeepRules.retryKey(failed, java.util.Arrays.asList(mp4Key, sound)));
+        assertEquals("the kept copy itself failed", mp4Key, KeepRules.retryKey(Collections.singleton(mp4Key), Collections.singletonList(mp4Key)));
+        assertEquals("", KeepRules.retryKey(Collections.<String>emptySet(), java.util.Arrays.asList(mp4Key, sound)));
     }
 }

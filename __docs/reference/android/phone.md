@@ -798,8 +798,11 @@ A playing screen is paused first, as a move to a screen pauses this phone, and t
 once the screen took the pause; refused or unanswered (a speaker another phone controls), nothing
 starts here and the screen's own sentence shows (`TextStage.Rules.handBackRefusal`, the
 `ScreenPlayer.commandLine` words). A paused screen's item starts here paused at its place.
+The pause can take up to `PlayBudget.SCREEN_MS`: a start the person makes here meanwhile
+stands, and the ack plays nothing over it (`TextStage.Rules.handBackStands`: the count of
+starts, `Starting.made()`, or the waiting play request changed since the hand-back).
 Telemetry `player.hand-back {kind, atMs, screenPlayed, screenPaused: taken | refused, result:
-started | refused}`. Anything else switches as before: the phone shows its own queue.
+started | refused | superseded}`. Anything else switches as before: the phone shows its own queue.
 
 **Video is the third kind** (`MediaKind.VIDEO`; the other two are `music` and `spoken`). The
 kind is read from the item's `video` extra (`NodeItems.isVideo`), never from its length or
@@ -1882,8 +1885,10 @@ admitted by `ControllerPolicy` (see "Who may connect").
   text row ahead of Plex, the first of the strongest kind: a reference match ("play Alma 32");
   else a hymn whose number the query names ("hymn 5", or "5" when the whole query is a number);
   else a row whose title, folded as home folds words ("&" is "and"), is the query ("play Blessed
-  Are the Peacemakers"). Any other text row stays after Plex's. The car shows no text; its
-  now-playing card is title and byline.
+  Are the Peacemakers"); else, below every item, a scripture book (`match.kind` `book`, "play
+  Alma") or a speaker's talks (`text:talk/speaker/…`) whose name, folded the same way, is the
+  query, played from its first item (`BrowseTree.best`). Any other text row stays after Plex's.
+  The car shows no text; its now-playing card is title and byline.
 - **A talk in the car is its sound alone.** Every resolve a car starts (a tap, both halves of
   a tap in a list, an add, a resumption, a play-from-search, Driving Radio) carries the
   payload's `talkAudio` (`PayloadMedia.resolve(..., soundOnly)`), whatever the phone's

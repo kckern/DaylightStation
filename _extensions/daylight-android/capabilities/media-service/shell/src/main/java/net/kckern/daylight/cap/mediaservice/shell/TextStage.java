@@ -222,6 +222,28 @@ final class TextStage {
             return words.isEmpty() ? "Not confirmed by " + screen : words;
         }
 
+        /**
+         * Whether the hand-back still plays when the screen's pause ack lands (up to PlayBudget.SCREEN_MS later):
+         * not when a start was made here since ({@link Starting#made()} moved, even one that already landed) or a
+         * play request waiting then is not the one waiting now. The person's own start stands.
+         */
+        static boolean handBackStands(long madeThen, String playIdThen, long madeNow, String playIdNow) {
+            return madeThen == madeNow && java.util.Objects.equals(playIdThen, playIdNow);
+        }
+
+        /**
+         * {@code text.shown} is due: the text is drawn and the sound has started, or the item is going with
+         * the text drawn and no sound yet (said then, with no msAfterSound). Said once.
+         */
+        static boolean shownDue(boolean noted, long shownAt, long soundAt, boolean leaving) {
+            return !noted && shownAt >= 0 && (soundAt >= 0 || leaving);
+        }
+
+        /** {@code text.shown}'s msAfterSound: negative when the text came first; null when no sound came. */
+        static Long msAfterSound(long shownAt, long soundAt) {
+            return soundAt < 0 ? null : shownAt - soundAt;
+        }
+
         /** Where it resumes here: exactly the screen's position; the start when the screen was at or past its end. */
         static long handBackAt(long screenPositionMs, long durationMs) {
             if (screenPositionMs <= 0 || (durationMs > 0 && screenPositionMs >= durationMs)) return 0;
@@ -629,6 +651,7 @@ final class TextStage {
      * a resume opens the text at that block with the resume line (spec 5.9).
      */
     void open(String itemId, String itemKind, long now, long startPositionMs) {
+        noteShown(true);
         cancelTimers();
         hideResumeLine();
         startingKey = "";
@@ -674,6 +697,7 @@ final class TextStage {
     void starting(String key, String itemKind, CharSequence title, CharSequence by) {
         if (key.equals(startingKey)) return;
         startingKey = key;
+        noteShown(true);
         cancelTimers();
         hideResumeLine();
         resumeFromMs = -1;
@@ -696,6 +720,7 @@ final class TextStage {
 
     /** The screen is going: no timer may fire (a closed Now playing never says the text failed). */
     void release() {
+        noteShown(true);
         cancelTimers();
         hideResumeLine();
         startingKey = "";
@@ -806,7 +831,7 @@ final class TextStage {
             }
         });
         shownAt = now;
-        noteShown();
+        noteShown(false);
     }
 
     /**
@@ -819,7 +844,10 @@ final class TextStage {
         if (itemId == null || !itemId.equals(id)) return;
         lastPositionMs = positionMs;
         lastDurationMs = durationMs;
-        if (playing && soundAt < 0) soundAt = now;
+        if (playing && soundAt < 0) {
+            soundAt = now;
+            noteShown(false);   // a text drawn before the sound is said now, msAfterSound negative
+        }
         // The starts are known whatever stage is up: a search hit plays from its block over the cover too.
         buildMarks(durationMs);
         if (visible) place(positionMs, durationMs, playing);
@@ -927,16 +955,19 @@ final class TextStage {
     }
 
     /**
-     * text.shown, once per item, when the text is drawn: msAfterSound is how long after this
-     * item's sound started (left out when the text came before the sound).
+     * text.shown, once per item: msAfterSound is how long after this item's sound started the text
+     * was drawn, negative when the text came first (said when the sound starts). {@code leaving}:
+     * the item is going (another opens, the screen closes); a text drawn with no sound yet is said
+     * then, without msAfterSound.
      */
-    private void noteShown() {
-        if (shownNoted || shownAt < 0 || model == null) return;
+    private void noteShown(boolean leaving) {
+        if (model == null || !Rules.shownDue(shownNoted, shownAt, soundAt, leaving)) return;
         shownNoted = true;
         String timing = model.source.name().toLowerCase(Locale.ROOT);
-        if (soundAt >= 0) {
+        Long afterSound = Rules.msAfterSound(shownAt, soundAt);
+        if (afterSound != null) {
             host.note("text.shown", "kind", kind, "blocks", model.blocks.size(), "timing", timing,
-                    "from", from, "msFromOpen", shownAt - openedAt, "msAfterSound", shownAt - soundAt);
+                    "from", from, "msFromOpen", shownAt - openedAt, "msAfterSound", afterSound);
         } else {
             host.note("text.shown", "kind", kind, "blocks", model.blocks.size(), "timing", timing,
                     "from", from, "msFromOpen", shownAt - openedAt);

@@ -632,6 +632,8 @@ public final class MediaServiceCapability implements Capability {
     private ExecutorService textKeeper;
     /** Track ids whose text is being kept now (a second keep of the same book asks nothing twice). */
     private final java.util.Set<String> textKeeping = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** The automatic keep over a manual one rechecks the collection's kept texts once an hour at most (B16 review). */
+    private final TextRecheck textRecheck = new TextRecheck();
 
     private synchronized ExecutorService textKeeper() {
         if (textKeeper == null) {
@@ -1389,7 +1391,8 @@ public final class MediaServiceCapability implements Capability {
         boolean auto = "keep".equals(mode) && request.optBoolean("auto", false);
         JSONObject existing = kept().tombstoned(cid) ? null : kept().get(cid);
         if (auto && existing != null && !KeptCollections.auto(existing)) {
-            keepTexts(existing.optJSONArray("tracks"));
+            // Sent at every track change while listening: the texts are asked again once an hour at most.
+            if (textRecheck.due(cid, clock.getAsLong())) keepTexts(existing.optJSONArray("tracks"));
             return new Outcome(200, keepAnswer(cid, existing.optString("title"), existing.optString("art", null),
                     existing.optJSONArray("tracks"), false, existing.optString("kind")).put("manual", true));
         }

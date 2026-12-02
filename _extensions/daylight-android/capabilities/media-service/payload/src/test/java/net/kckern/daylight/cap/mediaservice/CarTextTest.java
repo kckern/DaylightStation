@@ -190,6 +190,62 @@ public class CarTextTest {
         assertEquals("p:" + ALMA_32, search("alma 32").getString("best"));
     }
 
+    /** A speaker row as home answers 2+ talks by one speaker (match.field speaker). */
+    private static JSONObject speakerRow(String slug, String name) throws Exception {
+        JSONObject row = textRow("text:talk/speaker/" + slug, name, "talk", "name", true);
+        row.getJSONObject("metadata").getJSONObject("match").put("field", "speaker");
+        return row;
+    }
+
+    @Test public void playAlmaPlaysTheBookAheadOfPlex() throws Exception {
+        api.responses.put("search alma 50", PLEX_SONG);
+        api.responses.put("search-text alma", new JSONObject().put("items", new JSONArray()
+                .put(textRow("readalong:scripture/bom/sebom/34000", "Alma 30", "scripture", "name", false))
+                .put(textRow("text:scripture/bom/alma", "Alma", "scripture", "book", true))).toString());
+        JSONObject r = search("alma");
+        assertEquals("the book plays from its first chapter", "p:text:scripture/bom/alma", r.getString("best"));
+        assertEquals(java.util.Arrays.asList("c:text:scripture/bom/alma", "p:plex:101", "p:readalong:scripture/bom/sebom/34000"), ids(r));
+    }
+
+    @Test public void playASpeakerPlaysTheirTalksAheadOfPlex() throws Exception {
+        api.responses.put("search gary e stevenson 50", PLEX_TWO);
+        api.responses.put("search-text gary e stevenson", new JSONObject().put("items", new JSONArray()
+                .put(textRow(TALK, "A Talk", "talk", "name", false))
+                .put(speakerRow("gary-e-stevenson", "Gary E. Stevenson"))).toString());
+        JSONObject r = search("gary e stevenson");
+        assertEquals("p:text:talk/speaker/gary-e-stevenson", r.getString("best"));
+        assertEquals("c:text:talk/speaker/gary-e-stevenson", ids(r).get(0));
+    }
+
+    @Test public void anItemNamedExactlyComesBeforeABookOfThatName() throws Exception {
+        api.responses.put("search alma 50", PLEX_SONG);
+        api.responses.put("search-text alma", new JSONObject().put("items", new JSONArray()
+                .put(textRow("text:scripture/bom/alma", "Alma", "scripture", "book", true))
+                .put(textRow(TALK, "Alma", "talk", "name", false))).toString());
+        assertEquals("p:" + TALK, search("alma").getString("best"));
+        api.responses.put("search hymn 5 50", PLEX_TWO);
+        api.responses.put("search-text hymn 5", new JSONObject().put("items", new JSONArray()
+                .put(speakerRow("hymn-5", "Hymn 5"))
+                .put(textRow("singalong:hymn/5", "High on the Mountain Top", "hymn", "name", false))).toString());
+        assertEquals("a hymn's number before a speaker", "p:singalong:hymn/5", search("hymn 5").getString("best"));
+    }
+
+    @Test public void aBookOrSpeakerNotNamedExactlyStaysBehindPlex() throws Exception {
+        api.responses.put("search alma the younger 50", PLEX_SONG);
+        api.responses.put("search-text alma the younger", new JSONObject().put("items", new JSONArray()
+                .put(textRow("text:scripture/bom/alma", "Alma", "scripture", "book", true))).toString());
+        assertEquals("p:plex:101", search("alma the younger").getString("best"));
+        api.responses.put("search stevenson 50", PLEX_SONG);
+        api.responses.put("search-text stevenson", new JSONObject().put("items", new JSONArray()
+                .put(speakerRow("gary-e-stevenson", "Gary E. Stevenson"))).toString());
+        assertEquals("p:plex:101", search("stevenson").getString("best"));
+        // A container matched any other way (a conference by its name) is not moved first.
+        api.responses.put("search october 2025 50", PLEX_SONG);
+        api.responses.put("search-text october 2025", new JSONObject().put("items", new JSONArray()
+                .put(textRow(CONF, "October 2025", "talk", "name", true))).toString());
+        assertEquals("p:plex:101", search("october 2025").getString("best"));
+    }
+
     @Test public void aLateTextHalfIsDroppedAndNotHeldForTheMinute() throws Exception {
         api.responses.put("search alma 32 50", PLEX_SONG);
         api.responses.put("search-text alma 32", new JSONObject().put("items", new JSONArray()

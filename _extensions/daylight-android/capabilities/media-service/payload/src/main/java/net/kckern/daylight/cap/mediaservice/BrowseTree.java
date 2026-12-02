@@ -675,8 +675,11 @@ final class BrowseTree {
         return fromSearch(response, backend, max, null);
     }
 
-    /** How strongly a text row answers what was said: a reference, then a hymn's number, then its exact title. */
-    private static final int LEAD_REFERENCE = 3, LEAD_HYMN_NUMBER = 2, LEAD_TITLE = 1;
+    /**
+     * How strongly a text row answers what was said: a reference, then a hymn's number, then an
+     * item's exact title, then a book or a speaker named exactly (below every item).
+     */
+    private static final int LEAD_REFERENCE = 4, LEAD_HYMN_NUMBER = 3, LEAD_TITLE = 2, LEAD_NAMED_LIST = 1;
 
     /**
      * The hymn number a query names: "hymn 5", or "5" when the whole query is a number
@@ -694,8 +697,9 @@ final class BrowseTree {
      * spec 10.7): the first playable text row that answers {@code query} by name is put first, so
      * {@link #best} plays it ahead of Plex. A reference match first of all; then a hymn whose
      * number the query names; then a row whose title, folded as home folds words ("&amp;" is
-     * "and"), is the query. Any other text row keeps its place after Plex's. A null query: only
-     * a reference is put first.
+     * "and"), is the query; then a book ("play Alma") or a speaker's talks whose name, folded the
+     * same way, is the query ({@link #best} plays such a container from its first item). Any other
+     * text row keeps its place after Plex's. A null query: only a reference is put first.
      */
     static List<MediaNode> fromSearch(JSONObject response, Backend backend, int max, String query) {
         List<MediaNode> out = new ArrayList<>();
@@ -721,7 +725,7 @@ final class BrowseTree {
                 if (!container && Json.str(item, "mediaUrl").isEmpty()) continue;
                 MediaNode node = container ? new MediaNode(MediaId.container(id), title, subtitle, art, true, false)
                         : new MediaNode(MediaId.leaf(id, null), title, subtitle, art, false, true);
-                int rank = container ? 0
+                int rank = container ? (namedList(item, id, match) && !said.isEmpty() && said.equals(Lookup.foldWords(title)) ? LEAD_NAMED_LIST : 0)
                         : "reference".equals(match) ? LEAD_REFERENCE
                         : saidHymn > 0 && Lookup.hymnNumber(id) == saidHymn ? LEAD_HYMN_NUMBER
                         : !said.isEmpty() && said.equals(Lookup.foldWords(title)) ? LEAD_TITLE : 0;
@@ -748,6 +752,14 @@ final class BrowseTree {
             if (out.size() > max) out.remove(out.size() - 1);
         }
         return out;
+    }
+
+    /** A book row (match.kind book) or a speaker's talks (text:talk/speaker/…, matched by the speaker): a list a name plays. */
+    private static boolean namedList(JSONObject item, String id, String match) {
+        if ("book".equals(match)) return true;
+        JSONObject meta = item.optJSONObject("metadata");
+        JSONObject m = meta == null ? null : meta.optJSONObject("match");
+        return id.startsWith("text:talk/speaker/") || (m != null && "speaker".equals(Json.str(m, "field")));
     }
 
     /** What "play <query>" plays: the first entry, as an item (a container plays from its first item), or null. */

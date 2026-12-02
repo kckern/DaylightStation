@@ -184,7 +184,7 @@ final class KeepRules {
      * then the copy played) that is due a retry, "" for none. A talk's sound fetched beside its mp4
      * is retried under its own key; the mp4 is left as it is.
      */
-    static String retryKey(java.util.Set<String> retryDue, String playKey, java.util.List<String> keys) {
+    static String retryKey(java.util.Set<String> retryDue, java.util.List<String> keys) {
         for (String k : keys) if (k != null && retryDue.contains(k)) return k;
         return "";
     }

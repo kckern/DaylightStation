@@ -4349,6 +4349,9 @@ public class NowPlayingActivity extends Activity {
                 handBackRefused(kind, at, "Could not send that to " + name);
                 return;
             }
+            // The pause may take up to PlayBudget.SCREEN_MS: a start the person makes here meanwhile stands.
+            final long madeThen = Starting.made();
+            final String playIdThen = playId;
             io.execute(() -> {
                 JSONObject reply;
                 try {
@@ -4365,6 +4368,11 @@ public class NowPlayingActivity extends Activity {
                         return;
                     }
                     if (refusal != null) { handBackRefused(kind, at, refusal); return; }
+                    if (!TextStage.Rules.handBackStands(madeThen, playIdThen, Starting.made(), playId)) {
+                        note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", true, "screenPaused", "taken", "result", "superseded");
+                        Log.i(TAG, "hand back: not started, a start was made here while " + device + " answered");
+                        return;
+                    }
                     note("player.hand-back", "kind", kind, "atMs", at, "screenPlayed", true, "screenPaused", "taken", "result", "started");
                     playHereAt(playIdHere, title, art, longForm, kind, at, false);
                 });

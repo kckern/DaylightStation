@@ -118,4 +118,19 @@ public class ScreenTextTest {
         assertEquals("Office did not answer in time; it may still happen", TextStage.Rules.handBackRefusal(
                 new JSONObject("{\"ok\":true,\"status\":502,\"code\":\"no_answer\"}"), "Office"));
     }
+    /**
+     * The hand-back's pause is out up to PlayBudget.SCREEN_MS: a start the person makes here meanwhile (a new
+     * Starting, or a play request still waiting) stands, and the ack plays nothing over it.
+     */
+    @Test public void aStartMadeHereWhileTheScreenAnswersIsNotReplacedByTheHandBack() {
+        long then = Starting.made();
+        assertTrue("nothing started meanwhile", TextStage.Rules.handBackStands(then, null, Starting.made(), null));
+        new Starting("local", "c:plex:1", "Something else", "", "", 1_000);
+        assertFalse("a start here since", TextStage.Rules.handBackStands(then, null, Starting.made(), null));
+        // It already landed (Now playing's starting is null again): the count still says a start was made.
+        assertFalse(TextStage.Rules.handBackStands(then, null, then + 1, null));
+        assertFalse("a play request waiting", TextStage.Rules.handBackStands(then, null, then, "p:plex:9"));
+        assertFalse(TextStage.Rules.handBackStands(then, "p:plex:9", then, null));
+        assertTrue("the same request still waiting", TextStage.Rules.handBackStands(then, "p:plex:9", then, "p:plex:9"));
+    }
 }
