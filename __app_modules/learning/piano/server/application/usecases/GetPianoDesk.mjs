@@ -28,7 +28,9 @@
  * no piece recommends a third. `reviews` is the child's line across pieces: each
  * piece's queue oldest first, taken round robin (pieces by their oldest due day),
  * capped at what is left of the two. When its first entry is in a piece other than
- * the card's, `reviewPiece` is that piece, for the strip's Quick check card.
+ * the card's, `reviewPiece` is that piece, for the strip's Quick check card (its own card, beside the piece card).
+ * Only pieces the child's strip may show feed the line (`shownTo`: never one inside another learner's track). A piece
+ * whose own next step is a review marks it `next.review`.
  */
 import { learnerCertification, passageProgress, reviewsPlayedOn, REVIEWS_PER_SITTING } from '#shared/music/learnCoach.mjs';
 import { projectRecord, recordFingerprint, recordSegments } from '../coachRecordProjection.mjs';
@@ -40,6 +42,16 @@ export { practiceKeyOfScore };
 function latestActivity(record) {
   return [record?.learnCoach?.evidence?.at?.(-1)?.at, record?.learnCoach?.summary?.updatedAt, record?.updatedAt]
     .filter(Boolean).map(String).sort().at(-1) ?? '';
+}
+
+/**
+ * Whether a score may appear on `userId`'s strip: anything outside every OTHER learner's track (a track shared with this
+ * learner's own is theirs too), or their own assigned piece. The card's last rule and the review line both use it.
+ */
+function shownTo(userId, assignments) {
+  const mine = assignments.get(userId) ?? { piece: null, track: null };
+  const others = [...assignments].filter(([id, a]) => id !== userId && a.track && a.track !== mine.track).map(([, a]) => a.track);
+  return (scoreId) => scoreId === mine.piece || !others.some((track) => inTrack(scoreId, track));
 }
 
 /** A piece as the desk answers it: its own queue stays on the server (the child's review line carries it). */
@@ -113,7 +125,8 @@ export class GetPianoDesk {
       cover: this.#datastore.sheetMusicCover?.(scoreId) ?? null,
       total: projection.piece.total, silver: projection.piece.silver, gold: projection.piece.gold,
       pieceSilver: projection.piece.pieceSilver, polishReady: projection.piece.polishReady, joins: projection.piece.joins,
-      next: next ? { passageId: next.passageId, skill: next.skill, label: next.label, start: next.range.start, end: next.range.end } : null,
+      // `review`: the next step is a due review (Stage 4), so the card's badge says Quick check.
+      next: next ? { passageId: next.passageId, skill: next.skill, label: next.label, start: next.range.start, end: next.range.end, ...(next.review ? { review: true } : {}) } : null,
       nextPassageId: projection.piece.nextPassageId,
       // The day the Gold lap's Gold steps open, on the day the piece got Silver (else null): the card says so.
       goldOpensOn: projection.goldOpensOn ?? null,
@@ -172,7 +185,9 @@ export class GetPianoDesk {
   #player(userId, scoreIds, dayKey, assignments) {
     const pieces = this.#pieces(userId, scoreIds, dayKey, Infinity);
     const piece = this.#card(userId, pieces, assignments, scoreIds);
-    const reviews = reviewLine(pieces, pieces.reviewsLeft);
+    // A piece inside another learner's track is theirs: its reviews never reach this child's line (as it never takes their card).
+    const mayShow = shownTo(userId, assignments);
+    const reviews = reviewLine(pieces.filter((item) => mayShow(item.scoreId)), pieces.reviewsLeft);
     const top = reviews[0];
     const other = top && top.scoreId !== piece?.scoreId ? pieces.find((item) => item.scoreId === top.scoreId) : null;
     return { userId, name: this.#name(userId), piece: piece && strip(piece), reviews,
@@ -226,8 +241,8 @@ export class GetPianoDesk {
       const first = library().filter((id) => inTrack(id, mine.track)).sort()[0];
       if (first) return this.#fresh(userId, first);
     }
-    const others = [...assignments].filter(([id, a]) => id !== userId && a.track && a.track !== mine.track).map(([, a]) => a.track);
-    return pieces.find((piece) => !others.some((track) => inTrack(piece.scoreId, track))) ?? null;
+    const mayShow = shownTo(userId, assignments);
+    return pieces.find((piece) => mayShow(piece.scoreId)) ?? null;
   }
 
   /** Only older records need the library walk: coached ones name their score. Walked at most once per call. */

@@ -48,6 +48,13 @@ export default function useLearnCoach({ plan, legacy = {} }) {
   const [client] = useState(() => createLearnCoachClient({ request, storage: safeStorage(), logger, dayKey,
     onChange: (changedScope, value) => { if (coachScopeKey(changedScope) === scopeRef.current) setSnapshot({ ...value, key: coachScopeKey(changedScope) }); } }));
   useEffect(() => { client.load(scope, plan); }, [client, key, plan, scope]);
+  // Back into view, the load is asked again: reviews played meanwhile in other pieces (`reviewsToday`) count against today's cap,
+  // and the saved state may have moved on another screen.
+  useEffect(() => {
+    const visible = () => { if (globalThis.document?.visibilityState !== 'hidden') client.load(scope, plan); };
+    globalThis.document?.addEventListener?.('visibilitychange', visible);
+    return () => globalThis.document?.removeEventListener?.('visibilitychange', visible);
+  }, [client, plan, scope]);
   useEffect(() => {
     const reconnect = () => { client.retry(scope).catch(() => {}); };
     globalThis.addEventListener?.('online', reconnect);

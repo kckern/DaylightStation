@@ -126,6 +126,19 @@ describe('the household cap across pieces (Stage 5)', () => {
     await flush();
     return result.current.projection.dueReviews.map((task) => task.passageId);
   };
+  it('a page that comes back into view asks again how many reviews were played elsewhere today', async () => {
+    h.states.set('learner4', certified());h.reviewsToday = null;
+    const { result } = renderHook(() => useLearnCoach({ plan: older }));
+    await flush();
+    const loads = () => h.calls.filter((call) => call.method === 'GET').length;
+    const before = loads();
+    expect(result.current.projection.dueReviews.length).toBe(1);
+    h.reviewsToday = { dayKey: result.current.dayKey, elsewhere: 2 };
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await flush();
+    expect(loads()).toBe(before + 1);
+    expect(result.current.projection.dueReviews).toEqual([]);
+  });
   it('two reviews played today in other pieces leave this piece none; on another day they do not count', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

@@ -545,6 +545,12 @@ describe('Silver bar words', () => {
     let state; for (let i = 0; i < 5; i += 1) state = fail(state, `f${i}`);
     expect(coachFeedback(taken(0.96), review, { bar: barFor(state) })).toMatchObject({ title: 'Still sharp!', reason: 'still-sharp' });
     expect(coachFeedback(taken(0.96), review, { bar: barFor(undefined) }).reason).not.toBe('still-sharp');
+    // A close review take gets the review's words, never the Silver check's.
+    expect(coachFeedback(taken(0.96), review, { bar: barFor(undefined) })).toMatchObject({ title: 'Almost: one more clean run keeps it sharp', reason: 'review-close' });
+    let five; for (let i = 0; i < 5; i += 1) five = fail(five, `g${i}`);
+    const used = { ...five, silverBar: { a: { clean: 0, allowed: 1, lastDay: '2026-12-01' } } };
+    expect(coachFeedback(taken(0.96), check, { bar: barFor(used) }).reason).toBe('silver-close');
+    expect(coachFeedback(taken(0.96), review, { bar: barFor(used) }).reason).toBe('review-close');
     expect(coachFeedback(taken(1), review, { bar: barFor(undefined) }).reason).toBe('still-sharp');
   });
   it('asks for a clean check to open Gold when Silver was earned under an older bar', () => {

@@ -429,6 +429,23 @@ describe('the review line across pieces', () => {
     const sameFirst = deskFor({ kid: [{ scoreKey: practiceKeyOfScore(FIRST), record: recordOf(firstState()) }] }, { ids: [FIRST], sheetmusic }).execute().players[0];
     assert.equal(sameFirst.reviewPiece, null);
     assert.equal(sameFirst.piece.next.passageId, sameFirst.reviews[0].passageId);
+    // Its card says so: the desk marks a next step that is a review.
+    assert.equal(sameFirst.piece.next.review, true);
+  });
+
+  it('a piece in another learner\'s track never reaches this child\'s review line (I-C)', () => {
+    const TRACKED = 'files:docs/sheet-music/their-track/second.mxl';
+    const byUser = { kid: [{ scoreKey: practiceKeyOfScore(FIRST), record: recordOf(firstState()) },
+      { scoreKey: practiceKeyOfScore(TRACKED), record: recordOf(stateOf(TRACKED, ['2026-11-10', '2026-11-11'])) }], sibling: [] };
+    const withTracks = { ...sheetmusic, learners: { sibling: { collection: 'files:docs/sheet-music/their-track' } } };
+    const player = deskFor(byUser, { ids: [FIRST, TRACKED], sheetmusic: withTracks }).execute().players.find((p) => p.userId === 'kid');
+    assert.equal(player.piece.scoreId, FIRST);
+    assert.ok(player.reviews.length > 0);
+    assert.ok(player.reviews.every((r) => r.scoreId === FIRST));
+    assert.equal(player.reviewPiece, null);
+    // The sibling's own line may hold it: the track is theirs.
+    const own = deskFor({ ...byUser, sibling: byUser.kid, kid: [] }, { ids: [FIRST, TRACKED], sheetmusic: withTracks }).execute().players.find((p) => p.userId === 'sibling');
+    assert.ok(own.reviews.some((r) => r.scoreId === TRACKED));
   });
 
   it('carries each passage\'s due flag, for the dull coin', () => {

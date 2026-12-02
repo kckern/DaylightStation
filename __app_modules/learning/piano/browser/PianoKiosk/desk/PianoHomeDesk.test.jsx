@@ -534,7 +534,7 @@ describe('due reviews on the strip (Stage 5)', () => {
     expect(coins[0].querySelector('circle').getAttribute('fill')).not.toBe(card.querySelector('.piano-desk__count svg circle').getAttribute('fill'));
   });
 
-  it('shows Quick check on the piece with the review in it, and opens that passage', async () => {
+  it('shows Quick check as its own card first, opens that passage, and keeps the child\'s piece card on its tab', async () => {
     h.desk = { players: [{ userId: 'kid', name: 'Kid', piece, reviews: [other.review], reviewPiece: other }] };
     const { onOpenPassage } = mount();
     const card = await screen.findByRole('button', { name: 'Kid: Quick check: Jesu Joy' });
@@ -544,6 +544,22 @@ describe('due reviews on the strip (Stage 5)', () => {
     fireEvent.click(card);
     expect(onOpenPassage).toHaveBeenCalledWith('kid', other.scoreId, 'x');
     expect(h.logs.find((log) => log.event === 'piano.desk.open-review')?.data).toEqual({ userId: 'kid', scoreId: other.scoreId, passageId: 'x' });
+    // The child's own piece is one tap away, unchanged.
+    fireEvent.click(screen.getByRole('button', { name: 'Kid: Sheet music' }));
+    const own = await screen.findByRole('button', { name: 'Kid: 1 of 3 Bronze' });
+    expect(own.querySelector('.piano-desk__badge').textContent).not.toBe('Quick check');
   });
+
+  it('a Quick check of a join names the join\'s bars and opens Learn on the join (I-A)', async () => {
+    const join = { ...other, review: { ...other.review, passageId: 'join:x:y', start: 0, end: 7 } };
+    h.desk = { players: [{ userId: 'kid', name: 'Kid', piece, reviews: [join.review], reviewPiece: join }] };
+    const { onOpenPassage } = mount();
+    const card = await screen.findByRole('button', { name: 'Kid: Quick check: Jesu Joy' });
+    expect(card.querySelector('.piano-desk__step').textContent).toBe('Bars 1–8');
+    expect(card.querySelector('.piano-desk__map [data-current]')).not.toBeNull();
+    fireEvent.click(card);
+    expect(onOpenPassage).toHaveBeenCalledWith('kid', other.scoreId, 'join:x:y');
+  });
+
 });
 

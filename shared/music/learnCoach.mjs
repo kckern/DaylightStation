@@ -1249,6 +1249,11 @@ export function coachFeedback(result, task, { barLabel = defaultBarLabel, bar = 
   if (sharp) return {
     title: 'Still sharp!', detail: `You can still play ${lowerFirst(barLabel(task.range.start, task.range.end))}.`, reason: 'still-sharp',
   };
+  // A review check played whole but not clean enough to stay sharp: the review's own words, never the Silver check's.
+  if (task.review && task.reason === 'freshness' && task.assist === 'none'
+    && Number.isFinite(result?.criteria?.completeness) && result.criteria.completeness >= (bar?.completeness ?? task.criteria.completeness) - BAR_EPSILON) return {
+    title: 'Almost: one more clean run keeps it sharp', detail: 'Play it once more with no wrong notes.', reason: 'review-close',
+  };
   if (task.assist === 'none') {
     const bars = lowerFirst(barLabel(task.range.start, task.range.end));
     // `bar` is the unit's Silver bar before this take (`silverBarProgress`): a pass is a take the bar counts, and one

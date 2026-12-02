@@ -111,12 +111,25 @@ draws its coin **dull** on the passage map, the same dulled metal as the Learn r
 A child's due reviews are one line across their pieces (`players[].reviews`): each piece's queue oldest due day first,
 the pieces in order of their oldest due day, taken one from each in turn (round robin, `reviewLine` in
 `GetPianoDesk.mjs`), at most the household day's **two in total**, less the reviews already played today in any piece.
-When the first one is in a piece other than the card's, the piece slot shows that piece as a **Quick check** card
-(`players[].reviewPiece`, the piece with its `review`): the same card, badge **Quick check**, the review's bars and the
-review's step words (`Play it on your own`), named `Ada: Quick check: <title>` for a screen reader. A tap opens that
-piece on the review passage (`piano.desk.open-review`, info, `{ userId, scoreId, passageId }`). When the first review
-is in the card's own piece the card needs nothing more: its `next` already is the review. Once the review is played or
-skipped the line moves on, and with none left the child's own piece is back.
+Only the pieces the child's strip may show feed it: a piece inside another learner's track (`sheetmusic.learners.<id>.collection`)
+is theirs and never reaches this child's line, the same rule as the card (`shownTo`).
+
+When the first one is in a piece other than the card's, it is a **Quick check card of its own** (`players[].reviewPiece`,
+the piece with its `review`; `kind: 'review'` in `deskModel.js`), **beside** the child's piece card, which is unchanged (an
+assigned **Start here** piece included). It leads the child's cards with the latest card's time, so it is the one shown
+until the child picks another; the piece card is one tab (a tick icon heads the Quick check's tab) or one swipe away. It
+draws like a piece card: badge **Quick check**, the review's own bars (from `review.start`/`end`, so a join's span is named
+even though the desk's passages are passages only), the review's step words (`Play it on your own`), named
+`<name>: Quick check: <title>` for a screen reader. A tap opens that piece on the **reviewed unit itself**
+(`review.passageId`, a join included; Learn opens a unit with a due review on its review), logged `piano.desk.open-review`
+(info, `{ userId, scoreId, passageId }`). The map rings the reviewed passage, or for a join the passage it starts on.
+
+When the first review is in the card's own piece the piece card carries it: its `next` is the review, marked
+`next.review: true`, so the badge says **Quick check**, the bars are the review's, and a tap opens that unit. Once the
+review is played or skipped the line moves on, and with none left the Quick check card goes.
+
+The desk counts the day's reviews from the practice records it already reads for the cards (no extra reads). The
+kiosk's own count, and its offline limit, are in [sheet-music-player.md](sheet-music-player.md#review-due-units-first-at-most-two-a-day).
 
 Tapping a card also makes that child the current player (owner-requested 2026-07-28).
 Choosing a player otherwise stays in the "Who's playing" modal. A child with neither

@@ -2697,7 +2697,12 @@ pieces**: `projectCoach({ reviewedElsewhere })` subtracts the reviews played tod
 that count with the coach state it loads (`GET …/practice/:scoreKey/coach` answers `reviewsToday: { dayKey, elsewhere }`,
 from every other practice record; `reviewedElsewhereOn` counts it only while the household day still matches, and null,
 when the server has no timezone or cannot list the records, means a per-piece cap); the home desk counts it from every
-record itself. So a third review is never recommended after two in other pieces. With the rollout spread of old coins
+record itself. So a third review is never recommended after two in other pieces. The kiosk loads the count again
+whenever the page comes back into view (`useLearnCoach`, `visibilitychange`), so reviews played on another screen
+meanwhile count. Known limits: a take still waiting in the kiosk's offline outbox has not reached the server, so other
+screens (and this one after a reload) do not count it until it is saved, and with the server unreachable the cap is per
+piece. Each coach `GET` reads every practice record of the learner once to count (`#reviewsToday`), a cost that grows
+with the number of pieces the learner has opened. With the rollout spread of old coins
 over seven days, no sitting gets more.
 Each entry is the unit's proof task flagged `review: true, reason: 'freshness'`, with the same key as the step:
 
@@ -2731,7 +2736,8 @@ board's Review on the current unit) plays the review again, never Silver practic
 **Go for Gold** keeps the Gold lane through the day's warm-up: the step after the warm-up is the Gold step, not the
 review. On the day a piece got Silver, a due unit still opens on its review, ahead of the Silver practice that day
 otherwise opens on; only a Silver replay the child chose comes first.
-(`coachFeedback` reason `still-sharp`), with no coin, no ceremony and no chime.
+(`coachFeedback` reason `still-sharp`), with no coin, no ceremony and no chime. A review check played whole but not clean
+enough for the bar says **Almost: one more clean run keeps it sharp** (`review-close`), never the Silver check's words.
 
 **A miss** lapses a due unit (level 0, due tomorrow, one more lapse; the coin stays) and the normal recovery follows
 on the second miss: a Gold unit's score-tempo review steps back to **Without the beat** (R1, a notes miss) or the slower

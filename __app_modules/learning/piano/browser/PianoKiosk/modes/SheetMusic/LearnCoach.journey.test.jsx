@@ -197,12 +197,15 @@ describe('real Learn journey',()=>{
   const{page,f,errors}=await open();try{
    await openStep(page,'On your own');await playFree(page,cleanTake);
    // A one-passage piece: its Bronze is the whole piece played through, so the curtain says Piece Silver and the rail turns with it.
-   await curtain(page,'Piece Silver!').waitFor({timeout:15000});await page.waitForTimeout(2600);await page.screenshot({path:path.join(ARTIFACTS,'silver-earned.png')});
+   // Wait for the held verdict itself (solid), not a fixed time: under load the curtain's animation runs late.
+   await curtain(page,'Piece Silver!').waitFor({timeout:15000});
+   await expect.poll(()=>page.locator('.gate-ceremony__verdict').evaluate((el)=>getComputedStyle(el).opacity),{timeout:5000}).toBe('1');
+   await page.screenshot({path:path.join(ARTIFACTS,'silver-earned.png')});
    expect(await page.getByRole('status',{name:'You played the whole piece!'}).count()).toBe(1);expect(await page.locator('.gate-ceremony__mark .coin-icon[data-metal="silver"]').count()).toBe(1);
    expect(await page.locator('.rep-card').count()).toBe(0);
-   expect(await page.locator('.piano-passage-path__token[data-state="silver"][data-flip="silver"]').count()).toBe(1);
+   await expect.poll(()=>page.locator('.piano-passage-path__token[data-state="silver"][data-flip="silver"]').count(),{timeout:5000}).toBe(1);
    // The verdict is solid while it is held: nothing on the curtain is see-through.
-   expect(await page.locator('.gate-ceremony__verdict').evaluate((el)=>getComputedStyle(el).opacity)).toBe('1');
+   await expect.poll(()=>page.locator('.gate-ceremony__verdict').evaluate((el)=>getComputedStyle(el).opacity),{timeout:5000}).toBe('1');
    // The curtain parts onto what is next, then hands back to the score.
    expect(await page.locator('.gate-ceremony__behind').innerText()).toMatch(/Next\s+Go for Gold/i);
    // Back on the score (the drill screen's path names the same task, so wait for the drill to go first).
