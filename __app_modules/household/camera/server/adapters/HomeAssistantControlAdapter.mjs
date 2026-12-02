@@ -61,7 +61,7 @@ export class HomeAssistantControlAdapter {
   /**
    * List available controls for a camera.
    * @param {string} cameraId
-   * @returns {Promise<{ id: string, type: string, label: string, state: string }[]>}
+   * @returns {Promise<{ id: string, type: string, label: string, name: string, state: string, lastChanged: string|null }[]>}
    */
   async listControls(cameraId) {
     const controls = this.#cameraControls.get(cameraId);
@@ -75,7 +75,11 @@ export class HomeAssistantControlAdapter {
           id: ctrl.id,
           type: ctrl.type,
           label: ctrl.label,
+          // The device's own name (for words like "The garage light didn't turn on") and the
+          // report stamp the browser's settle rule reads freshness from.
+          name: haState?.attributes?.friendly_name || ctrl.label,
           state: haState?.state || 'unknown',
+          lastChanged: haState?.lastChanged || null,
         });
       } catch (err) {
         this.#logger.warn?.('camera.controls.stateError', { cameraId, control: ctrl.id, error: err.message });

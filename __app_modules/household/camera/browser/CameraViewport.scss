@@ -244,6 +244,18 @@
     &--siren.confirming { background: rgba(220,38,38,0.3); border-color: rgba(220,38,38,0.5); animation: pulse-red 0.5s infinite alternate; }
   }
 
+  &__control { display: flex; align-items: center; gap: 8px; }
+  &__control-btn.pending { border-style: dashed; }
+  &__pending-label {
+    position: absolute;
+    left: 48px;
+    white-space: nowrap;
+    font-size: 11px;
+    color: #e5e7eb;
+    font-weight: 500;
+  }
+  &__control-words { white-space: nowrap; font-size: 11px; color: #e5e7eb; font-weight: 500; }
+
   &__confirm-label {
     position: absolute;
     left: 48px;

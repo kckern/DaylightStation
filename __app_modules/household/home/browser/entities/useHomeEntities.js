@@ -2,15 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVisibleRefresh } from '@/lib/hooks/useVisibleRefresh.js';
 import { invalidateApiResources, useApiResource } from '@/lib/hooks/useApiResource.js';
 import { DaylightAPI } from '@/lib/api.mjs';
+import { createSettle } from '@shared-contracts/intent/settle.mjs';
+import { deviceWords } from '@shared-contracts/intent/deviceWords.mjs';
 import homeLogger from '../homeLogger.js';
 
 const PATH = 'api/v1/home-dashboard/entities';
 const REFRESH_MS = 10_000;
 const READ_TIMEOUT_MS = 25_000;
-// How long a toggle's expected state is shown without the platform agreeing.
-// Zigbee/MQTT state lags the service call; a poll already in flight when the
-// switch was tapped answers with the old state.
-const PENDING_MS = 5_000;
+// How long a toggle's expected state is shown without the platform agreeing, before the
+// switch falls back to the actual with words. Zigbee/MQTT state lags the service call.
+const PENDING_MS = 15_000;
 
 const logger = homeLogger.child({ component: 'home-entities' });
 
@@ -26,44 +27,41 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
   const { data, loading, error, reload, revalidating, poll } = useApiResource(active ? PATH : null, {
     label: 'home entities', logger, swr: true, timeoutMs: READ_TIMEOUT_MS,
   });
-  // A null deadline represents a command whose acknowledgement is still pending.
-  const [pending, setPending] = useState({});
+  // One settle per entity (the shared rule): the switch shows the intent until a fresh reading
+  // agrees; past the window it shows the actual with plain words for a few seconds.
+  const settles = useRef(new Map());
+  const [tick, setTick] = useState(0);
+  const bump = useCallback(() => setTick(n => n + 1), []);
   const submitting = useRef(new Set());
   const [roomCommands, setRoomCommands] = useState({});
 
   useVisibleRefresh({ active, intervalMs: refreshMs, reload, poll });
 
-  // A reading retires a guess only when it agrees with it; a guess that the
-  // platform never confirms expires, and the real state shows.
-  useEffect(() => {
-    if (!data) return;
-    setPending((current) => {
-      const ids = Object.keys(current);
-      if (!ids.length) return current;
-      const byId = new Map((data.entities || []).map((e) => [e.id, e]));
-      const now = Date.now();
-      const next = {};
-      for (const id of ids) {
-        const reading = byId.get(id);
-        const intent = current[id];
-        if (intent.until != null && (reading?.stateClass === intent.expected || now >= intent.until)) continue;
-        next[id] = intent;
-      }
-      return next;
-    });
-  }, [data]);
+  const settleFor = (id) => {
+    if (!settles.current.has(id)) settles.current.set(id, createSettle({ timeoutMs: PENDING_MS }));
+    return settles.current.get(id);
+  };
 
-  // Expire guesses even when no poll lands (tab hidden, platform slow).
+  // A reading stamped with the entity's own last_changed. A reading that already equals the
+  // target closes at once (HA never moves last_changed for an entity already there).
   useEffect(() => {
-    const deadlines = Object.values(pending).map(intent => intent.until).filter(until => until != null);
-    if (!deadlines.length) return;
-    const soonest = Math.min(...deadlines);
-    const timer = setTimeout(() => {
-      const now = Date.now();
-      setPending(current => Object.fromEntries(Object.entries(current).filter(([, intent]) => intent.until == null || intent.until > now)));
-    }, Math.max(0, soonest - Date.now()) + 50);
-    return () => clearTimeout(timer);
-  }, [pending]);
+    if (!data?.entities) return;
+    const byId = new Map(data.entities.map((e) => [e.id, e]));
+    for (const [id, settle] of settles.current) {
+      const reading = byId.get(id);
+      if (!reading) continue;
+      settle.reading({ value: reading.stateClass, startedAt: Date.parse(reading.lastChanged) });
+    }
+    bump();
+  }, [data, bump]);
+
+  // Evaluate the window and the words' lifetime even when no poll lands.
+  const live = [...settles.current.values()].some((s) => s.view().phase !== 'idle');
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(bump, 1000);
+    return () => clearInterval(timer);
+  }, [live, bump]);
 
   useEffect(() => {
     if (!data) return;
@@ -74,27 +72,37 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
 
   const toggle = useCallback(async (entity) => {
     const id = entity.id;
-    if (entity.pending || submitting.current.has(id)) return false;
+    // The target comes from what the switch shows (the intent while one is open).
+    const target = entity.stateClass === 'on' ? 'off' : 'on';
+    const settle = settleFor(id);
+    const open = settle.view();
+    if (open.phase === 'pending' && open.target === target) return true; // same target: no re-send
     submitting.current.add(id);
-    const expected = entity.stateClass === 'on' ? 'off' : 'on';
-    setPending(current => ({ ...current, [id]: { expected, until: null } }));
-    logger.info('home.entities.toggle', { entityId: id, from: entity.stateClass, to: expected });
+    const token = settle.open(target, {
+      matches: (t, actual) => actual === t,
+      words: (t, _actual, reason) => deviceWords(entity.name, t, reason),
+      staleMayClose: true,
+    });
+    bump();
+    logger.info('home.entities.toggle', { entityId: id, from: entity.stateClass, to: target });
     try {
       // An explicit target, not 'toggle': a change someone else made between
-      // render and tap must not be inverted.
-      await DaylightAPI('api/v1/home-dashboard/toggle', { entityId: id, desiredState: expected }, 'POST');
-      const until = Date.now() + PENDING_MS;
-      setPending(current => ({ ...current, [id]: { expected, until } }));
+      // render and tap must not be inverted. The command time stamps the accept: HA may
+      // change the entity before the response comes back.
+      const sentAt = Date.now();
+      await DaylightAPI('api/v1/home-dashboard/toggle', { entityId: id, desiredState: target }, 'POST');
+      settle.accepted(token, sentAt);
       return true;
     } catch (err) {
       logger.warn('home.entities.toggle.failed', { entityId: id, error: err.message });
-      setPending(current => { const next = { ...current }; delete next[id]; return next; });
+      if (settle.view().token === token) settle.reset();
       return false;
     } finally {
       submitting.current.delete(id);
+      bump();
       invalidateApiResources(path => path === PATH);
     }
-  }, []);
+  }, [bump]);
 
   /** Turn off every entity given (a room's lit lamps); one request each, together. */
   const turnOff = useCallback(async (roomId, list) => {
@@ -130,9 +138,14 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
     });
   }, [data]);
 
-  const entities = useMemo(() => (data?.entities || []).map((e) => (
-    pending[e.id] ? { ...e, stateClass: pending[e.id].expected, state: pending[e.id].expected, pending: true } : e
-  )), [data, pending]);
+  // The 1 s tick (and each reading or tap) re-reads the settles.
+  const entities = useMemo(() => (data?.entities || []).map((e) => {
+    const settle = settles.current.get(e.id);
+    const view = settle?.view();
+    if (view?.phase === 'pending') return { ...e, stateClass: view.target, state: view.target, pending: true };
+    if (view?.phase === 'contradicted') return { ...e, intentWords: view.words };
+    return e;
+  }), [data, tick]);
 
   return {
     entities,

@@ -23,14 +23,11 @@ export function EntitySwitch({ entity, onToggle, size }) {
         checked={checked}
         size={size}
         aria-label={`${entity.name}: turn ${checked ? 'off' : 'on'}`}
-        aria-disabled={pending || undefined}
-        data-disabled={pending || undefined}
-        onClick={event => {
-          // Keep the switch focusable without allowing another native toggle.
-          if (pending) event.preventDefault();
-        }}
+        aria-busy={pending || undefined}
+        data-pending={pending || undefined}
         onChange={async () => {
-          if (pending) return;
+          // A press while the last is pending is the opposite of what the switch shows, so
+          // it supersedes the earlier command; the switch is never disabled as the pending cue.
           setFailure(null);
           const target = checked ? 'off' : 'on';
           const action = `turn ${target}`;
@@ -40,6 +37,7 @@ export function EntitySwitch({ entity, onToggle, size }) {
           }
         }}
       />
+      {entity.intentWords && <Text size="xs" className="home-entity-switch__error" role="status">{entity.intentWords}</Text>}
       {failureMessage && <Text size="xs" className="home-entity-switch__error" role="alert">{failureMessage}</Text>}
     </div>
   );

@@ -245,7 +245,7 @@ describe('HomeApp — Rooms', () => {
     expect(apiMock).toHaveBeenCalledWith('api/v1/home-dashboard/toggle', { entityId: 'light.kitchen_table', desiredState: 'off' }, 'POST');
   });
 
-  it('holds the new switch position while the platform has not caught up, and blocks a second tap', async () => {
+  it('holds the new switch position while the platform has not caught up; a second tap supersedes', async () => {
     let entitiesCalls = 0;
     routeApi();
     const routed = apiMock.getMockImplementation();
@@ -262,12 +262,15 @@ describe('HomeApp — Rooms', () => {
     await waitFor(() => expect(entitiesCalls).toBeGreaterThan(1));
     const sw = screen.getByLabelText('Kitchen light: turn on');
     expect(sw.checked).toBe(false);
-    expect(sw).toHaveAttribute('aria-disabled', 'true');
+    expect(sw).toHaveAttribute('aria-busy', 'true');
+    expect(sw).not.toHaveAttribute('aria-disabled');
     fireEvent.click(sw);
-    expect(apiMock.mock.calls.filter(([p]) => p.includes('toggle'))).toHaveLength(1);
+    const sent = apiMock.mock.calls.filter(([p]) => p.includes('toggle'));
+    expect(sent).toHaveLength(2);
+    expect(sent[1][1]).toMatchObject({ desiredState: 'on' });
   });
 
-  it('keeps a slow switch unavailable and starts the confirmation deadline after acknowledgement', async () => {
+  it('keeps a slow switch pending, never flips it back silently, and names the device when the window ends', async () => {
     let acknowledge;
     const pending = new Promise(resolve => { acknowledge = resolve; });
     const routed = apiMock.getMockImplementation();
@@ -277,20 +280,20 @@ describe('HomeApp — Rooms', () => {
     openView('Rooms');
     fireEvent.click(document.querySelector('[data-room-id="kitchen"] .home-room__row'));
 
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
       fireEvent.click(screen.getByLabelText('Kitchen light: turn off'));
       await act(async () => vi.advanceTimersByTimeAsync(6000));
       const switched = screen.getByLabelText('Kitchen light: turn on');
-      expect(switched).toHaveAttribute('aria-disabled', 'true');
-      fireEvent.click(switched);
-      expect(apiMock.mock.calls.filter(([path]) => path.endsWith('/toggle'))).toHaveLength(1);
+      expect(switched).toHaveAttribute('aria-busy', 'true');
+      expect(switched).not.toHaveAttribute('aria-disabled');
 
       await act(async () => { acknowledge({ ok: true }); });
-      await act(async () => vi.advanceTimersByTimeAsync(4999));
-      expect(switched).toHaveAttribute('aria-disabled', 'true');
-      await act(async () => vi.advanceTimersByTimeAsync(101));
-      expect(screen.getByLabelText('Kitchen light: turn off')).not.toHaveAttribute('aria-disabled');
+      await act(async () => vi.advanceTimersByTimeAsync(5000)); // 11 s in: past the old 5 s drop
+      expect(screen.getByLabelText('Kitchen light: turn on')).toHaveAttribute('aria-busy', 'true');
+      await act(async () => vi.advanceTimersByTimeAsync(5000)); // 16 s: the 15 s window is over
+      expect(screen.getByLabelText('Kitchen light: turn off')).not.toHaveAttribute('aria-busy');
+      expect(screen.getByText("The kitchen light didn't turn off")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

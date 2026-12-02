@@ -59,7 +59,6 @@ export function EntityRow({ entity, sub = null, value, name, plain = false, cont
           <UnstyledButton
             className="home-textaction"
             onClick={() => onToggle?.(entity)}
-            disabled={Boolean(entity.pending)}
             aria-label={`${entity.name}: turn off`}
           >
             Off
