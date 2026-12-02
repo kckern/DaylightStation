@@ -315,4 +315,107 @@ public class LookupTest {
         for (int i = 0; i < video.length(); i++) titles.add(video.getJSONObject(i).getString("title"));
         assertEquals(Arrays.asList("Movies", "TV Shows", "Fitness", "Lectures", "Zebra Films"), titles);
     }
+
+    // ── text kinds (readalong spec 10.1 to 10.3) ──
+
+    private static JSONObject groupNamed(JSONObject body, String key) throws Exception {
+        JSONArray groups = body.getJSONArray("groups");
+        for (int g = 0; g < groups.length(); g++) if (key.equals(groups.getJSONObject(g).getString("key"))) return groups.getJSONObject(g);
+        return null;
+    }
+
+    @Test public void textKindDecidesBeforeTheMediaType() throws Exception {
+        assertEquals("chapter", Lookup.kindOf(new JSONObject("{\"mediaType\":\"audio\",\"mediaUrl\":\"/s\",\"metadata\":{\"textKind\":\"scripture\"}}"), KINDS));
+        assertEquals("verse", Lookup.kindOf(new JSONObject("{\"mediaType\":\"audio\",\"mediaUrl\":\"/s\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"reference\",\"verse\":\"21\"}}}"), KINDS));
+        assertEquals("lecture", Lookup.kindOf(new JSONObject("{\"mediaType\":\"video\",\"mediaUrl\":\"/t.mp4\",\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}"), KINDS));
+        assertEquals("hymn", Lookup.kindOf(new JSONObject("{\"mediaType\":\"audio\",\"mediaUrl\":\"/h\",\"metadata\":{\"textKind\":\"hymn\"}}"), KINDS));
+        assertEquals("poem", Lookup.kindOf(new JSONObject("{\"mediaType\":\"audio\",\"mediaUrl\":\"/p\",\"metadata\":{\"textKind\":\"poem\"}}"), KINDS));
+        assertNull(Lookup.kindOf(new JSONObject("{\"mediaType\":\"video\",\"mediaUrl\":\"/f.mp4\",\"metadata\":{}}"), KINDS));
+        // A text item with nothing to play is not offered.
+        assertNull(Lookup.kindOf(new JSONObject("{\"mediaType\":\"audio\",\"metadata\":{\"textKind\":\"hymn\"}}"), KINDS));
+    }
+
+    /** Home's book row and speaker row are containers: a scripture book's page and a speaker's list. */
+    @Test public void aBookAndASpeakerAreContainers() throws Exception {
+        assertEquals("scripture-book", Lookup.kindOf(new JSONObject("{\"id\":\"text:scripture/bom/alma\",\"itemType\":\"container\",\"type\":\"book\","
+                + "\"metadata\":{\"type\":\"book\",\"textKind\":\"scripture\",\"chapters\":63,\"match\":{\"kind\":\"book\"}}}"), KINDS));
+        assertEquals("speaker", Lookup.kindOf(new JSONObject("{\"id\":\"text:talk/speaker/gary-e-stevenson\",\"itemType\":\"container\",\"type\":\"speaker\","
+                + "\"metadata\":{\"type\":\"speaker\",\"textKind\":\"talk\",\"talks\":2,\"match\":{\"kind\":\"name\",\"field\":\"speaker\"}}}"), KINDS));
+        assertEquals("talks", Lookup.groupOfKind("speaker"));
+    }
+
+    @Test public void textGroupsSitBetweenTalksAndAlbums() {
+        assertEquals("scripture", Lookup.groupOfKind("chapter"));
+        assertEquals("scripture", Lookup.groupOfKind("verse"));
+        assertEquals("scripture", Lookup.groupOfKind("scripture-book"));
+        assertEquals("hymns", Lookup.groupOfKind("hymn"));
+        assertEquals("hymns", Lookup.groupOfKind("poem"));
+        java.util.List<String> g = Arrays.asList(Lookup.GROUPS);
+        assertTrue(g.indexOf("talks") < g.indexOf("scripture") && g.indexOf("scripture") < g.indexOf("hymns") && g.indexOf("hymns") < g.indexOf("albums"));
+        assertEquals("Scripture", Lookup.GROUP_TITLES[g.indexOf("scripture")]);
+        assertEquals("Hymns and poems", Lookup.GROUP_TITLES[g.indexOf("hymns")]);
+    }
+
+    @Test public void aReferenceGoesAboveTheGroupsAndIsNotRepeated() throws Exception {
+        JSONObject found = new JSONObject("{\"items\":[" +
+            "{\"id\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"mediaType\":\"audio\",\"mediaUrl\":\"/a\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"reference\"}}}," +
+            "{\"id\":\"readalong:scripture/bom/sebom/34584\",\"title\":\"Alma 33\",\"mediaType\":\"audio\",\"mediaUrl\":\"/b\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"book\"}}}]}");
+        JSONObject body = Lookup.groups(found, null, 5, KINDS, "phone", null);
+        JSONObject ref = body.getJSONObject("reference");
+        assertEquals("readalong:scripture/bom/sebom/34541", ref.getString("contentId"));
+        assertEquals("p:readalong:scripture/bom/sebom/34541", ref.getString("id"));
+        assertEquals("chapter", ref.getString("kind"));
+        JSONObject scripture = groupNamed(body, "scripture");
+        assertEquals(1, scripture.getJSONArray("items").length());
+        assertEquals("Alma 33", scripture.getJSONArray("items").getJSONObject(0).getString("title"));
+    }
+
+    /** Only the first reference leads; a second is an ordinary row. No reference, no key. */
+    @Test public void onlyTheFirstReferenceLeads() throws Exception {
+        JSONObject found = new JSONObject("{\"items\":[" +
+            "{\"id\":\"readalong:scripture/bom/sebom/1\",\"title\":\"Alma 32\",\"mediaType\":\"audio\",\"mediaUrl\":\"/a\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"reference\"}}}," +
+            "{\"id\":\"readalong:scripture/nt/kjvf/2\",\"title\":\"John 3\",\"mediaType\":\"audio\",\"mediaUrl\":\"/b\",\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"reference\"}}}]}");
+        JSONObject body = Lookup.groups(found, null, 5, KINDS, "phone", null);
+        assertEquals("Alma 32", body.getJSONObject("reference").getString("title"));
+        assertEquals("John 3", groupNamed(body, "scripture").getJSONArray("items").getJSONObject(0).getString("title"));
+        assertFalse(Lookup.groups(new JSONObject("{\"items\":[]}"), null, 5, KINDS, "phone", null).has("reference"));
+    }
+
+    /** A text row carries what B14 draws and opens it at: textKind, match as received, and the hit's block. */
+    @Test public void aTextRowCarriesItsKindMatchAndBlock() throws Exception {
+        JSONObject found = new JSONObject("{\"items\":[" +
+            "{\"id\":\"readalong:scripture/bom/sebom/34541\",\"title\":\"Alma 32\",\"mediaType\":\"audio\",\"mediaUrl\":\"/a\"," +
+            "\"metadata\":{\"textKind\":\"scripture\",\"match\":{\"kind\":\"phrase\",\"verse\":21,\"block\":23,\"snippet\":\"faith is not\"}}}," +
+            "{\"id\":\"talk:ldsgc/ldsgc202510/13\",\"title\":\"Blessed Are the Peacemakers\",\"subtitle\":\"Elder Gary E. Stevenson\",\"mediaType\":\"video\",\"mediaUrl\":\"/t\"," +
+            "\"metadata\":{\"textKind\":\"talk\",\"picture\":true,\"match\":{\"kind\":\"name\",\"field\":\"title\"}}}," +
+            "{\"id\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"mediaType\":\"audio\",\"mediaUrl\":\"/h\",\"metadata\":{\"textKind\":\"hymn\"}}]}");
+        JSONObject body = Lookup.groups(found, null, 5, KINDS, "phone", null);
+        JSONObject verse = groupNamed(body, "scripture").getJSONArray("items").getJSONObject(0);
+        assertEquals("verse", verse.getString("kind"));
+        assertEquals("scripture", verse.getString("textKind"));
+        assertEquals("phrase", verse.getJSONObject("match").getString("kind"));
+        assertEquals(23, verse.getInt("block"));
+        JSONObject talk = groupNamed(body, "talks").getJSONArray("items").getJSONObject(0);
+        assertEquals("lecture", talk.getString("kind"));
+        assertEquals("talk", talk.getString("textKind"));
+        assertFalse("a talk is never a film", talk.optBoolean("video"));
+        assertFalse(talk.has("block"));
+        JSONObject hymn = groupNamed(body, "hymns").getJSONArray("items").getJSONObject(0);
+        assertEquals("hymn", hymn.getString("textKind"));
+        assertFalse(hymn.has("match"));
+        assertNull("nothing text is filed under Tracks", groupNamed(body, "tracks"));
+    }
+
+    /** Home sends Primary songs to everyone; the phone lists hymns only (singalong:hymn/…). */
+    @Test public void onlyHymnsAmongSingalongSongs() throws Exception {
+        JSONObject found = new JSONObject("{\"items\":[" +
+            "{\"id\":\"singalong:primary/2\",\"title\":\"I Am a Child of God\",\"mediaType\":\"audio\",\"mediaUrl\":\"/p\",\"metadata\":{\"textKind\":\"hymn\"}}," +
+            "{\"id\":\"singalong:hymn/5\",\"title\":\"High on the Mountain Top\",\"mediaType\":\"audio\",\"mediaUrl\":\"/h\",\"metadata\":{\"textKind\":\"hymn\"}}]}");
+        JSONArray rows = groupNamed(Lookup.groups(found, null, 5, KINDS, "phone", null), "hymns").getJSONArray("items");
+        assertEquals(1, rows.length());
+        assertEquals("singalong:hymn/5", rows.getJSONObject(0).getString("contentId"));
+        assertFalse(Lookup.listed("singalong:primary/2"));
+        assertTrue(Lookup.listed("singalong:hymn/5"));
+        assertTrue(Lookup.listed("plex:1"));
+    }
 }

@@ -8,7 +8,9 @@ import java.util.List;
  * Every page action, row tap, row menu and Now playing control by the item's kind
  * (ops:docs/superpowers/specs/2026-11-26-phone-lookup-and-browse.md §8). The kind is
  * home's (the payload tags each entry from home's library kinds): album, playlist, station,
- * artist (music); author, book, part (books); speaker, series, lecture (talks and courses).
+ * artist (music); author, book, part (books); speaker, series, lecture (talks and courses);
+ * chapter, verse, scripture-book (scripture), hymn, poem (readalong spec 10.1; a conference
+ * talk is a lecture whose row carries its textKind).
  *
  * <p>A detail page's actions are an {@link ActionSet}: one primary action (a filled
  * circular button at the header's edge), at most four secondary icon buttons under the
@@ -27,7 +29,9 @@ final class MediaKind {
 
     enum RowAction { PLAY_NEXT, ADD_TO_QUEUE, GO_TO_ALBUM, GO_TO_ARTIST, KEEP_TRACK, KEEP_ALBUM, PLAY_FROM_HERE, MARK_FINISHED_UP_TO_HERE, MARK_WATCHED, MARK_UNWATCHED,
         /** A video row's sheet (Phase B1): the verbs a film or an episode has that a track does not. */
-        PLAY, PLAY_ON, PLAY_FROM_START }
+        PLAY, PLAY_ON, PLAY_FROM_START,
+        /** A verse found by search: its words to the clipboard (readalong spec 10.3). */
+        COPY }
 
     static final int MAX_SECONDARY = 4;
 
@@ -115,11 +119,12 @@ final class MediaKind {
         return k.equals("author") || k.equals("speaker");
     }
 
-    /** Spoken word: a book, a talk, a course, and the people and libraries of them. */
+    /** Spoken word: a book, a talk, a course, and the people and libraries of them; scripture and a poem (a hymn is sung). */
     static boolean spoken(String kind) {
         switch (normal(kind)) {
             case "book": case "part": case "author": case "series": case "speaker": case "lecture":
             case "library-books": case "library-talks":
+            case "chapter": case "verse": case "scripture-book": case "poem":
                 return true;
             default:
                 return false;
@@ -183,9 +188,34 @@ final class MediaKind {
 
     /** A search row's ⋮: music tracks get the music menu; a book part or a lecture none (never Play next). */
     static List<RowAction> searchRowMenu(String rowKind) {
-        return "track".equals(normal(rowKind)) ? Arrays.asList(RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.GO_TO_ALBUM, RowAction.GO_TO_ARTIST,
-                RowAction.KEEP_TRACK, RowAction.KEEP_ALBUM)
-                : Collections.emptyList();
+        return searchRowMenu(rowKind, null);
+    }
+
+    /**
+     * A search row's press and hold, by its kind and home's textKind (empty for anything not
+     * text). Music tracks get the music menu; a text row the verbs of readalong spec 10.3: a
+     * chapter, a verse, a conference talk (a lecture with a textKind), a hymn, a poem. A book
+     * part, a Plex lecture, a scripture book and a speaker none (the last two open a page).
+     */
+    static List<RowAction> searchRowMenu(String rowKind, String textKind) {
+        switch (normal(rowKind)) {
+            case "track":
+                return Arrays.asList(RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.GO_TO_ALBUM, RowAction.GO_TO_ARTIST,
+                        RowAction.KEEP_TRACK, RowAction.KEEP_ALBUM);
+            case "chapter":
+                return Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK, RowAction.KEEP_ALBUM, RowAction.GO_TO_ALBUM);
+            case "verse":
+                return Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.COPY, RowAction.GO_TO_ALBUM);
+            case "lecture":
+                return textKind == null || textKind.isEmpty() ? Collections.emptyList()
+                        : Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK, RowAction.GO_TO_ALBUM);
+            case "hymn":
+                return Arrays.asList(RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON, RowAction.KEEP_TRACK);
+            case "poem":
+                return Arrays.asList(RowAction.PLAY_ON, RowAction.KEEP_TRACK);
+            default:
+                return Collections.emptyList();
+        }
     }
 
     /** The three kinds of what is playing: the video flag decides the third, never a length. */
@@ -256,6 +286,8 @@ final class MediaKind {
             case "show": what = "show"; break;
             case "season": what = "season"; break;
             case "episode": what = "episode"; break;
+            case "chapter": what = "chapter"; break;
+            case "poem": what = "poem"; break;
             case "artist": what = "artist"; break;
             case "playlist": case "station": what = "playlist"; break;
             default: what = "album";

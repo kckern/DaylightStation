@@ -20,8 +20,8 @@ final class Lookup {
     private Lookup() { }
 
     /** The search groups, in the order the phone shows them. */
-    static final String[] GROUPS = { "books", "movies", "shows", "talks", "albums", "artists", "playlists", "tracks" };
-    static final String[] GROUP_TITLES = { "Books", "Movies", "Shows", "Talks and courses", "Albums", "Artists", "Playlists", "Tracks" };
+    static final String[] GROUPS = { "books", "movies", "shows", "talks", "scripture", "hymns", "albums", "artists", "playlists", "tracks" };
+    static final String[] GROUP_TITLES = { "Books", "Movies", "Shows", "Talks and courses", "Scripture", "Hymns and poems", "Albums", "Artists", "Playlists", "Tracks" };
 
     /** The kind of an album, an artist and a track in a library of {@code libraryKind}. */
     static String albumKind(String libraryKind) {
@@ -126,6 +126,10 @@ final class Lookup {
      */
     static String kindOf(JSONObject item, LibraryKinds kinds) {
         JSONObject meta = item.optJSONObject("metadata");
+        // A text item is known by home's textKind before any media-type test (a talk is a video
+        // with its picture, and the test below would drop it): readalong spec 10.1.
+        String textKind = meta == null ? "" : Json.str(meta, "textKind");
+        if (!textKind.isEmpty()) return textKindOf(item, meta, textKind);
         String type = meta == null ? "" : Json.str(meta, "type");
         String library = kinds.ofItem(item);
         if ("container".equals(Json.str(item, "itemType"))) {
@@ -142,17 +146,61 @@ final class Lookup {
         return trackKind(library);
     }
 
+    /**
+     * The kind of an item home tagged with a textKind: a scripture chapter, or a verse when the
+     * match names one; a scripture book (home's book row, a container); a talk (a lecture), or
+     * a speaker's list of talks (home's speaker row); a hymn; a poem. Null for a text container
+     * of any other type, and for a text item with nothing to play.
+     */
+    private static String textKindOf(JSONObject item, JSONObject meta, String textKind) {
+        String type = Json.first(Json.str(meta, "type"), Json.str(item, "type"));
+        if ("container".equals(Json.str(item, "itemType"))) {
+            if ("scripture".equals(textKind) && "book".equals(type)) return "scripture-book";
+            if ("talk".equals(textKind) && "speaker".equals(type)) return "speaker";
+            return null;
+        }
+        if (Json.str(item, "mediaUrl").isEmpty()) return null;
+        switch (textKind) {
+            case "scripture": {
+                JSONObject match = meta.optJSONObject("match");
+                return match != null && !Json.str(match, "verse").isEmpty() ? "verse" : "chapter";
+            }
+            case "talk": return "lecture";
+            case "hymn": return "hymn";
+            case "poem": return "poem";
+            default: return null;
+        }
+    }
+
     /** The search group of a kind: a book part is under Books and a lecture under Talks and courses, never Tracks. */
     static String groupOfKind(String kind) {
         if (kind == null) return null;
         switch (kind) {
             case "book": case "author": case "part": return "books";
             case "series": case "speaker": case "lecture": return "talks";
+            case "chapter": case "verse": case "scripture-book": return "scripture";
+            case "hymn": case "poem": return "hymns";
             case "album": return "albums";
             case "artist": return "artists";
             case "playlist": return "playlists";
             default: return "tracks";
         }
+    }
+
+    /**
+     * Whether the phone lists a search item at all: of home's songs only the hymns
+     * ({@code singalong:hymn/…}); home sends Primary songs to every caller, and the phone
+     * asks for hymns only (readalong plan P10), so any other one is dropped here too.
+     */
+    static boolean listed(String id) {
+        return id == null || !id.startsWith("singalong:") || id.startsWith("singalong:hymn/");
+    }
+
+    /** A search item's match kind (reference, book, heading, name, phrase, words), or "". */
+    static String matchKind(JSONObject item) {
+        JSONObject meta = item == null ? null : item.optJSONObject("metadata");
+        JSONObject match = meta == null ? null : meta.optJSONObject("match");
+        return match == null ? "" : Json.str(match, "kind");
     }
 
     /** Which group a search item belongs to, or null when the phone does not play it. */
@@ -161,7 +209,10 @@ final class Lookup {
     /**
      * Search results by group: {groups:[{key, title, items:[{id, contentId, title,
      * subtitle?, artUrl?, kind, browsable, playable}], more}], offline:false}. At most
-     * {@code perGroup} items each; "more" says how many were left out.
+     * {@code perGroup} items each; "more" says how many were left out. A text item's row also
+     * carries {@code textKind}, {@code match} (as home sent it) and, for a verse or paragraph
+     * hit, {@code block}; the first item home matched as a scripture reference is
+     * {@code reference} (the same row), above every group and not in one (readalong spec 10.1).
      */
     static JSONObject groups(JSONObject response, Backend backend, int perGroup, LibraryKinds kinds) throws JSONException {
         return groups(response, backend, perGroup, kinds, null);
@@ -194,18 +245,23 @@ final class Lookup {
         JSONArray[] buckets = new JSONArray[GROUPS.length];
         int[] more = new int[GROUPS.length];
         for (int g = 0; g < GROUPS.length; g++) buckets[g] = new JSONArray();
+        JSONObject reference = null;
         JSONArray items = response == null ? null : response.optJSONArray("items");
         for (int i = 0; items != null && i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
             String id = Json.str(item, "id"), title = Json.str(item, "title");
-            String videoKind = video ? videoKindOf(item) : null;
+            if (!listed(id)) continue;
+            JSONObject itemMeta = item.optJSONObject("metadata");
+            boolean text = itemMeta != null && !Json.str(itemMeta, "textKind").isEmpty();
+            String videoKind = video && !text ? videoKindOf(item) : null;
             if (videoKind != null && videoLibraries != null && videoLibraries.any() && !videoLibraries.holds(item)) continue;
             String kind = videoKind != null ? videoKind : kindOf(item, kinds);
             String group = videoKind != null ? ("movie".equals(videoKind) ? "movies" : "shows") : groupOfKind(kind);
             if (group == null || !ContentId.valid(id) || title.isEmpty()) continue;
             int g = java.util.Arrays.asList(GROUPS).indexOf(group);
-            if (buckets[g].length() >= perGroup) { more[g]++; continue; }
+            boolean leads = text && reference == null && "reference".equals(matchKind(item));
+            if (!leads && buckets[g].length() >= perGroup) { more[g]++; continue; }
             JSONObject meta = item.optJSONObject("metadata");
             if (videoKind != null) { buckets[g].put(videoResult(item, meta, id, title, videoKind, backend)); continue; }
             boolean track = !"container".equals(Json.str(item, "itemType"));
@@ -219,7 +275,9 @@ final class Lookup {
             if (!sub.isEmpty()) o.put("subtitle", sub);
             String art = backend == null ? null : BrowseTree.art(backend, Json.str(item, "thumbnail"));
             if (art != null) o.put("artUrl", art);
-            buckets[g].put(o);
+            if (text) textFields(o, meta);
+            if (leads) reference = o;
+            else buckets[g].put(o);
         }
         JSONArray groups = new JSONArray();
         for (int g = 0; g < GROUPS.length; g++) {
@@ -227,7 +285,21 @@ final class Lookup {
             groups.put(new JSONObject().put("key", GROUPS[g]).put("title", GROUP_TITLES[g])
                     .put("items", buckets[g]).put("more", more[g]));
         }
-        return new JSONObject().put("groups", groups).put("offline", false);
+        JSONObject body = new JSONObject().put("groups", groups).put("offline", false);
+        if (reference != null) body.put("reference", reference);
+        return body;
+    }
+
+    /** What a text row carries for its line, its tap and its hand-off (readalong spec 10.2, 10.3). */
+    private static void textFields(JSONObject row, JSONObject meta) throws JSONException {
+        row.put("textKind", Json.str(meta, "textKind"));
+        JSONObject match = meta.optJSONObject("match");
+        if (match == null) return;
+        row.put("match", match);
+        if (match.has("block") && !match.isNull("block")) {
+            int block = match.optInt("block", -1);
+            if (block >= 0) row.put("block", block);
+        }
     }
 
     /** A film or show found by search: cover, title, "year · library", opened by its page (a video row, as the Movies and Shows levels draw it). */

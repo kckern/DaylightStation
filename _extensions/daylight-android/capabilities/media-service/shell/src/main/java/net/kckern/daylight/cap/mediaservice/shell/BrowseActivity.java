@@ -2025,7 +2025,7 @@ public final class BrowseActivity extends Activity {
         final boolean playable = n.optBoolean("playable", id.startsWith("p:"));
         final String rowKind = MediaKind.normal(n.optString("kind", ""));
         final String pageKind = searchGroup != null || !"level".equals(mode) ? "" : kind;
-        List<MediaKind.RowAction> menu = searchGroup != null ? MediaKind.searchRowMenu(rowKind) : MediaKind.rowMenu(pageKind);
+        List<MediaKind.RowAction> menu = searchGroup != null ? MediaKind.searchRowMenu(rowKind, n.optString("textKind", "")) : MediaKind.rowMenu(pageKind);
         // An album's tracks, a book's parts, a series' lectures: one compact numbered line each
         // (2026-11-27), no cover again on every row (a compilation's own art too).
         int part = playable && !browsable && isPartPage(pageKind) ? RowLine.partNumber(rows, id) : 0;

@@ -503,19 +503,39 @@ final class BrowseTree {
      * would refuse it). Fields read: items[].id, title, itemType, mediaType, mediaUrl,
      * metadata.type, metadata.artist, subtitle, thumbnail (read from the backend's code;
      * the route has never been called by the app).
+     *
+     * <p>A text item (metadata.textKind: scripture, talk, hymn, poem) is audio to the car even
+     * when it is a talk's video, so it is let in by its stream; a match by the words in the text
+     * (match.kind phrase or words) is for reading and is left out; the first scripture
+     * reference goes first, so {@link #best} plays it (readalong spec 10.7). Of home's songs
+     * only hymns are listed (Lookup.listed).
      */
     static List<MediaNode> fromSearch(JSONObject response, Backend backend, int max) {
         List<MediaNode> out = new ArrayList<>();
+        MediaNode reference = null;
         JSONArray items = response == null ? null : response.optJSONArray("items");
-        for (int i = 0; items != null && i < items.length() && out.size() < max; i++) {
+        for (int i = 0; items != null && i < items.length() && (out.size() < max || reference == null); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
             String id = Json.str(item, "id");
             String title = Json.str(item, "title");
-            if (!ContentId.valid(id) || title.isEmpty()) continue;
+            if (!ContentId.valid(id) || title.isEmpty() || !Lookup.listed(id)) continue;
             JSONObject meta = item.optJSONObject("metadata");
             String subtitle = Json.first(meta == null ? "" : Json.str(meta, "artist"), Json.str(item, "subtitle"));
             String art = art(backend, Json.str(item, "thumbnail"));
+            String textKind = meta == null ? "" : Json.str(meta, "textKind");
+            if (!textKind.isEmpty()) {
+                String match = Lookup.matchKind(item);
+                if ("phrase".equals(match) || "words".equals(match)) continue;
+                boolean container = "container".equals(Json.str(item, "itemType"));
+                if (!container && Json.str(item, "mediaUrl").isEmpty()) continue;
+                MediaNode node = container ? new MediaNode(MediaId.container(id), title, subtitle, art, true, false)
+                        : new MediaNode(MediaId.leaf(id, null), title, subtitle, art, false, true);
+                if (reference == null && !container && "reference".equals(match)) reference = node;
+                else if (out.size() < max) out.add(node);
+                continue;
+            }
+            if (out.size() >= max) continue;   // only looking for a reference now
             if ("container".equals(Json.str(item, "itemType"))) {
                 // The car plays no video (D3): a show or a season is not offered; the phone's search is Lookup's.
                 String videoKind = VideoRows.kindOf(item);
@@ -526,6 +546,10 @@ final class BrowseTree {
             String type = mediaType(item);
             if (Json.str(item, "mediaUrl").isEmpty() || NOT_AUDIO.contains(type)) continue;
             out.add(new MediaNode(MediaId.leaf(id, null), title, subtitle, art, false, true));
+        }
+        if (reference != null) {
+            out.add(0, reference);
+            if (out.size() > max) out.remove(out.size() - 1);
         }
         return out;
     }

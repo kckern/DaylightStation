@@ -206,4 +206,33 @@ public class MediaKindTest {
     @Test public void aVideoIsNeverKeptOnThePhone() {
         assertFalse(MediaKind.keepable(MediaKind.VIDEO));
     }
+
+    // ── text kinds (readalong spec 10.1, 10.3) ──
+
+    @Test public void textKindsAreSpokenExceptHymns() {
+        assertTrue(MediaKind.spoken("chapter")); assertTrue(MediaKind.spoken("verse"));
+        assertTrue(MediaKind.spoken("poem")); assertTrue(MediaKind.spoken("lecture"));
+        assertTrue(MediaKind.spoken("scripture-book"));
+        assertFalse(MediaKind.spoken("hymn"));
+        assertEquals(MediaKind.Tap.PLAY_FROM_HERE, MediaKind.rowTap("book", false, true));
+        assertEquals("Last chapter", MediaKind.edgeWord("chapter", false));
+        assertEquals("First poem", MediaKind.edgeWord("poem", true));
+    }
+
+    @Test public void aTextSearchRowHoldsTheSpecsVerbs() {
+        assertEquals(Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK, RowAction.KEEP_ALBUM, RowAction.GO_TO_ALBUM),
+                MediaKind.searchRowMenu("chapter", "scripture"));
+        assertEquals(Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.COPY, RowAction.GO_TO_ALBUM),
+                MediaKind.searchRowMenu("verse", "scripture"));
+        assertEquals(Arrays.asList(RowAction.PLAY_FROM_START, RowAction.PLAY_ON, RowAction.KEEP_TRACK, RowAction.GO_TO_ALBUM),
+                MediaKind.searchRowMenu("lecture", "talk"));
+        assertEquals(Arrays.asList(RowAction.PLAY_NEXT, RowAction.ADD_TO_QUEUE, RowAction.PLAY_ON, RowAction.KEEP_TRACK),
+                MediaKind.searchRowMenu("hymn", "hymn"));
+        assertEquals(Arrays.asList(RowAction.PLAY_ON, RowAction.KEEP_TRACK), MediaKind.searchRowMenu("poem", "poem"));
+        // A Plex lecture still has none; a book or a speaker opens its page (no hold).
+        assertTrue(MediaKind.searchRowMenu("lecture", "").isEmpty());
+        assertTrue(MediaKind.searchRowMenu("lecture").isEmpty());
+        assertTrue(MediaKind.searchRowMenu("scripture-book", "scripture").isEmpty());
+        assertEquals(MediaKind.searchRowMenu("track"), MediaKind.searchRowMenu("track", ""));
+    }
 }
