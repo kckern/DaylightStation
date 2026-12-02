@@ -12,12 +12,14 @@
 // send; try again"). Used for play/pause, volume and toggles.
 //
 // Wired so far: playState, stop, music (the music behind a slideshow, its
-// play/pause). Later controls add their entries here in the same shape.
+// play/pause), volume. Later controls add their entries here in the same shape.
 import { INTENT_SER_DROP_MS, INTENT_SEND_DROPPED } from "./intent.js";
 
 /** States a screen passes through on its way to playing. */
 const PLAYING_STATES = new Set(['playing', 'buffering', 'loading', 'stalled']);
 const STOPPED_STATES = new Set(['stopped', 'idle']);
+/** Volume's tolerance (Tol): a report within this of the asked level meets it. */
+export const VOLUME_TOLERANCE = 2;
 
 /** A reported state as play/pause sees it: the in-between states count as playing. */
 export function playStateOf(state) {
@@ -52,6 +54,15 @@ export const CONTROL_SPECS = Object.freeze({
     words: Object.freeze({
       pending: ({ screen }) => `Stopping ${screen}…`,
       contradicted: ({ screen }) => `${screen} didn't stop`,
+    }),
+  }),
+  /** Volume, 0–100: met within ±2 of the asked level (`snapshot.config.volume`). */
+  volume: Object.freeze({
+    read: (snap) => (Number.isFinite(snap?.config?.volume) ? snap.config.volume : undefined),
+    matches: (actual, target) => Number.isFinite(actual) && Math.abs(actual - target) <= VOLUME_TOLERANCE,
+    words: Object.freeze({
+      pending: ({ value, screen }) => `Setting ${screen}'s volume to ${value}%…`,
+      contradicted: ({ screen }) => `${screen}'s volume didn't change`,
     }),
   }),
   /** The music behind a slideshow, play / pause (`snapshot.controls.musicBehind.state`). */

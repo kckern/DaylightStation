@@ -10,7 +10,7 @@ function defaultUuid() {
 
 /** Remote controller for another browser. State stays Fleet-owned; commands
  * use the registered stable client route and never touch a hardware API.
- * With `intentStore` (PeekProvider's), play/pause and Stop are intents
+ * With `intentStore` (PeekProvider's), play/pause, Stop and volume are intents
  * (peek/intent.js) like a screen's, so every surface shows the same one. */
 export function createBrowserSessionController({
   deviceId, callerDeviceId, fleetStore, correlator, randomUuid = defaultUuid, intentStore = null,
@@ -38,7 +38,8 @@ export function createBrowserSessionController({
   // The intent store reads an `ack-timeout` as "no answer" (Lost while the
   // browser can't be reached) and a rejection as refused; this route answers
   // `{ ok: false }` and times out as `control-timeout`.
-  const intentSend = (action) => transport(action).then((ack) => {
+  const intentSend = (action) => acked(transport(action));
+  const acked = (sending) => sending.then((ack) => {
     if (ack?.ok === false) {
       const error = new Error(ack.error ?? ack.code ?? 'ack-error');
       if (ack.code) error.code = ack.code;
@@ -67,6 +68,16 @@ export function createBrowserSessionController({
     return intentStore.open(deviceId, 'stop', {
       ...CONTROL_SPECS.stop, value: true,
       send: () => intentSend('stop'),
+    });
+  };
+
+  // Volume, like a screen's: an intent sent through Ser (CONTROL_SPECS.volume).
+  const setVolume = (value) => {
+    if (!intentStore) return send('config', { setting: 'volume', value });
+    const level = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+    return intentStore.open(deviceId, 'volume', {
+      ...CONTROL_SPECS.volume, value: level,
+      send: () => serialize(deviceId, 'volume', () => acked(send('config', { setting: 'volume', value: level }))),
     });
   };
 
@@ -101,7 +112,7 @@ export function createBrowserSessionController({
       setShuffle: value => send('config', { setting: 'shuffle', value }),
       setRepeat: value => send('config', { setting: 'repeat', value }),
       setShader: value => send('config', { setting: 'shader', value }),
-      setVolume: value => send('config', { setting: 'volume', value }),
+      setVolume,
     },
     quality: { setOverrides: request => send('session', { action: 'set-quality', ...normalizePlaybackQualityChange(request) }) },
     lifecycle: { reset() {}, adoptSnapshot() {} },

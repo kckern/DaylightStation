@@ -42,6 +42,27 @@ describe('CONTROL_SPECS.playState', () => {
   });
 });
 
+describe('CONTROL_SPECS.volume', () => {
+  const spec = CONTROL_SPECS.volume;
+  it('reads snap.config.volume', () => {
+    expect(spec.read({ config: { volume: 40 } })).toBe(40);
+    expect(spec.read({ state: 'playing' })).toBeUndefined();
+    expect(spec.read(null)).toBeUndefined();
+  });
+  it('matches within ±2', () => {
+    expect(spec.matches(40, 40)).toBe(true);
+    expect(spec.matches(38, 40)).toBe(true);
+    expect(spec.matches(42, 40)).toBe(true);
+    expect(spec.matches(37, 40)).toBe(false);
+    expect(spec.matches(43, 40)).toBe(false);
+    expect(spec.matches(undefined, 40)).toBe(false);
+  });
+  it('names the screen in its words', () => {
+    expect(say(spec.words.pending, { value: 20, screen: 'Office' })).toBe("Setting Office's volume to 20%…");
+    expect(say(spec.words.contradicted, { value: 20, actual: 40, screen: 'Office' })).toBe("Office's volume didn't change");
+  });
+});
+
 describe('CONTROL_SPECS.stop', () => {
   const spec = CONTROL_SPECS.stop;
   it('reads stopped when nothing is current or the state is stopped / idle', () => {

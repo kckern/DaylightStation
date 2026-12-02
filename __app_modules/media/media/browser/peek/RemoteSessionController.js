@@ -549,10 +549,19 @@ export function createRemoteSessionController({
         logCommand('setShader', shader ?? null);
         return send('PUT', `${base}/shader`, { shader: shader ?? null }, 'setShader');
       },
+      // Volume is an intent (CONTROL_SPECS.volume): the asked level shows, and
+      // the next step counts from it, until the screen reports it within ±2.
+      // Sends go through Ser, so a drag or fast steps send only the newest.
       setVolume: (level) => {
         const clamped = Math.max(0, Math.min(100, Math.round(Number(level) || 0)));
-        logCommand('setVolume', clamped);
-        return send('PUT', `${base}/volume`, { level: clamped }, 'setVolume');
+        return store.open(deviceId, 'volume', {
+          ...CONTROL_SPECS.volume,
+          value: clamped,
+          send: () => serialize(deviceId, 'volume', () => {
+            logCommand('setVolume', clamped);
+            return send('PUT', `${base}/volume`, { level: clamped }, 'setVolume');
+          }),
+        });
       },
       // Playback speed: transport `rate` (0.25..4 in 0.05 steps, the Player's
       // own range). The screen refuses a live stream, or an item no native

@@ -192,7 +192,7 @@ send, words })`; adopting another control is that call plus its tolerance.
   neither close nor contradict the intent.
 - **Close / contradict.** The first fresh report within the control's tolerance
   closes it (seek ±3 s, or past the target by no more than the play since;
-  speed equal). A fresh report that still differs 4 s after the ack, a refused
+  speed equal; volume ±2). A fresh report that still differs 4 s after the ack, a refused
   ack, or 15 s (30 s while buffering) contradicts it. The newest intent replaces
   the older one silently; a late answer to the older command is ignored.
 - **Per-control specs** live in `peek/intentControls.js`: `CONTROL_SPECS[control]
@@ -203,8 +203,8 @@ send, words })`; adopting another control is that call plus its tolerance.
 - **Ser.** `serialize(deviceId, control, fn)` (same file) keeps one send in
   flight per screen and control; of the presses made meanwhile only the newest
   is sent once it settles, and one queued longer than 5 s is dropped: its
-  intent reads "Too slow to send; try again". Play/pause and the music's
-  play/pause use it (volume and toggles will). A Stop cancels a play/pause
+  intent reads "Too slow to send; try again". Play/pause, the music's
+  play/pause and volume use it (toggles will). A Stop cancels a play/pause
   still waiting in the lane (`serialize.cancel`), so a Resume queued behind a
   Pause never goes out after the Stop. Space on an aimed screen decides from
   the open intent (`valueOr`) and sends `transport.toggle()`, so two quick
@@ -232,9 +232,22 @@ send, words })`; adopting another control is that call plus its tolerance.
     play/pause.
   - **The music behind a slideshow**, its play/pause (`music`, from
     `snapshot.controls.musicBehind.state`).
+  - **Volume** (`volume`, 0–100 from `snapshot.config.volume`; met within ±2)
+    on the Remote's slider and −/+ steps and the Play on… row's − 40 % +
+    (`RowVolume`), one intent shared by all three. A step counts from the
+    asked level (`valueOr`), so three − taps from 40 send 30, 20, 10. A drag
+    on the slider is one gesture: while the pointer is down the thumb is the
+    finger's (local drag state), sends are rate-limited in the slider to one
+    per 150 ms (`VOLUME_DRAG_THROTTLE_MS`, an input rate, not an intent
+    timing), each opening a newer intent that supersedes the last, and the
+    last value always goes out; after release the thumb shows the intent until
+    the screen confirms it. Cues name the screen ("Setting Office's volume to
+    20%…"), a refused or unmet one says "Office's volume didn't change" and
+    shows the actual, and Lost greys the level. Another browser as the target
+    (`BrowserSessionController`) opens the same intent.
   Peek no longer predicts play/pause or locks Stop through `useStatusOverlay`
   (that hook stays for the playback-hub admin, and for Peek's Next/Prev until
-  they move). Volume, queue edits and the rest adopt the same store later.
+  they move). Queue edits and the rest adopt the same store later.
 - **Seek bar.** While a seek is held the bar, thumb and elapsed time show the
   target (counting on while the screen plays), the cue takes the time-remaining
   slot, and the elapsed time pulses softly (a step between two solid colours,
@@ -2314,7 +2327,7 @@ informational and need no input. Journeys: `screen-tv-input.runtime.test.mjs`.
 | **Fleet** | Configured devices and named browser screens, live and sorted with playing first. Each card offers **Remote**, **Play…**, inline **Pause**/**Stop** while active, and a truthful unavailable **Move here** until safe native adoption exists. Silent browser rows become uncertain after two minutes. Rows also carry start status, Started by, Add only, notes and "(was …)"; the view offers Pause all / Stop all / Resume all (see "The house view"). | Nav; fleet indicator. |
 | **Screens** | Screen admin: add, name and room, merge/unmerge, retire after the routines are shown, restore; "Not seen lately". | Devices → Screens; Settings. |
 | **Routines** | Routine history and the routines flagged before they run. | Devices → Routines; Settings. |
-| **Peek** | Remote control for one device: transport, seek, volume, and the same queue panel bound to the remote session. Optimistic — controls reflect the predicted state instantly and lock until the device confirms. | Fleet cards. |
+| **Peek** | Remote control for one device: transport, seek, volume, and the same queue panel bound to the remote session. Controls show the asked value at once and stay live until the device confirms it (see **Intent versus actual**); a newer press supersedes (Next and Previous still wait for the report). | Fleet cards. |
 
 The queue panel is **one component used twice**: bound to the local session in
 Now Playing, bound to a remote session in Peek. Queue semantics are identical

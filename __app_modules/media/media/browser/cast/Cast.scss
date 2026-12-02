@@ -127,6 +127,16 @@
   font-variant-numeric: tabular-nums;
   color: var(--media-muted, var(--mantine-color-dark-1));
 }
+// The screen's asked level while it can't be reached: greyed, solid colour.
+.cast-row__volume[data-intent='lost'] .cast-row__volume-value {
+  color: var(--mantine-color-dark-3);
+}
+// "Office's volume didn't change": the words after an unmet step.
+.cast-row__volume-words {
+  font-size: 0.75rem;
+  color: var(--media-text, var(--mantine-color-dark-0));
+  padding-left: 4px;
+}
 
 .cast-row__button {
   display: flex;

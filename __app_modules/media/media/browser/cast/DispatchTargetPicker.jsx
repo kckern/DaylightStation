@@ -34,6 +34,7 @@ import { deviceName, deviceGlyph, deviceLocation, isMachineDeviceLabel } from ".
 import { pickerRowState, describeBusy } from "./castCopy.js";
 import { DispatchContext } from "./DispatchProvider.jsx";
 import { PeekContext } from "../peek/PeekContext.js";
+import { useIntent } from "../peek/useIntent.js";
 import { useCastTarget } from "./useCastTarget.js";
 import { outcomePhase } from "./dispatchReducer.js";
 import { aimName } from "./AimLabel.jsx";
@@ -107,25 +108,30 @@ function startingOn(outcomes, deviceId) {
 }
 
 // Addendum item 2: the screen ▶ plays on shows its volume inline, in steps —
-// never a slider on touch (house rule).
-function RowVolume({ deviceId, name, volume }) {
+// never a slider on touch (house rule). The level is the screen's volume
+// intent (peek/intent.js, CONTROL_SPECS.volume), shared with Peek: only a
+// report within ±2, or a newer press, replaces the asked level, and a step
+// counts from it. A failure is said in words, naming the screen.
+const OPEN_VOLUME_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
+export function RowVolume({ deviceId, name, volume }) {
   const peek = React.useContext(PeekContext);
   const setVolume = peek?.getController?.(deviceId)?.config?.setVolume;
-  const [shown, setShown] = React.useState(volume);
-  React.useEffect(() => { setShown(volume); }, [volume]);
+  const intent = useIntent(deviceId, 'volume');
+  const shown = intent?.showIntent ? intent.value : volume;
   if (typeof setVolume !== 'function' || !Number.isFinite(shown)) return null;
+  const words = intent && intent.state !== 'idle' && (intent.state === 'lost' || !intent.showIntent) ? intent.cue : null;
   const step = (delta) => {
-    const next = Math.max(0, Math.min(100, shown + delta));
-    if (next === shown) return;
-    setShown(next);
-    mediaLog.pickerVolumeStep({ deviceId, from: shown, to: next });
+    const from = peek?.intents ? peek.intents.valueOr(deviceId, 'volume', volume) : shown;
+    const next = Math.max(0, Math.min(100, from + delta));
+    if (next === from) return;
+    mediaLog.pickerVolumeStep({ deviceId, from, to: next });
     Promise.resolve(setVolume(next)).catch((error) => {
-      setShown(volume);
       mediaLog.pickerVolumeFailed({ deviceId, error: error?.message ?? String(error) });
     });
   };
   return (
-    <div className="cast-row__volume" data-testid={`picker-volume-${deviceId}`} role="group" aria-label={`Volume on ${name}`}>
+    <div className="cast-row__volume" data-testid={`picker-volume-${deviceId}`} role="group" aria-label={`Volume on ${name}`}
+      data-intent={OPEN_VOLUME_PHASES.has(intent?.state) ? intent.state : undefined}>
       <ActionIcon variant="subtle" color="gray" size={36} aria-label={`Volume down on ${name}`} data-testid={`picker-volume-down-${deviceId}`}
         disabled={shown <= 0} onClick={() => step(-VOLUME_STEP)}>
         <IconMinus size={16} />
@@ -135,6 +141,9 @@ function RowVolume({ deviceId, name, volume }) {
         disabled={shown >= 100} onClick={() => step(VOLUME_STEP)}>
         <IconPlus size={16} />
       </ActionIcon>
+      {words && (
+        <span className="cast-row__volume-words" data-testid={`picker-volume-words-${deviceId}`} role="status">{words}</span>
+      )}
     </div>
   );
 }

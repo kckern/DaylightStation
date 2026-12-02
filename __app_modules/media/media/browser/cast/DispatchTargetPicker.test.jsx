@@ -521,6 +521,10 @@ describe('DispatchTargetPicker — only the screens that can take it, the usual 
 // Addendum item 2 (2026-11-26): picker states.
 import { DispatchContext } from "./DispatchProvider.jsx";
 import { PeekContext } from "../peek/PeekContext.js";
+import { createFleetStore as createRealFleetStore } from "../fleet/fleetStore.js";
+import { createAckRouter } from "../peek/ackRouter.js";
+import { createIntentStore } from "../peek/intent.js";
+import { createRemoteSessionController } from "../peek/RemoteSessionController.js";
 describe('picker states (addendum item 2)', () => {
   const startOn = (deviceId, steps = []) => new Map([['s1', {
     attemptId: 's1', targetId: deviceId, distance: 'far', kind: 'play', phase: 'running', status: 'running',
@@ -573,19 +577,30 @@ describe('picker states (addendum item 2)', () => {
     fleetDevices = [{ id: 'office-tv', name: 'Office Screen' }];
     fleetEntries = { 'office-tv': { snapshot: { state: 'playing', config: { volume: 40 }, currentItem: { contentId: 'plex:9', title: 'Bluey' } } } };
     castTargetState = { targetIds: ['office-tv'], mode: 'transfer' };
-    const setVolume = vi.fn(async () => ({ ok: true }));
+    // The row reads the screen's volume intent (peek/intent.js): a real
+    // controller and intent store behind it.
+    const screens = createRealFleetStore();
+    screens.receive({ deviceId: 'office-tv', snapshot: fleetEntries['office-tv'].snapshot });
+    const intents = createIntentStore({ fleetStore: screens, nameOf: () => 'Office Screen' });
+    const http = vi.fn(async () => ({ ok: true }));
+    let n = 0;
+    const ctl = createRemoteSessionController({ deviceId: 'office-tv', fleetStore: screens, ackRouter: createAckRouter(), http, randomUuid: () => `cmd-${++n}`, intentStore: intents });
+    const levels = () => http.mock.calls.filter(([path]) => path.endsWith('/volume')).map(([, body]) => body.level);
     render(
-      <PeekContext.Provider value={{ getController: () => ({ config: { setVolume } }) }}>
+      <PeekContext.Provider value={{ getController: () => ctl, intents }}>
         <DispatchTargetPicker source={{ play: 'plex:1' }} />
       </PeekContext.Provider>,
     );
     expect(screen.getByTestId('picker-volume-value-office-tv')).toHaveTextContent('40%');
     expect(screen.queryByRole('slider')).toBeNull();
     fireEvent.click(screen.getByTestId('picker-volume-up-office-tv'));
-    expect(setVolume).toHaveBeenCalledWith(45);
+    expect(levels()).toEqual([45]);
     expect(screen.getByTestId('picker-volume-value-office-tv')).toHaveTextContent('45%');
+    // The step counts from the asked level, not the last report.
     fireEvent.click(screen.getByTestId('picker-volume-down-office-tv'));
-    expect(setVolume).toHaveBeenLastCalledWith(40);
+    expect(screen.getByTestId('picker-volume-value-office-tv')).toHaveTextContent('40%');
+    ctl.destroy();
+    intents.destroy();
     castTargetState = { targetIds: [], mode: 'transfer' };
   });
 });

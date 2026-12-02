@@ -109,3 +109,35 @@ describe('BrowserSessionController Stop cancels a queued play/pause (Ser)', () =
     intentStore.destroy();
   });
 });
+
+describe('BrowserSessionController volume (intent store)', () => {
+  it('opens a volume intent, sent through Ser; a refusal shows the words', async () => {
+    const { createIntentStore } = await import('./intent.js');
+    const finishers = [];
+    const correlator = { send: vi.fn(({ command }) => new Promise((r) => finishers.push((ack) => r({ commandId: command.commandId, ...ack })))) };
+    const fleet = fleetStore({ state: 'playing', currentItem: { contentId: 'plex:1' }, config: { volume: 40 } });
+    const intentStore = createIntentStore({ fleetStore: fleet, nameOf: () => 'Phone', setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    let n = 0;
+    const controller = createBrowserSessionController({
+      deviceId: 'browser:target', callerDeviceId: 'browser:caller', fleetStore: fleet, correlator,
+      randomUuid: () => `c-${++n}`, intentStore,
+    });
+    const first = controller.config.setVolume(30);
+    const second = controller.config.setVolume(20);
+    const third = controller.config.setVolume(10);
+    expect(intentStore.view('browser:target', 'volume')).toMatchObject({ showIntent: true, value: 10 });
+    // One in flight; the newest queued press replaces the older.
+    expect(correlator.send).toHaveBeenCalledTimes(1);
+    finishers.shift()({ ok: true });
+    await first; await second;
+    await Promise.resolve(); await Promise.resolve();
+    expect(correlator.send.mock.calls.map(([{ command }]) => command.params)).toEqual([
+      { setting: 'volume', value: 30 }, { setting: 'volume', value: 10 },
+    ]);
+    finishers.shift()({ ok: false, error: 'DENIED' });
+    await expect(third).rejects.toThrow('DENIED');
+    await Promise.resolve();
+    expect(intentStore.view('browser:target', 'volume')).toMatchObject({ showIntent: false, cue: "Phone's volume didn't change", actual: 40 });
+    intentStore.destroy();
+  });
+});

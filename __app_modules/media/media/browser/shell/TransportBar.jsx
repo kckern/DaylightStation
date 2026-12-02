@@ -10,7 +10,7 @@
 // Every command is issued through the selected session controller. The
 // optional command adapter lets Peek retain its pending-state policy without
 // creating a second surface.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { ActionIcon, Menu, Tooltip, UnstyledButton } from '@mantine/core';
 import {
   IconDots,
@@ -28,6 +28,7 @@ import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { useSessionController } from "../controller/useSessionController.js";
 import { useIntent } from "../peek/useIntent.js";
+import { PeekContext } from "../peek/PeekContext.js";
 import { commandFailureCopy, playbackRateLabel } from "./stateCopy.js";
 import { PlayerFeatureControls, TrackButtons, useSlideshowStopGuard } from "./PlayerFeatureControls.jsx";
 import mediaLog from "../logging/mediaLog.js";
@@ -37,7 +38,7 @@ const PLAYING_STATES = new Set(['playing', 'buffering']);
 // On a screen these are intents (peek/intent.js): their words name the screen
 // and the control ("Office is still paused"), so the generic failure line
 // stays out of their way.
-const INTENT_ACTIONS = new Set(['play', 'pause', 'stop']);
+const INTENT_ACTIONS = new Set(['play', 'pause', 'stop', 'setVolume']);
 const OPEN_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
 const OFFLINE_COPY = commandFailureCopy({ code: 'DEVICE_OFFLINE' });
 const SKIP_STEP_S = 10;
@@ -66,18 +67,99 @@ export function useCoarsePointer() {
   return coarse;
 }
 
+/** At most one volume send per this many ms while a screen's slider is dragged. */
+export const VOLUME_DRAG_THROTTLE_MS = 150;
+
 /**
- * Volume (owner ruling 2026-11-27): a short slider on a pointer device, −/+
- * steps on touch — never both on one device. The level is a tooltip and an
- * aria value, never a printed number in the bar.
+ * A drag on the volume slider is one gesture. While it lasts the thumb is the
+ * finger's (local drag state), never a report or an intent that lags it.
+ * Sends are rate-limited to one per `throttleMs` (an input-rate limit, not an
+ * intent timing; each send opens a newer intent that supersedes the last), and
+ * the last value always goes out. The gesture ends once the pointer is up and
+ * that last value is sent; the thumb then shows the intent until confirmed.
+ * `throttleMs` 0 sends every change (this device's own player).
  */
-function VolumeControl({ volume, disabled, stepDisabled, onSet, coarse }) {
-  const label = `${volume}%`;
+function useVolumeDrag({ onSet, throttleMs }) {
+  const [dragValue, setDragValue] = useState(null);
+  const gesture = useRef({ down: false, latest: null, sent: null, lastAt: -Infinity, timer: null });
+  const onSetRef = useRef(onSet);
+  onSetRef.current = onSet;
+
+  const settle = () => {
+    const g = gesture.current;
+    if (!g.down && g.timer == null && g.latest === g.sent) {
+      g.latest = null;
+      g.sent = null;
+      setDragValue(null);
+    }
+  };
+  const flush = () => {
+    const g = gesture.current;
+    g.timer = null;
+    if (g.latest != null && g.latest !== g.sent) {
+      g.sent = g.latest;
+      g.lastAt = Date.now();
+      onSetRef.current(g.latest);
+    }
+    settle();
+  };
+  const schedule = () => {
+    const g = gesture.current;
+    const wait = g.lastAt + throttleMs - Date.now();
+    if (wait > 0) {
+      if (g.timer == null) g.timer = setTimeout(flush, wait);
+      return;
+    }
+    if (g.timer != null) { clearTimeout(g.timer); g.timer = null; }
+    flush();
+  };
+  const releaseRef = useRef(null);
+  releaseRef.current = () => {
+    const g = gesture.current;
+    if (!g.down) return;
+    g.down = false;
+    if (g.timer == null) flush(); else settle();
+  };
+
+  useEffect(() => {
+    const onUp = () => releaseRef.current?.();
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      const g = gesture.current;
+      if (g.timer != null) clearTimeout(g.timer);
+      g.timer = null;
+    };
+  }, []);
+
+  return {
+    dragValue,
+    onPointerDown: () => { gesture.current.down = true; },
+    onChange: (value) => {
+      gesture.current.latest = value;
+      setDragValue(value);
+      schedule();
+    },
+  };
+}
+
+/**
+ * Volume (owner ruling 2026-11-27): a short slider on a pointer device, -/+
+ * steps on touch, never both on one device. The level is a tooltip and an
+ * aria value, never a printed number in the bar. `onStep(n)` counts from the
+ * asked level on a screen (the intent), not the last report.
+ */
+function VolumeControl({ volume, disabled, stepDisabled, onSet, onStep, coarse, throttleMs, intentAttr }) {
+  const drag = useVolumeDrag({ onSet, throttleMs });
+  const shown = drag.dragValue ?? volume;
+  const label = `${shown}%`;
   const level = <span className="media-sr-only" data-testid="np-volume-level">{label}</span>;
   if (!coarse) {
     return (
       <Tooltip label={`Volume ${label}`} withinPortal>
-        <span className="np-volume-group np-volume-group--slider">
+        <span className="np-volume-group np-volume-group--slider" data-intent={intentAttr}>
           <IconVolume size={18} aria-hidden="true" className="np-volume-icon" />
           <input
             type="range"
@@ -86,12 +168,14 @@ function VolumeControl({ volume, disabled, stepDisabled, onSet, coarse }) {
             min={0}
             max={100}
             step={1}
-            value={volume}
+            value={shown}
             aria-label="Volume"
             aria-valuetext={label}
             disabled={disabled}
-            style={{ '--np-volume-fill': `${volume}%` }}
-            onChange={(e) => onSet(Number(e.target.value))}
+            data-intent={intentAttr}
+            style={{ '--np-volume-fill': `${shown}%` }}
+            onPointerDown={drag.onPointerDown}
+            onChange={(e) => drag.onChange(Number(e.target.value))}
           />
           {level}
         </span>
@@ -99,7 +183,7 @@ function VolumeControl({ volume, disabled, stepDisabled, onSet, coarse }) {
     );
   }
   return (
-    <span className="np-volume-group np-volume-group--steps" role="group" aria-label="Volume" data-testid="np-volume" title={`Volume ${label}`}>
+    <span className="np-volume-group np-volume-group--steps" role="group" aria-label="Volume" data-testid="np-volume" data-intent={intentAttr} title={`Volume ${label}`}>
       <ActionIcon
         className="np-volume-step"
         variant="subtle"
@@ -107,7 +191,7 @@ function VolumeControl({ volume, disabled, stepDisabled, onSet, coarse }) {
         size={44}
         aria-label="Decrease volume"
         disabled={disabled || stepDisabled || volume <= 0}
-        onClick={() => onSet(volume - VOLUME_STEP)}
+        onClick={() => onStep(-VOLUME_STEP)}
       >
         <IconMinus size={18} />
       </ActionIcon>
@@ -120,7 +204,7 @@ function VolumeControl({ volume, disabled, stepDisabled, onSet, coarse }) {
         size={44}
         aria-label="Increase volume"
         disabled={disabled || stepDisabled || volume >= 100}
-        onClick={() => onSet(volume + VOLUME_STEP)}
+        onClick={() => onStep(VOLUME_STEP)}
       >
         <IconPlus size={18} />
       </ActionIcon>
@@ -177,7 +261,16 @@ export function TransportBar({
   const transportCue = (stopIntent?.showIntent && stopIntent.state !== 'lost' ? stopIntent.cue : null)
     ?? (playIntent?.showIntent && playIntent.state !== 'lost' ? playIntent.cue : null);
   const repeat = snapshot?.config?.repeat ?? 'off';
-  const volume = snapshot?.config?.volume ?? 100;
+  // A screen's volume is an intent (CONTROL_SPECS.volume): the asked level
+  // shows, and a step counts from it, until the screen reports it within 2.
+  const intents = useContext(PeekContext)?.intents ?? null;
+  const reportedVolume = snapshot?.config?.volume ?? 100;
+  const volumeIntent = useIntent(remoteId, 'volume');
+  const volume = volumeIntent?.showIntent ? volumeIntent.value : reportedVolume;
+  const volumeLost = volumeIntent?.state === 'lost';
+  const volumeIntentAttr = OPEN_PHASES.has(volumeIntent?.state) ? volumeIntent.state : undefined;
+  const volumeWords = wordsOf(volumeIntent);
+  const volumeCue = volumeIntent?.showIntent && !volumeLost ? volumeIntent.cue : null;
   // A screen's speed is an intent (peek/intent.js): the asked rate shows, and
   // the next press steps from it, until the screen reports it. Three fast
   // presses all sent 1.25 when this read the snapshot alone (2026-12-02).
@@ -240,6 +333,10 @@ export function TransportBar({
   const setVolume = (next) => runCommand('setVolume', () => config.setVolume?.(
     Math.max(0, Math.min(100, Math.round(next)))
   ));
+  // Steps count from the asked level (Newest), read at the press, not the render.
+  const stepVolume = (delta) => setVolume(
+    (remoteId && intents ? intents.valueOr(remoteId, 'volume', reportedVolume) : volume) + delta,
+  );
   const volumeDisabled = !controlsAvailable || typeof config.setVolume !== 'function';
   const stopDisabled = !controlsAvailable || typeof transport.stop !== 'function' || isPending('stop');
   const speedReasonId = `np-rate-reason-${targetKey}`;
@@ -305,7 +402,16 @@ export function TransportBar({
         <div className="np-bar-end">
           {/* Speed is rare: it lives in the ⚙ menu; the bar shows it only when it is not 1×. */}
           {rate !== 1 && <span className="np-rate-chip" data-testid="np-rate-chip" data-intent={rateIntentAttr}>{playbackRateLabel(rate)}</span>}
-          <VolumeControl volume={volume} disabled={volumeDisabled} stepDisabled={isPending('setVolume')} onSet={setVolume} coarse={coarse} />
+          <VolumeControl
+            volume={volume}
+            disabled={volumeDisabled}
+            stepDisabled={isPending('setVolume')}
+            onSet={setVolume}
+            onStep={stepVolume}
+            coarse={coarse}
+            throttleMs={remoteId ? VOLUME_DRAG_THROTTLE_MS : 0}
+            intentAttr={volumeIntentAttr}
+          />
           <TrackButtons target={target} snapshot={snapshotOverride} />
           <ActionMenu
             position="top-end"
@@ -395,6 +501,13 @@ export function TransportBar({
       {transportCue && <span className="media-sr-only" role="status" data-testid="np-play-cue">{transportCue}</span>}
       {!commandFeedback && transportWords && (
         <div className="np-command-feedback" data-testid="np-play-words" role="status">{transportWords}</div>
+      )}
+      {/* A screen's volume gap: the pending cue is announced (the level
+          already shows the asked value); Lost and the words after an unmet
+          change show. */}
+      {volumeCue && <span className="media-sr-only" role="status" data-testid="np-volume-cue">{volumeCue}</span>}
+      {!commandFeedback && volumeWords && (
+        <div className="np-command-feedback" data-testid="np-volume-words" role="status">{volumeWords}</div>
       )}
       {/* A screen's speed gap: the pending cue is announced (the label already
           shows the asked rate); the words after a gap closes unmet show, unless

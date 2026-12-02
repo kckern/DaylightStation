@@ -622,6 +622,25 @@ describe('RemoteSessionController', () => {
     await p;
   });
 
+  it('setVolume is an intent: the asked level shows at once, sends go through Ser (newest only)', async () => {
+    const { ackRouter, http, ctl, fleetStore } = setup();
+    fleetStore.receive({ deviceId: 'tv', snapshot: { state: 'playing', currentItem: { contentId: 'x' }, config: { volume: 40 } } });
+    const levels = () => http.mock.calls.filter(([path]) => path.endsWith('/volume')).map(([, body]) => body.level);
+    const a = ctl.config.setVolume(30);
+    const b = ctl.config.setVolume(20);
+    const c = ctl.config.setVolume(10);
+    expect(ctl.intents.view('tv', 'volume')).toMatchObject({ showIntent: true, value: 10 });
+    expect(levels()).toEqual([30]);
+    ackRouter.resolve({ commandId: 'cmd-1', ok: true });
+    await a;
+    await expect(b).resolves.toMatchObject({ superseded: true });
+    await Promise.resolve(); await Promise.resolve();
+    expect(levels()).toEqual([30, 10]);
+    ackRouter.resolve({ commandId: 'cmd-2', ok: true });
+    await c;
+    ctl.destroy();
+  });
+
   it('setPlaybackRate clamps to the Player\'s range and steps (0.25..4, 0.05)', async () => {
     const { ackRouter, http, ctl } = setup();
     const p = ctl.config.setPlaybackRate(9);
