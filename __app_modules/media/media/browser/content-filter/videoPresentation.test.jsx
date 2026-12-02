@@ -278,3 +278,24 @@ describe('previewStore.streamElement binding', () => {
     });
   }
 });
+
+describe('screen filter state (snapshot.filter)', () => {
+  it('publishes the filter state for a certified title and clears it on unmount', async () => {
+    window.history.replaceState({}, '', '/');
+    const fixture = {
+      edl: { cues: [{ id: 'm', effect: 'mute', in: 30, out: 31, category: 'language/x' }], certification: { level: 'machine' } },
+      certification: { level: 'machine', ready: true },
+      profile: { name: 'family', categories: {}, theme: {} },
+      override: {},
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => fixture })));
+    const { getDeviceFilterStore } = await import('../../../../../__capabilities/playback/browser/sessions/deviceFilterState.js');
+    const store = getDeviceFilterStore();
+    const contract = await import('../../../../../__capabilities/playback/browser/presentation.mjs');
+    const el = document.createElement('video');
+    const { unmount } = renderHook(() => contract.useVideoPresentation({ media: { assetId: 'plex:42', mediaUrl: '/x/library/parts/77/file.mp4' }, isPlex: true, getMediaEl: () => el }));
+    await waitFor(() => expect(store.get()).toEqual({ contentId: 'plex:42', on: true, profile: 'family', level: 'machine', part: '77' }));
+    unmount();
+    expect(store.get()).toBeNull();
+  });
+});

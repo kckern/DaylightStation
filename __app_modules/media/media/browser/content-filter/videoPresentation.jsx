@@ -9,6 +9,7 @@ import { filterSummary, isProvisional, bumperStartWindowSec } from './filterSumm
 import { useBumper } from './useBumper.js';
 import { previewStore, useTimingDrafts } from './preview/previewStore.js';
 import { useSurroundOverride } from "../../../../../__capabilities/playback/browser/surround-override.mjs";
+import { getDeviceFilterStore } from '../../../../../__capabilities/playback/browser/sessions/deviceFilterState.js';
 import { useClipStage } from './preview/useClipStage.jsx';
 
 /** A Set that reports every change (the unfiltered-peek ids). */
@@ -164,6 +165,23 @@ export function useMediaVideoPresentation({ media, isPlex, getMediaEl: getStream
       filterActive,
     });
   }, [ratingKey, media?.title, filterCues, filterData, certification, filterSummaryLine, lastFired, filterActive]);
+
+  // Tell the fleet (snapshot.filter) whether this screen is filtering the film it plays. Not while
+  // loading (the previous state stands); cleared when there is no title or no filter data for it.
+  const screenProfile = filterData?.profile?.name ?? null;
+  const screenLevel = filterData?.certification?.level ?? filterData?.edl?.certification?.level ?? 'none';
+  const screenPart = partFromSrc(media?.mediaUrl || media?.url || getStreamEl?.()?.currentSrc);
+  const screenOn = filterEnabled && hasEdl;
+  const screenContentId = filterContentId ? (String(filterContentId).includes(':') ? String(filterContentId) : `plex:${filterContentId}`) : null;
+  useEffect(() => {
+    const store = getDeviceFilterStore();
+    if (filterStatus === 'loading') return;
+    if (!screenContentId || filterStatus === 'none') { store.set(null); return; }
+    const state = { contentId: screenContentId, on: screenOn, profile: screenProfile, level: screenLevel, part: screenPart };
+    store.set(state);
+    logger().debug('content-filter.screen-state.published', state);
+  }, [screenContentId, filterStatus, screenOn, screenProfile, screenLevel, screenPart]);
+  useEffect(() => () => getDeviceFilterStore().set(null), []);
 
   const closeSurround = useCallback(() => {
     if (!previewStore.getSnapshot().open) return;

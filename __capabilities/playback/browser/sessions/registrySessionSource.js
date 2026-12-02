@@ -11,6 +11,7 @@
 // registration degrades to the idle snapshot, never a crash.
 import { createSessionSource } from './SessionSource.js';
 import { getDeviceAudienceStore } from './deviceAudience.js';
+import { getDeviceFilterStore } from './deviceFilterState.js';
 import getLogger from '../../../../frontend/src/lib/logging/Logger.js';
 
 let _logger;
@@ -44,7 +45,7 @@ function randomSessionId() {
  *   to the window's shared store. Every snapshot carries the latest declaration as
  *   `audience` (idle ones too), and a declaration change re-publishes.
  */
-export function createRegistrySessionSource({ registry, ownerId, sessionId, controls = null, audience = getDeviceAudienceStore() } = {}) {
+export function createRegistrySessionSource({ registry, ownerId, sessionId, controls = null, audience = getDeviceAudienceStore(), filter = getDeviceFilterStore() } = {}) {
   if (!registry || typeof registry.getCurrent !== 'function') {
     throw new TypeError('createRegistrySessionSource: registry is required');
   }
@@ -104,6 +105,13 @@ export function createRegistrySessionSource({ registry, ownerId, sessionId, cont
       if (who) out = { ...out, audience: who };
     } catch (err) {
       logger().warn('audience-decorate-failed', { error: String(err?.message ?? err) });
+    }
+    // Whether the screen is filtering the film it plays (snapshot.filter).
+    try {
+      const f = filter?.get?.();
+      if (f) out = { ...out, filter: f };
+    } catch (err) {
+      logger().warn('filter-decorate-failed', { error: String(err?.message ?? err) });
     }
     return out;
   };
@@ -216,7 +224,15 @@ export function createRegistrySessionSource({ registry, ownerId, sessionId, cont
       });
     }
 
+    let filterUnsub = () => {};
+    if (filter?.subscribe && typeof onChange === 'function') {
+      filterUnsub = filter.subscribe(() => {
+        try { onChange(); } catch (err) { logger().warn('onChange-threw', { error: String(err?.message ?? err) }); }
+      });
+    }
+
     return () => {
+      try { filterUnsub(); } catch { /* ignore */ }
       try { registryUnsub(); } catch { /* ignore */ }
       try { controlsUnsub(); } catch { /* ignore */ }
       try { audienceUnsub(); } catch { /* ignore */ }

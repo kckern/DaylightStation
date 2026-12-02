@@ -78,6 +78,20 @@ export const AUDIENCE_ACTIVITIES = Object.freeze(['workout', 'story', 'lesson', 
 export const AUDIENCE_ROLES = Object.freeze(['rider', 'learner', 'player', 'viewer']);
 
 /** `snapshot.audience` — who is using the device (tech doc §9.2). */
+export const FILTER_LEVELS = Object.freeze(['none', 'machine', 'parent']);
+
+/** `snapshot.filter` — is the screen filtering the film it plays. */
+export function validateFilterState(obj) {
+  const e = [];
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return result(['filter: not an object']);
+  if (!isStr(obj.contentId)) e.push('filter.contentId: required string');
+  if (typeof obj.on !== 'boolean') e.push('filter.on: boolean');
+  if (!FILTER_LEVELS.includes(obj.level)) e.push('filter.level: invalid');
+  if (obj.profile != null && typeof obj.profile !== 'string') e.push('filter.profile: string or null');
+  if (obj.part != null && typeof obj.part !== 'string') e.push('filter.part: string or null');
+  return result(e);
+}
+
 export function validateAudience(obj) {
   const e = [];
   if (!obj || typeof obj !== 'object') return result(['audience: not an object']);
@@ -134,6 +148,10 @@ export function validateSessionSnapshot(obj) {
   if (obj.audience != null) {
     const ar = validateAudience(obj.audience);
     if (!ar.valid) e.push(...ar.errors.map((error) => `SessionSnapshot.${error}`));
+  }
+  if (obj.filter != null) {
+    const fr = validateFilterState(obj.filter);
+    if (!fr.valid) e.push(...fr.errors.map((error) => `SessionSnapshot.${error}`));
   }
   const ownerResult = validatePlaybackOwnerSessionSnapshot(obj);
   if (!ownerResult.valid) e.push(...ownerResult.errors.map((error) => `SessionSnapshot.${error}`));
