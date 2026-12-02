@@ -31,15 +31,14 @@ describe('SingalongAdapter search index', () => {
 
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  // Search answers hymns only (Primary songs are left out of search, 2026-12-01 owner).
   it('builds only the matching songs, and each once', async () => {
     const getItem = vi.spyOn(adapter, 'getItem');
     const first = await adapter.search({ text: 'god' });
-    expect(first.items.map((i) => i.id)).toEqual(['singalong:hymn/2']);
-    expect(getItem.mock.calls.map(([id]) => id)).toEqual(['hymn/2']);
+    expect(first.items.map((i) => i.id)).toEqual(['singalong:hymn/2', 'singalong:primary/1']);
+    expect(getItem.mock.calls.map(([id]) => id)).toEqual(['hymn/2', 'primary/1']);
 
     await adapter.search({ text: 'god' });
-    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(getItem).toHaveBeenCalledTimes(2);
   });
 
   it('matches numbers, narrows to a collection, and lists all for empty text', async () => {

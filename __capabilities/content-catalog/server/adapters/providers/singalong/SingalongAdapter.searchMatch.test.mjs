@@ -1,6 +1,6 @@
 /**
- * SingalongAdapter.search (plan A14c, spec 10.4): hymns only (Primary and sacred songs
- * are left out of search, owner), one id per hymn, a number only when the whole query
+ * SingalongAdapter.search (plan A14c, spec 10.4): every collection unless
+ * `singalong.collection` narrows it (the phone sends `hymn`), one id per hymn, a number only when the whole query
  * is one ("5", "hymn 5"), a hymn's first line as well as its title, each result with
  * `metadata.match.kind 'name'`. Real temp tree.
  */
@@ -30,11 +30,12 @@ beforeAll(() => {
 
 afterAll(() => { if (root) fs.rmSync(root, { recursive: true, force: true }); });
 
-const ids = async (text) => (await adapter.search({ text })).items.map(i => i.id);
+// The phone's search: hymns only (owner: no Primary or sacred songs on the phone).
+const ids = async (text) => (await adapter.search({ text, 'singalong.collection': 'hymn' })).items.map(i => i.id);
 
 describe('SingalongAdapter.search: hymns, once each', () => {
   it('"hymn 5" is hymn 5, matched by name', async () => {
-    const { items } = await adapter.search({ text: 'hymn 5' });
+    const { items } = await adapter.search({ text: 'hymn 5', 'singalong.collection': 'hymn' });
     expect(items.map(i => i.id)).toEqual(['singalong:hymn/5']);
     expect(items[0].metadata.match).toEqual({ kind: 'name' });
   });
@@ -57,9 +58,15 @@ describe('SingalongAdapter.search: hymns, once each', () => {
     expect(await ids('mighty god appearing')).toEqual(['singalong:hymn/50']);
   });
 
-  it('Primary and sacred songs are not returned', async () => {
+  it('narrowed to hymns, Primary and sacred songs are not returned', async () => {
     expect(await ids('child of god')).toEqual([]);
     expect(await ids('mountain song')).toEqual([]);
+  });
+
+  it('unnarrowed, every collection is searched', async () => {
+    const all = async (text) => (await adapter.search({ text })).items.map(i => i.id);
+    expect(await all('child of god')).toEqual(['singalong:primary/5']);
+    expect(await all('mountain')).toEqual(['singalong:hymn/5', 'singalong:sacred/5']);
   });
 
   it('an explicit collection still narrows to it', async () => {

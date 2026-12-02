@@ -233,7 +233,7 @@ Reads files from the local filesystem. Behavior varies by `content_format` confi
   timed out at 3 s only while a walk ran). Excluded by default: `video/fitness/` and `fitness/` (workout footage and session
   snapshots); `files.includeExcluded=true` searches them with a direct walk. Override the list with `mediaSearchExcludePaths`.
 - **Index at boot**: boot calls `ContentQueryService.prepareSearch()` without waiting; every adapter with a `prepareSearch()` (`files`, `singalong`, `abs`, the immich sources) builds its index then, logged as `content-query.search-index.ready` `{source, buildMs, entries}` (or `.failed`). A `files` search that arrives during the first build waits up to 1.5 s, then matches the names walked so far and returns `partial: true` — never a timeout.
-- **Search (`singalong` source)**: matches titles, first lines and numbers in an index of `{collection, number, title, first line}` (TTL 10 minutes, stale served while rebuilding); only the matches are built with `getItem`, each once per index. Hymns only unless the query names a `collection` (Primary and sacred songs are left out of search); a number matches only when it is the whole query ("5", "hymn 5"). Building every song per search (~650 YAML + audio scans + MP3 header reads) took ~1 s alone and 8 s (its budget) beside the other sources.
+- **Search (`singalong` source)**: matches titles, first lines and numbers in an index of `{collection, number, title, first line}` (TTL 10 minutes, stale served while rebuilding); only the matches are built with `getItem`, each once per index. Every collection unless the query narrows it with `singalong.collection` (the phone sends `hymn`: Primary and sacred songs are left out of the phone's search only) or a prefix alias (`primary:<text>`, `hymn:<text>`: `ContentQueryAliasResolver` passes the alias's collection as `<source>.collection`); a number matches only when it is the whole query ("5", "hymn 5"). Building every song per search (~650 YAML + audio scans + MP3 header reads) took ~1 s alone and 8 s (its budget) beside the other sources.
 
 #### Data/Media Path Split
 
@@ -360,8 +360,8 @@ verse carries the verse number and the index of its block in the text route's bl
 **Text search across sources** (phone readalong, spec B8). Each text item is returned
 by one source with one id: talks by `local-content` (talks only: subtitle is the cleaned
 speaker, `metadata.conference`, non-talks left out, `match {kind:'name'}`), hymns by
-`singalong` (`singalong:hymn/<n>`; hymns only unless `collection` is given; title, first
-line, or a number when it is the whole query: "5", "hymn 5"), scripture and poems by
+`singalong` (`singalong:hymn/<n>`; all collections unless `singalong.collection` narrows
+it; title, first line, or a number when it is the whole query: "5", "hymn 5"), scripture and poems by
 `readalong`, and words in the text by `text` (`TextCollectionAdapter.search`). The `text`
 source answers only a query of two or more words, every word in one verse, talk
 paragraph or stanza, one row per item with `metadata.match = {kind: 'phrase'|'words',

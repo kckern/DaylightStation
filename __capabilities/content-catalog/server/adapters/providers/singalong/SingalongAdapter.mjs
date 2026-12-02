@@ -43,9 +43,6 @@ const SINGALONG_COLLECTION_TITLES = {
 // served while the next one builds. Songs added on disk show up within it.
 const SEARCH_INDEX_TTL_MS = 10 * 60 * 1000;
 
-/** The one collection search answers when no collection is asked for (spec 10.4; owner: no Primary or sacred songs). */
-const SEARCHED_COLLECTION = 'hymn';
-
 /** Lowercase, "&" as "and", apostrophes dropped, other punctuation a space (as RelevanceScoringService folds). */
 function foldText(text) {
   return String(text ?? '')
@@ -382,21 +379,24 @@ export class SingalongAdapter {
   }
 
   /**
-   * Search singalong content by text (spec 10.4). Without a `collection`, hymns only:
-   * Primary and sacred songs are left out of search (owner). A hymn matches by title,
+   * Search singalong content by text (spec 10.4). Every collection (hymns, Primary
+   * songs, sacred) unless the query narrows it with `singalong.collection` (the phone
+   * sends `hymn`: the owner left Primary and sacred songs out of the phone's search;
+   * the `primary:` / `hymn:` prefix aliases send theirs) or `collection`. A song matches by title,
    * by its first line, or by number when the whole query is the number ("5", "hymn 5");
    * a number is never matched inside a longer one. Titles and lines are compared folded
    * ("&" as "and", apostrophes dropped). Every result carries `metadata.match = {kind:
    * 'name'}`. Empty text lists the collection, as before.
    * @param {Object} query - Search query
    * @param {string} query.text - Text to search for
-   * @param {string} [query.collection] - Limit to specific collection (default: hymn)
+   * @param {string} [query['singalong.collection']] - Limit to one collection
+   * @param {string} [query.collection] - Limit to one collection (older form)
    * @param {number} [query.take] - Limit results
    * @returns {Promise<{items: Array, total: number}>}
    */
   async search(query) {
     const { text, take = 50 } = query;
-    const collection = query.collection || SEARCHED_COLLECTION;
+    const collection = query['singalong.collection'] || query.collection || null;
     const folded = foldText(text);
     const numberQuery = /^(?:hymn\s+)?(\d+)$/i.exec(String(text || '').trim());
     const wanted = numberQuery ? String(Number(numberQuery[1])) : null;
@@ -404,7 +404,7 @@ export class SingalongAdapter {
 
     const index = await this._searchIndex();
     for (const entry of index.entries) {
-      if (entry.collection !== collection) continue;
+      if (collection && entry.collection !== collection) continue;
       const matched = !folded
         || (wanted != null ? String(Number(entry.number)) === wanted
           : (entry.titleFolded.includes(folded) || entry.firstLineFolded.includes(folded)));

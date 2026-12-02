@@ -1516,10 +1516,10 @@ export class LocalContentAdapter {
   }
 
   /**
-   * Search local content: conference talks only (spec 10.2, 10.5). Hymns are searched
-   * by the singalong source (one id per hymn, `singalong:hymn/<n>`, so the `hymn:` twin
-   * is never returned), poems by readalong (from `readalong/poetry`), and Primary songs
-   * are left out of search (owner). Scriptures use reference parsing in readalong.
+   * Search local content: conference talks only (spec 10.2, 10.5). Hymns and Primary
+   * songs are searched by the singalong source (one id per song, `singalong:hymn/<n>`,
+   * so the `hymn:` / `primary:` twins are never returned), poems by readalong (from
+   * `readalong/poetry`). Scriptures use reference parsing in readalong.
    * @param {Object} query
    * @param {string} query.text - Search text (min 2 chars)
    * @param {string} [query.mediaType] - Filter by media type

@@ -186,8 +186,9 @@ export class ContentQueryService extends IContentQueryPort {
 
       gatekeeper = resolved.gatekeeper;
 
-      // Update query text to use just the term (without prefix)
-      query = { ...query, text: term };
+      // Update query text to use just the term (without prefix); an alias may
+      // narrow its source too (`primary:` → `singalong.collection: primary`).
+      query = { ...query, ...(resolved.params || {}), text: term };
     } else {
       sources = this.#contentCatalog.sourcesFor(query.source);
     }
@@ -340,8 +341,9 @@ export class ContentQueryService extends IContentQueryPort {
 
       gatekeeper = resolved.gatekeeper;
 
-      // Update query text to use just the term (without prefix)
-      query = { ...query, text: term };
+      // Update query text to use just the term (without prefix); an alias may
+      // narrow its source too (`primary:` → `singalong.collection: primary`).
+      query = { ...query, ...(resolved.params || {}), text: term };
     } else {
       // Standard resolution through registry
       sources = this.#contentCatalog.sourcesFor(query.source);
