@@ -236,6 +236,7 @@ const STUBS = Object.freeze([
     export const __getNotes = () => notes;
     export function __setNotes(next) { notes = next; for (const fn of [...subs]) fn(); }
     export const usePianoMidi = () => ({ connected: true });
+    export const usePianoMidiOptional = () => null;
     export const usePianoMidiNotes = () => ({ activeNotes: useSyncExternalStore(subscribe, snapshot, snapshot) });
   `],
   [/PianoKiosk\/PianoUserContext\.jsx$/, `export const usePianoUser = () => ({ currentUser: 'learner4' });`],
