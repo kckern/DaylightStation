@@ -96,6 +96,12 @@ final class BrowseCache {
         entries.keySet().removeIf(k -> k.startsWith(prefix));
     }
 
+    /** Whether a list level is held under {@code key}, however old (without touching its place in the order). */
+    synchronized boolean has(String key) {
+        for (Map.Entry<String, Kept> e : entries.entrySet()) if (e.getKey().equals(key)) return e.getValue().nodes != null;
+        return false;
+    }
+
     synchronized int size() { return entries.size(); }
 
     synchronized void clear() { entries.clear(); }

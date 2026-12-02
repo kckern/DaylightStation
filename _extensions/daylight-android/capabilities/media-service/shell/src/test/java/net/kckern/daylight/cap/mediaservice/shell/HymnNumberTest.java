@@ -31,4 +31,16 @@ public class HymnNumberTest {
         assertEquals(-1, HymnNumber.indexOf(rows, "6"));
         assertEquals(-1, HymnNumber.indexOf(rows, "999999999999"));
     }
+
+    @Test public void aHymnOnAPageNotLoadedYetAsksForTheNextPage() throws Exception {
+        List<JSONObject> rows = hymns(1, 2, 3);
+        rows.add(new JSONObject().put("id", "m:3|text:hymn").put("title", "More"));
+        assertEquals(HymnNumber.LOAD_MORE, HymnNumber.find(rows, "301"));
+        assertEquals(1, HymnNumber.find(rows, "2"));
+        assertEquals("not a number: nothing to load", -1, HymnNumber.find(rows, "abc"));
+        List<JSONObject> gap = hymns(1, 2, 5);
+        gap.add(new JSONObject().put("id", "m:3|text:hymn"));
+        assertEquals("below the highest loaded: it is not there", -1, HymnNumber.find(gap, "4"));
+        assertEquals("no More row: the whole list is here", -1, HymnNumber.find(hymns(1, 2, 3), "301"));
+    }
 }

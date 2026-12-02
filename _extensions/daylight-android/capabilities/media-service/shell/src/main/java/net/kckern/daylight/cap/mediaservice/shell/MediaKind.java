@@ -62,6 +62,8 @@ final class MediaKind {
             case "artists": return "artist";
             case "playlists": return "playlist";
             case "talks": return "series";
+            // A scripture book found by search opens the same book page as the library's (its chapter grid).
+            case "scripture-book": return "book";
             default: return kind;
         }
     }

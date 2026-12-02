@@ -254,6 +254,18 @@ final class BrowseTree {
     }
 
     /**
+     * One page of a whole text level, as every other level is paged: at most {@code pageSize}
+     * nodes from {@code skip}, then a More node (m:&lt;next&gt;|&lt;contentId&gt;) while the level holds
+     * more. A car pages by it; the phone appends the next page as it scrolls to it.
+     */
+    static List<MediaNode> textPage(Level whole, String contentId, int skip, int pageSize) {
+        int size = whole.nodes.size();
+        int from = Math.max(0, Math.min(skip, size));
+        List<MediaNode> slice = new ArrayList<>(whole.nodes.subList(from, Math.min(size, from + pageSize)));
+        return paged(new Level(slice, slice.size(), size), contentId, from, pageSize);
+    }
+
+    /**
      * A list item's facts for a phone row (year, durationSec, trackCount, artist), so the
      * shell never guesses them; null when it has none. The list route copies metadata onto
      * the item.

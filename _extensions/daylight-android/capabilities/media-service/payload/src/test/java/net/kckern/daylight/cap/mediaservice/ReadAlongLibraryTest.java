@@ -234,4 +234,71 @@ public class ReadAlongLibraryTest {
         assertTrue(BrowseTree.listening(new JSONObject().put("textKind", "poem").put("partCount", 1).put("duration", 60)));
         assertFalse(BrowseTree.listening(new JSONObject().put("partCount", 1).put("duration", 60)));
     }
+
+    // ── paging, home away, the car ─────────────────────────────────────────────
+
+    private static String hymns(int n) {
+        StringBuilder b = new StringBuilder("{\"id\":\"text:hymn\",\"title\":\"Hymns\",\"kind\":\"collection\",\"items\":[");
+        for (int i = 1; i <= n; i++) {
+            if (i > 1) b.append(',');
+            b.append("{\"id\":\"singalong:hymn/").append(i).append("\",\"title\":\"Hymn ").append(i)
+                    .append("\",\"kind\":\"hymn\",\"playable\":true,\"browsable\":false,\"number\":").append(i).append('}');
+        }
+        return b.append("],\"total\":").append(n).append('}').toString();
+    }
+
+    @Test public void aTextLevelIsPagedAtThePageSizeWithAMoreNode() throws Exception {
+        BrowseTree.Level whole = BrowseTree.fromTextBrowse(new JSONObject(hymns(120)));
+        List<MediaNode> first = BrowseTree.textPage(whole, "text:hymn", 0, 50);
+        assertEquals(51, first.size());
+        assertEquals("p:singalong:hymn/1", first.get(0).id);
+        assertEquals("m:50|text:hymn", first.get(50).id);
+        assertTrue(first.get(50).browsable);
+        List<MediaNode> last = BrowseTree.textPage(whole, "text:hymn", 100, 50);
+        assertEquals("the rest, no More", 20, last.size());
+        assertEquals("p:singalong:hymn/101", last.get(0).id);
+        assertTrue(BrowseTree.textPage(whole, "text:hymn", 500, 50).isEmpty());
+    }
+
+    @Test public void theBrowseOpPagesATextLevelFromOneReadOfIt() throws Exception {
+        api.responses.put("text-browse hymn", hymns(120));
+        JSONArray first = cap.call(new JSONObject().put("op", "browse").put("parent", "c:text:hymn").put("kind", "collection")).body.getJSONArray("items");
+        assertEquals(51, first.length());
+        assertEquals("m:50|text:hymn", first.getJSONObject(50).getString("id"));
+        JSONArray second = cap.call(new JSONObject().put("op", "browse").put("parent", "m:50|text:hymn")).body.getJSONArray("items");
+        assertEquals("p:singalong:hymn/51", second.getJSONObject(0).getString("id"));
+        assertEquals("m:100|text:hymn", second.getJSONObject(50).getString("id"));
+        assertEquals("home is asked once for the level", 1, java.util.Collections.frequency(api.calls, "text-browse hymn"));
+    }
+
+    @Test public void homeKnownAwayAndTheLevelNeverReadOpensTheKeptCopyAtOnce() throws Exception {
+        JSONArray tracks = new JSONArray().put(new JSONObject().put("id", "readalong:scripture/bom/sebom/1").put("url", "https://home.example/a/1")
+                .put("title", "Alma 1").put("durationMs", 240_000).put("textKind", "scripture"));
+        cap.kept().save("text:scripture/bom/alma", "Alma", null, tracks, 1, "book");
+        api.down = true;
+        cap.call(new JSONObject().put("op", "library"));   // home fails: known away for a while
+        api.calls.clear();
+        JSONArray items = cap.call(new JSONObject().put("op", "browse").put("parent", "c:text:scripture/bom/alma").put("kind", "book")).body.getJSONArray("items");
+        assertEquals("p:readalong:scripture/bom/sebom/1|text:scripture/bom/alma", items.getJSONObject(0).getString("id"));
+        assertFalse("home is not asked while known away", api.calls.contains("text-browse scripture/bom/alma"));
+    }
+
+    @Test public void theLibraryAsksTheTextCatalogOnItsOwnThread() throws Exception {
+        final String[] thread = new String[1];
+        FakeMediaApi watching = new FakeMediaApi() {
+            @Override public JSONObject textCollections() throws Exception {
+                thread[0] = Thread.currentThread().getName();
+                return super.textCollections();
+            }
+        };
+        watching.responses.putAll(api.responses);
+        MediaServiceCapability own = new MediaServiceCapability(watching, () -> now, x -> { });
+        CoreRuntime other = TestCore.create(tmp.newFolder());
+        other.add(own);
+        other.prepare(new JSONObject());
+        other.settings().set(Backend.BASE_URL, "https://kiosk.example");
+        own.call(new JSONObject().put("op", "library"));
+        assertEquals(MediaServiceCapability.TEXT_CATALOG_THREAD, thread[0]);
+        own.stop();
+    }
 }

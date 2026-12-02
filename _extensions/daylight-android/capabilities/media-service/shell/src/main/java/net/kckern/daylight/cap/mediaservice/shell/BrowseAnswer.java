@@ -65,6 +65,8 @@ final class BrowseAnswer {
             String id = n.optString("id", "");
             String title = n.optString("title", "");
             if (id.isEmpty() || title.isEmpty()) continue;
+            // A heading (a conference session's, h:<n>) is for the phone's page: a car gets nothing it can neither open nor play.
+            if (!n.optBoolean("browsable", false) && !n.optBoolean("playable", false)) continue;
             out.add(new Entry(id, title, n.optString("subtitle", ""), https(n.optString("artUrl", "")),
                     n.optBoolean("browsable", false), n.optBoolean("playable", false)));
         }

@@ -14,6 +14,25 @@ final class HymnNumber {
     /** The hymns page of the text library. */
     static final String PAGE = "c:text:hymn";
 
+    /** {@link #find}: the hymn is on a page not loaded yet; load the next one and look again. */
+    static final int LOAD_MORE = -2;
+
+    /**
+     * Where the typed hymn is on a page loaded a page at a time (hymns come in number order):
+     * its row's index; {@link #LOAD_MORE} while it can only be on a later page (the rows end in
+     * a More row and every hymn loaded is numbered lower); -1 when there is none.
+     */
+    static int find(List<JSONObject> rows, String typed) {
+        int at = indexOf(rows, typed);
+        if (at >= 0) return at;
+        int n;
+        try { n = Integer.parseInt(typed == null ? "" : typed.trim()); } catch (NumberFormatException notANumber) { return -1; }
+        if (n <= 0 || rows.isEmpty() || !rows.get(rows.size() - 1).optString("id").startsWith("m:")) return -1;
+        int highest = 0;
+        for (JSONObject r : rows) highest = Math.max(highest, r.optInt("number", 0));
+        return n > highest ? LOAD_MORE : -1;
+    }
+
     /** The index of the first row whose hymn number is {@code typed}, or -1 (nothing typed, not a number, no such hymn). */
     static int indexOf(List<JSONObject> rows, String typed) {
         String t = typed == null ? "" : typed.trim();

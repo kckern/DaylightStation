@@ -227,6 +227,7 @@ public final class BrowseActivity extends Activity {
         // The window class's side margins; a detail page reads as one column (720 dp), a list
         // page grows to the page's widest (1440 dp), centred past it.
         scroller.addView(MaxWidthFrame.centred(this, column, pageMaxDp()));
+        scroller.setOnScrollChangeListener((v, x, y, ox, oy) -> nextTextPageIfNear());
         page.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
         // The mini player: its list ends above it, so the last row is never under it.
         mini = net.kckern.daylight.shellkit.MiniPlayer.attach(this, "Browse");
@@ -977,6 +978,12 @@ public final class BrowseActivity extends Activity {
         }
         if (textBook()) refreshTextHeader();
         if (!keyed.show(rows) && !append) return;   // the same answer: nothing is redrawn
+        if (textPage()) {
+            // A text level comes a page at a time: the next is asked as its More row nears the screen,
+            // and a hymn number typed before its page came is looked for again.
+            scroller.post(this::nextTextPageIfNear);
+            if (append && pendingHymn != null) { String typed = pendingHymn; pendingHymn = null; main.post(() -> scrollToHymn(typed)); }
+        }
         rowViews.clear();
         rowViews.addAll(keyed.views());
         drawStrip();
@@ -2103,6 +2110,13 @@ public final class BrowseActivity extends Activity {
         });
         UiTelemetry.tag(row, browsable ? "browse.row" : "browse.track");
         row.describe(name + (line.isEmpty() ? "" : ", " + line) + (playing ? ", playing" : ""));
+        if (textBook() && id.startsWith("m:")) {
+            // The book's More row spans the grid of chapter cells.
+            AdaptiveGrid.LayoutParams wide = new AdaptiveGrid.LayoutParams(true);
+            wide.height = dp(ROW_DP);
+            row.setLayoutParams(wide);
+            return row;
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(ROW_DP));
         row.setLayoutParams(lp);
         return row;
@@ -2168,6 +2182,21 @@ public final class BrowseActivity extends Activity {
             return "scripture".equals(tk) ? "chapter" : tk.isEmpty() ? kind : tk;
         }
         return kind;
+    }
+
+    /** A text level's next page once its More row is within a screen of being shown (spec 8.2: a level of 176 chapters is one grid). */
+    private void nextTextPageIfNear() {
+        if (isFinishing() || !textPage() || rows.isEmpty()) return;
+        JSONObject last = rows.get(rows.size() - 1);
+        String id = last.optString("id");
+        if (!id.startsWith("m:")) return;
+        for (int c = results.getChildCount() - 1; c >= 0; c--) {
+            View v = results.getChildAt(c);
+            if (!id.equals(v.getTag(R.id.daylight_browse_row_id))) continue;
+            int top = results.getTop() + v.getTop();
+            if (top < scroller.getScrollY() + 2 * scroller.getHeight()) loadMore(last);
+            return;
+        }
     }
 
     /** The scripture book header as last drawn (Resume or Play, and its chapters line). */
@@ -2243,9 +2272,22 @@ public final class BrowseActivity extends Activity {
         return f;
     }
 
-    /** Scrolls the Hymns page to the hymn whose number is {@code typed}; false when there is none. */
+    /** A hymn asked for while its page was still loading: looked for again once that page lands. */
+    private String pendingHymn;
+
+    /**
+     * Scrolls the Hymns page to the hymn whose number is {@code typed}; a hymn on a page not
+     * loaded yet loads the next page and looks again (HymnNumber.find). False when there is none
+     * (or not yet).
+     */
     private boolean scrollToHymn(String typed) {
-        int i = HymnNumber.indexOf(rows, typed);
+        int i = HymnNumber.find(rows, typed);
+        if (i == HymnNumber.LOAD_MORE) {
+            pendingHymn = typed;
+            loadMore(rows.get(rows.size() - 1));
+            return false;
+        }
+        pendingHymn = null;
         if (i < 0) return false;
         String id = rows.get(i).optString("id");
         for (int c = 0; c < results.getChildCount(); c++) {

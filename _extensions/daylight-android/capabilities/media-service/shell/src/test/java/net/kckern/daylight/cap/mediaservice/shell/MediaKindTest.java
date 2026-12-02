@@ -275,4 +275,11 @@ public class MediaKindTest {
         assertEquals(Arrays.asList(RowAction.PLAY_ON, RowAction.KEEP_TRACK), MediaKind.textRowMenu("poem"));
         assertTrue(MediaKind.textRowMenu("track").isEmpty());
     }
+
+    @Test public void aScriptureBookFromSearchIsTheLibrarysBookPage() {
+        assertEquals("book", MediaKind.normal("scripture-book"));
+        assertTrue(MediaKind.detail("scripture-book"));
+        assertTrue(ChapterGrid.isTextBook("c:text:scripture/bom/alma", "scripture-book"));
+        assertEquals(MediaKind.actions("book", false, true).secondary, MediaKind.actions("scripture-book", false, true).secondary);
+    }
 }

@@ -1105,16 +1105,7 @@ public final class MediaServiceCapability implements Capability {
         } else if (id.kind == MediaId.Kind.ROOT) {
             nodes = BrowseTree.roots((String) core.settings().get(ROOTS));
         } else if (id.kind == MediaId.Kind.CONTAINER && BrowseTree.isTextLevel(id.contentId)) {
-            try {
-                nodes = cache.get(parent, clock.getAsLong(), () -> loadText(id));
-            } catch (IllegalArgumentException bad) {
-                throw bad;
-            } catch (Exception unreachable) {
-                // Never read and home away: a kept text collection opens from the phone.
-                JSONObject k = kept().get(id.contentId);
-                if (k == null || (unreachable instanceof MediaApi.Refused && ((MediaApi.Refused) unreachable).status < 500)) throw unreachable;
-                nodes = BrowseTree.keptTracks(k, 0, pageSize);
-            }
+            nodes = textLevelPage(id, pageSize);
         } else if (!BrowseCache.cacheable(id.kind)) {
             nodes = load(id, pageSize);
         } else {
@@ -2285,12 +2276,13 @@ public final class MediaServiceCapability implements Capability {
      * threads and four waiting; past that the oldest waiting search is dropped (its lookup has
      * moved on: it reads as late). A slow home holds these threads, nothing else.
      */
-    private final java.util.concurrent.ThreadPoolExecutor textSearchers = textSearchPool();
+    private final java.util.concurrent.ThreadPoolExecutor textSearchers = boundedPool(2, 4, TEXT_SEARCH_THREAD);
 
-    private static java.util.concurrent.ThreadPoolExecutor textSearchPool() {
+    /** {@code threads} daemon threads named {@code name}, {@code waiting} queued; past that the oldest waiting is dropped. */
+    private static java.util.concurrent.ThreadPoolExecutor boundedPool(int threads, int waiting, String name) {
         java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(
-                2, 2, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<Runnable>(4), r -> {
-                    Thread t = new Thread(r, TEXT_SEARCH_THREAD);
+                threads, threads, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<Runnable>(waiting), r -> {
+                    Thread t = new Thread(r, name);
                     t.setDaemon(true);
                     return t;
                 }, new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
@@ -2659,7 +2651,7 @@ public final class MediaServiceCapability implements Capability {
         long askedAt = System.nanoTime();
         java.util.concurrent.CompletableFuture<JSONObject> textHalf = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try { return textCollectionsOrNone(); } catch (Exception none) { return null; }
-        });
+        }, textCatalog);
         try {
             JSONObject libraries, plexLibraries = null;
             try {
@@ -2701,6 +2693,15 @@ public final class MediaServiceCapability implements Capability {
         }
     }
 
+    /**
+     * The library's text catalog call runs here, never on the common pool: one thread and one
+     * waiting; an older waiting call is dropped (the library it was for has its answer by then,
+     * without the section). A slow home holds this thread, nothing else.
+     */
+    private final java.util.concurrent.ThreadPoolExecutor textCatalog = boundedPool(1, 1, TEXT_CATALOG_THREAD);
+
+    static final String TEXT_CATALOG_THREAD = "daylight-text-catalog";
+
     /** How long the library waits for the text catalog beside the audio libraries. */
     static final long TEXT_LIBRARY_WAIT_MS = 2_500;
 
@@ -2719,8 +2720,29 @@ public final class MediaServiceCapability implements Capability {
      * the list route, as browse nodes (BrowseTree.fromTextBrowse): the whole level, no pages.
      * A failure is thrown, so the minute cache serves the last answer.
      */
+    /**
+     * One page of a text level: the whole level is read once and held a minute (the last answer
+     * offline), then paged as any level is (BrowseTree.textPage). Home known to be away and the
+     * level never read: a kept text collection opens from the phone at once, as load() does.
+     */
+    private List<MediaNode> textLevelPage(MediaId id, int pageSize) throws Exception {
+        String key = BrowseCache.TEXT_PREFIX + "level|" + id.contentId;
+        JSONObject k = kept().get(id.contentId);
+        if (k != null && health.down(clock.getAsLong()) && !cache.has(key)) return BrowseTree.keptTracks(k, id.skip, pageSize);
+        List<MediaNode> whole;
+        try {
+            whole = cache.get(key, clock.getAsLong(), () -> loadText(id));
+        } catch (IllegalArgumentException bad) {
+            throw bad;
+        } catch (Exception unreachable) {
+            // Never read and home away: a kept text collection opens from the phone.
+            if (k == null || (unreachable instanceof MediaApi.Refused && ((MediaApi.Refused) unreachable).status < 500)) throw unreachable;
+            return BrowseTree.keptTracks(k, id.skip, pageSize);
+        }
+        return BrowseTree.textPage(new BrowseTree.Level(whole, whole.size(), whole.size()), id.contentId, id.skip, pageSize);
+    }
+
     private List<MediaNode> loadText(MediaId id) throws Exception {
-        if (id.skip > 0) return new ArrayList<>();   // the whole level came on the first page
         String path = id.contentId.substring(BrowseTree.TEXT.length());
         BackendMediaApi.browsePath(path);
         try {
