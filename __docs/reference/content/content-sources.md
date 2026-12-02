@@ -343,8 +343,9 @@ through `scripture-guide` to the chapter holding those verses. A book name, with
 without a chapter ("Nephi", "1 Nephi", "Alma 32", "Doctrine and Covenants", "D&C",
 "Moses"), matches the book slugs in the chapter file names (`<firstVerseId>-<book>-<chapter>.yml`),
 whole word or a 3+ letter word prefix; when several books match, each one's first
-chapter leads. Otherwise chapter headings are searched (cached per version folder), by
-whole words with the last perhaps typed in part.
+chapter leads. Otherwise chapter headings are searched (cached per version folder, the
+cache filled by the `text` source's boot warm-up), by whole words with the last perhaps
+typed in part. "JS-H" and "JS-M" (any dash) are read as "jsh" / "jsm".
 A requested `version` (the Media Scripture scope sends `readalong.version=nirv`)
 applies only to volumes that have it; any other volume reads its manifest default,
 then its first folder. A version never drops a volume. With no version asked for, each
@@ -392,8 +393,8 @@ had documents and builds empty (a media mount away) keeps its previous documents
 Logged: `text.index.built {collections, entries, docs, words, ms, bytes}`, `text.search
 {words, hits, ms, indexMs, truncated}` (debug, never the query), `text.search.slow`.
 `RelevanceScoringService` passes any result carrying `metadata.match.kind` with that
-kind's rank (reference 3000, book 2400, heading 2200, name 1900 (below an exact title,
-above any partial title), phrase 900, words 700), so
+kind's rank (reference 3000; book 1950, heading and name 1900, all below an exact
+title and above any partial title; phrase 900, words 700), so
 "john 3:16" is not dropped against the title "John 3".
 An item matched two ways (a chapter by its heading and by a verse's words) is one row in
 `ContentQueryService.search`: the best-ranked match is kept.

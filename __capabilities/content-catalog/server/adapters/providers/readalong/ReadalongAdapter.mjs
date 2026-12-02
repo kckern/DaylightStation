@@ -948,6 +948,20 @@ export class ReadalongAdapter {
     return [...parts, ...dirs.map(d => `${d}=${fileSignature(d) || ''}`)].join('|');
   }
 
+  /**
+   * Reads every scripture chapter heading of the default versions into the resolver's
+   * heading cache (boot warm-up, bounded and yielding; see ScriptureResolver.warmHeadings).
+   * @returns {Promise<number>} chapters read
+   */
+  async warmHeadingCache() {
+    const dataPath = path.join(this.dataPath, 'scripture');
+    if (!dirExists(dataPath)) return 0;
+    const manifest = this._loadManifest('scripture') || {};
+    const resolver = await this._loadResolver(manifest.resolver || 'scripture');
+    if (typeof resolver?.warmHeadings !== 'function') return 0;
+    return resolver.warmHeadings(dataPath, { defaults: manifest.defaults || {} });
+  }
+
   /** A talk or poem YAML (`.yaml`, else `.yml`) read asynchronously, or null. */
   async _loadTextYaml(collection, localId) {
     if (!localId || hasUnsafeSegment(localId)) return null;

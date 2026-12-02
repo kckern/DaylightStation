@@ -22,7 +22,7 @@ const FIXTURE = {
     '33578-alma-1', '34541-alma-32', '36050-3-nephi-1', '36835-4-nephi-1'
   ],
   'dc/readers': ['37707-doctrine-and-covenants-1', '37769-doctrine-and-covenants-4'],
-  'pgp/lds': ['41361-moses-1', '41717-abraham-1']
+  'pgp/lds': ['41361-moses-1', '41717-abraham-1', '41853-joseph-smith-matthew-1', '41908-joseph-smith-history-1']
 };
 
 const DEFAULTS = {
@@ -160,5 +160,31 @@ describe('ScriptureResolver.search — headings match by whole words', () => {
     expect(search('in')).toEqual([]);
     expect(ids(search('abraham-1 head'))).toEqual(['scripture/pgp/lds/41717']);
     expect(ids(search('eading'))).toEqual([]);
+  });
+});
+
+describe('ScriptureResolver.search — Joseph Smith—History and —Matthew short forms', () => {
+  it('"js-h 1:15" and "js—m 1:4" reach the parser as jsh / jsm', () => {
+    expect(ids(search('js-h 1:15'))).toEqual(['scripture/pgp/lds/41908']);
+    expect(ids(search('JS—H 1:15'))).toEqual(['scripture/pgp/lds/41908']);
+    expect(ids(search('js–m 1:4'))).toEqual(['scripture/pgp/lds/41853']);
+  });
+});
+
+describe('ScriptureResolver.warmHeadings', () => {
+  it('reads every chapter heading ahead of the first heading search, yielding between chapters', async () => {
+    const yields = [];
+    const n = await ScriptureResolver.warmHeadings(dataPath, { defaults: DEFAULTS, yieldToLoop: async () => { yields.push(1); } });
+    expect(n).toBeGreaterThan(5);
+    expect(yields.length).toBe(n);
+    // Warmed: an in-place edit (no folder change) is not read again.
+    const file = path.join(dataPath, 'pgp/lds/41361-moses-1.yml');
+    const before = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, before.replace('moses-1 heading', 'renamed in place'));
+    try {
+      expect(ids(search('moses-1 heading', null))).toEqual(['scripture/pgp/lds/41361']);
+    } finally {
+      fs.writeFileSync(file, before);
+    }
   });
 });

@@ -152,6 +152,14 @@ describe('TextCollectionAdapter.search: before and without an index', () => {
     await adapter.prepareSearch();
     expect(textIndex.ready).toBe(true);
   });
+
+  it('prepareSearch warms the scripture chapter-heading cache, and a failure there is logged', async () => {
+    const { adapter, readalong, logger } = makeAdapter();
+    readalong.warmHeadingCache = vi.fn(async () => { throw new Error('mount away'); });
+    await adapter.prepareSearch();
+    expect(readalong.warmHeadingCache).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith('text.headings.warm-failed', { error: 'mount away' });
+  });
 });
 
 describe('TextSearchIndex: rebuilt when a collection changes', () => {

@@ -58,3 +58,19 @@ describe('RelevanceScoringService: a name match against an exact title', () => {
     expect(RelevanceScoringService.matches(withMatch('Gary E. Stevenson', { kind: 'name', field: 'speaker' }), 'stevenson talks')).toBe(true);
   });
 });
+
+describe('RelevanceScoringService: headings and books against Plex titles', () => {
+  it('an exact Plex title "Faith" ranks above the chapter whose heading matched "faith"', () => {
+    const plex = RelevanceScoringService.score({ title: 'Faith', metadata: {} }, 'faith');
+    const heading = RelevanceScoringService.score(withMatch('Alma 32', { kind: 'heading' }), 'faith');
+    expect(plex).toBeGreaterThan(heading);
+    expect(heading).toBeGreaterThan(0);
+  });
+
+  it('a book row ranks above a partial Plex title, and below an exact one', () => {
+    const book = RelevanceScoringService.score(withMatch('Alma', { kind: 'book' }), 'alma');
+    expect(book).toBeGreaterThan(RelevanceScoringService.score({ title: 'Alma and the Sons of Mosiah', metadata: {} }, 'alma'));
+    expect(book).toBeLessThan(RelevanceScoringService.score({ title: 'Alma', metadata: {} }, 'alma'));
+    expect(book).toBeGreaterThan(RelevanceScoringService.score(withMatch('Alma 1', { kind: 'heading' }), 'alma'));
+  });
+});

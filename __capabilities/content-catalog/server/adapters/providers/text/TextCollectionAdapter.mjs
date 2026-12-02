@@ -249,7 +249,8 @@ export class TextCollectionAdapter {
    * at a time, kept) and the hymn level is built again with its minutes; the request
    * path never reads a hymn's audio.
    * Logged `text.browse.warmed {levels, hymnLengths, ms}`. The words-in-the-text index
-   * (when one is given) is built at the same time; see `search`.
+   * (when one is given) is built at the same time, and the scripture chapter-heading
+   * cache is filled (readalong warmHeadingCache, yielding per chapter); see `search`.
    * @returns {Promise<{entries: number}>}
    */
   async prepareSearch() {
@@ -260,8 +261,15 @@ export class TextCollectionAdapter {
         this.#logger?.warn?.('text.index.failed', { error: String(error?.message ?? error) });
       })
       : Promise.resolve();
+    // The scripture chapter headings too: a cold heading search reads every chapter file.
+    const readalong = this.#readalong();
+    const headings = typeof readalong?.warmHeadingCache === 'function'
+      ? Promise.resolve().then(() => readalong.warmHeadingCache()).catch((error) => {
+        this.#logger?.warn?.('text.headings.warm-failed', { error: String(error?.message ?? error) });
+      })
+      : Promise.resolve();
     const warmed = await this.#warmBrowse();
-    await indexing;
+    await Promise.all([indexing, headings]);
     return warmed;
   }
 

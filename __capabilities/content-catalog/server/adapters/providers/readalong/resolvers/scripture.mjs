@@ -592,7 +592,10 @@ export const ScriptureResolver = {
     // "d&c—4"); ranges ("3:16–18") are digit-dash-digit and stay. Then the parser is
     // asked only about text shaped like a reference: scripture-guide backtracks for
     // seconds on other text ("abraham-1 heading" took 6.6 s, the event loop held).
-    const refText = text.replace(/(\p{L})\p{Pd}(\d)/gu, '$1 $2').replace(/(\d)\p{Pd}(\p{L})/gu, '$1 $2');
+    // "JS-H" / "JS—M" are the parser's "jsh" / "jsm" (it knows no dashed form).
+    const refText = text
+      .replace(/(?<![\p{L}\p{N}])js\s*\p{Pd}\s*([hm])(?![\p{L}\p{N}])/giu, 'js$1')
+      .replace(/(\p{L})\p{Pd}(\d)/gu, '$1 $2').replace(/(\d)\p{Pd}(\p{L})/gu, '$1 $2');
     if (looksLikeReference(refText)) {
       try { ref = lookupReference(refText); } catch { ref = null; }
     }
@@ -654,6 +657,25 @@ export const ScriptureResolver = {
       }
     }
     return [...books.values()].sort((a, b) => a.firstVerseId - b.firstVerseId);
+  },
+
+  /**
+   * Reads every chapter heading of the searched versions into the heading cache ahead of
+   * the first heading search (the text: source's boot warm-up), one chapter at a time,
+   * yielding after each: a cold heading search otherwise reads ~1,600 chapter files in
+   * one go on the request path.
+   * @param {string} dataPath
+   * @param {{version?: string, defaults?: Object, yieldToLoop?: () => Promise<void>}} [options]
+   * @returns {Promise<number>} chapters read
+   */
+  async warmHeadings(dataPath, options = {}) {
+    const { version, defaults = {}, yieldToLoop = () => new Promise(resolve => setImmediate(resolve)) } = options;
+    const index = buildChapterIndex(dataPath, version, defaults);
+    for (const chapter of index) {
+      try { chapterHeadings(chapter); } catch { /* an unreadable chapter is skipped */ }
+      await yieldToLoop();
+    }
+    return index.length;
   },
 
   VOLUME_RANGES,
