@@ -137,6 +137,8 @@ public class NowPlayingActivity extends Activity {
     private String remoteStatus = "";
     /** The screen's reach as its session last said (IDLE, OFF, NOT_ON, …); empty for this phone. */
     private String remoteReach = "";
+    /** The target's refused controls (RemoteControlService.EXTRA_LOCKED); "" for a screen. */
+    private String remoteLocked = "";
     /** Over the stage while the screen has nothing to play: what to start there, or a way out. */
     private ScrollView startBox;
     private LinearLayout startList;
@@ -336,7 +338,7 @@ public class NowPlayingActivity extends Activity {
         if (starting == null) frame = openingFrame(target);
         loadScreens();
         // Opened as a screen's remote (the phone home's Connect tab): the pad, at once.
-        if (saved == null && getIntent() != null && getIntent().getBooleanExtra(EXTRA_PAD, false) && remote()) showPad(true);
+        if (saved == null && getIntent() != null && getIntent().getBooleanExtra(EXTRA_PAD, false) && padHere()) showPad(true);
         if (saved == null) openPickerAsked(getIntent());
         render();
         openStageAsked(getIntent());
@@ -404,7 +406,7 @@ public class NowPlayingActivity extends Activity {
         if (asked != null && !asked.isEmpty() && !asked.equals(target)) switchTo(asked, namedIn(intent, asked), intent.getStringExtra(RemoteControlService.EXTRA_SNAPSHOT));
         else if (controller == null && pending == null && started) connect();
         if (!takeShare(intent)) takeStarting(intent);
-        if (intent != null && intent.getBooleanExtra(EXTRA_PAD, false) && remote()) showPad(true);
+        if (intent != null && intent.getBooleanExtra(EXTRA_PAD, false) && padHere()) showPad(true);
         openStageAsked(intent);
         openPickerAsked(intent);
         if (queueStage != null) queueStage.onResume();
@@ -768,6 +770,7 @@ public class NowPlayingActivity extends Activity {
         connectionLine = "";
         remoteStatus = "";
         remoteReach = "";
+        remoteLocked = "";
         shownArtwork = null;
         clock.reset();
         pickedSnapshot = snapshot;
@@ -827,6 +830,14 @@ public class NowPlayingActivity extends Activity {
 
     private boolean remote() { return !LOCAL.equals(target); }
 
+    /**
+     * The D-pad for this target: a remote one that takes input. A speaker is known by its locked "input" once its
+     * session answers, and by its registry type before then (an idle speaker's answer carries no config).
+     */
+    private boolean padHere() {
+        return padOffered(remote(), remoteLocked) && !"speaker".equals(prefs().getString("type:" + target, ""));
+    }
+
     /** This phone's player error, by cause: home unreachable (it retries) or the item itself. */
     private static String errorLine() {
         String why = PlaybackRecovery.statusNow();
@@ -858,6 +869,7 @@ public class NowPlayingActivity extends Activity {
                             }
                             remoteStatus = extras.getString(RemoteControlService.EXTRA_STATUS, "");
                             remoteReach = extras.getString(RemoteControlService.EXTRA_REACH, "");
+                            remoteLocked = extras.getString(RemoteControlService.EXTRA_LOCKED, "");
                             render();
                         }
                         @Override public void onDisconnected(MediaController c) {
@@ -2358,9 +2370,10 @@ public class NowPlayingActivity extends Activity {
         if (stage == Stage.LYRICS && ((lyrics.isEmpty() && !lyricsLoading) || !set.lyrics)) setStage(Stage.ART);
         if (!hasItem && stage != Stage.ART) setStage(Stage.ART);
 
-        padToggle.setVisibility(remote() ? View.VISIBLE : View.GONE);
+        boolean pad = padHere();
+        padToggle.setVisibility(pad ? View.VISIBLE : View.GONE);
         padToggle.setImageTintList(ColorStateList.valueOf(padShown ? theme.primary : theme.ink));
-        if (!remote() && padShown) showPad(false);
+        if (!pad && padShown) showPad(false);
         // On the pad, the screen's own state (off, not on, can't reach home) when no press is being answered.
         if (padShown && SystemClock.elapsedRealtime() >= padLineUntil) padStatus.setText(line);
 
@@ -3298,6 +3311,7 @@ public class NowPlayingActivity extends Activity {
                     "start.targets", this::openTargets, null));
             return;
         }
+        if (!padHere()) return;
         startList.addView(startHeading("Or"));
         startList.addView(startRow(R.drawable.daylight_np_dpad, "Browse on " + targetName,
                 "Its own menu, with the phone as the remote", "start.browse", () -> showPad(true), null));
@@ -3383,9 +3397,9 @@ public class NowPlayingActivity extends Activity {
                 if (shuffle) request.put("shuffle", true);
                 JSONObject reply = new JSONObject(media.screenCommand(request, PlayBudget.SCREEN_MS));
                 boolean ok = reply.optBoolean("accepted", false);
-                line = ok ? "" : "no_answer".equals(reply.optString("code"))
-                        ? name + " has not answered yet" : name + " could not start it";
-                if (!ok) Log.w(TAG, "start on screen refused " + reply.optInt("status") + " " + reply.optString("code"));
+                line = startLine(reply, name);
+                if (!ok) Log.w(TAG, "start on screen refused " + reply.optInt("status") + " " + reply.optString("code")
+                        + (reply.optString("refusal", "").isEmpty() ? "" : " " + reply.optString("refusal")));
             } catch (Exception failed) {
                 line = "Can't reach home";
                 Log.w(TAG, "start on screen failed", failed);
@@ -3401,6 +3415,17 @@ public class NowPlayingActivity extends Activity {
                 if (!said.isEmpty()) main.postDelayed(() -> { if (said.equals(volumeLine)) { volumeLine = ""; render(); } }, 6000);
             });
         });
+    }
+
+    /**
+     * What a start on a screen says when it did not take: "" when accepted; the load's own sentence when the
+     * backend gave one (a hub speaker's refusal says why); else "has not answered yet" or "could not start it".
+     */
+    static String startLine(JSONObject reply, String name) {
+        if (reply.optBoolean("accepted", false)) return "";
+        if ("no_answer".equals(reply.optString("code"))) return name + " has not answered yet";
+        String said = ScreenPlayer.sentence(reply);
+        return said.isEmpty() ? name + " could not start it" : said;
     }
 
     // ── targets, menus ───────────────────────────────────────────────────────
@@ -4572,6 +4597,17 @@ public class NowPlayingActivity extends Activity {
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    /**
+     * The D-pad is offered for a remote target that takes input: a hub speaker locks "input" (config.locked), a
+     * screen does not send the list.
+     */
+    static boolean padOffered(boolean remote, String lockedWords) {
+        if (!remote) return false;
+        if (lockedWords == null || lockedWords.isEmpty()) return true;
+        for (String w : lockedWords.split(",")) if ("input".equals(w.trim())) return false;
+        return true;
+    }
 
     static String clock(long ms) {
         long s = Math.max(0, ms) / 1000;

@@ -271,6 +271,7 @@ final class ScreenRemote {
         if (!r.ok()) {
             reply.put("code", answer.optString("code", ""));
             reply.put("error", answer.optString("error", ""));
+            words(answer, reply);
         }
         return reply;
     }
@@ -307,8 +308,24 @@ final class ScreenRemote {
         if (!ok) {
             reply.put("code", answer.optString("code", answer.optString("failedStep", "")));
             reply.put("error", answer.optString("error", ""));
+            words(answer, reply);
         }
         return reply;
+    }
+
+    /**
+     * The backend's own words on a refusal: its {@code message} and, for a load, the {@code refusal} code
+     * ("UNSUPPORTED" says why in a sentence; a hub speaker's refused load names its reason). Strings only,
+     * capped, so a body never puts anything else on the reply.
+     */
+    static void words(JSONObject answer, JSONObject reply) throws Exception {
+        for (String key : new String[] {"message", "refusal"}) {
+            Object v = answer.opt(key);
+            if (v instanceof String && !((String) v).isEmpty()) {
+                String s = (String) v;
+                reply.put(key, s.length() > 300 ? s.substring(0, 300) : s);
+            }
+        }
     }
 
     /**

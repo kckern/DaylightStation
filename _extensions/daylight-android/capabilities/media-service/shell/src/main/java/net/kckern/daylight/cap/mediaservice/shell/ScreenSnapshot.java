@@ -85,6 +85,11 @@ final class ScreenSnapshot {
     float rate = -1f;
     /** The current item is a live stream or an embedded page: its speed cannot change. */
     boolean rateLocked;
+    /**
+     * The controls this target says it cannot take ({@code config.locked}: shuffle, repeat, queueEdit, rate,
+     * subtitles, input). A hub speaker sends it; a screen does not, and then it is empty.
+     */
+    java.util.Set<String> locked = Collections.emptySet();
     /** The newest note the screen shows ("Paused by Phone"), or empty. */
     final String note;
     /** The newest note's kind ("replaced", "paused"…) and the session's origin kind ("routine", "device"…); "" when absent. */
@@ -209,9 +214,25 @@ final class ScreenSnapshot {
         JSONObject cur = snap.optJSONObject("currentItem");
         parsed.rateLocked = cur != null && (cur.optBoolean("isLive", false) || cur.optBoolean("embed", false)
                 || "embed".equals(cur.optString("format", "")) || "iframe".equals(cur.optString("format", "")));
+        parsed.locked = locked(config);
         parsed.rate = rate > 0 && !Double.isNaN(rate) && !Double.isInfinite(rate) ? (float) rate : -1f;
         return parsed;
     }
+
+    /** {@code config.locked} as a set of words; absent or not a list of strings: empty. */
+    static java.util.Set<String> locked(JSONObject config) {
+        JSONArray list = config == null ? null : config.optJSONArray("locked");
+        if (list == null) return Collections.emptySet();
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (int i = 0; i < list.length(); i++) {
+            Object v = list.opt(i);
+            if (v instanceof String && !((String) v).isEmpty()) out.add((String) v);
+        }
+        return out.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(out);
+    }
+
+    /** The target refuses this control (see {@link #locked}). */
+    boolean locks(String control) { return locked.contains(control); }
 
     boolean online() { return reach == Reach.PLAYING_OR_PAUSED || reach == Reach.IDLE; }
 

@@ -326,4 +326,36 @@ public class ScreenRemoteTest {
         }
         assertEquals(6, calls.size());
     }
+
+    /** A speaker's refusal says why in a sentence: the reply carries the backend's message and error. */
+    @Test public void aRefusedCommandCarriesTheBackendsWords() throws Exception {
+        status = 422;
+        body = "{\"ok\":false,\"code\":\"UNSUPPORTED\",\"error\":\"Speakers cannot shuffle yet.\",\"message\":\"Shuffle is not available on a speaker.\"}";
+        JSONObject reply = remote.command(new JSONObject().put("device", "speaker-grey").put("command", "shuffle").put("enabled", true));
+        assertFalse(reply.getBoolean("accepted"));
+        assertEquals(422, reply.getInt("status"));
+        assertEquals("UNSUPPORTED", reply.getString("code"));
+        assertEquals("Speakers cannot shuffle yet.", reply.getString("error"));
+        assertEquals("Shuffle is not available on a speaker.", reply.getString("message"));
+    }
+
+    /** A speaker's refused load names its refusal and the sentence that explains it. */
+    @Test public void aRefusedSpeakerLoadCarriesItsRefusalAndSentence() throws Exception {
+        status = 200;
+        body = "{\"ok\":false,\"failedStep\":\"load\",\"refusal\":\"HUB_BUSY\",\"error\":\"The speaker hub is busy with another speaker.\"}";
+        JSONObject reply = remote.command(new JSONObject().put("device", "speaker-grey").put("command", "load").put("queue", "plex:440630"));
+        assertFalse(reply.getBoolean("accepted"));
+        assertEquals("load", reply.getString("code"));
+        assertEquals("HUB_BUSY", reply.getString("refusal"));
+        assertEquals("The speaker hub is busy with another speaker.", reply.getString("error"));
+    }
+
+    /** Only strings are carried: a body's other shapes never reach the reply. */
+    @Test public void nonStringWordsAreNotCarried() throws Exception {
+        status = 422;
+        body = "{\"ok\":false,\"code\":\"UNSUPPORTED\",\"message\":{\"x\":1},\"refusal\":3}";
+        JSONObject reply = remote.command(new JSONObject().put("device", "speaker-grey").put("command", "transport").put("action", "play"));
+        assertFalse(reply.has("message"));
+        assertFalse(reply.has("refusal"));
+    }
 }
