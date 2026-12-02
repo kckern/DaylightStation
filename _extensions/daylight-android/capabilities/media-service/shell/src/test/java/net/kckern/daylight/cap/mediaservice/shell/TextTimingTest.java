@@ -36,6 +36,15 @@ public class TextTimingTest {
         assertEquals(20_000, s[4]);
     }
 
+    @Test public void aLeadInAndTailThatFillTheDurationAreIgnored() throws Exception {
+        TextModel m = model("scripture", v("1", 88) + "," + v("2", 88) + "," + v("3", 188),
+                "{\"source\":\"estimated\",\"leadInMs\":5000,\"tailMs\":6000}");
+        long[] s = TextTiming.starts(m, 8_000, null);   // 100 : 100 : 200 of [0, 8000]
+        assertEquals(0, s[0]);
+        assertEquals(2_000, s[1]);
+        assertEquals(4_000, s[2]);
+    }
+
     @Test public void hymnStanzasShareEqually() throws Exception {
         String st = "{\"t\":\"stanza\",\"n\":1,\"chars\":10,\"lines\":[{\"text\":\"a\"}]},{\"t\":\"stanza\",\"n\":2,\"chars\":90,\"lines\":[{\"text\":\"b\"}]}";
         long[] s = TextTiming.starts(model("hymn", st, "{\"source\":\"estimated\"}"), 200_000, null);
@@ -80,6 +89,19 @@ public class TextTimingTest {
         assertEquals(7_000, s[1]);
         assertTrue(s[2] > 7_000);               // unknown entries estimated as anchored
         assertEquals(TextModel.Source.MEASURED, TextTiming.sourceWith(m, null));
+        java.util.Map<Integer, Long> local = new java.util.HashMap<>();
+        local.put(2, 20_000L);
+        assertEquals(TextModel.Source.ANCHORED, TextTiming.sourceWith(m, local));   // no longer home's measurement
+    }
+
+    @Test public void outOfOrderMeasuredStartsAreReEstimatedInOrder() throws Exception {
+        TextModel m = model("scripture", v("1", 88) + "," + v("2", 88) + "," + v("3", 88),
+                "{\"source\":\"measured\",\"starts\":[0,25000,20000]}");
+        long[] s = TextTiming.starts(m, 40_000, null);
+        assertEquals(0, s[0]);
+        assertEquals(25_000, s[1]);
+        assertEquals(32_500, s[2]);             // 20000 went back: dropped, block 3 estimated after block 2
+        assertMonotonic(s, 40_000);
     }
 
     @Test public void aSpanWithNoRoomKeepsTheOrder() throws Exception {
@@ -101,7 +123,7 @@ public class TextTimingTest {
         assertEquals(3, marks.indexAt(9_800));          // 250 ms lead, and the short block's start is its group's
         assertEquals(2, marks.firstOf(3));               // the bar covers blocks 2 and 3
         assertEquals(4, marks.indexAt(60_000));          // after the end the last stays marked
-        assertEquals(0.5f, marks.fractionThrough(4, 25_000, 30_000), 0.001f);
+        assertEquals(0.5f, marks.fractionThrough(4, 25_000), 0.001f);
     }
 
     @Test public void aZeroDurationGivesNoStarts() throws Exception {

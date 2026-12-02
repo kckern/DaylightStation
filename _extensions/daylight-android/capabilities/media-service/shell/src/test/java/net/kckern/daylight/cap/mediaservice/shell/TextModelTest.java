@@ -32,6 +32,9 @@ public class TextModelTest {
         TextModel hymn = TextModel.parse(new JSONObject("{\"id\":\"singalong:hymn/5\",\"kind\":\"hymn\",\"title\":\"High\",\"byline\":\"Hymn 5\",\"rev\":\"r\","
                 + "\"timing\":{\"source\":\"estimated\"},\"blocks\":[{\"t\":\"stanza\",\"n\":2,\"chars\":5,\"lines\":[{\"text\":\"a\"}]}]}"));
         assertEquals("stanza 2", hymn.blockName(0));
+        TextModel poem = TextModel.parse(new JSONObject("{\"kind\":\"poem\",\"title\":\"P\",\"blocks\":[{\"t\":\"stanza\",\"lines\":[{\"text\":\"a\"}]}]}"));
+        assertEquals("stanza", poem.blockName(0));
+        assertEquals("Stanza", poem.sheetTitle(0));
     }
 
     @Test public void noBlocksIsNoText() throws Exception {

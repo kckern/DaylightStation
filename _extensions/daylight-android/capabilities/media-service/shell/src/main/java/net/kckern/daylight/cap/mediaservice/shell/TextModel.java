@@ -28,6 +28,8 @@ final class TextModel {
     final JSONObject context;
     /** The answer as received, for kept copies. */
     final JSONObject raw;
+    /** Per block: its 1-based number among the talk's paragraphs, 0 for others. */
+    private final int[] paraOrdinal;
 
     static final class Line {
         final String text;
@@ -77,6 +79,9 @@ final class TextModel {
         leadInMs = Math.max(0, timing.optLong("leadInMs", 0));
         tailMs = Math.max(0, timing.optLong("tailMs", 0));
         homeStarts = starts(timing.optJSONArray("starts"), blocks.size());
+        paraOrdinal = new int[blocks.size()];
+        int paras = 0;
+        for (int i = 0; i < paraOrdinal.length; i++) if ("para".equals(blocks.get(i).type)) paraOrdinal[i] = ++paras;
     }
 
     /** The text, or null when the answer has no blocks (no text to show). */
@@ -142,7 +147,11 @@ final class TextModel {
         return n;
     }
 
-    /** Letters and digits, as home's {@code countChars} ({@code [\p{L}\p{N}]}, by code point). */
+    /**
+     * Letters and digits, as home's {@code countChars} ({@code [\p{L}\p{N}]}, by code point). Only a
+     * fallback: home's own {@code chars} is preferred, because the Unicode tables here are the
+     * device's ICU/JDK version and can differ from home's on newly assigned characters.
+     */
     static int countChars(String s) {
         if (s == null) return 0;
         int n = 0;
@@ -169,13 +178,9 @@ final class TextModel {
         Block b = at(i);
         if (b == null) return null;
         switch (b.type) {
-            case "verse": return "verse " + b.n;
-            case "stanza": return "stanza " + b.n;
-            case "para": {
-                int ordinal = 0;
-                for (int k = 0; k <= i; k++) if ("para".equals(blocks.get(k).type)) ordinal++;
-                return "paragraph " + ordinal;
-            }
+            case "verse": return b.n.isEmpty() ? "verse" : "verse " + b.n;
+            case "stanza": return b.n.isEmpty() ? "stanza" : "stanza " + b.n;
+            case "para": return "paragraph " + paraOrdinal[i];
             default: return null;
         }
     }

@@ -50,8 +50,10 @@ final class TextTiming {
         dropContradictions(timed, known, mine);
 
         // spans: [point, next point) and the lead-in before the first, the tail after the last
-        long end = Math.max(0, durationMs - m.tailMs);
-        long spanStart = Math.min(m.leadInMs, durationMs);
+        // a lead-in and tail that leave no room (a wrong manifest value, a short clip) are ignored
+        boolean room = m.leadInMs + m.tailMs < durationMs;
+        long end = room ? durationMs - m.tailMs : durationMs;
+        long spanStart = room ? m.leadInMs : 0;
         int spanFrom = 0;                       // index into timed
         for (int k = 0; k < timed.size(); k++) {
             int b = timed.get(k);
@@ -114,8 +116,8 @@ final class TextTiming {
     private static long clamp(long t, long durationMs) { return t < 0 ? -1 : Math.min(t, durationMs); }
 
     static TextModel.Source sourceWith(TextModel m, Map<Integer, Long> local) {
-        if (m.source == TextModel.Source.MEASURED) return m.source;
-        return (local != null && !local.isEmpty()) || m.source == TextModel.Source.ANCHORED ? TextModel.Source.ANCHORED : TextModel.Source.ESTIMATED;
+        if (local != null && !local.isEmpty()) return TextModel.Source.ANCHORED;   // no longer home's measurement
+        return m.source;
     }
 
     /** The marks over these starts; empty (nothing marked) for null starts. */
@@ -170,11 +172,11 @@ final class TextTiming {
         }
 
         /** 0..1 through the time of the group holding this block. */
-        float fractionThrough(int block, long positionMs, long durationMs) {
+        float fractionThrough(int block, long positionMs) {
             int g = block >= 0 && block < groupOf.length ? groupOf[block] : -1;
             if (g < 0) return 0f;
             long s = start[g];
-            long e = g + 1 < start.length ? start[g + 1] : (durationMs > 0 ? durationMs : this.durationMs);
+            long e = g + 1 < start.length ? start[g + 1] : durationMs;
             if (positionMs <= s) return 0f;
             if (e <= s || positionMs >= e) return 1f;
             return (float) (positionMs - s) / (float) (e - s);
