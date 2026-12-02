@@ -29,10 +29,12 @@ function hubConfig() {
 }
 
 /** A hub gateway answering with plain {applied, skipped} (any reason code, with or without message), or throwing. */
-function fakeGateway(answer) {
+function fakeGateway(answer, { features = [] } = {}) {
   const calls = [];
   return {
     calls,
+    // What the hub's /api/features said (SendHubCommand.supports reads it).
+    features,
     async sendCommand(playCommand, targets) {
       calls.push({ playCommand, colors: targets.map((d) => d.color.value) });
       return typeof answer === 'function' ? answer(playCommand, targets) : answer;
@@ -243,13 +245,12 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
     expect(gateway.calls).toHaveLength(0);
   });
 
-  // A stand-in use case that honours `start` (BULBCAST B9 exposes `supports`).
-  const startReady = (execute) => ({ execute, supports: { shuffle: true, start: true } });
+  // The real use case over a hub that announced `shuffle` and `start` (B9).
+  const startReadyGateway = () => fakeGateway({ applied: ['grey'], skipped: [] }, { features: ['shuffle', 'start', 'skip_reasons', 'fast_play'] });
   const fromAlbum = (contentId, container = 'plex:461309') => ({ contentId, containerContentId: container });
 
   it('a move of a whole-playlist session plays the container from its current item, shuffled when the session was', async () => {
-    const execute = vi.fn(async () => ({ applied: ['grey'], skipped: [] }));
-    const { svc } = makeService({ sendHubCommand: startReady(execute) });
+    const { svc, gateway } = makeService({ gateway: startReadyGateway() });
     const snapshot = {
       state: 'playing',
       currentItem: fromAlbum('plex:2002'),
@@ -257,27 +258,29 @@ describe('WakeAndLoadService: a load for a hub speaker', () => {
       config: { shuffle: true },
     };
     const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: snapshot });
-    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'play', target: 'grey', contentId: 'plex:461309', start: 'plex:2002', shuffle: true,
-    }));
+    expect(gateway.calls).toHaveLength(1);
+    const { playCommand, colors } = gateway.calls[0];
+    expect(colors).toEqual(['grey']);
+    expect(playCommand.action).toBe('play');
+    expect(playCommand.queue.toString()).toBe('plex:461309');
+    expect(playCommand.start).toBe('plex:2002');
+    expect(playCommand.shuffle).toBe(true);
     expect(result).toMatchObject({ ok: true, hubAck: 'applied' });
   });
 
-  it('until the hub honours start, a move is refused as no-handoff (it would play from track 1)', async () => {
-    const execute = vi.fn();
-    const { svc } = makeService({ sendHubCommand: { execute } });
+  it('a hub that has not announced start: a move is refused as no-handoff (it would play from track 1)', async () => {
+    const { svc, gateway } = makeService({ gateway: fakeGateway({ applied: ['grey'], skipped: [] }, { features: [] }) });
     const snapshot = { currentItem: fromAlbum('plex:2002'), queue: { items: [fromAlbum('plex:2001'), fromAlbum('plex:2002')] } };
     const result = await play(svc, {}, { dispatchId: 'd-3', adoptSnapshot: snapshot });
-    expect(execute).not.toHaveBeenCalled();
+    expect(gateway.calls).toHaveLength(0);
     expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'no-handoff' });
     expect(result.error).toMatch(/can't take over a session/);
   });
 
   const refusedMove = async (snapshot) => {
-    const execute = vi.fn();
-    const { svc } = makeService({ sendHubCommand: startReady(execute) });
+    const { svc, gateway } = makeService({ gateway: startReadyGateway() });
     const result = await play(svc, {}, { dispatchId: 'd-4', adoptSnapshot: snapshot });
-    expect(execute).not.toHaveBeenCalled();
+    expect(gateway.calls).toHaveLength(0);
     expect(result).toMatchObject({ ok: false, failedStep: 'load', refusal: 'handoff-unsupported' });
     expect(result.error).toMatch(/album or playlist from Plex/);
   };
