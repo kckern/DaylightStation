@@ -614,10 +614,20 @@ describe('ContentFilterReview rehearsal flags', () => {
     expect(r.signOff.missing[0]).toBe('1 part flagged on TV');
     expect(r.signOff.missing.slice(1)).toContain('1 part waits for redo');
   });
-  it('saveRefinedEdl throwing after saveOverride leaves the mark with withdrew', async () => {
-    const { review, state } = setup({ state: approved(), repoPatch: { saveRefinedEdl: async () => { throw new Error('disk'); } } });
+  it('saveOverride throwing after saveRefinedEdl leaves the approval withdrawn', async () => {
+    const { review, state } = setup({ state: approved(), repoPatch: { saveOverride: async () => { throw new Error('disk'); } } });
     await expect(flag(review)).rejects.toThrow('disk');
-    expect(state.override.review['cue:va1'].withdrew).toMatchObject({ parent: { by: 'grownup', at: 'y' } });
+    expect(state.refined.certification.parent).toBeUndefined();
+    const r = await setup({ state }).review.get({ ratingKey: '9' });
+    expect(r.signOff.parent).toBeNull();
+  });
+  it('a carried-forward re-flag withdraws a parent that is still there and keeps the original approver', async () => {
+    const { review, state } = setup({ state: approved() });
+    await flag(review);
+    state.refined.certification = { level: 'parent', machine: { at: 'x' }, parent: { by: 'other', at: 'z' } };
+    await flag(review);
+    expect(state.refined.certification.parent).toBeUndefined();
+    expect(state.override.review['cue:va1'].withdrew.parent).toMatchObject({ by: 'grownup', at: 'y' });
   });
   it('get names TV flags first and carries source, deviceId and copyPart', async () => {
     const s = base(); s.override.sync.part = '777';

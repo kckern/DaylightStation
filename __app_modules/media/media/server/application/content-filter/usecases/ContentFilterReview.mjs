@@ -384,14 +384,19 @@ export class ContentFilterReview {
         mark.prior = again ? (prior.prior ?? null) : (prior ?? null);
         if (again && prior.withdrew) { mark.withdrew = prior.withdrew; withdrew = prior.withdrew; }
         if (prior?.applied) mark.applied = prior.applied;
-        if (!withdrew && refined.certification?.parent) {
-          // Inline (not withdraw()): this runs inside the per-film queue.
+        if (refined.certification?.parent) {
+          // Any flag withdraws a parent sign-off still standing, even when an earlier flag's `withdrew` was
+          // carried forward (a failed earlier write must heal). Inline, not withdraw(): we are inside the per-film queue.
           const { parent, ...rest } = refined.certification;
-          const certification = { ...rest, level: rest.level === 'parent' ? 'machine' : (rest.level || 'none') };
-          withdrawnCert = certification;
-          mark.withdrew = { parent, machineAt: rest.machine?.at ?? null };
-          this.#logger.info?.('content-filter.signoff.withdrawn', { ratingKey, by: mark.by, reason: 'rehearsal-flag', rowId, deviceId: mark.deviceId });
+          withdrawnCert = { ...rest, level: rest.level === 'parent' ? 'machine' : (rest.level || 'none') };
+          if (!withdrew) mark.withdrew = { parent, machineAt: rest.machine?.at ?? null };
         }
+      }
+      // Certification BEFORE the mark: a failed second write leaves the approval withdrawn with no mark, which
+      // is safe (a grown-up re-approves); the other order could leave a flag open on a film that reads Approved.
+      if (withdrawnCert) {
+        await this.#repo.saveRefinedEdl(raw, { ...refined, certification: withdrawnCert });
+        this.#logger.info?.('content-filter.signoff.withdrawn', { ratingKey, by: mark.by, reason: 'rehearsal-flag', rowId, deviceId: mark.deviceId });
       }
       if (hasChange) {
         const S = ContentFilterReview.#side;
@@ -415,9 +420,6 @@ export class ContentFilterReview {
         next = ContentFilterReview.#revert(next, { applied: prior.applied });
       }
       await this.#repo.saveOverride(ratingKey, { ...next, review: { ...(next.review || {}), [rowId]: mark } });
-      // The mark (carrying `withdrew`) is saved BEFORE the certification: if the second write fails, an
-      // undo can still find the mark; the other order could lose the approval with nothing to restore it.
-      if (withdrawnCert) await this.#repo.saveRefinedEdl(raw, { ...refined, certification: withdrawnCert });
       const entry = {
         at: mark.at, by: mark.by, rowId, kind: row.kind ?? null, category: row.category ?? null, modality: row.modality ?? null,
         effect: row.effect ?? null, span: mark.span, verdict, reason: reason ?? null, change: mark.change ?? null,
