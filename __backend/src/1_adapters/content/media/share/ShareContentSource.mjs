@@ -180,10 +180,14 @@ export class ShareContentSource {
 
   /** A direct job's stream item (null when it does not resolve: logged). */
   async #streamOf(job) {
-    try { return await this.#resolveItem(job.streamContentId); } catch (error) {
+    let stream = null;
+    try { stream = await this.#resolveItem(job.streamContentId); } catch (error) {
       this.#logger.warn?.('share.stream.resolve-failed', { jobId: job.id, error: error.message });
       return null;
     }
+    // Resolved to nothing (a loan returned, an id its source no longer knows): the share is a 404 from here on.
+    if (!stream) this.#logger.warn?.('share.stream.missing', { jobId: job.id, streamContentId: job.streamContentId });
+    return stream ?? null;
   }
 
   /**
@@ -213,17 +217,22 @@ export class ShareContentSource {
     });
   }
 
-  /** A direct job's playables: its stream container's own, as they are; a playable stream is the one item. */
+  /**
+   * A direct job's playables: its stream container's own, as they are. The container's playables are asked for
+   * first and only once (the container item is not read again on a play): none means the stream is not a
+   * container, and a playable stream is then the one item.
+   */
   async #directPlayables(job) {
-    const stream = await this.#streamOf(job);
-    if (!stream) return [];
-    if (stream.itemType !== 'container' && !stream.isContainer?.()) return [stream];
+    let playables = [];
     try {
-      return (await this.#resolvePlayables(job.streamContentId)) ?? [];
+      playables = (await this.#resolvePlayables(job.streamContentId)) ?? [];
     } catch (error) {
       this.#logger.warn?.('share.stream.resolve-failed', { jobId: job.id, error: error.message });
       return [];
     }
+    if (playables.length) return playables;
+    const stream = await this.#streamOf(job);
+    return stream && stream.itemType !== 'container' && !stream.isContainer?.() ? [stream] : [];
   }
 
   /** The direct job an id names (`share:<job>` or its local id), or null. */

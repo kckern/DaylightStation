@@ -275,7 +275,7 @@ describe('a direct share (a Libby book): the container plays its own resumable p
   });
 
   it('a direct stream that is one playable is that item, unchanged', async () => {
-    const { src } = make({ stream: parts[1] });
+    const { src } = make({ stream: parts[1], playables: [] });
     expect(await src.getItem('share:s0123456789ab')).toBe(parts[1]);
     expect(await src.resolvePlayables('share:s0123456789ab')).toEqual([parts[1]]);
   });
@@ -291,10 +291,25 @@ describe('a direct share (a Libby book): the container plays its own resumable p
     expect(await none.src.getItem('share:s0123456789ab')).toBeNull();
     expect(await none.src.resolvePlayables('share:s0123456789ab')).toEqual([]);
     expect(await none.src.getList('share:s0123456789ab')).toEqual([]);
-    const broken = make({ resolveItem: async () => { throw new Error('lease refused'); } });
+    const broken = make({ resolveItem: async () => { throw new Error('lease refused'); }, playables: [] });
     expect(await broken.src.getItem('share:s0123456789ab')).toBeNull();
     expect(broken.logger.warn).toHaveBeenCalledWith('share.stream.resolve-failed', { jobId: 's0123456789ab', error: 'lease refused' });
     expect(await broken.src.resolvePlayables('share:s0123456789ab')).toEqual([]);
+  });
+
+  it('a stream that resolves to nothing (no throw) is no item, logged share.stream.missing', async () => {
+    const gone = make({ resolveItem: async () => null, playables: [] });
+    expect(await gone.src.getItem('share:s0123456789ab')).toBeNull();
+    expect(gone.logger.warn).toHaveBeenCalledWith('share.stream.missing', { jobId: 's0123456789ab', streamContentId: 'libby:loan/1/2' });
+  });
+
+  it('listing the book asks for its playables once and does not read the container item again', async () => {
+    const resolveItem = vi.fn(async () => book);
+    const { src, resolvePlayables } = make({ resolveItem });
+    expect(await src.resolvePlayables('share:s0123456789ab')).toHaveLength(3);
+    expect(await src.getList('share:s0123456789ab')).toHaveLength(3);
+    expect(resolveItem).not.toHaveBeenCalled();
+    expect(resolvePlayables).toHaveBeenCalledTimes(2);
   });
 
   it('a part keeps its place under its own source; a share item under share', () => {
@@ -337,7 +352,9 @@ describe('a direct share (a Libby book): the container plays its own resumable p
       const gateway = new RegistryContentCatalogGateway({ registry });
       const namespaces = [];
       const sources = [];
+      const saved = [];
       const mediaProgressMemory = {
+        saveProgress: async (state, ns) => { saved.push({ id: state.contentId, ns }); },
         findProgress: async (id, ns) => { namespaces.push(ns); return progress.find((p) => p.contentId === id) ?? null; },
         listSourceProgress: async (src) => { sources.push(src); return src === 'libby' ? progress : []; },
         listProgress: async () => progress,
@@ -353,7 +370,12 @@ describe('a direct share (a Libby book): the container plays its own resumable p
         playResponseService: new PlayResponseService({ mediaProgressMemory }),
         isOrderedWork: (p) => queueService.isOrderedWork(p), pickOrderedStart: (p, s) => queueService.orderedStart(p, s), logger: quiet,
       });
-      return { http: request(app), read, namespaces, sources };
+      const { RecordPlaybackProgress } = await import('../../../../../../__capabilities/playback/server/application/usecases/RecordPlaybackProgress.mjs');
+      const record = new RecordPlaybackProgress({
+        contentCatalog: gateway, mediaProgressMemory,
+        nowTimestamp: () => '2026-12-01 07:15:00', nowEpoch: () => 0, nowIso: () => new Date(0).toISOString(), logger: quiet,
+      });
+      return { http: request(app), read, record, namespaces, sources, saved };
     };
 
     it('/queue share:<job> answers the book\'s parts under their libby: ids, in order, read from libby progress', async () => {
@@ -362,6 +384,17 @@ describe('a direct share (a Libby book): the container plays its own resumable p
       expect(res.body.items.map((i) => i.id)).toEqual(['libby:loan/1/2/part/a', 'libby:loan/1/2/part/b', 'libby:loan/1/2/part/c']);
       expect(sources).toContain('libby');
       expect(sources).not.toContain('share');
+    });
+
+    it('a part\'s progress report saves under libby (reported as libby or as share); share:<job> itself saves nothing', async () => {
+      const { record, saved } = await rig();
+      await record.execute({ type: 'libby', assetId: 'libby:loan/1/2/part/b', seconds: 600, percent: 33 });
+      await record.execute({ type: 'share', assetId: 'libby:loan/1/2/part/c', seconds: 60, percent: 3 });
+      await record.execute({ type: 'share', assetId: 'share:s0123456789ab', seconds: 60, percent: 3 });
+      expect(saved).toEqual([
+        { id: 'libby:loan/1/2/part/b', ns: 'libby' },
+        { id: 'libby:loan/1/2/part/c', ns: 'libby' },
+      ]);
     });
 
     it('/play share:<job> answers the part in progress, at its place, from the libby namespace', async () => {

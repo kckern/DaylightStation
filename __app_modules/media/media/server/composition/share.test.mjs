@@ -85,6 +85,23 @@ describe('createMediaShare', () => {
     } finally { wired.stop(); }
   });
 
+  it('an adapter with no getStoragePath keeps its parts under its own source name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
+    dirs.push(dir);
+    const registered = [];
+    const plain = { source: 'audiobooks' };
+    const wired = createMediaShare({
+      configService: { resolveServiceUrl: () => null, getHouseholdAppConfig: () => ({}) },
+      contentRegistry: { register: (source) => registered.push(source), resolve: (id) => (id.startsWith('audiobooks:') ? { adapter: plain, localId: id.slice(11) } : null) },
+      screens: { load: vi.fn(async () => ({ ok: true })), stop: vi.fn(async () => {}) },
+      rootLogger: quiet(),
+      env: { SHARE_LOCAL_DIR: dir },
+    });
+    try {
+      expect(registered[0].getStoragePath('audiobooks:book/1/part/2')).toBe('audiobooks');
+    } finally { wired.stop(); }
+  });
+
   it('attaches the share\'s file lookup and list reader to the youtube: content source', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'share-compose-'));
     dirs.push(dir);
