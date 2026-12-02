@@ -638,7 +638,12 @@ extra (`NodeItems.textKind`) and the saved queue as `tk` (`TextFields`). An item
 `video/mp4`, long-form, and **not** `video`, so it is kept, goes to a car as sound and takes the
 spoken rules. Scripture, a talk and a poem are long-form however short
 (`CarControls.longForm(video, textKind, listId, durationMs)`: a 63 s poem keeps speed and
-order); a hymn is music and never long-form by its list.
+order); a hymn is music and never long-form by its list. The same text-kind rule is used by
+Now playing's controls, the preload kind (`Preloader.kindOf`: a single talk is long-form, a hymn
+from a list is music), crossfade (`Crossfade.longForm`: a hymn crossfades) and automatic keep
+(`AutoKeepRules.eligible`: a hymn is never kept by the list rule). A kept collection's browse rows
+(`BrowseTree.fromAudioQueue`) admit a talk by the same test as `QueueMapper` (`QueueMapper.isPicture`:
+`metadata.picture` with media type `video`).
 
 **Video is the third kind** (`MediaKind.VIDEO`; the other two are `music` and `spoken`). The
 kind is read from the item's `video` extra (`NodeItems.isVideo`), never from its length or

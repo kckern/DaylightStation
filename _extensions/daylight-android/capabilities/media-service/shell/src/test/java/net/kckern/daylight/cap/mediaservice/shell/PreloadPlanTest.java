@@ -180,4 +180,13 @@ public class PreloadPlanTest {
         // Zero minutes for books: no media for the next part.
         assertTrue(indices(PreloadPlan.plan(items(Kind.LONG_FORM, 3), 0, inOrder(3), Kind.LONG_FORM, Mode.FULL, l), true).isEmpty());
     }
+
+    @Test public void aTextKindDecidesThePreloadKind() {
+        assertEquals("a single talk with no list", PreloadPlan.Kind.LONG_FORM, Preloader.kindOf(false, "talk", "", 600_000));
+        assertEquals("a hymn from a list", PreloadPlan.Kind.MUSIC, Preloader.kindOf(false, "hymn", "text:hymn", 240_000));
+        assertEquals(PreloadPlan.Kind.LONG_FORM, Preloader.kindOf(false, "poem", "", 63_000));
+        assertEquals(PreloadPlan.Kind.VIDEO, Preloader.kindOf(true, "", "shows", 2_400_000));
+        assertEquals("no text kind: the list rule", PreloadPlan.Kind.LONG_FORM, Preloader.kindOf(false, "", "talks", 240_000));
+        assertEquals(PreloadPlan.Kind.MUSIC, Preloader.kindOf(false, "", "", 240_000));
+    }
 }

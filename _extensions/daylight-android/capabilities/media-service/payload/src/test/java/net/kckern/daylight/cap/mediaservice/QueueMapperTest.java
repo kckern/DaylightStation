@@ -225,4 +225,18 @@ public class QueueMapperTest {
         assertTrue(back.longForm);
         assertFalse(back.video);
     }
+
+    @Test public void aKeptCollectionsRowsIncludeATalkButNotAVideo() throws Exception {
+        JSONObject q = new JSONObject().put("items", new JSONArray()
+                .put(new JSONObject("{\"contentId\":\"talk:a/b/1\",\"title\":\"A talk\",\"mediaType\":\"video\",\"mediaUrl\":\"/x.mp4\","
+                        + "\"metadata\":{\"textKind\":\"talk\",\"picture\":true}}"))
+                .put(new JSONObject("{\"contentId\":\"plex:9\",\"title\":\"A film\",\"mediaType\":\"video\",\"mediaUrl\":\"/y\"}"))
+                .put(new JSONObject("{\"contentId\":\"plex:8\",\"title\":\"A clip\",\"mediaType\":\"hls_video\",\"mediaUrl\":\"/z\","
+                        + "\"metadata\":{\"picture\":true}}"))
+                .put(new JSONObject("{\"contentId\":\"plex:7\",\"title\":\"A song\",\"mediaType\":\"audio\",\"mediaUrl\":\"/w\"}")));
+        List<MediaNode> rows = BrowseTree.fromAudioQueue(q, "text:talk/ldsgc/x", 0, 50, backend);
+        assertEquals(2, rows.size());
+        assertEquals("A talk", rows.get(0).title);
+        assertEquals("A song", rows.get(1).title);
+    }
 }

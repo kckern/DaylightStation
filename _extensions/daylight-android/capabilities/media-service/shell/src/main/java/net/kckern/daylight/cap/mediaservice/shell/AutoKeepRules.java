@@ -32,14 +32,24 @@ final class AutoKeepRules {
      */
     /** As below, and a shared video ({@code share:}) is never eligible, however long. */
     static boolean eligible(String mediaId, boolean video, String listId, long durationMs) {
-        return !Ephemeral.isShare(mediaId) && eligible(video, listId, durationMs);
+        return eligible(mediaId, video, "", listId, durationMs);
+    }
+
+    /** As below, with home's text kind, and a shared video ({@code share:}) is never eligible. */
+    static boolean eligible(String mediaId, boolean video, String textKind, String listId, long durationMs) {
+        return !Ephemeral.isShare(mediaId) && eligible(video, textKind, listId, durationMs);
     }
 
     /** As above, and a video is never eligible: a film streams from home and is never downloaded, whatever its length or list. */
     static boolean eligible(boolean video, String listId, long durationMs) {
+        return eligible(video, "", listId, durationMs);
+    }
+
+    /** As above, and a hymn is music: never long-form, so never kept by the list rule. */
+    static boolean eligible(boolean video, String textKind, String listId, long durationMs) {
         if (video) return false;
         boolean fromList = listId != null && !listId.isEmpty();
-        if (!CarControls.longForm(listId, durationMs)) return false;
+        if (!CarControls.longForm(false, textKind, listId, durationMs)) return false;
         return fromList ? durationMs >= MIN_LIST_ITEM_MS : durationMs >= CarControls.LONG_FORM_MS;
     }
 

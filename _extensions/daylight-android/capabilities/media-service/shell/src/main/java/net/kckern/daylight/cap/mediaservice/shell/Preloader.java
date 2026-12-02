@@ -230,9 +230,14 @@ final class Preloader {
     }
 
     static PreloadPlan.Kind kindOf(MediaItem item) {
-        if (NodeItems.isVideo(item)) return PreloadPlan.Kind.VIDEO;
-        return CarControls.longForm(false, NodeItems.listId(item), NodeItems.durationMs(item, C.TIME_UNSET))
-                ? PreloadPlan.Kind.LONG_FORM : PreloadPlan.Kind.MUSIC;
+        return kindOf(NodeItems.isVideo(item), NodeItems.textKind(item), NodeItems.listId(item),
+                NodeItems.durationMs(item, C.TIME_UNSET));
+    }
+
+    /** As above, from the item's fields: a single talk is long-form, a hymn from a list is music. Pure. */
+    static PreloadPlan.Kind kindOf(boolean video, String textKind, String listId, long durationMs) {
+        if (video) return PreloadPlan.Kind.VIDEO;
+        return CarControls.longForm(false, textKind, listId, durationMs) ? PreloadPlan.Kind.LONG_FORM : PreloadPlan.Kind.MUSIC;
     }
 
     /** A stream this phone may open ahead: http(s), not a minted HLS stream (a transcode at home), not a share item. */

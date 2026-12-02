@@ -41,7 +41,7 @@ final class QueueMapper {
         String kind = Json.str(item, "mediaType");
         JSONObject meta = item.optJSONObject("metadata");
         // A spoken item with a picture (a talk): its mp4 is played, but it is not a video.
-        boolean picture = meta != null && meta.optBoolean("picture", false) && "video".equals(kind);
+        boolean picture = isPicture(item);
         boolean video = !picture && ("video".equals(kind) || "hls_video".equals(kind));
         if (!picture && !video && !"audio".equals(kind)) return null;
         String id = id(item);
@@ -70,6 +70,17 @@ final class QueueMapper {
         t.text(Json.str(meta, "textKind"));
         if (picture) t.picture();
         return t;
+    }
+
+    /**
+     * Whether an item is a spoken item with a picture (a talk): {@code metadata.picture} and a
+     * progressive {@code video} media type. The media type is required on purpose: home serves a
+     * talk as its mp4 only, and {@link Track#picture()} sets the MIME {@code video/mp4}, which
+     * would be wrong on an HLS stream or an mp3 rendition.
+     */
+    static boolean isPicture(JSONObject item) {
+        JSONObject meta = item == null ? null : item.optJSONObject("metadata");
+        return meta != null && meta.optBoolean("picture", false) && "video".equals(Json.str(item, "mediaType"));
     }
 
     /**

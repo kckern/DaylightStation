@@ -70,7 +70,13 @@ final class Crossfade {
      * (home calls it resumable), however short; or by its household list or its length.
      */
     static boolean longForm(boolean kindLongForm, String listId, long durationMs) {
-        return kindLongForm || CarControls.longForm(listId, durationMs);
+        return longForm(kindLongForm, "", listId, durationMs);
+    }
+
+    /** As above, with home's text kind: a hymn is music and crossfades; scripture, a talk, a poem never. */
+    static boolean longForm(boolean kindLongForm, String textKind, String listId, long durationMs) {
+        if ("hymn".equals(textKind)) return false;
+        return kindLongForm || CarControls.longForm(false, textKind, listId, durationMs);
     }
 
     /** The seconds in force: the person's choice when made, else the device default, clamped. */

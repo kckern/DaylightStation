@@ -1660,8 +1660,10 @@ public class NowPlayingActivity extends Activity {
         if (c == null || c.getMediaItemCount() == 0) return false;
         long d = c.getDuration();
         if (remote() && d == C.TIME_UNSET) return true;
-        // A video is never long-form audio: it is the third kind (see kind()).
-        return CarControls.longForm(isVideo(), NodeItems.listId(c.getCurrentMediaItem()), d);
+        // A video is never long-form audio: it is the third kind (see kind()). Home's text kind
+        // decides before the list and length rule, as the session does (a hymn is music).
+        MediaItem item = c.getCurrentMediaItem();
+        return CarControls.longForm(isVideo(), NodeItems.textKind(item), NodeItems.listId(item), d);
     }
 
     /** Whether the item playing is a video (the payload's flag, never its length). */

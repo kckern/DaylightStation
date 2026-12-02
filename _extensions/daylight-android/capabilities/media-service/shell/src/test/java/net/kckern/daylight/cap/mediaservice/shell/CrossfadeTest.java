@@ -122,4 +122,13 @@ public class CrossfadeTest {
         assertEquals(Crossfade.Skip.VIDEO, Crossfade.plan(4, clip, clip, false, false, false, 0).skip);
         assertFalse(song(200_000, "Blue", "Joni Mitchell").video);
     }
+
+    @Test public void aHymnCrossfadesAsMusicAndAShortPoemNever() {
+        assertFalse("a hymn from a list is music", Crossfade.longForm(false, "hymn", "text:hymn", 240_000));
+        assertFalse("even if home called it resumable", Crossfade.longForm(true, "hymn", "", 240_000));
+        assertTrue("a 63 s poem is spoken", Crossfade.longForm(false, "poem", "", 63_000));
+        assertTrue(Crossfade.longForm(false, "scripture", "", 300_000));
+        assertTrue("no text kind: unchanged", Crossfade.longForm(false, "", "talks", 480_000));
+        assertFalse(Crossfade.longForm(false, "", "", 480_000));
+    }
 }

@@ -247,7 +247,8 @@ final class BrowseTree {
         int end = Math.min(count, skip + pageSize);
         for (int index = skip; index < end; index++) {
             JSONObject item = items.optJSONObject(index);
-            if (item == null || !"audio".equals(Json.str(item, "mediaType"))) continue;
+            // Audio, and a talk (a spoken item with a picture: the same rule as QueueMapper.fromItem).
+            if (item == null || !("audio".equals(Json.str(item, "mediaType")) || QueueMapper.isPicture(item))) continue;
             String id = QueueMapper.id(item);
             String title = Json.str(item, "title");
             if (!id.isEmpty() && !title.isEmpty()) {
