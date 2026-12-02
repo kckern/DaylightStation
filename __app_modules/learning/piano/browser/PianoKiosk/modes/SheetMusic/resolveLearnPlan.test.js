@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SHEET_MUSIC_DEFAULTS } from './sheetMusicConfig.js';
-import { resolveLearnPlan } from './resolveLearnPlan.js';
+import { learnUserLayer, resolveLearnPlan } from './resolveLearnPlan.js';
 
 const score = (count = 8, extra = {}) => {
   const measures = Array.from({ length: count }, (_, index) => ({
@@ -114,6 +114,15 @@ describe('resolveLearnPlan', () => {
   });
 });
 
+describe('freshness policy', () => {
+  it('is household-only: a category or piece layer never moves the rollout day', () => {
+    expect(resolveLearnPlan({ score: score() }).freshness).toEqual({ rolloutDay: '2026-12-08' });
+    const plan = resolveLearnPlan({ score: score(), defaults: { freshness: { rolloutDay: '2026-12-20' } },
+      category: { freshness: { rolloutDay: '2027-01-01' } }, piece: { freshness: { rolloutDay: '2027-02-01' } } });
+    expect(plan.freshness).toEqual({ rolloutDay: '2026-12-20' });
+  });
+});
+
 describe('skipping policy', () => {
   it('reads the household policy only, so a category or piece layer cannot open steps the server refuses', () => {
     expect(resolveLearnPlan({ score: score() }).skipping).toEqual({ default: 'open-to-silver', learners: {}, pieces: {} });
@@ -191,5 +200,30 @@ describe('a pickup is named, never "bar 0"', () => {
     expect(barRangeLabel('0', '0')).toBe('Pickup');
     expect(barRangeLabel('0', '1')).toBe('Pickup + bar 1');
     expect(barRangeLabel('5', '5')).toBe('Bar 5');
+  });
+});
+
+describe('Freshness policy', () => {
+  it('defaults the rollout day, takes the household value, and never changes the plan revision', () => {
+    const base = resolveLearnPlan({ score: score() });
+    expect(base.freshness).toEqual({ rolloutDay: '2026-12-08' });
+    const tuned = resolveLearnPlan({ score: score(), defaults: { ...SHEET_MUSIC_DEFAULTS.learn, freshness: { rolloutDay: '2027-01-04' } } });
+    expect(tuned.freshness).toEqual({ rolloutDay: '2027-01-04' });
+    expect(tuned.revision).toBe(base.revision);
+    expect(resolveLearnPlan({ score: score(), defaults: { ...SHEET_MUSIC_DEFAULTS.learn, freshness: { rolloutDay: 'soon' } } }).freshness).toEqual({ rolloutDay: '2026-12-08' });
+  });
+});
+
+describe('the learner layer (Stage 6, Task 19)', () => {
+  it('a learner\'s sheetmusic.learners entry sets certification.testOutFirst over the household and the piece', () => {
+    const defaults = { ...SHEET_MUSIC_DEFAULTS.learn, certification: { testOutFirst: true } };
+    const piece = { certification: { testOutFirst: true } };
+    const learners = { learner1: { testOutFirst: false } };
+    expect(resolveLearnPlan({ defaults, piece, score: score(), user: learnUserLayer({ learners, userId: 'learner1' }) }).certification.testOutFirst).toBe(false);
+    // Another learner, or none: the household (and piece) value stands.
+    expect(resolveLearnPlan({ defaults, piece, score: score(), user: learnUserLayer({ learners, userId: 'learner2' }) }).certification.testOutFirst).toBe(true);
+    // The old per-user layer still merges under the learner's own entry.
+    expect(learnUserLayer({ user: { passages: { maxBars: 2 } }, learners, userId: 'learner1' })).toEqual({ passages: { maxBars: 2 }, certification: { testOutFirst: false } });
+    expect(learnUserLayer({ user: undefined, learners, userId: 'nobody' })).toBeUndefined();
   });
 });

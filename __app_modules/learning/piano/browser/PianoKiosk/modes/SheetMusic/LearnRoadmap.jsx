@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- pure projections are exported beside their sole host for focused contract tests. */
 import ExerciseRun from '../Exercises/ExerciseRun.jsx';
 import LearnLab, { learnDrillProjection, learnPracticeRequirement } from './LearnLab.jsx';
-import { keyboardHintPolicyFor } from './learnerAssist.js';
+import { keyboardHintPolicyFor, wrongNoteGhostsFor } from './learnerAssist.js';
 export { learnDrillProjection, learnPracticeRequirement };
 
 /** Compatibility adapter for callers mounted before LearnLab became first class. */
@@ -33,7 +33,7 @@ export function CustomLearnSession({ score, range, measures = [], activeParts = 
       framing={`${label} · Custom practice`}
       ask="Play the selected bars at your own pace."
       bare surface="learn-lab" scoreCursorPolicy="always" keyboardHintPolicy={keyboardHintPolicyFor(assist)}
-      fullKeyboardHints={assist?.keyboardHints === 'always'} wrongNoteGhosts={assist?.wrongNoteGhosts === true}
+      fullKeyboardHints={assist?.keyboardHints === 'always'} wrongNoteGhosts={wrongNoteGhostsFor(assist, { mode: 'free' })}
       onExit={onBack}
       onPassed={onResult}
       onFailed={onResult}

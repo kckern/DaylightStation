@@ -18,6 +18,7 @@ import { DeleteScheduledFire } from "./usecases/DeleteScheduledFire.mjs";
 import { VerifyAudioFlowing } from "./usecases/VerifyAudioFlowing.mjs";
 import { FixHubSlot } from "./usecases/FixHubSlot.mjs";
 import { HubStatusBroadcaster } from "./runtime/HubStatusBroadcaster.mjs";
+import { HubSessionControl } from "./HubSessionControl.mjs";
 
 export class PlaybackHubContainer {
   /** @type {import('./ports/IPlaybackHubGateway.mjs').IPlaybackHubGateway} */ #gateway;
@@ -164,6 +165,24 @@ export class PlaybackHubContainer {
       });
     }
     return this.#broadcaster;
+  }
+
+  /**
+   * The device session API for `speaker-<color>` devices (remote pause, next,
+   * seek, volume, jump, stop through the hub). A press that lands asks the
+   * broadcaster for a fresh status read, so the speaker's fleet state settles
+   * at once instead of on the next 3 s tick.
+   * @param {{ livenessService?: object, logger?: object }} [deps]
+   * @returns {HubSessionControl}
+   */
+  createSessionControl({ livenessService = null, logger } = {}) {
+    return new HubSessionControl({
+      gateway: this.#gateway,
+      configRepository: this.#configRepository,
+      livenessService,
+      refresh: () => this.broadcaster.refreshNow(),
+      logger: logger || this.#logger,
+    });
   }
 
   /**

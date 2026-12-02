@@ -35,7 +35,8 @@
   &.target-dim .piano-key.target { opacity: 0.45; }
 
   // After a miss in Learn: the owed key(s) pulse beside the wrong key in red.
-  // Opacity only — cheap to paint on the tablet (never animate filter or shadows).
+  // Opacity only — cheap to paint on the tablet (never animate filter or shadows). The lit
+  // colour in this state is the saturated one below, not the reading tint.
   &.target-pulse .piano-key.target { animation: piano-target-pulse 0.9s ease-in-out infinite alternate; }
 
   .piano-key {
@@ -115,6 +116,12 @@
         background: hsl(200, 100%, calc(48% + 22% * var(--velocity, 0)));
       }
 
+      // A held key that is part of the owed answer (Learn after a wrong key).
+      &.correct {
+        background: #4cd964;
+        border-color: #2e9e45;
+      }
+
       &.wrong {
         background: linear-gradient(to bottom, #ff6666 0%, #ff4444 100%);
         box-shadow: 0 0 25px rgba(255, 50, 50, 0.7), inset 0 0 10px rgba(255, 50, 50, 0.3);
@@ -156,6 +163,10 @@
       &.active {
         // Flat velocity-mapped fill, no blurred glow (see white-key note above).
         background: hsl(280, 100%, calc(34% + 22% * var(--velocity, 0)));
+      }
+
+      &.correct {
+        background: #1f8a3a;
       }
 
       &.wrong {
@@ -203,7 +214,37 @@
   }
 }
 
+// Stuck help (Learn): the lit key names itself, letter over finger number.
+.piano-keyboard .piano-key .piano-key__hint {
+  position: absolute;
+  left: 50%;
+  bottom: 10%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  pointer-events: none;
+  font-weight: 700;
+  color: #0b3a52;
+}
+.piano-keyboard .piano-key.black .piano-key__hint { color: #e6f6ff; }
+.piano-keyboard .piano-key .piano-key__hint-name { font-size: clamp(10px, 1.6vw, 22px); }
+.piano-keyboard .piano-key .piano-key__hint-finger { font-size: clamp(8px, 1.2vw, 16px); margin-top: 2px; }
+
+// After a wrong key (Learn's `pulseTarget`) the answer is lit at full strength: a saturated
+// fill as strong as the green correct key, readable from the bench, instead of the pale
+// reading tint above. The pulse only breathes between 0.75 and 1 so it never fades to white.
+.piano-keyboard.target-pulse .piano-key.white.target {
+  background: #1f8fff;
+  border-color: #0b63c4;
+}
+.piano-keyboard.target-pulse .piano-key.black.target {
+  background: #1f8fff;
+}
+.piano-keyboard.target-pulse .piano-key.target .piano-key__hint { color: #fff; }
+
 @keyframes piano-target-pulse {
-  from { opacity: 0.35; }
+  from { opacity: 0.75; }
   to { opacity: 1; }
 }

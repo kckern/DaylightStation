@@ -357,10 +357,11 @@ WS-fallback path, a device with no content control that never acks, or any
 receiver that answers `ok:false` with a `code`, now fails the load step
 immediately instead of reporting it delivered.
 
-Playback-hub speaker lanes publish their known current track and playback
-state. Their native playlist cursor does not index the fleet queue: until the
-hub supplies queue entries, that queue stays empty with `currentIndex: -1`,
-so both playing and paused publications satisfy the session contract.
+Playback-hub speaker lanes publish their current track, playback seconds,
+track length, volume and queue (§4.9). The queue is the hub's own playlist
+(`GET /api/queue/<slot>`), each entry `hub:<slot>:<index>`, with
+`currentIndex` the hub's playlist position; it is empty with
+`currentIndex: -1` while nothing plays or before the first read.
 
 #### `GET /api/v1/device/config`
 Returns the fleet.
@@ -1838,6 +1839,84 @@ failure, server MUST restore the remote's prior state and return 502
 - `__backend/tests/unit/suite/4_api/v1/routers/device.session-claim.integration.test.mjs` — happy + refused paths; liveness cache unchanged on refusal
 - `__backend/tests/unit/suite/3_applications/devices/SessionControlService.test.mjs` — claim algorithm (snapshot-then-stop)
 
+### 4.9 Playback-hub speakers as session targets
+
+A `speaker-<colour>` device (a Bluetooth speaker on the playback hub) is a
+target of the same session API as a screen. It has no screen to ack a
+command, so `RoutingSessionControl` sends a speaker's commands to
+`HubSessionControl`, which drives the hub's remote routes
+(`POST /api/playback/<slot>/<action>`); screens keep `SessionControlService`.
+Snapshots (`GET …/session`) come from the same liveness cache for both. With
+no playback hub configured, speakers answer as before (502, no ack).
+
+| Request | Hub action |
+|---|---|
+| transport `play` / `pause` | `play` / `pause` |
+| transport `skipNext` / `skipPrev` | `next` / `prev` |
+| transport `seekAbs` v | `seek {seconds: v}` (≥ 0) |
+| transport `seekRel` v | `seek` to the last published position (carried forward while playing) + v, clamped to 0 … length − 1 |
+| transport `stop` | `stop` (ends the cast; the hub restores the light) |
+| queue `jump {queueItemId: "hub:<slot>:<index>"}` | `jump {index}`; an id for another speaker's slot is a 400 |
+| `PUT …/session/volume` | `volume {volume}`; the answer carries `volume`, the value the hub set inside the slot's limits |
+
+Everything else (shuffle, repeat, rate, shader, queue add/remove/reorder/clear,
+`input`, `session`, claim, handoff) answers **422** `UNSUPPORTED` with one plain
+sentence in `error`. Other outcomes: hub unreachable or the speaker's fleet
+state offline → 409 `DEVICE_OFFLINE`; nothing playing → 502
+`PLAYBACK_OWNER_UNAVAILABLE` ("Bedroom Bulb Speaker isn't playing anything.",
+the code a screen with no player answers); a value the hub refuses (a jump past
+the end) → 400; unknown speaker → 404; any other hub error → 502
+`DEVICE_REFUSED`. The same `commandId` within 60 s replays its first answer.
+
+**What a remote offers.** Neither the phone (`ScreenPlayer.commands()`) nor
+the Media app remote (`RemoteSessionController.capabilities`) reads a
+capability list from the snapshot; both derive controls from it. A speaker's
+snapshot therefore carries: `config.volume` (the phone offers volume only when
+it is reported), no `config.playbackRate` (the phone offers speed only when a
+rate is reported), `currentItem.duration` when known (both offer seeking only
+with a length), and the hub queue (the phone offers transport, next and jump
+only with queue entries). The phone also offers shuffle, repeat and queue edits
+whenever there is a queue, and the Media app offers speed for any audio item;
+those answer 422 for a speaker until the clients read `config.locked`.
+
+**`config.locked`** (optional, `LOCKABLE_CONTROLS` in
+`shared/contracts/media/shapes.mjs`): the controls a target refuses outright,
+from the fixed set `shuffle`, `repeat`, `queueEdit` (add, play next, remove,
+reorder, clear; jump is not a queue edit), `rate`, `subtitles`, `input` (the
+D-pad). A remote hides or disables a locked control. Absent or empty means
+nothing is locked, so screens, which do not publish it, are unchanged. A
+speaker publishes all six. Neither the Media app remote nor the phone reads it
+yet.
+
+**Claim.** Take Over (`…/session/claim`) is refused for a speaker (422). It
+could later be a stop that answers the captured snapshot, like a screen's.
+
+**No stall alert.** `PlaybackStallDetector` ignores `speaker-*` devices: a
+Bluetooth drop or a cache wait freezes a speaker's position as a matter of
+course, nobody waits in front of it, and the hub has its own reconnect ladder
+and alerts.
+
+**Refresh.** After a press lands the backend reads the hub status at once
+(`HubStatusBroadcaster.refreshNow`) and republishes `device-state:speaker-<colour>`,
+so a remote settles without waiting for the 3 s status tick (a read older than
+one already published is dropped). The bridge publishes a speaker on a change
+of state, track, length, volume or queue, on a seek (the position moved more
+than 5 s from where playback would have taken it), and on the 10 s heartbeat,
+which carries a fresh position; a playhead moving as expected is not a change,
+since both remotes carry it forward from `meta.updatedAt`, the time that
+position was read. The queue is read at most every 15 s and again whenever the
+playlist position changes; the track id comes from the hub status
+(`track_id`, the playing cache file's name) without waiting for it.
+
+**Log events:** `playback-hub.session.command` (info on success, warn on
+failure with `error` and the hub's `cause`): `deviceId`, `kind`, `action`, `ok`,
+`code`, `ms`.
+
+**Verified by:**
+- `tests/applications/playback-hub/HubSessionControl.test.mjs`, `HubFleetBridge.remote.test.mjs`
+- `__backend/src/3_applications/devices/services/RoutingSessionControl.test.mjs`
+- `__backend/src/4_api/v1/routers/device.speaker-session.test.mjs` — 422 mapping and the router → hub round trip
+
 ### 4.7 `POST /api/v1/device/:id/load` (amended)
 
 **Request (existing, supported):** query params as documented in §2.3.
@@ -1963,6 +2042,15 @@ The remote controller exposes these as `controller.sessionControls.{setSleepTime
 cancelSleepTimer, resumeSleep, putBack, cancelCountdown, startNextNow,
 setAddOnly, setEndOfQueue, setStopAfterCurrent}` and sends its optional
 `origin` on every command (`peek/RemoteSessionController.js`).
+
+**Locked controls.** A session snapshot may carry `config.locked`, a list from
+`shuffle`, `repeat`, `queueEdit`, `rate`, `subtitles`, `input`; absent means
+nothing is locked, so screens are unchanged. A playback-hub speaker publishes
+all six. The Media app does not offer a locked control
+(`controller/lockedControls.js`): the queue panel hides Shuffle, Repeat,
+Clear and the row edits (move, remove; Play now stays), the remote reports
+speed unavailable ("This speaker plays at normal speed"), and the track menu
+offers no subtitles.
 
 **Origin on every session route.** `transport`, `queue/:op`, the config PUTs,
 `claim` and the routes above accept `origin`. A fleet device naming itself in

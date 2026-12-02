@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveExerciseRunAccess } from './authorization.js';
-import { runPassed, wrongEventState } from './ExerciseRun.jsx';
+import { answeredKeysOf, huntKeyLabels, keyboardHintSets, runPassed, wrongEventState } from './ExerciseRun.jsx';
 
 describe('ExerciseRun authorization', () => {
   it('allows guest practice but never downgrades a guest challenge into practice', () => {
@@ -67,8 +67,51 @@ describe('hands-together input helpers', () => {
     const { nextLastWrong } = await import('./ExerciseRun.jsx');
     const wrong = { midi: 61, eventId: 'a' };
     expect(nextLastWrong(wrong, { type: 'ignored', reason: 'held_released' })).toBe(wrong);
-    expect(nextLastWrong(wrong, { type: 'hit', eventId: 'a' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'onset_complete', eventId: 'a' })).toBeNull();
     expect(nextLastWrong(null, { type: 'wrong', midi: 62, eventId: 'b' })).toEqual({ midi: 62, eventId: 'b' });
+  });
+
+  // Owner rule (2026-12-01): once a wrong key reveals the answer, it stays
+  // revealed until the answer is played. Hands moving is not progress.
+  it('keeps the hint while hands move, and clears it only when the owed note is played', async () => {
+    const { nextLastWrong } = await import('./ExerciseRun.jsx');
+    const wrong = { midi: 62, eventId: 'b' };
+    expect(nextLastWrong(wrong, { type: 'partial', eventId: 'b', held: [69] })).toBe(wrong);
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'held_wrong_latched' })).toBe(wrong);
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'held_released' })).toBe(wrong);
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'tie_restrike' })).toBe(wrong);
+    // Part of a chord played: the rest is still owed, so the hint stays.
+    expect(nextLastWrong(wrong, { type: 'hit', eventId: 'b' })).toBe(wrong);
+    expect(nextLastWrong(wrong, { type: 'wrong', midi: 64, eventId: 'b' })).toEqual({ midi: 64, eventId: 'b' });
+    expect(nextLastWrong(wrong, { type: 'onset_complete', eventId: 'b' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'span_complete', spanId: 's1' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'attempt_complete' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'complete' })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'ignored', reason: 'terminated' })).toBeNull();
+    // A cued take moves on by the clock: the owed note's miss ends the hint.
+    expect(nextLastWrong(wrong, { type: 'miss', eventId: 'b', noteId: 'n1' })).toBeNull();
+    // The cursor left the note: any event naming another owed event clears it.
+    expect(nextLastWrong(wrong, { type: 'partial', eventId: 'c', held: [60] })).toBeNull();
+    expect(nextLastWrong(wrong, { type: 'hit', eventId: 'c' })).toBeNull();
+    expect(nextLastWrong(null, { type: 'partial', eventId: 'b', held: [69] })).toBeNull();
+  });
+
+  it('replays the field take: the hint stays from the wrong key until the chord completes', async () => {
+    const { nextLastWrong } = await import('./ExerciseRun.jsx');
+    const take = [
+      [{ type: 'partial', eventId: 'e7', held: [69] }, null],
+      [{ type: 'wrong', eventId: 'e7', midi: 50 }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'partial', eventId: 'e7', held: [69, 50] }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'ignored', reason: 'held_released' }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'ignored', reason: 'held_released' }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'partial', eventId: 'e7', held: [57, 66, 69] }, { midi: 50, eventId: 'e7' }],
+      [{ type: 'onset_complete', eventId: 'e7' }, null],
+    ];
+    let state = null;
+    for (const [event, expected] of take) {
+      state = nextLastWrong(state, event);
+      expect(state, `${event.type} ${event.reason ?? ''}`).toEqual(expected);
+    }
   });
 
   it('hands over only the armed chord and marks other down keys as baseline', async () => {
@@ -77,5 +120,68 @@ describe('hands-together input helpers', () => {
     const observed = armingHeldObservation(new Map([[60, {}], [48, {}], [72, {}]]), new Set([60, 48]), 5);
     expect([...observed.held.keys()].sort()).toEqual([48, 60]);
     expect(observed).toMatchObject({ baseline: [72], time: 5, clock: 'date-now' });
+  });
+});
+
+describe('keyboard hint drawing', () => {
+  const chord = [{ midi: 57 }, { midi: 66 }, { midi: 69 }];
+  const base = { notes: chord, policy: 'after-wrong', lastWrong: null, held: [], hitMidis: [], fullHints: false };
+
+  it('shows nothing before a wrong key under after-wrong', () => {
+    expect(keyboardHintSets(base)).toMatchObject({ target: [], correct: [], wrong: [], dim: true, pulse: false });
+  });
+
+  it('a wrong key then release: the answer stays lit at full strength, no red key', () => {
+    const hint = keyboardHintSets({ ...base, lastWrong: { midi: 50, eventId: 'e' }, held: [] });
+    expect(hint).toMatchObject({ target: [57, 66, 69], correct: [], wrong: [], dim: false, pulse: true });
+  });
+
+  it('the wrong key is red only while it is held', () => {
+    expect(keyboardHintSets({ ...base, lastWrong: { midi: 50, eventId: 'e' }, held: [50, 69] }))
+      .toMatchObject({ target: [57, 66], correct: [69], wrong: [50] });
+  });
+
+  it('a partial chord shows the held owed keys green and the missing ones lit', () => {
+    expect(keyboardHintSets({ ...base, lastWrong: { midi: 50, eventId: 'e' }, held: [69], hitMidis: [57] }))
+      .toMatchObject({ target: [66], correct: [69], wrong: [] });
+  });
+
+  it('always keeps the half shade until a wrong key, and full strength for a full-hint learner', () => {
+    expect(keyboardHintSets({ ...base, policy: 'always' })).toMatchObject({ target: [57, 66, 69], dim: true, pulse: false });
+    expect(keyboardHintSets({ ...base, policy: 'always', fullHints: true }).dim).toBe(false);
+    expect(keyboardHintSets({ ...base, policy: 'always', lastWrong: { midi: 50, eventId: 'e' } }).dim).toBe(false);
+  });
+
+  it('never (the Silver check) lights no target and no correct key', () => {
+    expect(keyboardHintSets({ ...base, policy: 'never', lastWrong: { midi: 50, eventId: 'e' }, held: [69] }))
+      .toMatchObject({ target: [], correct: [], pulse: false });
+  });
+});
+
+describe('stuck help key labels', () => {
+  const notes = [{ midi: 60, finger: 1 }, { midi: 64 }];
+  it('names the lit keys, with the finger when the note carries one, from the three-wrong rung', () => {
+    const labels = huntKeyLabels({ help: 'recue', notes, target: [60, 64], accidental: 'sharp' });
+    expect([...labels]).toEqual([[60, { name: 'C', finger: 1 }], [64, { name: 'E', finger: null }]]);
+    expect([...huntKeyLabels({ help: 'reveal', notes, target: [60, 64] }).keys()]).toEqual([60, 64]);
+    expect(huntKeyLabels({ help: null, notes, target: [60, 64] })).toBeNull();
+  });
+  it('labels only keys that are lit: none when nothing is lit (the Silver check)', () => {
+    expect(huntKeyLabels({ help: 'reveal', notes, target: [] })).toBeNull();
+    expect([...huntKeyLabels({ help: 'reveal', notes, target: [64] }).keys()]).toEqual([64]);
+  });
+});
+
+describe('answered keys (the green on a correct key)', () => {
+  const attempt = { expectation: { events: [{ id: 'a', notes: [{ id: 'n1', midi: 60 }, { id: 'n2', midi: 64 }] }] } };
+  it('names the pitches a hit or a completed onset credited', () => {
+    expect(answeredKeysOf(attempt, { type: 'onset_complete', eventId: 'a', noteIds: ['n1', 'n2'] })).toEqual([60, 64]);
+    expect(answeredKeysOf(attempt, { type: 'hit', eventId: 'a', noteIds: ['n2'] })).toEqual([64]);
+    expect(answeredKeysOf(attempt, { type: 'offbeat', eventId: 'a', noteIds: ['n1'] })).toEqual([60]);
+  });
+  it('names nothing for any other event', () => {
+    expect(answeredKeysOf(attempt, { type: 'wrong', eventId: 'a', midi: 61 })).toEqual([]);
+    expect(answeredKeysOf(attempt, { type: 'partial', eventId: 'a', held: [60] })).toEqual([]);
+    expect(answeredKeysOf(attempt, { type: 'hit', eventId: 'zz', noteIds: ['n1'] })).toEqual([]);
   });
 });

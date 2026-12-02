@@ -643,3 +643,30 @@ describe('ScorePassage tied notes', () => {
     expect(tieClasses()).toEqual([]);
   });
 });
+
+describe('From memory (hideNotation, Learn Stage 6)', () => {
+  it('still engraves and publishes the expectation, but hides the music under a From memory panel', async () => {
+    const onExpectation = vi.fn();
+    const { container, getByText } = renderPassage({ onExpectation, hideNotation: true });
+    await waitFor(() => expect(onExpectation).toHaveBeenCalled());
+    const passage = container.querySelector('.piano-score-passage');
+    expect(passage.getAttribute('data-hide-notation')).toBe('true');
+    expect(getByText('From memory')).toBeTruthy();
+  });
+  it('draws no panel and no flag on an ordinary passage', async () => {
+    const onExpectation = vi.fn();
+    const { container, queryByText } = renderPassage({ onExpectation });
+    await waitFor(() => expect(onExpectation).toHaveBeenCalled());
+    expect(container.querySelector('.piano-score-passage').hasAttribute('data-hide-notation')).toBe(false);
+    expect(queryByText('From memory')).toBeNull();
+  });
+  it('the sheet hides the engraving of a hidden passage', () => {
+    const dom = styledPassageDom();
+    try {
+      dom.passage.setAttribute('data-engraving-ready', '');
+      expect(getComputedStyle(dom.renderer).visibility).not.toBe('hidden');
+      dom.passage.setAttribute('data-hide-notation', 'true');
+      expect(getComputedStyle(dom.renderer).visibility).toBe('hidden');
+    } finally { dom.cleanup(); }
+  });
+});
