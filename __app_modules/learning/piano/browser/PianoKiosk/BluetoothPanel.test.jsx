@@ -133,7 +133,7 @@ describe('Bluetooth in the piano kiosk', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('a press for another device supersedes the row\'s open intent', async () => {
+  it('a press for another device keeps the first device\'s open intent (one per device)', async () => {
     const other = '11:22:33:44:55:66';
     current.devices = [device({ bond: 'none', type: 'le' }), device({ address: other, name: 'Keyboard', bond: 'none', type: 'le' })];
     await mount();
@@ -141,6 +141,8 @@ describe('Bluetooth in the piano kiosk', () => {
     fireEvent.click(screen.getByRole('button', { name: /Keyboard/ }));
     await press('Connect MIDI');
     expect(sent('connect').map((request) => request.body.address)).toEqual([address, other]);
+    expect(screen.getByRole('button', { name: 'Connecting MIDI…' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(address) }));
     expect(screen.getByRole('button', { name: 'Connecting MIDI…' })).toBeTruthy();
   });
 

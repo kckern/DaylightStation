@@ -53,6 +53,17 @@ describe('camera light settles on a fresh reading', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('a refused command shows words naming the device, not the raw error', async () => {
+    api.DaylightAPI.mockImplementation(async (path, body, method) => {
+      if (method === 'POST') throw new Error('HTTP 500');
+      return { controls: [{ id: 'floodlight', type: 'light', label: 'Floodlight', name: 'Garage light', ...ha }] };
+    });
+    await mount();
+    await press();
+    expect(screen.getByRole('status').textContent).toBe("The garage light didn't turn on: HTTP 500");
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('an entity already in the target state (stale stamp) closes at once', async () => {
     await mount();
     await press(); // sends on

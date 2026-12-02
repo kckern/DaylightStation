@@ -10,11 +10,14 @@ const connectedTo = (device, profile) => device?.connected && (device.profiles |
 const findDevice = (state, address) => state?.devices.find((item) => item.address === address);
 const withReason = (text, reason) => reason ? `${text}: ${reason}` : text;
 const sameAddress = (target, actual) => actual?.address === target.address;
+/** An intent's key: the row plus the device address (rows with no address, power and scan, keep one). */
+const intentKey = (row, address) => `${row}:${address || ''}`;
+const rowOf = (key) => key.slice(0, key.indexOf(':'));
 const sameTarget = (a, b) => a?.address === b?.address && a?.on === b?.on;
 const profileReading = (profile) => (target, state) => ({ value: { address: target.address, on: Boolean(connectedTo(findDevice(state, target.address), profile)) } });
 
 /**
- * One intent per row (the settle rule, `shared/contracts/intent/settle.mjs`). A target is
+ * One intent per row and device address (the settle rule, `shared/contracts/intent/settle.mjs`). A target is
  * `{ on, address?, name? }`; `value(target, state)` reads the row's actual from a status snapshot.
  * The bridge reports no "connecting" state, so a reading that still differs is not a settled
  * answer: only the 15 s window or the bridge's own error (`lastError`) contradicts.
@@ -103,22 +106,22 @@ export default function BluetoothPanel({ onBack }) {
   const [, setRevision] = useState(0);
   const session = useRef(null);
   const intents = useRef(null);
-  if (!intents.current) intents.current = Object.fromEntries(Object.keys(ROWS).map((row) => [row, createSettle()]));
+  if (!intents.current) intents.current = {}; // intentKey(row, address) -> settle, made on first press
   const loggedContradiction = useRef({});
   // A bridge error is pinned on the most recently accepted command's row only when it is new
   // since that accept: the bridge does not clear lastError on every accept (stop scan, unpair,
   // an audio disconnect of a device already gone keep the old one).
-  const lastAccepted = useRef(null); // { row, errorAtAccept }
+  const lastAccepted = useRef(null); // { key, errorAtAccept }
   const scanRequested = useRef(false);
   const latestState = useRef(null);
 
   /** Logs each contradiction once, whether a reading, the window or a refusal caused it. */
   const audit = useCallback(() => {
-    for (const [row, settle] of Object.entries(intents.current)) {
+    for (const [key, settle] of Object.entries(intents.current)) {
       const view = settle.view();
-      if (view.phase !== 'contradicted' || loggedContradiction.current[row] === view.token) continue;
-      loggedContradiction.current[row] = view.token;
-      logger.warn('piano.bluetooth.intent-contradicted', { row, address: view.target?.address, target: view.target?.on ? 'on' : 'off', reason: view.reason || null });
+      if (view.phase !== 'contradicted' || loggedContradiction.current[key] === view.token) continue;
+      loggedContradiction.current[key] = view.token;
+      logger.warn('piano.bluetooth.intent-contradicted', { row: rowOf(key), address: view.target?.address, target: view.target?.on ? 'on' : 'off', reason: view.reason || null });
     }
   }, [logger]);
 
@@ -141,12 +144,13 @@ export default function BluetoothPanel({ onBack }) {
         const status = JSON.stringify({ enabled: next.adapter.enabled, discovering: next.adapter.discovering, devices: next.devices.map(({ address, bond, connected, profiles }) => ({ address, bond, connected, profiles })), pairing: next.pairing?.variant });
         if (status !== signature) { logger.info('piano.bluetooth.state', { enabled: next.adapter.enabled, discovering: next.adapter.discovering, devices: next.devices.length, pairing: next.pairing?.variant || null }); signature = status; }
         const reason = errorText(next.lastError);
-        for (const [row, settle] of Object.entries(intents.current)) {
+        for (const [key, settle] of Object.entries(intents.current)) {
           const view = settle.view();
           if (view.phase !== 'pending') continue;
+          const row = rowOf(key);
           const { value, busy } = ROWS[row].value(view.target, next);
           const accepted = lastAccepted.current;
-          const error = accepted?.row === row && reason && reason !== accepted.errorAtAccept ? reason : null;
+          const error = accepted?.key === key && reason && reason !== accepted.errorAtAccept ? reason : null;
           if (settle.reading({ value, startedAt, busy, error }) === 'closed') {
             logger.info('piano.bluetooth.intent-closed', { row, address: view.target.address, target: view.target.on ? 'on' : 'off' });
           }
@@ -184,7 +188,8 @@ export default function BluetoothPanel({ onBack }) {
   const command = useCallback(async (row, target, action, body = {}) => {
     const controller = session.current;
     if (!controller || controller.signal.aborted) return;
-    const settle = intents.current[row];
+    const key = intentKey(row, target.address);
+    const settle = (intents.current[key] ||= createSettle());
     const open = settle.view();
     if (open.phase === 'pending' && sameTarget(open.target, target)) {
       logger.debug('piano.bluetooth.press-repeat', { row, action });
@@ -200,7 +205,7 @@ export default function BluetoothPanel({ onBack }) {
       if (controller.signal.aborted) return;
       if (action === 'scan/stop') scanRequested.current = false;
       settle.accepted(token, Date.now());
-      lastAccepted.current = { row, errorAtAccept: errorText(latestState.current?.lastError) };
+      lastAccepted.current = { key, errorAtAccept: errorText(latestState.current?.lastError) };
       logger.info('piano.bluetooth.accepted', { row, action });
     } catch (failure) {
       if (controller.signal.aborted) return;
@@ -226,11 +231,11 @@ export default function BluetoothPanel({ onBack }) {
   const confirmation = variant === 'confirm' || variant === 'consent';
   const pairingError = errorText(pairing?.error);
 
-  const views = Object.fromEntries(Object.entries(intents.current).map(([row, settle]) => [row, settle.view()]));
+  const views = Object.fromEntries(Object.entries(intents.current).map(([key, settle]) => [key, settle.view()]));
   /** The row's open target, when it is about this device (or the adapter, for address-less rows). */
   const pendingFor = (row, address) => {
-    const view = views[row];
-    return view.phase === 'pending' && view.target.address === address ? view.target : null;
+    const view = views[intentKey(row, address)];
+    return view?.phase === 'pending' ? view.target : null;
   };
   const contradiction = Object.values(views).find((view) => view.phase === 'contradicted')?.words;
   const pendingCue = Object.entries(views).find(([, view]) => view.phase === 'pending');
@@ -255,7 +260,7 @@ export default function BluetoothPanel({ onBack }) {
         onPress={() => command('scan', { on: nextScan }, nextScan ? 'scan' : 'scan/stop', nextScan ? { durationMs: 12000 } : {})} />
     </div>
     <div className="piano-bluetooth__messages">
-      {displayedError ? <p role="alert" className="piano-bluetooth__error">{displayedError}</p> : <p role="status">{adapter?.discovering ? 'Scanning…' : message || (pendingCue ? ROWS[pendingCue[0]].cue(pendingCue[1].target) : 'Choose a device. Put nearby devices in pairing mode to find them.')}</p>}
+      {displayedError ? <p role="alert" className="piano-bluetooth__error">{displayedError}</p> : <p role="status">{adapter?.discovering ? 'Scanning…' : message || (pendingCue ? ROWS[rowOf(pendingCue[0])].cue(pendingCue[1].target) : 'Choose a device. Put nearby devices in pairing mode to find them.')}</p>}
     </div>
     <div className="piano-bluetooth__body">
       <DeviceList title="Paired devices" devices={devices.filter((device) => device.bond === 'bonded')} selected={current?.address} onSelect={(address) => { setSelected(address); setForget(null); }} />

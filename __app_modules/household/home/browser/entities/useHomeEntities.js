@@ -104,7 +104,7 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
       return true;
     } catch (err) {
       logger.warn('home.entities.toggle.failed', { entityId: id, error: err.message });
-      if (settle.view().token === token) settle.reset();
+      settle.rejected(token, err.message);
       return false;
     } finally {
       submitting.current.delete(id);

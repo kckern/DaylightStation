@@ -69,6 +69,16 @@ describe('home switch settles', () => {
     expect(result.current.entities[0].intentWords).toBeUndefined();
   });
 
+  it('a refused command is contradicted with words naming the device and the reason', async () => {
+    mocks.api.mockRejectedValue(new Error('offline'));
+    const hook = renderHook(() => useHomeEntities());
+    let ok;
+    await act(async () => { ok = await hook.result.current.toggle(hook.result.current.entities[0]); });
+    expect(ok).toBe(false);
+    expect(hook.result.current.entities[0].pending).toBeFalsy();
+    expect(hook.result.current.entities[0].intentWords).toBe("The garage light didn't turn on: offline");
+  });
+
   it('already on, commanded on, closes at once on a stale stamp', async () => {
     const { result } = await setup();
     publish('on', '2026-12-02T08:00:00Z');

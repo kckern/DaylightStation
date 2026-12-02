@@ -143,6 +143,15 @@ describe('FullyKioskConsole', () => {
     await waitFor(() => expect(input().value).toBe('41'));
   });
 
+  it('shows "Waiting for <device>" between accept and close', async () => {
+    renderConsole();
+    await ready();
+    fireEvent.change(screen.getByLabelText('Brightness'), { target: { value: '40' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Apply' })[0]);
+    await waitFor(() => expect(api.action).toHaveBeenCalledWith('tablet', 'set-brightness', { level: 40 }));
+    expect(await screen.findByText(/^Waiting for .+…$/)).toBeTruthy();
+  });
+
   it('an edit typed during the "didn\'t change" window is not overwritten', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     renderConsole();

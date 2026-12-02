@@ -32,6 +32,7 @@ export function useSettledNumber({ field, tolerance = 0, wordsFor }) {
   const [value, setValue] = useState('');
   const [words, setWords] = useState('');
   const [active, setActive] = useState(false);
+  const [pending, setPending] = useState(false);
 
   const sync = useCallback(() => {
     const view = settleRef.current.view();
@@ -48,6 +49,7 @@ export function useSettledNumber({ field, tolerance = 0, wordsFor }) {
       if (view.phase === 'idle' && !editedRef.current && isNumber(actualRef.current)) setValue(Number(actualRef.current));
     }
     setActive(view.phase !== 'idle');
+    setPending(view.phase === 'pending');
   }, [field]);
 
   useEffect(() => {
@@ -92,7 +94,7 @@ export function useSettledNumber({ field, tolerance = 0, wordsFor }) {
     }
   }, [value, field, tolerance, wordsFor, sync]);
 
-  return { value, words, edit, read, apply };
+  return { value, words, pending, edit, read, apply };
 }
 
 export default useSettledNumber;

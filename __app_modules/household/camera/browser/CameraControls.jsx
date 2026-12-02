@@ -84,8 +84,9 @@ export default function CameraControls({ cameraId, logger }) {
       logger.info?.('controls.executed', { controlId: ctrl.id, action });
       if (toggleable) settle.accepted(token, sentAt);
     } catch (err) {
-      if (toggleable && settle.view().token === token) settle.reset();
-      setCommandError(err.message);
+      // A refused toggle is contradicted at once, with words that name the device.
+      if (toggleable) settle.rejected(token, err.message);
+      else setCommandError(err.message);
       logger.warn?.('controls.executeError', { controlId: ctrl.id, error: err.message });
     } finally {
       bump();

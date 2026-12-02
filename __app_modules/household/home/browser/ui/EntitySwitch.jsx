@@ -6,7 +6,8 @@ export function EntitySwitch({ entity, onToggle, size }) {
   const pending = Boolean(entity.pending);
   const [failure, setFailure] = useState(null);
   const confirmedFailure = failure?.entityId === entity.id && !pending && entity.stateClass === failure.target;
-  const failureMessage = failure?.entityId === entity.id && !confirmedFailure ? failure.message : null;
+  // The hook's own device-naming words (a refused command is contradicted by the settle rule) say it already.
+  const failureMessage = failure?.entityId === entity.id && !confirmedFailure && !entity.intentWords ? failure.message : null;
 
   useEffect(() => {
     if (failure && (
@@ -37,6 +38,7 @@ export function EntitySwitch({ entity, onToggle, size }) {
           }
         }}
       />
+      {pending && <Text size="xs" className="home-entity-switch__pending" role="status">{`Turning ${entity.stateClass}\u2026`}</Text>}
       {entity.intentWords && <Text size="xs" className="home-entity-switch__error" role="status">{entity.intentWords}</Text>}
       {failureMessage && <Text size="xs" className="home-entity-switch__error" role="alert">{failureMessage}</Text>}
     </div>

@@ -503,7 +503,7 @@ function DeviceConsole({ deviceId }) {
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md">
             <ControlPanel title="Display & navigation" icon={<IconBulb size={18} />}>
               <Group align="flex-end" wrap="nowrap">
-                <NumberInput label="Brightness" min={0} max={255} value={brightness.value} onChange={brightness.edit} description={brightness.words || undefined} flex={1} />
+                <NumberInput label="Brightness" min={0} max={255} value={brightness.value} onChange={brightness.edit} description={brightness.words || (brightness.pending ? `Waiting for ${deviceLabel}…` : undefined)} flex={1} />
                 <Button onClick={() => applyNumber(brightness, 'set-brightness')} loading={Boolean(loadingActions['set-brightness'])}>Apply</Button>
               </Group>
               <Group align="flex-end" wrap="nowrap">
@@ -548,7 +548,7 @@ function DeviceConsole({ deviceId }) {
 
             <ControlPanel title="Audio & messaging" icon={<IconVolume size={18} />}>
               <Group align="flex-end" wrap="nowrap">
-                <NumberInput label="Music volume" min={0} max={100} value={volume.value} onChange={volume.edit} placeholder="unknown" description={volume.words || (volume.value === '' ? 'unknown' : undefined)} flex={1} />
+                <NumberInput label="Music volume" min={0} max={100} value={volume.value} onChange={volume.edit} placeholder="unknown" description={volume.words || (volume.pending ? `Waiting for ${deviceLabel}…` : volume.value === '' ? 'unknown' : undefined)} flex={1} />
                 <Button disabled={volume.value === ''} onClick={() => applyNumber(volume, 'set-volume')} loading={Boolean(loadingActions['set-volume'])}>Set</Button>
               </Group>
               <Textarea label="Speak" value={speech} onChange={event => setSpeech(event.currentTarget.value)} maxLength={500} autosize minRows={2} />
