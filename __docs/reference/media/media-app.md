@@ -192,7 +192,8 @@ send, words })`; adopting another control is that call plus its tolerance.
   neither close nor contradict the intent.
 - **Close / contradict.** The first fresh report within the control's tolerance
   closes it (seek ±3 s, or past the target by no more than the play since;
-  speed equal; volume ±2). A fresh report that still differs 4 s after the ack, a refused
+  speed equal; volume ±2; shuffle, repeat, toggles and the
+  end-of-queue choice equal; sleep the same mode and minutes ±1). A fresh report that still differs 4 s after the ack, a refused
   ack, or 15 s (30 s while buffering) contradicts it. The newest intent replaces
   the older one silently; a late answer to the older command is ignored.
 - **Per-control specs** live in `peek/intentControls.js`: `CONTROL_SPECS[control]
@@ -204,7 +205,8 @@ send, words })`; adopting another control is that call plus its tolerance.
   flight per screen and control; of the presses made meanwhile only the newest
   is sent once it settles, and one queued longer than 5 s is dropped: its
   intent reads "Too slow to send; try again". Play/pause, the music's
-  play/pause and volume use it (toggles will). A Stop cancels a play/pause
+  play/pause, volume, shuffle, repeat, the session toggles, sleep and the
+  end-of-queue choice use it. A Stop cancels a play/pause
   still waiting in the lane (`serialize.cancel`), so a Resume queued behind a
   Pause never goes out after the Stop. Space on an aimed screen decides from
   the open intent (`valueOr`) and sends `transport.toggle()`, so two quick
@@ -245,6 +247,35 @@ send, words })`; adopting another control is that call plus its tolerance.
     20%…"), a refused or unmet one says "Office's volume didn't change" and
     shows the actual, and Lost greys the level. Another browser as the target
     (`BrowserSessionController`) opens the same intent.
+  - **Shuffle and Repeat** in the queue's toolbar (`shuffle`, from
+    `snapshot.config.shuffle`; `repeat`, `'off' | 'all' | 'one'` from
+    `snapshot.config.repeat`; both equal). The button shows the asked value
+    and the next press decides from it (`valueOr`, read at the press), so two
+    quick Shuffle taps send true then false and two Repeat taps all then one
+    (off → all → one → off). Cues: "Turning shuffle on for Office…", "Setting
+    Office to repeat all…"; words: "Office didn't change shuffle" / "…repeat".
+    Another browser as the target opens the same intents.
+  - **Stop after this one** and **Queue what others send** in More ⋯
+    (`toggle:stopAfterCurrent`, `toggle:addOnly`, from
+    `snapshot.controls.stopAfterCurrent` / `.addOnly`; equal). The check shows
+    at once and the menu (held open) shows the asked state; a second tap sends
+    the opposite of what shows. Words: "Office didn't change Stop after this
+    one".
+  - **Sleep timer** (`sleep`: `{ mode: 'minutes', minutes }`, `{ mode:
+    'atEnd' }`, or `null` for off, from `snapshot.controls.sleepTimer`; mode
+    equal, minutes within ±1). While it is open the menu shows the asked timer
+    counted from the press ("Sleep in 30:00" at once, `shownSleepTimer`), or
+    "Sleep timer" at once after Turn off. Words: "Office's sleep timer didn't
+    change".
+  - **When the queue ends** (`endOfQueue`, from `snapshot.controls.endOfQueue`;
+    equal). The chosen dot shows at once and does not snap back after the ack;
+    the options are never disabled while one is pending. Words: "Office didn't
+    change what happens when the queue ends".
+  These all send through Ser, one lane per control, so no session control
+  waits for another: the session runner no longer has a single `busy` slot,
+  and Cancel on the next-episode countdown goes out while Play now is still
+  in flight. Only Put it back keeps a per-action guard against a double send.
+  A refusal still also records the failure through the outcome system.
   Peek no longer predicts play/pause or locks Stop through `useStatusOverlay`
   (that hook stays for the playback-hub admin, and for Peek's Next/Prev until
   they move). Queue edits and the rest adopt the same store later.

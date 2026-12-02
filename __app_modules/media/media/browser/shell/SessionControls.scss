@@ -196,6 +196,30 @@
   color: var(--mantine-color-dark-1);
 }
 
+// A screen's shuffle, repeat, session toggles, sleep timer and end-of-queue
+// choice asked but not yet reported (peek/intent.js): a dashed ring in a solid
+// colour while pending; Lost draws the control greyed, also solid. Sent (the
+// first 300 ms) has no ring.
+.queue-toolbar .mantine-Button-root,
+.session-controls-menu-item,
+.queue-end-options {
+  &[data-intent='pending'],
+  &[data-intent='catching-up'] {
+    outline: 2px dashed var(--mantine-color-dark-2);
+    outline-offset: 2px;
+  }
+  &[data-intent='lost'] {
+    color: var(--mantine-color-dark-3);
+  }
+}
+
+// The words after a gap closes unmet ("Office didn't change shuffle").
+.queue-toggle-words,
+.session-controls-words {
+  color: var(--mantine-color-dark-1);
+  padding: 2px 12px;
+}
+
 // The handle's sleep time left (STEER.10a/AC2).
 .mini-player-sleep {
   display: inline-flex;

@@ -360,6 +360,16 @@ export function createRemoteSessionController({
   const togglePlayState = () => setPlayState(
     store.valueOr(deviceId, 'playState', playStateOf(snapshot()?.state)) === PLAYING ? 'paused' : PLAYING,
   );
+  // Shuffle, repeat, the session toggles, sleep and the end-of-queue choice:
+  // an intent per control (CONTROL_SPECS[control]) whose sends go through Ser,
+  // so fast presses show the newest at once and only the newest goes out.
+  // `post` runs only when the press is actually sent (logged there).
+  const setIntent = (control, value, post) => store.open(deviceId, control, {
+    ...CONTROL_SPECS[control],
+    value,
+    send: () => serialize(deviceId, control, post),
+  });
+
   const stopIntent = (opts) => {
     // A play/pause still waiting behind one in flight must not go out after the Stop.
     serialize.cancel(deviceId, 'playState');
@@ -537,14 +547,17 @@ export function createRemoteSessionController({
     },
 
     config: {
-      setShuffle: (enabled) => {
+      // Shuffle and repeat are intents (CONTROL_SPECS.shuffle / .repeat). The
+      // queue toggles from the open intent (`valueOr`), so two quick Shuffle
+      // taps send true then false and two Repeat taps all then one.
+      setShuffle: (enabled) => setIntent('shuffle', !!enabled, () => {
         logCommand('setShuffle', !!enabled);
         return send('PUT', `${base}/shuffle`, { enabled: !!enabled }, 'setShuffle');
-      },
-      setRepeat: (mode) => {
+      }),
+      setRepeat: (mode) => setIntent('repeat', mode, () => {
         logCommand('setRepeat', mode);
         return send('PUT', `${base}/repeat`, { mode }, 'setRepeat');
-      },
+      }),
       setShader: (shader) => {
         logCommand('setShader', shader ?? null);
         return send('PUT', `${base}/shader`, { shader: shader ?? null }, 'setShader');
@@ -584,16 +597,26 @@ export function createRemoteSessionController({
     // Screen session controls (P1, tech doc §4.9). Additive: published state
     // arrives in `snapshot.controls`; each call resolves on the device ack.
     sessionControls: {
-      setSleepTimer: ({ minutes, atEnd } = {}) => send('POST', `${base}/sleep-timer`,
-        atEnd !== undefined ? { atEnd } : { minutes }, 'sleepTimer'),
-      cancelSleepTimer: () => send('POST', `${base}/sleep-timer/cancel`, {}, 'cancelSleepTimer'),
+      // The sleep timer is an intent (`sleep`: { mode, minutes } or null for
+      // off), so the asked timer shows at once ("Sleep in 30:00").
+      setSleepTimer: ({ minutes, atEnd } = {}) => setIntent(
+        'sleep',
+        atEnd !== undefined ? { mode: 'atEnd' } : { mode: 'minutes', minutes },
+        () => send('POST', `${base}/sleep-timer`, atEnd !== undefined ? { atEnd } : { minutes }, 'sleepTimer'),
+      ),
+      cancelSleepTimer: () => setIntent('sleep', null, () => send('POST', `${base}/sleep-timer/cancel`, {}, 'cancelSleepTimer')),
       resumeSleep: () => send('POST', `${base}/sleep-timer/resume`, {}, 'resumeSleep'),
       putBack: (noteId) => send('POST', `${base}/put-back`, noteId ? { noteId } : {}, 'putBack'),
       cancelCountdown: () => send('POST', `${base}/countdown/cancel`, {}, 'cancelCountdown'),
       startNextNow: () => send('POST', `${base}/countdown/start-now`, {}, 'startNextNow'),
-      setAddOnly: (enabled) => send('PUT', `${base}/add-only`, { enabled: !!enabled }, 'setAddOnly'),
-      setEndOfQueue: (mode) => send('PUT', `${base}/end-of-queue`, { mode }, 'setEndOfQueue'),
-      setStopAfterCurrent: (enabled) => send('PUT', `${base}/stop-after-current`, { enabled: !!enabled }, 'setStopAfterCurrent'),
+      // Toggles and the end-of-queue choice are intents: the check or the dot
+      // shows the asked value until the screen publishes it.
+      setAddOnly: (enabled) => setIntent('toggle:addOnly', !!enabled,
+        () => send('PUT', `${base}/add-only`, { enabled: !!enabled }, 'setAddOnly')),
+      setEndOfQueue: (mode) => setIntent('endOfQueue', mode,
+        () => send('PUT', `${base}/end-of-queue`, { mode }, 'setEndOfQueue')),
+      setStopAfterCurrent: (enabled) => setIntent('toggle:stopAfterCurrent', !!enabled,
+        () => send('PUT', `${base}/stop-after-current`, { enabled: !!enabled }, 'setStopAfterCurrent')),
       // Player features (P2, tech doc §4.11). State arrives in
       // snapshot.controls.tracks / .brief / .musicBehind.
       setTracks: ({ audio, subtitle } = {}) => send('POST', `${base}/tracks`, {

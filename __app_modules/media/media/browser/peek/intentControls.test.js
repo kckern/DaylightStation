@@ -80,6 +80,89 @@ describe('CONTROL_SPECS.stop', () => {
   });
 });
 
+describe('CONTROL_SPECS: shuffle, repeat, the session toggles, sleep and end-of-queue', () => {
+  const screen = 'Office';
+
+  it('shuffle reads config.shuffle (equal) and names the screen', () => {
+    const spec = CONTROL_SPECS.shuffle;
+    expect(spec.read({ config: { shuffle: true } })).toBe(true);
+    expect(spec.read({ config: {} })).toBeUndefined();
+    expect(spec.matches(true, true)).toBe(true);
+    expect(spec.matches(false, true)).toBe(false);
+    expect(say(spec.words.pending, { value: true, screen })).toBe('Turning shuffle on for Office…');
+    expect(say(spec.words.pending, { value: false, screen })).toBe('Turning shuffle off for Office…');
+    expect(say(spec.words.contradicted, { value: true, screen })).toBe("Office didn't change shuffle");
+  });
+
+  it('repeat reads config.repeat (equal)', () => {
+    const spec = CONTROL_SPECS.repeat;
+    expect(spec.read({ config: { repeat: 'one' } })).toBe('one');
+    expect(spec.read({ config: {} })).toBeUndefined();
+    expect(spec.matches('all', 'all')).toBe(true);
+    expect(spec.matches('one', 'all')).toBe(false);
+    expect(say(spec.words.pending, { value: 'all', screen })).toBe('Setting Office to repeat all…');
+    expect(say(spec.words.pending, { value: 'off', screen })).toBe('Turning repeat off for Office…');
+    expect(say(spec.words.contradicted, { value: 'one', screen })).toBe("Office didn't change repeat");
+  });
+
+  it('the toggles read snapshot.controls (equal)', () => {
+    const stopAfter = CONTROL_SPECS['toggle:stopAfterCurrent'];
+    const addOnly = CONTROL_SPECS['toggle:addOnly'];
+    expect(stopAfter.read({ controls: { stopAfterCurrent: true } })).toBe(true);
+    expect(stopAfter.read({})).toBeUndefined();
+    expect(addOnly.read({ controls: { addOnly: false } })).toBe(false);
+    expect(addOnly.matches(true, true)).toBe(true);
+    expect(addOnly.matches(false, true)).toBe(false);
+    expect(say(stopAfter.words.contradicted, { screen })).toBe("Office didn't change Stop after this one");
+    expect(say(addOnly.words.contradicted, { screen })).toBe("Office didn't change Queue what others send");
+  });
+
+  it('sleep reads mode + minutes and matches them within a minute; off is null', () => {
+    const spec = CONTROL_SPECS.sleep;
+    expect(spec.read({ controls: { sleepTimer: null } })).toBeNull();
+    expect(spec.read({ controls: { sleepTimer: { mode: 'minutes', minutes: 30, remainingSeconds: 1799 } } })).toEqual({ mode: 'minutes', minutes: 30 });
+    expect(spec.read({ controls: { sleepTimer: { mode: 'minutes', remainingSeconds: 1790 } } })).toEqual({ mode: 'minutes', minutes: 30 });
+    expect(spec.read({ controls: { sleepTimer: { mode: 'atEnd', atEnd: 'item' } } })).toEqual({ mode: 'atEnd' });
+    expect(spec.read({})).toBeUndefined();
+    expect(spec.matches(null, null)).toBe(true);
+    expect(spec.matches({ mode: 'minutes', minutes: 29 }, { mode: 'minutes', minutes: 30 })).toBe(true);
+    expect(spec.matches({ mode: 'minutes', minutes: 28 }, { mode: 'minutes', minutes: 30 })).toBe(false);
+    expect(spec.matches({ mode: 'atEnd' }, { mode: 'minutes', minutes: 30 })).toBe(false);
+    expect(spec.matches({ mode: 'atEnd' }, { mode: 'atEnd' })).toBe(true);
+    expect(spec.matches(null, { mode: 'atEnd' })).toBe(false);
+    expect(spec.matches(undefined, null)).toBe(false);
+    expect(say(spec.words.pending, { value: { mode: 'minutes', minutes: 30 }, screen })).toBe('Setting Office to sleep in 30 minutes…');
+    expect(say(spec.words.pending, { value: { mode: 'atEnd' }, screen })).toBe('Setting Office to sleep at the end of this item…');
+    expect(say(spec.words.pending, { value: null, screen })).toBe("Turning off Office's sleep timer…");
+    expect(say(spec.words.contradicted, { value: null, screen })).toBe("Office's sleep timer didn't change");
+  });
+
+  it('endOfQueue reads controls.endOfQueue (equal)', () => {
+    const spec = CONTROL_SPECS.endOfQueue;
+    expect(spec.read({ controls: { endOfQueue: 'similar' } })).toBe('similar');
+    expect(spec.read({})).toBeUndefined();
+    expect(spec.matches('similar', 'similar')).toBe(true);
+    expect(spec.matches('stop', 'similar')).toBe(false);
+    expect(say(spec.words.contradicted, { screen })).toBe("Office didn't change what happens when the queue ends");
+  });
+
+  it('a sleep intent with an object target re-renders when the target changes (view key)', () => {
+    const listeners = new Map();
+    const fleetStore = {
+      getEntry: () => ({ snapshot: { controls: { sleepTimer: null } } }),
+      subscribeDevice: (id, fn) => { listeners.set(id, fn); return () => {}; },
+    };
+    const store = createIntentStore({ fleetStore, setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    const spec = { ...CONTROL_SPECS.sleep, send: () => new Promise(() => {}) };
+    store.open('tv', 'sleep', { ...spec, value: { mode: 'minutes', minutes: 30 } });
+    const first = store.view('tv', 'sleep');
+    store.open('tv', 'sleep', { ...spec, value: { mode: 'minutes', minutes: 45 } });
+    expect(store.view('tv', 'sleep')).not.toBe(first);
+    expect(store.view('tv', 'sleep').value).toEqual({ mode: 'minutes', minutes: 45 });
+    store.destroy();
+  });
+});
+
 describe('createSerializer (Ser)', () => {
   const deferred = () => {
     let resolve; let reject;

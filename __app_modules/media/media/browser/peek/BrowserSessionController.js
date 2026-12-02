@@ -81,6 +81,16 @@ export function createBrowserSessionController({
     });
   };
 
+  // Shuffle and repeat, like a screen's: intents sent through Ser
+  // (CONTROL_SPECS.shuffle / .repeat). The browser has no session controls.
+  const setConfigIntent = (setting, value) => {
+    if (!intentStore) return send('config', { setting, value });
+    return intentStore.open(deviceId, setting, {
+      ...CONTROL_SPECS[setting], value,
+      send: () => serialize(deviceId, setting, () => acked(send('config', { setting, value }))),
+    });
+  };
+
   return {
     kind: 'remote-browser', id: deviceId,
     getSnapshot: snapshot,
@@ -109,8 +119,8 @@ export function createBrowserSessionController({
       clear: () => queue('clear'),
     },
     config: {
-      setShuffle: value => send('config', { setting: 'shuffle', value }),
-      setRepeat: value => send('config', { setting: 'repeat', value }),
+      setShuffle: value => setConfigIntent('shuffle', value),
+      setRepeat: value => setConfigIntent('repeat', value),
       setShader: value => send('config', { setting: 'shader', value }),
       setVolume,
     },

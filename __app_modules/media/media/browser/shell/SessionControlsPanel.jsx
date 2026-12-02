@@ -25,6 +25,8 @@ import { useSessionController } from "../controller/useSessionController.js";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
+import { useIntent } from "../peek/useIntent.js";
+import { showsIntent, INTENT_SEND_DROPPED, INTENT_DROPPED_WORDS } from "../peek/intent.js";
 import "./SessionControls.scss";
 
 export const SLEEP_MINUTE_CHOICES = [15, 30, 45, 60, 90];
@@ -46,9 +48,31 @@ function noteAge(at, now) {
 }
 
 /**
- * One session-control command runner for a target: logged, pending while in
- * flight, and a failure becomes an outcome naming what could not be changed
- * and where. Shared by the status panel and the More ⋯ menu items.
+ * What a sleep timer shows. While a screen's sleep intent is open
+ * (CONTROL_SPECS.sleep) it is the asked timer, counted from the press, so
+ * "Sleep in 30:00" shows at once; otherwise the published one.
+ */
+export function shownSleepTimer(published, intent, now = Date.now()) {
+  if (!intent?.showIntent) return published ?? null;
+  const asked = intent.value;
+  if (!asked) return null;
+  if (asked.mode === 'atEnd') return { mode: 'atEnd', atEnd: 'item' };
+  const since = Number.isFinite(intent.openedAt) ? Math.max(0, Math.floor((now - intent.openedAt) / 1000)) : 0;
+  return { mode: 'minutes', minutes: asked.minutes, remainingSeconds: Math.max(0, asked.minutes * 60 - since) };
+}
+
+/** A pending intent's quiet cue (announced only) and the words after an unmet one. */
+const cueOf = (v) => (v?.showIntent && v.state !== 'lost' ? v.cue : null);
+const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
+const intentAttr = (v) => (showsIntent(v?.state) ? v.state : undefined);
+
+/**
+ * One session-control command runner for a target: logged, and a failure
+ * becomes an outcome naming what could not be changed and where. Shared by
+ * the status panel and the More ⋯ menu items. No press waits for another
+ * (M23): a screen's toggles, sleep and end-of-queue choice are intents, each
+ * sent through its own Ser lane; `inFlight` only holds one-shot actions (Put
+ * it back) against a double send.
  */
 export function useSessionControlRun(target, targetName = null) {
   const sessionControls = useSessionControls(target);
@@ -56,15 +80,24 @@ export function useSessionControlRun(target, targetName = null) {
   const outcomes = useContext(DispatchContext);
   const isLocal = kind === 'local';
   const targetId = isLocal ? 'local' : target?.deviceId ?? null;
-  const [busy, setBusy] = useState(null);
-  const run = async (action, label, thunk, value) => {
-    if (!actions || busy) return;
-    setBusy(action);
+  const [inFlight, setInFlight] = useState(() => new Set());
+  const mark = (action, on) => setInFlight((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(action); else next.delete(action);
+    return next;
+  });
+  const run = async (action, label, thunk, value, { once = false } = {}) => {
+    if (!actions || (once && inFlight.has(action))) return;
+    if (once) mark(action, true);
     // This device's controls log their own commands (localSessionControls).
     if (!isLocal) mediaLog.sessionControlCommand({ target: targetId, action, ...(value !== undefined ? { value } : {}) });
     let result;
-    try { result = await thunk(); } catch (error) { result = { ok: false, error: error?.message ?? String(error) }; }
-    setBusy(null);
+    try {
+      result = await thunk();
+    } catch (error) {
+      result = { ok: false, error: error?.code === INTENT_SEND_DROPPED ? INTENT_DROPPED_WORDS : (error?.message ?? String(error)) };
+    }
+    if (once) mark(action, false);
     if (result?.ok === false) {
       if (!isLocal) mediaLog.sessionControlFailed({ target: targetId, action, code: result.code ?? null, error: result.error ?? null });
       outcomes?.recordLocal?.({
@@ -77,11 +110,11 @@ export function useSessionControlRun(target, targetName = null) {
     }
     return result;
   };
-  return { ...sessionControls, isLocal, targetId, outcomes, busy, run };
+  return { ...sessionControls, isLocal, targetId, outcomes, inFlight, run };
 }
 
 export function SessionControlsPanel({ target, targetName = null }) {
-  const { controls, actions, available, reason, supports, isLocal, targetId, outcomes, busy, run } = useSessionControlRun(target, targetName);
+  const { controls, actions, available, reason, supports, isLocal, targetId, outcomes, inFlight, run } = useSessionControlRun(target, targetName);
   const { snapshot, transport } = useSessionController(target);
   const ticking = !!controls?.countdown || controls?.sleepTimer?.mode === 'minutes'
     || (controls?.notes ?? []).some((note) => note.putBack);
@@ -103,7 +136,7 @@ export function SessionControlsPanel({ target, targetName = null }) {
       });
     }
     return result;
-  }, note.id);
+  }, note.id, { once: true });
 
   const disabledReason = !available ? reason : null;
   // Nothing happening now: no empty band in the page (the settings are in More ⋯).
@@ -197,7 +230,7 @@ export function SessionControlsPanel({ target, targetName = null }) {
                     size="sm"
                     variant="light"
                     leftSection={<IconArrowBackUp size={16} />}
-                    disabled={busy === 'putBack'}
+                    disabled={inFlight.has('putBack')}
                     onClick={() => putBack(note)}
                   >
                     Put it back
@@ -221,15 +254,25 @@ export { ADD_ONLY_COPY };
  * Queue what others send. Toggles keep the menu open so the new state shows.
  */
 export function SessionControlMenuItems({ target, targetName = null }) {
-  const { controls, actions, available, supports, run, busy } = useSessionControlRun(target, targetName);
+  const { controls, actions, available, supports, run, isLocal, targetId } = useSessionControlRun(target, targetName);
   const { snapshot } = useSessionController(target);
-  const now = useDisplayClock(controls?.sleepTimer?.mode === 'minutes');
+  // A screen's sleep timer and toggles are intents (peek/intentControls.js):
+  // the asked timer and checks show at once and stay until the screen
+  // publishes them; a second tap sends the opposite of what shows.
+  const remoteId = isLocal ? null : targetId;
+  const sleepIntent = useIntent(remoteId, 'sleep');
+  const stopAfterIntent = useIntent(remoteId, 'toggle:stopAfterCurrent');
+  const addOnlyIntent = useIntent(remoteId, 'toggle:addOnly');
   const [sleepOpen, setSleepOpen] = useState(false);
   const hasItem = !!snapshot?.currentItem;
-  const sleepTimer = controls?.sleepTimer ?? null;
+  const asked = (intent, reported) => (intent?.showIntent ? intent.value : reported);
+  const now = useDisplayClock((sleepIntent?.showIntent ? sleepIntent.value?.mode : controls?.sleepTimer?.mode) === 'minutes');
+  const sleepTimer = shownSleepTimer(controls?.sleepTimer ?? null, sleepIntent, now);
   const disabled = !available || !actions;
-  const stopAfter = controls?.stopAfterCurrent === true;
-  const addOnly = controls?.addOnly === true;
+  const stopAfter = asked(stopAfterIntent, controls?.stopAfterCurrent) === true;
+  const addOnly = asked(addOnlyIntent, controls?.addOnly) === true;
+  const cue = cueOf(sleepIntent) ?? cueOf(stopAfterIntent) ?? cueOf(addOnlyIntent);
+  const words = wordsOf(sleepIntent) ?? wordsOf(stopAfterIntent) ?? wordsOf(addOnlyIntent);
   return (
     <>
       <Menu.Item
@@ -239,6 +282,7 @@ export function SessionControlMenuItems({ target, targetName = null }) {
         closeMenuOnClick={false}
         disabled={disabled}
         aria-expanded={sleepOpen}
+        data-intent={intentAttr(sleepIntent)}
         onClick={() => setSleepOpen((open) => !open)}
       >
         {sleepTimer ? <span data-testid="sleep-timer-left">{sleepLabel(sleepTimer, now)}</span> : 'Sleep timer'}
@@ -280,9 +324,10 @@ export function SessionControlMenuItems({ target, targetName = null }) {
         role="menuitemcheckbox"
         aria-checked={stopAfter}
         aria-pressed={stopAfter}
+        data-intent={intentAttr(stopAfterIntent)}
         closeMenuOnClick={false}
         leftSection={stopAfter ? <IconCheck size={16} /> : <IconPlayerStop size={16} />}
-        disabled={disabled || !hasItem || busy === 'setStopAfterCurrent'}
+        disabled={disabled || !hasItem}
         onClick={() => run('setStopAfterCurrent', 'Stop after this one',
           () => actions.setStopAfterCurrent(!stopAfter), !stopAfter)}
       >
@@ -294,9 +339,10 @@ export function SessionControlMenuItems({ target, targetName = null }) {
         role="menuitemcheckbox"
         aria-checked={addOnly}
         aria-pressed={addOnly}
+        data-intent={intentAttr(addOnlyIntent)}
         closeMenuOnClick={false}
         leftSection={addOnly ? <IconCheck size={16} /> : <IconPlaylistAdd size={16} />}
-        disabled={disabled || !supports.addOnly || busy === 'setAddOnly'}
+        disabled={disabled || !supports.addOnly}
         onClick={() => run('setAddOnly', ADD_ONLY_COPY.label, () => actions.setAddOnly(!addOnly), !addOnly)}
       >
         <span className="np-more-label">{ADD_ONLY_COPY.label}</span>
@@ -304,6 +350,8 @@ export function SessionControlMenuItems({ target, targetName = null }) {
           {supports.addOnly ? ADD_ONLY_COPY.explain : ADD_ONLY_COPY.unavailable}
         </span>
       </Menu.Item>
+      {cue && <span className="media-sr-only" role="status" data-testid="session-controls-cue">{cue}</span>}
+      {words && <Text size="xs" className="session-controls-words" role="status" data-testid="session-controls-words">{words}</Text>}
     </>
   );
 }

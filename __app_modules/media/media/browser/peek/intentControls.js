@@ -12,8 +12,11 @@
 // send; try again"). Used for play/pause, volume and toggles.
 //
 // Wired so far: playState, stop, music (the music behind a slideshow, its
-// play/pause), volume. Later controls add their entries here in the same shape.
+// play/pause), volume, shuffle, repeat, the session toggles
+// (toggle:stopAfterCurrent, toggle:addOnly), sleep and endOfQueue. Later
+// controls add their entries here in the same shape.
 import { INTENT_SER_DROP_MS, INTENT_SEND_DROPPED } from "./intent.js";
+import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 
 /** States a screen passes through on its way to playing. */
 const PLAYING_STATES = new Set(['playing', 'buffering', 'loading', 'stalled']);
@@ -39,6 +42,43 @@ const playWords = (what = (screen) => screen) => ({
     return now === 'playing' ? `${what(screen)} is still playing` : `${what(screen)} didn't pause`;
   },
 });
+
+const equal = (actual, target) => actual !== undefined && actual === target;
+const boolOf = (v) => (typeof v === 'boolean' ? v : undefined);
+const onOff = (on) => (on ? 'on' : 'off');
+
+/** A boolean session toggle published in `snapshot.controls[key]`, named `label`. */
+const sessionToggle = (key, label) => Object.freeze({
+  read: (snap) => boolOf(snap?.controls?.[key]),
+  matches: equal,
+  words: Object.freeze({
+    pending: ({ value, screen }) => `Turning ${label} ${onOff(value)} for ${screen}…`,
+    contradicted: ({ screen }) => `${screen} didn't change ${label}`,
+  }),
+});
+
+/**
+ * Sleep as the intent store sees it: `{ mode: 'minutes', minutes }`,
+ * `{ mode: 'atEnd' }`, or null (no timer). A published minutes timer without
+ * `minutes` is read from its seconds left.
+ */
+export function sleepOf(timer) {
+  if (timer === null) return null;
+  if (!timer || typeof timer !== 'object') return undefined;
+  if (timer.mode === 'atEnd') return { mode: 'atEnd' };
+  if (timer.mode !== 'minutes') return undefined;
+  const minutes = Number.isFinite(timer.minutes) ? timer.minutes
+    : Number.isFinite(timer.remainingSeconds) ? Math.round(timer.remainingSeconds / 60) : null;
+  return { mode: 'minutes', minutes };
+}
+
+/** Sleep's tolerance: the same mode, and for minutes within one minute. */
+export function sleepMatches(actual, target) {
+  if (target === null) return actual === null;
+  if (!actual || !target || actual.mode !== target.mode) return false;
+  if (target.mode !== 'minutes') return true;
+  return Number.isFinite(actual.minutes) && Math.abs(actual.minutes - target.minutes) <= 1;
+}
 
 export const CONTROL_SPECS = Object.freeze({
   /** Play / pause: `'playing' | 'paused'`. */
@@ -70,6 +110,48 @@ export const CONTROL_SPECS = Object.freeze({
     read: (snap) => snap?.controls?.musicBehind?.state ?? undefined,
     matches: playStateMatches,
     words: Object.freeze(playWords((screen) => `the music on ${screen}`)),
+  }),
+  /** Shuffle, `true | false` (`snapshot.config.shuffle`); equal. */
+  shuffle: Object.freeze({
+    read: (snap) => boolOf(snap?.config?.shuffle),
+    matches: equal,
+    words: Object.freeze({
+      pending: ({ value, screen }) => `Turning shuffle ${onOff(value)} for ${screen}…`,
+      contradicted: ({ screen }) => `${screen} didn't change shuffle`,
+    }),
+  }),
+  /** Repeat, `'off' | 'all' | 'one'` (`snapshot.config.repeat`); equal. The cycle steps from `valueOr`. */
+  repeat: Object.freeze({
+    read: (snap) => (typeof snap?.config?.repeat === 'string' ? snap.config.repeat : undefined),
+    matches: equal,
+    words: Object.freeze({
+      pending: ({ value, screen }) => (value === 'off' ? `Turning repeat off for ${screen}…` : `Setting ${screen} to repeat ${value}…`),
+      contradicted: ({ screen }) => `${screen} didn't change repeat`,
+    }),
+  }),
+  /** Stop after this one (`snapshot.controls.stopAfterCurrent`); equal. */
+  'toggle:stopAfterCurrent': sessionToggle('stopAfterCurrent', 'Stop after this one'),
+  /** Add only, in a person's words "Queue what others send" (`snapshot.controls.addOnly`); equal. */
+  'toggle:addOnly': sessionToggle('addOnly', ADD_ONLY_COPY.label),
+  /** The sleep timer (`snapshot.controls.sleepTimer`, see `sleepOf`); mode equal, minutes ±1. */
+  sleep: Object.freeze({
+    read: (snap) => (snap?.controls ? sleepOf(snap.controls.sleepTimer ?? null) : undefined),
+    matches: sleepMatches,
+    words: Object.freeze({
+      pending: ({ value, screen }) => (value == null ? `Turning off ${screen}'s sleep timer…`
+        : value.mode === 'atEnd' ? `Setting ${screen} to sleep at the end of this item…`
+          : `Setting ${screen} to sleep in ${value.minutes} minutes…`),
+      contradicted: ({ screen }) => `${screen}'s sleep timer didn't change`,
+    }),
+  }),
+  /** What happens when the queue ends (`snapshot.controls.endOfQueue`); equal. */
+  endOfQueue: Object.freeze({
+    read: (snap) => (typeof snap?.controls?.endOfQueue === 'string' ? snap.controls.endOfQueue : undefined),
+    matches: equal,
+    words: Object.freeze({
+      pending: ({ screen }) => `Setting what ${screen} does when the queue ends…`,
+      contradicted: ({ screen }) => `${screen} didn't change what happens when the queue ends`,
+    }),
   }),
 });
 

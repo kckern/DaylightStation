@@ -141,3 +141,32 @@ describe('BrowserSessionController volume (intent store)', () => {
     intentStore.destroy();
   });
 });
+
+describe('BrowserSessionController shuffle and repeat (intent store)', () => {
+  it('opens shuffle and repeat intents sent through Ser, so fast presses send only the newest', async () => {
+    const { createIntentStore } = await import('./intent.js');
+    const finishers = [];
+    const correlator = { send: vi.fn(({ command }) => new Promise((r) => finishers.push((ack) => r({ commandId: command.commandId, ...ack })))) };
+    const fleet = fleetStore({ state: 'playing', currentItem: { contentId: 'plex:1' }, config: { shuffle: false, repeat: 'off' } });
+    const intentStore = createIntentStore({ fleetStore: fleet, nameOf: () => 'Phone', setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    let n = 0;
+    const controller = createBrowserSessionController({
+      deviceId: 'browser:target', callerDeviceId: 'browser:caller', fleetStore: fleet, correlator,
+      randomUuid: () => `c-${++n}`, intentStore,
+    });
+    const first = controller.config.setShuffle(true);
+    controller.config.setShuffle(false);
+    expect(intentStore.view('browser:target', 'shuffle')).toMatchObject({ showIntent: true, value: false });
+    controller.config.setRepeat('all');
+    expect(intentStore.view('browser:target', 'repeat')).toMatchObject({ showIntent: true, value: 'all' });
+    // Shuffle has one in flight (the second press waits); repeat has its own lane.
+    expect(correlator.send).toHaveBeenCalledTimes(2);
+    finishers.shift()({ ok: true });
+    await first;
+    await Promise.resolve(); await Promise.resolve();
+    expect(correlator.send.mock.calls.map(([{ command }]) => command.params)).toEqual([
+      { setting: 'shuffle', value: true }, { setting: 'repeat', value: 'all' }, { setting: 'shuffle', value: false },
+    ]);
+    intentStore.destroy();
+  });
+});

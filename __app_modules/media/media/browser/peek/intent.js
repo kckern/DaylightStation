@@ -281,7 +281,9 @@ export function createIntentStore({
     return d;
   };
 
-  const viewKey = (v) => `${v.phase}|${v.target}|${v.actual}|${v.cue}|${v.origin?.name ?? ''}`;
+  // An object value (the sleep timer's { mode, minutes }) keys by its content.
+  const keyOf = (x) => (x !== null && typeof x === 'object' ? JSON.stringify(x) : String(x));
+  const viewKey = (v) => `${v.phase}|${keyOf(v.target)}|${keyOf(v.actual)}|${v.cue}|${v.origin?.name ?? ''}`;
 
   const buildView = (deviceId, slot, at) => {
     const v = slot.machine.view(at);

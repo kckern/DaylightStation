@@ -18,6 +18,9 @@ import { deviceName } from "../fleet/deviceDisplay.js";
 import { EndOfQueueChoice } from "./EndOfQueueChoice.jsx";
 import { getDeviceId } from "../../../../../frontend/src/lib/deviceIdentity.js";
 import { PlayedEarlier } from "../household/PlayedEarlier.jsx";
+import { PeekContext } from "../peek/PeekContext.js";
+import { useIntent } from "../peek/useIntent.js";
+import { showsIntent } from "../peek/intent.js";
 import { TopMoreList } from '@/lib/ui/TopMore.jsx';
 import mediaLog from "../logging/mediaLog.js";
 
@@ -47,6 +50,12 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const remoteId = target === 'local' ? null : target?.deviceId ?? null;
   const fleet = useContext(FleetContext);
   const remoteDevice = remoteId ? fleet?.devices?.find((device) => device.id === remoteId) ?? null : null;
+  // A screen's shuffle and repeat are intents (peek/intentControls.js): the
+  // asked value shows until the screen reports it, and the next press counts
+  // from it (`valueOr`), so two quick taps toggle back and cycle on.
+  const intents = useContext(PeekContext)?.intents ?? null;
+  const shuffleIntent = useIntent(remoteId, 'shuffle');
+  const repeatIntent = useIntent(remoteId, 'repeat');
   const q = snapshot?.queue;
   const controlsAvailable = availability?.available !== false;
   // A speaker's queue is the hub's own: no shuffle/repeat toggles or edits.
@@ -228,8 +237,19 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
       </li>
     );
   };
-  const shuffle = !!snapshot.config?.shuffle;
-  const repeat = snapshot.config?.repeat ?? 'off';
+  const reportedShuffle = !!snapshot.config?.shuffle;
+  const reportedRepeat = snapshot.config?.repeat ?? 'off';
+  const shuffle = shuffleIntent?.showIntent ? !!shuffleIntent.value : reportedShuffle;
+  const repeat = repeatIntent?.showIntent ? repeatIntent.value : reportedRepeat;
+  // Decided at the press from the open intent, not from the last render.
+  const askedNow = (control, reported) => (remoteId && intents ? intents.valueOr(remoteId, control, reported) : reported);
+  const intentAttr = (v) => (showsIntent(v?.state) ? v.state : undefined);
+  // Pending is announced only (the button already shows it); Lost and the
+  // words after an unmet change show.
+  const cueOf = (v) => (v?.showIntent && v.state !== 'lost' ? v.cue : null);
+  const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
+  const toggleCue = cueOf(repeatIntent) ?? cueOf(shuffleIntent);
+  const toggleWords = wordsOf(repeatIntent) ?? wordsOf(shuffleIntent);
 
   return (
     <div data-testid="queue-panel" className="queue-panel">
@@ -244,9 +264,10 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
           variant={shuffle ? 'light' : 'subtle'}
           color={shuffle ? 'amber' : 'gray'}
           aria-pressed={shuffle}
+          data-intent={intentAttr(shuffleIntent)}
           leftSection={<IconArrowsShuffle size={16} />}
           disabled={!controlsAvailable}
-          onClick={() => dispatch(() => config.setShuffle?.(!shuffle))}
+          onClick={() => dispatch(() => config.setShuffle?.(!askedNow('shuffle', reportedShuffle)))}
         >
           Shuffle
         </Button>}
@@ -256,9 +277,10 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
           size="compact-sm"
           variant={repeat !== 'off' ? 'light' : 'subtle'}
           color={repeat !== 'off' ? 'amber' : 'gray'}
+          data-intent={intentAttr(repeatIntent)}
           leftSection={repeat === 'one' ? <IconRepeatOnce size={16} /> : <IconRepeat size={16} />}
           disabled={!controlsAvailable}
-          onClick={() => dispatch(() => config.setRepeat?.(REPEAT_NEXT[repeat]))}
+          onClick={() => dispatch(() => config.setRepeat?.(REPEAT_NEXT[askedNow('repeat', reportedRepeat)] ?? 'all'))}
         >
           {REPEAT_LABEL[repeat] ?? 'Repeat off'}
         </Button>}
@@ -276,6 +298,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
           Clear
         </Button>}
       </Group>
+      {toggleCue && <span className="media-sr-only" role="status" data-testid="queue-toggle-cue">{toggleCue}</span>}
+      {toggleWords && <Text size="xs" className="queue-toggle-words" role="status" data-testid="queue-toggle-words">{toggleWords}</Text>}
       <ul className="queue-items">
         {earlier.length > 0 && (
           <li className="queue-earlier-row">
