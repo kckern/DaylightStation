@@ -556,7 +556,7 @@ under the video's own id (`youtube:<id>`), which is recorded like any play of th
 | Data | Written by | Stored |
 |---|---|---|
 | Per-screen spots | `POST /api/v1/play/log` with a device | `spots` / `lastDevice` on the progress record (household `media/memory/**`) |
-| Play ledger | `POST /api/v1/play/log` with a device, on each playback **start** | `history/media-plays/<local YYYY-MM-DD>.yml`, 90-day retention |
+| Play ledger | `POST /api/v1/play/log` with a device, on each playback **start**; for playback-hub speakers, their lane status (below) | `history/media-plays/<local YYYY-MM-DD>.yml`, 90-day retention |
 | Favourites | `POST/DELETE /household/favourites` | `media/favourites.yml` (`items: [...]`) |
 | Removed ids | `POST/DELETE /household/removed`, `POST/DELETE /household/continue/hide` (the phone) | `media/removed.yml` (`items: {<id>: {removedAt}}`) |
 | Listened time | `POST /api/v1/play/log` (every player) | `listenedSec`, `listenRun`, `listenLegacy` on the progress record |
@@ -576,12 +576,34 @@ or `name`; anything else is dropped to null) or legacy free text (≤ 64).
 When a start reports none, the ledger takes the origin a load noted for that
 screen within the last 3 min (routine or remote send, §2.6).
 
+**Speakers.** A playback-hub speaker (`speaker-<colour>`) has no Player and
+sends no `play/log`. Its starts come from the hub's lane status on the event
+bus (`playback-hub:status`, every ~3 s), read through `mapLaneToSnapshot` by
+`composition/hubPlayLedger.mjs`, under `fleet:speaker-<colour>`, so the
+speaker's name comes from `devices.yml` like a screen's. Only `plex:` content
+is recorded. A lane's content is the cast's container today (one cast, one
+row); when a lane names its current track (`trackId`) each new track is a row
+(`kind: track`), as phone music is. Starts follow a change of content id,
+never position. The first start of a cast takes what its load noted
+(LoadOriginHints, 3 min): the asking device or routine, and the play context
+of the load's `itemAction` (`playContext`); later tracks of the same cast
+carry that context with `initiation: "queue"` and no origin. Only a new cast
+takes a hint: the bridge passes `takeHint: false` to `observe` on every other
+report, so the old cast's next track cannot use up a new load's hint (screens
+keep the recorder taking it). A lane active with no queue ref (`playing: true`
+while `now_playing` is null) stays in the cast already playing. A context with no surface gets
+`surface: "speaker"`. A paused lane is never a start (it only keeps the open
+item live); an idle lane ends the speaker's session (`playLedger.end`). The
+ledger failing is logged (`media.hub-play-ledger.record_failed`) and never
+reaches the hub; starts log `media.hub-play-ledger.cast` / `.track`.
+
 `play/log` also accepts an optional `context`: how the play started, as the
 surface that started it recorded it (spec: `media-app.md`, "The context of a
 play"; shape in `domain/playContext.mjs`):
 
 - `surface`: `media`, `screen-menu`, `fitness`, `piano`, `school`, `routine`,
-  `share`, `phone`, `car`, `external`
+  `share`, `phone`, `car`, `speaker`, `external` (`speaker` is written by
+  the backend for a playback-hub speaker; a client never sends it)
 - `initiation`: `picked`, `resumed`, `queue`, `scheduled`, `sent`, `app`
 - `entry`: `{point, section, position}`; `point` is `search`, `browse`,
   `home`, `details`, `queue`, `history` or `link`
@@ -943,6 +965,10 @@ most 200), newest first.
 - Rows from before play contexts read by `play_reading.app_screens`: a
   context-less play on a configured app screen is an app play, and its
   sitting's `surface` is that screen's app.
+- Songs on a speaker are ambient: a track row (`kind: track`) reads as
+  ambient on any surface, whatever its `initiation`, so a playlist sent to a
+  speaker from the Media app (`surface: media`, `initiation: sent`, then
+  `queue`) reads as one "Music · N songs" sitting, like phone music.
 - `label` is `sittingLabel(sitting, { appScreens, nameOf })`: an occasion by
   its list name ("A household list" without one), a routine by its name
   ("Routine" without one), an app by its activity ("Piano lesson", "Workout",

@@ -1365,6 +1365,7 @@ different:
 | A household list | a clip played from the Family Home Evening list | part of that occasion; the list was the point |
 | A routine | the office morning programme | scheduled; nobody chose the item |
 | Phone or car listening | songs and radio on the phone app or in the car | ambient; a sitting of many short items |
+| Speaker listening | a playlist sent to a bulb speaker, its songs playing on | ambient, like phone music: background listening, a sitting of many songs ("Music · 20 songs") |
 | A queue running on | shuffle, "keep similar things playing", the next episode starting by itself | a consequence of an earlier choice |
 | Development and testing | a demo clip played while building or checking the app | not household use at all |
 
@@ -1582,7 +1583,11 @@ contexts plays come from are the things the start page offers to start.
   - Names: an occasion by its list ("Family Home Evening"), a routine by its
     name, an app by its activity ("Piano lesson", "Workout", "School"),
     ambient listening as "In the car" (the car) or "Music", a media sitting by
-    its first item's series or title. When the plays recorded who was there,
+    its first item's series or title. Playback-hub speakers are recorded like
+    screens (the backend reads the hub's status, since a speaker sends no
+    progress of its own), so songs on a bulb are background music: a
+    playlist sent there reads "Music" under the speaker's name, with its
+    count of songs, and a cast someone sent shows who sent it. When the plays recorded who was there,
     their names follow ("Piano lesson · <name>") and their photos
     (`/static/img/users/<id>`, the generic user photo if one is missing) sit
     at the row's end. Only members of this household are named: an id whose

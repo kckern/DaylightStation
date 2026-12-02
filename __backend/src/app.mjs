@@ -1266,7 +1266,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     })
     : null;
 
-  const {playLedger,loadOriginHints}=await createMediaPlayLedger({configService,householdId,rootLogger});
+  const {playLedger,loadOriginHints}=await createMediaPlayLedger({configService,householdId,rootLogger,eventBus});
 
   const agendaResourceAliases=agendaOwnership.aliases;
   // Playback risk memory: start rungs the client quality ladder learned, keyed

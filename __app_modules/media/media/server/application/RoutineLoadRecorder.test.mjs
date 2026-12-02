@@ -113,4 +113,26 @@ describe('RoutineLoadRecorder', () => {
     expect(history.record).not.toHaveBeenCalled();
     expect(hints.take('fleet:livingroom-tv', 2_000)).toBeNull();
   });
+
+  it('notes the play context of the load\'s item action for the target\'s next start, with or without an origin', async () => {
+    const context = { surface: 'media', initiation: 'sent', launchedFrom: { kind: 'album', id: 'plex:9', name: 'An Album' } };
+    const itemAction = JSON.stringify({ kind: 'playNow', operationId: 'op-1', tappedAt: 1, item: { contentId: 'plex:9', playContext: context } });
+    const { recorder, hints } = build();
+    await recorder.execute('speaker-a', { play: 'plex:9', itemAction });
+    expect(hints.takeHint('fleet:speaker-a', 2_000)).toEqual({ origin: null, context });
+
+    const sent = build({ ctx: { device: 'fleet:office-tv' } });
+    await sent.recorder.execute('speaker-a', { play: 'plex:9', itemAction });
+    expect(sent.hints.takeHint('fleet:speaker-a', 2_000)).toEqual({ origin: { kind: 'device', id: 'fleet:office-tv', name: null }, context });
+  });
+
+  it('a failed load clears a context-only hint; a malformed item action notes nothing', async () => {
+    const itemAction = JSON.stringify({ kind: 'playNow', operationId: 'op-1', tappedAt: 1, item: { contentId: 'plex:9', playContext: { initiation: 'picked' } } });
+    const failed = build({ result: { ok: false } });
+    await failed.recorder.execute('speaker-a', { play: 'plex:9', itemAction });
+    expect(failed.hints.takeHint('fleet:speaker-a', 2_000)).toBeNull();
+    const { recorder, hints } = build();
+    await recorder.execute('speaker-a', { play: 'plex:9', itemAction: '{not json' });
+    expect(hints.takeHint('fleet:speaker-a', 2_000)).toBeNull();
+  });
 });
