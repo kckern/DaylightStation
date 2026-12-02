@@ -2616,10 +2616,12 @@
   &__heading strong { flex: 0 1 auto; max-width: 100%; min-width: 0; overflow: hidden; font-size: 1.45rem; font-weight: 800; text-overflow: ellipsis; }
   &__heading span { flex: 0 0 auto; color: var(--piano-muted); font-size: 1.2rem; font-weight: 700; }
   &__heading span::before { content: '·'; margin-right: 0.6rem; }
-  // The piece's title gives way first (it shrinks a hundred times faster), then the step's sentence ellipsizes;
-  // the bars never do, so a long step ("Play it with no wrong notes to open Gold") never pushes "Bars 1–5" off the
-  // line with its separator left dangling (2026-12-02). Nothing is cut while the line has room (owner, 2026-11-29).
-  &__heading span.piano-learn-lab__piece { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  // The piece's title gives way first, and wholly: its basis is 0, so it only ever takes the room the step and the
+  // bars leave over (ellipsized), and it is at 0 before the step gives up a pixel. A weighted shrink (0 100 auto)
+  // still took a sliver from the step and turned "Join the hands" into "Join the han…" under a long title. Only a
+  // step too long for the line on its own ("Play it with no wrong notes to open Gold") ellipsizes; the bars never
+  // do, so no separator is left dangling (2026-12-02). Nothing is cut while the line has room (owner, 2026-11-29).
+  &__heading span.piano-learn-lab__piece { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   // THE PROMPT SLOT: as wide as what it shows, up to its width; the heading has the rest (owner, 2026-11-29:
   // a fixed 37rem slot cut "Play it…" and the piece's name with ~400px of it empty). Ready: how to start.
   // Counting: the count. During a take: nothing (the tablet's Pause). After a take: the way on.
