@@ -9,7 +9,7 @@ import PassageCoin from '../modes/SheetMusic/PassageCoin.jsx';
 import Icon from '../../ui/icons/Icon.jsx';
 import GemIcon from '../../../../../../frontend/src/lib/icons/GemIcon.jsx';
 import { polishStone } from '../modes/SheetMusic/polishAwards.js';
-import { cardBadge, coinLayout, lessonNumber, lessonTitle, nextSkill, nextStep, passageFaded, pieceLabel, scoreHeading, shownCard, stripGroups, piecePolishing, swipeTarget } from './deskModel.js';
+import { cardBadge, coinLayout, lessonNumber, lessonTitle, nextSkill, nextStep, passageFaded, pieceLabel, quickCheckLabel, scoreHeading, shownCard, stripGroups, piecePolishing, swipeTarget } from './deskModel.js';
 import useCardSwipe from './useCardSwipe.js';
 import { coursesDisabledFor } from '../courseAccessPolicy.js';
 import './PianoHomeDesk.scss';
@@ -53,7 +53,7 @@ export function PassageMap({ piece, focusId }) {
         const current = passage.id === focusId;
         return (
           <i key={passage.id} data-state={passage.state} data-current={current || undefined} data-faded={passageFaded(passage, current) || undefined}>
-            <PassageCoin state={passage.state} size="100%" />
+            <PassageCoin state={passage.state} size="100%" dull={passage.due === true} />
           </i>
         );
       })}
@@ -162,6 +162,8 @@ function CourseCard({ card }) {
 
 /** A child's two activities, as tabs in their header: indicators of the card shown, and a tap swaps it. */
 const TABS = [
+  // A due review in another piece (Stage 5): its own card, shown first, beside the child's piece card.
+  { kind: 'review', label: 'Quick check', icon: 'check' },
   { kind: 'piece', label: 'Sheet music', icon: 'quarter-note' },
   { kind: 'course', label: 'Video lesson', icon: 'play' },
 ];
@@ -173,6 +175,8 @@ const TABS = [
  */
 function ChildPanel({ group, card, disabled, onChoose, onSwipe, onOpen }) {
   const [enter, setEnter] = useState(null);
+  // A Quick check card is named by its piece's title (read once per score, shared with the card).
+  const checkTitle = usePrintedTitle(card.kind === 'review' ? card.piece.scoreId : null);
   const many = group.cards.length > 1;
   const swipe = useCardSwipe({
     enabled: many && !disabled,
@@ -183,7 +187,7 @@ function ChildPanel({ group, card, disabled, onChoose, onSwipe, onOpen }) {
       onSwipe(group.userId, card.kind, target.kind);
     },
   });
-  const coinRows = card.kind === 'piece' ? pieceCoins(card.piece).rows : 1;
+  const coinRows = card.kind !== 'course' ? pieceCoins(card.piece).rows : 1;
   const rows = coinRows > 1 ? coinRows : undefined;
   return (
     <div className="piano-desk__child">
@@ -209,9 +213,9 @@ function ChildPanel({ group, card, disabled, onChoose, onSwipe, onOpen }) {
         {...swipe.handlers}>
         <button type="button" key={card.key} className="piano-desk__card" data-kind={card.kind} disabled={disabled}
           data-rows={rows} data-enter={enter || undefined}
-          aria-label={card.kind === 'piece' ? pieceLabel(card.name, card.piece) : `${card.name}: ${card.course.next?.title ?? card.course.courseTitle}`}
+          aria-label={card.kind === 'review' ? quickCheckLabel(card.name, checkTitle) : card.kind === 'piece' ? pieceLabel(card.name, card.piece) : `${card.name}: ${card.course.next?.title ?? card.course.courseTitle}`}
           onClick={() => onOpen(card)}>
-          {card.kind === 'piece' ? <PieceCard card={card} /> : <CourseCard card={card} />}
+          {card.kind === 'course' ? <CourseCard card={card} /> : <PieceCard card={card} />}
         </button>
       </span>
     </div>
@@ -246,7 +250,7 @@ export default function PianoHomeDesk({ disabled, onOpenPassage, onOpenCourse, c
   const shown = groups.map((group) => ({ group, card: shownCard(group, chosen[group.userId]) }));
   const cards = shown.map(({ card }) => card);
   // Every card counts, shown or not, so switching a child's card never resizes the row.
-  const tall = groups.some((group) => group.cards.some((card) => card.kind === 'piece' && pieceCoins(card.piece).rows > 1));
+  const tall = groups.some((group) => group.cards.some((card) => card.kind !== 'course' && pieceCoins(card.piece).rows > 1));
   useEffect(() => {
     logger.debug('piano.desk.view', { cards: cards.map((card) => card.key) });
   }, [logger, cards.map((card) => card.key).join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -259,7 +263,11 @@ export default function PianoHomeDesk({ disabled, onOpenPassage, onOpenCourse, c
     setChosen((prev) => ({ ...prev, [userId]: to }));
   };
   const open = (card) => {
-    if (card.kind === 'piece' && piecePolishing(card.piece)) {
+    if (card.kind === 'review' || (card.kind === 'piece' && card.piece.next?.review)) {
+      // A due review: open that piece on the reviewed unit itself (a join included), which Learn opens on its review.
+      logger.info('piano.desk.open-review', { userId: card.userId, scoreId: card.piece.scoreId, passageId: card.opens ?? null });
+      onOpenPassage?.(card.userId, card.piece.scoreId, card.opens);
+    } else if (card.kind === 'piece' && piecePolishing(card.piece)) {
       // All Gold: the next thing is Polish, the whole piece with the metronome.
       logger.info('piano.desk.open-polish', { userId: card.userId, scoreId: card.piece.scoreId });
       onOpenPassage?.(card.userId, card.piece.scoreId, null, { mode: 'polish' });

@@ -284,10 +284,85 @@ export function wrongEventState(event) {
 /** The events the run asks for: the bank instance's, or the compiled score's. One source for the hold, the badges and the log. */
 const askEventsOf = (instance, snapshot) => (instance ? instance.events : (snapshot.expectation?.events ?? []));
 
-/** A lifted finger answers nothing, so it must not take the after-wrong hint away. */
+/**
+ * Matcher events (assessmentAttempt.js) that mean the owed note is answered or gone:
+ * the onset completed (`onset_complete`, `offbeat` on a timed claim), a span or the
+ * take finished, or a cued take's clock passed it (`miss`). A plain `hit` is part of
+ * a chord and leaves the rest still owed, so it is not here.
+ */
+const HINT_PROGRESS = new Set(['onset_complete', 'offbeat', 'span_complete', 'attempt_complete', 'miss', 'integrity_error']);
+const HINT_ENDED = new Set(['complete', 'terminated']);
+
+/**
+ * Once a wrong key reveals the answer it stays revealed until the answer is played
+ * (owner, 2026-12-01). Hands moving — a lifted key, part of a chord held, a wrong
+ * chord still down — is not progress and keeps the hint. Drawing only: nothing
+ * here touches scoring.
+ */
 export function nextLastWrong(previous, event) {
-  if (event?.type === 'ignored' && event.reason === 'held_released') return previous;
-  return wrongEventState(event);
+  if (event?.type === 'wrong') return wrongEventState(event);
+  if (!previous) return null;
+  if (HINT_PROGRESS.has(event?.type)) return null;
+  if (event?.type === 'ignored' && HINT_ENDED.has(event.reason)) return null;
+  if (event?.eventId != null && previous.eventId != null && event.eventId !== previous.eventId) return null;
+  return previous;
+}
+
+/**
+ * What the footer keyboard lights for the owed event. Drawing only.
+ *
+ * - `target`: the owed notes still missing (not held, not already hit this onset),
+ *   revealed under `always`, or under `after-wrong` once a wrong key was played.
+ * - `correct`: held keys that are part of the owed answer (green), while revealed.
+ * - `wrong`: the wrong key, red only while it is still held. Not "every held key that
+ *   is not owed": a note carried over from the last event is held and not owed, and
+ *   is not a mistake.
+ * - `dim`: the half shade, kept only before any wrong key for a learner without full hints.
+ */
+export function keyboardHintSets({ notes = [], policy = 'always', lastWrong = null, held = [], hitMidis = [], fullHints = false }) {
+  const reveal = policy === 'always' || (policy === 'after-wrong' && lastWrong !== null);
+  const heldSet = new Set(held);
+  const hitSet = new Set(hitMidis);
+  const owed = [...new Set(notes.map((note) => note.midi))].sort((a, b) => a - b);
+  return {
+    target: reveal ? owed.filter((midi) => !heldSet.has(midi) && !hitSet.has(midi)) : [],
+    correct: reveal ? owed.filter((midi) => heldSet.has(midi)) : [],
+    wrong: lastWrong !== null && heldSet.has(lastWrong.midi) && !owed.includes(lastWrong.midi) ? [lastWrong.midi] : [],
+    dim: !fullHints && lastWrong === null,
+    pulse: policy === 'after-wrong' && lastWrong !== null,
+  };
+}
+
+/**
+ * The stuck help's words on the keyboard: from the three-wrong `recue` rung (stuckLadder.js), each lit key
+ * shows its letter, spelled as `huntNames` spells it, and the finger when the event's note
+ * carries one (`finger`, as bank drills author it). Nothing is labelled unless it is lit.
+ */
+export function huntKeyLabels({ help, notes = [], target = [], accidental }) {
+  if ((help !== 'recue' && help !== 'reveal') || !target.length) return null;
+  const lit = new Set(target);
+  const labels = new Map();
+  for (const note of notes) {
+    if (!lit.has(note.midi) || labels.has(note.midi)) continue;
+    const finger = Number(note.finger ?? note.fingering);
+    labels.set(note.midi, { name: getNoteName(note.midi, accidental).replace(/-?\d+$/, ''), finger: finger >= 1 && finger <= 5 ? finger : null });
+  }
+  return labels.size ? labels : null;
+}
+
+/** The pitches a `hit`, `onset_complete` or `offbeat` event credited: drawn green while still held. */
+export function answeredKeysOf(attempt, event) {
+  if (!['hit', 'onset_complete', 'offbeat'].includes(event?.type) || !Array.isArray(event.noteIds)) return [];
+  const owed = (attempt?.expectation?.events ?? []).find((candidate) => candidate.id === event.eventId);
+  return (owed?.notes ?? []).filter((note) => event.noteIds.includes(note.id)).map((note) => note.midi);
+}
+
+/** The pitches of `event` the attempt has already credited in this onset. */
+function hitMidisOf(attempt, event) {
+  if (!event || !attempt?.hits) return [];
+  const expectationEvent = (attempt.expectation?.events ?? []).find((candidate) => candidate.id === event.id);
+  const notes = expectationEvent?.notes ?? event.notes ?? [];
+  return notes.filter((note) => attempt.hits[note.id]).map((note) => note.midi);
 }
 
 /** Identifies the held keys and each key's latest strike, so a re-strike is observed. */
@@ -472,8 +547,9 @@ export function runPassed(result, { challenge = false, passScore = null } = {}) 
 /** The pedals that count as any key: sustain, soft (una corda), sostenuto. */
 const PEDAL_CONTROLLERS = Object.freeze([64, 66, 67]);
 const NO_TARGETS = new Map();
+const NO_KEYS = Object.freeze([]);
 
-export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, holdCaption = null, onUnavailable }) {
+export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, hideNotation = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, holdCaption = null, onUnavailable }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-exercise-run' }), []);
   const { currentUser } = usePianoUser();
   const { activeNotes: pressedNotes } = usePianoMidiNotes();
@@ -516,6 +592,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   demonstratingRef.current = Boolean(demonstration);
   const [runtime, setRuntime] = useState(null);
   const [lastWrong, setLastWrong] = useState(null);
+  // Keys a correct press just answered: green while they stay down (drawing only).
+  const [answeredKeys, setAnsweredKeys] = useState(NO_KEYS);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const countdownHeldRef = useRef(new Set());
   // Set by a missed cue, cleared when a take comes in on the cue: the count keeps its ready bar.
@@ -751,6 +829,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
           setUnrunnable(event.reason);
         }
         setLastWrong((previous) => nextLastWrong(previous, event));
+        const answered = answeredKeysOf(state, event);
+        if (answered.length) setAnsweredKeys(answered);
         if (event.type === 'wrong') { const tally = tallyWrongs([event]); for (const [id, count] of Object.entries(tally)) wrongTallyRef.current[id] = (wrongTallyRef.current[id] ?? 0) + count; }
         // Fold this observation into the hunt BEFORE tracing it, so a rung and
         // the observation that earned it carry the same cursor.
@@ -805,6 +885,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       cursor: next.getSnapshot().cursor,
     });
     setLastWrong(null);
+    setAnsweredKeys(NO_KEYS);
     countdownHeldRef.current.clear();
     onsetLogRef.current = [];
     wrongTallyRef.current = {};
@@ -1889,7 +1970,6 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // the object would "work" by truthiness and rot the moment either side
   // changes. The keyboard footer wants the pitch itself.
   const isWrong = !countingDown && lastWrong !== null;
-  const wrongNotes = countingDown || lastWrong === null ? null : new Set([lastWrong.midi]);
   const passed = runPassed(result, { challenge, passScore: runRequirement?.passScore });
   // A timed run that failed on TIMING says so, in the child's terms. Anything
   // else (a missing or wrong note) keeps the copy below.
@@ -1902,8 +1982,27 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   // host explicitly keeps this panel and the run's piano-driven retry.
   const hostOwnsFailure = Boolean(onFailed) && failurePresentation !== 'local' && !passed;
   const currentEvent = askEvents[Math.min(visualCursor.index, askEvents.length - 1)] || askEvents[0];
-  const revealKeyboardTarget = keyboardHintPolicy === 'always' || (keyboardHintPolicy === 'after-wrong' && lastWrong !== null);
-  const targetNotes = new Map(((revealKeyboardTarget ? currentEvent?.notes : []) ?? []).map((note) => [note.midi, { velocity: 1 }]));
+  // The keyboard's hint (keyboardHintSets): the still-missing owed keys lit, the held
+  // owed keys green, and the wrong key red only while it is held. The staff's red
+  // (ScorePassage below) stays on `lastWrong`: "find this one" until it is played.
+  const keyboardHint = keyboardHintSets({
+    notes: currentEvent?.notes ?? [],
+    policy: keyboardHintPolicy,
+    lastWrong: countingDown ? null : lastWrong,
+    held: [...feedbackNotes.keys()],
+    hitMidis: hitMidisOf(snapshot, currentEvent),
+    fullHints: fullKeyboardHints,
+  });
+  const targetNotes = new Map(keyboardHint.target.map((midi) => [midi, { velocity: 1 }]));
+  // Green: held owed keys while the hint shows, and a key a correct press answered while it is
+  // still down. Never on a take with hints off (the Silver check).
+  const correctKeys = keyboardHintPolicy === 'never' || countingDown ? [] : [
+    ...keyboardHint.correct,
+    ...answeredKeys.filter((midi) => feedbackNotes.has(midi) && !keyboardHint.target.includes(midi)),
+  ];
+  const correctNotes = correctKeys.length ? new Set(correctKeys) : null;
+  const wrongNotes = keyboardHint.wrong.length ? new Set(keyboardHint.wrong) : null;
+  const heldWrongMidi = keyboardHint.wrong[0] ?? null;
 
   /**
    * The rung decides what the screen is. A `tier` prop is the host's own
@@ -1955,6 +2054,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   const huntNames = huntHelp === 'reveal'
     ? (currentEvent?.notes ?? []).map((note) => getNoteName(note.midi, accidental).replace(/-?\d+$/, ''))
     : [];
+  const huntLabels = huntKeyLabels({ help: huntHelp, notes: currentEvent?.notes ?? [], target: keyboardHint.target, accidental });
   const huntSentence = huntNames.length
     ? `Look for ${huntNames.length > 1 ? `${huntNames.slice(0, -1).join(', ')} and ${huntNames.at(-1)}` : huntNames[0]} — the key that is lit up.`
     : null;
@@ -2025,7 +2125,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
       {phase === 'ready' && <div className="piano-exercise-run__ready"><p>{!runtime ? 'Getting the music ready…' : cueRestart ? 'You missed the cue — counting in again.' : snapshot.mode === 'cued' ? countInSentence(countIn?.clicks ?? beatsPerMeasure, cuedPace) : 'Play the first note to begin.'}</p>{!connected && <span>Waiting for the piano…</span>}</div>}
       {phase === 'paused' && <p className="piano-exercise-run__status" role="status">Paused. Your place is saved.</p>}
       {phase === 'resume-countdown' && <p className="piano-exercise-run__status" role="status">Get ready…</p>}
-      {['countdown', 'running'].includes(phase) && <p className={`piano-exercise-run__status${isWrong ? ' is-wrong' : ''}`} role="status">{phase === 'countdown' ? 'Listen to the count-in.' : huntSentence ?? (isWrong ? 'That note was not expected — keep going.' : stage === 'recall' ? 'Play the named music from memory.' : snapshot.matcher === 'held' ? 'Play the complete chord.' : 'Follow the highlighted notes.')}{onExit && exitHint && ` ${exitHint}`}</p>}
+      {['countdown', 'running'].includes(phase) && <p className={`piano-exercise-run__status${isWrong ? ' is-wrong' : ''}`} role="status">{phase === 'countdown' ? 'Listen to the count-in.' : huntSentence ?? (isWrong ? 'That note was not expected — keep going.' : stage === 'recall' ? 'Play the named music from memory.' : hideNotation ? 'Play it from memory.' : snapshot.matcher === 'held' ? 'Play the complete chord.' : 'Follow the highlighted notes.')}{onExit && exitHint && ` ${exitHint}`}</p>}
     </>
   );
   /**
@@ -2231,7 +2331,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             cursorIndex={keysWindow.cursorIndex}
             completed={Boolean(repHold)}
             activeNotes={repHold ? new Map() : feedbackNotes}
-            wrongMidi={repHold || countingDown ? null : lastWrong?.midi ?? null}
+            wrongMidi={repHold || countingDown ? null : heldWrongMidi}
             {...(verdicts ? {
               verdicts: windowOfVerdicts(verdicts, repHold ? repHold.repOffset : visualCursor.index - keysWindow.cursorIndex, keysWindow.events.length),
               windowOpen,
@@ -2261,7 +2361,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             <p>Play it from memory.</p>
             {hintVisible && (
               <div className="piano-exercise-run__recall-hint" data-testid="piano-recall-hint">
-                <KeysAsk events={instance.events} cursorIndex={visualCursor.index} activeNotes={feedbackNotes} wrongMidi={countingDown ? null : lastWrong?.midi ?? null} keyboard={keyboardConfig} />
+                <KeysAsk events={instance.events} cursorIndex={visualCursor.index} activeNotes={feedbackNotes} wrongMidi={countingDown ? null : heldWrongMidi} keyboard={keyboardConfig} />
               </div>
             )}
           </div>
@@ -2318,6 +2418,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             wrongMidi={countingDown || demo.active ? null : lastWrong?.midi ?? null}
             wrongNoteGhosts={wrongNoteGhosts}
             troubleSpots={troubleView}
+            hideNotation={hideNotation}
             {...(verdicts && !demo.active ? { verdicts: scoreVerdicts, windowOpen } : {})}
           />
         )}
@@ -2392,8 +2493,10 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
            what this board physically is. */
         <footer className="piano-exercise-run__keys">
           <PianoKeyboard
-            activeNotes={demo.active ? demo.sounding : feedbackNotes} targetNotes={demo.active ? NO_TARGETS : targetNotes} wrongNotes={demo.active ? null : wrongNotes} dimTarget={!fullKeyboardHints}
-            pulseTarget={!demo.active && keyboardHintPolicy === 'after-wrong' && lastWrong !== null}
+            activeNotes={demo.active ? demo.sounding : feedbackNotes} targetNotes={demo.active ? NO_TARGETS : targetNotes} wrongNotes={demo.active ? null : wrongNotes} dimTarget={keyboardHint.dim}
+            correctNotes={demo.active ? null : correctNotes}
+            keyLabels={demo.active || countingDown ? null : huntLabels}
+            pulseTarget={!demo.active && keyboardHint.pulse}
             {...resolveBoardRange(keyboardConfig)}
           />
         </footer>

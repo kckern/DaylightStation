@@ -24,7 +24,8 @@ const plan = planOf(8);
 const oldPlan = planOf(8, OLD_SILVER_POLICY);
 const allIds = plan.segments.map((s) => s.id);
 // State as an old household has it: Silver earned under the old bar everywhere, no bar state (it did not exist).
-const held = () => { const { silverBar: _b, silverFails: _f, ...state } = allIds.reduce((acc, id) => play(acc, oldPlan, check(oldPlan, id), result(0.85)), undefined); return state; };
+// Earned on an earlier day, so today's Gold is not held for piece Silver.
+const held = () => { const { silverBar: _b, silverFails: _f, ...state } = allIds.reduce((acc, id) => play(acc, oldPlan, check(oldPlan, id), result(0.85), '2026-11-30'), undefined); return state; };
 
 describe('the Gold lap is one interleaved order for every piece', () => {
   it('walks A, B, A+B, C, D, C+D, then the joins of joins, each join straight after its second half, and never lists the final join', () => {
@@ -70,13 +71,17 @@ describe('the Gold lap is one interleaved order for every piece', () => {
     let state = undefined;
     for (const id of allIds) state = checks(state, plan, id, id.startsWith('join:') ? 1 : 2);
     expect(view(plan, state).segments.some((s) => s.silverGated)).toBe(false);
-    expect(target(plan, state)).toMatchObject({ passageId: 'p1', track: 'gold' });
+    // Piece Silver today: the Gold steps open tomorrow.
+    expect(target(plan, state)).toBeNull();
+    // The next day each stop opens on its warm-up (R4: nothing was played on it that day).
+    const D2 = '2026-12-02';
+    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p1', reason: 'warm-up' });
     state = gold(state, plan, 'p1');
-    expect(target(plan, state)).toMatchObject({ passageId: 'p2', track: 'gold' });
+    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p2', reason: 'warm-up' });
     state = gold(state, plan, 'p2');
-    expect(target(plan, state)).toMatchObject({ passageId: 'join:p1:p2', track: 'gold' });
+    expect(target(plan, state, D2)).toMatchObject({ passageId: 'join:p1:p2', reason: 'warm-up' });
     state = gold(state, plan, 'join:p1:p2');
-    expect(target(plan, state)).toMatchObject({ passageId: 'p3', track: 'gold' });
+    expect(target(plan, state, D2)).toMatchObject({ passageId: 'p3', reason: 'warm-up' });
   });
 
   it('recommended and piece.nextPassageId name the same unit all through the Gold lap', () => {

@@ -46,7 +46,10 @@ beforeAll(async () => {
 },180000);
 afterAll(async()=>{await browser?.close();},60000); // closing Chromium under parallel journeys outruns the 20 s default
 async function open(viewport={width:1280,height:800},{seed=null}={}){
- const f=pianoCoachFixture(); f.pieceNotes=[]; if(seed)for(const[k,v]of seed)f.records.set(k,structuredClone(v)); const service=new PianoLearnCoachService({...f,skipping:SKIPPING,pieceLog:{note:(entry)=>{f.pieceNotes.push(entry);return entry;}}});const page=await browser.newPage({viewport});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const f=pianoCoachFixture(); f.pieceNotes=[]; if(seed)for(const[k,v]of seed)f.records.set(k,structuredClone(v)); let serverDay=-1;const service=new PianoLearnCoachService({...f,clock:()=>new Date(Date.now()+serverDay*86400000),skipping:SKIPPING,pieceLog:{note:(entry)=>{f.pieceNotes.push(entry);return entry;}}});const page=await browser.newPage({viewport});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ // The server's day: the ladder below Gold is earned "yesterday", and Gold is played today (Gold opens the day after
+ // piece Silver), on the kiosk's own day once switched, so the day's warm-up and the Gold takes agree on what today is.
+ await page.exposeFunction('__serverToday',()=>{serverDay=0;});
  await page.exposeFunction('__request',async({url,body,method})=>{
   const [,user]=url.match(/users\/([^/]+)/)??[];
   if(f.offline && method==='POST')throw new Error('offline');
@@ -71,7 +74,7 @@ const armed=async(page)=>{await page.locator('.piano-exercise-run[data-armed="tr
 const openPassage=async(page)=>{await page.locator('.piano-passage-path__token[data-target]').click({timeout:30000});await armed(page);};
 const openStep=async(page,step)=>{await openPassage(page);await page.locator('button.drill-cluster').and(page.getByRole('button',{name:STEP_NAMES[step],exact:true})).click();await page.locator('.piano-learn-lab__heading strong').filter({hasText:STEP_NAMES[step]}).waitFor();await armed(page);};
 // The Gold lap's steps are drawn only once the passage is Bronze (laps): earn it with a clean check, land back on the
-// score, then open the path's "A in time" token (it opens on the rhythm step) and tap the step wanted.
+// score, then open the path's "A in time" token (it opens on the day's warm-up) and tap the step wanted.
 const goldTake=[[60,48],[62,50],[64,52],[65,53],[60,48],[62,50],[64,52],[65,53]].flatMap(([r,l])=>[[r],[r,l],[l],[]]);
 const walkToSilver=async(page)=>{await openStep(page,'On your own');
  await page.evaluate(async(list)=>{for(const frame of list){window.__hold(frame);await new Promise(r=>setTimeout(r,70));}},goldTake);
@@ -84,8 +87,10 @@ async function openSilver(){
  if(!silverRecords){const{page,f}=await open();try{await walkToSilver(page);silverRecords=new Map([...f.records].map(([k,v])=>[k,structuredClone(v)]));}finally{await page.close();}}
  const opened=await open(undefined,{seed:silverRecords});opened.page.__silver=true;return opened;}
 const openGold=async(page,step)=>{if(!page.__silver)await walkToSilver(page);
- await page.getByRole('button',{name:'A in time, bars 1–2',exact:true}).click({timeout:15000});await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Tap the rhythm'}).waitFor();await armed(page);
- if(step!=='Rhythm'){await page.locator('button.drill-cluster').and(page.getByRole('button',{name:STEP_NAMES[step],exact:true})).click();await page.locator('.piano-learn-lab__heading strong').filter({hasText:STEP_NAMES[step]}).waitFor();await armed(page);}};
+ await page.evaluate(()=>window.__serverToday());await page.getByRole('button',{name:'A in time, bars 1–2',exact:true}).click({timeout:15000});await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Warm up'}).waitFor();await armed(page);
+ // Gold is played the day after piece Silver, and the day's first Gold opens on the R4 warm-up (nothing was played on the
+ // unit today); tapping a step picks it, the way a child skips the warm-up. From here the server stamps today.
+ await page.locator('button.drill-cluster').and(page.getByRole('button',{name:STEP_NAMES[step],exact:true})).click();await page.locator('.piano-learn-lab__heading strong').filter({hasText:STEP_NAMES[step]}).waitFor();await armed(page);};
 const STEP_NAMES={'On your own':'Play it on your own','100%':'Play at score tempo','Rhythm':'Tap the rhythm'};
 const card=(page,text)=>page.locator('.rep-card').filter({hasText:text});
 // Silver and Gold close the drill's curtain; its verdict carries the word.

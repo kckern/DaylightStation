@@ -37,8 +37,22 @@ describe('acknowledged piano coaching', () => {
     it('stores per-passage certification with each saved event', async () => {
       const f = pianoCoachFixture(); const { service } = withLog(f);
       await service.record('learner4', SCORE, f.outcome('silver-take', { task: silverTask(f) }));
-      expect(f.records.get(`learner4/${SCORE}`).learnCoach.summary).toMatchObject({ total: 1, silver: 1, gold: 0, nextPassageId: 'opening',
+      // A one-passage piece: this check is piece Silver, so nothing is next until Gold opens tomorrow.
+      expect(f.records.get(`learner4/${SCORE}`).learnCoach.summary).toMatchObject({ total: 1, silver: 1, gold: 0, nextPassageId: null,
         passages: [{ id: 'opening', start: 0, end: 3, silver: '2026-10-26T18:00:00.000Z', gold: null }], updatedAt: '2026-10-26T18:00:00.000Z' });
+    });
+
+    it('records a warm-up take (R4) as the day\'s warm-up, with no evidence, counts or achievement', async () => {
+      const f = pianoCoachFixture(); const { service } = withLog(f);
+      await service.record('learner4', SCORE, f.outcome('silver-take', { task: silverTask(f) }));
+      const before = structuredClone(f.records.get(`learner4/${SCORE}`).learnCoach);
+      const warm = makeCoachTask(f.plan, { passageId: 'opening', skill: 'warm-up', label: 'Warm up', parts: ['rh', 'lh'], range: { start: 0, end: 3 }, mode: 'free', track: 'gold', reason: 'warm-up' });
+      await service.record('learner4', SCORE, f.outcome('warm-take', { task: warm, result: { criteria: { completeness: 0.5, cleanliness: 0.5, placement: 0.5 } } }));
+      const after = f.records.get(`learner4/${SCORE}`).learnCoach;
+      expect(after.warmups).toEqual({ opening: '2026-10-26' });
+      expect(after.evidence).toEqual(before.evidence);
+      expect(after.counts).toEqual(before.counts);
+      expect(after.achievements).toEqual(before.achievements);
     });
 
     it('keeps the summary through pending-write recovery', async () => {
@@ -65,6 +79,29 @@ describe('acknowledged piano coaching', () => {
       expect(stored.setAside).toEqual({ opening: '2026-10-26' });
       expect(stored.summary.setAside).toEqual({ opening: '2026-10-26' });
       expect(info.find(([name]) => name === 'piano.learn.set-aside')[1]).toMatchObject({ passageId: 'opening' });
+    });
+
+    it('accepts and persists review-skip', async () => {
+      const f = pianoCoachFixture(); const { service, info } = withLog(f);
+      const review = { ...silverTask(f), review: true, reason: 'freshness' };
+      await service.record('learner4', SCORE, { plan: f.plan, event: { id: 'skip-review', type: 'review-skip', profileId: 'learner4', task: review } });
+      const stored = f.records.get(`learner4/${SCORE}`).learnCoach;
+      expect(stored.reviewSkipped).toEqual({ opening: '2026-10-26' });
+      expect(stored.achievements).toEqual({});
+      expect(info.find(([name]) => name === 'piano.learn.review.skip')[1]).toMatchObject({ passageId: 'opening' });
+    });
+
+    it('a review take pays nothing: no piece note, no certification, no new achievement', async () => {
+      const f = pianoCoachFixture(); const notes = []; const info = [];
+      const service = new PianoLearnCoachService({ ...f, pieceLog: { note: (entry) => notes.push(entry) }, logger: { info: (name, data) => info.push([name, data]), warn() {} } });
+      await service.record('learner4', SCORE, f.outcome('silver-take', { task: silverTask(f) }));
+      expect(notes).toHaveLength(1);
+      const before = structuredClone(f.records.get(`learner4/${SCORE}`).learnCoach.achievements);
+      info.length = 0;
+      await service.record('learner4', SCORE, f.outcome('review-take', { task: { ...silverTask(f), review: true, reason: 'freshness' } }));
+      expect(notes).toHaveLength(1);
+      expect(info.filter(([name]) => name === 'piano.learn.certified')).toEqual([]);
+      expect(f.records.get(`learner4/${SCORE}`).learnCoach.achievements).toEqual(before);
     });
 
     it('round-trips the step-back count (regressions) and clears it on set-aside', async () => {
@@ -99,6 +136,24 @@ describe('acknowledged piano coaching', () => {
     });
   });
 
+  describe('reviews played today in the learner\'s other pieces (Stage 5: one household cap across pieces)', () => {
+    const retentionOn = (lastDay, ids) => ({ learnCoach: { retention: Object.fromEntries(ids.map((id) => [id, { level: 1, lapses: 0, lastDay, dueDay: '2026-11-01' }])) } });
+    it('counts them for the household day, leaving out this piece', async () => {
+      const f = pianoCoachFixture();
+      f.records.set(`learner4/${SCORE}`, retentionOn('2026-10-26', ['x']));
+      f.records.set('learner4/other-piece', retentionOn('2026-10-26', ['a', 'b']));
+      f.records.set('learner4/older-piece', retentionOn('2026-10-25', ['a']));
+      f.records.set('learner5/theirs', retentionOn('2026-10-26', ['a']));
+      // The fixture clock is 2026-10-26 18:00 UTC: 11:00 that day in the household's timezone.
+      expect((await new PianoLearnCoachService(f).get('learner4', SCORE)).reviewsToday).toEqual({ dayKey: '2026-10-26', elsewhere: 2 });
+    });
+    it('is null without a household timezone, or when the records cannot be listed', async () => {
+      const f = pianoCoachFixture();
+      expect((await new PianoLearnCoachService({ ...f, timezone: null }).get('learner4', SCORE)).reviewsToday).toBeNull();
+      const broken = { ...f.datastore, listPractice: () => { throw new Error('disk'); } };
+      expect((await new PianoLearnCoachService({ ...f, datastore: broken }).get('learner4', SCORE)).reviewsToday).toBeNull();
+    });
+  });
   it('rejects reuse of an event ID with a different task payload', async () => {
     const f = pianoCoachFixture();const s = new PianoLearnCoachService(f);const body = f.outcome('attempt-one');
     await s.record('learner4', SCORE, body);

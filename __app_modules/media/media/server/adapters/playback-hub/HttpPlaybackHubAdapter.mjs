@@ -68,9 +68,27 @@ export function mapHubStatus(json) {
     armed_source: json.armed_source ?? null,
     status: typeof json.status === 'string' ? json.status : null,
     status_code: typeof json.status_code === 'string' ? json.status_code : null,
-    status_detail: typeof json.status_detail === 'string' ? json.status_detail : null
+    status_detail: typeof json.status_detail === 'string' ? json.status_detail : null,
+    // Remote-control fields. The hub's `position` is playback seconds (its
+    // slot number is `slot`); SlotStatus drops any that are unusable.
+    playing: json.playing,
+    title: json.title,
+    label: json.label,
+    positionSec: json.position,
+    durationSec: json.duration,
+    trackId: json.track_id,
   });
 }
+
+/** Remote actions `POST /api/playback/<slot>/<action>` accepts. */
+export const PLAYBACK_ACTIONS = Object.freeze(['toggle', 'play', 'pause', 'next', 'prev', 'seek', 'jump', 'volume', 'stop']);
+
+const hubMessage = (body) => {
+  if (!body || typeof body !== 'object') return null;
+  if (typeof body.error === 'string' && body.error) return body.error;
+  const skip = Array.isArray(body.skipped) ? body.skipped.find(s => s && typeof s.message === 'string' && s.message) : null;
+  return skip ? skip.message : null;
+};
 
 /** A Fix waits for audio (~45 s) after a reconnect attempt (~20 s, twice). */
 const FIX_TIMEOUT_MS = 120000;
@@ -286,6 +304,88 @@ export class HttpPlaybackHubAdapter extends IPlaybackHubGateway {
     throw new InfrastructureError(`playback hub ${path} returned ${response.status}`, {
       code: 'HUB_HTTP_ERROR', status: response.status, body
     });
+  }
+
+  /**
+   * POST /api/playback/<slot>/<action> — one remote-control press.
+   *
+   * Answers (never thrown):
+   *   { ok: true,  body }                               the hub applied it
+   *   { ok: false, reason: 'not_playing', message }     409, or a 200 whose
+   *                                                     `ok` is false (mpv did
+   *                                                     not answer)
+   *   { ok: false, reason: 'unknown_slot', message }    404
+   *   { ok: false, reason: 'rejected', message }        400 (bad value)
+   * Throws InfrastructureError: HUB_TIMEOUT / HUB_NETWORK_ERROR (transport),
+   * HUB_HTTP_ERROR (any other status).
+   *
+   * Uses the command timeout: `stop` ends the session through the daemon.
+   *
+   * @param {number} slot
+   * @param {string} action - one of PLAYBACK_ACTIONS
+   * @param {object} [body] - `{seconds}` / `{index}` / `{volume}`
+   */
+  async playback(slot, action, body = null) {
+    if (!Number.isInteger(slot) || slot < 1) {
+      throw new InfrastructureError('playback hub playback: slot must be a positive integer', { code: 'INVALID_SLOT', value: slot });
+    }
+    if (!PLAYBACK_ACTIONS.includes(action)) {
+      throw new InfrastructureError(`playback hub playback: unknown action "${action}"`, { code: 'INVALID_ACTION', value: action });
+    }
+    const path = `/api/playback/${slot}/${action}`;
+    const response = await this.#request('POST', path, body ?? {}, this.#commandTimeoutMs);
+    return this.#remoteAnswer(path, response);
+  }
+
+  /**
+   * GET /api/queue/<slot> — what the slot's player has queued.
+   *
+   * Answers `{ ok: true, current: number|null, items: [{index, plexId, title}] }`
+   * or the same `{ ok: false, reason }` shapes as playback(). Short read timeout.
+   *
+   * @param {number} slot
+   */
+  async getQueue(slot) {
+    if (!Number.isInteger(slot) || slot < 1) {
+      throw new InfrastructureError('playback hub getQueue: slot must be a positive integer', { code: 'INVALID_SLOT', value: slot });
+    }
+    const path = `/api/queue/${slot}`;
+    const answer = this.#remoteAnswer(path, await this.#request('GET', path, null));
+    if (!answer.ok) return answer;
+    const raw = Array.isArray(answer.body?.items) ? answer.body.items : null;
+    if (!raw) {
+      throw new InfrastructureError(`playback hub ${path}: expected items array`, { code: 'HUB_BAD_RESPONSE' });
+    }
+    const items = raw
+      .filter(it => it && typeof it === 'object' && Number.isInteger(it.index) && it.index >= 0)
+      .map(it => ({
+        index: it.index,
+        plexId: typeof it.plex_id === 'string' && it.plex_id ? it.plex_id
+          : (Number.isInteger(it.plex_id) ? String(it.plex_id) : null),
+        title: typeof it.title === 'string' && it.title ? it.title : null,
+      }));
+    const current = Number.isInteger(answer.body.current) ? answer.body.current : null;
+    return { ok: true, current, items };
+  }
+
+  /** @private Shared reading of a remote-control answer. */
+  #remoteAnswer(path, response) {
+    const { status, body } = response;
+    const message = hubMessage(body);
+    if (status === 409) return { ok: false, reason: 'not_playing', message };
+    if (status === 404) return { ok: false, reason: 'unknown_slot', message };
+    if (status === 400) return { ok: false, reason: 'rejected', message };
+    if (status >= 400) {
+      throw new InfrastructureError(`playback hub ${path} returned ${status}`, {
+        code: 'HUB_HTTP_ERROR', status, body
+      });
+    }
+    // The hub answers a press to a slot whose player is down with 200 and
+    // `ok: false` (mpv did not answer).
+    if (body && typeof body === 'object' && body.ok === false) {
+      return { ok: false, reason: 'not_playing', message };
+    }
+    return { ok: true, body: body && typeof body === 'object' ? body : {} };
   }
 
   // -----------------------------------------------------------------------

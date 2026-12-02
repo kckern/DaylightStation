@@ -171,24 +171,32 @@ describe('join Gold (stage 3)', () => {
   });
 });
 
-describe('retention', () => {
+// The whole-piece retention run (every 3 days) became the review queue (Stage 4): the final join is one unit in it.
+describe('the whole piece in the review queue', () => {
+  const early = () => createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: many(2), tempoMap: [{ onsetQuarter: 0, bpm: 100 }],
+    goldLadder: { minBpm: 40 }, certification: OLD_SILVER_POLICY, freshness: { rolloutDay: '2026-11-01' } });
   const played = (plan) => play(bronze(undefined, plan, ['p1', 'p2']), plan, check(plan, 'join:p1:p2'));
-  it('offers the final join check as a review three days after the piece was played through', () => {
-    const plan = planOf(2); const state = played(plan);
-    expect(projectCoach({ plan, state, dayKey: '2026-11-25' }).review).toBeNull();
-    const later = projectCoach({ plan, state, dayKey: '2026-11-26' });
-    expect(later.review).toMatchObject({ passageId: 'join:p1:p2', assist: 'none', review: true, reason: 'retention' });
+  const at = (plan, state, day) => projectCoach({ plan, state, dayKey: day });
+  const take = (state, plan, task, day, result = good) => applyCoachEvent(state, { id: `q${++seq}`, type: 'outcome', task, result }, { plan, now: `${day}T18:00:00Z`, dayKey: day });
+  it('offers the final join check as a review once it is due, after the older units', () => {
+    const plan = early(); let state = played(plan);
+    expect(at(plan, state, dayKey).dueReviews).toEqual([]);
+    expect(at(plan, state, '2026-11-24').dueReviews.map((t) => t.passageId)).toEqual(['p1', 'p2']);
+    for (const review of at(plan, state, '2026-11-24').dueReviews) state = take(state, plan, review, '2026-11-24');
+    expect(at(plan, state, '2026-11-24').dueReviews).toEqual([]);
+    expect(at(plan, state, '2026-11-25').review).toMatchObject({ passageId: 'join:p1:p2', assist: 'none', review: true, reason: 'freshness' });
   });
-  it('is answered by passing it, and comes round again three days later', () => {
-    const plan = planOf(2); let state = played(plan);
-    const review = projectCoach({ plan, state, dayKey: '2026-11-26' }).review;
-    state = applyCoachEvent(state, { id: 'r1', type: 'outcome', task: review, result: good }, { plan, now: '2026-11-26T18:00:00Z', dayKey: '2026-11-26' });
-    expect(projectCoach({ plan, state, dayKey: '2026-11-27' }).review).toBeNull();
-    expect(projectCoach({ plan, state, dayKey: '2026-11-29' }).review).toMatchObject({ reason: 'retention' });
+  it('is answered by passing it, and comes round again on the expanding schedule', () => {
+    const plan = early(); let state = { ...played(plan), reviewSkipped: { p1: '2026-11-24', p2: '2026-11-24' } };
+    const review = at(plan, state, '2026-11-24').review;
+    expect(review).toMatchObject({ passageId: 'join:p1:p2' });
+    state = take(state, plan, review, '2026-11-24');
+    expect(state.retention['join:p1:p2']).toMatchObject({ level: 1, dueDay: '2026-11-27' });
+    expect(at(plan, state, '2026-11-26').dueReviews.map((t) => t.passageId)).not.toContain('join:p1:p2');
   });
   it('waits for a piece that has not been played through', () => {
-    const plan = planOf(2);
-    expect(projectCoach({ plan, state: bronze(undefined, plan, ['p1', 'p2']), dayKey: '2026-12-30' }).review).toBeNull();
+    const plan = early();
+    expect(at(plan, bronze(undefined, plan, ['p1', 'p2']), '2026-12-30').dueReviews.map((t) => t.passageId)).toEqual(['p1', 'p2']);
   });
 });
 
@@ -204,12 +212,13 @@ describe('review fixes', () => {
     const again = createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: [...many(2), { id: 'join:x:y', inMeasure: 0, outMeasure: 7, playableParts: ['rh'] }] });
     expect(again.segments.map((s) => s.id)).toEqual(['p1', 'p2', 'join:p1:p2']);
   });
-  it('retention is offered ahead of a due mastery review', () => {
+  it('the board review is a due freshness review, else a mastery review', () => {
     const plan = planOf(2);
     let state = play(bronze(undefined, plan, ['p1', 'p2']), plan, check(plan, 'join:p1:p2'));
     const top = plan.segments.find((s) => s.id === 'p1').tasks.find((t) => t.mastery);
     state = play(play(state, plan, top), plan, top);
-    expect(projectCoach({ plan, state, dayKey: '2026-11-27' }).review).toMatchObject({ reason: 'retention', passageId: 'join:p1:p2' });
+    expect(projectCoach({ plan, state, dayKey: '2026-11-27' }).review).toMatchObject({ review: true, mastery: true, passageId: 'p1' });
+    expect(projectCoach({ plan, state, dayKey: '2026-12-20' }).review).toMatchObject({ reason: 'freshness' });
   });
   it('a join can be set aside and names where it goes next', () => {
     const plan = planOf(4);
@@ -285,12 +294,15 @@ describe('laps (2026-11-23 night)', () => {
     let state = bronze(undefined, plan, ['p1', 'p2', 'p3', 'p4']);
     expect(proj(plan, state).piece.nextPassageId).toBeNull();
     state = silverAll(state, plan, ['join:p1:p2', 'join:p3:p4', 'join:p1:p4']);
+    // Gold opens the day after piece Silver.
+    expect(proj(plan, state)).toMatchObject({ recommended: null, goldOpensOn: '2026-11-24', piece: { nextPassageId: null } });
+    const later = (s) => projectCoach({ plan, state: s, dayKey: '2026-11-24' });
     for (const id of ['p1', 'p2', 'join:p1:p2', 'p3', 'p4', 'join:p3:p4']) {
-      expect(proj(plan, state).piece.nextPassageId).toBe(id);
-      expect(proj(plan, state).recommended.passageId).toBe(id);
+      expect(later(state).piece.nextPassageId).toBe(id);
+      expect(later(state).recommended.passageId).toBe(id);
       state = goldAll(state, plan, [id]);
     }
-    expect(proj(plan, state)).toMatchObject({ lap: 'diamond', recommended: null, piece: { nextPassageId: null, polishReady: true } });
+    expect(later(state)).toMatchObject({ lap: 'diamond', recommended: null, piece: { nextPassageId: null, polishReady: true } });
   });
 });
 
@@ -366,15 +378,17 @@ describe('step down to the smaller join (2026-11-23 late)', () => {
     expect(p1.certification.gold).toBeFalsy();
     expect(state.goldResume.key).toBe(timed.key);
   });
-  it('the retention run of the whole piece steps down the same way', () => {
-    const plan = planOf(2);
+  it('a review of the whole piece steps down the same way', () => {
+    const plan = createCoachPlan({ scoreId: 'files:t.musicxml', fingerprint: 'fp', segments: many(2), tempoMap: [{ onsetQuarter: 0, bpm: 100 }],
+      goldLadder: { minBpm: 40 }, certification: OLD_SILVER_POLICY, freshness: { rolloutDay: '2026-11-01' } });
     let state = play(bronze(undefined, plan, ['p1', 'p2']), plan, check(plan, 'join:p1:p2'));
+    state = { ...state, reviewSkipped: { p1: '2026-11-26', p2: '2026-11-26' } };
     const review = projectCoach({ plan, state, dayKey: '2026-11-26' }).review;
-    expect(review).toMatchObject({ reason: 'retention' });
+    expect(review).toMatchObject({ reason: 'freshness', passageId: 'join:p1:p2' });
     const miss = (s, id) => applyCoachEvent(s, { id, type: 'outcome', task: review, result: { ...bad, spans: spansOf({ 5: 3, 6: 2 }) } }, { plan, now: '2026-11-26T18:00:00Z', dayKey: '2026-11-26' });
     state = miss(miss(state, 'r1'), 'r2');
     const next = projectCoach({ plan, state, dayKey: '2026-11-26' }).recommended;
     expect(next).toMatchObject({ reason: 'smaller-join', stepDown: 'p2', range: { start: 4, end: 7 }, depth: 1 });
-    expect(next.parent).toMatchObject({ review: true, reason: 'retention' });
+    expect(next.parent).toMatchObject({ review: true, reason: 'freshness' });
   });
 });

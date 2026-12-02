@@ -29,6 +29,7 @@ import mediaLog from "../logging/mediaLog.js";
 import { TopMoreMenu } from '@/lib/ui/TopMore.jsx';
 import { trackLanguages, trackLanguageRank } from "./trackLanguages.js";
 import "./PlayerFeatureControls.scss";
+import { lockedControls } from "../controller/lockedControls.js";
 
 // Off, the current track and the three in the languages used last; the rest under More.
 const TRACKS_SHOWN = 3;
@@ -171,7 +172,9 @@ function MusicPicker({ open, onClose, onPick }) {
 function availableTracks(f) {
   const currentItem = f.snapshot?.currentItem ?? null;
   const tracks = f.tracks && (!f.tracks.contentId || !currentItem || f.tracks.contentId === currentItem.contentId) ? f.tracks : null;
-  return { tracks, showSubs: !!tracks && tracks.subtitles.length > 0, showAudio: !!tracks && tracks.audio.length > 1 };
+  // A snapshot that locks subtitles (a playback-hub speaker) offers none.
+  const subsLocked = lockedControls(f.snapshot).has('subtitles');
+  return { tracks, showSubs: !!tracks && !subsLocked && tracks.subtitles.length > 0, showAudio: !!tracks && tracks.audio.length > 1 };
 }
 
 /**

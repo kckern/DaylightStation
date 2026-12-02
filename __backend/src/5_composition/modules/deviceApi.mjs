@@ -11,6 +11,7 @@ import { DispatchIdempotencyService } from '#apps/devices/services/DispatchIdemp
 import { DeviceFleetControlService } from '#apps/devices/services/DeviceFleetControlService.mjs';
 import { DevicePresenceService } from '#apps/devices/services/DevicePresenceService.mjs';
 import { DeviceSessionApiService } from '#apps/devices/services/DeviceSessionApiService.mjs';
+import { RoutingSessionControl } from '#apps/devices/services/RoutingSessionControl.mjs';
 import { DeviceScreenControlService } from '#apps/devices/services/DeviceScreenControlService.mjs';
 import { DeviceContentDispatchService } from '#apps/devices/services/DeviceContentDispatchService.mjs';
 import { DeviceRecoveryService } from '#apps/devices/services/DeviceRecoveryService.mjs';
@@ -86,6 +87,9 @@ export function createDeviceApiRouter(config) {
     deviceServices,
     wakeAndLoadService,
     sessionControlService,
+    // Playback-hub speakers' session control (HubSessionControl); null when no
+    // hub is configured, and speakers then answer as they always did.
+    speakerSessionControl = null,
     dispatchIdempotencyService,
     configService,
     loadFile,
@@ -120,7 +124,12 @@ export function createDeviceApiRouter(config) {
       store: config.presenceStore ?? null,
       readGate: config.readGate ?? null,
     }),
-    sessionService: new DeviceSessionApiService({ sessionControl: sessionControlService, logger }),
+    sessionService: new DeviceSessionApiService({
+      sessionControl: sessionControlService && speakerSessionControl
+        ? new RoutingSessionControl({ screens: sessionControlService, speakers: speakerSessionControl })
+        : sessionControlService,
+      logger,
+    }),
     screenService: new DeviceScreenControlService({
       devices,
       holdPolicy: createPianoScreenHoldPolicy({ getPianoConfig: () => configService?.getHouseholdAppConfig?.(null, 'piano') || {} }),

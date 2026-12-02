@@ -10,6 +10,7 @@ import { addResultFromSnapshot } from "../session/queueOps.js";
 import mediaLog from "../logging/mediaLog.js";
 import { normalizePlaybackQuality, normalizePlaybackQualityChange } from '@shared-contracts/media/playbackQuality.mjs';
 import { hasNativePlaybackRenderer } from '@shared-contracts/media/playback-owner.mjs';
+import { lockedControls } from "../controller/lockedControls.js";
 
 function uuid() {
   try { if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID(); } catch { /* ignore */ }
@@ -439,7 +440,11 @@ export function createRemoteSessionController({
     get capabilities() {
       const item = snapshot()?.currentItem;
       // Nothing playing: speed stays offered (the screen's rate for what plays next).
-      if (!item) return { seekable: false, live: false, reason: 'Nothing is playing', acked: true, speed: { available: true, reason: null } };
+      if (!item) {
+        const rateLocked = lockedControls(snapshot()).has('rate');
+        return { seekable: false, live: false, reason: 'Nothing is playing', acked: true,
+          speed: rateLocked ? { available: false, reason: 'This speaker plays at normal speed' } : { available: true, reason: null } };
+      }
       if (item.isLive === true) {
         return {
           seekable: false, live: true,
@@ -447,8 +452,11 @@ export function createRemoteSessionController({
           speed: { available: false, reason: 'Playback speed cannot change on a live stream' },
         };
       }
-      // Only a native video or audio renderer applies a rate (the screen refuses the rest).
-      const speed = hasNativePlaybackRenderer(item.format ?? 'video')
+      // Only a native video or audio renderer applies a rate (the screen refuses the
+      // rest), and never where the snapshot locks it (a playback-hub speaker).
+      const speed = lockedControls(snapshot()).has('rate')
+        ? { available: false, reason: 'This speaker plays at normal speed' }
+        : hasNativePlaybackRenderer(item.format ?? 'video')
         ? { available: true, reason: null }
         : { available: false, reason: "Playback speed can't change for this item" };
       if (!Number.isFinite(item.duration) || item.duration <= 0) {

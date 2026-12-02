@@ -4,7 +4,7 @@
  * nested `perform` and `scoring.thresholds` groups; ignores non-object input.
  */
 import sha256 from 'crypto-js/sha256.js';
-import { CERTIFICATION_DEFAULTS, GOLD_LADDER_DEFAULTS, normalizeCertification, normalizeGoldLadder } from '../../../../../../../shared/music/learnCoach.mjs';
+import { CERTIFICATION_DEFAULTS, FRESHNESS_DEFAULTS, GOLD_LADDER_DEFAULTS, normalizeCertification, normalizeFreshness, normalizeGoldLadder } from '../../../../../../../shared/music/learnCoach.mjs';
 import { normalizeSkipping } from '../../../../../../../shared/music/learnSkipping.mjs';
 
 const DEFAULT_LADDER = [
@@ -35,6 +35,8 @@ export const SHEET_MUSIC_DEFAULTS = {
     // The Gold ladder's speeds (ascending, the last 100) and the floor in beats per minute that lifts slow rungs.
     goldTempos: GOLD_LADDER_DEFAULTS.tempos,
     minBpm: GOLD_LADDER_DEFAULTS.minBpm,
+    // Freshness (a due unit's coin drawn dull): the day it first reaches certificates earned before it.
+    freshness: { ...FRESHNESS_DEFAULTS },
     // Which Learn steps a child may start: strict | open-to-silver | open, by piece, learner, household.
     skipping: normalizeSkipping(null),
     ladder: DEFAULT_LADDER,
@@ -122,6 +124,8 @@ function normalizeLearn(rawLearn) {
     // The Gold ladder (`goldTempos`, `minBpm`), validated; the coach plan reads it, so changing it never
     // takes earned rungs away (an old pass proves every new rung at or below its speed).
     goldLadder: normalizeGoldLadder({ tempos: raw.goldTempos, minBpm: raw.minBpm }),
+    // `freshness.rolloutDay`: outside `behavior` too; it only changes which coins are drawn dull.
+    freshness: normalizeFreshness(raw.freshness),
     skipping: normalizeSkipping(raw.skipping),
     ...behavior,
     revision: sha256(JSON.stringify(behavior)).toString(),
