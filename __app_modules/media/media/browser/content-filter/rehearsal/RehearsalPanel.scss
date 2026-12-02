@@ -121,6 +121,29 @@
   font-size: var(--mantine-font-size-sm);
 }
 
+// Phone: the status block (Flagged on TV / Undo / Waiting for redo) drops to its
+// own line under the time + effect + label so the label keeps the row's width.
+@media (max-width: 419.98px) {
+  .cf-rehearsal__row {
+    flex-wrap: wrap;
+  }
+
+  .cf-rehearsal__jump {
+    flex: 1 1 100%;
+  }
+
+  .cf-rehearsal__status {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+    padding: 0 var(--mantine-spacing-sm) var(--mantine-spacing-xs);
+
+    // Nothing to say (not yet checked, no flag): no empty second line.
+    &:empty {
+      display: none;
+    }
+  }
+}
+
 .cf-rehearsal__flagged {
   color: var(--mantine-color-yellow-4);
 }
