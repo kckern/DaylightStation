@@ -923,8 +923,13 @@ audio (the web's Continue). Rules in `domain/continueListening.mjs`.
   `keep` makes one a normal entry; `clear` takes it out until it is heard for the
   threshold again.
 
+Both settings are read from the household media config, `<household>/media/config.yml`
+(`getHouseholdAppConfig(null, 'media').continue`, wired in
+`__app_modules/media/media/server/composition/api-runtime.mjs`; defaults from
+`continueSettings` in `domain/continueListening.mjs`):
+
 ```yaml
-# household media/config.yml
+# <household>/media/config.yml
 continue:
   minListenedMin: 5   # default
   unplayedDays: 90    # default
