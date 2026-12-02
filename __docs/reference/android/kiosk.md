@@ -749,6 +749,107 @@ adb -s <serial> shell cmd package set-home-activity <package>/net.kckern.dayligh
 `GET /lockdown` (`a11yBound`, `adminActive`, `deviceOwner`, `overlayGranted`,
 `homeAlias`, `homeIsKiosk`) report what took.
 
+## Default home watchdog
+
+The backend keeps a kiosk's default HOME app set, over ADB. Unlike the rest of
+this page it does not depend on the Android kiosk app: it watches whatever
+component the device is told to have, Fully-era launcher or `KioskHome`.
+
+**Why.** Android clears the preferred HOME when the set of HOME candidates
+changes, and Android 11 does it on any install or update that adds or changes
+one. On 2026-12-01 a streaming app (Kocowa) that declares a HOME activity was
+updated on the living-room Shield; the default was cleared and the next Home
+press put Android's "Select a Home app" chooser over the kiosk. The kiosk cannot
+set its own default without device owner, which the Shield cannot have. The
+backend already reaches it over ADB, and `cmd package set-home-activity` was the
+fix by hand.
+
+**Config.** Per device in `devices.yml`, under `device_control`. Declared, never
+inferred: no block, or `watch` other than `true`, and the device is not read.
+
+```yaml
+{device-id}:
+  device_control:
+    home:
+      component: com.spocky.projengmenu/.ui.home.MainActivity  # the expected default HOME
+      watch: true
+  content_control:
+    fallback:          # the ADB target; the same block the content adapters use
+      provider: adb
+      host: {device-address}
+      port: 5555
+```
+
+After a device is switched to this app the component becomes
+`<package>/net.kckern.daylight.cap.lockdown.shell.KioskHome` (on the Shield,
+`net.kckern.daylight.shield/net.kckern.daylight.cap.lockdown.shell.KioskHome`).
+A device that declares `watch: true` with no `content_control.fallback` of
+`provider: adb`, or a `component` that is not `package/class`, is skipped with
+`device.home.not_watched {deviceId, reason}` at startup.
+
+**Changing the home app on purpose.** The watchdog enforces `component` and
+nothing else, so every deliberate change of the default HOME is a config change
+first:
+
+- **A cutover or a rollback** (`__docs/runbooks/android/kiosk-cutover.md` stage 10
+  step 6 and stage 11 step 4): set `component` to the new home (or `watch: false`)
+  and restart the backend *before* switching on the device. devices.yml is read
+  once at startup; until the restart the watchdog still has the old value and
+  sets it back within one interval.
+- **Someone picks another launcher with "Always"** on the device, or with
+  `set-home-activity` by hand: that is reverted at the next read, like any other
+  change (`device.home.repaired`). The way out is `watch: false` (or the new
+  `component`) and a backend restart.
+
+**Where it runs.** Only in the prod container with the scheduler on (`isDocker
+&& enableScheduler`, the piano-bridge supervisor's gate). A dev backend reads the
+same devices.yml and can reach the same devices over ADB; it logs
+`device.home.watchdog.skipped {reason, isDocker, enableScheduler}` and reads
+nothing.
+
+**What it does.** At boot and every 5 minutes, per device:
+
+1. `cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`, last line.
+2. The expected component (`pkg/.Cls` and `pkg/pkg.Cls` compare equal): nothing.
+3. `android/com.android.internal.app.ResolverActivity` (no default) or any other
+   component: `cmd package set-home-activity <expected>`, then read again. The
+   repair counts only if the re-read shows the expected component.
+
+A repair changes a preference only. It sends no key event, closes nothing and
+launches nothing. If the chooser is on screen at that moment it stays there
+(`device.home.chooser_visible`); the next Home press goes to the right app.
+
+There is no separate "came back" hook: the read is the reachability check, so a
+device that returns with HOME cleared is repaired by the first read that reaches
+it, within one interval.
+
+**Repair cap.** At most 3 repairs per device in any hour. A fourth needed within
+the hour means something keeps undoing it; the watchdog logs one error and stops
+repairing that device. It also stops after a repair that is refused or does not
+show on the re-read. It keeps reading quietly while stopped and resumes once HOME
+is right again (set by hand, or by whatever stopped undoing it).
+
+**Logs** (`module: device-home-watchdog`):
+
+| Event | Level | Meaning |
+|---|---|---|
+| `device.home.watch_started` | info | Once at boot: watched devices, expected components, interval |
+| `device.home.not_watched` | warn | A device declared `watch: true` but cannot be watched (`no-adb`, `bad-component`) |
+| `device.home.checked` | debug, sampled | Every read: `{deviceId, home, expected, ok}` |
+| `device.home.repaired` | info | `{deviceId, was, now, wasChooser, repairsInHour}` |
+| `device.home.chooser_visible` | info | The chooser was in front when a repair was needed |
+| `device.home.repair_failed` | error | `{deviceId, expected, reason, was, now?, cause}`; `reason` is `repair-cap`, `set-failed` or `verify-failed`. Repairs stop for the device |
+| `device.home.held` | debug | A read while stopped that is still wrong |
+| `device.home.resumed` | info | HOME is right again after a stop |
+| `device.home.watchdog.skipped` | info | Once at boot on any backend that is not the prod container |
+| `device.home.unreachable` | warn | First failed read, then once an hour while reads keep failing (`still: true`, `awayMs`, `failures`); the reads in between are `device.home.unreachable_repeat` at debug. Never one warning per poll. Any failed `adb shell` counts, so a command error from a device that did answer is also reported here; the ADB adapter logs that one itself as `adb.exec.error` with the device's message |
+| `device.home.reachable` | info | A read succeeds again |
+| `device.home.unreadable` | warn | ADB answered but the output named no component. Same rule: once, then once an hour (`device.home.unreadable_repeat` at debug), reset by a good read |
+
+Code: `__backend/src/3_applications/devices/services/HomeActivityWatchdog.mjs`,
+`__backend/src/1_adapters/devices/AndroidHomeActivityProbe.mjs`, wired by
+`__backend/src/5_composition/modules/homeActivityWatchdog.mjs`.
+
 ## Coexistence switches
 
 The app is installed beside the old helper apps before a device is switched over,
