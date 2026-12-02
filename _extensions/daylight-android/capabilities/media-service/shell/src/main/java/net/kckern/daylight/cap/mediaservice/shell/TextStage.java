@@ -85,10 +85,17 @@ final class TextStage {
         final boolean routeMissing;
         /** A queued anchor for this item was refused by home since it was last asked. */
         final boolean anchorRefused;
+        /** Kept on this phone, offline, and its text was never fetched (spec 6.2): none, said under the titles. */
+        final boolean notKept;
 
         Answer(Kind kind, TextModel model, String from, String etag, String why, boolean routeMissing, boolean anchorRefused) {
+            this(kind, model, from, etag, why, routeMissing, anchorRefused, false);
+        }
+
+        Answer(Kind kind, TextModel model, String from, String etag, String why, boolean routeMissing, boolean anchorRefused,
+               boolean notKept) {
             this.kind = kind; this.model = model; this.from = from; this.etag = etag; this.why = why;
-            this.routeMissing = routeMissing; this.anchorRefused = anchorRefused;
+            this.routeMissing = routeMissing; this.anchorRefused = anchorRefused; this.notKept = notKept;
         }
 
         static Answer failed(String why) { return new Answer(Kind.FAILED, null, "", "", why, false, false); }
@@ -314,9 +321,23 @@ final class TextStage {
 
         /** {@code fromTextStage}: the text stage was up for the previous item and stayed for this one. */
         static Show onAnswer(boolean hasText, boolean fromTextStage, boolean failed) {
+            return onAnswer(hasText, fromTextStage, failed, false);
+        }
+
+        /**
+         * {@code notKept}: kept, offline, its text never fetched (spec 6.2): the cover with no snackbar
+         * (the status line says "Offline · the text was not kept yet"), the Text button faded.
+         */
+        static Show onAnswer(boolean hasText, boolean fromTextStage, boolean failed, boolean notKept) {
             if (hasText) return Show.TEXT;
             if (failed) return Show.FAILED;
+            if (notKept) return Show.COVER;
             return fromTextStage ? Show.COVER_WITH_SNACK : Show.COVER;
+        }
+
+        /** The status line for a text item with none here: the offline words when its text was not kept yet, else "". */
+        static String statusLine(boolean notKept) {
+            return notKept ? TextWords.OFFLINE_NOT_KEPT : "";
         }
 
         /** {@code player.detail}'s text word: none, estimated, anchored, measured, kept or failed. */
@@ -404,7 +425,8 @@ final class TextStage {
             boolean refused = o.optBoolean("anchorRefused", false);
             JSONObject text = o.optJSONObject("text");
             TextModel m = text == null ? null : TextModel.parse(text);
-            if (m == null) return new Answer(Answer.Kind.NONE, null, from, "", "", o.optBoolean("routeMissing", false), refused);
+            if (m == null) return new Answer(Answer.Kind.NONE, null, from, "", "", o.optBoolean("routeMissing", false), refused,
+                    o.optBoolean("notKept", false));
             return new Answer(Answer.Kind.TEXT, m, from, o.optString("etag", ""), "", false, refused);
         }
 
@@ -451,6 +473,8 @@ final class TextStage {
 
     private String id = "", kind = "", from = "";
     private Phase phase = Phase.NONE;
+    /** The current item has no text because it is kept and its text was not fetched yet, offline (spec 6.2). */
+    private boolean notKept;
     private TextModel model;
     private long[] starts;
     private TextTiming.Marks marks;
@@ -544,6 +568,9 @@ final class TextStage {
 
     Phase phase() { return phase; }
 
+    /** Kept, offline, and the current item's text was not kept yet: Now playing's status line says so. */
+    boolean notKept() { return phase == Phase.NONE && notKept; }
+
     boolean hasText() { return phase == Phase.TEXT && model != null; }
 
     /** The drawn text, or null. */
@@ -620,6 +647,7 @@ final class TextStage {
         lastDurationMs = 0;
         resumeDecided = false;
         resumeFromMs = Rules.resumes(kind, startPositionMs) ? startPositionMs : -1;
+        notKept = false;
         transport.setHymn("hymn".equals(kind));
         if (kind.isEmpty() || id.isEmpty()) {
             phase = Phase.NONE;
@@ -653,6 +681,7 @@ final class TextStage {
         id = "";
         kind = TextFields.kind(itemKind);
         phase = Phase.LOADING;
+        notKept = false;
         model = null;
         starts = null;
         marks = null;
@@ -724,12 +753,13 @@ final class TextStage {
                 phase = Phase.NONE;
                 model = null;
                 from = a.from;
+                notKept = a.notKept;
                 if (a.routeMissing && !routeMissingSaid) {
                     routeMissingSaid = true;
                     host.note("text.route-missing");
                     Log.i(TAG, "text: home has no text route");
                 }
-                return Rules.onAnswer(false, fromTextStage, false);
+                return Rules.onAnswer(false, fromTextStage, false, notKept);
             default:
                 if (phase == Phase.FAILED) return null;   // the 10 s line is already up and said
                 fail(a.why);

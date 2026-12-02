@@ -479,4 +479,176 @@ public class TextOpsTest {
         assertTrue(maybe.getBoolean("maybeSent"));
         assertEquals(2, cap.anchors().waiting().size());
     }
+
+    // ── keeping the text with a kept item (B16) ──
+
+    private static final String CONF = "text:talk/ldsgc/ldsgc202510";
+    private static final String TALK2 = "talk:ldsgc/ldsgc202510/13";
+
+    private static JSONObject talkItem(String id) throws Exception {
+        String n = id.substring(id.lastIndexOf('/') + 1);
+        return new JSONObject().put("contentId", id).put("title", "Talk " + n).put("mediaType", "video")
+                .put("mediaUrl", "/api/v1/proxy/local-content/stream/talk/ldsgc/ldsgc202510/" + n).put("duration", 796)
+                .put("album", "October 2025").put("resumable", true)
+                .put("metadata", new JSONObject().put("textKind", "talk").put("picture", true));
+    }
+
+    private void talksQueued() throws Exception {
+        api.responses.put("queue " + TALK, new JSONObject().put("items", new JSONArray().put(talkItem(TALK))).toString());
+        api.responses.put("queue " + CONF, new JSONObject().put("items", new JSONArray().put(talkItem(TALK)).put(talkItem(TALK2))).toString());
+        api.responses.put("text " + TALK, TEXT);
+        api.textEtags.put(TALK, "\"e1\"");
+        api.responses.put("text " + TALK2, TEXT.replace(TALK, TALK2));
+        api.textEtags.put(TALK2, "\"f1\"");
+    }
+
+    private JSONObject keepOp(String id, String mode) throws Exception {
+        return call(new JSONObject().put("op", "keep").put("id", id).put("mode", mode));
+    }
+
+    private static void allSound(JSONObject answer) throws Exception {
+        JSONArray tracks = answer.getJSONArray("tracks");
+        assertTrue(answer.toString(), tracks.length() > 0);
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject t = tracks.getJSONObject(i);
+            assertTrue("the rendition, never the mp4: " + t, t.getString("url").endsWith("?stream=audio"));
+            assertFalse(t.has("picture"));
+            assertEquals("audio/mp4", t.getString("mime"));
+            assertEquals("talk", t.getString("textKind"));
+        }
+    }
+
+    @Test public void keepingASingleTalkKeepsItsSoundAndItsText() throws Exception {
+        talksQueued();
+        JSONObject k = keepOp(TALK, "keep");
+        assertTrue(k.toString(), k.getBoolean("ok"));
+        assertEquals("a single talk queues as that one talk", 1, k.getJSONArray("tracks").length());
+        allSound(k);
+        assertTrue(cap.kept().get(TALK).getJSONArray("tracks").getJSONObject(0).getString("url").endsWith("?stream=audio"));
+        cap.awaitKeptTexts();
+        JSONObject kept = cap.keptText().read(TALK);
+        assertEquals("\"e1\"", kept.getString("etag"));
+        assertEquals("r1", kept.getJSONObject("text").getString("rev"));
+        assertEquals("the first keep asks without an ETag", "", api.textIfNoneMatch.get(0));
+        // Now playing reads it from the phone.
+        assertEquals("kept", trackText(TALK).getString("from"));
+    }
+
+    @Test public void aPreviewIsTheSoundAndKeepsNoText() throws Exception {
+        talksQueued();
+        allSound(keepOp(TALK, "preview"));
+        cap.awaitKeptTexts();
+        assertNull(cap.keptText().read(TALK));
+        assertEquals(0, count("text " + TALK));
+    }
+
+    @Test public void anAutomaticKeepOfATalkIsItsSoundWithItsText() throws Exception {
+        talksQueued();
+        JSONObject k = call(new JSONObject().put("op", "keep").put("id", "c:" + CONF).put("mode", "keep").put("auto", true)
+                .put("only", new JSONArray().put(TALK)));
+        assertTrue(k.toString(), k.getBoolean("ok"));
+        assertEquals(1, k.getJSONArray("tracks").length());
+        allSound(k);
+        cap.awaitKeptTexts();
+        assertNotNull(cap.keptText().read(TALK));
+        assertNull("only what the automatic keep holds", cap.keptText().read(TALK2));
+    }
+
+    @Test public void aKeptConferenceIsEveryTalksSoundAndText() throws Exception {
+        talksQueued();
+        JSONObject k = keepOp("c:" + CONF, "keep");
+        assertEquals(2, k.getJSONArray("tracks").length());
+        allSound(k);
+        cap.awaitKeptTexts();
+        assertEquals("\"e1\"", cap.keptText().read(TALK).getString("etag"));
+        assertEquals("\"f1\"", cap.keptText().read(TALK2).getString("etag"));
+    }
+
+    @Test public void aRefreshWithANewETagReplacesTheTextAndOneWithTheSameKeepsIt() throws Exception {
+        talksQueued();
+        keepOp(TALK, "keep");
+        cap.awaitKeptTexts();
+        long savedAt = cap.keptText().read(TALK).getLong("savedAt");
+        now = 5_000;
+        allSound(keepOp(TALK, "refresh"));
+        cap.awaitKeptTexts();
+        assertEquals("revalidated with the kept ETag", "\"e1\"", api.textIfNoneMatch.get(api.textIfNoneMatch.size() - 1));
+        assertEquals("a 304 leaves it as it was", savedAt, cap.keptText().read(TALK).getLong("savedAt"));
+        // Home's timing changed (same rev, new ETag): the kept copy takes it.
+        api.responses.put("text " + TALK, TEXT.replace("\"estimated\"", "\"anchored\""));
+        api.textEtags.put(TALK, "\"e2\"");
+        keepOp(TALK, "refresh");
+        cap.awaitKeptTexts();
+        JSONObject kept = cap.keptText().read(TALK);
+        assertEquals("\"e2\"", kept.getString("etag"));
+        assertEquals("anchored", kept.getJSONObject("text").getJSONObject("timing").getString("source"));
+    }
+
+    @Test public void aTextThatFailsLeavesTheKeepReadyAndWhatWasKept() throws Exception {
+        talksQueued();
+        api.responses.remove("text " + TALK);
+        JSONObject k = keepOp(TALK, "keep");
+        assertTrue("the keep stands without its text", k.getBoolean("ok"));
+        cap.awaitKeptTexts();
+        assertNotNull(cap.kept().get(TALK));
+        assertNull(cap.keptText().read(TALK));
+        // Kept once; home fails and has none later: the kept text stays as it was.
+        api.responses.put("text " + TALK, TEXT);
+        keepOp(TALK, "refresh");
+        cap.awaitKeptTexts();
+        assertNotNull(cap.keptText().read(TALK));
+        api.responses.put("text " + TALK, "none");
+        api.textEtags.remove(TALK);
+        keepOp(TALK, "refresh");
+        api.responses.remove("text " + TALK);
+        keepOp(TALK, "refresh");
+        cap.awaitKeptTexts();
+        assertEquals("r1", cap.keptText().read(TALK).getJSONObject("text").getString("rev"));
+    }
+
+    @Test public void offlineAKeptItemWithoutItsTextSaysSoAndIsNotAFailure() throws Exception {
+        talksQueued();
+        api.responses.remove("text " + TALK);
+        keepOp(TALK, "keep");
+        cap.awaitKeptTexts();
+        api.down = true;
+        JSONObject r = trackText(TALK);
+        assertTrue(r.toString(), r.getBoolean("ok"));
+        assertTrue(r.getBoolean("none"));
+        assertTrue(r.getBoolean("notKept"));
+        // Nothing remembered: with home back, the next open asks.
+        api.down = false;
+        api.responses.put("text " + TALK, TEXT);
+        assertEquals("network", trackText(TALK).getString("from"));
+        // Not kept at all: offline is still the usual unreachable.
+        api.down = true;
+        assertEquals(502, cap.call(new JSONObject().put("op", "track-text").put("id", TALK2)).status);
+    }
+
+    @Test public void theKeptListCountsTheTextAndRemovingTheKeepRemovesIt() throws Exception {
+        talksQueued();
+        keepOp("c:" + CONF, "keep");
+        cap.awaitKeptTexts();
+        JSONObject list = call(new JSONObject().put("op", "kept"));
+        JSONObject item = list.getJSONArray("items").getJSONObject(0);
+        assertEquals(cap.keptText().bytes(TALK) + cap.keptText().bytes(TALK2), item.getLong("textBytes"));
+        // Another kept collection still holds TALK: only TALK2's text may go.
+        keepOp(TALK, "keep");
+        call(new JSONObject().put("op", "unkeep").put("id", CONF));
+        assertNotNull("not deleted before the audio's rule says so", cap.keptText().read(TALK2));
+        call(new JSONObject().put("op", "kept"));
+        assertNull(cap.keptText().read(TALK2));
+        assertNotNull(cap.keptText().read(TALK));
+    }
+
+    /** A talk kept as its mp4 (before talks were kept by their sound) is answered as its rendition: the shell fetches the sound. */
+    @Test public void aTalkKeptAsItsPictureIsListedAsItsSound() throws Exception {
+        JSONObject mp4 = new JSONObject().put("id", TALK).put("url", "https://kiosk.example/api/v1/proxy/local-content/stream/talk/ldsgc/ldsgc202510/12")
+                .put("title", "T").put("durationMs", 796_000).put("textKind", "talk").put("picture", true).put("mime", "video/mp4");
+        cap.kept().save(TALK, "T", null, new JSONArray().put(mp4), 1);
+        JSONObject t = call(new JSONObject().put("op", "kept")).getJSONArray("items").getJSONObject(0).getJSONArray("tracks").getJSONObject(0);
+        assertEquals(mp4.getString("url") + "?stream=audio", t.getString("url"));
+        assertFalse(t.has("picture"));
+        assertEquals("audio/mp4", t.getString("mime"));
+    }
 }

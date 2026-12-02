@@ -251,4 +251,16 @@ public class TextStageRulesTest {
         assertEquals(P, TextStage.Rules.searchBlockStep(true, true, alma, alma, true, false));
         assertEquals("its item went: no stale seek later", D, TextStage.Rules.searchBlockStep(true, true, other, alma, true, false));
     }
+
+    /** Kept, offline, its text never fetched (readalong spec 6.2): the cover, no snackbar, and the status line says why. */
+    @Test public void aKeptItemWhoseTextWasNotKeptYetIsTheCoverWithTheOfflineLine() {
+        TextStage.Answer a = TextStage.Rules.read("{\"ok\":true,\"from\":\"kept\",\"none\":true,\"notKept\":true}");
+        assertEquals(TextStage.Answer.Kind.NONE, a.kind);
+        assertTrue(a.notKept);
+        assertEquals(TextStage.Show.COVER, TextStage.Rules.onAnswer(false, true, false, true));
+        assertEquals("Offline · the text was not kept yet", TextStage.Rules.statusLine(true));
+        assertEquals("", TextStage.Rules.statusLine(false));
+        assertFalse(TextStage.Rules.read("{\"ok\":true,\"none\":true}").notKept);
+        assertEquals(TextStage.Show.COVER_WITH_SNACK, TextStage.Rules.onAnswer(false, true, false, false));
+    }
 }

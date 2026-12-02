@@ -106,6 +106,45 @@ final class KeepFlow {
         sheet.show();
     }
 
+    /**
+     * Keep on a scripture chapter, a talk, a poem or a hymn playing now (readalong spec 6.1, 12):
+     * "Keep this chapter" · "Keep Alma", "Keep this talk" · "Keep October 2025", "Keep this poem" ·
+     * "Keep the collection", "Keep this hymn" (· "Keep the playlist" from a list). Each keeps its
+     * audio and its text. With one choice and no mobile-data question, it keeps at once.
+     *
+     * @param wholeId   the book, conference or collection ({@link KeepChoices#textWhole}), "" for none
+     * @param listId    the list the item plays from ("" for none): a hymn's playlist
+     */
+    static void chooseText(Activity a, String mediaId, String title, String textKind, String wholeId, String wholeName,
+                           String listId, String cover) {
+        java.util.List<String> choices = KeepChoices.ofText(textKind, wholeId, listId);
+        String one = KeepChoices.trackKeepId("p:" + mediaId);
+        boolean mobile = KeepStore.get(a).mobileHeld() && KeepChoices.offerMobileOnce(true, false);
+        if (!KeepChoices.asks(choices, mobile)) { start(a, one, title); return; }
+        net.kckern.daylight.shellkit.ItemSheet sheet = net.kckern.daylight.shellkit.ItemSheet.of(a, "Downloads")
+                .item(cover, "hymn".equals(textKind) ? net.kckern.daylight.shellkit.CoverGlyph.Kind.TRACK : net.kckern.daylight.shellkit.CoverGlyph.Kind.BOOK,
+                        title, wholeName, mobile ? "On mobile data · keeps wait for Wi-Fi" : "");
+        Runnable first = null;
+        for (String c : choices) {
+            Runnable keep;
+            if (KeepChoices.TRACK.equals(c)) keep = () -> pick(a, "track", () -> start(a, one, title, true));
+            else if (KeepChoices.LIST.equals(c)) keep = () -> pick(a, "list", () -> start(a, "c:" + listId, "", true));
+            else keep = () -> pick(a, "album", () -> start(a, "c:" + wholeId, wholeName, true));
+            if (first == null) first = keep;
+            sheet.row(KeepChoices.TRACK.equals(c) ? net.kckern.daylight.shellkit.R.drawable.daylight_ic_download : net.kckern.daylight.shellkit.R.drawable.daylight_ic_album,
+                    KeepChoices.textWords(c, textKind, wholeName), keep);
+        }
+        if (mobile) {
+            final Runnable keepFirst = first;
+            sheet.row(net.kckern.daylight.shellkit.R.drawable.daylight_ic_on_phone, "Download now on mobile data (this time)",
+                    "Keeps it now, not on Wi-Fi", () -> {
+                        KeepStore.get(a).useMobileDataOnce();
+                        keepFirst.run();
+                    });
+        }
+        sheet.show();
+    }
+
     private static void pick(Activity a, String choice, Runnable then) {
         try { UiTelemetry.event("Downloads", "keep.choice", new JSONObject().put("choice", choice)); } catch (Exception ignored) { }
         then.run();

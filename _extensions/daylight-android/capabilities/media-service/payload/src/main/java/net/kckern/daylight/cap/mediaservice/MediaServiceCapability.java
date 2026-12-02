@@ -398,6 +398,9 @@ public final class MediaServiceCapability implements Capability {
         ExecutorService w = worker;
         worker = null;
         if (w != null) w.shutdownNow();
+        ExecutorService k;
+        synchronized (this) { k = textKeeper; textKeeper = null; }
+        if (k != null) k.shutdownNow();
     }
 
     /**
@@ -624,6 +627,72 @@ public final class MediaServiceCapability implements Capability {
         return keptText;
     }
 
+    /** Fetches kept texts one at a time, off the worker (a book is 63 chapters): created at the first keep with text. */
+    private ExecutorService textKeeper;
+    /** Track ids whose text is being kept now (a second keep of the same book asks nothing twice). */
+    private final java.util.Set<String> textKeeping = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
+    private synchronized ExecutorService textKeeper() {
+        if (textKeeper == null) {
+            textKeeper = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "daylight-kept-text");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return textKeeper;
+    }
+
+    /** The text keeping asked so far has run (tests). */
+    void awaitKeptTexts() throws Exception {
+        textKeeper().submit(() -> { }).get(30, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    /**
+     * Keeps the text of each text item in a kept collection's {@code tracks} (spec 6.1), in the
+     * background. Each is asked of home with the kept copy's ETag (If-None-Match): a 304 keeps it,
+     * a new answer replaces it (the ETag changes with the text or its timing, unlike {@code rev}).
+     * A failure, or home having no text now, leaves what is kept as it was; unreachable stops
+     * the pass (the next sync asks again).
+     */
+    private void keepTexts(JSONArray tracks) {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; tracks != null && i < tracks.length(); i++) {
+            JSONObject t = tracks.optJSONObject(i);
+            if (t != null && Track.isTextKind(t.optString("textKind")) && ContentId.valid(t.optString("id"))) ids.add(t.optString("id"));
+        }
+        if (ids.isEmpty()) return;
+        try { textKeeper().execute(() -> keepTextsNow(ids)); }
+        catch (java.util.concurrent.RejectedExecutionException stopping) { /* the next sync */ }
+    }
+
+    private void keepTextsNow(List<String> ids) {
+        int written = 0, same = 0, failed = 0;
+        for (String id : ids) {
+            if (!textKeeping.add(id)) continue;
+            try {
+                JSONObject kept = keptText().read(id);
+                String tag = kept == null ? "" : kept.optString("etag", "");
+                MediaApi.TextReply r = api.text(id, tag.isEmpty() ? null : tag);
+                health.answered();
+                if (r == null || r.text == null) { same++; continue; }   // 304, or no text now: what is kept stays
+                keptText().write(id, r.text, r.etag, clock.getAsLong());
+                written++;
+            } catch (java.io.IOException unreachable) {
+                health.failed(clock.getAsLong());
+                failed++;
+                break;
+            } catch (Exception notNow) {
+                failed++;
+            } finally {
+                textKeeping.remove(id);
+            }
+        }
+        if (core != null && (written > 0 || failed > 0)) {
+            core.shell().note("MEDIA", "keep: text kept " + written + ", unchanged " + same + ", not now " + failed);
+        }
+    }
+
     synchronized PendingAnchors anchors() {
         if (anchors == null) anchors = new PendingAnchors(new java.io.File(stateDir(), "pending-anchors.json"));
         return anchors;
@@ -676,6 +745,13 @@ public final class MediaServiceCapability implements Capability {
             if (refused.routeMissing) found.put("routeMissing", true);
         } catch (java.io.IOException offline) {
             health.failed(clock.getAsLong());
+            // Kept, its text not fetched yet (spec 6.2): the cover, the Text button faded and "Offline ·
+            // the text was not kept yet", not a failure. Nothing is remembered: the next open asks again.
+            if (kept().holding(id) != null) {
+                JSONObject out = Replies.ok().put("from", "kept").put("none", true).put("notKept", true);
+                if (!ahead && anchorsRefused.remove(id)) out.put("anchorRefused", true);
+                return new Outcome(200, out);
+            }
             throw offline;
         }
         health.answered();
@@ -1333,7 +1409,9 @@ public final class MediaServiceCapability implements Capability {
             cut = memo.cut; tracks = memo.tracks; title = memo.title; art = memo.art; kind = memo.kind;
         } else {
             JSONObject asked = api.queue(cid, false);
-            List<Track> all = QueueMapper.fromAudioQueue(asked, backend, "daylight-" + core.deviceId());
+            // A talk is kept as its sound alone (spec 6.1, 7.6): the .m4a rendition, never the mp4
+            // picture, on every path that comes through here (Keep, automatic keeps, a kept list, a re-sync).
+            List<Track> all = withRenditions(QueueMapper.fromAudioQueue(asked, backend, "daylight-" + core.deviceId()));
             // A container of only video is not kept (plays from home): say so, and write nothing.
             if (all.isEmpty() && !QueueMapper.fromQueue(asked, backend, "daylight-" + core.deviceId()).isEmpty()) {
                 Outcome none = failure(404, "not_found");
@@ -1413,6 +1491,9 @@ public final class MediaServiceCapability implements Capability {
             if (!kept().refreshIfKept(cid, title, art, tracks, now, kind)) return failure(409, "not_kept");
             kept().release(cid, dropped, now);
         }
+        // The text of each chapter, talk, poem and hymn kept goes with it (spec 6.1), fetched after
+        // this answer: the keep is ready on its audio, and a text that fails waits for the next sync.
+        if ("keep".equals(mode) || "refresh".equals(mode)) keepTexts(tracks);
         JSONObject answer = keepAnswer(cid, title, art, tracks, cut, kind);
         if (auto) answer.put("auto", true);
         String member = KeptCollections.groupOf(kept().get(cid));
@@ -1693,9 +1774,19 @@ public final class MediaServiceCapability implements Capability {
     private Outcome keptList() throws Exception {
         JSONArray items = new JSONArray();
         for (JSONObject k : kept().list()) {
+            JSONArray tracks = new JSONArray();
+            long textBytes = 0;
+            JSONArray held = k.optJSONArray("tracks");
+            for (int i = 0; held != null && i < held.length(); i++) {
+                JSONObject t = held.optJSONObject(i);
+                if (t == null) continue;
+                tracks.put(keptAsSound(t));
+                if (Track.isTextKind(t.optString("textKind"))) textBytes += keptText().bytes(t.optString("id"));
+            }
             JSONObject o = new JSONObject().put("contentId", k.optString("contentId")).put("title", k.optString("title"))
-                    .put("tracks", k.optJSONArray("tracks") == null ? new JSONArray() : k.optJSONArray("tracks"))
-                    .put("keptAt", k.optLong("keptAt"));
+                    .put("tracks", tracks).put("keptAt", k.optLong("keptAt"));
+            // The kept size line counts the text (spec 11).
+            if (textBytes > 0) o.put("textBytes", textBytes);
             if (k.has("art")) o.put("art", k.optString("art"));
             if (!k.optString("kind").isEmpty()) o.put("kind", k.optString("kind"));
             if (KeptCollections.auto(k)) {
@@ -1715,7 +1806,13 @@ public final class MediaServiceCapability implements Capability {
         // kept file could not be read, nothing may be (the shell is told why).
         JSONArray deletable = new JSONArray();
         List<String> bad = kept().quarantined();
-        if (bad.isEmpty()) for (String t : kept().deletable()) deletable.put(t);
+        if (bad.isEmpty()) {
+            java.util.Set<String> released = kept().deletable();
+            for (String t : released) deletable.put(t);
+            // A track's kept text goes by the audio's own rule, and by no other (spec 6.1).
+            int gone = keptText().forget(released);
+            if (gone > 0 && core != null) core.shell().note("MEDIA", "keep: text removed with its audio (" + gone + ")");
+        }
         return new Outcome(200, Replies.ok().put("items", items).put("deletable", deletable)
                 .put("quarantined", new JSONArray(bad)).put("groups", groups));
     }
@@ -1949,6 +2046,26 @@ public final class MediaServiceCapability implements Capability {
         List<Track> out = new ArrayList<>(r.tracks.size());
         for (Track t : r.tracks) out.add(t.picture && swap.test(t) ? t.withRendition() : t);
         return new Resolver.Resolved(out, r.startIndex, r.startPositionMs, r.selectionResolved);
+    }
+
+    /** Every talk in a list as its sound alone (what Keep downloads); anything else as it is. */
+    static List<Track> withRenditions(List<Track> tracks) {
+        List<Track> out = new ArrayList<>(tracks.size());
+        for (Track t : tracks) out.add(t.picture ? t.withRendition() : t);
+        return out;
+    }
+
+    /**
+     * A kept track as the shell should download it: one kept as a talk's picture (a record written
+     * before talks were kept by their sound, or restored from the shell) is answered as its
+     * rendition, so the shell finds its copy stale and fetches the sound (KeepRules.staleCopy).
+     */
+    static JSONObject keptAsSound(JSONObject t) throws org.json.JSONException {
+        if (t == null || !t.optBoolean("picture", false)) return t;
+        JSONObject o = new JSONObject(t.toString());
+        o.remove("picture");
+        o.put("url", Track.renditionUrl(t.optString("url"))).put("mime", "audio/mp4");
+        return o;
     }
 
     static boolean anyPicture(Resolver.Resolved r) {

@@ -2720,6 +2720,10 @@ public class NowPlayingActivity extends Activity {
         playCue(remote() ? remoteStatus : "");
         statusIsSleep = false;
         if (line.isEmpty() && !remote()) { line = SleepTimer.describeNow(); statusIsSleep = !line.isEmpty(); }
+        // Kept, offline, its text never fetched (readalong spec 6.2): "Offline · the text was not kept yet".
+        if (line.isEmpty() && !remote() && hasItem && textStage.notKept() && textStage.id().equals(c.getCurrentMediaItem().mediaId)) {
+            line = TextStage.Rules.statusLine(true);
+        }
         // A kept track says where it plays from (the spec's offline mark).
         boolean offlineMark = false;
         if (line.isEmpty() && !remote() && hasItem && fromPhone(c.getCurrentMediaItem())) {
@@ -4455,6 +4459,16 @@ public class NowPlayingActivity extends Activity {
         String id = list.contains(":") ? "c:" + list : "p:" + item.mediaId;
         note("download.keep.tap", "fromList", !list.isEmpty());
         CharSequence named = item.mediaMetadata.albumTitle != null ? item.mediaMetadata.albumTitle : item.mediaMetadata.title;
+        // A chapter, a talk, a poem or a hymn: the item or its book, conference or collection (readalong spec 6.1, 12).
+        String textKind = NodeItems.textKind(item);
+        if (!textKind.isEmpty()) {
+            String title = item.mediaMetadata.title == null ? "" : item.mediaMetadata.title.toString();
+            String album = item.mediaMetadata.albumTitle == null ? "" : item.mediaMetadata.albumTitle.toString();
+            Uri art = item.mediaMetadata.artworkUri;
+            KeepFlow.chooseText(this, item.mediaId, title, textKind, KeepChoices.textWhole(textKind, item.mediaId, list),
+                    KeepChoices.textWholeName(textKind, title, album), list, art == null ? "" : art.toString());
+            return;
+        }
         if (longForm()) { KeepFlow.start(this, id, named == null ? "" : named.toString()); return; }
         // Music: this track, or its album (or the playlist it plays from), and mobile data this time when held to Wi-Fi.
         CharSequence track = item.mediaMetadata.title;

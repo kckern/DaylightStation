@@ -159,6 +159,33 @@ final class KeepRules {
     static final String NOT_ON_MOBILE = "Not allowed on mobile data";
     static final String CARD_REMOVED = "Card removed";
 
+    // ── a talk's kept copy is its sound (readalong spec 6.1, 7.6) ──────────────
+
+    /**
+     * The version mark of a talk's sound fetched over a copy kept as its mp4 picture: the sound is
+     * downloaded beside it under {@code <key>@<version>~audio}, and the mp4 keeps playing until the
+     * sound is whole (the same swap as a new file version at home).
+     */
+    static final String SOUND_MARK = "~audio";
+
+    /**
+     * Whether a kept copy fetched from {@code haveUrl} is stale because the kept track now names
+     * {@code wantUrl}, a talk's sound alone (its {@code stream=audio} rendition), and the copy is
+     * not: a talk kept as its mp4 before talks were kept by their sound. Anything else is not.
+     */
+    static boolean staleCopy(String haveUrl, String wantUrl) {
+        return isSound(wantUrl) && !isSound(haveUrl);
+    }
+
+    private static boolean isSound(String url) { return !TalkStage.pictureUrl(url).isEmpty(); }
+
+    /** The version a new copy's key records once it is the copy played: its file version, without the sound mark. */
+    static String recordedVersion(String key) {
+        int at = key == null ? -1 : key.indexOf('@');
+        String v = at < 0 ? "" : key.substring(at + 1);
+        return v.endsWith(SOUND_MARK) ? v.substring(0, v.length() - SOUND_MARK.length()) : v;
+    }
+
     // ── what a file is ───────────────────────────────────────────────────────
 
     /**

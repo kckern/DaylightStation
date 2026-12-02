@@ -150,4 +150,21 @@ public class KeepRulesTest {
         assertFalse(KeepRules.videoOnly(new org.json.JSONObject().put("ok", false).put("error", "not_found")));
         assertFalse(KeepRules.videoOnly(null));
     }
+
+    /** A talk kept as its mp4 before talks were kept by their sound (readalong B16): its copy is stale; the sound replaces it. */
+    @Test public void aTalkKeptAsItsPictureIsStaleOnceItsSoundIsWanted() {
+        String mp4 = "https://kiosk.example/api/v1/proxy/local-content/stream/talk/ldsgc/ldsgc202510/12";
+        assertTrue(KeepRules.staleCopy(mp4, mp4 + "?stream=audio"));
+        assertFalse("the sound kept is current", KeepRules.staleCopy(mp4 + "?stream=audio", mp4 + "?stream=audio"));
+        assertFalse("anything else is never stale by this rule", KeepRules.staleCopy("https://kiosk.example/a.mp3", "https://kiosk.example/b.mp3"));
+        assertFalse(KeepRules.staleCopy(mp4 + "?stream=audio", mp4));
+        assertFalse(KeepRules.staleCopy(null, null));
+    }
+
+    @Test public void theSoundsKeyRecordsTheFileVersionWithoutItsMark() {
+        assertEquals("", KeepRules.recordedVersion("track:talk:a/b/1@" + KeepRules.SOUND_MARK));
+        assertEquals("v1", KeepRules.recordedVersion("track:talk:a/b/1@v1" + KeepRules.SOUND_MARK));
+        assertEquals("v2", KeepRules.recordedVersion("track:plex:1@v2"));
+        assertEquals("", KeepRules.recordedVersion("track:plex:1"));
+    }
 }
