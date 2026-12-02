@@ -7,9 +7,36 @@ interface MediaApi {
     /** A request the backend answered with a status that is not 2xx. The message is the route and the status, never an id. */
     final class Refused extends java.io.IOException {
         final int status;
-        Refused(String route, int status) {
+        /**
+         * A 404 that is not home's own "not_found" answer: the route itself is not there (a
+         * home older than it). Only the text route tells the two apart.
+         */
+        final boolean routeMissing;
+        /** Home's reason for a refusal when it gave one (the anchor route's 409 {why}), else "". */
+        final String why;
+        Refused(String route, int status) { this(route, status, false, ""); }
+        Refused(String route, int status, boolean routeMissing, String why) {
             super(route + " answered " + status);
             this.status = status;
+            this.routeMissing = routeMissing;
+            this.why = why == null ? "" : why;
+        }
+    }
+
+    /**
+     * The text route's answer. {@code text} is the body as home sent it (null when home said
+     * 304: what the caller holds is current); {@code etag} is home's ETag, which changes when
+     * the text or its timing changes ({@code text.rev} follows the text only), so a cached or
+     * kept text is revalidated by it.
+     */
+    final class TextReply {
+        final JSONObject text;
+        final String etag;
+        final boolean notModified;
+        TextReply(JSONObject text, String etag, boolean notModified) {
+            this.text = text;
+            this.etag = etag == null ? "" : etag;
+            this.notModified = notModified;
         }
     }
 
@@ -120,4 +147,36 @@ interface MediaApi {
 
     /** POST /api/v1/share/jobs/<id>/retry {target?}: the new (or same) job, or why not. Same contract as {@link #shareStatus}. */
     default ShareReply shareRetry(String jobId, String target) throws Exception { throw new Refused("share retry", 404); }
+
+    /**
+     * GET /api/v1/text/item/&lt;source&gt;/&lt;id&gt;: the text answer, null for none (204). A
+     * Refused(404) says in {@code routeMissing} whether home's 404 was its own "not_found"
+     * (an unknown item) or anything else (a home older than the route).
+     */
+    default JSONObject text(String contentId) throws Exception {
+        TextReply r = text(contentId, null);
+        return r == null ? null : r.text;
+    }
+
+    /** The text with If-None-Match {@code etag} (null or "" sends none): 304 is {@code notModified}; null for none (204). */
+    default TextReply text(String contentId, String etag) throws Exception { throw new Refused("text", 404, true, ""); }
+
+    /**
+     * POST /api/v1/text/anchors/&lt;source&gt;/&lt;id&gt; {block, positionMs, rev}: {timing}, plus
+     * {@code etag} (home's new ETag for the text) when home sent one. Refused(409) with
+     * {@code why} when home refused it.
+     */
+    default JSONObject textAnchor(String contentId, JSONObject body) throws Exception { throw new Refused("text-anchor", 404, true, ""); }
+
+    /** GET /api/v1/text/browse/&lt;path&gt;: one level of the text library. */
+    default JSONObject textBrowse(String path) throws Exception { throw new Refused("text-browse", 404, true, ""); }
+
+    /** GET /api/v1/queue/catalog/text-collections?profile=audio-only: the text library's first level. */
+    default JSONObject textCollections() throws Exception { throw new Refused("text-collections", 404, true, ""); }
+
+    /**
+     * The text sources' search (readalong plan P10): the search route with
+     * source=readalong,singalong,local,text and hymns only. Asked beside {@link #search}.
+     */
+    default JSONObject searchText(String text, int take) throws Exception { return new JSONObject().put("items", new org.json.JSONArray()); }
 }

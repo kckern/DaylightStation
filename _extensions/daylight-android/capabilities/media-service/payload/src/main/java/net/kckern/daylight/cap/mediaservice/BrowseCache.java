@@ -15,10 +15,15 @@ import java.util.Map;
 final class BrowseCache {
     interface Loader { List<MediaNode> load() throws Exception; }
 
+    /** A level home answers as one JSON object (the text library, readalong B3). */
+    interface JsonLoader { org.json.JSONObject load() throws Exception; }
+
     private static final class Kept {
         final List<MediaNode> nodes;
+        final org.json.JSONObject json;
         final long loadedAtMs;
-        Kept(List<MediaNode> nodes, long loadedAtMs) { this.nodes = nodes; this.loadedAtMs = loadedAtMs; }
+        Kept(List<MediaNode> nodes, long loadedAtMs) { this(nodes, null, loadedAtMs); }
+        Kept(List<MediaNode> nodes, org.json.JSONObject json, long loadedAtMs) { this.nodes = nodes; this.json = json; this.loadedAtMs = loadedAtMs; }
     }
 
     private final long freshMs;
@@ -44,6 +49,7 @@ final class BrowseCache {
     List<MediaNode> get(String key, long nowMs, Loader loader) throws Exception {
         Kept known;
         synchronized (this) { known = entries.get(key); }
+        if (known != null && known.nodes == null) known = null;   // a JSON level under the same key: not a list
         if (known != null && nowMs - known.loadedAtMs < freshMs && nowMs >= known.loadedAtMs) return known.nodes;
         List<MediaNode> loaded;
         try {
@@ -56,6 +62,31 @@ final class BrowseCache {
         synchronized (this) { entries.put(key, new Kept(loaded, nowMs)); }
         return loaded;
     }
+
+    /**
+     * {@link #get} for a level that is one JSON object: fresh for the same time, the last
+     * answer (however old) when it cannot be loaded, a failure when none was ever loaded.
+     * The caller must not change what it is given (it is the kept answer).
+     */
+    org.json.JSONObject getJson(String key, long nowMs, JsonLoader loader) throws Exception {
+        Kept known;
+        synchronized (this) { known = entries.get(key); }
+        if (known != null && known.json == null) known = null;
+        if (known != null && nowMs - known.loadedAtMs < freshMs && nowMs >= known.loadedAtMs) return known.json;
+        org.json.JSONObject loaded;
+        try {
+            loaded = loader.load();
+            if (loaded == null) throw new java.io.IOException("no answer");
+        } catch (Exception unreachable) {
+            if (known != null && !key.startsWith(VIDEO_PREFIX)) return known.json;
+            throw unreachable;
+        }
+        synchronized (this) { entries.put(key, new Kept(null, loaded, nowMs)); }
+        return loaded;
+    }
+
+    /** The key prefix of a text library level (the text-browse and text-collections ops). */
+    static final String TEXT_PREFIX = "t|";
 
     /** The key prefix of a video level (MediaServiceCapability): never served stale, dropped after a mark. */
     static final String VIDEO_PREFIX = "v|";

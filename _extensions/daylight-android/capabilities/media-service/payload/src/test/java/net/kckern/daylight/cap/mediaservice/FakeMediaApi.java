@@ -158,4 +158,63 @@ class FakeMediaApi implements MediaApi {
         if (down) throw new IOException("no route to host");
         return new ShareReply(shareRetryCode, shareRetryBody);
     }
+
+    // ── text (readalong B3) ──
+    /** How long a call waits before answering, by its call string ("search-text x"). */
+    final Map<String, Long> delayMs = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Ids whose text route answers like a home older than the route. */
+    final java.util.Set<String> routeMissing = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** The ETag the text route sends, by id (none when absent). */
+    final Map<String, String> textEtags = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The If-None-Match each text call carried, in order ("" for none). */
+    final List<String> textIfNoneMatch = Collections.synchronizedList(new ArrayList<String>());
+    /** What the anchor route answers: 200 (the response for "text-anchor <id>", or {timing:{}}), 409, 5xx. */
+    volatile int anchorStatus = 200;
+    volatile String anchorWhy = "order";
+    final List<JSONObject> anchorBodies = Collections.synchronizedList(new ArrayList<JSONObject>());
+
+    private void delay(String call) throws InterruptedException {
+        Long ms = delayMs.get(call);
+        if (ms != null && ms > 0) Thread.sleep(ms);
+    }
+
+    @Override public TextReply text(String contentId, String etag) throws Exception {
+        String call = "text " + contentId;
+        calls.add(call);
+        textIfNoneMatch.add(etag == null ? "" : etag);
+        delay(call);
+        if (down) throw new IOException("no route to host");
+        if (routeMissing.contains(contentId)) throw new Refused("text", 404, true, "");
+        String body = responses.get(call);
+        if ("none".equals(body)) return null;
+        if (body == null) throw new Refused("text", 404, false, "");
+        String tag = textEtags.get(contentId);
+        if (tag != null && tag.equals(etag)) return new TextReply(null, tag, true);
+        return new TextReply(new JSONObject(body), tag, false);
+    }
+
+    @Override public JSONObject textAnchor(String contentId, JSONObject body) throws Exception {
+        String call = "text-anchor " + contentId;
+        calls.add(call);
+        if (down) throw new IOException("no route to host");
+        if (anchorStatus == 409) throw new Refused("text-anchor", 409, false, anchorWhy);
+        if (anchorStatus != 200) throw new Refused("text-anchor", anchorStatus);
+        anchorBodies.add(body);
+        String answer = responses.get(call);
+        return new JSONObject(answer == null ? "{\"timing\":{\"source\":\"anchored\"}}" : answer);
+    }
+
+    @Override public JSONObject textBrowse(String path) throws Exception { return answer("text-browse", "text-browse " + path); }
+
+    @Override public JSONObject textCollections() throws Exception { return answer("text-collections", "text-collections"); }
+
+    /** The text sources' search: the response for "search-text <text>", or no items when none is set. */
+    @Override public JSONObject searchText(String text, int take) throws Exception {
+        String call = "search-text " + text;
+        calls.add(call);
+        delay(call);
+        if (down) throw new IOException("no route to host");
+        String body = responses.get(call);
+        return new JSONObject(body == null ? "{\"items\":[]}" : body);
+    }
 }

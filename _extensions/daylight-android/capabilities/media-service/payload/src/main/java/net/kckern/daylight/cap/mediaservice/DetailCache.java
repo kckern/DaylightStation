@@ -45,6 +45,9 @@ final class DetailCache {
 
     static String lyricsKey(String id) { return "lyrics|" + id; }
 
+    /** A track's text (readalong): {text, etag} or {none, routeMissing?}, as the track-text op keeps it. */
+    static String textKey(String id) { return "text|" + id; }
+
     /** The kept answer ({@link #NONE} for none), or null when there is none or it is older than the TTL. */
     synchronized JSONObject get(String key) {
         Kept e = map.get(key);

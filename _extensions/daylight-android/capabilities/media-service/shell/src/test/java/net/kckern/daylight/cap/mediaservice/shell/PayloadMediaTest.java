@@ -54,6 +54,31 @@ public class PayloadMediaTest {
         assertEquals("list-9", event.getString("listId"));
     }
 
+    /** The text ops (readalong B3) carry what the payload's track-text, text-anchor, text-browse and text-collections read. */
+    @Test public void theTextRequestsAreWhatThePayloadReads() throws Exception {
+        attach("{\"ok\":true}");
+        PayloadMedia media = new PayloadMedia();
+        media.trackText("talk:ldsgc/ldsgc202510/12", 0);
+        JSONObject text = new JSONObject(seen.get(0));
+        assertEquals("track-text", text.getString("op"));
+        assertEquals("talk:ldsgc/ldsgc202510/12", text.getString("id"));
+
+        media.textAnchor("talk:ldsgc/ldsgc202510/12", 3, 4000, "r1", 0);
+        JSONObject anchor = new JSONObject(seen.get(1));
+        assertEquals("text-anchor", anchor.getString("op"));
+        assertEquals(3, anchor.getInt("block"));
+        assertEquals(4000, anchor.getLong("positionMs"));
+        assertEquals("r1", anchor.getString("rev"));
+
+        media.textBrowse("scripture/bom", 0);
+        JSONObject browse = new JSONObject(seen.get(2));
+        assertEquals("text-browse", browse.getString("op"));
+        assertEquals("scripture/bom", browse.getString("path"));
+
+        media.textCollections(0);
+        assertEquals("text-collections", new JSONObject(seen.get(3)).getString("op"));
+    }
+
     @Test public void withNoPayloadABrowseSaysSoAndAnEventIsDropped() throws Exception {
         PayloadMedia media = new PayloadMedia();
         try { media.browse("root", 0, 50, 0); fail("answered with no payload"); }

@@ -75,6 +75,88 @@ final class BackendMediaApi implements MediaApi {
         return get("search", "/api/v1/content/query/search?text=" + URLEncoder.encode(text, "UTF-8") + "&take=" + take + "&source=plex");
     }
 
+    /**
+     * The text sources' search (readalong plan P10): the same route, asking the scripture,
+     * talk, poem and hymn sources and home's words-in-the-text index. Hymns only from the
+     * sing-along source (home sends Primary songs otherwise); Lookup.listed drops any that
+     * still arrive.
+     */
+    @Override public JSONObject searchText(String text, int take) throws Exception {
+        return get("search", "/api/v1/content/query/search?text=" + URLEncoder.encode(text, "UTF-8") + "&take=" + take
+                + "&source=" + URLEncoder.encode("readalong,singalong,local,text", "UTF-8") + "&singalong.collection=hymn");
+    }
+
+    /**
+     * GET the text route, with If-None-Match when a tag is held. 204 is none (null); 304 is
+     * "what you hold is current"; a 404 that is not home's own {error:"not_found"} JSON is a
+     * home without the route (routeMissing).
+     */
+    @Override public TextReply text(String contentId, String etag) throws Exception {
+        String url = backend.url(ContentPath.of("text/item", ContentId.checked(contentId)));
+        Http.Reply r = etag == null || etag.isEmpty() ? http.get(url)
+                : http.get(url, java.util.Collections.singletonMap("If-None-Match", etag));
+        if (r.status == 304) return new TextReply(null, etag, true);
+        if (r.status == 204 || (r.ok() && r.body.trim().isEmpty())) return null;
+        if (r.status == 404) throw new Refused("text", 404, !"not_found".equals(errorOf(r.body)), "");
+        if (!r.ok()) throw new Refused("text", r.status);
+        try {
+            return new TextReply(new JSONObject(r.body), r.header("ETag"), false);
+        } catch (org.json.JSONException notJson) {
+            throw new Refused("text", 502);
+        }
+    }
+
+    /** POST an anchor. 409 carries home's {why}; the answer is {timing} with home's new ETag as {@code etag}. */
+    @Override public JSONObject textAnchor(String contentId, JSONObject body) throws Exception {
+        Http.Reply r = http.postJson(backend.url(ContentPath.of("text/anchors", ContentId.checked(contentId))), body.toString());
+        if (r.status == 409) {
+            JSONObject refusal = parse(r.body);
+            throw new Refused("text-anchor", 409, false, refusal == null ? "" : refusal.optString("why", ""));
+        }
+        if (r.status == 404) throw new Refused("text-anchor", 404, !"not_found".equals(errorOf(r.body)), "");
+        if (!r.ok()) throw new Refused("text-anchor", r.status);
+        JSONObject answer = parse(r.body);
+        if (answer == null) throw new Refused("text-anchor", 502);
+        String tag = r.header("ETag");
+        if (tag != null && !tag.isEmpty()) answer.put("etag", tag);
+        return answer;
+    }
+
+    @Override public JSONObject textBrowse(String path) throws Exception {
+        return get("text-browse", "/api/v1/text/browse/" + browsePath(path));
+    }
+
+    @Override public JSONObject textCollections() throws Exception {
+        return get("text-collections", "/api/v1/queue/catalog/text-collections?profile=audio-only");
+    }
+
+    /**
+     * A text library path ("scripture/bom", "talk/speaker/gary-e-stevenson") as encoded
+     * segments. Only plain segments: no empty one, no dot segment, at most eight.
+     */
+    static String browsePath(String path) {
+        if (path == null || path.isEmpty() || path.length() > 200) throw new IllegalArgumentException("text path");
+        String[] parts = path.split("/", -1);
+        if (parts.length > 8) throw new IllegalArgumentException("text path");
+        StringBuilder out = new StringBuilder();
+        for (String p : parts) {
+            if (!p.matches("[A-Za-z0-9][A-Za-z0-9._-]*")) throw new IllegalArgumentException("text path");
+            if (out.length() > 0) out.append('/');
+            out.append(ContentPath.encode(p));
+        }
+        return out.toString();
+    }
+
+    private static JSONObject parse(String body) {
+        try { return body == null || body.trim().isEmpty() ? null : new JSONObject(body); }
+        catch (org.json.JSONException notJson) { return null; }
+    }
+
+    private static String errorOf(String body) {
+        JSONObject o = parse(body);
+        return o == null ? "" : o.optString("error", "");
+    }
+
     @Override public JSONObject log(JSONObject body) throws Exception {
         Http.Reply r = http.postJson(backend.url("/api/v1/play/log"), body.toString());
         if (!r.ok()) throw new Refused("play/log", r.status);

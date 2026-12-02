@@ -330,6 +330,31 @@ final class PayloadMedia {
         return port.call(new JSONObject().put("op", "track-chapters").put("id", contentId).toString(), waitMs);
     }
 
+    /**
+     * One track's text (readalong): {ok, text, etag, from: kept|warm|network}, or {ok, none:true}
+     * (with routeMissing for a home older than the route); anchorRefused when a waiting anchor
+     * for it was refused by home.
+     */
+    String trackText(String contentId, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "track-text").put("id", contentId).toString(), waitMs);
+    }
+
+    /** "The reading is here": {ok, sent:"now", timing}, {ok, sent:"queued"} or {ok:false, refused:true, why}. */
+    String textAnchor(String contentId, int block, long positionMs, String rev, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "text-anchor").put("id", contentId).put("block", block)
+                .put("positionMs", positionMs).put("rev", rev).toString(), waitMs);
+    }
+
+    /** One level of the text library ({@code path} is a text: id without its prefix): home's answer with ok. */
+    String textBrowse(String path, long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "text-browse").put("path", path).toString(), waitMs);
+    }
+
+    /** The text library's first level: {ok, items:[{id, title, kind, count}]}. */
+    String textCollections(long waitMs) throws Exception {
+        return port.call(new JSONObject().put("op", "text-collections").toString(), waitMs);
+    }
+
     /** Waits for a payload to attach. True as soon as one has. */
     boolean awaitReady(long waitMs) {
         return port.awaitReady(waitMs);

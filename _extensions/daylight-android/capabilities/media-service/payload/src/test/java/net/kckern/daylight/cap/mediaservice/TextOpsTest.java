@@ -1,0 +1,317 @@
+package net.kckern.daylight.cap.mediaservice;
+
+import static org.junit.Assert.*;
+
+import net.kckern.daylight.core.CoreRuntime;
+import net.kckern.daylight.core.backend.Backend;
+import net.kckern.daylight.core.testing.TestCore;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/** The payload's text ops: track-text, text-anchor, text-browse, text-collections and lookup's text half (readalong B3). */
+public class TextOpsTest {
+    @Rule public TemporaryFolder tmp = new TemporaryFolder();
+    private CoreRuntime core;
+    private MediaServiceCapability cap;
+    private final FakeMediaApi api = new FakeMediaApi();
+    private final List<String> launched = new ArrayList<>();
+    private long now = 0;
+
+    private static final String TALK = "talk:ldsgc/ldsgc202510/12";
+    private static final String TEXT = "{\"id\":\"" + TALK + "\",\"kind\":\"talk\",\"title\":\"A talk\","
+            + "\"blocks\":[{\"t\":\"para\",\"lines\":[{\"text\":\"One.\"}],\"chars\":3}],"
+            + "\"timing\":{\"source\":\"estimated\",\"leadInMs\":0,\"tailMs\":0},\"rev\":\"r1\"}";
+
+    @Before public void setUp() throws Exception {
+        core = TestCore.create(tmp.newFolder());
+        cap = new MediaServiceCapability(api, () -> now, launched::add);
+        core.add(cap);
+        core.prepare(new JSONObject());
+        core.settings().set(Backend.BASE_URL, "https://kiosk.example");
+    }
+
+    @After public void tearDown() { cap.stop(); TestCore.releaseMainThread(); }
+
+    private JSONObject call(JSONObject request) { return cap.call(request).body; }
+
+    private JSONObject trackText(String id) throws Exception { return call(new JSONObject().put("op", "track-text").put("id", id)); }
+
+    private JSONObject anchor(int block, long positionMs) throws Exception {
+        return call(new JSONObject().put("op", "text-anchor").put("id", TALK).put("block", block).put("positionMs", positionMs).put("rev", "r1"));
+    }
+
+    private int count(String call) {
+        synchronized (api.calls) { return Collections.frequency(api.calls, call); }
+    }
+
+    private void keep(String id, String etag, String text) throws Exception {
+        File f = cap.keptText().fileFor(id);
+        f.getParentFile().mkdirs();
+        Files.write(f.toPath(), new JSONObject().put("id", id).put("etag", etag).put("text", new JSONObject(text)).put("savedAt", 1)
+                .toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void waitFor(java.util.function.BooleanSupplier done) throws Exception {
+        for (int i = 0; i < 200 && !done.getAsBoolean(); i++) Thread.sleep(10);
+        assertTrue("in time", done.getAsBoolean());
+    }
+
+    // ── track-text ──
+
+    @Test public void theTextComesFromHomeThenFromMemory() throws Exception {
+        api.responses.put("text " + TALK, TEXT);
+        api.textEtags.put(TALK, "\"e1\"");
+        JSONObject first = trackText(TALK);
+        assertTrue(first.getBoolean("ok"));
+        assertEquals("network", first.getString("from"));
+        assertEquals("r1", first.getJSONObject("text").getString("rev"));
+        assertEquals("\"e1\"", first.getString("etag"));
+        JSONObject second = trackText(TALK);
+        assertEquals("warm", second.getString("from"));
+        assertEquals("one ask of home", 1, count("text " + TALK));
+    }
+
+    @Test public void noTextIsNoneAndKeptAsAnAnswer() throws Exception {
+        api.responses.put("text " + TALK, "none");
+        JSONObject r = trackText(TALK);
+        assertTrue(r.getBoolean("ok"));
+        assertTrue(r.getBoolean("none"));
+        assertFalse(r.has("routeMissing"));
+        assertTrue(trackText(TALK).getBoolean("none"));
+        assertEquals(1, count("text " + TALK));
+    }
+
+    @Test public void anUnknownItemIsNone() throws Exception {
+        JSONObject r = trackText(TALK);
+        assertTrue(r.getBoolean("none"));
+        assertFalse(r.has("routeMissing"));
+    }
+
+    @Test public void aHomeWithoutTheRouteIsNoneAndSaysSo() throws Exception {
+        api.routeMissing.add(TALK);
+        JSONObject r = trackText(TALK);
+        assertTrue(r.getBoolean("none"));
+        assertTrue(r.getBoolean("routeMissing"));
+    }
+
+    @Test public void offlineWithNothingKeptIsTheUsualUnreachable() throws Exception {
+        api.down = true;
+        MediaServiceCapability.Outcome o = cap.call(new JSONObject().put("op", "track-text").put("id", TALK));
+        assertEquals(502, o.status);
+        assertEquals("unreachable", o.body.getString("error"));
+        assertTrue(o.body.has("reason"));
+    }
+
+    @Test public void aBadIdIsRefused() throws Exception {
+        assertEquals(400, cap.call(new JSONObject().put("op", "track-text").put("id", "../x")).status);
+    }
+
+    @Test public void aKeptTextAnswersAtOnceAndHomeIsAskedOnlyToLearnANewerOne() throws Exception {
+        cap.start();
+        keep(TALK, "\"k1\"", TEXT);
+        api.responses.put("text " + TALK, TEXT.replace("\"r1\"", "\"r2\""));
+        api.textEtags.put(TALK, "\"e2\"");
+        JSONObject r = trackText(TALK);
+        assertEquals("kept", r.getString("from"));
+        assertEquals("r1", r.getJSONObject("text").getString("rev"));
+        assertEquals("\"k1\"", r.getString("etag"));
+        waitFor(() -> count("text " + TALK) == 1);
+        assertEquals("revalidated by the kept ETag", "\"k1\"", api.textIfNoneMatch.get(0));
+        // The newer one waits for the next open.
+        waitFor(() -> {
+            try { return "warm".equals(trackText(TALK).getString("from")); } catch (Exception e) { return false; }
+        });
+        JSONObject next = trackText(TALK);
+        assertEquals("r2", next.getJSONObject("text").getString("rev"));
+        assertEquals("\"e2\"", next.getString("etag"));
+    }
+
+    @Test public void aKeptTextHomeSaysIsCurrentStaysTheKeptOne() throws Exception {
+        cap.start();
+        keep(TALK, "\"e1\"", TEXT);
+        api.responses.put("text " + TALK, TEXT);
+        api.textEtags.put(TALK, "\"e1\"");
+        assertEquals("kept", trackText(TALK).getString("from"));
+        waitFor(() -> count("text " + TALK) == 1);
+        Thread.sleep(50);
+        assertEquals("kept", trackText(TALK).getString("from"));
+        assertEquals("asked again at most once a minute", 1, count("text " + TALK));
+    }
+
+    @Test public void aKeptTextOfflineIsNotCheckedWithHome() throws Exception {
+        cap.start();
+        keep(TALK, "\"k1\"", TEXT);
+        cap.health.failed(now);
+        assertEquals("kept", trackText(TALK).getString("from"));
+        Thread.sleep(50);
+        assertEquals(0, count("text " + TALK));
+    }
+
+    // ── text-anchor ──
+
+    @Test public void anAnchorHomeTakesIsSentNowAndUpdatesTheTimingInMemory() throws Exception {
+        api.responses.put("text " + TALK, TEXT);
+        trackText(TALK);
+        api.responses.put("text-anchor " + TALK, "{\"timing\":{\"source\":\"anchored\",\"starts\":[1000]},\"etag\":\"\\\"e9\\\"\"}");
+        JSONObject r = anchor(0, 1000);
+        assertTrue(r.getBoolean("ok"));
+        assertEquals("now", r.getString("sent"));
+        assertEquals("anchored", r.getJSONObject("timing").getString("source"));
+        JSONObject body = api.anchorBodies.get(0);
+        assertEquals(0, body.getInt("block"));
+        assertEquals(1000, body.getLong("positionMs"));
+        assertEquals("r1", body.getString("rev"));
+        JSONObject warm = trackText(TALK);
+        assertEquals("anchored", warm.getJSONObject("text").getJSONObject("timing").getString("source"));
+        assertEquals("\"e9\"", warm.getString("etag"));
+    }
+
+    @Test public void anAnchorOfflineWaitsAndGoesWhenHomeAnswers() throws Exception {
+        api.down = true;
+        JSONObject r = anchor(3, 4000);
+        assertTrue(r.getBoolean("ok"));
+        assertEquals("queued", r.getString("sent"));
+        assertEquals(1, cap.anchors().waiting().size());
+        api.down = false;
+        cap.flushPendingNow();
+        assertTrue(api.calls.contains("text-anchor " + TALK));
+        assertTrue(cap.anchors().isEmpty());
+    }
+
+    @Test public void aServerErrorQueuesTheAnchor() throws Exception {
+        api.anchorStatus = 503;
+        assertEquals("queued", anchor(3, 4000).getString("sent"));
+        assertFalse(cap.anchors().isEmpty());
+    }
+
+    @Test public void anAnchorHomeRefusesIsNotQueued() throws Exception {
+        api.anchorStatus = 409;
+        api.anchorWhy = "order";
+        JSONObject r = anchor(3, 4000);
+        assertFalse(r.getBoolean("ok"));
+        assertTrue(r.getBoolean("refused"));
+        assertEquals("order", r.getString("why"));
+        assertTrue(cap.anchors().isEmpty());
+    }
+
+    @Test public void aWaitingAnchorHomeRefusesIsDroppedAndReported() throws Exception {
+        api.down = true;
+        anchor(3, 4000);
+        api.down = false;
+        api.anchorStatus = 409;
+        cap.flushPendingNow();
+        assertTrue("dropped", cap.anchors().isEmpty());
+        api.responses.put("text " + TALK, TEXT);
+        assertTrue(trackText(TALK).getBoolean("anchorRefused"));
+        assertFalse("said once", trackText(TALK).has("anchorRefused"));
+    }
+
+    @Test public void aBadAnchorIsRefusedHere() throws Exception {
+        assertEquals(400, cap.call(new JSONObject().put("op", "text-anchor").put("id", TALK).put("block", -1).put("positionMs", 1).put("rev", "r")).status);
+        assertEquals(400, cap.call(new JSONObject().put("op", "text-anchor").put("id", TALK).put("block", 1).put("positionMs", 1)).status);
+        assertEquals(400, cap.call(new JSONObject().put("op", "text-anchor").put("id", TALK).put("block", "x").put("positionMs", 1).put("rev", "r")).status);
+        assertEquals(0, count("text-anchor " + TALK));
+    }
+
+    // ── text-browse and text-collections ──
+
+    @Test public void aTextLevelIsHeldAMinuteAndServedOffline() throws Exception {
+        api.responses.put("text-browse scripture/bom", "{\"id\":\"text:scripture/bom\",\"title\":\"Book of Mormon\",\"items\":[{\"id\":\"text:scripture/bom/alma\"}],\"total\":1}");
+        JSONObject r = call(new JSONObject().put("op", "text-browse").put("path", "scripture/bom"));
+        assertTrue(r.getBoolean("ok"));
+        assertEquals("Book of Mormon", r.getString("title"));
+        assertEquals(1, r.getJSONArray("items").length());
+        call(new JSONObject().put("op", "text-browse").put("path", "scripture/bom"));
+        assertEquals(1, count("text-browse scripture/bom"));
+        now = 3_600_000;
+        api.down = true;
+        assertEquals("Book of Mormon", call(new JSONObject().put("op", "text-browse").put("path", "scripture/bom")).getString("title"));
+    }
+
+    @Test public void aTextPathIsPlainSegmentsOnly() throws Exception {
+        assertEquals(400, cap.call(new JSONObject().put("op", "text-browse").put("path", "scripture/../x")).status);
+        assertEquals(400, cap.call(new JSONObject().put("op", "text-browse").put("path", "")).status);
+        assertEquals(0, api.calls.size());
+    }
+
+    @Test public void theTextCatalogIsHomesAnswer() throws Exception {
+        api.responses.put("text-collections", "{\"items\":[{\"id\":\"text:scripture\",\"title\":\"Scripture\",\"kind\":\"scripture\",\"count\":5}]}");
+        JSONObject r = call(new JSONObject().put("op", "text-collections"));
+        assertEquals("text:scripture", r.getJSONArray("items").getJSONObject(0).getString("id"));
+    }
+
+    @Test public void aTextLevelNeverLoadedFailsOffline() throws Exception {
+        api.down = true;
+        assertEquals(502, cap.call(new JSONObject().put("op", "text-collections")).status);
+    }
+
+    // ── lookup's text half ──
+
+    private static String scriptureHit() throws Exception {
+        JSONObject item = new JSONObject().put("id", "readalong:scripture/bom/sebom/34541").put("title", "Alma 32")
+                .put("mediaUrl", "/api/v1/proxy/x").put("itemType", "leaf")
+                .put("metadata", new JSONObject().put("textKind", "scripture").put("match", new JSONObject().put("kind", "phrase")));
+        JSONObject primary = new JSONObject().put("id", "singalong:primary/2").put("title", "I Am a Child of God")
+                .put("mediaUrl", "/api/v1/proxy/y").put("itemType", "leaf")
+                .put("metadata", new JSONObject().put("textKind", "hymn"));
+        return new JSONObject().put("items", new JSONArray().put(item).put(primary)).toString();
+    }
+
+    private static final String PLEX = "{\"items\":[{\"id\":\"plex:1\",\"title\":\"Faith\",\"itemType\":\"container\","
+            + "\"metadata\":{\"type\":\"album\",\"librarySectionTitle\":\"Music\"}}]}";
+
+    private static JSONObject group(JSONObject body, String key) throws Exception {
+        JSONArray groups = body.getJSONArray("groups");
+        for (int i = 0; i < groups.length(); i++) if (key.equals(groups.getJSONObject(i).getString("key"))) return groups.getJSONObject(i);
+        return null;
+    }
+
+    @Test public void aSearchAsksTheTextSourcesTooAndGroupsThem() throws Exception {
+        api.responses.put("search faith seed 60", PLEX);
+        api.responses.put("search-text faith seed", scriptureHit());
+        JSONObject r = call(new JSONObject().put("op", "lookup").put("query", "faith seed"));
+        assertNotNull(group(r, "albums"));
+        JSONObject scripture = group(r, "scripture");
+        assertNotNull(scripture);
+        assertEquals("readalong:scripture/bom/sebom/34541", scripture.getJSONArray("items").getJSONObject(0).getString("contentId"));
+        assertNull("Primary songs are left out", group(r, "hymns"));
+        assertFalse(r.has("textLate"));
+    }
+
+    @Test public void aLateTextHalfIsDroppedAndPlexAnswersAlone() throws Exception {
+        api.responses.put("search faith seed 60", PLEX);
+        api.responses.put("search-text faith seed", scriptureHit());
+        api.delayMs.put("search-text faith seed", 3_000L);
+        long started = System.nanoTime();
+        JSONObject r = call(new JSONObject().put("op", "lookup").put("query", "faith seed"));
+        long tookMs = (System.nanoTime() - started) / 1_000_000;
+        assertTrue("within 3 s: " + tookMs, tookMs < 3_000);
+        assertTrue(r.getBoolean("textLate"));
+        assertNotNull(group(r, "albums"));
+        assertNull(group(r, "scripture"));
+        // Not remembered without its text half: the next ask tries again.
+        api.delayMs.clear();
+        assertNotNull(group(call(new JSONObject().put("op", "lookup").put("query", "faith seed")), "scripture"));
+    }
+
+    @Test public void aFailedTextHalfLeavesPlexsAnswer() throws Exception {
+        api.responses.put("search faith seed 60", PLEX);
+        api.responses.put("search-text faith seed", "{not json");
+        JSONObject r = call(new JSONObject().put("op", "lookup").put("query", "faith seed"));
+        assertTrue(r.getBoolean("textLate"));
+        assertNotNull(group(r, "albums"));
+    }
+}
