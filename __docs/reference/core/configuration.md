@@ -827,6 +827,181 @@ configService.getHouseholdAuth('plex', 'default');
 configService.getUserAuth('strava', 'user_1');
 ```
 
+### Secrets from Infisical
+
+Some household auth entries are read at boot from a self-hosted Infisical instance
+instead of `household/auth/*.yml`. Today that is one: `daylight-android`, the
+Android kiosks' private device file (one `{host, token}` entry per device id,
+`placeholders:`, and the backend's alias for the living-room device). Consumers do
+not change: they still call `configService.getHouseholdAuth('daylight-android')`.
+
+Instance values below are placeholders; the real ones live in `CLAUDE.local.md`:
+
+| Placeholder | Meaning |
+|---|---|
+| `{infisical-domain}` | Host name of the Infisical instance |
+| `{infisical-folder}` | Folder holding the device file and the debug keystore |
+| `{infisical-env-file}` | Root-only env file on the prod host |
+| `{deploy-script}` | The prod host's deploy script (not in this repo) |
+| `{device-ids}` | The device ids in the device file |
+
+**Code.** `__backend/src/1_adapters/secrets/InfisicalClient.mjs` (Universal Auth
+login, one read-only secret read: `GET /api/v3/secrets/raw/{name}`, falling back to
+`GET /api/v4/secrets/{name}` on 404; a 401 on an access token from an earlier login
+logs in again once) and `InfisicalOverlaySecretsProvider.mjs`, which wraps the file
+provider and overrides only the mapped names. It hands out a copy of each value, so
+a caller cannot change what is in effect. `createSecretsProvider(dataDir,
+systemConfig, { env, logger })` builds it; only the server entry
+(`5_composition/serverMain.mjs`) passes `env`, so the CLIs and tests read YAML
+exactly as before.
+
+**Configuration.** Credentials come only from the container environment:
+
+| Variable | Meaning |
+|---|---|
+| `INFISICAL_DOMAIN` | Instance URL, no `/api` suffix: `https://{infisical-domain}`. Must be `https` (plain `http` only for `localhost`); anything else is refused and the YAML is used |
+| `INFISICAL_CLIENT_ID` | Universal Auth client id of the machine identity |
+| `INFISICAL_CLIENT_SECRET` | Its client secret |
+| `INFISICAL_PROJECT_ID` | Project id (may instead be `secrets.infisical.projectId` in system config; env wins) |
+| `INFISICAL_ENVIRONMENT` | Environment slug, default `prod` (or `secrets.infisical.environment`) |
+
+Which names come from Infisical is system config (`system.yml`), not code:
+
+```yaml
+secrets:
+  infisical:
+    householdAuth:
+      daylight-android:            # the getHouseholdAuth name it replaces
+        path: {infisical-folder}
+        secret: DAYLIGHT_ANDROID_PRIVATE
+        format: yaml               # yaml | json; the value must parse to a mapping
+```
+
+The values apply to the default household (`households.default`).
+
+**Boot behaviour.**
+
+| Situation | Result | Log |
+|---|---|---|
+| Any of the first four variables missing | YAML exactly as before | `secrets.infisical.not_configured {missing, source}` (info, once) |
+| `INFISICAL_DOMAIN` not https | YAML | `secrets.infisical.config_invalid {invalid, reason}` (error) |
+| Variables set, no `householdAuth` mapping | YAML | `secrets.infisical.no_mappings` (warn) |
+| Read and parsed | Infisical value replaces the YAML for that name | `secrets.infisical.configured {domain, environment, names}`, then `secrets.infisical.loaded {name, path, secret, keys}` (info) |
+| Login, read or network fails, or no answer within 5 s | YAML for that name if the file exists, else nothing | `secrets.infisical.load_failed {name, cause, fallback: yaml\|empty, attempt, willRetry}` (error) |
+| Value is not YAML, or not a mapping | same as a failure | `cause: "yaml parse error at line N"` or `"secret is not a mapping"` |
+
+After a failure, one background retry runs 60 s later. If it succeeds,
+`secrets.infisical.loaded` is logged with `attempt: retry`; readers that look the
+auth up on each call see it at once, those that read it once at boot keep the
+fallback until the next restart.
+
+**What logs and errors may say.** Names, paths and top-level keys only. A login
+error carries the HTTP status and nothing else (a server can echo what was sent).
+A read error keeps Infisical's `message` after redacting the client secret, the
+access token, every value of the mapped entries (from Infisical and from the YAML
+fallback) and any run of 32 or more token characters. A parser message is never
+logged (js-yaml quotes the offending line). These events are emitted before the log
+dispatcher exists, so they go to stdout at once and are replayed into the log store
+(`deferred: true`) when logging starts (`0_system/logging/deferredLogger.mjs`).
+Query: `_msg:secrets.infisical* AND _time:1h`.
+
+**Rotating a device token.** Edit the device's token in Infisical; no restart is
+needed. When a phone-inbox request presents a token that does not match, the check
+asks again (at most once a minute per device). For an entry served from Infisical
+that starts a refresh there, single-flight and at most once per 30 s per name; the
+request that started it is refused (401), and a later one sees the new token. The
+phone app waits five minutes after a 401 before polling again (`PlayInbox`
+`UNAUTHORIZED_WAIT_MS`), so a phone picks up a rotated token within about five
+minutes. The
+old token is refused from then on, and the YAML is never consulted for a name
+Infisical has loaded. A failed refresh keeps the value in effect and logs
+`secrets.infisical.refresh_failed {name, cause, keeping}` (warn). An entry served
+from YAML (Infisical not configured, or never loaded) re-reads its file as before.
+Consumers that read the token once at boot (the device adapters) still need a
+restart; the new token also has to be built into that device's shell.
+
+**Deploy procedure (prod host).**
+
+1. **Create the machine identity** in Infisical (Organization → Access Control →
+   Identities → Create identity). Give it the organization role *No Access*. Under
+   its authentication methods add **Universal Auth**: set an access-token TTL of
+   one hour or less (the backend logs in at boot, on the one retry and when a
+   refresh finds its token expired), and set *Client Secret Trusted IPs* and
+   *Access Token Trusted IPs* to the address Infisical sees for the backend. Create
+   a client secret and copy the client id and the secret once.
+
+   **Trusted IPs must match what Infisical actually sees.** When Infisical runs
+   in Docker on the same host as the backend, a request may reach it from a Docker
+   bridge address (for example the gateway of the backend's network), not the
+   host's LAN address, and a reverse proxy in front of it puts its own address in
+   the way. Set a broad range at first, log in once (step 5), read the client IP
+   of that login in Infisical's audit log (Organization → Audit Logs, event
+   *Universal Auth login*), and narrow the trusted IPs to it.
+2. **Give it a read-only role on one folder.** In the project, Access Control →
+   Roles → Add role, e.g. `daylight-android-reader`: under *Secrets* allow only
+   *Describe* and *Read value*, with conditions `environment` equals `prod` and
+   `secretPath` equals `{infisical-folder}`. No create, edit or delete, no other
+   folder, no other environment. Then Access Control → Machine Identities → Add
+   identity, choose the identity and this role.
+3. **Write the env file** on `{env.prod_host}` as root, readable by root only:
+
+   ```bash
+   sudo install -d -m 0700 -o root -g root "$(dirname {infisical-env-file})"
+   sudo install -m 0600 -o root -g root /dev/null {infisical-env-file}
+   sudo editor {infisical-env-file}
+   ```
+
+   ```
+   INFISICAL_DOMAIN=https://{infisical-domain}
+   INFISICAL_CLIENT_ID={client-id}
+   INFISICAL_CLIENT_SECRET={client-secret}
+   INFISICAL_PROJECT_ID={project-id}
+   INFISICAL_ENVIRONMENT=prod
+   ```
+
+   Plain `KEY=value` lines, no quotes and no `export` (Docker's `--env-file`
+   takes the text after `=` literally).
+4. **Pass it to the container.** `{deploy-script}` is not in this repo; it lives on
+   the prod host. Near the top, after its variables, add:
+
+   ```bash
+   INFISICAL_ENV_FILE={infisical-env-file}
+   INFISICAL_ENV_ARGS=()
+   if [ -f "$INFISICAL_ENV_FILE" ]; then
+     INFISICAL_ENV_ARGS=(--env-file "$INFISICAL_ENV_FILE")
+   fi
+   ```
+
+   and in the backend container's `docker run -d \` block, next to its other
+   `-e` lines, add:
+
+   ```bash
+     ${INFISICAL_ENV_ARGS[@]+"${INFISICAL_ENV_ARGS[@]}"} \
+   ```
+
+   (that form is safe under `set -u` when the array is empty). With no file the
+   container starts as before and reads the YAML. Add the
+   `secrets.infisical.householdAuth` mapping above to `system.yml` if it is not
+   there yet.
+5. **Redeploy and check.** Run `{deploy-script}`, then query the log store for
+   `_msg:secrets.infisical.loaded AND _time:15m`: it should name
+   `daylight-android` with keys `{device-ids}`, the living-room alias and
+   `placeholders`. A `load_failed` line gives the cause and shows the YAML still
+   in use. `docker inspect` shows the env values, so treat access to the Docker
+   socket as access to the client secret.
+
+**Rotating the client secret.** In the identity's Universal Auth settings, create a
+new client secret; replace `INFISICAL_CLIENT_SECRET` in `{infisical-env-file}`; run
+`{deploy-script}`; confirm `secrets.infisical.loaded` after the restart; then revoke
+the old client secret. If the identity is ever exposed, revoke all its client
+secrets first (the backend keeps the values it already loaded until it restarts,
+then falls back to the YAML, or to nothing once the YAML is gone) and then issue one.
+
+**Retiring the YAML.** Once `secrets.infisical.loaded` has been seen across
+restarts, `household/auth/daylight-android.yml` can be removed from the data tree.
+After that a failed load leaves `getHouseholdAuth('daylight-android')` empty and the
+kiosk adapters report missing tokens, so check the log line after each deploy.
+
 ---
 
 ## ConfigService API
@@ -864,6 +1039,8 @@ const plexConfig = configService.getHouseholdIntegration('default', 'plex');
 getSecret(key)                    // System API key
 getUserAuth(service, username)    // User's auth for service
 getHouseholdAuth(service, hid)    // Household's auth for service
+refreshHouseholdAuth(service, hid) // Re-read from Infisical (rate-limited); null if not served from there
+householdAuthSource(service, hid)  // 'infisical' | 'file'
 ```
 
 **Households**

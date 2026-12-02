@@ -25,6 +25,7 @@ import { StartupMetricSamplingPolicy } from '#apps/logging/StartupMetricSampling
 import { createLogger } from '#system/logging/logger.mjs';
 import { resolveGeneralFileSinks } from '#system/logging/generalSinks.mjs';
 import { createSecretsProvider } from '#adapters/secrets/createSecretsProvider.mjs';
+import { createDeferredLogger } from '#system/logging/deferredLogger.mjs';
 
 const { envFile, repoRoot } = backendModulePaths(import.meta.url);
 // Load repo-root .env deterministically (nodemon/working-dir can vary)
@@ -56,8 +57,18 @@ export async function main() {
   hydrateProcessEnvFromConfigs(configDir);
 
   // Initialize ConfigService singleton (loads all YAML configs)
+  const secretsBootLogger = createDeferredLogger(() => createLogger({ source: 'backend', app: 'secrets' }));
   try {
-    await initConfigService(dataDir, { secretsProviderFactory: createSecretsProvider });
+    // Household auth named in system config `secrets.infisical.householdAuth`
+    // is read from Infisical when INFISICAL_* env is set; the YAML under
+    // household/auth/ stays the fallback. Its log events are held until the
+    // dispatcher exists (below) and then replayed into the log store.
+    await initConfigService(dataDir, {
+      secretsProviderFactory: (dir, systemConfig) => createSecretsProvider(dir, systemConfig, {
+        env: process.env,
+        logger: secretsBootLogger,
+      }),
+    });
     console.log(`[Bootstrap] ConfigService initialized from ${dataDir}`);
   } catch (err) {
     if (err instanceof ConfigValidationError) {
@@ -194,6 +205,9 @@ export async function main() {
     baseDir: runtimeLogDirectory(mediaDir),
     maxAgeDays: 400
   }));
+
+  // Replay the secrets provider's boot events now that every transport is attached.
+  secretsBootLogger.flush();
 
   const logger = createLogger({
     source: 'backend',

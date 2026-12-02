@@ -95,17 +95,35 @@ runtime or Compose. See `__docs/reference/android/design-system.md` ("Compose").
 ```bash
 export JAVA_HOME={jdk-17-home}
 export ANDROID_HOME={android-sdk}
-export DAYLIGHT_ANDROID_TOKENS={private-tokens-file}
+export INFISICAL_PROJECT_ID={infisical-project-id}   # or put it in the repo-root .env
+infisical login                                      # once; the developer's own login
 ```
+
+The private tokens file and the debug signing key come from Infisical (env `prod`,
+folder `/home/daylight-android`: `DAYLIGHT_ANDROID_PRIVATE` and
+`ANDROID_DEBUG_KEYSTORE_B64`). `tools/private-from-infisical.sh <command>` fetches
+them, writes the tokens file to a 0600 file in a private temp dir, exports
+`$DAYLIGHT_ANDROID_TOKENS` for the one command, and removes the file when the
+command ends. It writes `~/.android/debug.keystore` only when that file is
+missing, or when it differs (the old one is moved to `~/.android/_backups/`
+first), so every build is signed with the key the installed apps were signed with.
+It prints the number of device entries and the keystore's SHA-256 fingerprints,
+never a value. `DAYLIGHT_SKIP_KEYSTORE=1` leaves the keystore alone;
+`DAYLIGHT_INFISICAL_ENV`, `DAYLIGHT_INFISICAL_PATH` and `DAYLIGHT_INFISICAL_DOMAIN`
+override the defaults.
 
 Run from this directory:
 
 ```bash
-./gradlew build                                # all unit tests, lint and the port check, all devices
-./gradlew :shell:assemble<Device>Debug         # one device's APK, payload baked in
-./gradlew :payload:payload<Device>             # one device's payload jar + sha256
+tools/private-from-infisical.sh ./gradlew build                        # all unit tests, lint and the port check, all devices
+tools/private-from-infisical.sh ./gradlew :shell:assemble<Device>Debug # one device's APK, payload baked in
+tools/private-from-infisical.sh ./gradlew :payload:payload<Device>     # one device's payload jar + sha256
 node tools/verify-build.mjs <device>
 ```
+
+Setting `DAYLIGHT_ANDROID_TOKENS={private-tokens-file}` yourself still works.
+The copy at `data/household/auth/daylight-android.yml` in the data tree is the
+legacy source and stays only until it is removed; Infisical is the one to edit.
 
 `<Device>` is the device id with a capital first letter, for example
 `assemblePortalDebug` for `devices/portal.yml`.
@@ -241,7 +259,12 @@ strip the libraries when it packages the APK.
 ## The tokens file
 
 Every request to a device needs that device's control token. Tokens live in a
-private YAML file outside the repo:
+private YAML file outside the repo. Its source is the Infisical secret
+`DAYLIGHT_ANDROID_PRIVATE` (env `prod`, folder `/home/daylight-android`), which
+also holds the backend's id for the Shield, `livingroom-tv`, as a copy of the
+`shield` entry. The backend reads it at boot (see "Secrets from Infisical" in
+`__docs/reference/core/configuration.md`); a build or CLI run gets it through
+`tools/private-from-infisical.sh`. The YAML in the data tree is legacy until removed.
 
 ```yaml
 <device-id>:
@@ -251,7 +274,11 @@ private YAML file outside the repo:
 
 The build finds the file through `-PcontrolTokens=<file>` or
 `$DAYLIGHT_ANDROID_TOKENS`. The CLI uses `$DAYLIGHT_ANDROID_TOKENS`, or
-`$DAYLIGHT_BASE_PATH/data/household/auth/daylight-android.yml` when that is unset.
+`$DAYLIGHT_BASE_PATH/data/household/auth/daylight-android.yml` (legacy) when that
+is unset; `tools/private-from-infisical.sh node ../../cli/daylight-device.cli.mjs ...`
+runs it from Infisical. A release keystore named under `placeholders:` resolves
+relative to the tokens file, which under the wrapper is a temp dir, so release
+signing still needs `-PcontrolTokens` pointing at a file beside its keystore.
 
 The same file may hold a `placeholders:` map. A string under `defaults:` in a
 device file can contain `{name}`, which the build replaces with the value of
