@@ -1689,6 +1689,8 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     const onsets = held.filter((midi) => !previousHeld.includes(midi));
     const releases = previousHeld.filter((midi) => !held.includes(midi));
     previousNotesRef.current = held;
+    // A demonstration note held back under a key that ended the coach's Listen is released when that key comes up.
+    if (releases.length) demo.releaseKept(releases);
     // Listening: the child's keys are not a take and start nothing, unless a key may end this demonstration
     // (the coach's own Listen): then the first key ends it and plays on as the take's first note.
     if (demonstratingRef.current) {

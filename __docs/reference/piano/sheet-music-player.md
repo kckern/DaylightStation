@@ -625,8 +625,10 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   `piano.learn.listen.stop` `reason: 'key'`, and plays the key on as if at "Play the first note to begin"
   with no listen-settle wait: a free take grades it, a cued take counts in from it. The piano plays its own
   sound, so that stop sends no all-notes-off: the demonstration releases only its own notes still held or
-  still due (`useRunDemonstration` `releaseForKey`), never a pitch the child is holding. Stop, the end and
-  leaving keep the panic. A Listen the child
+  still due (`useRunDemonstration` `releaseForKey`, every sounding instance of a pitch); one on a pitch the
+  child is holding is released when that key comes up (`releaseKept`), or on leaving. Note-ons already handed
+  to the piano within the lookahead (up to 400 ms ahead) still sound briefly after the stop: they cannot be
+  recalled without a panic, which this path never sends. Stop, the end and leaving keep the panic. A Listen the child
   chose keeps playing under their keys (children play along with it) and keeps the settle rule above. The flag
   is the kiosk's: it is stripped before a selection or a take is sent to the coach. Logs:
   `piano.learn.control` `listen` with `auto: true`, and `piano.learn.listen` `auto: true`.

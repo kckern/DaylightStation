@@ -6,6 +6,7 @@ import { usePianoMidi } from '../../PianoMidiContext.jsx';
 /** Silence before the first note, so the cursor is on it before it sounds. */
 export const DEMO_LEAD_MS = 400;
 const NO_NOTES = new Map();
+const nowMs = () => globalThis.performance?.now?.() ?? Date.now();
 
 /**
  * The demonstration timeline of a run's own expectation: one `step` per event (the cursor) and the
@@ -40,16 +41,25 @@ export default function useRunDemonstration({ expectation, active, playing = tru
   const [sounding, setSounding] = useState(NO_NOTES);
   const [progress, setProgress] = useState(0);
   const sent = useRef(false);
-  // The demonstration's own notes handed to the piano and not yet released: pitch -> due time of its note-on
-  // (performance.now() domain). A key that ends the coach's Listen releases only these (`releaseForKey`).
+  // The demonstration's own notes handed to the piano and not yet released: pitch -> the due times of its note-ons
+  // (performance.now() domain, one per sounding instance). A key that ends the coach's Listen releases only these
+  // (`releaseForKey`); those on a pitch the child is holding wait in `pendingRelease` (pitch -> latest note-on due
+  // time) until the child's key comes up (`releaseKept`), or the hook unmounts.
   const outstanding = useRef(new Map());
+  const pendingRelease = useRef(new Map());
   const keyReleased = useRef(false);
   const onDoneRef = useRef(onDone); onDoneRef.current = onDone;
   const transport = useScoreTransport({ timeline,
     onSchedule: (event, at) => {
       sent.current = true;
-      if (event.type === 'note_on') { outstanding.current.set(event.note, at); sendNoteAt?.(event.note, event.velocity ?? 80, at); }
-      else { outstanding.current.delete(event.note); sendNoteOffAt?.(event.note, at); }
+      if (event.type === 'note_on') {
+        outstanding.current.set(event.note, [...(outstanding.current.get(event.note) ?? []), at]);
+        sendNoteAt?.(event.note, event.velocity ?? 80, at);
+      } else {
+        const left = (outstanding.current.get(event.note) ?? []).slice(1);
+        if (left.length) outstanding.current.set(event.note, left); else outstanding.current.delete(event.note);
+        sendNoteOffAt?.(event.note, at);
+      }
     },
     onEvent: (event) => {
       if (event.type === 'step') setIndex(event.index);
@@ -69,19 +79,39 @@ export default function useRunDemonstration({ expectation, active, playing = tru
   /**
    * A KEY ended the coach's Listen (LISTEN FIRST, 2026-12-02): the piano plays its own sound, so an all-notes-off would
    * cut the note the child just struck. Stop scheduling, and release only the demonstration's own notes still held or
-   * still due, each after its own note-on; never a pitch the child is holding (`keep`). No panic on this path: the
-   * deactivation that follows skips it once.
+   * still due, each after its own note-on. A pitch the child is holding (`keep`) is released when their key comes up
+   * (`releaseKept`), never under it. No panic on this path: the deactivation that follows skips it once. Note-ons
+   * already handed to the piano inside the lookahead cannot be recalled without a panic: they still sound, briefly.
    */
   const releaseForKey = useCallback((keep = []) => {
     stop();
     keyReleased.current = true;
-    const now = globalThis.performance?.now?.() ?? Date.now();
-    for (const [note, onAt] of outstanding.current) {
-      if (keep.includes(note)) continue;
-      sendNoteOffAt?.(note, Math.max(now, Number.isFinite(onAt) ? onAt + 1 : now));
+    const now = nowMs();
+    for (const [note, ons] of outstanding.current) {
+      const lastOn = Math.max(...ons.filter(Number.isFinite), -Infinity);
+      if (keep.includes(note)) { pendingRelease.current.set(note, Math.max(pendingRelease.current.get(note) ?? -Infinity, lastOn)); continue; }
+      for (const onAt of ons) sendNoteOffAt?.(note, Math.max(now, Number.isFinite(onAt) ? onAt + 1 : now));
     }
     outstanding.current.clear();
   }, [stop, sendNoteOffAt]);
+  /** The child's keys came up: release the demonstration's notes held back on those pitches (after their note-ons). */
+  const releaseKept = useCallback((pitches = []) => {
+    if (!pendingRelease.current.size) return;
+    const now = nowMs();
+    for (const note of pitches) {
+      if (!pendingRelease.current.has(note)) continue;
+      const onAt = pendingRelease.current.get(note);
+      pendingRelease.current.delete(note);
+      sendNoteOffAt?.(note, Math.max(now, Number.isFinite(onAt) ? onAt + 1 : now));
+    }
+  }, [sendNoteOffAt]);
+  const sendNoteOffAtRef = useRef(sendNoteOffAt); sendNoteOffAtRef.current = sendNoteOffAt;
+  // Leaving with notes still held back: a note-off for each (never a panic over the child's keys).
+  useEffect(() => () => {
+    const now = nowMs();
+    for (const [note, onAt] of pendingRelease.current) sendNoteOffAtRef.current?.(note, Math.max(now, Number.isFinite(onAt) ? onAt + 1 : now));
+    pendingRelease.current.clear();
+  }, []);
   const live = active && timeline.length > 0;
   useEffect(() => {
     if (!live) return undefined;
@@ -101,5 +131,5 @@ export default function useRunDemonstration({ expectation, active, playing = tru
     const timer = globalThis.setInterval(() => setProgress(Math.min(1, getPosition() / Math.max(1, totalMs))), 100);
     return () => globalThis.clearInterval(timer);
   }, [live, playing, getPosition, totalMs]);
-  return { active: live, index, sounding, progress, totalMs, releaseForKey };
+  return { active: live, index, sounding, progress, totalMs, releaseForKey, releaseKept };
 }
