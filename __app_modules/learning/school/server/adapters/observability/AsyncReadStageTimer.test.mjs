@@ -148,4 +148,22 @@ describe('AsyncReadStageTimer', () => {
     expect(logger.info).toHaveBeenCalledTimes(1);
     expect(logger.info.mock.calls[0][1].stages).toEqual({});
   });
+
+  it('scopeMemo: one map per scope, shared by nested runs; null outside a scope and after it settles', async () => {
+    const { timer } = build();
+    expect(timer.scopeMemo()).toBeNull();
+    let later;
+    const [a, b, nested] = await timer.run(meta, async () => {
+      const first = timer.scopeMemo();
+      await Promise.resolve();
+      later = new Promise((resolve) => { setTimeout(resolve, 0); }).then(() => timer.scopeMemo());
+      return [first, timer.scopeMemo(), await timer.run(meta, () => timer.scopeMemo())];
+    });
+    expect(a).toBeInstanceOf(Map);
+    expect(b).toBe(a);
+    expect(nested).toBe(a);
+    expect(await later).toBeNull();
+    const other = await timer.run(meta, () => timer.scopeMemo());
+    expect(other).not.toBe(a);
+  });
 });

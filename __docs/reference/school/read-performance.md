@@ -106,6 +106,50 @@ a read that arrives **after** new evidence from joining work that started
 (one board refresh asks the same question five times) without holding
 anything.*
 
+**One session listing per cold read.** A session listing stats every session
+file in the household (the learner is inside each file, so there is no
+cheaper "what changed" check), and a cold preview lists three times one after
+another (projection, offers, makeup). Inside one cold read scope (the
+`AsyncLocalStorage` scope the cold-stages timer opens) the session store now
+does the household scan once and answers the scope's later listings from it
+(`readStages.scopeMemo()`, `YamlWorkSessionDatastore`). Each listing still gets
+its own copies. What keeps it correct:
+
+- **An append through the store is seen by the next listing**, even inside the
+  same scope: the kept scan is filed under the store's write count, and every
+  append moves it.
+- **The memo dies with the scope.** The next read, and any work a scope left
+  running after it settled, scans again, so another process's edit (a CLI, a
+  hand edit, a sync) is seen by the next read that starts after it. A scope
+  reuses its scan for at most 10 s, so a scope that runs long still rescans.
+- **Reads outside a scope never use it.** The day-complete gate, the piano
+  lesson gate, scans and the economy's own session reads list outside any
+  scope, so every one of their listings stats every file, exactly as before.
+  They also never **join** work
+  a scope started: `GetLearnerDayCompletion` and `PlanProjection` share
+  in-flight work only between callers that are both inside a scope or both
+  outside one. A gate read therefore lists the disk itself, and sees an
+  in-place edit by any process at once.
+- **Payouts read the term grid**, and each term-grid day is computed in its
+  own `term-day` scope, so that day's listings share one scan: a replay that
+  starts after an edit sees it, an append through the store is seen inside
+  it. The grid then holds today's and yesterday's rows up to 15 minutes
+  (above), a far longer hold than any scope.
+
+Measured on 840 synthetic session files, a preview-shaped read (three
+listings in one scope), warm parse cache, loaded host: 2,520 stats and
+p50 33 ms per preview before, 840 stats and p50 10 ms after. The cold-stages
+line shows it as `sessions.scan` (scans done, normally `n: 1`) and
+`sessions.scan.reused`.
+
+**Why not skip the stats altogether.** A cache keyed by each month folder's
+mtime would skip the per-file stats, but an append rewrites the file in place
+(`writeFile`), which does not move the folder's mtime, and the CLIs and hand
+edits write in place from other processes. A write-through index would see
+this process's writes but not theirs without a per-file check, and the gates
+must see an in-place edit at once. So a listing outside a scope still stats
+every file.
+
 Replayed **past-day** program statuses are the one thing at this layer that is
 kept after it settles. A weekly program re-asks each earlier weekday on every
 projection, and a Saturday build re-asks Monday to Friday for every catch-up
@@ -245,6 +289,12 @@ so every 5-minute board poll paid two replays per learner (1.4–2.3 s a read).
 7. **Measure before and after on the household's own files**, and check that
    the answers are identical cold, kept and recomputed (see the README's
    measurements).
+8. **Never open a cold read scope (`readStages.run`) around a gate or a
+   scan.** Inside a scope the session store answers repeated listings from the
+   scope's first scan; a gate must list the disk itself. A scope is one cold
+   compute (a board answer, one term-grid day), never a long-lived context. A
+   store that adds a scope memo keys it by its own writes, as the session
+   store does.
 
 ## Measured on the Portal
 
@@ -307,21 +357,20 @@ attempt listing above.
 
 ## Known limits
 
-- **A cold read still costs 0.5–0.9 s per learner** on a loaded host. Listings
-  still stat every session and token file, so the cost grows with history. A
-  true index (a per-learner session listing maintained on append) would remove
-  that; it is not built.
+- **A cold read still costs 0.5–0.9 s per learner** on a loaded host. A cold
+  read stats every session file once (no longer once per listing; see
+  [One session listing per cold read](#2-share-work-already-in-flight)), so
+  the cost still grows with history.
 - **The first reads after a deploy are cold**: the Portal reconnects within
   seconds and the warm-up starts a minute after boot (measured 2–3.8 s for the
   first board reads, 10.7 s for `/earnings/gems`; up to 7 s on 2026-12-01,
   before the piano attempt parse got ten times cheaper). With a deploy every
   hour or so, this is where most slow board reads come from.
-- **Session listings still stat every session file** (about 270), and a
-  preview lists three times one after another (projection, offers, makeup),
-  so it pays about 800 stats. A listing could skip the stats while the month
-  folders are unchanged, but the same listings feed the day-complete gate and
-  payouts, which must see an in-place edit at once; that needs a real index
-  maintained on append, not a shortcut.
+- **Every session listing outside a cold read scope stats every session
+  file** (about 270 in the household): the gates, scans and payouts, which must
+  see an in-place edit at once. A cold read pays that once, not three times.
+  Removing it altogether needs every writer, the CLIs included, to go through
+  one index or to write by rename; see "Why not skip the stats altogether".
 - **A 2.1 s event-loop stall** was logged at the 4 a.m. rollover on
   2026-12-01 and is not yet explained.
 - **Hand edits and synced files** (`school.yml`, curriculum) are seen by the
@@ -366,7 +415,9 @@ the same learner. Stage names:
 `status.<launcherId>` (each launcher status call, including weekly and Saturday
 fold replays), `curriculum.load` (only when the curriculum cache was cold),
 `teacher-day.sessions`, `teacher-day.events`, `teacher-day.holds`,
-`teacher-day.activities`, `agenda.build`, `agenda.tokens` (a real build's
+`teacher-day.activities`, `sessions.scan` (a household session scan done
+inside the scope), `sessions.scan.reused` (a listing answered from it),
+`agenda.build`, `agenda.tokens` (a real build's
 live access-code walk; a preview has none) and `agenda.render`. Stages can nest
 (`agenda.build` contains the projection stages), so do not add them up.
 

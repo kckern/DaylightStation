@@ -322,7 +322,12 @@ export class PlanProjection {
       && historyUntil == null && day == null;
     // The event names are part of the key: two surfaces sharing one fan-out
     // must not have one of them log a plan error under the other's name.
-    const key = `${learnerId}|${attested}|${exceptions}|${assignedPrograms}|${planErrorEvent}|${launcherFailedEvent}`;
+    // So is whether the caller is inside a cold read scope. A scoped fan-out
+    // may answer its session listing from the scope's first scan (the session
+    // store's scope memo); a read outside any scope — the day-complete gate,
+    // payouts — must list the disk itself, so it never joins one.
+    const scoped = this.#stages.scopeMemo?.() != null;
+    const key = `${scoped ? 'scoped' : 'unscoped'}|${learnerId}|${attested}|${exceptions}|${assignedPrograms}|${planErrorEvent}|${launcherFailedEvent}`;
     if (shareable && this.#inflight.has(key)) return this.#inflight.get(key);
 
     const pending = this.#project({

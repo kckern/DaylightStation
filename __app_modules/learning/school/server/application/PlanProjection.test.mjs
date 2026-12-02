@@ -13,6 +13,7 @@ import { LiveHouseholdCalendar } from "./LiveHouseholdCalendar.mjs";
 import { describe, it, expect, vi } from 'vitest';
 import { PlanProjection } from "./PlanProjection.mjs";
 import { PastDayStatusMemo } from "./PastDayStatusMemo.mjs";
+import { createAsyncReadStageTimer } from "../adapters/observability/AsyncReadStageTimer.mjs";
 import { studyDayForInstant } from "../domain/studyDay.mjs";
 import { CurriculumAccess } from "./CurriculumAccess.mjs";
 import {
@@ -44,7 +45,7 @@ function build({
   curriculumExceptions = null,
   launchers = new Map(),
   logger = silentLogger,
-  remediationMaxRounds = null, logHolds = undefined,
+  remediationMaxRounds = null, logHolds = undefined, stages = undefined,
 } = {}) {
   const clock = fakeClock();
   const catalog = new FakeCatalog({
@@ -61,6 +62,7 @@ function build({
     curriculum, assignments, sessions, attestations, curriculumExceptions,
     launchers, clock: clock.now, logger, remediationMaxRounds,
     ...(logHolds === undefined ? {} : { logHolds }),
+    ...(stages === undefined ? {} : { stages }),
   });
   return { projection, clock, curriculum, catalog, sessions, assignments };
 }
@@ -195,6 +197,27 @@ describe('PlanProjection', () => {
     // session opens underneath it.
     await projection.project({ learnerId: LEARNER });
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('a read outside a cold read scope never joins one started inside a scope', async () => {
+    // A scope may answer its session listing from a scan it already did
+    // (YamlWorkSessionDatastore's scope memo). The day-complete gate and
+    // payouts read outside any scope and must list the disk themselves.
+    const stages = createAsyncReadStageTimer();
+    const { projection, sessions } = build({ stages });
+    const spy = vi.spyOn(sessions, 'listForLearner');
+    const scoped = stages.run({ read: 'day-read', learnerId: LEARNER }, () => projection.project({ learnerId: LEARNER }));
+    const unscoped = projection.project({ learnerId: LEARNER });
+    const [a, b] = await Promise.all([scoped, unscoped]);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(b).not.toBe(a);
+    // Two scoped reads still share, as do two unscoped ones.
+    const [c, d] = await Promise.all([
+      stages.run({ read: 'day-read', learnerId: LEARNER }, () => projection.project({ learnerId: LEARNER })),
+      stages.run({ read: 'day-read', learnerId: LEARNER }, () => projection.project({ learnerId: LEARNER })),
+    ]);
+    expect(c).toBe(d);
+    expect(spy).toHaveBeenCalledTimes(3);
   });
 
   it('refuses to be constructed without the reads it exists to share', () => {

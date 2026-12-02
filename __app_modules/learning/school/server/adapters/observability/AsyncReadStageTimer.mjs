@@ -77,6 +77,17 @@ export function createAsyncReadStageTimer({
       });
     },
 
+    // The live scope's memo, or null outside a scope (and in work a scope left
+    // running after it settled). Lets a store share one expensive read across
+    // the calls of ONE cold compute; it dies with the scope. What a store keys
+    // in it, and what makes an entry stale, is the store's to decide.
+    scopeMemo() {
+      const store = current();
+      if (!store) return null;
+      store.memo ??= new Map();
+      return store.memo;
+    },
+
     stage(name, fn) {
       const store = current();
       if (!store) return fn();

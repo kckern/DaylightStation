@@ -47,6 +47,7 @@
  */
 import { resolveDayCompletion } from "../domain/completion.mjs";
 import { PlanProjection } from "./PlanProjection.mjs";
+import { NO_READ_STAGES } from "./readStages.mjs";
 import { studyDayWindow, studyDayWindowForDate, studyDayMidpointMs } from "../domain/studyDay.mjs";
 
 /**
@@ -69,7 +70,7 @@ function compactSection(section) {
 export class GetLearnerDayCompletion {
   // No clock field: the instant this read is answered for is the projection's,
   // so there is only one of it.
-  #timezone; #planProjection;
+  #timezone; #planProjection; #stages;
   // `${learnerId}|${studyDay ?? ''}` -> { generation, promise }: a projection
   // in flight. The status board asks for one learner's teacher day, term grid
   // and agenda at once, and each used to run this same projection (seconds
@@ -88,12 +89,16 @@ export class GetLearnerDayCompletion {
     // does not mean sharing the recipe: the flags in `execute` below are what
     // makes this read what it has always been.
     planProjection = null,
+    // The read stage timer (readStages.mjs), only to tell whether a caller is
+    // inside a cold read scope; see `execute`.
+    stages = NO_READ_STAGES,
     logger = console,
   } = {}) {
     if (!curriculum || !assignments || !sessions) {
       throw new Error('GetLearnerDayCompletion requires curriculum, assignments and sessions');
     }
     this.#timezone = timezone;
+    this.#stages = stages;
     this.#planProjection = planProjection ?? new PlanProjection({
       curriculum, assignments, sessions, launchers, timezone, clock,
       planErrorEvent: 'school.completion.plan-errors',
@@ -128,7 +133,12 @@ export class GetLearnerDayCompletion {
     if (typeof learnerId !== 'string' || !learnerId.trim()) {
       throw new Error('GetLearnerDayCompletion requires learnerId');
     }
-    const key = `${learnerId}|${studyDay ?? ''}`;
+    // A read outside any cold read scope (the day-complete gate, payouts)
+    // never joins one started inside a scope: a scoped projection may answer
+    // its session listing from the scope's first scan (the session store's
+    // scope memo), and the gate must list the disk itself.
+    const scoped = this.#stages.scopeMemo?.() != null;
+    const key = `${learnerId}|${studyDay ?? ''}|${scoped ? 'scoped' : 'unscoped'}`;
     const generation = this.#generation.get(learnerId) ?? 0;
     let entry = this.#inflight.get(key);
     if (!entry || entry.generation !== generation) {
