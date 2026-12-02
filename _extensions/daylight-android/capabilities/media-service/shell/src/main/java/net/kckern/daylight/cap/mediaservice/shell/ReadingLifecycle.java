@@ -20,4 +20,22 @@ final class ReadingLifecycle {
         if (playing) return true;
         return pausedAtMs >= 0 && now - pausedAtMs < AFTER_PAUSE_MS;
     }
+
+    /**
+     * The one screen-on decision for Now playing: {@code videoKeeps} is
+     * {@link VideoLifecycle#keepsScreenOn}'s answer, the rest is {@link #keepsScreenOn}'s. Either
+     * keeps the screen on; neither undoes the other (a talk's picture over its text is both).
+     */
+    static boolean screenOn(boolean videoKeeps, boolean textInView, boolean playing, long pausedAtMs, long now) {
+        return videoKeeps || keepsScreenOn(textInView, playing, pausedAtMs, now);
+    }
+
+    /**
+     * The pause moment after this check: -1 while playing, {@code now} on the edge from playing to
+     * not, otherwise unchanged (still paused, or never seen playing: no moment to count from).
+     */
+    static long pausedAt(boolean wasPlaying, boolean playing, long pausedAtMs, long now) {
+        if (playing) return -1;
+        return wasPlaying ? now : pausedAtMs;
+    }
 }

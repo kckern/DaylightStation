@@ -43,6 +43,8 @@ final class TextStage {
     /** On an item change the old text stays this long for a warm answer to replace it in one frame, before Loading shows. */
     static final long LOADING_GRACE_MS = 120;
     static final long FADE_MS = 150;
+    /** The resume line stays this long under the header (spec 5.9). */
+    static final long RESUME_LINE_MS = 4_000;
 
     /** {@code text.route-missing} is said once per process. */
     private static volatile boolean routeMissingSaid;
@@ -263,6 +265,48 @@ final class TextStage {
             return TextPrefs.word("talk".equals(kind) ? TextPrefs.Stage.READ : TextPrefs.Stage.TEXT);
         }
 
+        /** A start this far in, or more, is a resume; less is the beginning (the landing frame can be a moment late). */
+        static final long RESUME_FLOOR_MS = 2_000;
+
+        /**
+         * Whether an item that started at {@code startPositionMs} (home's resume position, as the
+         * player had it when the start landed) opens with the resume line. Hymns are not resumable
+         * on home and start at the beginning (spec 5.9).
+         */
+        static boolean resumes(String kind, long startPositionMs) {
+            String k = TextFields.kind(kind);
+            return !k.isEmpty() && !"hymn".equals(k) && startPositionMs >= RESUME_FLOOR_MS;
+        }
+
+        /** The block marked at {@code positionMs} (as the view marks it); -1 in the lead-in, with no timing or no duration. */
+        static int resumeBlock(long[] starts, long durationMs, long positionMs) {
+            if (starts == null || durationMs <= 0) return -1;
+            return TextTiming.marks(starts, durationMs).indexAt(positionMs);
+        }
+
+        /** The resume line: "Resumed at verse 14" when measured and no anchor here moved it, else "near". Null for no block. */
+        static String resumeWords(TextModel m, int block, boolean localAnchors) {
+            String name = m == null ? null : m.blockName(block);
+            if (name == null) return null;
+            return TextWords.resumed(name, localAnchors ? TextModel.Source.ANCHORED : m.source);
+        }
+
+        /** Whole hours since the item last played (wall clock, epoch ms); -1 when the time is not known (left out). */
+        static long awayHours(long lastPlayedAtMs, long nowMs) {
+            if (lastPlayedAtMs <= 0) return -1;
+            return Math.max(0, nowMs - lastPlayedAtMs) / 3_600_000L;
+        }
+
+        /**
+         * The stage the first item opens on after Now playing was recreated (the process was
+         * stopped, or the system rebuilt the screen): the text when the text stage was up and the
+         * item is a text item, whatever the kind's saved choice; otherwise as any open.
+         */
+        static Open reopening(String kind, String saved, boolean textWasUp) {
+            if (TextFields.kind(kind).isEmpty()) return Open.COVER;
+            return textWasUp ? Open.TEXT : opening(kind, saved, false);
+        }
+
         /** Whether the text is asked: a text item that opened or changed, never the same item again. */
         static boolean asks(String id, String previous, String kind) {
             return id != null && !id.isEmpty() && !id.equals(previous) && !TextFields.kind(kind).isEmpty();
@@ -314,6 +358,8 @@ final class TextStage {
     private final LinearLayout root;
     private final LinearLayout header;
     private final TextView headTitle, headBy;
+    /** "Resumed near verse 14", for 4 s after a resume (spec 5.9); kept in two panes, where the header is not. */
+    private final TextView resumeLine;
     private final ReadingView reading;
     private final FrameLayout framed;
     private final CompactTransport transport;
@@ -332,6 +378,10 @@ final class TextStage {
     private int step;
     private final Runnable giveUp = this::onGiveUp;
     private final Runnable showLoading = this::loadingAfterGrace;
+    private final Runnable hideResume = this::resumeLineGone;
+    /** The position this item started at when it is a resume (Rules.resumes), else -1; decided once, when the text is first placed. */
+    private long resumeFromMs = -1;
+    private boolean resumeDecided;
 
     TextStage(Activity a, Host host, CompactTransport.Host controls) {
         this.activity = a;
@@ -354,6 +404,13 @@ final class TextStage {
         header.addView(headTitle);
         header.addView(headBy);
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        resumeLine = new TextView(a);
+        resumeLine.setSingleLine(true);
+        resumeLine.setEllipsize(TextUtils.TruncateAt.END);
+        resumeLine.setPadding(0, 0, 0, dp(6));
+        resumeLine.setVisibility(View.GONE);
+        resumeLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        root.addView(resumeLine, new LinearLayout.LayoutParams(-1, -2));
 
         reading = new ReadingView(a);
         reading.setListener(new ReadingView.Listener() {
@@ -384,6 +441,9 @@ final class TextStage {
 
     String kind() { return kind; }
 
+    /** Where the drawn text came from (kept, warm, network; "" before an answer). */
+    String from() { return from; }
+
     Phase phase() { return phase; }
 
     boolean hasText() { return phase == Phase.TEXT && model != null; }
@@ -412,6 +472,7 @@ final class TextStage {
         reading.setAccent(cover);
         accented.style(headTitle, DaylightTheme.Type.TITLE, accented.ink, true);
         accented.style(headBy, DaylightTheme.Type.BODY, accented.inkMuted, false);
+        accented.style(resumeLine, DaylightTheme.Type.LABEL, accented.inkMuted, false);
         transport.setTheme(accented);
     }
 
@@ -434,7 +495,17 @@ final class TextStage {
      * so a warm answer replaces the old text in one frame.
      */
     void open(String itemId, String itemKind, long now) {
+        open(itemId, itemKind, now, -1);
+    }
+
+    /**
+     * {@link #open}, for an item that a tap started at {@code startPositionMs} (home's resume
+     * position as the player had it when the start landed; -1 when it was not started here):
+     * a resume opens the text at that block with the resume line (spec 5.9).
+     */
+    void open(String itemId, String itemKind, long now, long startPositionMs) {
         cancelTimers();
+        hideResumeLine();
         startingKey = "";
         id = itemId == null ? "" : itemId;
         kind = TextFields.kind(itemKind);
@@ -449,6 +520,8 @@ final class TextStage {
         openedAt = now;
         lastPositionMs = 0;
         lastDurationMs = 0;
+        resumeDecided = false;
+        resumeFromMs = Rules.resumes(kind, startPositionMs) ? startPositionMs : -1;
         transport.setHymn("hymn".equals(kind));
         if (kind.isEmpty() || id.isEmpty()) {
             phase = Phase.NONE;
@@ -476,6 +549,9 @@ final class TextStage {
         if (key.equals(startingKey)) return;
         startingKey = key;
         cancelTimers();
+        hideResumeLine();
+        resumeFromMs = -1;
+        resumeDecided = false;
         id = "";
         kind = TextFields.kind(itemKind);
         phase = Phase.LOADING;
@@ -494,6 +570,7 @@ final class TextStage {
     /** The screen is going: no timer may fire (a closed Now playing never says the text failed). */
     void release() {
         cancelTimers();
+        hideResumeLine();
         startingKey = "";
     }
 
@@ -574,7 +651,7 @@ final class TextStage {
         from = answeredFrom == null ? "" : answeredFrom;
         phase = Phase.TEXT;
         reading.setText(m, step);
-        // already at the block for the current position, no glide
+        // already at the block for the current position (a resume's block), no glide
         if (lastDurationMs > 0) place(lastPositionMs, lastDurationMs, false);
         if (fade) {
             framed.animate().cancel();
@@ -606,6 +683,8 @@ final class TextStage {
         lastDurationMs = durationMs;
         if (playing && soundAt < 0) soundAt = now;
         if (visible) place(positionMs, durationMs, playing);
+        // the text was not in view when it came (the cover is up): no resume line later
+        else if (hasText() && durationMs > 0) resumeDecided = true;
     }
 
     private void place(long positionMs, long durationMs, boolean animate) {
@@ -617,6 +696,34 @@ final class TextStage {
             marksFor = durationMs;
         }
         reading.setPosition(marks, positionMs, animate);
+        resumeOnce();
+    }
+
+    /**
+     * The resume line and {@code text.resume}, once per item, the first time the text is placed with
+     * a duration: the block it opened at, "Resumed near verse 14" for 4 s. awayHours is left out (no
+     * answer carries the item's last-played time yet).
+     */
+    private void resumeOnce() {
+        if (resumeDecided || resumeFromMs < 0 || !hasText() || lastDurationMs <= 0) return;
+        resumeDecided = true;
+        long at = lastPositionMs > 0 ? lastPositionMs : resumeFromMs;
+        int block = Rules.resumeBlock(starts, lastDurationMs, at);
+        String words = Rules.resumeWords(model, block, hasLocalAnchors());
+        host.note("text.resume", "kind", kind, "timing", timingWord());
+        Log.i(TAG, "text resume at block " + block);
+        if (words == null) return;
+        resumeLine.setText(words);
+        resumeLine.setVisibility(View.VISIBLE);
+        resumeLine.removeCallbacks(hideResume);
+        resumeLine.postDelayed(hideResume, RESUME_LINE_MS);
+    }
+
+    private void resumeLineGone() { resumeLine.setVisibility(View.GONE); }
+
+    private void hideResumeLine() {
+        resumeLine.removeCallbacks(hideResume);
+        resumeLine.setVisibility(View.GONE);
     }
 
     /** The last position a tick gave for this item (what a tap's Undo and an anchor are measured from). */

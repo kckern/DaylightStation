@@ -130,4 +130,63 @@ public class TextStageRulesTest {
         assertTrue(queue.strip);
         assertTrue(QueueChrome.of(false, false, false).deck);
     }
+
+    // ---- B10: resume, recreate ----
+
+    @Test public void aStartPartWayInIsAResumeExceptForAHymn() {
+        assertTrue(TextStage.Rules.resumes("scripture", 61_000));
+        assertTrue(TextStage.Rules.resumes("talk", 600_000));
+        assertTrue(TextStage.Rules.resumes("poem", 12_000));
+        assertFalse("hymns start at the beginning", TextStage.Rules.resumes("hymn", 61_000));
+        assertFalse("not a text item", TextStage.Rules.resumes("", 61_000));
+        assertFalse("from the start", TextStage.Rules.resumes("scripture", 0));
+        assertFalse("unknown", TextStage.Rules.resumes("scripture", -1));
+        assertFalse("a landing frame a moment late is still the beginning",
+                TextStage.Rules.resumes("scripture", TextStage.Rules.RESUME_FLOOR_MS - 1));
+        assertTrue(TextStage.Rules.resumes("scripture", TextStage.Rules.RESUME_FLOOR_MS));
+    }
+
+    @Test public void resumeBlockIsTheBlockMarkedAtThatPosition() {
+        long[] starts = { -1, 0, 20_000, 40_000 };   // a heading, then three timed blocks
+        assertEquals(1, TextStage.Rules.resumeBlock(starts, 60_000, 5_000));
+        assertEquals(2, TextStage.Rules.resumeBlock(starts, 60_000, 25_000));
+        assertEquals(3, TextStage.Rules.resumeBlock(starts, 60_000, 59_000));
+        // the mark leads the sound a little, as the view's does
+        assertEquals(2, TextStage.Rules.resumeBlock(starts, 60_000, 20_000 - TextTiming.LEAD_MS));
+    }
+
+    @Test public void resumeBlockWithNothingToMark() {
+        assertEquals(-1, TextStage.Rules.resumeBlock(null, 60_000, 5_000));
+        assertEquals(-1, TextStage.Rules.resumeBlock(new long[] { -1, 10_000 }, 60_000, 2_000));   // the lead-in
+        assertEquals(-1, TextStage.Rules.resumeBlock(new long[] { 0, 10_000 }, 0, 2_000));         // no duration yet
+    }
+
+    @Test public void resumeLineNamesTheBlockInTheTimingsWords() throws Exception {
+        TextModel m = TextModel.parse(new JSONObject(TextModelTest.ALMA));
+        int verse = -1;
+        for (int i = 0; i < m.blocks.size(); i++) if (m.blockName(i) != null && m.blockName(i).startsWith("verse")) { verse = i; break; }
+        assertTrue(verse >= 0);
+        String name = m.blockName(verse);
+        assertEquals("Resumed near " + name, TextStage.Rules.resumeWords(m, verse, false));
+        assertNull("an untimed block has no line", TextStage.Rules.resumeWords(m, -1, false));
+        assertNull(TextStage.Rules.resumeWords(null, verse, false));
+    }
+
+    @Test public void awayHoursFromTheLastPlayedTime() {
+        long h = 3_600_000L;
+        assertEquals(-1, TextStage.Rules.awayHours(0, 100 * h));            // not known: left out
+        assertEquals(-1, TextStage.Rules.awayHours(-5, 100 * h));
+        assertEquals(30, TextStage.Rules.awayHours(70 * h, 100 * h));
+        assertEquals(0, TextStage.Rules.awayHours(100 * h - 60_000, 100 * h));
+        assertEquals(0, TextStage.Rules.awayHours(101 * h, 100 * h));       // a clock ahead: never negative
+    }
+
+    @Test public void aRecreateWithTheTextUpReopensTheText() {
+        assertEquals(TextStage.Open.TEXT, TextStage.Rules.reopening("scripture", "cover", true));
+        assertEquals(TextStage.Open.TEXT, TextStage.Rules.reopening("hymn", null, true));
+        assertEquals("not a text item: the cover", TextStage.Open.COVER, TextStage.Rules.reopening("", null, true));
+        // the text was not up: as any open
+        assertEquals(TextStage.Open.COVER, TextStage.Rules.reopening("scripture", "cover", false));
+        assertEquals(TextStage.Open.TEXT, TextStage.Rules.reopening("scripture", null, false));
+    }
 }

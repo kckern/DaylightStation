@@ -259,6 +259,29 @@ public class NowPlayingActivity extends Activity {
     private LyricsView lyricsView;
     /** The text stage of a text item (TextStage: header, the reading view, the compact transport). */
     private TextStage textStage;
+    /** The item a tap's start just landed on and the position it landed at (a resume when far enough in); null after loadDetail. */
+    private String landedId;
+    private long landedAtMs = -1;
+    /** Recreated with the text stage up (saved state): the first item opens on the text (TextStage.Rules.reopening). */
+    private boolean reopenText;
+    /** The text held across a recreate of this screen (not a process death): drawn again without asking home. */
+    private RetainedText retainedText;
+    /** When the item last stopped playing (elapsedRealtime), -1 while playing or never seen playing (ReadingLifecycle). */
+    private long pausedAtMs = -1;
+    private boolean wasPlaying;
+    /** The keep-screen-on flag as last set, so the tick sets the window only on a change (null: not set yet). */
+    private Boolean screenOnSet;
+
+    /** What a recreate keeps of the drawn text: the item, its text and where it came from, and the place in it. */
+    private static final class RetainedText {
+        final String id;
+        final TextModel model;
+        final String from;
+        final ReadingLayout.Anchor place;
+        RetainedText(String id, TextModel model, String from, ReadingLayout.Anchor place) {
+            this.id = id; this.model = model; this.from = from; this.place = place;
+        }
+    }
     /** In lyrics' slot for a text item: opens the text stage (an open book). */
     private ImageButton textButton;
     /** Right of the top bar, on the text stage only: the text size sheet. */
@@ -333,6 +356,8 @@ public class NowPlayingActivity extends Activity {
         timeDisplay = TrackDetail.TimeDisplay.of(prefs().getString("time", ""));
         ScreenShareHint.persistTo(new java.io.File(getFilesDir(), "share-hints.json"));
         buildViews();
+        Object kept = getLastNonConfigurationInstance();
+        if (kept instanceof RetainedText) retainedText = (RetainedText) kept;
         chooseInitialTarget(getIntent(), saved);
         // A start this screen was opened for runs once: not again on a rotation, a recreation
         // after the process was stopped, or a reopen from Recents.
@@ -455,9 +480,20 @@ public class NowPlayingActivity extends Activity {
         String s = saved.getString("stage", "");
         Stage want = Stage.ART;
         for (Stage st : Stage.values()) if (st.name().equals(s)) want = st;
+        // The text stage comes back as it was, Loading until the item is here, never the cover first
+        // (the text is drawn again from what this screen held, or asked again after a process death).
+        reopenText = want == Stage.TEXT;
+        if (reopenText) textStage.reading().setLoading(TextWords.LOADING);
         // Through setStage, so the stage's views (and the queue's strip) match it after a rotation.
         stage = Stage.ART;
         if (want != Stage.ART) setStage(want);
+    }
+
+    /** A recreate (not a process death) keeps the drawn text: it is not asked of home again. */
+    @Override public Object onRetainNonConfigurationInstance() {
+        if (textStage == null || !textStage.hasText()) return null;
+        return new RetainedText(textStage.id(), textStage.model(), textStage.from(),
+                stage == Stage.TEXT ? textStage.reading().anchor() : null);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -1118,12 +1154,15 @@ public class NowPlayingActivity extends Activity {
     /** A rotation does not recreate this screen (the manifest says so): the layout follows, and the theme if the system's changed. */
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // The text reflows: back to the same block and the same fraction into it, not the same pixel (a following view goes to the mark).
+        ReadingLayout.Anchor place = stage == Stage.TEXT && textStage.hasText() ? textStage.reading().anchor() : null;
         base = DaylightTheme.of(this);
         theme = base.withAccent(coverAccent);
         applyTheme();
         note("player.configuration", "landscape", isLandscape());
         applyLayout();
         applyPanes();
+        if (place != null) textStage.reading().restore(place);
         render();
     }
 
@@ -1534,7 +1573,13 @@ public class NowPlayingActivity extends Activity {
     /** The screen stays awake while a video plays in view (in front or in the small window), and sleeps otherwise. */
     private void updateKeepScreenOn() {
         boolean inView = started && (resumedNow || inPip);
-        boolean on = VideoLifecycle.keepsScreenOn(active(controller), videoStage.state() != VideoStage.State.HIDDEN, inView);
+        boolean playing = active(controller);
+        boolean video = VideoLifecycle.keepsScreenOn(playing, videoStage.state() != VideoStage.State.HIDDEN, inView);
+        // The text in view and playing, and a minute after a pause (ReadingLifecycle; spec 5.10): one decision with the video's.
+        boolean textInView = stage == Stage.TEXT && started && resumedNow && !inPip;
+        boolean on = ReadingLifecycle.screenOn(video, textInView, playing, pausedAtMs, SystemClock.elapsedRealtime());
+        if (screenOnSet != null && screenOnSet == on) return;
+        screenOnSet = on;
         if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -2223,6 +2268,9 @@ public class NowPlayingActivity extends Activity {
         notePrevious(c);
         if (starting != null && hasItem && !starting.shareFailed() && startedNow(c, meta) && screenShareMayLand(c, nowMs)) {
             note("player.started", "ms", nowMs - starting.askedAt);
+            // Where the tapped item starts (home's resume position): a text item far enough in opens with the resume line.
+            landedId = c.getCurrentMediaItem() == null ? null : c.getCurrentMediaItem().mediaId;
+            landedAtMs = Math.max(0, c.getCurrentPosition());
             // The shared video has landed: its run is done (no replay on a recreation, no more polling).
             if (starting.isShare() && share != null) { share.onLanded(); main.removeCallbacks(sharePoll); }
             starting = null;
@@ -2411,8 +2459,11 @@ public class NowPlayingActivity extends Activity {
         // The lyrics stay up across a track change while the next track's are fetched; only "none" goes back to the cover.
         if (stage == Stage.LYRICS && ((lyrics.isEmpty() && !lyricsLoading) || !set.lyrics)) setStage(Stage.ART);
         // A non-text item after a text item (a Plex track in a mixed playlist): the cover, no snackbar (spec 5.8).
-        if (stage == Stage.TEXT && !textItem) setStage(Stage.ART);
-        if (!hasItem && stage != Stage.ART) setStage(Stage.ART);
+        // Recreated with the text up and the player not connected yet: the text stage waits (Loading) for its item.
+        boolean awaitingItem = reopenText && c == null;
+        if (reopenText && c != null && !hasItem) reopenText = false;
+        if (stage == Stage.TEXT && !textItem && !awaitingItem) setStage(Stage.ART);
+        if (!hasItem && stage != Stage.ART && !awaitingItem) setStage(Stage.ART);
 
         boolean pad = padHere();
         padToggle.setVisibility(pad ? View.VISIBLE : View.GONE);
@@ -2919,6 +2970,11 @@ public class NowPlayingActivity extends Activity {
         if (stage == Stage.LYRICS) lyricsView.setPosition(position);
         // The text's mark from the same clock (it never waits for a player report); paused, it stays put.
         textStage.tick(item, position, known ? duration : 0, c != null && c.isPlaying(), stage == Stage.TEXT, now);
+        // The pause moment the reading's screen-on minute counts from; the minute runs out on a paused tick (1 s).
+        boolean playingNow = active(c);
+        pausedAtMs = ReadingLifecycle.pausedAt(wasPlaying, playingNow, pausedAtMs, now);
+        wasPlaying = playingNow;
+        updateKeepScreenOn();
         if (stage == Stage.TEXT) textStage.transport().setProgress(position, known ? duration : 0, any ? clock(position) : "",
                 any && known ? timeDisplay.right(position, duration, c.getPlaybackParameters().speed) : "");
         renderChapters(position, known ? duration : 0, c == null ? 1f : c.getPlaybackParameters().speed);
@@ -2962,9 +3018,20 @@ public class NowPlayingActivity extends Activity {
         listedChapter = -1;
         // A text item's stage and its text (spec 5.6 to 5.8): asked now, with the rest, only on an open or a change.
         final boolean fromTextStage = advance && stage == Stage.TEXT;
-        textStage.open(id, textKind, SystemClock.elapsedRealtime());
+        long startAt = !id.isEmpty() && id.equals(landedId) ? landedAtMs : -1;
+        landedId = null;
+        landedAtMs = -1;
+        textStage.open(id, textKind, SystemClock.elapsedRealtime(), startAt);
         if (!id.isEmpty()) openTextStage(textKind, advance);
-        if (TextStage.Rules.asks(id, before, textKind)) askText(id, fromTextStage);
+        RetainedText held = retainedText;
+        retainedText = null;
+        if (held != null && held.id.equals(id) && !textKind.isEmpty()) {
+            // The same item across a recreate of this screen: its text again from memory, at the same place.
+            textStage.onAnswer(id, new TextStage.Answer(TextStage.Answer.Kind.TEXT, held.model, held.from, "", "", false, false),
+                    fromTextStage, 0, SystemClock.elapsedRealtime());
+            if (held.place != null) textStage.reading().restore(held.place);
+            Log.i(TAG, "now playing detail: text held across a recreate");
+        } else if (TextStage.Rules.asks(id, before, textKind)) askText(id, fromTextStage);
         if (id.isEmpty()) return;
         final String forId = id;
         final long started = SystemClock.elapsedRealtime();
@@ -3022,7 +3089,10 @@ public class NowPlayingActivity extends Activity {
     /** The stage a text item opens on (TextStage.Rules.opening); only ever from the cover to the text, or back. */
     private void openTextStage(String textKind, boolean advance) {
         String saved = textKind.isEmpty() ? null : getSharedPreferences(TextPrefs.PREFS, MODE_PRIVATE).getString(TextPrefs.stageKey(textKind), null);
-        switch (TextStage.Rules.opening(textKind, saved, advance)) {
+        boolean reopen = reopenText;
+        reopenText = false;
+        TextStage.Open open = reopen ? TextStage.Rules.reopening(textKind, saved, true) : TextStage.Rules.opening(textKind, saved, advance);
+        switch (open) {
             case TEXT:
                 if (stage == Stage.ART) setStage(Stage.TEXT);
                 break;
@@ -3376,6 +3446,7 @@ public class NowPlayingActivity extends Activity {
         }
         Log.i(TAG, "now playing stage " + s.name().toLowerCase(Locale.ROOT));
         note("player.stage", "to", s.name().toLowerCase(Locale.ROOT));
+        updateKeepScreenOn();
         render();
     }
 
