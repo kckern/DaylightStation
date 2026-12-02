@@ -351,6 +351,11 @@ volume's manifest default is searched, so a verse never comes back in five trans
 A hyphen between a word and a number ("abraham-1") is read as a space before the
 reference is parsed: `scripture-guide` backtracked for seconds on such text.
 
+Names (song titles and first lines, talk titles, speakers without their office title,
+poem titles and authors) match by whole words, the last word perhaps typed in part
+(`domain/text/nameMatch.mjs`): "in" does not find "The Morning Breaks", "elder" finds no
+speaker.
+
 `ReadalongAdapter.search` also searches poems by title and author (`readalong/poetry`,
 titles and authors cached until a poetry folder changes). Every result says how it
 matched in `metadata.match`: `{kind: 'reference', verse?, block?}` (a reference naming a
@@ -380,7 +385,8 @@ query). The index query has a 150 ms budget, past which it answers what it found
 Logged: `text.index.built {collections, entries, docs, words, ms, bytes}`, `text.search
 {words, hits, ms, indexMs, truncated}` (debug, never the query), `text.search.slow`.
 `RelevanceScoringService` passes any result carrying `metadata.match.kind` with that
-kind's rank (reference 3000, book 2400, heading/name 2200, phrase 900, words 700), so
+kind's rank (reference 3000, book 2400, heading 2200, name 1900 (below an exact title,
+above any partial title), phrase 900, words 700), so
 "john 3:16" is not dropped against the title "John 3".
 An item matched two ways (a chapter by its heading and by a verse's words) is one row in
 `ContentQueryService.search`: the best-ranked match is kept.

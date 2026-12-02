@@ -15,6 +15,7 @@ import {
 import { PlayableItem } from "../../../domain/capabilities/Playable.mjs";
 import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { stanzaBlocks } from "../../../domain/text/textBlocks.mjs";
+import { foldWords, nameMatches } from "../../../domain/text/nameMatch.mjs";
 import { mapBounded } from "../../boundedMap.mjs";
 
 /** Reads a media file's length in seconds (0 when it cannot be read). */
@@ -42,17 +43,6 @@ const SINGALONG_COLLECTION_TITLES = {
 // are kept until the index is rebuilt. Reused this long; an older index is
 // served while the next one builds. Songs added on disk show up within it.
 const SEARCH_INDEX_TTL_MS = 10 * 60 * 1000;
-
-/** Lowercase, "&" as "and", apostrophes dropped, other punctuation a space (as RelevanceScoringService folds). */
-function foldText(text) {
-  return String(text ?? '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/['‘’ʼ]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
 
 /** A song's first line: the first line of its first stanza. */
 function firstLine(verses) {
@@ -384,8 +374,8 @@ export class SingalongAdapter {
    * sends `hymn`: the owner left Primary and sacred songs out of the phone's search;
    * the `primary:` / `hymn:` prefix aliases send theirs) or `collection`. A song matches by title,
    * by its first line, or by number when the whole query is the number ("5", "hymn 5");
-   * a number is never matched inside a longer one. Titles and lines are compared folded
-   * ("&" as "and", apostrophes dropped). Every result carries `metadata.match = {kind:
+   * a number is never matched inside a longer one. Titles and lines match by whole
+   * words, the last perhaps typed in part (nameMatches; "&" as "and", apostrophes dropped). Every result carries `metadata.match = {kind:
    * 'name'}`. Empty text lists the collection, as before.
    * @param {Object} query - Search query
    * @param {string} query.text - Text to search for
@@ -399,16 +389,16 @@ export class SingalongAdapter {
     const numberQuery = /^(hymn\s+)?(\d+)$/i.exec(String(text || '').trim());
     // "hymn 5" names the hymn collection; a bare "5" is number 5 wherever it is.
     const collection = query['singalong.collection'] || query.collection || (numberQuery?.[1] ? 'hymn' : null);
-    const folded = foldText(text);
+    const tokens = foldWords(text);
     const wanted = numberQuery ? String(Number(numberQuery[2])) : null;
     const items = [];
 
     const index = await this._searchIndex();
     for (const entry of index.entries) {
       if (collection && entry.collection !== collection) continue;
-      const matched = !folded
+      const matched = !tokens.length
         || (wanted != null ? String(Number(entry.number)) === wanted
-          : (entry.titleFolded.includes(folded) || entry.firstLineFolded.includes(folded)));
+          : (nameMatches(entry.titleWords, tokens) || nameMatches(entry.firstLineWords, tokens)));
       if (!matched) continue;
 
       const item = await this._indexedItem(index, entry);
@@ -577,8 +567,8 @@ export class SingalongAdapter {
           file: songs[i].file,
           title: String(title),
           titleLower: String(title).toLowerCase(),
-          titleFolded: foldText(title),
-          firstLineFolded: foldText(firstLine(metadata[i]?.verses)),
+          titleWords: foldWords(title),
+          firstLineWords: foldWords(firstLine(metadata[i]?.verses)),
         });
       });
     }

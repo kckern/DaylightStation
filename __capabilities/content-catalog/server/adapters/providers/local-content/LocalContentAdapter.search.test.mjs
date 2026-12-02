@@ -24,7 +24,7 @@ beforeAll(() => {
   const conf = path.join(content, 'readalong/talks/ldsgc/ldsgc202510');
   write(path.join(conf, '11.yaml'), 'title: Sustaining of General Authorities, Area Seventies, and General Officers\nspeaker: By President Dallin H. Oaks\ncontent: [p]\n');
   write(path.join(conf, '12.yaml'), 'title: Blessed Are the Peacemakers\nspeaker: By Elder Gary E. Stevenson • Of the Quorum of the Twelve Apostles\nduration: 780\ncontent: [Peacemaking in our communities.]\n');
-  write(path.join(conf, '13.yaml'), 'title: Peace in Christ\nspeaker: By Sister A\nduration: 600\ncontent: [p]\n');
+  write(path.join(conf, '13.yaml'), 'title: Peace in Christ\nspeaker: By Sister Ana Reyes\nduration: 600\ncontent: [p]\n');
   write(path.join(content, 'readalong/talks/ldsgc/ldsgc202504/21.yaml'), 'title: Hearts Knit Together\nspeaker: By Elder Gary E. Stevenson\nduration: 700\ncontent: [p]\n');
   const media = path.join(root, 'media/video/readalong/talks/ldsgc/ldsgc202510');
   for (const n of ['11', '12', '13']) write(path.join(media, `${n}.mp4`), 'x');
@@ -67,8 +67,20 @@ describe('LocalContentAdapter.search: talks', () => {
     expect(items.slice(1).every(i => i.metadata.match.field === 'speaker')).toBe(true);
   });
 
+  it('an office title is no speaker: "elder", "sister", "president" match no talk by its speaker', async () => {
+    expect(await search('elder')).toEqual([]);
+    expect(await search('sister')).toEqual([]);
+    expect(await search('president')).toEqual([]);
+  });
+
+  it('a title matches by whole words, the last perhaps in part', async () => {
+    expect((await search('peace in')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
+    expect((await search('peace')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/12', 'talk:ldsgc/ldsgc202510/13']);
+    expect((await search('eacemakers')).map(i => i.id)).toEqual([]);
+  });
+
   it('one talk by the speaker: no speaker row', async () => {
-    expect((await search('sister a')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
+    expect((await search('ana reyes')).map(i => i.id)).toEqual(['talk:ldsgc/ldsgc202510/13']);
   });
 
   it('leaves out a non-talk (P3)', async () => {

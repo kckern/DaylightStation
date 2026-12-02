@@ -44,3 +44,17 @@ describe('RelevanceScoringService: results that say how they matched', () => {
     expect(RelevanceScoringService.score(id, 'x')).toBe(10000);
   });
 });
+
+describe('RelevanceScoringService: a name match against an exact title', () => {
+  it('ranks an exact title above a name match, and a name match above a partial title', () => {
+    const exactPlex = RelevanceScoringService.score({ title: 'High on the Mountain Top', metadata: {} }, 'high on the mountain top');
+    const hymn = RelevanceScoringService.score(withMatch('High on the Mountain Top', { kind: 'name' }), 'high on the mountain top');
+    const partialPlex = RelevanceScoringService.score({ title: 'High on the Mountain Top (Live in Concert)', metadata: {} }, 'high on the mountain top');
+    expect(exactPlex).toBeGreaterThan(hymn);
+    expect(hymn).toBeGreaterThan(partialPlex);
+  });
+
+  it('a name match passes the relevance floor whatever its title', () => {
+    expect(RelevanceScoringService.matches(withMatch('Gary E. Stevenson', { kind: 'name', field: 'speaker' }), 'stevenson talks')).toBe(true);
+  });
+});

@@ -52,8 +52,9 @@ const CROSS_FIELD_FACTOR = 0.45;
  * by its words shares nothing with its chapter's title: scored by title they
  * would be dropped, the way "Snakes & Arrows" once was.
  *
- * A reference sits above an exact title (2000); a book, heading or name match
- * above an exact title too, since the adapter has already checked it; the two
+ * A reference sits above an exact title (2000), a book and a heading too; a name match
+ * (a song, talk, speaker or poem) sits just below an exact title and above any partial
+ * title match; the two
  * text kinds (phrase, then scattered words) sit below a name prefix (1600) so
  * names rank above text within a group (spec 10.4).
  * An unknown kind falls through to title scoring.
@@ -62,7 +63,8 @@ const MATCH_RANK = Object.freeze({
   reference: 3000,
   book: 2400,
   heading: 2200,
-  name: 2200,
+  // Below an exact title (2000), above every partial title match (at most ~1715).
+  name: 1900,
   phrase: 900,
   words: 700,
 });

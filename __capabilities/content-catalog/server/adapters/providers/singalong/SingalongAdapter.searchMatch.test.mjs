@@ -19,6 +19,7 @@ beforeAll(() => {
     fs.mkdirSync(path.join(root, 'data', coll), { recursive: true });
     fs.writeFileSync(path.join(root, 'data', coll, file), body);
   };
+  song('hymn', '0001-the-morning-breaks.yml', 'title: The Morning Breaks\nverses: [["The morning breaks, the shadows flee"]]\n');
   song('hymn', '0005-high-on-the-mountain-top.yml', 'title: High on the Mountain Top\nverses: [["High on the mountain top", "A banner is unfurled."]]\n');
   song('hymn', '0015-come-ye-children.yml', 'title: Come, Ye Children of the Lord\nverses: [["Come, ye children of the Lord"]]\n');
   song('hymn', '0050-zion.yml', 'title: Zion’s Song\nverses: [["Lo, the mighty God appearing"]]\n');
@@ -52,6 +53,13 @@ describe('SingalongAdapter.search: hymns, once each', () => {
   it('a title, typed with "and"/"&" or straight apostrophes, finds the hymn', async () => {
     expect(await ids('mountain')).toEqual(['singalong:hymn/5']);
     expect(await ids("zion's song")).toEqual(['singalong:hymn/50']);
+  });
+
+  it('whole words, the last one perhaps typed in part; never letters inside a word', async () => {
+    expect(await ids('in')).toEqual([]);
+    expect(await ids('mount')).toEqual(['singalong:hymn/5']);
+    expect(await ids('ountain')).toEqual([]);
+    expect(await ids('morning br')).toEqual(['singalong:hymn/1']);
   });
 
   it('a first line finds the hymn', async () => {

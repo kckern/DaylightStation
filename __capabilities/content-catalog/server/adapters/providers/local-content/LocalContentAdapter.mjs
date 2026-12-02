@@ -8,6 +8,7 @@ import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
 import { talkByline } from "../../../domain/text/textBlocks.mjs";
 import { speakerName, speakerSlug } from "../../../domain/text/speakers.mjs";
+import { foldWords, nameMatches } from "../../../domain/text/nameMatch.mjs";
 import { conferenceTitle } from "../../../domain/text/conferenceNames.mjs";
 import { ItemSelectionService } from "../../../domain/services/ItemSelectionService.mjs";
 import { InfrastructureError } from '#system/utils/errors/index.mjs';
@@ -28,33 +29,6 @@ import {
 
 // Threshold for considering an item "watched" (90%)
 const WATCHED_THRESHOLD = 90;
-
-/** Text folded into words: lowercase, "&" as "and", apostrophes dropped, other punctuation a space. */
-function foldWords(text) {
-  return String(text ?? '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/['‘’ʼ“”"]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-    .split(' ')
-    .filter(Boolean);
-}
-
-/**
- * A talk's title or byline matches the query: the folded query appears in it as typed
- * ("peacemak"), or every query word is a word of it, the last perhaps typed in part
- * ("gary stevenson" against "Elder Gary E. Stevenson").
- * @param {string} field
- * @param {string[]} query - folded query words
- */
-function talkNameMatches(field, query) {
-  const words = foldWords(field);
-  if (!words.length) return false;
-  if (words.join(' ').includes(query.join(' '))) return true;
-  return query.every((token, i) => words.includes(token)
-    || (i === query.length - 1 && token.length >= 2 && words.some(w => w.startsWith(token))));
-}
 
 /**
  * A talk as a search row (spec 10.2): the cleaned speaker as its second line (the item's
@@ -1592,8 +1566,9 @@ export class LocalContentAdapter {
           if (isNonTalkTitle(metadata.title)) continue;
 
           const { byline } = talkByline(metadata.speaker);
-          const field = talkNameMatches(metadata.title, query) ? 'title'
-            : (talkNameMatches(byline, query) ? 'speaker' : null);
+          // A speaker matches by name only: "elder" or "sister" is an office, no one's name.
+          const field = nameMatches(foldWords(metadata.title), query) ? 'title'
+            : (nameMatches(foldWords(speakerName(metadata.speaker)), query) ? 'speaker' : null);
           if (field) matches.push({ talkPath, field, speaker: byline });
         }
       };

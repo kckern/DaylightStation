@@ -23,6 +23,7 @@ import { textMetadata } from "../../../domain/text/textMetadata.mjs";
 import { isNonTalkTitle } from "../../../domain/text/textIds.mjs";
 import { scriptureBlocks, talkBlocks, stanzaBlocks } from "../../../domain/text/textBlocks.mjs";
 import { bookTitle } from "../../../domain/text/scriptureBooks.mjs";
+import { foldWords, nameMatches } from "../../../domain/text/nameMatch.mjs";
 import { generateReference } from 'scripture-guide';
 
 /**
@@ -62,28 +63,6 @@ const NON_ITEM_FILES = new Set(['manifest', 'index']);
  */
 function isContentFolder(name) {
   return !name.startsWith('.') && !name.startsWith('_') && name !== 'node_modules' && name !== 'manifest';
-}
-
-/**
- * A search query or a name folded into words: lowercase, "&" as "and", apostrophes and
- * quotes dropped, other punctuation a space (the folding RelevanceScoringService uses).
- */
-function foldWords(text) {
-  return String(text ?? '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/['‘’ʼ“”"]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-    .split(' ')
-    .filter(Boolean);
-}
-
-/** Every query word is a word of the name; the last may be the start of one (typeahead, 2+ letters). */
-function wordsMatch(words, tokens) {
-  if (!words.length) return false;
-  return tokens.every((token, i) => words.includes(token)
-    || (i === tokens.length - 1 && token.length >= 2 && words.some(w => w.startsWith(token))));
 }
 
 /** The item with `metadata.match` added. */
@@ -1126,8 +1105,8 @@ export class ReadalongAdapter {
     if (!tokens.length) return [];
     const hits = [];
     for (const poem of this._poemNames()) {
-      const inTitle = wordsMatch(poem.titleWords, tokens);
-      if (inTitle || wordsMatch(poem.allWords, tokens)) hits.push({ poem, rank: inTitle ? 0 : 1 });
+      const inTitle = nameMatches(poem.titleWords, tokens);
+      if (inTitle || nameMatches(poem.allWords, tokens)) hits.push({ poem, rank: inTitle ? 0 : 1 });
     }
     hits.sort((a, b) => a.rank - b.rank);
     const items = await Promise.all(hits.slice(0, take).map(async ({ poem }) => {
