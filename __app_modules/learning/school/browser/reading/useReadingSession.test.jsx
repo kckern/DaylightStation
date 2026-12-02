@@ -558,6 +558,62 @@ describe('useReadingSession — adopting a story that has not started yet (2026-
   });
 });
 
+describe('useReadingSession — a hidden tab never answers an adoption (review 2026-12-01)', () => {
+  // A background browser tab registered as the TV's device hears every
+  // adoption. It must neither take the story nor decline it ahead of the
+  // screen actually in the room.
+  const ADOPT = {
+    event: 'session-present', reason: 'adopt', location: 'livingroom', learnerId: 'kid1',
+    sessionId: 'rs_h', presentationId: 'rp_h', revision: 3, serverEpoch: 'reading_1',
+    adopt: { contentId: 'plex:621560', pickId: 'pick_h', studyDay: '2026-12-01', awaitPlaybackMs: 60_000 },
+  };
+  const proved = { ok: true, play: [{ contentId: 'plex:621561' }], positionSec: 4, trackContentId: 'plex:621561' };
+  let visibility = 'hidden';
+
+  beforeEach(() => {
+    h.handler = null;
+    stubFetch();
+    visibility = 'hidden';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  const mount = (resolveAdoption) => {
+    const played = [];
+    renderHook(() => useReadingSession({ location: 'livingroom', confirmMs: 1000, onPlay: (p) => played.push(p), resolveAdoption }));
+    return played;
+  };
+
+  it('a hidden tab that CAN prove the story neither ACKs nor plays it', async () => {
+    const played = mount(async () => proved);
+    await act(async () => { h.handler(ADOPT); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    expect(posted('/reading/session/ack')).toHaveLength(0);
+    expect(posted('/reading/session/adopt-decline')).toHaveLength(0);
+    expect(played).toHaveLength(0);
+  });
+
+  it('a hidden tab that cannot prove it never declines either', async () => {
+    mount(async () => ({ ok: false, reason: 'no-owner' }));
+    await act(async () => { h.handler({ ...ADOPT, adopt: { ...ADOPT.adopt, awaitPlaybackMs: undefined } }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    expect(posted('/reading/session/adopt-decline')).toHaveLength(0);
+    expect(posted('/reading/session/ack')).toHaveLength(0);
+  });
+
+  it('a tab that becomes visible inside the window answers normally', async () => {
+    const played = mount(async () => proved);
+    await act(async () => { h.handler(ADOPT); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(posted('/reading/session/ack')).toHaveLength(0);
+    visibility = 'visible';
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(posted('/reading/session/ack')).toHaveLength(1);
+    expect(played).toHaveLength(1);
+  });
+});
+
 describe('useReadingSession — one adoption per presentation', () => {
   beforeEach(() => {
     h.handler = null;

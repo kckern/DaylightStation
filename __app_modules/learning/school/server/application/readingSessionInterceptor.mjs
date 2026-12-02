@@ -61,7 +61,8 @@ export const ORPHAN_AWAIT_PLAYBACK_MS = 60_000;
 
 /**
  * The teardowns after which a book that dispatched unclaimed is adopted for
- * the learner who just lost the reader. ONE reason, on purpose:
+ * the learner who just lost the reader — the held book for the whole departure
+ * window, any other book only inside the reopen grace (see `#adoptOrphan`). ONE reason, on purpose:
  * `presentation-unacknowledged` means the child never SAW their launch card —
  * they are standing there, and re-tapping their book is the obvious recovery.
  * `timeout` is a child who left the prompt idle for two minutes; inside the
@@ -467,6 +468,14 @@ export class ReadingSessionInterceptor {
       });
       if (!ORPHAN_ADOPTABLE_CLOSE_REASONS.has(departed.reason)) return skip('close-not-adoptable');
       if (!learnerId) return skip('no-learner');
+      // HOW SURE ARE WE THIS BOOK IS THEIRS? If the lost session was holding a
+      // book, only that same book is — for the whole departure window (the
+      // field case re-tapped it). With nothing held, the book could be anyone's,
+      // so only the reopen grace's flight time applies: `recentlyClosed` is the
+      // same record read through that shorter window.
+      const heldContentId = departed.session?.heldPick?.contentId ?? null;
+      if (heldContentId && heldContentId !== contentId) return skip('different-book', { heldContentId });
+      if (!heldContentId && !this.#sessions.recentlyClosed?.(location)) return skip('outside-grace');
       const repeat = await this.#repeatOf(learnerId, contentId);
       if (repeat) return skip('read-recently', { lastReadOn: repeat.lastReadOn ?? null });
       // A card may have opened a session while the repeat check was out.

@@ -456,6 +456,13 @@ describe('reading-session — a cold TV gets long enough to paint (2026-09-30)',
     }));
     expect(alertAdult).not.toHaveBeenCalled();
     expect(r.sent.some((e) => e.payload?.event === 'session-close')).toBe(false);
+    // The extension re-foregrounds the reader once: initial wake, the first
+    // replay's re-foreground, and the extension's.
+    expect(r.woke).toEqual([
+      { target: 'livingroom-tv', location: 'livingroom' },
+      { target: 'livingroom-tv', location: 'livingroom', prepareOnly: true },
+      { target: 'livingroom-tv', location: 'livingroom', prepareOnly: true },
+    ]);
   });
 
   it('the extension is spent once: a held book still closes unseen after budget + extension', async () => {

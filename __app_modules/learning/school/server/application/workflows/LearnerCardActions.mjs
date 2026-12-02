@@ -533,6 +533,11 @@ export function makeReadingSessionHandler({
               presentationId: presentation.presentationId, reason: 'book-held',
               heldContentId: held.contentId ?? null, extensionMs: heldBookExtensionMs, attempts,
             });
+            // One more re-foreground for the extension: the screen the first
+            // budget could not reach may have been asleep through it.
+            try { await wakeScreen?.({ target, location, prepareOnly: true }); } catch (err) {
+              log('warn', 'school.reading.delivery-replay-wake-failed', { location, attempt: attempt + 1, extension: true, error: err?.message ?? String(err) });
+            }
           }
           // Re-foreground only as often as before the budget grew. A cold
           // WebView is not helped by `toForeground` every eight seconds, and

@@ -55,8 +55,9 @@ function rig({ scheduler = PASS_THROUGH, repeatCheck = async () => ({ refuse: fa
   return {
     sessions, interceptor, sent, lines,
     tick: (ms) => { state.now += ms; },
-    departs: (reason, learnerId = 'kid1') => {
-      sessions.open({ location: 'livingroom', learnerId, target: 'livingroom-tv' });
+    departs: (reason, learnerId = 'kid1', { held = null } = {}) => {
+      sessions.open({ location: 'livingroom', learnerId, target: 'livingroom-tv', state: held ? 'starting' : undefined });
+      if (held) sessions.holdBook('livingroom', { pickId: 'pick_held_1', learnerId, contentId: held });
       sessions.close('livingroom', { reason });
     },
     tapBook: (contentId = BOOK) => interceptor.claim({
@@ -177,6 +178,35 @@ describe('a book that plays just after a presentation timeout (2026-12-01)', () 
     expect(r.sessions.current('livingroom')?.pendingPresentation?.reason).toBe('adopt');
     // If the TV declines, this story ends unclaimed — and must still turn the room off.
     expect(r.interceptor.suppressEnd(book)).toBe(false);
+  });
+
+  it('the held book itself is adopted for the whole departure window — the field case held it at +27 s', async () => {
+    const r = rig();
+    r.departs('presentation-unacknowledged', 'kid1', { held: BOOK });
+    r.tick(100_000);
+    await r.tapBook(BOOK);
+    await settle();
+    expect(r.sessions.current('livingroom')?.pendingPresentation).toMatchObject({ reason: 'adopt', learnerId: 'kid1', adopt: { contentId: BOOK } });
+  });
+
+  it('when a book was held, a DIFFERENT book is not adopted — it may be someone else s', async () => {
+    const r = rig();
+    r.departs('presentation-unacknowledged', 'kid1', { held: BOOK });
+    r.tick(16_000);
+    await r.tapBook('plex:999001');
+    await settle();
+    expect(r.sessions.current('livingroom')).toBeNull();
+    expect(r.logged('school.reading.orphan-adoption-skipped')[0]?.data).toMatchObject({ reason: 'different-book', heldContentId: BOOK });
+  });
+
+  it('with no held book, only the 45 s reopen grace adopts', async () => {
+    const r = rig();
+    r.departs('presentation-unacknowledged');
+    r.tick(60_000);
+    await r.tapBook();
+    await settle();
+    expect(r.sessions.current('livingroom')).toBeNull();
+    expect(r.logged('school.reading.orphan-adoption-skipped')[0]?.data).toMatchObject({ reason: 'outside-grace' });
   });
 
   it('the unclaimed record is still noted, so a card can adopt the story if this offer fails', async () => {
