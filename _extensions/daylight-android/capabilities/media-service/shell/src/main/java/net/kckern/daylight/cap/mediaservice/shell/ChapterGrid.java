@@ -76,12 +76,6 @@ final class ChapterGrid {
         return level != null && level.has("started") ? level.optBoolean("started") : started(rows);
     }
 
-    /** What Resume plays: the summary's chapter (p:&lt;chapter&gt;|&lt;book&gt;: from it, the rest of the book after), else the book. */
-    static String resumeTarget(JSONObject level, String book) {
-        String id = level == null ? "" : level.optString("resumeId", "");
-        return id.startsWith("p:") ? id : book;
-    }
-
     /** What TalkBack reads for a cell: "Chapter 32, finished". */
     static String spoken(int number, State state) {
         return "Chapter " + number + (state == State.FINISHED ? ", finished" : state == State.STARTED ? ", in progress" : "");

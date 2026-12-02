@@ -256,44 +256,26 @@ final class BrowseTree {
     /**
      * What a whole text level holds, for a page that shows only part of it (readalong spec 8.2:
      * "150 chapters · 9 h 40 min", Resume or Play): {total: its playable rows, totalDurationSec,
-     * started: any row begun, resumeId?: where Resume plays from}. As Continue picks: the row in
-     * progress (begun, under 0.9 heard), else the first unfinished row after the last finished
-     * one; none when nothing is begun or everything is heard.
+     * started: any row begun}. Where Resume starts is home's to say (the queue's most recently
+     * heard part), so Resume plays the book itself.
      */
     static JSONObject textSummary(List<MediaNode> whole) {
         int total = 0;
         long seconds = 0;
         boolean started = false;
-        String inProgress = null;
-        int lastFinished = -1;
-        List<MediaNode> rows = new ArrayList<>();
         for (MediaNode n : whole) {
             if (!n.playable || n.facts == null) continue;
-            rows.add(n);
             total++;
             seconds += Math.max(0, n.facts.optLong("durationSec", 0));
             double p = n.facts.optDouble("progress", 0);
-            if (Double.isNaN(p) || p <= 0) continue;
-            started = true;
-            if (p >= TEXT_FINISHED_AT) lastFinished = rows.size() - 1;
-            else if (inProgress == null) inProgress = n.id;
-        }
-        String resume = inProgress;
-        if (resume == null && lastFinished >= 0) {
-            for (int i = lastFinished + 1; i < rows.size(); i++) {
-                if (rows.get(i).facts.optDouble("progress", 0) < TEXT_FINISHED_AT) { resume = rows.get(i).id; break; }
-            }
+            if (!Double.isNaN(p) && p > 0) started = true;
         }
         JSONObject out = new JSONObject();
         try {
             out.put("total", total).put("totalDurationSec", seconds).put("started", started);
-            if (resume != null) out.put("resumeId", resume);
         } catch (JSONException impossible) { }
         return out;
     }
-
-    /** Home's line for a heard item (backend-contract: progress 0.9 or more is finished). */
-    static final double TEXT_FINISHED_AT = 0.9;
 
     /**
      * One page of a whole text level, as every other level is paged: at most {@code pageSize}

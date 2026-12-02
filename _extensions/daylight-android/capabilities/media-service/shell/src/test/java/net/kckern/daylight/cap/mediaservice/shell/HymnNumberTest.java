@@ -43,4 +43,14 @@ public class HymnNumberTest {
         assertEquals("below the highest loaded: it is not there", -1, HymnNumber.find(gap, "4"));
         assertEquals("no More row: the whole list is here", -1, HymnNumber.find(hymns(1, 2, 3), "301"));
     }
+
+    @Test public void aNumberTypedWhileAPageIsOnItsWayIsKeptForWhenItLands() throws Exception {
+        // loadMore took the More row out of the list; the next page has not come yet.
+        List<JSONObject> inFlight = hymns(1, 2, 3);
+        assertEquals("without the flag it reads as no such hymn", -1, HymnNumber.find(inFlight, "301"));
+        assertEquals(HymnNumber.LOAD_MORE, HymnNumber.find(inFlight, "301", true));
+        assertEquals("one already loaded is found at once", 2, HymnNumber.find(inFlight, "3", true));
+        assertEquals("below the highest loaded: not there, loading or not", -1, HymnNumber.find(hymns(1, 2, 5), "4", true));
+        assertEquals(-1, HymnNumber.find(inFlight, "x", true));
+    }
 }

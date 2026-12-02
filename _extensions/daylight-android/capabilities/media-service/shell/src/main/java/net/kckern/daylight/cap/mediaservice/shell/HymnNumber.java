@@ -22,12 +22,20 @@ final class HymnNumber {
      * its row's index; {@link #LOAD_MORE} while it can only be on a later page (the rows end in
      * a More row and every hymn loaded is numbered lower); -1 when there is none.
      */
-    static int find(List<JSONObject> rows, String typed) {
+    static int find(List<JSONObject> rows, String typed) { return find(rows, typed, false); }
+
+    /**
+     * {@link #find} while a page may be on its way ({@code pageLoading}: its More row is gone
+     * from the rows until it lands): a hymn above every one loaded is still {@link #LOAD_MORE},
+     * so the number is kept and looked for again when the page comes.
+     */
+    static int find(List<JSONObject> rows, String typed, boolean pageLoading) {
         int at = indexOf(rows, typed);
         if (at >= 0) return at;
         int n;
         try { n = Integer.parseInt(typed == null ? "" : typed.trim()); } catch (NumberFormatException notANumber) { return -1; }
-        if (n <= 0 || rows.isEmpty() || !rows.get(rows.size() - 1).optString("id").startsWith("m:")) return -1;
+        boolean more = pageLoading || (!rows.isEmpty() && rows.get(rows.size() - 1).optString("id").startsWith("m:"));
+        if (n <= 0 || rows.isEmpty() || !more) return -1;
         int highest = 0;
         for (JSONObject r : rows) highest = Math.max(highest, r.optInt("number", 0));
         return n > highest ? LOAD_MORE : -1;

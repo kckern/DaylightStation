@@ -318,9 +318,7 @@ public class ReadAlongLibraryTest {
         return b.append("],\"total\":150}").toString();
     }
 
-    private static String chapterId(int n) { return "p:readalong:scripture/ot/kjvf/" + n + "|text:scripture/ot/psalms"; }
-
-    @Test public void everyPageSaysTheWholeBookAndWhereResumePlays() throws Exception {
+    @Test public void everyPageSaysTheWholeBookNotWhereToResume() throws Exception {
         java.util.Map<Integer, Double> heard = new java.util.HashMap<>();
         heard.put(120, 0.4);   // on page 3 of 50
         api.responses.put("text-browse scripture/ot/psalms", psalms(heard));
@@ -328,24 +326,15 @@ public class ReadAlongLibraryTest {
             JSONObject level = cap.call(new JSONObject().put("op", "browse").put("parent", parent).put("kind", "book")).body.getJSONObject("level");
             assertEquals(150, level.getInt("total"));
             assertEquals(9000, level.getLong("totalDurationSec"));
-            assertTrue(level.getBoolean("started"));
-            assertEquals(chapterId(120), level.getString("resumeId"));
+            assertTrue("a chapter begun on page 3 counts on every page", level.getBoolean("started"));
+            assertFalse("where Resume starts is home's queue's to say", level.has("resumeId"));
         }
     }
 
-    @Test public void resumeIsTheChapterInProgressElseTheNextAfterTheLastHeard() throws Exception {
-        java.util.Map<Integer, Double> heard = new java.util.HashMap<>();
-        heard.put(1, 1.0); heard.put(2, 0.95); heard.put(3, 0.5);
-        assertEquals(chapterId(3), BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(psalms(heard))).nodes).getString("resumeId"));
-        heard.put(3, 1.0); heard.put(7, 0.92);
-        assertEquals("the next unfinished after the last heard", chapterId(8),
-                BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(psalms(heard))).nodes).getString("resumeId"));
+    @Test public void aBookNothingOfWhichIsBegunIsNotStarted() throws Exception {
         JSONObject fresh = BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(psalms(new java.util.HashMap<>()))).nodes);
         assertFalse(fresh.getBoolean("started"));
-        assertFalse("nothing begun: Play, no resume point", fresh.has("resumeId"));
-        java.util.Map<Integer, Double> all = new java.util.HashMap<>();
-        for (int i = 1; i <= 150; i++) all.put(i, 1.0);
-        assertFalse("all heard: none", BrowseTree.textSummary(BrowseTree.fromTextBrowse(new JSONObject(psalms(all))).nodes).has("resumeId"));
+        assertEquals(150, fresh.getInt("total"));
     }
 
     @Test public void sessionHeadingsAreNotCountedInTheSummary() throws Exception {

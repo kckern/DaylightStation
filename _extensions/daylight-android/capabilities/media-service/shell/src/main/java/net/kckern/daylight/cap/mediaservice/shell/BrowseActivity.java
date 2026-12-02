@@ -878,6 +878,7 @@ public final class BrowseActivity extends Activity {
 
     private void load(int page) {
         final int mine = ++generation;
+        pageLoading = false;   // a More page for the level being replaced is dropped when it lands
         final String asked = parent;
         io.execute(() -> {
             JSONObject answer;
@@ -1716,16 +1717,8 @@ public final class BrowseActivity extends Activity {
         String said;
         Runnable run;
         switch (a) {
-            case RESUME: {
-                said = "Resume " + title;
-                // A scripture book resumes at its chapter in progress, the rest of the book after it (the payload's summary).
-                if (textBook()) run = () -> {
-                    String target = ChapterGrid.resumeTarget(textLevel, self());
-                    play(target, false, title, subtitle, art, null, -1, true, target.startsWith("p:") ? "scripture" : "");
-                };
-                else run = () -> play(self(), false, title, subtitle, art);
-                break;
-            }
+            // A book (a scripture book too) resumes where home's queue says: its most recently heard part.
+            case RESUME: said = "Resume " + title; run = () -> play(self(), false, title, subtitle, art); break;
             case CONTINUE: {
                 String book = cont.optString("id"), bookTitle = cont.optString("title");
                 said = "Continue " + bookTitle;
@@ -2214,12 +2207,12 @@ public final class BrowseActivity extends Activity {
 
     /** The scripture book header as last drawn (Resume or Play, and its chapters line). */
     private String textHeaderShown = "";
-    /** The payload's summary of the whole text level ({total, totalDurationSec, started, resumeId}), or null. */
+    /** The payload's summary of the whole text level ({total, totalDurationSec, started}), or null. */
     private JSONObject textLevel;
 
     /** A scripture book's header follows its rows: Resume once a chapter is begun, and "22 chapters · 3 h 10 min". */
     private void refreshTextHeader() {
-        String now = ChapterGrid.started(textLevel, rows) + "|" + ChapterGrid.headerLine(textLevel, rows) + "|" + ChapterGrid.resumeTarget(textLevel, "");
+        String now = ChapterGrid.started(textLevel, rows) + "|" + ChapterGrid.headerLine(textLevel, rows);
         if (now.equals(textHeaderShown)) return;
         textHeaderShown = now;
         fillHeader();
@@ -2296,10 +2289,12 @@ public final class BrowseActivity extends Activity {
      * (or not yet).
      */
     private boolean scrollToHymn(String typed) {
-        int i = HymnNumber.find(rows, typed);
+        int i = HymnNumber.find(rows, typed, pageLoading);
         if (i == HymnNumber.LOAD_MORE) {
+            // Kept while a page is on its way: looked for again when it lands.
             pendingHymn = typed;
-            loadMore(rows.get(rows.size() - 1));
+            JSONObject last = rows.isEmpty() ? null : rows.get(rows.size() - 1);
+            if (!pageLoading && last != null && last.optString("id").startsWith("m:")) loadMore(last);
             return false;
         }
         pendingHymn = null;
@@ -2390,8 +2385,12 @@ public final class BrowseActivity extends Activity {
     }
 
     /** A long level's next page, appended in place of its More row (which comes back when home did not answer). */
+    /** A More page is on its way (its More row is gone from the list until it lands). */
+    private boolean pageLoading;
+
     private void loadMore(JSONObject more) {
         final String moreId = more.optString("id");
+        pageLoading = true;
         // By id: the row's own object may be an earlier answer's copy of the one in the list.
         rows.removeIf(r -> moreId.equals(r.optString("id")));
         keyed.show(rows);
@@ -2404,7 +2403,9 @@ public final class BrowseActivity extends Activity {
             String why = reason;
             main.post(() -> {
                 if (mine != generation || isFinishing()) return;
+                pageLoading = false;
                 if (a == null || !a.optBoolean("ok")) {
+                    pendingHymn = null;   // the hymn's page did not come: nothing to scroll to
                     Toast.makeText(this, net.kckern.daylight.shellkit.FailureWords.line(causeOf(a, why)), Toast.LENGTH_SHORT).show();
                     rows.add(more);
                     keyed.show(rows);
