@@ -311,7 +311,10 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   // On a free step it is also offered DURING a take and while paused (2026-11-30): the first key a child
   // touches starts a free take, which used to hide Listen behind Pause, Start over, Listen. From there it
   // leaves the take uncredited (`take-abandoned` `reason: listen`), as Start over does, and plays.
+  // Whether the demonstration playing now is the coach's (LISTEN FIRST): only that one stops for a key.
+  const autoPlayingRef = useRef(false);
   const listen = (during = null, { auto = false } = {}) => {
+    autoPlayingRef.current = auto;
     logger.info('piano.learn.control', { ...controlContext, action: 'listen', ...(during ? { during } : {}), ...(auto ? { auto: true } : {}) });
     if (during) { abandonTake('listen'); setPaused(false); setTake((value) => value + 1); }
     else if (runPhase === 'done') setTake((value) => value + 1);
@@ -320,10 +323,11 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   };
   const listenMidTake = rung.mode === 'free' && Boolean(onListen);
   const listenButton = (during = null) => <button type="button" className="piano-learn-lab__action" onClick={() => listen(during)}><Icon name="listen" /><span>Listen</span></button>;
-  const stopListening = (reason) => { logger.info('piano.learn.listen.stop', { ...controlContext, reason }); setListening(null); };
-  // A key played while the bars are played to the child stops them: the child is ready (`reason: 'key'`). The key does
-  // not arm the take; the run waits for it to be released and the settle time (ExerciseRun `listenSettleRef`).
-  keyStopRef.current = listening ? () => stopListening('key') : null;
+  const stopListening = (reason) => { autoPlayingRef.current = false; logger.info('piano.learn.listen.stop', { ...controlContext, reason }); setListening(null); };
+  // A key played while the COACH plays the bars (LISTEN FIRST) stops them: the child is ready (`reason: 'key'`). A Listen the
+  // child chose keeps playing under their keys (children play along with it). The key does not arm the take; the run waits
+  // for it to be released and the settle time (ExerciseRun `listenSettleRef`). A chord stops it once.
+  keyStopRef.current = listening && autoPlayingRef.current ? () => { keyStopRef.current = null; stopListening('key'); } : null;
   const changePractice = () => { abandonTake('change-practice'); logControl('change-practice'); onChangePractice?.({ parts: [...(rung.effectiveParts ?? [])], mode: rung.mode, tempoStage: stage.id, tempoPercent }); };
   const closeLab = () => { abandonTake('back'); onClose(); };
   const togglePaused = () => setPaused((value) => { logControl(value ? 'resume' : 'pause'); return !value; });

@@ -14,6 +14,9 @@ import { createRequire } from 'node:module';
 import { pianoCoachFixture } from '../../../../../../../tests/_lib/pianoCoachFixture.mjs';
 import { validateAssessment } from '../../../../portable/music/assessmentRecord.mjs';
 import { PianoLearnCoachService } from '../../../../server/application/PianoLearnCoachService.mjs';
+// A step where the hands join with no timed take yet opens playing its bars (LISTEN FIRST, 2026-12-02). These journeys are
+// about the takes and the layout, so they stop it as a child would with Stop; the auto listen has its own specs.
+const quietListen=async(page)=>{if(await page.locator('.piano-exercise-run[data-listening]').count()){await page.getByRole('button',{name:'Stop',exact:true}).click();await page.locator('.piano-exercise-run:not([data-listening])').waitFor();}};
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../../../../../..');
@@ -94,10 +97,10 @@ describe('Learn drill: ties, printed bar numbers, and the tally off the music',(
    // The second passage (bars 5–8): select its token, open it, pick "Play it on your own".
    await page.locator('.piano-passage-path__token').nth(1).click({timeout:30000});
    await page.locator('.piano-passage-path__token[data-target]').click({timeout:30000});
-   await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});await page.waitForTimeout(600);
+   await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});await quietListen(page);await page.waitForTimeout(600);
    await page.locator('button.drill-cluster').and(page.getByRole('button',{name:'Play it on your own',exact:true})).click();
    await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Play it on your own'}).waitFor();
-   await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});await page.waitForTimeout(800);
+   await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});await quietListen(page);await page.waitForTimeout(800);
    // Bars 5 and 6, then bar 7's half notes and its tied eighths (both hands).
    await press(page,[...plainBar,...plainBar,[midi('C',4),midi('C',3),midi('G',3)],[midi('E',4),midi('F',3),midi('G',3)]]);
    // 1. The cursor is on bar 8: the tied quarter is not a stop (8 + 2 events played).

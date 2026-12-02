@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { coachFeedback, coachTaskKey, entryShiftBeats, isGoldWork, isMemoryTask, passageProgress, silverBarTake } from '../../../../../../../shared/music/learnCoach.mjs';
+import { coachFeedback, coachTaskKey, entryShiftBeats, isGoldWork, isMemoryTask, passageProgress, silverBarTake, wantsListenFirst } from '../../../../../../../shared/music/learnCoach.mjs';
 import { currentStep, passageAccess, resolveSkipMode } from '../../../../../../../shared/music/learnSkipping.mjs';
 import getLogger from '../../../../../../../frontend/src/lib/logging/Logger.js';
 import { roundScore } from '../../../performance/timedVerdicts.js';
@@ -234,6 +234,9 @@ function OwnedCoach(props) {
  * passage to LearnLab as a drill of sets and reps, records each take, and puts
  * the passage rail and board under it. It draws no practice screen of its own.
  */
+// The coach's listen-first flag is the kiosk's, never saved with a selection or a take.
+const withoutListenFirst = (task) => { if (!task || !('listenFirst' in task)) return task; const { listenFirst: _drop, ...rest } = task; return rest; };
+
 function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIST, skipping = null, assist = null, polish = null, tempo = EMPTY, feedback, player = null, onBack, onPassageChange, onListen, autoListened }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-learn-coach' }), []);
   // The score's measures (printed numbers), for naming a drill on part of the passage. Read through a
@@ -306,6 +309,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     ?? (coach.projection.review?.passageId === segment.id ? coach.projection.review : null) ?? segment.tasks?.at(-1) ?? null;
   const task = run ?? selected ?? next;
   const taskRef = useRef(task); taskRef.current = task;
+  // LISTEN FIRST: judged for the step being played, however it was opened (the recommendation, the rail, Previous / Next).
+  const listenFirst = Boolean(task) && wantsListenFirst(coach.state?.evidence, task);
   // HINT FADE (Stage 5): the first take of a no-beat step-back today lights the key before any mistake; later takes of it
   // ease back to after-wrong. Today's takes of its key are in the coach's evidence (the household day when the coach knows it).
   const regression = task?.reason !== 'no-beat' ? null
@@ -362,11 +367,13 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     const playing = taskRef.current;
     if (!playing) return;
     takenKeys.current.add(playing.key);
+    // LISTEN FIRST is for before the step's first take: a retake or the next rep (a fresh lab, the same key) never listens first.
+    autoListened?.add(`${coach.profileId}:${playing.key}`);
     setRun(playing); setResult(null); setOffer(null);
     // A new take began under a held pass (Listen, a restart): the hold is over, and its pending advance is stale.
     if (holdingRef.current) { setHolding(false); setHoldWords(null); setMoment(null); }
     afterHold.current = null;
-    coach.selectTask(playing);
+    coach.selectTask(withoutListenFirst(playing));
   };
   const finish = (raw, { placementShare = null, tempoPercent: playedTempo = null, held = false } = {}) => {
     // A take is recorded once, even when the drill is closing as it arrives; the screen is only touched while mounted.
@@ -406,7 +413,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     if (incomingId) recordedTakes.current.add(incomingId);
     if (isMemoryTask(played)) logger.info('piano.learn.coach.memory', { scoreId: score.id, passageId: segment.id, passed,
       completeness: roundScore(raw.criteria?.completeness), cleanliness: roundScore(raw.criteria?.cleanliness), placement: roundScore(raw.criteria?.placement) });
-    coach.record(played, raw);
+    coach.record(withoutListenFirst(played), raw);
     if (!live.current) return;
     // A check that opens Gold ("Gold is open") puts the child in the Gold lane. A take outside the Gold lane keeps the lane the
     // child chose (begin sets it), so later takes never drop a child who is going for Gold back onto held-day Silver practice.
@@ -658,7 +665,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const retrySave = async () => {
     await coach.retry().catch(() => {});
     const again = result ?? moment;
-    if (again && live.current) coach.record(again.played ?? again.task, again.raw);
+    if (again && live.current) coach.record(withoutListenFirst(again.played ?? again.task), again.raw);
   };
   // Takes the server refused for good stay on the device (`coach.recoveryData()`, logged
   // `piano.learn.coach.quarantined` when refused). They are not the child's job: a download on the
@@ -786,8 +793,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
       extraControls={keyOnly || result ? null : <>{offerButton}{memoryButton}{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
       onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} onHoldEnd={endHold} holdCaption={holdWords} player={player} {...railProps}
-      onListen={(meta) => { if (!meta?.auto) { onListen?.(task); return; } autoListened?.add(`${coach.profileId}:${task.key}`); onListen?.(task, meta); }}
-      autoListen={task.listenFirst === true && !autoListened?.has(`${coach.profileId}:${task.key}`)}
+      onListen={(meta) => { autoListened?.add(`${coach.profileId}:${task.key}`); if (meta?.auto) onListen?.(task, meta); else onListen?.(task); }}
+      autoListen={listenFirst && !autoListened?.has(`${coach.profileId}:${task.key}`)}
       tempo={{ ...tempo, tempoMap: plan.tempoMap, adjustable: false }} feedback={feedback}
       onClose={onBack}
       onUnavailable={(reason) => logger.warn('piano.learn.coach.unavailable', { scoreId: score.id, passageId: segment.id, skill: task.skill, reason: String(reason) })} />

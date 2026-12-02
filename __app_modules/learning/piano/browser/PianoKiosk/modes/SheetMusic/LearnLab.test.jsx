@@ -635,7 +635,7 @@ describe('LearnLab', () => {
     const midi = () => {
       const listeners = new Set();
       return { value: { subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } },
-        note: (note = 60) => act(() => { for (const fn of listeners) fn({ type: 'note_on', note, velocity: 80 }); }) };
+        note: (...notes) => act(() => { for (const note of notes.length ? notes : [60]) for (const fn of listeners) fn({ type: 'note_on', note, velocity: 80 }); }) };
     };
     const listens = () => log.info.mock.calls.filter(([name, data]) => name === 'piano.learn.control' && data.action === 'listen');
     const stops = () => log.info.mock.calls.filter(([name]) => name === 'piano.learn.listen.stop');
@@ -670,14 +670,23 @@ describe('LearnLab', () => {
       expect(stops()).toHaveLength(1);
     });
 
-    it('a note-on also stops a Listen the child started', () => {
+    it('a chord stops it once', () => {
       const keys = midi();
-      render(<PianoMidiContext.Provider value={keys.value}><LearnLab {...base} coachingTask={{ key: 'task' }} onListen={vi.fn()} onOutcome={vi.fn()} /></PianoMidiContext.Provider>);
+      render(<PianoMidiContext.Provider value={keys.value}><LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} /></PianoMidiContext.Provider>);
+      keys.note(60, 64, 67);
       expect(exercise.props.demonstration).toBeNull();
+      expect(stops()).toHaveLength(1);
+    });
+
+    it('a Listen the child chose keeps playing under their keys (playing along), even after an auto one', () => {
+      const keys = midi();
+      render(<PianoMidiContext.Provider value={keys.value}><LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} /></PianoMidiContext.Provider>);
+      act(() => exercise.props.demonstration.onDone());
       fireEvent.click(screen.getByRole('button', { name: 'Listen' }));
-      keys.note();
-      expect(exercise.props.demonstration).toBeNull();
-      expect(stops()[0][1]).toMatchObject({ reason: 'key' });
+      expect(exercise.props.demonstration).toMatchObject({ playing: true });
+      keys.note(); keys.note(62);
+      expect(exercise.props.demonstration).toMatchObject({ playing: true });
+      expect(stops().filter(([, data]) => data.reason === 'key')).toHaveLength(0);
     });
 
     it('never fires in `running`, nor after the lab has left `ready`', () => {

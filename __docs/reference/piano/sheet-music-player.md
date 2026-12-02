@@ -613,14 +613,18 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   `silver` step at depth 0, never a Gold step, whose newest take of that step on that passage timed its
   notes at `LISTEN_FIRST_MEDIAN_MS` (1200) or more a note (`result.diagnostics.response_median_ms`), or
   which has no timed take on the passage yet (the first time the hands join). Hand steps, hands warm-ups
-  and drills never listen first. `LearnCoach` passes `LearnLab` `autoListen` once per step per child a
-  sitting (a set of `profile:taskKey` kept while Learn is open, across passages); `LearnLab` plays it once,
+  and drills never listen first. `LearnCoach` judges it for the step being played, however the passage was
+  opened (the recommendation, the rail, Previous / Next), and passes `LearnLab` `autoListen` once per step per
+  child a sitting (a set of `profile:taskKey` kept while Learn is open, across passages; a take or the child's
+  own Listen on the step spends it too, so a retake or the next rep never listens first). `LearnLab` plays it once,
   while still `ready` for its first take: never in a take, never after one, never over the child's own
   Listen, and only once a rep card or ceremony has gone. The office screen plays it only when its piano
   can sound notes. Its end hands the drill back ready ("Play the first note to begin"). **A key played
-  while the bars play stops them** (`piano.learn.listen.stop` `reason: 'key'`, a child's own Listen too),
+  while the coach plays the bars stops them** (`piano.learn.listen.stop` `reason: 'key'`, once for a chord),
   through the same MIDI subscription the touch log uses; the key does not arm the take (the settle rule
-  above). Logs: `piano.learn.control` `listen` with `auto: true`, and `piano.learn.listen` `auto: true`.
+  above). A Listen the child chose keeps playing under their keys (children play along with it). The flag
+  is the kiosk's: it is stripped before a selection or a take is sent to the coach. Logs:
+  `piano.learn.control` `listen` with `auto: true`, and `piano.learn.listen` `auto: true`.
 - **Every touch in a drill is logged** (`piano.learn.touch`, one capture-phase listener on the `LearnLab`
   root): `label` (the touched control's accessible name or text), `zone` (`result`, `prompt`, `status-line`,
   `rail`, `keyboard`, `score`, `settings`, `other`), `control`, `pointer`, `phase` (ready, countdown,

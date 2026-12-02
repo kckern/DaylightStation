@@ -123,6 +123,37 @@ describe('LearnCoach', () => {
   act(() => h.lab.onListen());
   expect(props.onListen).toHaveBeenLastCalledWith(expect.objectContaining({ skill: 'together' }));
  });
+ it('a manual Listen or a take spends the step\'s listen-first: the retake and the next rep never auto-listen', async () => {
+  const take = (state, skill) => applyCoachEvent(state, { id: skill, type: 'outcome', task: plan.tasks.find((t) => t.passageId === 'a' && t.skill === skill),
+    result: { ...passed, diagnostics: { ...passed.diagnostics, response_median_ms: 600 } } }, { plan, now: '2026-12-02T12:00:00Z', dayKey: '2026-12-02' });
+  const hands = take(take(undefined, 'right'), 'left');
+  const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan, state: hands, dayKey: '2026-12-02' }), state: hands, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
+  render(<LearnCoach {...props} coach={coach} />);
+  expect(h.lab.autoListen).toBe(true);
+  act(() => h.lab.onListen());
+  const labs = h.labs;
+  await outcome({ ...passed, score: 0.2, verdict: { passed: false }, criteria: { completeness: 0.5, cleanliness: 0.5, placement: 0.5 }, diagnostics: { expected_notes: 8, matched_notes: 4 } });
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'together' });
+  expect(h.labs).toBeGreaterThan(labs);
+  expect(h.lab.autoListen).toBe(false);
+  // The selection and the take go to the coach without the kiosk's flag.
+  expect(coach.selectTask.mock.calls.at(-1)[0]).not.toHaveProperty('listenFirst');
+  expect(coach.record.mock.calls.at(-1)[0]).not.toHaveProperty('listenFirst');
+ });
+ it('a take alone spends it too, and a step opened without the recommendation is judged on its own', async () => {
+  const take = (state, skill) => applyCoachEvent(state, { id: skill, type: 'outcome', task: plan.tasks.find((t) => t.passageId === 'a' && t.skill === skill),
+    result: { ...passed, diagnostics: { ...passed.diagnostics, response_median_ms: 600 } } }, { plan, now: '2026-12-02T12:00:00Z', dayKey: '2026-12-02' });
+  const hands = take(take(undefined, 'right'), 'left');
+  // The projection's recommendation names another unit (as when a passage is opened from the rail): this one still listens first.
+  const projection = { ...projectCoach({ plan, state: hands, dayKey: '2026-12-02' }), recommended: null };
+  const coach = { profileId: 'learner4', loaded: true, projection, state: hands, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
+  render(<LearnCoach {...props} coach={coach} />);
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'together' });
+  expect(h.lab.coachingTask).not.toHaveProperty('listenFirst');
+  expect(h.lab.autoListen).toBe(true);
+  await outcome({ ...passed, score: 0.2, verdict: { passed: false }, criteria: { completeness: 0.5, cleanliness: 0.5, placement: 0.5 }, diagnostics: { expected_notes: 8, matched_notes: 4 } });
+  expect(h.lab.autoListen).toBe(false);
+ });
  it('a hand step never auto-listens', () => {
   render(<LearnCoach {...props} coach={{ profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() }} />);
   expect(h.lab.coachingTask).toMatchObject({ skill: 'right' });
