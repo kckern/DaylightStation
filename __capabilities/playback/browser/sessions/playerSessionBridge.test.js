@@ -684,7 +684,7 @@ describe('createPlayerSessionBridge', () => {
     })).toEqual({ ok: true, operationId: 'paused-start' });
     expect(adoptSessionSnapshot).toHaveBeenCalledWith(
       { state: 'paused', position: 17 },
-      expect.objectContaining({ operationId: 'paused-start', autoplay: false }),
+      expect.objectContaining({ operationId: 'paused-start', autoplay: false, requiredObserverIds: ['observer'], requireObserver: true }),
     );
     bridge.stop();
   });

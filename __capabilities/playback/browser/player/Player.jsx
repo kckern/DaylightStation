@@ -1293,7 +1293,11 @@ const Player = forwardRef(function Player(props, ref) {
         && currentPending.targetSeconds === targetSeconds
         && currentPending.autoplay === autoplay
         && currentPending.format === format
-        && currentPending.requireObserver === requireObserver;
+        // Before it starts, a repeat may name an observer the first delivery
+        // could not (a session bridge in its instance-swap window); the
+        // repeat joins it and the operation then waits for that observer
+        // (beginRendererBoundary merges). Once started, the rule is fixed.
+        && (!currentPending.started || currentPending.requireObserver === requireObserver);
       const addsObserverAfterStart = currentPending.started
         && requiredObserverIds.some((observerId) => !currentPending.requiredObserverIds.includes(observerId));
       if (!sameExecution || addsObserverAfterStart) {
@@ -1328,6 +1332,9 @@ const Player = forwardRef(function Player(props, ref) {
           ...currentPending.requiredObserverIds,
           ...requiredObserverIds,
         ])];
+        // The stricter rule wins: a repeat never releases an observer an
+        // earlier delivery required.
+        currentPending.requireObserver = currentPending.requireObserver || requireObserver;
       }
       tryStartMountedRendererOperation();
       return { ok: true, operationId, duplicate: true };
