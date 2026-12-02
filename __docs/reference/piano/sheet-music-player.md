@@ -620,9 +620,11 @@ shrink to an ellipsis). The score's share there is about 70% of the 1280×720 ca
   while still `ready` for its first take: never in a take, never after one, never over the child's own
   Listen, and only once a rep card or ceremony has gone. The office screen plays it only when its piano
   can sound notes. Its end hands the drill back ready ("Play the first note to begin"). **A key played
-  while the coach plays the bars stops them** (`piano.learn.listen.stop` `reason: 'key'`, once for a chord),
-  through the same MIDI subscription the touch log uses; the key does not arm the take (the settle rule
-  above). A Listen the child chose keeps playing under their keys (children play along with it). The flag
+  while the coach plays the bars stops them and is the take's first note** (owner, hands on the keys): the
+  run hears it (`ExerciseRun` `demonstration.onKey`, called once, a chord included), logs
+  `piano.learn.listen.stop` `reason: 'key'`, and plays the key on as if at "Play the first note to begin"
+  with no listen-settle wait: a free take grades it, a cued take counts in from it. A Listen the child
+  chose keeps playing under their keys (children play along with it) and keeps the settle rule above. The flag
   is the kiosk's: it is stripped before a selection or a take is sent to the coach. Logs:
   `piano.learn.control` `listen` with `auto: true`, and `piano.learn.listen` `auto: true`.
 - **Every touch in a drill is logged** (`piano.learn.touch`, one capture-phase listener on the `LearnLab`

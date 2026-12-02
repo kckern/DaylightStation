@@ -10,9 +10,6 @@ import { createRequire } from 'node:module';
 import { pianoCoachFixture } from '../../../../../../../tests/_lib/pianoCoachFixture.mjs';
 import { validateAssessment } from '../../../../portable/music/assessmentRecord.mjs';
 import { PianoLearnCoachService } from '../../../../server/application/PianoLearnCoachService.mjs';
-// A step where the hands join with no timed take yet opens playing its bars (LISTEN FIRST, 2026-12-02). These journeys are
-// about the takes and the layout, so they stop it as a child would with Stop; the auto listen has its own specs.
-const quietListen=async(page)=>{if(await page.locator('.piano-exercise-run[data-listening]').count()){await page.getByRole('button',{name:'Stop',exact:true}).click();await page.locator('.piano-exercise-run:not([data-listening])').waitFor();}};
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../../../../../..');
@@ -68,7 +65,7 @@ async function open(viewport={width:1280,height:800},{seed=null}={}){
  return{page,f,errors};
 }
 const SKIPPING={ default:'open' };
-const armed=async(page)=>{await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});await quietListen(page);await page.waitForTimeout(600);};
+const armed=async(page)=>{await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});await page.waitForTimeout(600);};
 const openPassage=async(page)=>{await page.locator('.piano-passage-path__token[data-target]').click({timeout:30000});await armed(page);};
 const box=(page,sel)=>page.evaluate((s)=>{const el=document.querySelector(s);if(!el)return null;const b=el.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,right:b.right,bottom:b.bottom};},sel);
 // The engraving's own box: the drawn music inside the score's paper.

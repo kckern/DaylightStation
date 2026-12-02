@@ -72,11 +72,7 @@ async function open(viewport={width:1280,height:800}){
 // They go straight to score tempo, which the default skipping mode holds behind Silver; kiosk and server agree on `open`.
 const SKIPPING={ default:'open' };
 const click=async(page,name)=>{await page.getByRole('button',{name,exact:true}).click({timeout:30000});};
-// A step where the hands join for the first time opens playing its bars (LISTEN FIRST, 2026-12-02): these journeys are
-// about the takes, so they stop it as a child would with Stop, then play. The auto listen is covered in LearnLab/LearnCoach specs.
-const armed=async(page)=>{await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});
- if(await page.locator('.piano-exercise-run[data-listening]').count()){await page.getByRole('button',{name:'Stop',exact:true}).click();await page.locator('.piano-exercise-run:not([data-listening])').waitFor();}
- await page.waitForTimeout(600);};
+const armed=async(page)=>{await page.locator('.piano-exercise-run[data-armed="true"]').waitFor({timeout:15000});await page.waitForTimeout(600);};
 // Open the passage (a tap on the path's target token, the one with the play disc), then tap a set of the drill to run that step.
 const openPassage=async(page)=>{await page.locator('.piano-passage-path__token[data-target]').click({timeout:30000});await armed(page);};
 const openStep=async(page,step)=>{await openPassage(page);await page.locator('button.drill-cluster').and(page.getByRole('button',{name:STEP_NAMES[step],exact:true})).click();await page.locator('.piano-learn-lab__heading strong').filter({hasText:STEP_NAMES[step]}).waitFor();await armed(page);};

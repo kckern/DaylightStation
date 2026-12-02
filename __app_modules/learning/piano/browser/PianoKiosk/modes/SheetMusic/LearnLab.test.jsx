@@ -5,7 +5,6 @@ import KeyboardOnlyContext from './office/KeyboardOnlyContext.js';
 import { createClickScheduler } from './clickScheduler.js';
 import { useMetronomeClick } from './useMetronomeClick.js';
 import { PianoFullscreenProvider, usePianoFullscreen } from '../../PianoFullscreenContext.jsx';
-import PianoMidiContext from '../../PianoMidiContext.jsx';
 
 const exercise = vi.hoisted(() => ({ props: null }));
 const log = vi.hoisted(() => ({ info: vi.fn() }));
@@ -632,11 +631,6 @@ describe('LearnLab', () => {
 
   // LISTEN FIRST (2026-12-02): a coach that wants the bars heard first plays them with no touch; the child's hands stay on the keys.
   describe('autoListen', () => {
-    const midi = () => {
-      const listeners = new Set();
-      return { value: { subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } },
-        note: (...notes) => act(() => { for (const note of notes.length ? notes : [60]) for (const fn of listeners) fn({ type: 'note_on', note, velocity: 80 }); }) };
-    };
     const listens = () => log.info.mock.calls.filter(([name, data]) => name === 'piano.learn.control' && data.action === 'listen');
     const stops = () => log.info.mock.calls.filter(([name]) => name === 'piano.learn.listen.stop');
 
@@ -658,35 +652,22 @@ describe('LearnLab', () => {
       expect(exercise.props.demonstration).toBeNull();
     });
 
-    it('a note-on while it plays stops it (reason key); a note-on otherwise stops nothing', () => {
-      const keys = midi();
-      render(<PianoMidiContext.Provider value={keys.value}><LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} /></PianoMidiContext.Provider>);
-      expect(exercise.props.demonstration).toMatchObject({ playing: true });
-      keys.note();
+    // The run hears the key (ExerciseRun `demonstration.onKey`) and plays it on as the take's first note.
+    it('the coach\'s listen hands the run a key stop: the key stops it (reason key) and the lab is ready for the take', () => {
+      render(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} />);
+      expect(exercise.props.demonstration).toMatchObject({ playing: true, onKey: expect.any(Function) });
+      act(() => exercise.props.demonstration.onKey());
       expect(exercise.props.demonstration).toBeNull();
       expect(stops()).toHaveLength(1);
       expect(stops()[0][1]).toMatchObject({ reason: 'key', passageId: 'm0-3' });
-      keys.note();
-      expect(stops()).toHaveLength(1);
     });
 
-    it('a chord stops it once', () => {
-      const keys = midi();
-      render(<PianoMidiContext.Provider value={keys.value}><LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} /></PianoMidiContext.Provider>);
-      keys.note(60, 64, 67);
-      expect(exercise.props.demonstration).toBeNull();
-      expect(stops()).toHaveLength(1);
-    });
-
-    it('a Listen the child chose keeps playing under their keys (playing along), even after an auto one', () => {
-      const keys = midi();
-      render(<PianoMidiContext.Provider value={keys.value}><LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} /></PianoMidiContext.Provider>);
+    it('a Listen the child chose has no key stop (playing along), even after an auto one', () => {
+      render(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} />);
       act(() => exercise.props.demonstration.onDone());
       fireEvent.click(screen.getByRole('button', { name: 'Listen' }));
       expect(exercise.props.demonstration).toMatchObject({ playing: true });
-      keys.note(); keys.note(62);
-      expect(exercise.props.demonstration).toMatchObject({ playing: true });
-      expect(stops().filter(([, data]) => data.reason === 'key')).toHaveLength(0);
+      expect(exercise.props.demonstration.onKey).toBeUndefined();
     });
 
     it('never fires in `running`, nor after the lab has left `ready`', () => {

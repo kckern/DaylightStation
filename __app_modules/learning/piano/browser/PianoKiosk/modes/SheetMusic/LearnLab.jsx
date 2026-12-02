@@ -272,13 +272,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   contextRef.current = controlContext;
   // Identity-stable `subscribe` (usePianoMidiNotes would re-render per note); absent outside a provider.
   const subscribeNotes = usePianoMidiOptional()?.subscribe;
-  // The same subscription stops a demonstration a key interrupts (LISTEN FIRST: the child's hands stay on the keys).
-  const keyStopRef = useRef(null);
-  useEffect(() => subscribeNotes?.((evt) => {
-    if (evt?.type !== 'note_on') return;
-    lastNoteAtRef.current = performance.now();
-    keyStopRef.current?.();
-  }), [subscribeNotes]);
+  useEffect(() => subscribeNotes?.((evt) => { if (evt?.type === 'note_on') lastNoteAtRef.current = performance.now(); }), [subscribeNotes]);
   const summariseTouches = (outcome, endedTake) => {
     if (summarisedTakeRef.current === endedTake) return;
     const duringTake = duringTallyRef.current.summary();
@@ -324,10 +318,10 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   const listenMidTake = rung.mode === 'free' && Boolean(onListen);
   const listenButton = (during = null) => <button type="button" className="piano-learn-lab__action" onClick={() => listen(during)}><Icon name="listen" /><span>Listen</span></button>;
   const stopListening = (reason) => { autoPlayingRef.current = false; logger.info('piano.learn.listen.stop', { ...controlContext, reason }); setListening(null); };
-  // A key played while the COACH plays the bars (LISTEN FIRST) stops them: the child is ready (`reason: 'key'`). A Listen the
-  // child chose keeps playing under their keys (children play along with it). The key does not arm the take; the run waits
-  // for it to be released and the settle time (ExerciseRun `listenSettleRef`). A chord stops it once.
-  keyStopRef.current = listening && autoPlayingRef.current ? () => { keyStopRef.current = null; stopListening('key'); } : null;
+  // A key played while the COACH plays the bars (LISTEN FIRST) stops them and is the take's first note: the child is ready
+  // (`reason: 'key'`; the run calls `demonstration.onKey` once, a chord included, and grades or counts in from that key with
+  // no listen-settle wait). A Listen the child chose keeps playing under their keys (children play along with it).
+  const keyEndsListen = Boolean(listening) && autoPlayingRef.current;
   const changePractice = () => { abandonTake('change-practice'); logControl('change-practice'); onChangePractice?.({ parts: [...(rung.effectiveParts ?? [])], mode: rung.mode, tempoStage: stage.id, tempoPercent }); };
   const closeLab = () => { abandonTake('back'); onClose(); };
   const togglePaused = () => setPaused((value) => { logControl(value ? 'resume' : 'pause'); return !value; });
@@ -506,7 +500,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       incompleteAfterMs={coachingTask?.assist === 'none' && coachingTask.stallSeconds ? coachingTask.stallSeconds * 1000 : null}
       failurePresentation="local" resultPresentation="docked" resultLabel={resultLabel} resultActions={resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={onResultContinue} onPickStep={onPickStep} onStarted={takeStarted} onExit={onClose} onPassed={settle} onHoldEnd={coachingTask ? onHoldEnd ?? undefined : undefined} holdCaption={holdCaption}
       onFailed={failTake} onPhase={setRunPhase} slots={runSlots} keyboard={Boolean(keyOnly) || (!rhythm && assist?.keyboardHints !== 'never')}
-      demonstration={listening ? { playing: listening === 'playing', onDone: () => stopListening('end') } : null}
+      demonstration={listening ? { playing: listening === 'playing', onDone: () => stopListening('end'), ...(keyEndsListen ? { onKey: () => stopListening('key') } : {}) } : null}
       onUnavailable={(reason, detail) => onUnavailable?.(detail || reason)}
     />
     {/* THE COACH RAIL: the passages (the current one ringed) | this passage's steps, or the docked result |

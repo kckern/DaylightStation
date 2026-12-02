@@ -517,9 +517,12 @@ export function runPassed(result, { challenge = false, passScore = null } = {}) 
  *   is sized from the row variables only the `learn-lab` surface defines
  *   (`--run-rail-row` and friends); on other surfaces it falls back to fixed
  *   heights, so use it with `surface="learn-lab"`.
- * @param {{playing?: boolean, onDone?: Function}|null} [props.demonstration] Listen: while set, the
+ * @param {{playing?: boolean, onDone?: Function, onKey?: Function}|null} [props.demonstration] Listen: while set, the
  *   passage is played to the child (useRunDemonstration) with the cursor and the keys following what
  *   sounds and a progress bar in the rail; the keys and pedals start nothing. `playing: false` pauses it.
+ *   With `onKey` (the coach's own Listen, LISTEN FIRST 2026-12-02) a key instead ends it: `onKey()` is called
+ *   once and that key is the take's first note, played as if at "Play the first note to begin" (no
+ *   listen-settle wait; a free take grades it, a cued Learn take counts in from it).
  * @param {(phase: string) => void} [props.onPhase] Told each phase of the run (ready, countdown,
  *   running, paused, resume-countdown, done), so a host's controls can follow the take.
  * @param {'timed'|'always'} [props.scoreCursorPolicy='timed'] Whether a score
@@ -590,6 +593,11 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     playing: demonstration?.playing !== false, onDone: demonstration?.onDone });
   const demonstratingRef = useRef(false);
   demonstratingRef.current = Boolean(demonstration);
+  // A demonstration a key may end (`demonstration.onKey`), and whether a key has just ended it: the keys that
+  // ended it are the take's, and its end sets no listen-settle wait.
+  const demoOnKeyRef = useRef(null);
+  demoOnKeyRef.current = demonstration?.onKey ?? null;
+  const keyEndedDemoRef = useRef(false);
   const [runtime, setRuntime] = useState(null);
   const [lastWrong, setLastWrong] = useState(null);
   // Keys a correct press just answered: green while they stay down (drawing only).
@@ -642,8 +650,9 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   const wasListeningRef = useRef(listeningNow);
   useEffect(() => {
     if (wasListeningRef.current && !listeningNow) {
-      listenSettleRef.current = { endedAt: Date.now(), released: previousNotesRef.current.length === 0 };
+      listenSettleRef.current = keyEndedDemoRef.current ? null : { endedAt: Date.now(), released: previousNotesRef.current.length === 0 };
     }
+    if (listeningNow) keyEndedDemoRef.current = false;
     wasListeningRef.current = listeningNow;
   }, [listeningNow]);
   // When the current runtime was installed: a cued Learn take ignores arming presses for `armSettleMs`.
@@ -1680,8 +1689,16 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
     const onsets = held.filter((midi) => !previousHeld.includes(midi));
     const releases = previousHeld.filter((midi) => !held.includes(midi));
     previousNotesRef.current = held;
-    // Listening: the child's keys are not a take and start nothing.
-    if (demonstratingRef.current) return;
+    // Listening: the child's keys are not a take and start nothing, unless a key may end this demonstration
+    // (the coach's own Listen): then the first key ends it and plays on as the take's first note.
+    if (demonstratingRef.current) {
+      if (!demoOnKeyRef.current || (!keyEndedDemoRef.current && !onsets.length)) return;
+      if (!keyEndedDemoRef.current) {
+        keyEndedDemoRef.current = true;
+        listenSettleRef.current = null;
+        demoOnKeyRef.current();
+      }
+    }
     const time = Date.now();
     const afterListen = listenSettleRef.current;
     if (afterListen && !afterListen.released && held.length === 0) afterListen.released = true;

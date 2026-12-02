@@ -433,6 +433,56 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
     });
   });
 
+  describe('a key ends the coach\'s own Listen and is the take\'s first note (LISTEN FIRST, 2026-12-02)', () => {
+    // The child's hands stay on the keys: a key during the coach's Listen is never lost to the settle wait.
+    const coachListen = (onKey) => act(() => { current = { ...current, demonstration: { playing: true, onDone: vi.fn(), onKey } }; rerender(); });
+    const ended = () => act(() => { current = { ...current, demonstration: null }; rerender(); });
+
+    it('cued: the key stops it once and arms the count-in as a first note does, with no listen-settle wait', async () => {
+      await mount({ armSettleMs: 500 });
+      advance(600);
+      const onKey = vi.fn(() => ended());
+      coachListen(onKey);
+      const pressedAt = Date.now();
+      hold([64, 67]); // a chord: one stop
+      expect(onKey).toHaveBeenCalledTimes(1);
+      expect(events('piano.exercise-countdown-started')).toEqual([expect.objectContaining({ reason: 'arming-key', downbeat: true })]);
+      expect(events('piano.exercise-armed').at(-1)).toMatchObject({ at: pressedAt });
+      expect(events('piano.exercise-input-ignored').filter((e) => e.reason === 'listen-settle')).toHaveLength(0);
+      hold([]);
+    });
+
+    it('free: the first expected note stops it, starts the take and is graded correct', async () => {
+      const practiceRequirement = { mode: 'free', rubric: { id: 'learn-passage-v1', version: '1', criteria: { completeness: 1, cleanliness: 1 } } };
+      current = props({ practiceMode: 'free', practiceRequirement, armSettleMs: 500 });
+      view = render(<ExerciseRun {...current} />);
+      await screen.findByText(/Play the first note to begin/);
+      vi.useFakeTimers({ now: Date.now() });
+      advance(600);
+      const onKey = vi.fn(() => ended());
+      coachListen(onKey);
+      strike(64);
+      expect(onKey).toHaveBeenCalledTimes(1);
+      expect(run()).toHaveAttribute('data-phase', 'running');
+      for (const midi of [65, 67, 69]) { advance(200); strike(midi); }
+      advance(1000);
+      expect(current.onPassed).toHaveBeenCalledTimes(1);
+      expect(current.onFailed).not.toHaveBeenCalled();
+    });
+
+    it('a Listen without onKey (the child\'s own) still ignores keys and keeps the settle wait', async () => {
+      await mount({ armSettleMs: 500 });
+      advance(600);
+      act(() => { current = { ...current, demonstration: { playing: true } }; rerender(); });
+      strike(64);
+      expect(events('piano.exercise-countdown-started')).toHaveLength(0);
+      ended();
+      advance(80);
+      strike(64);
+      expect(events('piano.exercise-input-ignored').at(-1)).toMatchObject({ reason: 'listen-settle' });
+    });
+  });
+
   it('a key while paused starts nothing; after resume a key starts the count', async () => {
     await mount({ maxCueRestarts: 0 });
     act(() => { current = { ...current, paused: true }; rerender(); });
