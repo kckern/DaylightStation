@@ -226,6 +226,25 @@ describe('SearchMode', () => {
     expect(screen.getByTestId('scope-chip-all')).toHaveAttribute('aria-pressed', 'false');
   });
 
+  // Review fix (2026-12-02): the box mounts empty and restores its words a
+  // moment later. That empty first render must not read as "the box was
+  // emptied", or coming back with words drops the scope they were searched in.
+  it('coming back with words in the box keeps the scope they were searched in', async () => {
+    comboState = { search: 'gentle', results: [] };
+    sessionStorage.setItem('media-app.last-search', 'gentle');
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('scope-chip-ambient'));
+    expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('search-mode-close'));
+    // The real hook mounts with an empty box, then the restore types the words.
+    comboState = { search: '', results: [] };
+    fireEvent.click(screen.getByTestId('harness-return'));
+    await screen.findByTestId('scope-chip-ambient');
+    expect(handleInputSpy).toHaveBeenCalledWith('gentle');
+    expect(screen.getByTestId('scope-chip-ambient')).toHaveAttribute('aria-pressed', 'true');
+    sessionStorage.clear();
+  });
+
   it('✕ closes the surface', async () => {
     render(<Harness />);
     await screen.findByTestId('search-mode');
@@ -821,9 +840,13 @@ describe('SearchMode cross-scope matches', () => {
   });
 
   it('emptying the box after a search in Music returns the scope to All', async () => {
-    comboState = { search: 'gentle christmas', results: [] };
+    // The box mounts empty, then the words arrive (as with the real hook).
+    comboState = { search: '', results: [] };
     const view = render(<Harness />);
-    fireEvent.click(await screen.findByTestId('scope-chip-music'));
+    await screen.findByTestId('scope-chip-music');
+    comboState = { search: 'gentle christmas', results: [] };
+    view.rerender(<Harness />);
+    fireEvent.click(screen.getByTestId('scope-chip-music'));
     expect(screen.getByTestId('scope-chip-music')).toHaveAttribute('aria-pressed', 'true');
     comboState = { search: '', results: [] };
     view.rerender(<Harness />);

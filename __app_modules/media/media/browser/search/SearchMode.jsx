@@ -360,13 +360,16 @@ export function SearchMode({ onClose, addTo = null, restoreSearchFocus, keepScop
   } = combo;
   const searchText = state.search ?? '';
   searchTextRef.current = searchText;
-  // The scope belongs to these words: emptying the box returns it to All.
-  useEffect(() => { noteSearchWords?.(searchText); }, [searchText, noteSearchWords]);
   // A pasted YouTube link or video id: one result for it, above the rest.
   const link = useLinkResult(addTo ? '' : searchText);
   // Written only once the open has restored the last words (below), so the
   // first, empty render does not erase them.
   const restoredRef = useRef(false);
+  // The scope belongs to these words: emptying the box returns it to All.
+  // Not before the open has restored the last words: the box mounts empty,
+  // and that is not the person emptying it (coming back from an info view
+  // with words would otherwise drop the scope they were searched in).
+  useEffect(() => { if (restoredRef.current) noteSearchWords?.(searchText); }, [searchText, noteSearchWords]);
   useEffect(() => { if (!addTo && restoredRef.current) rememberSearchText(searchText); }, [searchText, addTo]);
   // What this person picked for these words before comes first.
   // A remembered pick holds row 1 from the first keystroke, in the
