@@ -213,7 +213,7 @@ function RehearsalBody({ deviceId, snapshot, onCommand }) {
             const isChecked = checked.has(row.id);
             const inHand = row.id === handId;
             return (
-              <li key={row.id} className={`cf-rehearsal__row${inHand ? ' is-hand' : ''}`} data-testid={`cf-rehearsal-row-${row.id}`}>
+              <li key={row.id} className={`cf-rehearsal__row${inHand ? ' is-hand' : ''}${f === 'tv' || f === 'redo' ? ' has-note' : ''}`} data-testid={`cf-rehearsal-row-${row.id}`}>
                 <DsButton
                   bare
                   className="cf-rehearsal__jump"

@@ -164,6 +164,8 @@ describe('RehearsalPanel', () => {
     expect(flag).not.toBeDisabled();
     fireEvent.click(flag);
     await waitFor(() => expect(screen.getByTestId('cf-rehearsal-row-r1')).toHaveTextContent('Flagged on TV'));
+    expect(screen.getByTestId('cf-rehearsal-row-r1')).toHaveClass('has-note');
+    expect(screen.getByTestId('cf-rehearsal-row-r2')).not.toHaveClass('has-note');
     const put = calls.find((c) => c.method === 'PUT');
     expect(put.url).toContain('/api/v1/content-filter/arrival/review/r1');
     expect(put.body).toEqual({ span: [2, 6], verdict: 'redo', reason: 'timing', source: 'rehearsal', deviceId: 'tv-1' });
