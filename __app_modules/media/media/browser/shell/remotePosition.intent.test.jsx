@@ -199,7 +199,8 @@ describe('another browser as the target (review fix 1)', () => {
     expect(browserSeeks()).toEqual([15, 20, 25]);
   });
 
-  it('a ±10 s on a browser target steps from the held seek', async () => {
+  // As a screen's Remote: from the held target, counted on while it plays.
+  it('a ±10 s on a browser target steps from the held seek, counted on while playing', async () => {
     report('browser:den', 'playing', 10, T0);
     browserCtl.transport.seekRel(10);
     vi.advanceTimersByTime(1000);
@@ -208,7 +209,15 @@ describe('another browser as the target (review fix 1)', () => {
     expect(correlator.send.mock.calls.map(([i]) => i.command.params)).toEqual([
       { action: 'seekRel', value: 10 }, { action: 'seekRel', value: 10 },
     ]);
-    expect(intents.view('browser:den', 'seek')).toMatchObject({ showIntent: true, target: 30 });
+    expect(intents.view('browser:den', 'seek')).toMatchObject({ showIntent: true, target: 31 });
+  });
+
+  it("a ±10 s steps the same on a screen's Remote", async () => {
+    ctl.transport.seekRel(10);
+    vi.advanceTimersByTime(1000);
+    ctl.transport.seekRel(10);
+    await act(async () => { await Promise.resolve(); });
+    expect(intents.view('office', 'seek')).toMatchObject({ showIntent: true, target: 31 });
   });
 });
 

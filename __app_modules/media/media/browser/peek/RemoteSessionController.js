@@ -11,7 +11,7 @@ import { createIntentStore, rateMatches } from "./intent.js";
 import { logIntentEvent } from "./intentLog.js";
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
-  queueOf, queueEditTarget, tracksAsked, putBackSpec, PUT_BACK_PREFIX,
+  queueOf, queueEditTarget, tracksAsked, putBackSpec, PUT_BACK_PREFIX, seekTarget,
 } from "./intentControls.js";
 import { playbackRateLabel } from "../shell/stateCopy.js";
 import { addResultFromSnapshot } from "../session/queueOps.js";
@@ -186,11 +186,6 @@ export function createRemoteSessionController({
     held = { position: target, at, rate: anchor?.rate ?? 1, playing: anchor?.playing === true };
     heldShowing = true;
     return store.open(deviceId, 'seek', { ...CONTROL_SPECS.seek, value: target, send });
-  };
-  const clampToItem = (seconds) => {
-    const duration = snapshot()?.currentItem?.duration;
-    const upper = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
-    return Math.min(upper, Math.max(0, seconds));
   };
 
   const samePlayback = (left, right) => left?.sessionId === right?.sessionId
@@ -649,11 +644,11 @@ export function createRemoteSessionController({
       // `keepMusic` is the sender's explicit answer to "Keep the music?" for a
       // slideshow with music behind it; omitted, the screen infers from origin.
       stop: stopIntent,
-      seekAbs: (seconds) => seekTo(clampToItem(Number(seconds) || 0), () => transportPost('seekAbs', seconds)),
+      seekAbs: (seconds) => seekTo(seekTarget(snapshot(), seconds), () => transportPost('seekAbs', seconds)),
       // A relative step starts from what the bar shows: the held intent while
       // one is open, else the screen's clock (intent.value ?? actual).
       seekRel: (delta) => seekTo(
-        clampToItem(drawn(nowFn()) + (Number(delta) || 0)),
+        seekTarget(snapshot(), drawn(nowFn()) + (Number(delta) || 0)),
         () => transportPost('seekRel', delta),
       ),
       goLive: () => transportPost('goLive'),

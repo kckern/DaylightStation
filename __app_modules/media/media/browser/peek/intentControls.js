@@ -349,6 +349,17 @@ export function putBackSpec(noteId) {
   });
 }
 
+/**
+ * A seek's target, kept within the current item. A ±10 s passes the drawn
+ * position (the held target counted on while the target plays, else its
+ * clock) plus the step, so a screen's Remote and another browser step alike.
+ */
+export function seekTarget(snap, seconds) {
+  const duration = snap?.currentItem?.duration;
+  const upper = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
+  return Math.min(upper, Math.max(0, Number(seconds) || 0));
+}
+
 export const CONTROL_SPECS = Object.freeze({
   /** A seek (or a ±10 s step): seconds, met within ±3 s or past it by the play since (seekMatches). */
   seek: Object.freeze({

@@ -4,7 +4,7 @@ import { createPositionClock, clockAt } from "./positionClock.js";
 import { normalizePlaybackQualityChange, normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
-  queueOf, queueEditTarget,
+  queueOf, queueEditTarget, seekTarget,
 } from "./intentControls.js";
 
 function defaultUuid() {
@@ -152,11 +152,6 @@ export function createBrowserSessionController({
 
   // A seek, like a screen's: the `seek` intent, held at the target at once.
   // Without an intent store it is a plain command.
-  const clampToItem = (seconds) => {
-    const duration = snapshot()?.currentItem?.duration;
-    const upper = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
-    return Math.min(upper, Math.max(0, seconds));
-  };
   const seekTo = (target, sendSeek) => {
     if (!intentStore) return sendSeek();
     const at = nowFn();
@@ -255,10 +250,11 @@ export function createBrowserSessionController({
         ? intentStore.valueOr(deviceId, 'playState', playStateOf(snapshot()?.state))
         : playStateOf(snapshot()?.state)) === 'playing' ? 'paused' : 'playing'),
       stop,
-      seekAbs: (seconds) => seekTo(clampToItem(Number(seconds) || 0), () => transport('seekAbs', seconds)),
-      // A ±10 s steps from the open seek intent's target, else the clock.
+      seekAbs: (seconds) => seekTo(seekTarget(snapshot(), seconds), () => transport('seekAbs', seconds)),
+      // As a screen's Remote: a ±10 s steps from what the bar shows, the held
+      // target counted on while the target plays, else the clock.
       seekRel: (delta) => seekTo(
-        clampToItem((intentStore ? intentStore.valueOr(deviceId, 'seek', drawn(nowFn())) : drawn(nowFn())) + (Number(delta) || 0)),
+        seekTarget(snapshot(), drawn(nowFn()) + (Number(delta) || 0)),
         () => transport('seekRel', delta),
       ),
       goLive: () => transport('goLive'),
