@@ -184,7 +184,10 @@ ducked.
 - **Page reload.** TV heartbeats (every 5 s) keep the hold; a reloaded page that
   rejoins and resumes heartbeating within 60 s keeps the TV ducked while the call
   continues. The lease's own 20 s participant-stale rule still applies: a reload
-  that outlasts it ends the call, and the call end restores the level.
+  that outlasts it ends the call, and the call end restores the level. On the
+  backstop path only: when the 60 s `tv_heartbeat_lost` restore has already
+  fired and the TV page then comes back into the same call, the hold is not
+  re-taken, so the TV stays at its full pre-call level for the rest of that call.
 - **Backend restart.** Each ducked hold `{ deviceId, preCallVolume, callId,
   heldAt }` is also written to the household data file
   `homeline/volume-holds.yml` (`server/adapters/YamlHomelineVolumeHoldStore.mjs`)

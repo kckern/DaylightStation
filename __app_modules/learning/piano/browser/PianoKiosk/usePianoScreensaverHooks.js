@@ -171,10 +171,15 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
   // error, a timeout or an answer without a boolean screenOn.
   const readDeviceScreen = useCallback((source) => {
     let timer;
+    // A read that times out is aborted, so a hung GET does not keep running.
+    const controller = new AbortController();
     const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => resolve({ ok: false, screenOn: null, error: 'timeout' }), SCREEN_READ_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        resolve({ ok: false, screenOn: null, error: 'timeout' });
+        controller.abort();
+      }, SCREEN_READ_TIMEOUT_MS);
     });
-    const read = DaylightAPI(`api/v1/device/${deviceId}`)
+    const read = DaylightAPI(`api/v1/device/${deviceId}`, {}, 'GET', { signal: controller.signal })
       .then((r) => {
         const actual = r?.content?.screenOn;
         return typeof actual === 'boolean'

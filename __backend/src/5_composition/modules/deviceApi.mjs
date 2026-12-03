@@ -75,6 +75,22 @@ export function createExcursionProbes({ configService, httpClient = null, kioskP
 }
 
 /**
+ * The one device fleet control service (power, volume, caps and boost timers).
+ * Built once at boot and shared: the device router serves it, and Home Line's
+ * call volume hold writes through it, so both see the same boost timers.
+ */
+export function createDeviceFleetControlService({ deviceServices, configService, callControl, logger = console }) {
+  return new DeviceFleetControlService({
+    devices: deviceServices.deviceService,
+    configuration: new ConfigDeviceConfiguration({ configService }),
+    callControl,
+    volumeBoosts: getVolumeBoostService(),
+    scheduler: new NodeApplicationScheduler(),
+    logger,
+  });
+}
+
+/**
  * Create device API router
  * @param {Object} config
  * @param {Object} config.deviceServices - Services from createDeviceServices
@@ -99,6 +115,9 @@ export function createDeviceApiRouter(config) {
     startStatusService = null,
     prewarmService = null,
     httpClient = null,
+    // The shared fleet service (createDeviceFleetControlService); built here only
+    // when the caller has none.
+    fleetService = null,
     logger = console
   } = config;
 
@@ -112,14 +131,7 @@ export function createDeviceApiRouter(config) {
 
   return createDeviceRouter({
     phoneInbox: getPhoneInboxService({ logger }),
-    fleetService: new DeviceFleetControlService({
-      devices,
-      configuration,
-      callControl,
-      volumeBoosts: getVolumeBoostService(),
-      scheduler: new NodeApplicationScheduler(),
-      logger,
-    }),
+    fleetService: fleetService ?? createDeviceFleetControlService({ deviceServices, configService, callControl, logger }),
     presenceService: new DevicePresenceService({
       store: config.presenceStore ?? null,
       readGate: config.readGate ?? null,

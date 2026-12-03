@@ -226,14 +226,38 @@ describe('createEdgeGate window and gesture log', () => {
 
   it('re-pressing one edge while the other is still held after a claimed gesture logs no second gesture', () => {
     const calls = [];
-    const gate = createEdgeGate({ edges: EDGES, sticky: new Set(), log: (e, d) => calls.push([e, d]) });
+    const sticky = new Set();
+    const gate = createEdgeGate({ edges: EDGES, sticky, log: (e, d) => calls.push([e, d]) });
     gate.handle({ type: 'note_on', note: 103, velocity: 80 });
     vi.advanceTimersByTime(40);
     gate.handle({ type: 'note_on', note: 28, velocity: 80 });
     gate.handle({ type: 'note_off', note: 28, velocity: 0 });
+    // The provider's held-note map lifts a released key's claim (the gate itself never does),
+    // so the re-press reaches the pair check with G7 still claimed.
+    sticky.delete(28);
     vi.advanceTimersByTime(5000);
     gate.handle({ type: 'note_on', note: 28, velocity: 80 });
     expect(calls).toEqual([['office-sheet-music.edge-gesture', { offsetMs: 40 }]]);
+  });
+
+  it('a genuine new gesture after both edges are released and unclaimed logs a second line', () => {
+    const calls = [];
+    const sticky = new Set();
+    const gate = createEdgeGate({ edges: EDGES, sticky, log: (e, d) => calls.push([e, d]) });
+    gate.handle({ type: 'note_on', note: 103, velocity: 80 });
+    vi.advanceTimersByTime(40);
+    gate.handle({ type: 'note_on', note: 28, velocity: 80 });
+    gate.handle({ type: 'note_off', note: 28, velocity: 0 });
+    gate.handle({ type: 'note_off', note: 103, velocity: 0 });
+    sticky.delete(28); sticky.delete(103);
+    vi.advanceTimersByTime(5000);
+    gate.handle({ type: 'note_on', note: 28, velocity: 80 });
+    vi.advanceTimersByTime(90);
+    gate.handle({ type: 'note_on', note: 103, velocity: 80 });
+    expect(calls).toEqual([
+      ['office-sheet-music.edge-gesture', { offsetMs: 40 }],
+      ['office-sheet-music.edge-gesture', { offsetMs: 90 }],
+    ]);
   });
 
   it('a lone edge key logs no gesture', () => {

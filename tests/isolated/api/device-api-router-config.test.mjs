@@ -1,6 +1,6 @@
 // tests/isolated/api/device-api-router-config.test.mjs
 import { describe, test, expect, vi } from 'vitest';
-import { createDeviceApiRouter } from '../../../__backend/src/5_composition/modules/deviceApi.mjs';
+import { createDeviceApiRouter, createDeviceFleetControlService } from '../../../__backend/src/5_composition/modules/deviceApi.mjs';
 import express from 'express';
 import request from 'supertest';
 
@@ -66,5 +66,29 @@ describe('createDeviceRouter - configService forwarding', () => {
     const res = await request(app).get('/device/config');
     // Without configService, this should error (500)
     expect(res.status).toBe(500);
+  });
+});
+
+describe('createDeviceApiRouter - one fleet service', () => {
+  test('serves the fleet service it is given instead of building a second one', async () => {
+    const mockDeviceService = { listDevices: () => [], get: () => null };
+    const fleetService = createDeviceFleetControlService({
+      deviceServices: { deviceService: mockDeviceService },
+      configService: { getHouseholdDevices: () => ({ devices: { shared: { type: 'linux-pc' } } }) },
+      callControl: { hasActive: () => false, forceEnd: async () => {} },
+      logger,
+    });
+    const configuration = vi.spyOn(fleetService, 'configuration');
+    const router = createDeviceApiRouter({
+      deviceServices: { deviceService: mockDeviceService },
+      fleetService,
+      logger,
+    });
+    const app = express();
+    app.use('/device', router);
+    const res = await request(app).get('/device/config');
+    expect(res.status).toBe(200);
+    expect(res.body.devices.shared.type).toBe('linux-pc');
+    expect(configuration).toHaveBeenCalled();
   });
 });

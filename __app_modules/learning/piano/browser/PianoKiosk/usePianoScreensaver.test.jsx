@@ -362,6 +362,25 @@ describe('usePianoScreensaver screen-state reconcile', () => {
     expect(wakeCalls()).toHaveLength(1);
   });
 
+  it('a timed-out read aborts its GET; a read answered in time is not aborted', async () => {
+    device(true, () => new Promise(() => {}));
+    const { rerender } = render(wrap(new Map()));
+    await flush(); // the mount read answers in time
+    const mountSignal = DaylightAPI.mock.calls.find(([p]) => p === 'api/v1/device/dev1')?.[3]?.signal;
+    expect(mountSignal).toBeInstanceOf(AbortSignal);
+    expect(mountSignal.aborted).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); }); // idle sleep: believed off
+    DaylightAPI.mockClear();
+    rerender(wrap(new Map([[60, {}]]))); // wake: this read hangs
+    await flush();
+    const hungSignal = DaylightAPI.mock.calls.find(([p]) => p === 'api/v1/device/dev1')?.[3]?.signal;
+    expect(hungSignal).toBeInstanceOf(AbortSignal);
+    expect(hungSignal.aborted).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+    expect(hungSignal.aborted).toBe(true);
+    expect(wakeCalls()).toHaveLength(1);
+  });
+
   it('visibilitychange to visible reads once and corrects state without sending on/off', async () => {
     device(false, true);
     render(wrap(new Map()));

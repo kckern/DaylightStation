@@ -193,4 +193,71 @@ describe('createSerializer', () => {
       await expect(fresh).resolves.toMatchObject({ outcome: 'sent' });
     });
   });
+
+  describe('runTimeoutMs: a deadline on the command in flight', () => {
+    // A fake timer: the test fires the deadline by hand.
+    function timers() {
+      const pending = [];
+      return {
+        pending,
+        setTimer: vi.fn((fn, ms) => { const t = { fn, ms, cleared: false }; pending.push(t); return t; }),
+        clearTimer: vi.fn((t) => { if (t) t.cleared = true; }),
+        fire() { for (const t of pending.splice(0)) if (!t.cleared) t.fn(); },
+      };
+    }
+
+    it('fails a hung press after runTimeoutMs and sends the next waiting press', async () => {
+      const clock = timers();
+      const { serializer, logger, sent, answers, press } = rig({ runTimeoutMs: 3000, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+      const hung = serializer.send(press('hung'), { key: 'volume', level: 20 });
+      const later = serializer.send(press('later'), { key: 'brightness' });
+      expect(clock.setTimer).toHaveBeenCalledWith(expect.any(Function), 3000);
+      clock.fire();
+      const result = await hung;
+      expect(result.outcome).toBe('failed');
+      expect(result.error.message).toBe(TOO_SLOW_WORDS);
+      expect(result.error.code).toBe('timeout');
+      expect(logger.warn).toHaveBeenCalledWith('intent.send.timed_out', expect.objectContaining({ key: 'volume', level: 20, runTimeoutMs: 3000 }));
+      expect(sent).toEqual(['hung', 'later']);
+      answers[1].resolve('ok');
+      await expect(later).resolves.toEqual({ outcome: 'sent', value: 'ok' });
+    });
+
+    it('ignores a late settle of the timed-out press', async () => {
+      const clock = timers();
+      const { serializer, sent, answers, press } = rig({ runTimeoutMs: 3000, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+      const hung = serializer.send(press('hung'));
+      clock.fire();
+      await expect(hung).resolves.toMatchObject({ outcome: 'failed' });
+      const next = serializer.send(press('next'));
+      expect(sent).toEqual(['hung', 'next']);
+      answers[0].resolve('late'); // the hung command finally comes back
+      await flush();
+      expect(serializer.busy()).toBe(true); // 'next' is still in flight: the late settle did not free it
+      const after = serializer.send(press('after'), { key: 'x' });
+      expect(sent).toEqual(['hung', 'next']);
+      answers[1].resolve('ok');
+      await expect(next).resolves.toEqual({ outcome: 'sent', value: 'ok' });
+      await flush();
+      expect(sent).toEqual(['hung', 'next', 'after']);
+      answers[2].resolve('ok');
+      await after;
+    });
+
+    it('clears the deadline when the press settles in time', async () => {
+      const clock = timers();
+      const { serializer, answers, press } = rig({ runTimeoutMs: 3000, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+      const result = serializer.send(press('a'));
+      answers[0].resolve('ok');
+      await expect(result).resolves.toEqual({ outcome: 'sent', value: 'ok' });
+      expect(clock.pending[0].cleared).toBe(true);
+    });
+
+    it('defaults to a 10 s deadline', () => {
+      const clock = timers();
+      const { serializer, press } = rig({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+      serializer.send(press('a'));
+      expect(clock.setTimer).toHaveBeenCalledWith(expect.any(Function), 10_000);
+    });
+  });
 });

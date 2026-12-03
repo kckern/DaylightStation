@@ -2668,8 +2668,12 @@ One screen, `BrowseActivity` (not exported), in three modes:
   side by side in tap order. When the in-flight one finishes (answered or refused) the first waiting one
   goes out, unless it has waited over 5 s since its control's newest press: then it is dropped
   (`intent.send.dropped`), its intent is contradicted with "Too slow to send; try again" in the words,
-  and the next waiting one is considered. The intent opens on the press, so the control shows the newest
-  target throughout; only the sending is serialized.
+  and the next waiting one is considered. A command still in flight after 10 s (`runTimeoutMs`) is
+  given up on: its press fails with "Too slow to send; try again" (`intent.send.timed_out`), the next
+  waiting one goes out, and the hung command's late answer is ignored, so one hung request cannot block
+  the device. The 10 s sits above the transports' own deadlines (the piano Bluetooth client's 8 s). The
+  intent opens on the press, so the control shows the newest target throughout; only the sending is
+  serialized.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

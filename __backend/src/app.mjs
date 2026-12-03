@@ -131,7 +131,7 @@ import { createBooksModule } from "../../__capabilities/book-catalog/server/comp
 import { createFinanceApiRouter } from "../../__app_modules/money/finance/server/composition/financeApi.mjs";
 import { createCostApiRouter } from '#composition/modules/costApi.mjs';
 import { createHomeAutomationApiRouter, createHomeDashboardApiRouter } from "../../__app_modules/household/home/server/composition/homeApi.mjs";
-import { createDeviceApiRouter } from '#composition/modules/deviceApi.mjs';
+import { createDeviceApiRouter, createDeviceFleetControlService } from '#composition/modules/deviceApi.mjs';
 import { startHomeActivityWatchdog } from '#composition/modules/homeActivityWatchdog.mjs';
 import { createDeviceStartStatusService } from '#composition/modules/deviceStartStatus.mjs';
 import { createTriggerApiRouter } from "../../__capabilities/device-dispatch/server/composition/triggerApi.mjs";
@@ -168,8 +168,6 @@ import {randomUUID as supervisionCommandId} from 'node:crypto';
 import {createPortalInputLock,createSupervisionRuntime,createDoNowSupervisionAuthority,createEnforcementIncidentNotifier,createShutdownIncidentReporting} from '#composition/modules/supervision.mjs';
 import {AccessDenied} from '../../__app_modules/household/supervision/server/index.mjs';
 import { KioskFrictionTracker } from '#apps/devices/services/KioskFrictionTracker.mjs';
-import { DeviceFleetControlService } from '#apps/devices/services/DeviceFleetControlService.mjs';
-import { getVolumeBoostService } from '#composition/modules/volumeBoost.mjs';
 
 // AI router import
 import { createAIRouter } from "./4_api/v1/routers/ai.mjs";
@@ -2899,13 +2897,15 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     logger: rootLogger.child({ module: 'wake-and-load' })
   });
 
-  // The TV volume around a call is held here, through the same fleet volume
-  // service (cap + shared boost window) as /api/v1/device/:id/volume.
-  const homelineVolumeService = new DeviceFleetControlService({
-    devices: deviceServices.deviceService, configuration: null, callControl: null,
-    volumeBoosts: getVolumeBoostService(), logger: rootLogger.child({ module: 'homeline-volume' }),
+  // The one device fleet service: served by /api/v1/device below, and the
+  // service Home Line holds the TV volume through (cap + shared boost window).
+  // Power-off guard: a screen in a Home Line call is not switched off unless forced.
+  const deviceFleetService = createDeviceFleetControlService({
+    deviceServices, configService,
+    callControl: { hasActive: hasActiveCall, forceEnd: forceEndCall },
+    logger: rootLogger.child({ module: 'device-api' }),
   });
-  callLeaseService = createHomelineLease({ deviceService: deviceServices.deviceService, wakeAndLoadService, volumeService: homelineVolumeService, volumeHoldStore: new YamlHomelineVolumeHoldStore({ configService }), logger: rootLogger.child({ module: 'homeline-lease' }), clock: { now: () => Date.now() }, scheduler: new NodeApplicationScheduler() });
+  callLeaseService = createHomelineLease({ deviceService: deviceServices.deviceService, wakeAndLoadService, volumeService: deviceFleetService, volumeHoldStore: new YamlHomelineVolumeHoldStore({ configService }), logger: rootLogger.child({ module: 'homeline-lease' }), clock: { now: () => Date.now() }, scheduler: new NodeApplicationScheduler() });
   setCallLeaseAuthority(callLeaseService);
 
   // ==========================================================================
@@ -3089,6 +3089,8 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     // not switched off unless forced. Missing since 2026-10-12, which made
     // every /off answer a TypeError ("reading 'hasActive'").
     callControl: { hasActive: hasActiveCall, forceEnd: forceEndCall },
+    // Built once above and shared with Home Line's volume hold.
+    fleetService: deviceFleetService,
     // Info-view warm-up (POST /device/:id/prepare): prewarm only, no screen effect.
     prewarmService,
     // For the excursion guard's probe on devices running the Android kiosk app.
