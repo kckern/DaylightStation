@@ -214,7 +214,7 @@ Daylight Station is a build-it-yourself project for developers and IoT tinkerers
 
 **Key · Give one room a station.** Pick a place where the screen belongs. A powered tablet can be both the kiosk and its display. For the living room, pair an existing TV with a browser-capable player and a remote. A wall mount and continuous power make a spare tablet usable as an everyday fixture. [Screen setup](__docs/reference/screen-configs.md)
 
-**Optional · Build the stations you’ll use.**
+**Optional · Build the substations you’ll use.**
 
 | Routine | Hardware to bring |
 | --- | --- |
