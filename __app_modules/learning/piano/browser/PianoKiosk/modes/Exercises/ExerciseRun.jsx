@@ -565,6 +565,9 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
   const { activeNotes: pianoNotes } = usePianoMidiNotes();
   // The piano's echo of a note a demonstration sent it is not the child (midiEchoLedger.js): taken out HERE, where the
   // run takes its keys, so it never ends a Listen, arms, counts in or is graded. Each note-on is judged once.
+  // `takeEcho` (which consumes a send) and `onDrop` (which logs) run DURING RENDER here. What keeps that idempotent
+  // across re-renders and StrictMode's double call is the per-note verdict cache: a note already judged is read from
+  // it, never judged again. It must stay a ref; held in state or rebuilt per render, one echo would consume sends twice.
   const echoVerdictsRef = useRef(new Map());
   const pressedNotes = useMemo(() => withoutEchoes(pianoNotes, echoVerdictsRef.current, {
     onDrop: (echo) => logger.sampled('piano.learn.echo-dropped', echo, { maxPerMinute: 20, aggregate: true }),

@@ -641,12 +641,14 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
 - **The piano's echo of a Listen is never the child's key** (2026-12-02). The piano sends every note it is
   sent back to MIDI in, ~0.5-0.7 s later; all three listen-first plays on record were stopped by the echo
   of their own first note, and the take graded the demonstration's echoed notes. Every note-on a
-  demonstration hands the piano is kept as `{ pitch, sentAt }` (`midiEchoLedger.js` `noteSent`, called from
+  demonstration hands the piano is kept as `{ pitch, sentAt }`, `sentAt` the epoch time the note is due to
+  sound (it is handed over up to 400 ms ahead) (`midiEchoLedger.js` `noteSent`, called from
   `useRunDemonstration` when the send is accepted; one ledger per page, so it outlives a take's remount).
   `ExerciseRun` takes the echoes out where it takes its keys (`withoutEchoes`), so every consumer behind it
   (the Listen's `onKey`, arming, the count-in, the onset log, grading, the drawn keyboard) shares one
-  filter: an incoming note-on of the same pitch within `ECHO_WINDOW_MS` (1200) after an unconsumed send
-  consumes that one send and is dropped, its note-off with it. One send absorbs at most one echo; sends
+  filter: an incoming note-on of the same pitch from `ECHO_MIN_DELAY_MS` (150) to `ECHO_WINDOW_MS` (1200)
+  after an unconsumed send's due time consumes that one send and is dropped, its note-off with it. One sooner
+  than 150 ms is a child playing along with the coach: it is kept, and the send stays for its echo. One send absorbs at most one echo; sends
   older than the window expire; a key of another pitch is never dropped, and a real key of the same pitch
   inside the window is (the accepted cost: the child's next key counts). It covers the child's own Listen
   too, whose last notes' echoes can land after the 500 ms settle wait. Log: `piano.learn.echo-dropped`

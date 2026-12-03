@@ -42,6 +42,8 @@ const h = vi.hoisted(() => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() },
   /** The demonstration's note-on sender; null = no piano to send to (no notes leave, none echo). */
   sendNoteAt: null,
+  /** The epoch due time of each note-on the demonstration sent (`sender()`). */
+  dueAt: [],
   text: vi.fn(),
   steps: null,
   /** Reproduce the placeholder state: OSMD threw, no layout is ever published. */
@@ -486,15 +488,20 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
         vi.useFakeTimers({ now: Date.now() });
         advance(600);
       };
-      /** Advance until the demonstration hands the piano its first note (64); the time it left. */
+      /** The demonstration's sender: accepts every note and keeps its due time on the epoch clock. */
+      const sender = () => {
+        h.dueAt = [];
+        return vi.fn((note, velocity, at) => { h.dueAt.push(Date.now() + (at - performance.now())); return true; });
+      };
+      /** Advance until the demonstration hands the piano its first note (64); the epoch time it is due to sound. */
       const firstNoteSent = () => {
         for (let i = 0; i < 20 && !h.sendNoteAt.mock.calls.length; i += 1) advance(50);
         expect(h.sendNoteAt.mock.calls[0][0]).toBe(64);
-        return Date.now();
+        return h.dueAt[0];
       };
 
       it('cued: the echo of the coach\'s first note does not stop it or count in; a real key of another pitch does', async () => {
-        h.sendNoteAt = vi.fn(() => true);
+        h.sendNoteAt = sender();
         await mount({ armSettleMs: 500 });
         advance(600);
         const onKey = vi.fn(() => ended());
@@ -513,8 +520,25 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
         expect(events('piano.exercise-armed').at(-1)).toMatchObject({ at: pressedAt });
       });
 
+      it('playing along: the child\'s key on the coach\'s note stops it; that note\'s echo after it is dropped', async () => {
+        h.sendNoteAt = sender();
+        await mount({ armSettleMs: 500 });
+        advance(600);
+        const onKey = vi.fn(() => ended());
+        coachListen(onKey);
+        const dueAt = firstNoteSent();
+        advance(dueAt + 50 - Date.now());
+        strike(64); // the child, with the coach
+        expect(onKey).toHaveBeenCalledTimes(1);
+        expect(events('piano.exercise-countdown-started')).toHaveLength(1);
+        advance(dueAt + 500 - Date.now());
+        strike(64); // the piano's echo of the coach's 64
+        expect(h.log.sampled).toHaveBeenCalledWith('piano.learn.echo-dropped', { pitch: 64, msSinceSent: 500 }, { maxPerMinute: 20, aggregate: true });
+        expect(events('piano.exercise-countdown-started')).toHaveLength(1);
+      });
+
       it('free, the child\'s own Listen: an echo after it ends and past the settle wait starts no take', async () => {
-        h.sendNoteAt = vi.fn(() => true);
+        h.sendNoteAt = sender();
         await freeTake();
         act(() => { current = { ...current, demonstration: { playing: true } }; rerender(); });
         const sentAt = firstNoteSent();

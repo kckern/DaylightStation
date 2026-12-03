@@ -2,22 +2,26 @@
  * THE PIANO'S ECHO IS NOT THE CHILD (2026-12-02). The piano sends every note we play through it back to MIDI in,
  * ~0.5-0.7 s after we hand it over (the bridge's loopback check relies on exactly that). A Listen that a key may end
  * was ended by its own first note's echo, which then played the take. So the notes a demonstration sends are kept
- * here, `{ pitch, sentAt }` in epoch ms, and an incoming note-on of the same pitch within `ECHO_WINDOW_MS` after an
- * unconsumed send consumes that one send and is not the child's. One send absorbs at most one echo; sends older
- * than the window expire. A real key of another pitch is never taken; a real key of the same pitch inside the
- * window is (the accepted cost: the child's next key counts).
+ * here, `{ pitch, sentAt }` with `sentAt` the epoch ms the note is DUE to sound (it is handed over up to 400 ms
+ * ahead of that). An incoming note-on of the same pitch from `ECHO_MIN_DELAY_MS` to `ECHO_WINDOW_MS` after an
+ * unconsumed send's due time consumes that one send and is not the child's. One sooner than that is a real key
+ * (a child playing along with the coach) and leaves the send for its echo. One send absorbs at most one echo;
+ * sends past the window expire. A real key of another pitch is never taken; a real key of the same pitch inside
+ * the window is (the accepted cost: the child's next key counts).
  *
  * One shared ledger per page (`noteSent` / `takeEcho`): a take remounts its run, and the echo of the last notes
  * of a Listen can arrive after it has. Fed where a demonstration hands a note-on to the piano (useRunDemonstration);
  * read where the run takes its keys (ExerciseRun, `withoutEchoes`).
  */
 export const ECHO_WINDOW_MS = 1200;
+/** The piano's echo comes ~0.5-0.7 s after a note sounds; a same-pitch key sooner than this after it is the child's. */
+export const ECHO_MIN_DELAY_MS = 150;
 
-export function createEchoLedger({ windowMs = ECHO_WINDOW_MS } = {}) {
+export function createEchoLedger({ windowMs = ECHO_WINDOW_MS, minDelayMs = ECHO_MIN_DELAY_MS } = {}) {
   let sent = [];
   const expire = (now) => { sent = sent.filter((entry) => now - entry.sentAt <= windowMs); };
   return {
-    /** A note-on of ours left for the piano at `sentAt` (epoch ms). */
+    /** A note-on of ours handed to the piano, due to sound at `sentAt` (epoch ms). */
     noteSent(pitch, sentAt = Date.now()) {
       expire(sentAt);
       sent.push({ pitch, sentAt });
@@ -25,7 +29,7 @@ export function createEchoLedger({ windowMs = ECHO_WINDOW_MS } = {}) {
     /** An incoming note-on at `at`: its send `{ pitch, msSinceSent }` if it is that send's echo (consumed), else null. */
     takeEcho(pitch, at = Date.now()) {
       expire(at);
-      const index = sent.findIndex((entry) => entry.pitch === pitch && at >= entry.sentAt);
+      const index = sent.findIndex((entry) => entry.pitch === pitch && at - entry.sentAt >= minDelayMs);
       if (index < 0) return null;
       const [entry] = sent.splice(index, 1);
       return { pitch, msSinceSent: Math.round(at - entry.sentAt) };

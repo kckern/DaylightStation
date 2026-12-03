@@ -1,10 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ECHO_WINDOW_MS, createEchoLedger, withoutEchoes } from './midiEchoLedger.js';
+import { ECHO_MIN_DELAY_MS, ECHO_WINDOW_MS, createEchoLedger, withoutEchoes } from './midiEchoLedger.js';
 
 // The piano echoes every note we send it back to MIDI in, ~0.5-0.7 s later (2026-12-02/03 logs): the echo of a
 // Listen is not the child.
 describe('the echo ledger', () => {
-  it('the window is 1200 ms', () => { expect(ECHO_WINDOW_MS).toBe(1200); });
+  it('the window is 1200 ms after the note is due; an echo comes at least 150 ms after it', () => {
+    expect(ECHO_WINDOW_MS).toBe(1200);
+    expect(ECHO_MIN_DELAY_MS).toBe(150);
+  });
+
+  it('playing along: a key 50 ms after the note is due is the child\'s, and the echo after it is still dropped', () => {
+    const ledger = createEchoLedger();
+    ledger.noteSent(64, 1000); // due at 1000
+    expect(ledger.takeEcho(64, 1050)).toBeNull();
+    expect(ledger.takeEcho(64, 1500)).toEqual({ pitch: 64, msSinceSent: 500 });
+  });
+
+  it('a note handed over early is judged from its due time: due 400 ms after hand-over, echo 500 ms after due', () => {
+    const ledger = createEchoLedger();
+    const handedOverAt = 1000;
+    ledger.noteSent(60, handedOverAt + 400);
+    expect(ledger.takeEcho(60, handedOverAt + 900)).toEqual({ pitch: 60, msSinceSent: 500 });
+  });
 
   it('drops the same pitch 500 ms after a send, keeps it at 1300 ms', () => {
     const ledger = createEchoLedger();

@@ -55,8 +55,9 @@ export default function useRunDemonstration({ expectation, active, playing = tru
       sent.current = true;
       if (event.type === 'note_on') {
         outstanding.current.set(event.note, [...(outstanding.current.get(event.note) ?? []), at]);
-        // The piano echoes what it is sent back to MIDI in: the run must know this note-on is ours (midiEchoLedger.js).
-        if (sendNoteAt?.(event.note, event.velocity ?? 80, at)) noteSent(event.note, Date.now());
+        // The piano echoes what it is sent back to MIDI in: the run must know this note-on is ours (midiEchoLedger.js),
+        // stamped when it is due to sound (`at`, performance.now()) on the epoch clock the MIDI store stamps keys with.
+        if (sendNoteAt?.(event.note, event.velocity ?? 80, at)) noteSent(event.note, Date.now() + (at - nowMs()));
       } else {
         const left = (outstanding.current.get(event.note) ?? []).slice(1);
         if (left.length) outstanding.current.set(event.note, left); else outstanding.current.delete(event.note);
