@@ -1,15 +1,18 @@
-# Program an evening on the living-room TV
+# Media
 
-Two episodes are queued. Between them, the TV shows a camping photo and a reminder to pack a library book. When the room goes quiet, the TV returns to framed art.
+Use Daylight Station to browse your own libraries, play them on household screens, and decide what those screens do between titles or when idle.
 
-## Get one episode onto the screen
+| Experience | What you bring |
+| --- | --- |
+| Movies and TV | A configured media server such as Plex. [Media sources](../reference/media/integration.md) |
+| Audiobooks | An Audiobookshelf library or a supported active Libby loan. [Audiobook sources](../reference/media/integration.md) |
+| Photos and artwork | An Immich album or a local artwork collection. [ArtMode](../reference/content/features/artmode.md) |
+| Comics | A configured Komga library. [Media integrations](../reference/media/integration.md) |
 
-1. Organize the episodes you want in a media server such as Plex and connect it to Daylight Station. Open `/media` and confirm you can browse and play one episode. If a title is missing there, check the connected library before changing the TV layout. [Media integration](../reference/media/integration.md)
-2. Configure the living-room screen and confirm the same title plays there. You can use this screen for library browsing and give it a separate idle state. [Screen configuration](../reference/screen-configs.md)
-3. Set ArtMode as the screensaver. Choose the artwork collection and, if you want music with it, a preset that includes a soundtrack. Leave the screen idle long enough to confirm the art appears. [ArtMode](../reference/content/features/artmode.md)
+## Get your first library playing
 
-## Make the break yours
+Organize your content in its source library and connect that source to Daylight Station. Open Media at `/media`, find a known title, and play it in the browser. If the title is missing, check the source connection and library access first. When local playback works, configure a TV or other playback target and try the same title there. [Media app](../reference/media/README.md) · [Screen configuration](../reference/screen-configs.md)
 
-Pick one album in your photo library (Immich) and write one message card. Build a slideshow that uses both. Configure a surround sequence for the playback entry, then run a short queue and watch what happens at the transition between titles. The sequence reference shows where surround playback applies and how to set its frequency. Keep the first break short enough to play through during setup. [Slideshow sources](../reference/content/content-slideshows.md#composite-query) · [Playback sequences](../reference/player/surround/sequences.md)
+## Program a screen
 
-If the household listens more often than it watches, connect an audiobook library such as Audiobookshelf. A separate Playback Hub can serve paired Bluetooth speakers or headphones. [Audiobook integration](../reference/media/integration.md) · [Playback Hub](../../_extensions/playback-hub/README.md)
+Choose what the screen shows in each state. Use ArtMode for idle artwork, a surround sequence for material between titles, and a slideshow for photos or message cards. The sequence reference describes which playback entries support intermissions and how frequently they run. For Bluetooth audio in another room, configure a separate Playback Hub. [Playback sequences](../reference/player/surround/sequences.md) · [Slideshows](../reference/content/content-slideshows.md) · [Playback Hub](../../_extensions/playback-hub/README.md)

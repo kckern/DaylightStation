@@ -1,14 +1,19 @@
-# Give today’s schoolwork a place to start
+# Learning
 
-A learner opens today’s agenda, sees what to work on next, and finishes one assigned activity. The adult can review the result from the same school day.
+School organizes assignments, practice, and review by learner. Piano brings lessons and MIDI-aware activities to the instrument. A browser is enough to start with School, and dedicated hardware can extend the setup to paper or the keyboard.
 
-## Set up one learner and one activity
+## Set up School
 
-1. Set up the learner’s profile and enrollment. From the teacher tools, choose a program or activity and put it on the learner’s agenda. [School setup](../runbooks/school/README.md) · [Enrollment](../reference/school/enrollment.md) · [Teacher tools](../reference/school/teacher.md)
-2. Open School as that learner and complete the activity from the agenda. Review the result as the teacher. If the activity is missing, first check the learner and date on the assignment. [Agenda and completion](../reference/school/agenda-and-completion.md)
+1. Create the learner’s profile and enrollment. Choose the programs and materials the learner should use.
+2. Assign an activity through the teacher tools. Open the learner’s agenda and confirm the activity appears on the intended date.
+3. Complete the activity and review what School recorded. Check the learner and assignment date first if a result is missing. [School setup](../runbooks/school/README.md) · [Enrollment](../reference/school/enrollment.md) · [Teacher tools](../reference/school/teacher.md) · [Agenda and completion](../reference/school/agenda-and-completion.md)
 
-## Give paper and practice their own stations
+## Extend the setup
 
-Print a worksheet with a page printer. Set up a compatible optical mark reader to scan the separate marked answer card, then check that its grade lands in the learner’s record. An NFC reader can identify the learner at the station, and a thermal printer can return a receipt. [Paper workflow](../reference/school/print-documents.md) · [Reader setup](../reference/omr/README.md)
+| Learning surface | What it adds |
+| --- | --- |
+| School in a browser | Assignments, practice activities, and a place to review results. [Programs](../reference/school/programs.md) |
+| Paper at the school desk | Printed worksheets and grading with a compatible optical reader and separate marked answer cards. [Paper formats](../reference/school/print-documents.md) · [Reader hardware](../reference/omr/README.md) |
+| Screen at the piano | Lessons and practice with a compatible MIDI path from the instrument. [Piano](../reference/piano/README.md) · [MIDI setup](../reference/piano/midi-architecture.md) |
 
-At the piano, a dedicated screen can use MIDI events from the keyboard during practice. A household can also use a completed school day in rules for activities such as Skyline Glider. [Piano station](../reference/piano/midi-architecture.md) · [Rules for game time](../guides/for-parents.md)
+For access rules, shared routines, and household rewards, see the [parent guide](for-parents.md).

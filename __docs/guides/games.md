@@ -1,16 +1,14 @@
-# Play together on a shared screen
+# Games and shared play
 
-Put the quiz board on the living-room TV. The host picks the next clue from a phone and everyone sees the board change on the TV. For a first run, have the host select one clue and verify that it appears on the intended display. [Party games](../reference/gaming/party-games.md)
+Daylight Station supports games on a shared TV, at a piano, and on an exercise screen. Pick the kind of play you want first. The controller, game files, and access rules depend on the setup.
 
-## Pick a setup for the games you play
-
-| If you want to play… | Set up… |
+| Kind of play | Setup |
 | --- | --- |
-| A party game | A shared screen, a host device, and a configured game. [Party games](../reference/gaming/party-games.md) |
-| A console game | A compatible host with RetroArch, the game files and cores you can use, and a paired controller. Test launching one title on the target screen. [RetroArch](../reference/integrations/retroarch.md) · [Controller pairing](../reference/gaming/controller-pairing.md) |
-| A game you pedal to control | A fitness screen and a cadence sensor. Confirm the screen sees pedal speed before opening Skyline Glider. [Bike controls](../reference/fitness/cycle-game.md) |
-| A game at the piano | The piano kiosk, where available games include chess, Connect Four, and piano Tetris. [Piano games](../reference/piano/piano-games.md) |
+| Party games | Use a shared screen and the host controls for the selected game. [Party games](../reference/gaming/party-games.md) |
+| Console emulation | Configure a compatible RetroArch host, the cores and game files you can use, and a paired controller. [RetroArch](../reference/integrations/retroarch.md) · [Controllers](../reference/gaming/controller-pairing.md) |
+| Cycling games | Connect a cadence sensor and confirm the workout screen sees pedal speed. [Bike controls](../reference/fitness/cycle-game.md) |
+| Piano kiosk games | Set up the piano kiosk for games including chess, Connect Four, and piano Tetris. [Piano games](../reference/piano/piano-games.md) |
 
-## Set access for the room
+## Test launch and access
 
-A household can give the living-room arcade its own play windows. On the fitness screen, Skyline Glider can check school-day completion. The installed Sunday policy requires an admin fingerprint to open a fitness game. Test the applicable rule as the intended player on the screen where they’ll use it. [Arcade sessions](../reference/gaming/arcade-game-sessions.md) · [Sunday access](../reference/fitness/sunday-game-access.md)
+Launch one title on the target device and verify the controller or sensor works. Then check the rules for the person playing. The living-room arcade can have play windows and per-player limits. Skyline Glider can check school-day completion, and the installed Sunday policy requires an admin fingerprint for fitness games. Check each rule on the screen where it applies. [Arcade sessions](../reference/gaming/arcade-game-sessions.md) · [State Gates](../reference/state-gates/README.md) · [Sunday policy](../reference/fitness/sunday-game-access.md)

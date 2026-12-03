@@ -1,11 +1,10 @@
-# Writing Daylight Station starting-point guides
+# Writing Daylight Station category guides
 
-Write for someone arriving from the main README who wants to decide whether a routine is worth setting up. Give them enough detail to try it after installing the core server.
+These guides sit one click below the main README. A reader should be able to start on any of them and understand what the area does, what they need to supply, and how to get a first result.
 
-1. Open with one recognizable scene and its payoff. Name the room, screen, device, or record involved. Use an example a reader can picture or reproduce.
-2. State what the reader supplies. Name the content, accounts, hardware, and config required for that scene. Use service categories in prose and name actual supported providers where setup depends on them.
-3. Walk through one small setup with a visible result. Use exact routes and config keys when verified. Link to the owning reference for full configuration. Include the first check to make when an input or result is missing.
-4. Explain what changes when a second device, source, or household rule joins in. Label sample values and policies as examples. Say when an outcome depends on a separate trigger or explicit action.
-5. Let the subject determine the layout. A symptom table can help someone diagnose a missing sensor. Use a diagram when it explains a decision, feedback loop, or handoff that prose would obscure.
-
-Use plain verbs and terms a reader can find in the interface. Prefer a short title, a few descriptive headings, and links beside the steps they support. Check every route, config key, link, and feature claim against the implementation or its reference before publishing.
+1. Use a stable title for the category. Open with its scope and who might use it. Cover the main capabilities before exploring an individual workflow.
+2. Organize the page around reader decisions. A capability table can pair each option with its prerequisites. Use branches or separate sections when setups differ materially.
+3. Give the smallest practical setup. Name the starting screen, route, or config field when verified. Explain what the reader can check before adding the next device, source, or automation.
+4. Treat examples as illustrations within a section. A demo may change while the category and its guide remain useful. Use diagrams only when they clarify relationships that a table or short passage would struggle to show.
+5. State which content, accounts, hardware, and configuration the reader brings. Identify direct provider connections and dependencies accurately. Describe the scope of a policy where it affects behavior.
+6. Keep setup links close to the step they support. Link to the owning reference for full configuration, test links and anchors, and check feature claims against the code or current project documentation.

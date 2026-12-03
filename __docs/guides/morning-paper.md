@@ -1,13 +1,16 @@
-# Print your morning paper
+# News and reading
 
-Pick up the local headlines, the forecast, and the first appointment of the day from a thermal printer. The same edition is available in Paper at `/feed/paper`. [Paper newsstand](../reference/feed/README.md#paper-newsstand)
+Feed has several ways to read the sources you follow. Open the subscription inbox to work through articles, use Headlines to see coverage across outlets, or make a composed edition available on screen and on paper.
 
-## Compose one edition before automating it
+| View | What it’s for |
+| --- | --- |
+| Reader | Read and manage subscriptions from a configured FreshRSS server. [Reader setup](../reference/feed/reader-system.md) |
+| Headlines | Browse recent coverage across the outlets you’ve selected. [Feed reference](../reference/feed/README.md) |
+| Scroll and Search | Discover items from configured sources and find stories you’ve seen or saved. [Feed queries](../reference/feed/feed-query-system.md) |
+| Paper | Read a composed edition at `/feed/paper` or send it to a thermal printer. [Paper newsstand](../reference/feed/README.md#paper-newsstand) |
 
-1. Set up the headline pages you want in Feed and confirm they have recent stories. Choose one page and one or two topics for the first edition. [Feed setup](../reference/feed/README.md)
-2. Configure an AI provider and add an enabled NewsReporter entry with `kind: edition` in `data/household/newsreporter/config.yml`. Set the headline pages and composition schedule. Add the forecast or calendar once the headlines look right. [Edition configuration](../reference/newsreporter/newsreporter-framework.md)
-3. Open Paper and preview the edition. Check the headlines and layout, then keep the edition you want to print. If a topic comes up empty, confirm that its configured sources have a recent story.
+## Set up the reading experience you want
 
-## Deliver it to the printer
+Connect the source for the view you want and confirm it has recent articles. For a newspaper, configure an AI provider and add an enabled NewsReporter entry with `kind: edition` in `data/household/newsreporter/config.yml`. Choose the headline pages, topics, and composition schedule, then preview an edition in Paper. You can include configured calendar or weather data. [Edition configuration](../reference/newsreporter/newsreporter-framework.md)
 
-Set `deliver.printer` to the configured thermal printer and use **Print** in Paper to check the output. After a successful print, you can add a Home Assistant trigger for arrival at the desk. The composition schedule prepares the edition. The print action or automation delivers it. [Print and delivery](../reference/newsreporter/newsreporter-framework.md#deliver)
+To print, set `deliver.printer` to the configured thermal printer and test **Print** from Paper. The composition schedule prepares the edition. Printing is a separate action and can also be triggered through Home Assistant. [Delivery](../reference/newsreporter/newsreporter-framework.md#deliver)
