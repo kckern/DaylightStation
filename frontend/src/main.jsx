@@ -30,6 +30,8 @@ const loadAutoApp = () => import("../../__app_modules/household/auto/browser/kio
 const AutoApp = React.lazy(loadAutoApp);
 const loadLifeApp = () => import("../../__app_modules/personal/life/browser/kiosk.mjs");
 const LifeApp = React.lazy(loadLifeApp);
+const loadNotesApp = () => import("../../__app_modules/personal/notes/browser/NotesApp.jsx");
+const NotesApp = React.lazy(loadNotesApp);
 const loadFitnessApp = () => import("../../__app_modules/wellness/fitness/browser/kiosk.mjs");
 const FitnessApp = React.lazy(loadFitnessApp);
 const loadFeedApp = () => import("../../__app_modules/media/feed/browser/kiosk.mjs");
@@ -63,7 +65,7 @@ const ScreenRenderer = React.lazy(() => loadScreenRenderer().then(module => ({ d
 const ROUTE_CHUNKS = [
   [/^\/health(\/|$)/, loadHealthApp], [/^\/fitness(\/|$)/, loadFitnessApp], [/^\/piano(\/|$)/, loadPianoApp],
   [/^\/screens?\//, loadScreenRenderer], [/^\/(budget|finances)$/, loadFinanceApp], [/^\/life(\/|$)/, loadLifeApp],
-  [/^\/auto(\/|$)/, loadAutoApp], [/^\/home$/, loadHomeApp], [/^\/media$/, loadMediaApp],
+  [/^\/notes\/?$/, loadNotesApp], [/^\/auto(\/|$)/, loadAutoApp], [/^\/home$/, loadHomeApp], [/^\/media$/, loadMediaApp],
   [/^\/media\/channels\//, loadLiveStreamApp], [/^\/feed(\/|$)/, loadFeedApp], [/^\/call$/, loadCallApp],
   [/^\/(admin(\/|$)|$)/, loadAdminApp], [/^\/app\//, loadAppContainer], [/^\/games\/play\//, loadGamePage],
 ];
@@ -204,6 +206,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/health/*" element={<PhoneServiceAuth><HealthApp /></PhoneServiceAuth>} />
           <Route path="/auto" element={<AutoApp />} />
           <Route path="/auto/*" element={<AutoApp />} />
+          <Route path="/notes" element={<PhoneServiceAuth><NotesApp /></PhoneServiceAuth>} />
           <Route path="/life/*" element={<PhoneServiceAuth><LifeApp /></PhoneServiceAuth>} />
           <Route path="/feed/*" element={<FeedApp />} />
           <Route path="/media" element={<PhoneServiceAuth><MediaApp /></PhoneServiceAuth>} />

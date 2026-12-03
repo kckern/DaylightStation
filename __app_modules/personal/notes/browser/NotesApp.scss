@@ -1,0 +1,24 @@
+.notes-app {
+  display: grid;
+  gap: 1.5rem;
+  grid-template-columns: minmax(12rem, 19rem) minmax(0, 1fr);
+  padding: 1rem;
+
+  form, label { display: grid; gap: .5rem; }
+  input, textarea { width: 100%; font: inherit; color: inherit; }
+  textarea { resize: vertical; font-family: monospace; }
+
+  &__list { display: grid; gap: .75rem; align-content: start; }
+  &__list ul { display: grid; gap: .35rem; padding: 0; margin: 0; list-style: none; }
+  &__list li button { display: grid; text-align: start; padding: .5rem; width: 100%; }
+  &__list li button[aria-current] { outline: 1px solid currentColor; }
+  &__reader { min-width: 0; overflow-wrap: anywhere; }
+  &__reader img { max-width: 100%; height: auto; }
+  &__reader pre { overflow-x: auto; }
+  &__actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+
+  @media (max-width: 42rem) {
+    grid-template-columns: 1fr;
+    &__list ul { max-height: 12rem; overflow: auto; }
+  }
+}

@@ -1,3 +1,5 @@
+import { JoplinAdapter } from '#adapters/joplin/JoplinAdapter.mjs';
+import { createNotesRouter } from './4_api/v1/routers/notes.mjs';
 import {hostname} from 'node:os';
 import {createKnowledgeRuntime,createAuthoredJournalEvidence,createJournalKnowledgeSource} from '../../__app_modules/personal/lifelog/server/knowledge-runtime.mjs';
 import { createTriageRuntime } from '../../__app_modules/personal/triage/server/composition.mjs';
@@ -1891,6 +1893,14 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   });
 
   // Lifelog domain router
+  const { JOPLIN_DATA_API_URL, JOPLIN_DATA_API_TOKEN, JOPLIN_OWNER } = process.env;
+  v1Routers.notes = createNotesRouter({
+    owner: JOPLIN_OWNER,
+    adapter: JOPLIN_DATA_API_URL && JOPLIN_DATA_API_TOKEN && JOPLIN_OWNER
+      ? new JoplinAdapter({ baseUrl: JOPLIN_DATA_API_URL, token: JOPLIN_DATA_API_TOKEN })
+      : null,
+  });
+
   v1Routers.lifelog = createLifelogApiRouter({
     weightService: createLifelogWeightService({ dataService, configService }),
     lifelogServices,

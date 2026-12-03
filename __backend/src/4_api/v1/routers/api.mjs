@@ -107,6 +107,7 @@ export function createApiRouter(config) {
     '/harvest': 'harvest',
     '/entropy': 'entropy',
     '/life': 'life',
+    '/notes': 'notes',
     '/lifelog': 'lifelog',
     '/static': 'static',
     '/art': 'art',
