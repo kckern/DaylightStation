@@ -292,6 +292,11 @@ describe('usePianoScreensaver screen-state reconcile', () => {
   const wrap = (notes) => (
     <PianoScreenControlProvider><Harness notes={notes} /></PianoScreenControlProvider>
   );
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((res) => { resolve = res; });
+    return { promise, resolve };
+  };
   const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
   const reads = () => DaylightAPI.mock.calls.map(([p]) => p).filter((p) => p === 'api/v1/device/dev1');
   // First device read answers `mount`, every later one answers `later` (a
@@ -384,6 +389,43 @@ describe('usePianoScreensaver screen-state reconcile', () => {
     // Believed state stays off (the hold's), so the idle clock sends nothing.
     await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
     expect(offCalls()).toHaveLength(0);
+    expect(wakeCalls()).toHaveLength(0);
+  });
+
+  it('an unmount during the wake read sends no wake', async () => {
+    const wakeRead = deferred();
+    device(false, () => wakeRead.promise);
+    const { rerender, unmount } = render(wrap(new Map()));
+    await flush();
+    rerender(wrap(new Map([[60, {}]]))); // wake: read in flight
+    await flush();
+    unmount();
+    DaylightAPI.mockClear();
+    await act(async () => { wakeRead.resolve({ ok: true, content: { screenOn: false } }); await vi.advanceTimersByTimeAsync(2_000); });
+    expect(wakeCalls()).toHaveLength(0);
+  });
+
+  it('a server off hold that appears during the wake read cancels the wake', async () => {
+    const wakeRead = deferred();
+    let n = 0;
+    let override = null;
+    DaylightAPI.mockImplementation((path) => {
+      if (path === 'api/v1/device/dev1') {
+        n += 1;
+        return n === 1 ? Promise.resolve({ ok: true, content: { screenOn: false } }) : wakeRead.promise;
+      }
+      if (path.endsWith('/screen/override')) return Promise.resolve({ override });
+      return Promise.resolve({ ok: true });
+    });
+    const { rerender } = render(wrap(new Map()));
+    await flush(); // seeded off
+    await act(async () => { await vi.advanceTimersByTimeAsync(14_000); }); // just before the first poll
+    rerender(wrap(new Map([[60, {}]]))); // wake: read in flight
+    await flush();
+    override = { state: 'off' };
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); }); // poll sees the off hold
+    DaylightAPI.mockClear();
+    await act(async () => { wakeRead.resolve({ ok: true, content: { screenOn: false } }); await vi.advanceTimersByTimeAsync(0); });
     expect(wakeCalls()).toHaveLength(0);
   });
 

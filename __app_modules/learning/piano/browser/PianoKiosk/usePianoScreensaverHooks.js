@@ -121,6 +121,13 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
   const historyLen = noteHistory?.length ?? 0;
   const lastActivityRef = useRef(Date.now());
   const screenOnRef = useRef(true); // believed state; seeded from one device read on mount, then kept by our own commands
+  // False once unmounted or disabled: a wake whose device read outlives the
+  // hook must not send.
+  const liveRef = useRef(false);
+  useEffect(() => {
+    liveRef.current = enabled;
+    return () => { liveRef.current = false; };
+  }, [enabled]);
   const inFlightRef = useRef(false);
   const heldRef = useRef(held);
   heldRef.current = held;
@@ -215,8 +222,16 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
     // failed or timed-out read never blocks it. Sleeps are sent unread.
     const run = on
       ? readDeviceScreen('wake').then((read) => {
+        if (!liveRef.current) { // unmounted or disabled during the read
+          logger().debug('piano.screen-wake-superseded', { deviceId, reason: 'not-live' });
+          return undefined;
+        }
         if (lastScreenCmdRef.current !== mySeq) { // Turn off screen pressed during the read
-          logger().debug('piano.screen-wake-superseded', { deviceId });
+          logger().debug('piano.screen-wake-superseded', { deviceId, reason: 'newer-command' });
+          return undefined;
+        }
+        if (midiSuppressedRef.current || serverOffRef.current) { // an off hold appeared during the read
+          logger().debug('piano.screen-wake-superseded', { deviceId, reason: 'off-hold' });
           return undefined;
         }
         if (read.ok && read.screenOn === true) {
