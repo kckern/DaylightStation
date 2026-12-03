@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="140" viewBox="0 0 280 140" role="img" aria-labelledby="title description">
+  <title id="title">Teach and practice at home</title>
+  <desc id="description">Assign a learning activity → Complete it in School → Review progress on the agenda</desc>
+  <style>
+    svg { font-family: system-ui, sans-serif; }
+    .node { fill: #f4f7fb; stroke: #c5d1df; }
+    .action { fill: #e5f0fd; stroke: #7296c2; }
+    .label { fill: #17324d; font-size: 15px; font-weight: 600; text-anchor: middle; }
+    .detail { fill: #53697d; font-size: 12px; font-weight: 400; }
+    .arrow { fill: none; stroke: #526c88; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    @media (prefers-color-scheme: dark) {
+      .node { fill: #202d3d; stroke: #4e6580; }
+      .action { fill: #243d58; stroke: #7097c3; }
+      .label { fill: #edf4ff; }
+      .detail { fill: #bdcce0; }
+      .arrow { stroke: #a9bed7; }
+    }
+  </style>
+  <rect class="node" x="1" y="2" width="278" height="35" rx="7"/>
+  <text class="label" x="140" y="25">Assign a learning activity</text>
+  <rect class="node action" x="1" y="52" width="278" height="35" rx="7"/>
+  <text class="label" x="140" y="75">Complete it in School</text>
+  <rect class="node" x="1" y="102" width="278" height="35" rx="7"/>
+  <text class="label" x="140" y="125">Review progress on the agenda</text>
+  <path class="arrow" d="M140 40v9m-3-3 3 3 3-3m-3 44v9m-3-3 3 3 3-3"/>
+</svg>

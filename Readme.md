@@ -13,15 +13,45 @@ Daylight Station runs on your server and brings everyday routines to the places 
 
 ## Find your starting point
 
-| I want to… | Start here |
-| --- | --- |
-| Watch, listen, and enjoy my library | [Media](__docs/guides/media.md) |
-| Train and track my health | [Wellness](__docs/guides/wellness.md) |
-| Teach and practice at home | [Learning](__docs/guides/learning.md) |
-| Plan and reflect on my day | [Personal](__docs/guides/personal.md) |
-| Run the household | [Household](__docs/guides/household.md) |
-| Review household finances | [Finance](__docs/guides/money.md) |
-| Play together | [Games](__docs/guides/games.md) |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="__docs/guides/media.md"><strong>Watch, listen, and enjoy my library</strong></a><br>
+      <a href="__docs/guides/media.md"><img src="__docs/assets/starting-points/media.svg" width="280" alt="Media server (Plex) → Choose something to watch → Play it on the TV"></a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="__docs/guides/wellness.md"><strong>Train and track my health</strong></a><br>
+      <a href="__docs/guides/wellness.md"><img src="__docs/assets/starting-points/wellness.svg" width="280" alt="Workout video (Sensors optional) → Train with the Fitness screen → Review your workout history"></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="__docs/guides/learning.md"><strong>Teach and practice at home</strong></a><br>
+      <a href="__docs/guides/learning.md"><img src="__docs/assets/starting-points/learning.svg" width="280" alt="Assign a learning activity → Complete it in School → Review progress on the agenda"></a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="__docs/guides/personal.md"><strong>Plan and reflect on my day</strong></a><br>
+      <a href="__docs/guides/personal.md"><img src="__docs/assets/starting-points/personal.svg" width="280" alt="Calendar, tasks, and activity → See your day in Life → Reflect and plan what’s next"></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="__docs/guides/household.md"><strong>Run the household</strong></a><br>
+      <a href="__docs/guides/household.md"><img src="__docs/assets/starting-points/household.svg" width="280" alt="Schedule and routines → Build the family agenda → Show it on a wall kiosk"></a>
+    </td>
+    <td width="50%" valign="top">
+      <a href="__docs/guides/money.md"><strong>Review household finances</strong></a><br>
+      <a href="__docs/guides/money.md"><img src="__docs/assets/starting-points/money.svg" width="280" alt="Finance data source (Buxfer) → Open a budget year in Finance → Review spending and cash flow"></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="__docs/guides/games.md"><strong>Play together</strong></a><br>
+      <a href="__docs/guides/games.md"><img src="__docs/assets/starting-points/games.svg" width="280" alt="Pick a game → Open it on a shared screen → Play together"></a>
+    </td>
+    <td></td>
+  </tr>
+</table>
 
 **[For parents](__docs/guides/for-parents.md)** walks through a school day, piano practice, household rewards, and game access as parts of the same routine.
 
