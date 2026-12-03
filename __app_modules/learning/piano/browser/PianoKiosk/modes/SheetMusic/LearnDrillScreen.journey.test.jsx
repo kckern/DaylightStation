@@ -17,6 +17,15 @@ const require = createRequire(path.join(ROOT, 'frontend/package.json'));
 const ARTIFACTS = path.join(ROOT, '.superpowers/2026-11-23-drill-screen');
 const SCORE_ID = 'files:coach-journey.musicxml';
 const xml = `<?xml version="1.0"?><score-partwise version="3.1"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">${[1, 2].map((number) => `<measure number="${number}">${number === 1 ? '<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>240</per-minute></metronome></direction-type><sound tempo="240"/></direction>' : ''}${[1, 2].map((staff) => `${staff === 2 ? '<backup><duration>4</duration></backup>' : ''}${['C','D','E','F'].map((step) => `<note><pitch><step>${step}</step><octave>${staff === 1 ? 4 : 3}</octave></pitch><duration>1</duration><voice>${staff}</voice><type>quarter</type><staff>${staff}</staff></note>`).join('')}`).join('')}</measure>`).join('')}</part></score-partwise>`;
+// The First Notes opening exercise, with score metadata omitted.
+const middleCXml = `<?xml version="1.0"?><score-partwise version="4.0">
+ <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">
+ ${[1, 2, 3, 4].map((bar) => `<measure number="${bar}">
+ ${bar === 1 ? '<attributes><divisions>1</divisions><key><fifths>0</fifths><mode>major</mode></key><time><beats>4</beats><beat-type>4</beat-type></time><staves>1</staves><clef number="1"><sign>G</sign><line>2</line></clef></attributes><direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>60</per-minute></metronome></direction-type><sound tempo="60"/></direction>' : ''}
+ <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type><staff>1</staff><notations><technical><fingering>1</fingering></technical></notations></note>
+ ${bar === 4 ? '<barline location="right"><bar-style>light-heavy</bar-style></barline>' : ''}
+ </measure>`).join('')}
+ </part></score-partwise>`;
 const stubs = [
  // The ceremony curtain reads the game registry only for the game gate; its lazy games are not part of Learn.
  [/browser\/gameRegistry\.js$/, `export const getGameEntry=()=>null;`],
@@ -45,7 +54,7 @@ beforeAll(async () => {
  const {chromium}=await import('playwright');browser=await chromium.launch();fs.mkdirSync(ARTIFACTS,{recursive:true});
 },180000);
 afterAll(async()=>{await browser?.close();},60000); // closing Chromium under parallel journeys outruns the 20 s default
-async function open(viewport={width:1280,height:800},{seed=null}={}){
+async function open(viewport={width:1280,height:800},{seed=null,musicXml=xml}={}){
  const f=pianoCoachFixture(); f.pieceNotes=[]; if(seed)for(const[k,v]of seed)f.records.set(k,structuredClone(v)); let serverDay=-1;const service=new PianoLearnCoachService({...f,clock:()=>new Date(Date.now()+serverDay*86400000),skipping:SKIPPING,pieceLog:{note:(entry)=>{f.pieceNotes.push(entry);return entry;}}});const page=await browser.newPage({viewport});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  // The server's day: the ladder below Gold is earned "yesterday", and Gold is played today (Gold opens the day after
  // piece Silver), on the kiosk's own day once switched, so the day's warm-up and the Gold takes agree on what today is.
@@ -62,7 +71,7 @@ async function open(viewport={width:1280,height:800},{seed=null}={}){
  await page.route('http://learn.test/**',route=>route.fulfill({status:200,body:'<!doctype html>'}));await page.goto('http://learn.test');
  // No app bar: a Learn drill claims the kiosk's full screen, so the app's top bar steps aside and the drill has the canvas (LearnLab.test).
  await page.setContent(`<style>${css}html,body{margin:0}#root{height:100vh;display:flex;flex-direction:column;min-height:0}</style><div class="piano-app"><div id="root"></div></div>`);
- await page.evaluate(value=>{window.__xml=value},xml);await page.addScriptTag({content:js});
+ await page.evaluate(value=>{window.__xml=value},musicXml);await page.addScriptTag({content:js});
  return{page,f,errors};
 }
 // These journeys walk the ladder from its first step, so test-out-first is off here (it is covered in the coach unit tests).
@@ -121,6 +130,90 @@ const chooseSpeed=async(page,name)=>{await page.getByRole('button',{name:/^Speed
 const timedStep=async(page,index)=>{await page.locator('button.drill-cluster').nth(index).click();await page.locator('.piano-learn-lab__heading strong').filter({hasText:'Play with the beat'}).waitFor();await armed(page);};
 const headerButtons=(page)=>page.locator('.piano-learn-lab__run-controls button').evaluateAll(list=>list.map(b=>b.innerText.trim()));
 const logged=(page,name)=>page.evaluate((event)=>window.__logs.filter(l=>l.event===event).map(l=>l.data),name);
+
+const learnScoreViewport = '.piano-score-player__scroll';
+
+function captureStaffGeometry(passage) {
+ const svg = passage.querySelector('.musicxml-renderer__svg svg');
+ const staves = svg.querySelectorAll('g.staffline');
+ const viewport = passage.getBoundingClientRect();
+ const staff = staves[0]?.getBoundingClientRect();
+ const matrix = svg.getScreenCTM();
+ const viewBox = svg.viewBox.baseVal;
+ return {
+  staffCount: staves.length,
+  span: staff?.width / viewport.width,
+  leftGap: (staff?.left - viewport.left) / viewport.width,
+  rightGap: (viewport.right - staff?.right) / viewport.width,
+  topGap: staff?.top - viewport.top,
+  bottomGap: viewport.bottom - staff?.bottom,
+  scale: Math.hypot(matrix.a, matrix.b),
+  transform: [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f],
+  viewBox: [viewBox.x, viewBox.y, viewBox.width, viewBox.height],
+ };
+}
+
+it('fits the four-bar Middle C staff across the Learn score viewport before and after drill practice', async () => {
+ const { page, errors } = await open({ width: 1280, height: 800 }, { musicXml: middleCXml });
+ try {
+  const viewport = page.locator(learnScoreViewport);
+  await page.locator('.piano-passage-path__token[data-target]').waitFor();
+  await viewport.locator('g.staffline').first().waitFor();
+  const ready = await viewport.evaluate(captureStaffGeometry);
+
+  await openPassage(page);
+  const passage = page.locator('.piano-score-passage[data-engraving-ready="true"]');
+  const drillReady = await passage.evaluate(captureStaffGeometry);
+  await page.evaluate(() => window.__hold([60]));
+  await page.evaluate(() => window.__hold([]));
+  await click(page, 'Pause');
+  await click(page, 'Start over');
+  await armed(page);
+  await passage.waitFor();
+  const retried = await passage.evaluate(captureStaffGeometry);
+  await click(page, 'Back to score');
+  await page.locator('.piano-passage-path__token[data-target]').waitFor();
+  await viewport.locator('g.staffline').first().waitFor();
+  const returned = await viewport.evaluate(captureStaffGeometry);
+  for (const [phase, geometry] of Object.entries({ ready, drillReady, retried, returned })) {
+   const message = JSON.stringify({ phase, geometry, fits: await logged(page, 'score.learn.size-fit') });
+   expect.soft(geometry.staffCount, message).toBe(1);
+   expect.soft(geometry.span, message).toBeGreaterThanOrEqual(0.8);
+   expect.soft(Math.min(geometry.leftGap, geometry.rightGap), message).toBeGreaterThanOrEqual(0);
+   expect.soft(Math.abs(geometry.leftGap - geometry.rightGap), message).toBeLessThanOrEqual(0.05);
+  }
+  const retryMessage = JSON.stringify({ drillReady, retried, fit: await logged(page, 'piano.score-passage-layout') });
+  expect.soft(drillReady.scale, retryMessage).toBeGreaterThan(0);
+  expect.soft(retried.scale, retryMessage).toBeCloseTo(drillReady.scale, 2);
+
+  await page.setViewportSize({ width: 1280, height: 430 });
+  await page.waitForFunction(({ selector, initialScale }) => {
+   const host = document.querySelector(selector);
+   const svg = host?.querySelector('svg');
+   const scale = svg?.getScreenCTM()?.a;
+   return scale > 1 && scale < initialScale - 0.05 && !host.querySelector('.musicxml-renderer__progress');
+  }, { selector: learnScoreViewport, initialScale: ready.scale }, { timeout: 7000 }).catch(async (error) => {
+   throw new Error(JSON.stringify({ geometry: await viewport.evaluate(captureStaffGeometry), fits: await logged(page, 'score.learn.size-fit') }), { cause: error });
+  });
+  const shorter = await viewport.evaluate(captureStaffGeometry);
+  const smallerMessage = JSON.stringify({ shorter, fits: await logged(page, 'score.learn.size-fit') });
+  expect.soft(shorter.staffCount, smallerMessage).toBe(1);
+  expect.soft(Math.min(shorter.topGap, shorter.bottomGap), smallerMessage).toBeGreaterThanOrEqual(0);
+  expect.soft(Math.abs(shorter.leftGap - shorter.rightGap), smallerMessage).toBeLessThanOrEqual(0.05);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForFunction(({ selector, initialScale }) => {
+   const host = document.querySelector(selector);
+   const scale = host?.querySelector('svg')?.getScreenCTM()?.a;
+   return Math.abs(scale - initialScale) < 0.01 && !host.querySelector('.musicxml-renderer__progress');
+  }, { selector: learnScoreViewport, initialScale: ready.scale }, { timeout: 7000 }).catch(async (error) => {
+   throw new Error(JSON.stringify({ geometry: await viewport.evaluate(captureStaffGeometry), fits: await logged(page, 'score.learn.size-fit') }), { cause: error });
+  });
+  expect(errors).toEqual([]);
+ } finally {
+  await page.close();
+ }
+}, 90000);
 
 describe('the drill screen: header, tempo, volume, Listen, result',()=>{
  it('keeps every band fixed before, during and after a take, with state-aware actions and an icon result',async()=>{

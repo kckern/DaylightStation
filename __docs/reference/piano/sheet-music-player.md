@@ -276,7 +276,10 @@ than the piece would always slice a staff at its edge, so the score is shown as
   largest size is the largest at which one still fits, read off the engraving on
   screen: larger steps are disabled in place, and a size that stops fitting
   (the keyboard switched on) steps down to it (`score.size.fit`, with `from`
-  and `to`).
+  and `to`). In the Learn roadmap at the default size, a narrow single system
+  re-engraves to fit the available width and height, with its ink centered on
+  the page. If the larger engraving wraps or overflows, it returns to the
+  default size. A size picked in View takes precedence when returning to Learn.
 - **Many pages.** Past twelve pages the pips give way to one track with a marker.
 - **No "Across" layout.** The one-line layout could only be read by scrolling and
   cut bars at both edges of the screen, so the layout choice is retired and the

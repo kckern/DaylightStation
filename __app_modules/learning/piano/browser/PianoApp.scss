@@ -2438,7 +2438,7 @@
   touch-action: none; overscroll-behavior: none;
   .musicxml-renderer {
     // Moved left as well: the turner stands in the right margin, clear of the staff.
-    transform: translate(-0.875rem, var(--page-shift, 0px));
+    transform: translate(var(--page-shift-x, -0.875rem), var(--page-shift, 0px));
     clip-path: inset(var(--page-top, 0px) 0 calc(100% - var(--page-bottom, 100%)) 0);
   }
 }

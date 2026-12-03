@@ -47,7 +47,7 @@ function measureInk(container) {
  */
 export default function useSystemPaging({ enabled, scrollRef, layout, measureRects, overlayInk, onTurn }) {
   const [start, setStart] = useState(0);
-  const [viewport, setViewport] = useState(0);
+  const [{ width: viewportWidth, height: viewport }, setViewport] = useState({ width: 0, height: 0 });
   // The ink strips, with the engraving they were measured on.
   const [inked, setInked] = useState({ layout: null, ink: [] });
   const inkCurrent = inked.layout === layout;
@@ -62,7 +62,11 @@ export default function useSystemPaging({ enabled, scrollRef, layout, measureRec
     if (!enabled || !el) return undefined;
     // A page is placed by moving the engraving, never by scrolling the container.
     el.scrollTop = 0; el.scrollLeft = 0;
-    const read = () => setViewport(el.clientHeight);
+    const read = () => {
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      setViewport((size) => size.width === width && size.height === height ? size : { width, height });
+    };
     read();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(read);
@@ -149,13 +153,13 @@ export default function useSystemPaging({ enabled, scrollRef, layout, measureRec
 
   useEffect(() => { if (!enabled) setStart(0); }, [enabled]);
 
-  if (!enabled || !page) return { page: null, style: undefined, handlers: null, turning: false, tallest, viewport, ink, next, prev, showMeasures, followMeasure };
+  if (!enabled || !page) return { page: null, style: undefined, handlers: null, turning: false, tallest, viewport, viewportWidth, systemCount: systems.length, ink, next, prev, showMeasures, followMeasure };
   const cut = glide || page;
   return {
     page,
     style: { '--page-shift': `${page.shift}px`, '--page-top': `${cut.top}px`, '--page-bottom': `${cut.bottom}px` },
     handlers: { onPointerDown, onPointerUp, onPointerCancel, onClickCapture },
-    turning: Boolean(glide), tallest, viewport, ink,
+    turning: Boolean(glide), tallest, viewport, viewportWidth, systemCount: systems.length, ink,
     next, prev, showMeasures, followMeasure,
   };
 }
