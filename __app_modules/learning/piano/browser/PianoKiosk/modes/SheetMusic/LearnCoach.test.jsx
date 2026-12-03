@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import KeyboardOnlyContext from './office/KeyboardOnlyContext.js';
+import Icon from '../../../ui/icons/Icon.jsx';
 import { PianoFullscreenProvider, usePianoFullscreen } from '../../PianoFullscreenContext.jsx';
 import LearnCoach, { AUTO_STEP_CLEAN, coachTempoTrack, nextRungOffer, passageDrill, passFills, recoveryWording, nextName, silverReplayStart } from './LearnCoach.jsx';
 import { applyCoachEvent, coachFeedback, coachTaskKey, createCoachPlan, projectCoach, silverBarProgress, silverBarWords } from '../../../../../../../shared/music/learnCoach.mjs';
@@ -42,6 +43,23 @@ describe('LearnCoach', () => {
   expect(projection.steps[0]).toMatchObject({ id: stepId, state: 'current', requirement: { required_passes: 1 }, pass_count: 0, passed: false });
   // Two rails (2026-11-24): the coin beside the steps is the unit's, the level word the ladder's.
   expect(projection.head).toBeUndefined();
+ });
+ it('draws a one-hand step\'s reps as that hand and keeps the circle for both hands (2026-12-03)', () => {
+  const segment = projectCoach({ plan }).segments[0];
+  const steps = passageDrill(segment, segment.skills[0]).projection.steps;
+  const pill = (step) => (step.display.pill ? render(<>{step.display.pill}</>).container.innerHTML : null);
+  expect(steps.map((step) => step.display.key)).toEqual(['Right hand', 'Left hand', 'Together', 'On your own']);
+  expect(pill(steps[0])).toBe(render(<Icon name="hand-right" />).container.innerHTML);
+  expect(pill(steps[1])).toBe(render(<Icon name="hand-left" />).container.innerHTML);
+  expect(steps[2].display.pill).toBeNull();
+  expect(steps[3].display.pill).toBeNull();
+  // The Gold lap: a timed rung for one hand is that hand too; a rung for both stays a circle.
+  const gold = segment.skills.filter((skill) => skill.track === 'gold');
+  const goldSteps = passageDrill(segment, gold[0]).projection.steps;
+  const oneHand = goldSteps.filter((step) => /^(Right|Left) \d+%$/.test(step.display.key));
+  expect(oneHand.length).toBeGreaterThan(0);
+  oneHand.forEach((step) => expect(step.display.pill).not.toBeNull());
+  goldSteps.filter((step) => !/^(Right|Left) /.test(step.display.key)).forEach((step) => expect(step.display.pill).toBeNull());
  });
  it('draws "Almost on your own" between Together and the check, with the hands picture (a one-part unit keeps the notes picture)', () => {
   const barred = createCoachPlan({ scoreId: 'score', fingerprint: 'fp', certification: { testOutFirst: false }, segments: [

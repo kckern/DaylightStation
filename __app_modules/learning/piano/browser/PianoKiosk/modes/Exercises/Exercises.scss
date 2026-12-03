@@ -729,6 +729,11 @@
 .piano-learn-lab__rail .drill-cluster__rollup { display: none; }
 .piano-learn-lab__rail .drill-cluster__pills { gap: 0.3rem; }
 .piano-learn-lab__rail .drill-pill { width: 18px; height: 18px; }
+/* A one-hand step's reps are its hand, a little larger than a dot so the hand reads; the circle stays both hands. */
+.piano-learn-lab__rail .drill-pill--glyph { width: 22px; height: 22px; font-size: 22px; }
+/* On the dark rail: a hand to do is the dots' grey, the hand being played is bright like its ring. */
+.piano-learn-lab__rail .drill-pill--glyph .drill-pill__glyph:not(.drill-pill__glyph--lit) { color: #6b6b78; }
+.piano-learn-lab__rail .drill-pill--glyph[data-state='current'] .drill-pill__glyph:not(.drill-pill__glyph--lit) { color: var(--piano-fg, #f1f1f4); }
 /* On the rail's dark surface a step to do is a clear ring, not a socket in the dark. */
 .piano-learn-lab__rail .drill-pill__track { stroke: #6b6b78; }
 .piano-learn-lab__rail .drill-pill__core { inset: 4px; background: #2c2c35; box-shadow: none; }

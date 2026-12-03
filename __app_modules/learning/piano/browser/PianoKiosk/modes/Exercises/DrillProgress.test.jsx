@@ -32,6 +32,23 @@ const pills = () => [...document.querySelectorAll('.drill-pill')].map((p) => p.d
 beforeEach(() => { learning.mockReset(); });
 
 describe('DrillProgress', () => {
+  it('draws a rep as the host\'s picture when the step names one: dim to do, filling while played, gold when banked', () => {
+    const hand = <svg data-testid="hand" />;
+    const program = { id: 'learn:a', steps: [
+      step(1, { state: 'complete', passed: true, pass_count: 1, requirement: { required_passes: 1 }, display: { key: 'Right hand', pill: hand } }),
+      step(2, { state: 'current', pass_count: 0, requirement: { required_passes: 2 }, display: { key: 'Left hand', pill: hand } }),
+      step(3, { requirement: { required_passes: 1 }, display: { key: 'Together' } }),
+    ] };
+    render(<DrillProgress program={program} stepId="scale-set-2" labels={false} noteProgress={0.5} />);
+    const glyphs = [...document.querySelectorAll('.drill-pill--glyph')];
+    expect(glyphs.map((p) => p.dataset.state)).toEqual(['banked', 'current', 'todo']);
+    const lit = (p) => p.querySelector('.drill-pill__glyph--lit').style.clipPath;
+    expect(lit(glyphs[0])).toBe('inset(0% 0 0 0)');
+    expect(lit(glyphs[2])).toBe('inset(100% 0 0 0)');
+    // Both hands keep the circle.
+    expect(document.querySelectorAll('.drill-pill:not(.drill-pill--glyph) circle').length).toBeGreaterThan(0);
+    expect(pills()).toEqual(['banked', 'current', 'todo', 'todo']);
+  });
   it('draws only pills when labels are off — no placard, no key, no hand', () => {
     const program = {
       id: 'rung:L2',

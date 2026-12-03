@@ -50,6 +50,12 @@ const SET_ICONS = Object.freeze({
   nearly: <><Icon name="hand-left" /><Icon name="hand-right" /></>,
   silver: <PassageCoin state="silver" />, pulse: <Icon name="metronome" />, mastery: <PassageCoin state="gold" />,
 });
+/**
+ * A one-hand step's reps are drawn as that hand on the rail (2026-12-03); a step for both hands keeps the
+ * circle. The hand comes from the step's skill: `right`/`left`, a timed rung for one hand, a hand warm-up.
+ */
+const HAND_PILLS = Object.freeze({ rh: <Icon name="hand-right" />, lh: <Icon name="hand-left" /> });
+const handOfSkill = (skill) => (skill === 'right' ? 'rh' : skill === 'left' ? 'lh' : TIMED.exec(skill ?? '')?.[2] ?? null);
 const iconOf = (skill) => {
   if (SET_ICONS[skill]) return SET_ICONS[skill];
   const timed = TIMED.exec(skill ?? '');
@@ -189,14 +195,16 @@ export function passageDrill(passage, task, { access = EMPTY, showLocks = false,
     // A one-part unit's "Almost on your own" follows its notes step, so it keeps the notes picture, not two hands.
     const icon = iconOf(skill.skill === 'nearly' && (skill.parts?.length ?? 0) < 2 ? 'notes' : skill.skill);
     return { id: skill.key, title: locked ? `${skill.label} (locked)` : skill.label,
-      display: { key: setName(skill), hand: null, hand_label: null, icon: locked && showLocks ? lockedIcon(icon ?? <b>{setName(skill)}</b>) : icon },
+      display: { key: setName(skill), hand: null, hand_label: null, icon: locked && showLocks ? lockedIcon(icon ?? <b>{setName(skill)}</b>) : icon,
+        pill: HAND_PILLS[handOfSkill(skill.skill)] ?? null },
       requirement: { required_passes: reps }, pass_count: banked, passed: Boolean(skill.ready),
       state: skill.ready ? 'complete' : skill.key === current ? 'current' : 'locked', ...(locked ? { locked: true } : {}),
       ...(!skill.ready && preview != null && passFills(task, skill, preview) ? { preview: true } : {}) };
   });
   // A warm-up is no plan step: R4's (one free play-through before the day's first Gold step) leads the Gold lap's sets, R5's
   // (one take of a hand before rejoining the hands) the Silver lap's.
-  if (isWarmUp(task)) steps.unshift({ id: task.key, title: task.label, display: { key: task.label, hand: null, hand_label: null, icon: null },
+  if (isWarmUp(task)) steps.unshift({ id: task.key, title: task.label, display: { key: task.label, hand: null, hand_label: null, icon: null,
+    pill: task.reason === 'hands-warm-up' && (task.parts?.length ?? 0) === 1 ? HAND_PILLS[task.parts[0]] ?? null : null },
     requirement: { required_passes: 1 }, pass_count: 0, passed: false, state: 'current' });
   return { projection: { id: `learn:${passage?.id}`, title: barsOf(passage), displaySingleStep: true, steps },
     stepId: steps.some((step) => step.id === current) ? current : null };

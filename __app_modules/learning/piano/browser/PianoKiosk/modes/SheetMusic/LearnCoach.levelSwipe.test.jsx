@@ -190,6 +190,8 @@ describe('the drill\'s level ladder goes back a level', () => {
   it('the hint shows once: on the first ready of a held check, not after a take, not while replaying', async () => {
     heldCheck();
     expect(h.lab.readyHint).toBe('or tap Bronze to practise it again');
+    // The hint is said once the lab reports it was on screen (LearnLab `onReadyHintShown`), as the real lab does.
+    await act(async () => { h.lab.onReadyHintShown(); });
     await act(async () => { h.lab.onStarted(); h.lab.onOutcome(messy('m1')); });
     await act(async () => { fireEvent.click(button('Try again')); });
     expect(h.lab.coachingTask).toMatchObject({ reason: 'silver-bar' });

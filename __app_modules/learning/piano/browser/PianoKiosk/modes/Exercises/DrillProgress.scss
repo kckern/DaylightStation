@@ -197,6 +197,24 @@
   }
 }
 
+// A rep drawn as a picture (a one-hand step's hand). Dim to do, lit from the bottom
+// as the take fills, gold once banked. Sized by the host's pill box.
+.drill-pill--glyph {
+  display: grid;
+  place-items: center;
+  .drill-pill__glyph {
+    grid-area: 1 / 1;
+    display: flex;
+    font-size: inherit;
+    line-height: 1;
+    color: var(--drill-track);
+    svg { width: 1em; height: 1em; transform: none; }
+  }
+  .drill-pill__glyph--lit { color: var(--drill-gold-bright); transition: clip-path 220ms linear; }
+  &[data-state='current'] .drill-pill__glyph:not(.drill-pill__glyph--lit) { color: var(--drill-muted); }
+  &[data-state='banked'] .drill-pill__glyph--lit { color: var(--drill-gold); }
+}
+
 @keyframes drill-breathe {
   0%, 100% { transform: scale(1); opacity: 0.75; }
   50%      { transform: scale(1.14); opacity: 1; }

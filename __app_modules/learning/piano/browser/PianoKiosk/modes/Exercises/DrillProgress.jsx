@@ -47,7 +47,25 @@ export function DrillPlacard({ label, hand = null }) {
 /** The circumference the pill ring's dash array is cut from. r = 14. */
 const RING_LENGTH = 88;
 
-function Pill({ state, progress }) {
+/**
+ * A rep drawn as a picture instead of a socket (a host's `display.pill`: the hand a
+ * one-hand step is played with). The same three states: a dim picture to do, the
+ * picture filling from the bottom with the take's notes while it is played, and gold
+ * once banked. The fill is a clip of a second, lit copy, so nothing is animated but
+ * its inset.
+ */
+function GlyphPill({ state, progress, glyph }) {
+  const fill = state === 'banked' ? 1 : state === 'current' ? progress : 0;
+  return (
+    <div className="drill-pill drill-pill--glyph" data-state={state} aria-hidden="true">
+      <span className="drill-pill__glyph">{glyph}</span>
+      <span className="drill-pill__glyph drill-pill__glyph--lit" style={{ clipPath: `inset(${Math.round((1 - fill) * 100)}% 0 0 0)` }}>{glyph}</span>
+    </div>
+  );
+}
+
+function Pill({ state, progress, glyph = null }) {
+  if (glyph) return <GlyphPill state={state} progress={progress} glyph={glyph} />;
   const offset = RING_LENGTH - RING_LENGTH * (state === 'banked' ? 1 : progress);
   return (
     <div className="drill-pill" data-state={state}>
@@ -92,7 +110,7 @@ function Cluster({ step, isCurrent, noteProgress, labels, onPick = null }) {
       <div className="drill-cluster__pills">
         {Array.from({ length: required }, (_, rep) => {
           const state = done || rep < banked ? 'banked' : (isCurrent && rep === banked ? 'current' : 'todo');
-          return <Pill key={rep} state={state} progress={state === 'current' ? noteProgress : 0} />;
+          return <Pill key={rep} state={state} progress={state === 'current' ? noteProgress : 0} glyph={step.display?.pill ?? null} />;
         })}
       </div>
       <div className="drill-cluster__rollup">

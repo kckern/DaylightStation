@@ -452,7 +452,11 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
   rungs and score tempo. Later-lap steps are not drawn (never a row of locks). On
   the coach rail the steps are **dots**: each step's rep pills, ringed while it is
   the one being played; the current step's name is the status line's, every
-  step's is its accessible name. The row has no head of its own (the coin beside
+  step's is its accessible name. A **one-hand step's reps are that hand**
+  instead of a dot (2026-12-03: `right`, `left`, a timed rung for one hand, a
+  hand warm-up; `display.pill` from `passageDrill`, drawn by DrillProgress's
+  `GlyphPill`): grey to do, bright while played and filling gold from the
+  bottom with the take's notes, gold once banked. A circle is always both hands. The row has no head of its own (the coin beside
   it is the unit's). The skipping modes still decide which of the shown steps can
   be started.
 - **Sets and reps.** Every step shown is one set in the
