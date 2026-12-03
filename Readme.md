@@ -20,7 +20,7 @@ At lunch, set your bowl on the scale. Scan the QR codes for the bowl and the foo
 
 Later, record “That climb felt easier” as a journal voice memo in the Android app. Open that date in Life to see your morning ride, nutrition summary, and your own words together. [Kitchen relay](_extensions/kitchen-relay/README.md) · [How portions are weighed](__docs/reference/nutrition/README.md#the-flow) · [Phone capture](__docs/reference/android/phone.md)
 
-## For parents · When can I play?
+## For parents · When can kids play?
 
 ![Example rule. The worksheet, piano notes, and heart-rate readings mark three goals complete. The cycling game is available today. Console games open Friday evening.](__docs/assets/household-game-rule.svg)
 
