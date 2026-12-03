@@ -573,7 +573,7 @@ else is `neutral`) and carries it on the root as
 |---|---|---|
 | `neutral` | `SurroundFrame.scss`, the zero-specificity `:where(.surround-frame)` ground | Black ground, system sans, no region fill, no curtain. What a definition that names no theme wears, and what a new theme starts from. |
 | `classical` | media module, `surround/themes/classical.scss` (above) | Velvet drape, curtain bleed, paper stock, mahogany band and rail, the Garamonds. |
-| `christmas`, `christmas-still` | media module, `surround/themes/christmas.scss` | Evergreen ground, gilt rules, cream type; a solid pine plate set wholly above the picture (6px overlap); inline-SVG pine garlands with holly along the hall above the picture, the foot of the screen (the footer reserves its height), the rail's inner edge and a pillared picture's gutters. `christmas` also snows, in the side rail only (see [Performance on the Shield](#performance-on-the-shield)); `snow: off \| light \| full` on the definition sets how much (unset is `light`), and `christmas-still` never snows. Still under reduced motion. Used by the `christmas-hall` definition. |
+| `christmas`, `christmas-still` | media module, `surround/themes/christmas.scss` | Evergreen ground, gilt rules, cream type; a solid pine plate set wholly above the picture, on its top edge (a clear picture; 6px over it under `videoOverlap: true`); inline-SVG pine garlands with holly along the hall above the picture, the foot of the screen (the footer reserves its height), the rail's inner edge and a pillared picture's gutters. `christmas` also snows, in the side rail only (see [Performance on the Shield](#performance-on-the-shield)); `snow: off \| light \| full` on the definition sets how much (unset is `light`), and `christmas-still` never snows. Still under reduced motion. Used by the `christmas-hall` definition. |
 | `content-filter` | `__app_modules/media/media/browser/content-filter/preview/contentFilterTheme.scss` (palette in `_palette.scss`) | Slate edit bay: no plate inset, no drape, Atkinson Hyperlegible Next. See [Content Filter, Preview surround](../../core/content-filter.md#preview-surround). |
 
 **Who names `classical`.** Every host that wants the concert hall says so:
@@ -674,12 +674,82 @@ plays a video, and what it lacks is compositing and paint, not script. On
   (snow) the card is a rail-sized composited layer of its own, because it sits
   above the animated snow sheet; that is the price of snow behind the poster.
 
+- **The picture's own path (`surround/videoPath.js`).** With every fix above
+  deployed, the same concert still played at a median 33 to 42 (p25 23 to 29)
+  in the frame against 51 bare, and varied by song within one file (42, 24 and 51
+  for three songs of one concert). What the frame changes about the video itself is the
+  remaining difference: a full-screen picture with nothing over it is what the
+  WebView can hand to the display as it is; a smaller picture with chrome drawn
+  over its edges, clipped, filtered or on a fractional device pixel is
+  composited by the GPU on every decoded frame, and that cost rises with each
+  frame's decode. What touched the picture, and what changed:
+
+  | What | Where | Now |
+  |---|---|---|
+  | Media box `overflow: hidden` (a clip of a box its children fill exactly) | `SurroundFrame.scss`, `.surround-frame__media` | removed; the rule carries no clip, radius, filter, opacity or `will-change` |
+  | Picture's top edge at 67.2px (`--placard-inset: 4.2rem`), 134.4 device px at 2x | `SurroundFrame.scss` | `round(4.2rem, 1px)` where `round()` is supported |
+  | Media box sized by `min(100%, cap)` + `aspect-ratio`: 681x383.06 at 960x540 | `SurroundFrame.jsx` | laid out at an explicit width and height on whole device pixels at the exact ratio, with an even gutter so the centred box lands on a pixel (`snapMediaBox`): 680x382.5 CSS, 1360x765 device, on the Shield |
+  | The parted change curtain: a full-frame layer (z 60) over the picture, empty | `SurroundFrame.scss`, `.surround-frame__curtain` | `visibility: hidden` once parted (after the 900ms parting), visible the moment it closes |
+  | The Player's upscale effects (a CSS `blur()` on the video, or a CRT canvas over it, for a small source drawn larger) | `useUpscaleEffects.js` via `VideoPlayer.jsx` | off in the frame: `SurroundHost` passes `forceUpscaleEffects: 'none'`, which the Player applies over the item's own `upscaleEffects` |
+  | The plate over the picture's top edge (christmas: the whole plate less 6px, plus a `0 4px 14px` shadow) | `--placard-straddle`, `christmas.scss` | a clear picture (below) |
+  | The band riding 10px up over the picture's foot (`--band-overlap`, footer z 20) | `SurroundFrame.scss` | a clear picture (below) |
+  | Classical: the curtain veil (`stage::after`, 15px into the picture) and the band's 22px fade (`footer::before`) | `classical.scss` | a clear picture (below) |
+
+  Already clean: the video's own `filter` is `none` under every shader but
+  `night`; the grain overlay in `Player.scss` (`.video-grain-overlay`,
+  `mix-blend-mode: screen`) is CSS no component renders; the entrance's
+  `scale()` on the media box is gone once the picture has arrived; the
+  `focused` shader hides the progress bar.
+
+  **A clear picture** is the theme's to choose, because it changes the
+  composition: the frame publishes `--placard-straddle: -100%` inline (the plate
+  sits on the picture's top edge and is clipped there, shadow included), drops
+  the band's negative margin, and takes the band's overlap (`--band-overlap`,
+  read back from the root) off the picture so the band keeps the height it was
+  tuned at. On the Shield the christmas picture is 10px shorter for it
+  (656x369 against 680x382.5 at a 90px reserve). The theme's entry module
+  registers it (`registerSurroundThemeVideoPath(theme, { clear: true })` from
+  `surround-video-path.mjs`); `christmas` and `christmas-still` do. A definition
+  overrides the theme either way:
+
+  ```yaml
+  videoOverlap: true    # chrome over the picture again (the theme's own straddle and band overlap)
+  videoOverlap: false   # a clear picture, whatever the theme
+  ```
+
+  `classical` has not opted in: its plate straddles a third onto the picture by
+  the owner's ruling (2026-11-24), and keeping it clear would push the plate
+  off the top of the screen at 960x540 (an 85px plate under a 67px inset) or
+  shrink the picture to make room. A classical definition that plays on the
+  Shield can set `videoOverlap: false`; the theme then drops its veil and fade.
+  `ClipBand.measure.test.jsx` checks in a real browser, at every fleet size,
+  that the christmas plate rests above the picture and on screen and the band
+  starts below it; `SurroundFrame.videoPath.test.jsx` and `videoPath.test.js`
+  pin the rest.
+
+  **Not done: a stream no larger than the box.** The play response is built
+  before the surround is known (`PlaybackReadService` asks `describeItem` for
+  the stream, then `PlayResponseService.toPlayResponse` attaches the surround),
+  and in Plex any `maxResolution` forces a video re-encode
+  (`expectedConversion` returns `'video'`), moving the cost to the server for
+  files that direct-play today. On the Shield the box is 1360x765 device
+  pixels, so a 720p cap would also be upscaled. The way to do it: resolve the
+  surround first in `PlaybackReadService.#response`/`resolve`, and when the
+  definition sets `videoMaxHeight` and the source is taller than it, add
+  `maxResolution` to the quality the descriptor and the mint use, before the
+  risk-memory rung, never above an explicit cap. Measure the frame rate with
+  the changes above first: if the clear picture closes the gap, a re-encode
+  only costs.
+
 For any new module or theme over a playing video: no `filter` or
 `backdrop-filter`, no translucent layer over or behind the picture that changes,
 no continuous animation outside the rail, nothing set from the clock that
 causes layout, nothing that re-renders the Player, no blurred `box-shadow`,
 images asked for at the size they are drawn, and a module that reads nothing
-from the clock is memoized so the tick passes it by.
+from the clock is memoized so the tick passes it by. Nothing on the media box
+itself: no clip, radius, filter, opacity, `will-change` or resting transform,
+and its size comes from layout, not a `scale()`. A theme that can live without
+chrome over the picture registers a clear picture.
 
 ## Clips: the clip band and the change curtain
 

@@ -564,6 +564,8 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__capabilities/content-catalog/browser/kind-labels.mjs': null,
   '__capabilities/playback/browser/surround-frame.mjs': null,
   '__capabilities/playback/browser/surround-registry.mjs': null,
+  // A theme opts its frames into a clear picture (nothing drawn over the video).
+  '__capabilities/playback/browser/surround-video-path.mjs': null,
   '__capabilities/playback/browser/surround-override.mjs': null,
   '__capabilities/playback/browser/surround-module-kit.mjs': null,
   '__capabilities/playback/browser/surround-fit.mjs': null,

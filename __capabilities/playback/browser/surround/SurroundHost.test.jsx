@@ -681,6 +681,26 @@ describe('SurroundHost', () => {
       expect(node.dataset.shader).toBe('dark');
       expect(node.dataset.forceShader).toBe('focused');
     });
+
+    // NO FILTER ON THE FRAMED PICTURE. The Player's upscale effects put a CSS
+    // blur (or a CRT canvas) on a small source drawn larger, which takes every
+    // frame through GPU compositing on the Shield. Inside the frame the picture
+    // is drawn smaller than full screen anyway; the frame turns them off.
+    const UpscaleProbe = ({ forceUpscaleEffects }) => (
+      <video data-testid="the-player" data-force-upscale={forceUpscaleEffects ?? ''} />
+    );
+
+    it('turns the upscale effects off on the child while active', () => {
+      const player = makePlayer({ item: { id: 'plex:663134', surround: SURROUND }, media: new FakeMedia() });
+      const { container } = renderHost({ getPlayerHandle: player.get, logger, children: <UpscaleProbe /> });
+      expect(container.querySelector('[data-testid="the-player"]').dataset.forceUpscale).toBe('none');
+    });
+
+    it('leaves the upscale effects alone when the surround is inactive', () => {
+      const player = makePlayer({ item: { id: 'plex:1', title: 'Plain' }, media: new FakeMedia() });
+      const { container } = renderHost({ getPlayerHandle: player.get, logger, children: <UpscaleProbe /> });
+      expect(container.querySelector('[data-testid="the-player"]').dataset.forceUpscale).toBe('');
+    });
   });
 });
 

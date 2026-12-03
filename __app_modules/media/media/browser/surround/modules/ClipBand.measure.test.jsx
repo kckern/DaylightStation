@@ -121,7 +121,12 @@ async function layout(page, css, { width, height, data }) {
     const stage = document.querySelector('.surround-frame__stage');
     if (main && stage) {
       const padTop = parseFloat(getComputedStyle(stage).paddingTop) || 0;
-      const capH = main.getBoundingClientRect().height - padTop - mediaReserve;
+      // A clear picture (the christmas theme registers one, videoPath.js) gives
+      // the band the strip it used to borrow from the picture: mirrored from
+      // SurroundFrame's cap.
+      const reclaimed = root.classList.contains('surround-frame--video-clear')
+        ? (parseFloat(getComputedStyle(root).getPropertyValue('--band-overlap')) || 0) : 0;
+      const capH = main.getBoundingClientRect().height - padTop - mediaReserve - reclaimed;
       if (capH > 0) root.style.setProperty('--surround-media-cap-w', `${Math.round(capH * 16 / 9)}px`);
     }
     const media = document.querySelector('[data-testid="surround-media"]');
@@ -176,6 +181,12 @@ window.__plateFit = { fitPlate, plateStyle };
       nextText: band.querySelector('.clip-band__next-text'),
     });
     const footer = document.querySelector('[data-testid="surround-footer"]').getBoundingClientRect();
+    // The plate's settle is a transition; cancel it so the plate is measured
+    // where it comes to rest.
+    const header = document.querySelector('.surround-frame__header');
+    header.style.transition = 'none';
+    const plateBox = header.getBoundingClientRect();
+    const mediaBox = document.querySelector('[data-testid="surround-media"]').getBoundingClientRect();
     const box = (sel) => {
       const r = band.querySelector(sel)?.getBoundingClientRect();
       return r ? { top: r.top, bottom: r.bottom } : null;
@@ -188,6 +199,9 @@ window.__plateFit = { fitPlate, plateStyle };
       nextLabel: box('.clip-band__next-label'),
       nextTitle: box('.clip-band__next-title'),
       viewportH: window.innerHeight,
+      clear: document.querySelector('.surround-frame').classList.contains('surround-frame--video-clear'),
+      plateBox: { top: plateBox.top, bottom: plateBox.bottom },
+      mediaBox: { top: mediaBox.top, bottom: mediaBox.bottom },
       plate: {
         fit: plateFit,
         cut: name ? name.scrollWidth > name.clientWidth + 0.5 : null,
@@ -234,6 +248,19 @@ describe('the clip band, measured: a medley sets inside the room under the pictu
     inside(m.progress, 'the clock');
     inside(m.nextLabel, '"Next, from"');
     inside(m.nextTitle, 'the next title');
+  }, 60000);
+
+  // THE SHIELD BUDGET, the picture's half (2026-12-02): christmas-hall played
+  // at 23-42 fps on the living-room Shield against 51 bare. Anything of the
+  // frame's drawn over the video takes every frame through GPU compositing, so
+  // this theme keeps the picture clear. TO GO RED: hang the plate or the band
+  // back over the picture, or push the plate off the top of the screen.
+  it.each(FLEET)('$name — nothing of the frame on the picture: the plate above it and on screen, the band below it', async ({ width, height }) => {
+    const m = await layout(page, css, { width, height, data: payload('fill') });
+    expect(m.clear, 'the christmas theme no longer keeps the picture clear').toBe(true);
+    expect(m.plateBox.bottom, 'the plate hangs over the picture').toBeLessThanOrEqual(m.mediaBox.top + 0.01);
+    expect(m.plateBox.top, 'the plate rides off the top of the screen').toBeGreaterThanOrEqual(0);
+    expect(m.footer.top, 'the band rides up over the picture').toBeGreaterThanOrEqual(m.mediaBox.bottom - 0.01);
   }, 60000);
 
   it.each(FLEET)('$name — a short name keeps the stylesheet size (nothing shrinks that fits)', async ({ width, height }) => {

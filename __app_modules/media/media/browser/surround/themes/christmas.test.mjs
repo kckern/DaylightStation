@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import * as sass from 'sass-embedded';
 import { CHRISTMAS_SURROUND_THEME, CHRISTMAS_STILL_SURROUND_THEME } from '../../surround-christmas.mjs';
+import { videoClear } from '../../../../../../__capabilities/playback/browser/surround/videoPath.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const css = sass.compile(path.join(__dirname, 'christmas.scss')).css;
@@ -12,6 +13,13 @@ describe('christmas theme', () => {
   it('names both looks', () => {
     expect(CHRISTMAS_SURROUND_THEME).toBe('christmas');
     expect(CHRISTMAS_STILL_SURROUND_THEME).toBe('christmas-still');
+  });
+  // THE SHIELD BUDGET, the picture's half (2026-12-02): anything of the frame's
+  // drawn over the video takes every frame through GPU compositing on the
+  // living-room Shield. TO GO RED: drop the registration in surround-christmas.mjs.
+  it('keeps the picture clear on both looks', () => {
+    expect(videoClear({}, CHRISTMAS_SURROUND_THEME)).toBe(true);
+    expect(videoClear({}, CHRISTMAS_STILL_SURROUND_THEME)).toBe(true);
   });
   it('sets every custom property the reused modules read, on both looks', () => {
     for (const prop of ['--ink', '--ink-soft', '--brass', '--brass-lit', '--bond-ground',

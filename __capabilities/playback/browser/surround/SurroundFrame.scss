@@ -58,6 +58,17 @@
   overflow: hidden;
 }
 
+/* THE INSET ON A WHOLE PIXEL. 4.2rem is 67.2px, which put the picture's top
+   edge at 134.4 device pixels on the living-room Shield (2x): a picture on a
+   fractional pixel is resampled by the GPU on every frame. Rounded where the
+   browser can (`round()`); the plain rem stands where it cannot. The frame
+   reads the inset back from the stage, so its measurement follows. */
+@supports (width: #{"round(1.5px, 1px)"}) {
+  .surround-frame {
+    --placard-inset: round(4.2rem, 1px);
+  }
+}
+
 /* THE NEUTRAL GROUND — the `neutral` theme, which is what a definition that
    names no theme wears. A plain dark room in the system sans, so no surround
    inherits the concert hall by accident. `:where()` takes it to ZERO
@@ -155,7 +166,10 @@
      before this existed. And on a 16:9 picture the cap resolves to the full
      column anyway, so every classical frame in the fleet is untouched. */
   width: min(100%, var(--surround-media-cap-w, 100%));
-  overflow: hidden;
+  /* NOTHING THAT TOUCHES THE PICTURE'S PATH: no clip, no radius, no filter,
+     no opacity, no will-change. The children fill the box exactly, so a clip
+     here clipped nothing and only cost the Shield its cheap video path. The
+     component also lays the box out on whole device pixels (videoPath.js). */
   background: #000;
 
   > * {
@@ -216,6 +230,21 @@
      not die on an inert nameplate: this layer is see-through to input, not
      just to light. */
   pointer-events: none;
+}
+
+/* A CLEAR PICTURE (videoPath.js; the theme opts in): the plate hangs wholly above
+   the picture (`--placard-straddle: -100%`, published inline), and its shadow
+   is cut at its own bottom edge, which IS the picture's top edge, so not one
+   pixel of it is drawn over the video. */
+.surround-frame--video-clear .surround-frame__header {
+  clip-path: inset(-100vmax -100vmax 0 -100vmax);
+}
+
+/* ...and the band starts at the picture's bottom edge instead of riding up
+   over it. The token itself stands: the component reads it back and takes that
+   strip off the picture, so the band keeps the height it was tuned at. */
+.surround-frame--video-clear .surround-frame__footer {
+  margin-top: 0;
 }
 
 /* Right rail — full height, because it carries identity, not progress. */
@@ -523,6 +552,18 @@
 
 .surround-frame__curtain-panel--l { left: 0; }
 .surround-frame__curtain-panel--r { right: 0; }
+
+/* PARTED, IT IS HIDDEN. An open curtain is a full-frame layer over the picture
+   with nothing in it; it goes away once the panels have finished parting
+   (the delay is the parting's 900ms) and comes back the moment it closes. */
+.surround-frame__curtain--open {
+  visibility: hidden;
+  transition: visibility 0s linear 900ms;
+}
+
+.surround-frame__curtain--closed {
+  visibility: visible;
+}
 
 .surround-frame__curtain--open .surround-frame__curtain-panel--l { transform: translateX(-101%); }
 .surround-frame__curtain--open .surround-frame__curtain-panel--r { transform: translateX(101%); }

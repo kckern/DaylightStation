@@ -285,6 +285,9 @@ const Player = forwardRef(function Player(props, ref) {
     onResilienceEvent,
     mediaLoadTimeoutMs,
     forceShader,
+    // SurroundHost's override of the resolved `upscaleEffects` ('none' inside a
+    // frame), above the item, play and queue, exactly as `forceShader` is.
+    forceUpscaleEffects = null,
     advanceGate = null,
     initialRendererOperation = null,
     // An auxiliary Player (music behind a slideshow, RQ-PLAY-12) never takes
@@ -3322,6 +3325,8 @@ const Player = forwardRef(function Player(props, ref) {
     manualAdvance,
     clear,
     shader: effectiveShader,
+    // Spread after the item's own props, so it wins over the resolved value.
+    ...(forceUpscaleEffects ? { upscaleEffects: forceUpscaleEffects } : null),
     volume: effectiveVolume,
     setVolume: setOwnerVolume,
     setShader,
@@ -3545,6 +3550,7 @@ Player.propTypes = {
    * meant to be set by any other caller.
    */
   forceShader: PropTypes.string,
+  forceUpscaleEffects: PropTypes.oneOf(['auto', 'blur-only', 'crt-only', 'aggressive', 'none']),
   advanceGate: PropTypes.func
 };
 

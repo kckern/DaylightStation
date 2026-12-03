@@ -69,7 +69,11 @@ $looks: ".surround-frame--theme-christmas, .surround-frame--theme-christmas-stil
 /* THE PLATE sits ABOVE the picture's top edge, overlapping it by only a few
    pixels (owner, 2026-11-24): the frame's straddle is two thirds on the hall;
    here it is the whole plate less 6px. Higher specificity than the frame's
-   own token, so source order cannot undo it. */
+   own token, so source order cannot undo it.
+   This theme keeps the picture CLEAR (`surround-christmas.mjs` registers it),
+   and the frame then publishes a straddle of -100% inline: the plate sits on
+   the picture's top edge, not over it, and its shadow is cut there. These 6px
+   are the look for a definition that opts back into `videoOverlap: true`. */
 .surround-frame.surround-frame--theme-christmas,
 .surround-frame.surround-frame--theme-christmas-still {
   --placard-straddle: calc(-100% + 6px);
@@ -178,6 +182,12 @@ $looks: ".surround-frame--theme-christmas, .surround-frame--theme-christmas-stil
   background-repeat: no-repeat, repeat-x;
   background-size: 100% 1px, auto $garland-h;
   background-position: 0 var(--band-overlap, 10px), center bottom -4px;
+}
+
+/* A clear picture: the band starts at the picture's bottom edge, so the gilt
+   rule is the band's own top edge. */
+:where(#{$looks}).surround-frame--video-clear .surround-frame__footer {
+  background-position: 0 0, center bottom -4px;
 }
 
 /* The band itself is see-through to the column's pine, and

@@ -183,6 +183,15 @@
   pointer-events: none;
 }
 
+/* A CLEAR PICTURE (the frame's default, `surround-frame--video-clear`): the
+   veil and the band's fade above are drawn ON the picture, and anything drawn
+   on it takes every frame through GPU compositing on the living-room Shield.
+   They come back only for a definition that says `videoOverlap: true`. */
+:where(.surround-frame--theme-classical).surround-frame--video-clear .surround-frame__stage::after,
+:where(.surround-frame--theme-classical).surround-frame--video-clear .surround-frame__footer::before {
+  content: none;
+}
+
 /* Classical theme: it sits ON the video, so it casts — a tight contact shadow
    plus a wide soft one. The one element in the frame allowed a drop shadow. */
 :where(.surround-frame--theme-classical) .surround-frame__header {

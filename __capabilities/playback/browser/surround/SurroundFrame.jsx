@@ -51,6 +51,7 @@ import { labelFloorPx, LABEL_FLOOR_ANCHOR_PX } from "./fit.js";
 import { lyricStateAt, railHasText } from "./lyrics.js";
 import { useChangeCurtain } from "./curtain.js";
 import { resolveSet } from "./set.js";
+import { videoClear, clearVideoVars, snapMediaBox, bandOverlapPx } from "./videoPath.js";
 import "./SurroundFrame.scss";
 
 const DEFAULT_RAIL_WIDTH = '20%';
@@ -228,6 +229,13 @@ export default function SurroundFrame({
   const regions = useMemo(() => regionsFor(definition, clip), [definition, clip]);
   // A SET (set.js): the picture plays on a screen inside a backdrop.
   const set = useMemo(() => resolveSet(definition), [definition]);
+  const hasSet = !!set;
+  /**
+   * A CLEAR PICTURE (videoPath.js): nothing of the frame's drawn over the
+   * video at rest, so the Shield can keep it off the GPU compositing path. The
+   * theme opts in; `videoOverlap` on the definition overrides it.
+   */
+  const clear = enabled && videoClear(definition, theme);
   // `right` is authored as either a single object or a list of modules (e.g.
   // composer-card + country-map). Width and side both belong to the rail as a
   // whole, so when it's a list the first entry carries them.
@@ -330,6 +338,15 @@ export default function SurroundFrame({
    * unmeasured frame lays out exactly as it did before this existed.
    */
   const [mediaCapW, setMediaCapW] = useState(null);
+  /**
+   * THE MEDIA BOX ON WHOLE DEVICE PIXELS (videoPath.js `snapMediaBox`): the
+   * same box the cap above describes, stepped down to a width and height that
+   * are whole device pixels at the exact ratio, with an even gutter so the
+   * centred box lands on a pixel too. Published inline as the box's width and
+   * height — laid out at its size, never scaled to it. null until measured,
+   * and always null for a set, whose screen rect sizes the picture.
+   */
+  const [mediaBox, setMediaBox] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
   const footerHeightRef = useRef(0);
   /**
@@ -395,10 +412,16 @@ export default function SurroundFrame({
             : 0;
           const mainW = Number(rect.width) || 0;
           setMainWidth(mainW > 0 ? mainW : null);
-          const reserveH = mainH - padTop - mediaReserve;
+          // A clear picture: the band no longer rides up over the picture, so
+          // the picture gives up that strip and the band keeps its height.
+          const reclaimed = clear ? bandOverlapPx(rootRef.current) : 0;
+          const reserveH = mainH - padTop - mediaReserve - reclaimed;
           // A pillared picture is no taller than a 16:9 one at this width.
           const capH = pillared && mainW > 0 ? Math.min(reserveH, mainW * (9 / 16)) : reserveH;
           setMediaCapW(aspect && capH > 0 ? capH * aspect : null);
+          const dpr = typeof window !== 'undefined' ? Number(window.devicePixelRatio) || 1 : 1;
+          const box = hasSet ? null : snapMediaBox({ availW: mainW, availH: capH, aspect, dpr });
+          setMediaBox((prev) => (prev && box && prev.width === box.width && prev.height === box.height ? prev : box));
         } else if (entry.target === footerRef.current) {
           const h = Number(rect.height) || 0;
           footerHeightRef.current = h;
@@ -413,7 +436,7 @@ export default function SurroundFrame({
     if (rootRef.current) observer.observe(rootRef.current);
     if (mainRef.current) observer.observe(mainRef.current);
     return () => observer.disconnect();
-  }, [enabled, footerFloor, footerRegions.length, mediaReserve, aspect, pillared]);
+  }, [enabled, footerFloor, footerRegions.length, mediaReserve, aspect, pillared, hasSet, clear]);
 
   // Report collapse transitions only — not the steady state on every render.
   const prevCollapsed = useRef(collapsed);
@@ -634,6 +657,7 @@ export default function SurroundFrame({
     !entered && 'surround-frame--entering',
     arriving && 'surround-frame--arriving',
     pillared && 'surround-frame--pillared',
+    clear && 'surround-frame--video-clear',
     set && 'surround-frame--set',
     className,
   ].filter(Boolean).join(' ');
@@ -686,6 +710,10 @@ export default function SurroundFrame({
       // exactly this and parks each rail exactly this far off its own edge, so
       // the three pieces travel as one and the geometry is stated once.
       '--rail-w': railWidth,
+      // A clear picture: the plate wholly above it. Inline, so a theme's own
+      // straddle cannot put it back on the picture. (The band's half is the
+      // sheet's `--video-clear` footer rule.)
+      ...(clear ? clearVideoVars() : null),
       ...(set ? {
         '--set-x': `${set.screen.x * 100}%`,
         '--set-y': `${set.screen.y * 100}%`,
@@ -732,7 +760,12 @@ export default function SurroundFrame({
             data-testid={enabled ? 'surround-media' : undefined}
             ref={mediaRef}
             style={enabled
-              ? { aspectRatio, maxWidth: '100%', maxHeight: '100%' }
+              ? {
+                aspectRatio,
+                maxWidth: '100%',
+                maxHeight: '100%',
+                ...(mediaBox ? { width: `${mediaBox.width}px`, height: `${mediaBox.height}px` } : null),
+              }
               : NO_BOX}
           >
             {children}

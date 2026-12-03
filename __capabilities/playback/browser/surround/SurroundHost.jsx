@@ -220,8 +220,13 @@ function SurroundStage({ contentId, surround, active, mode, logger, getMediaEl, 
   // re-renders. The Player is large and not memoized: cloning per tick made it
   // re-render ten times a second for the whole piece, which on the
   // living-room Shield took render fps from ~51 to ~30 (2026-12-02).
+  //
+  // NO UPSCALE EFFECTS IN THE FRAME. The Player's upscale effects put a CSS
+  // blur (or a CRT canvas) on a small source drawn larger; either one takes
+  // every frame off the Shield's cheap video path, and the framed picture is
+  // drawn smaller than full screen anyway (videoPath.js).
   const framedChildren = useMemo(() => (active && React.isValidElement(children)
-    ? React.cloneElement(children, { forceShader: 'focused', advanceGate })
+    ? React.cloneElement(children, { forceShader: 'focused', forceUpscaleEffects: 'none', advanceGate })
     : children), [active, children, advanceGate]);
 
   return (
