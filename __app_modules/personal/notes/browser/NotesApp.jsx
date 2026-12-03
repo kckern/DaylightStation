@@ -3,12 +3,28 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { AppChrome, Button, EmptyState, ErrorState, LoadingState, Select } from '@/lib/ui';
+import LoginScreen from '@/modules/Auth/LoginScreen.jsx';
+import getLogger from '@/lib/logging/Logger.js';
 import useDocumentTitle from '@/hooks/useDocumentTitle.js';
 import { DaylightAPI } from '@/lib/api.mjs';
 import './NotesApp.scss';
 
 const base = '/api/v1/notes';
 const notePath = id => `${base}/${encodeURIComponent(id)}`;
+
+let _logger;
+const logger = () => (_logger ??= getLogger().child({ component: 'notes' }));
+
+const RETRY_SECONDS = [2, 4, 8, 30];
+const MISSING_WORDS = {
+  data_api_url: 'the Joplin address',
+  data_api_token: 'the Joplin access token',
+  owner: 'which user owns the notes',
+};
+const missingWords = names => {
+  const words = names.map(name => MISSING_WORDS[name] ?? name.replaceAll('_', ' '));
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0];
+};
 
 function captureDraft(searchParams, notebooks) {
   const body = searchParams.get('new');
@@ -34,7 +50,7 @@ export default function NotesApp() {
   const [folder, setFolder] = useState('');
   const [note, setNote] = useState(null);
   const [draft, setDraft] = useState(null);
-  const [readError, setReadError] = useState(null);
+  const [loadIssue, setLoadIssue] = useState(null);
   const [detailError, setDetailError] = useState(null);
   const [actionError, setActionError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -46,19 +62,38 @@ export default function NotesApp() {
   useEffect(() => {
     const controller = new AbortController();
     const path = query ? `${base}?q=${encodeURIComponent(query)}` : base;
-    setNotes(null);
-    setReadError(null);
-    Promise.all([
-      DaylightAPI(path, {}, 'GET', { signal: controller.signal }),
-      DaylightAPI(`${base}/notebooks`, {}, 'GET', { signal: controller.signal }),
-    ]).then(([list, folders]) => {
-      if (controller.signal.aborted) return;
-      setNotes(list.notes.toSorted((a, b) => b.updated_time - a.updated_time));
-      setNotebooks(folders.notebooks);
-    }).catch(error => {
-      if (!controller.signal.aborted) setReadError(error);
-    });
-    return () => controller.abort();
+    let timer = null;
+    let attempt = 0;
+    setLoadIssue(null);
+    const load = () => {
+      Promise.all([
+        DaylightAPI(path, {}, 'GET', { signal: controller.signal }),
+        DaylightAPI(`${base}/notebooks`, {}, 'GET', { signal: controller.signal }),
+      ]).then(([list, folders]) => {
+        if (controller.signal.aborted) return;
+        if (attempt) logger().info('notes.load.recovered', { attempts: attempt });
+        setLoadIssue(null);
+        setNotes(list.notes.toSorted((a, b) => b.updated_time - a.updated_time));
+        setNotebooks(folders.notebooks);
+      }).catch(error => {
+        if (controller.signal.aborted || error?.name === 'AbortError') return;
+        attempt += 1;
+        const status = error?.status ?? null;
+        logger().warn('notes.load.failed', { status, attempt });
+        if (status === 503 && Array.isArray(error.body?.missing) && error.body.missing.length) {
+          setNotes(null);
+          setLoadIssue({ kind: 'setup', missing: error.body.missing });
+        } else if (status === 401) {
+          setNotes(null);
+          setLoadIssue({ kind: 'auth' });
+        } else {
+          setLoadIssue({ kind: 'reconnecting' });
+          timer = setTimeout(load, RETRY_SECONDS[Math.min(attempt - 1, RETRY_SECONDS.length - 1)] * 1000);
+        }
+      });
+    };
+    load();
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [query, revision]);
 
   useEffect(() => () => readRequest.current?.abort(), []);
@@ -181,15 +216,26 @@ export default function NotesApp() {
         {notebookOptions}
       </Select>
       <Button onClick={newNote} disabled={!notebooks?.length || busy}>New note</Button>
-      {readError ? <ErrorState label="Notes" error={readError} onRetry={() => setRevision(value => value + 1)} />
-        : !visibleNotes ? <LoadingState label="notes" />
-        : !visibleNotes.length ? <EmptyState title="No notes found" />
+      {loadIssue?.kind === 'setup' ? <EmptyState title="Notes isn't connected yet"
+          hint={`Still needed: ${missingWords(loadIssue.missing)}.`}
+          action={{ label: 'Check again', onClick: () => setRevision(value => value + 1) }} />
+        : loadIssue?.kind === 'auth' ? <>
+          <EmptyState title="Sign in to open Notes" />
+          <LoginScreen onLogin={() => setRevision(value => value + 1)} />
+        </>
+        : <>
+          {loadIssue?.kind === 'reconnecting' && <p role="status" className="notes-app__reconnecting">Reconnecting…</p>}
+          {!visibleNotes ? (loadIssue ? null : <LoadingState label="notes" />)
+        : !visibleNotes.length ? (query || folder
+          ? <EmptyState title="No notes found" />
+          : <EmptyState title="No notes yet" hint="Press New note to write your first one." />)
         : <ul>{visibleNotes.map(item => <li key={item.id}>
           <Button bare disabled={busy} aria-current={note?.id === item.id ? 'true' : undefined} onClick={() => openNote(item.id)}>
             <strong>{item.title || 'Untitled'}</strong>
             <small>{[notebookName(item.parent_id), item.updated_time ? new Date(item.updated_time).toLocaleDateString() : ''].filter(Boolean).join(' · ')}</small>
           </Button>
         </li>)}</ul>}
+        </>}
     </aside>
     <div className="notes-app__reader">
       {actionError && <p role="alert">{actionError.message}</p>}

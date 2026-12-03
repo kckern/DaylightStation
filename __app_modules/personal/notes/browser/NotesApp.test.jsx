@@ -1,10 +1,14 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaylightAPI } from '@/lib/api.mjs';
 import NotesApp from './NotesApp.jsx';
 
 vi.mock('@/lib/api.mjs', () => ({ DaylightAPI: vi.fn() }));
+vi.mock('@/modules/Auth/LoginScreen.jsx', () => ({ default: () => <div>Sign-in form</div> }));
+const logs = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }));
+vi.mock('@/lib/logging/Logger.js', () => ({ default: () => ({ child: () => logs }) }));
+const httpError = (status, body) => Object.assign(new Error(`HTTP ${status}: x`), { status, ...(body ? { body } : {}) });
 
 it('retains a failed Markdown draft and renders the note after retry', async () => {
   let saveAttempts = 0;
@@ -18,7 +22,7 @@ it('retains a failed Markdown draft and renders the note after retry', async () 
   });
   render(<MemoryRouter><NotesApp /></MemoryRouter>);
 
-  await screen.findByText('No notes found');
+  await screen.findByText('No notes yet');
   fireEvent.click(screen.getByRole('button', { name: 'New note' }));
   fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'My note' } });
   fireEvent.change(screen.getByLabelText('Markdown'), { target: { value: '**Saved Markdown**' } });
@@ -50,10 +54,9 @@ it('seeds one Inbox draft from the URL after an authorized retry and saves only 
     <NotesApp /><CaptureLocation />
   </MemoryRouter>);
 
-  expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+  expect(await screen.findByText('Reconnecting…')).toBeVisible();
   expect(screen.getByLabelText('Current query')).toHaveTextContent('new=');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByLabelText('Title')).toHaveValue('A+B & café');
+  expect(await screen.findByLabelText('Title', {}, { timeout: 4000 })).toHaveValue('A+B & café');
   expect(screen.getByLabelText('Markdown').value).toBe(' A+B & café\nhttps://example.org ');
   expect(screen.getByLabelText('Notebook')).toHaveValue('inbox');
   expect(screen.getByLabelText('Current query')).toHaveTextContent(/^\?view=all$/);
@@ -83,7 +86,7 @@ it.each(['/notes', '/notes?new=%20%09'])('leaves the editor closed for %s', asyn
   DaylightAPI.mockImplementation(async url => url.endsWith('/notebooks')
     ? { notebooks: [{ id: 'inbox', title: 'Inbox' }] } : { notes: [] });
   render(<MemoryRouter initialEntries={[path]}><NotesApp /></MemoryRouter>);
-  await screen.findByText('No notes found');
+  await screen.findByText('No notes yet');
   expect(screen.queryByLabelText('Markdown')).toBeNull();
 });
 
@@ -97,7 +100,7 @@ it.each(['https://example.org/article', 'file:///article', undefined])(
       return { notes: path.endsWith('?q=distinctive') ? [clip] : [] };
     });
     render(<MemoryRouter><NotesApp /></MemoryRouter>);
-    await screen.findByText('No notes found');
+    await screen.findByText('No notes yet');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'distinctive' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     fireEvent.click(await screen.findByRole('button', { name: clip.title }));
@@ -109,3 +112,81 @@ it.each(['https://example.org/article', 'file:///article', undefined])(
     }
   },
 );
+
+describe('load failures never show a raw error', () => {
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); DaylightAPI.mockReset(); Object.values(logs).forEach(f => f.mockClear()); });
+  afterEach(() => vi.useRealTimers());
+  const mount = () => render(<MemoryRouter><NotesApp /></MemoryRouter>);
+  const noHttp = () => expect(document.body.textContent).not.toMatch(/HTTP|failed to load/);
+
+  it('503 not configured shows a calm setup state', async () => {
+    DaylightAPI.mockRejectedValue(httpError(503, { missing: ['data_api_url', 'data_api_token'] }));
+    mount();
+    expect(await screen.findByText("Notes isn't connected yet")).toBeVisible();
+    expect(screen.getByText(/Joplin address/)).toBeVisible();
+    noHttp();
+  });
+
+  it('401 asks to sign in with the sign-in form', async () => {
+    DaylightAPI.mockRejectedValue(httpError(401));
+    mount();
+    expect(await screen.findByText('Sign in to open Notes')).toBeVisible();
+    expect(screen.getByText('Sign-in form')).toBeVisible();
+    noHttp();
+  });
+
+  it('503 without a missing list reconnects and recovers on its own', async () => {
+    let n = 0;
+    DaylightAPI.mockImplementation(async path => {
+      if (path.endsWith('/notebooks')) return { notebooks: [{ id: 'f', title: 'Home' }] };
+      if (++n === 1) throw httpError(503);
+      return { notes: [{ id: 'a', title: 'Kept', updated_time: 1, parent_id: 'f' }] };
+    });
+    mount();
+    expect(await screen.findByText('Reconnecting…')).toBeVisible();
+    noHttp();
+    expect(logs.warn).toHaveBeenCalledWith('notes.load.failed', { status: 503, attempt: 1 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(await screen.findByText('Kept')).toBeVisible();
+    expect(logs.info).toHaveBeenCalledWith('notes.load.recovered', { attempts: 1 });
+  });
+
+  it('keeps showing earlier notes while reconnecting', async () => {
+    let fail = false;
+    DaylightAPI.mockImplementation(async (path, d, method) => {
+      if (path.endsWith('/notebooks')) return { notebooks: [{ id: 'f', title: 'Home' }] };
+      if (fail) throw httpError(502);
+      return { notes: [{ id: 'a', title: 'Kept', updated_time: 1, parent_id: 'f' }] };
+    });
+    mount();
+    await screen.findByText('Kept');
+    fail = true;
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'x' } });
+    fireEvent.submit(screen.getByLabelText('Search notes').closest('form'));
+    expect(await screen.findByText('Reconnecting…')).toBeVisible();
+    expect(screen.getByText('Kept')).toBeVisible();
+    noHttp();
+  });
+
+  it('backs off 2, 4, 8 then 30 seconds', async () => {
+    DaylightAPI.mockRejectedValue(new TypeError('Failed to fetch'));
+    mount();
+    await screen.findByText('Reconnecting…');
+    const calls = () => DaylightAPI.mock.calls.filter(([p]) => !p.endsWith('/notebooks')).length;
+    expect(calls()).toBe(1);
+    for (const [ms, total] of [[2000, 2], [4000, 3], [8000, 4], [30000, 5], [30000, 6]]) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(ms - 1000); });
+      expect(calls()).toBe(total - 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+      expect(calls()).toBe(total);
+    }
+  });
+
+  it('an empty connected notebook list invites a first note', async () => {
+    DaylightAPI.mockImplementation(async path => path.endsWith('/notebooks') ? { notebooks: [] } : { notes: [] });
+    mount();
+    expect(await screen.findByText('No notes yet')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'New note' })).toBeVisible();
+    noHttp();
+  });
+});

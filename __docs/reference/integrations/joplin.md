@@ -15,7 +15,7 @@ using `createNote({ title, body, parent_id })`.
 
 Open Notes at `/notes`. It uses `/api/v1/notes` for
 search, listing notebooks, and creating, reading, updating, or trashing
-notes. The connected profile supplies all available notebooks.
+notes. The connected profile supplies all available notebooks. The page never shows a raw HTTP error: a 503 with `missing` is a calm "not connected yet" setup state, a 401 is the sign-in form, and network or 5xx failures show "Reconnecting…" over the last list while retrying at 2, 4, 8 then every 30 seconds (`notes.load.failed` / `notes.load.recovered` in the log).
 
 Configure Notes in the household auth file `data/household/auth/joplin.yml`
 (read through ConfigService, default household):
