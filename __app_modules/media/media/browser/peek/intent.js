@@ -53,6 +53,18 @@ const SHOWS_INTENT = new Set(['sent', 'pending', 'catching-up', 'lost']);
 /** True for the phases in which a control draws the intent, not the actual. */
 export const showsIntent = (phase) => SHOWS_INTENT.has(phase);
 
+// The one words-versus-cue rule for a control's view (store.view / useIntent).
+// A surface places them as it draws: control panels announce the cue only
+// (media-sr-only, role="status") and show the words; line surfaces (the
+// handle, the fleet row, the Home rows) may show either: `intentWords(v) ??
+// intentCue(v)`. The two never hold text at once.
+
+/** The quiet cue while the gap is open and the screen is reachable ("Starting Two…"); null otherwise. */
+export const intentCue = (v) => (v?.showIntent && v.state !== 'lost' ? v.cue ?? null : null);
+
+/** The words that show: Lost ("Can't reach Office · trying") and the words after an unmet change or a change elsewhere; null otherwise. */
+export const intentWords = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue ?? null : null);
+
 const toMs = (v) => {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v === 'string') { const t = Date.parse(v); return Number.isFinite(t) ? t : null; }

@@ -35,6 +35,7 @@ import { pickerRowState, describeBusy } from "./castCopy.js";
 import { DispatchContext } from "./DispatchProvider.jsx";
 import { PeekContext } from "../peek/PeekContext.js";
 import { useIntent } from "../peek/useIntent.js";
+import { showsIntent, intentCue, intentWords } from "../peek/intent.js";
 import { useCastTarget } from "./useCastTarget.js";
 import { outcomePhase } from "./dispatchReducer.js";
 import { aimName } from "./AimLabel.jsx";
@@ -112,14 +113,14 @@ function startingOn(outcomes, deviceId) {
 // intent (peek/intent.js, CONTROL_SPECS.volume), shared with Peek: only a
 // report within ±2, or a newer press, replaces the asked level, and a step
 // counts from it. A failure is said in words, naming the screen.
-const OPEN_VOLUME_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
 export function RowVolume({ deviceId, name, volume }) {
   const peek = React.useContext(PeekContext);
   const setVolume = peek?.getController?.(deviceId)?.config?.setVolume;
   const intent = useIntent(deviceId, 'volume');
   const shown = intent?.showIntent ? intent.value : volume;
   if (typeof setVolume !== 'function' || !Number.isFinite(shown)) return null;
-  const words = intent && intent.state !== 'idle' && (intent.state === 'lost' || !intent.showIntent) ? intent.cue : null;
+  const cue = intentCue(intent);
+  const words = intentWords(intent);
   const step = (delta) => {
     const from = peek?.intents ? peek.intents.valueOr(deviceId, 'volume', volume) : shown;
     const next = Math.max(0, Math.min(100, from + delta));
@@ -131,7 +132,7 @@ export function RowVolume({ deviceId, name, volume }) {
   };
   return (
     <div className="cast-row__volume" data-testid={`picker-volume-${deviceId}`} role="group" aria-label={`Volume on ${name}`}
-      data-intent={OPEN_VOLUME_PHASES.has(intent?.state) ? intent.state : undefined}>
+      data-intent={showsIntent(intent?.state) ? intent.state : undefined}>
       <ActionIcon variant="subtle" color="gray" size={36} aria-label={`Volume down on ${name}`} data-testid={`picker-volume-down-${deviceId}`}
         disabled={shown <= 0} onClick={() => step(-VOLUME_STEP)}>
         <IconMinus size={16} />
@@ -142,8 +143,8 @@ export function RowVolume({ deviceId, name, volume }) {
         <IconPlus size={16} />
       </ActionIcon>
       {/* The pending cue is announced only: the level already shows the asked value. */}
-      {intent?.showIntent && intent.state !== 'lost' && intent.cue && (
-        <span className="media-sr-only" role="status" data-testid={`picker-volume-cue-${deviceId}`}>{intent.cue}</span>
+      {cue && (
+        <span className="media-sr-only" role="status" data-testid={`picker-volume-cue-${deviceId}`}>{cue}</span>
       )}
       {words && (
         <span className="cast-row__volume-words" data-testid={`picker-volume-words-${deviceId}`} role="status">{words}</span>

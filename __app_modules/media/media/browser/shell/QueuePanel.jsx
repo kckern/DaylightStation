@@ -20,7 +20,7 @@ import { getDeviceId } from "../../../../../frontend/src/lib/deviceIdentity.js";
 import { PlayedEarlier } from "../household/PlayedEarlier.jsx";
 import { PeekContext } from "../peek/PeekContext.js";
 import { useIntent } from "../peek/useIntent.js";
-import { showsIntent } from "../peek/intent.js";
+import { showsIntent, intentCue, intentWords } from "../peek/intent.js";
 import { shownQueueIndex } from "../peek/intentControls.js";
 import { TopMoreList } from '@/lib/ui/TopMore.jsx';
 import mediaLog from "../logging/mediaLog.js";
@@ -84,10 +84,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const askedNow = (control, reported) => (remoteId && intents ? intents.valueOr(remoteId, control, reported) : reported);
   // Pending is announced only (the rows already show it); Lost and the words
   // after an unmet change show.
-  const cueOf = (v) => (v?.showIntent && v.state !== 'lost' ? v.cue : null);
-  const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
-  const editCue = cueOf(queueIntent);
-  const editWords = wordsOf(queueIntent);
+  const editCue = intentCue(queueIntent);
+  const editWords = intentWords(queueIntent);
   const editNotes = (
     <>
       {editCue && <span className="media-sr-only" role="status" data-testid="queue-edit-cue">{editCue}</span>}
@@ -295,10 +293,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
   const shuffle = shuffleIntent?.showIntent ? !!shuffleIntent.value : reportedShuffle;
   const repeat = repeatIntent?.showIntent ? repeatIntent.value : reportedRepeat;
   const intentAttr = (v) => (showsIntent(v?.state) ? v.state : undefined);
-  const toggleCue = cueOf(repeatIntent) ?? cueOf(shuffleIntent);
-  const toggleWords = wordsOf(repeatIntent) ?? wordsOf(shuffleIntent);
-  const itemCue = cueOf(itemIntent);
-  const itemWords = wordsOf(itemIntent);
+  const toggleCue = intentCue(repeatIntent) ?? intentCue(shuffleIntent);
+  const toggleWords = intentWords(repeatIntent) ?? intentWords(shuffleIntent);
 
   return (
     <div data-testid="queue-panel" className="queue-panel">
@@ -349,8 +345,8 @@ export function QueuePanel({ target = 'local', availability = null, showPlayedEa
       </Group>
       {toggleCue && <span className="media-sr-only" role="status" data-testid="queue-toggle-cue">{toggleCue}</span>}
       {toggleWords && <Text size="xs" className="queue-toggle-words" role="status" data-testid="queue-toggle-words">{toggleWords}</Text>}
-      {itemCue && <span className="media-sr-only" role="status" data-testid="queue-item-cue">{itemCue}</span>}
-      {itemWords && <Text size="xs" className="queue-toggle-words" role="status" data-testid="queue-item-words">{itemWords}</Text>}
+      {/* The item asked for (Next, a jump) marks its row; its cue and words
+          are Peek's status line's alone (announced once per gap). */}
       {editNotes}
       <ul className="queue-items">
         {earlier.length > 0 && (

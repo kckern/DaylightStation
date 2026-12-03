@@ -377,7 +377,9 @@ describe('PeekPanel item intent (M10)', () => {
     expect(screen.getByTestId('peek-item-title')).toHaveAttribute('data-intent', 'sent');
     await act(async () => { refuse(new Error('DENIED')); await Promise.resolve(); await Promise.resolve(); });
     expect(screen.getByTestId('peek-item-title')).toHaveTextContent('Arrival');
-    expect(screen.getByText('Office TV stayed on Arrival')).toBeInTheDocument();
+    // Shown in the status line and announced once (the line's own live region).
+    expect(screen.getByTestId('peek-status')).toHaveTextContent('Office TV stayed on Arrival');
+    expect(screen.getAllByRole('status').filter((el) => /stayed on Arrival/.test(el.textContent))).toHaveLength(1);
     intents.destroy();
   });
 });

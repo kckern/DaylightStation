@@ -227,12 +227,32 @@ send, words })`; adopting another control is that call plus its tolerance.
   queue item asked for, or any other item when the next one cannot be known). A fresh report that still differs 4 s after the ack, a refused
   ack, or 15 s (30 s while buffering) contradicts it. The newest intent replaces
   the older one silently; a late answer to the older command is ignored.
+- **Cue versus words.** One rule, in `peek/intent.js` beside `showsIntent`:
+  `intentCue(view)` is the quiet cue while the gap is open and the screen is
+  reachable (Pending, Catching up); `intentWords(view)` is what shows: Lost's
+  "Can't reach Office · trying" and the words after a contradiction or a
+  change elsewhere. The two never hold text at once. Control panels (the bar,
+  the queue, the session controls, the end-of-queue choice, the Play on…
+  row's volume, the track chips, the music behind) announce the cue only
+  (`media-sr-only`, `role="status"`) and show the words; line surfaces (the
+  handle, the Devices card, the Home rows, "On <screen>") show either
+  (`intentWords(v) ?? intentCue(v)`). `data-intent` is drawn from
+  `showsIntent(view.state)`. **Each gap has one live region**: the item's cue
+  and words belong to the Remote's hero status line alone (the queue only
+  marks the asked row), except while the countdown banner owns them
+  (`countdownOwnsItem`: a countdown is reported, or its Cancel intent is open
+  or saying words), so a Next in Peek is announced once.
+- **Logs.** `peek/intentLog.js` writes each store event as
+  `peek.intent.<opened|closed|contradicted|timeout|superseded>` with
+  `{ deviceId, control, target, actual, ms }`, plus `outcome`, `reason`,
+  `by`, a refusal's `code` and, for a change elsewhere, `origin` (the name).
 - **Per-control specs** live in `peek/intentControls.js`: `CONTROL_SPECS[control]
   = { read(snap), matches(actual, target), words: { pending, contradicted } }`,
   opened as `store.open(deviceId, control, { ...CONTROL_SPECS[control], value,
   send })`. Words name the screen through the store's `nameOf` ("Office is
   still paused").
-- **Ser.** `serialize(deviceId, control, fn)` (same file) keeps one send in
+- **Ser.** `createSerializer()` (same file; each controller owns one) gives
+  `serialize(deviceId, control, fn)`, which keeps one send in
   flight per screen and control; of the presses made meanwhile only the newest
   is sent once it settles, and one queued longer than 5 s is dropped: its
   intent reads "Too slow to send; try again". Play/pause, the music's
@@ -273,7 +293,9 @@ send, words })`; adopting another control is that call plus its tolerance.
     the card drops its transport buttons, the handle goes (handleStop.js), and
     a stop the screen did not carry out brings them back with "Office didn't
     stop". A play or pause ends an open stop quietly, and a stop an open
-    play/pause. The handle says the stop first ("Stopping Office…" while it
+    play/pause, Next or queue edit (as a Move to's source does), so a Next
+    pressed just before Stop never reads "Office stayed on One" once the
+    screen stops (Remote and browser targets alike). The handle says the stop first ("Stopping Office…" while it
     shows, then "Office didn't stop").
   - **Move to…** (`shell/MoveToMenu.jsx`, `cast/screenMove.js`): once the
     source's claim is OK, the source gets a `stop` intent (`showSourceStopping`),
@@ -287,7 +309,9 @@ send, words })`; adopting another control is that call plus its tolerance.
     move's own outcome says the source kept playing). Logged as
     `screen-move.source-stopping`.
   - **The music behind a slideshow**, its play/pause (`music`, from
-    `snapshot.controls.musicBehind.state`).
+    `snapshot.controls.musicBehind.state`; equal, with loading and buffering
+    counting as playing, so the button stays Pause while the asked music
+    loads). Its pending cue is announced only; Lost and the words show.
   - **Volume** (`volume`, 0–100 from `snapshot.config.volume`; met within ±2)
     on the Remote's slider and −/+ steps and the Play on… row's − 40 % +
     (`RowVolume`), one intent shared by all three. A step counts from the
@@ -350,7 +374,9 @@ send, words })`; adopting another control is that call plus its tolerance.
     first stepped from (so it still means "not that one"). Next and Previous
     are not serialized: every press goes out. Cue "Starting Two…"; words
     "Office stayed on One" (or "Office didn't start Two" when nothing plays).
-    The handle, the Remote's hero status line and the queue say them.
+    The handle and the Remote's hero status line say them; in the Remote the
+    status line is their one live region (the queue marks the row only), and
+    the countdown banner instead while it owns the item (Play now).
     Another browser as the target opens the same intent.
   - **A new item** (the item intent's close, or any other change of the
     current queue item) resets the old item's `seek`, `tracks` and `quality`

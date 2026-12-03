@@ -143,7 +143,9 @@ export function createBrowserSessionController({
     if (!intentStore) return transport('stop');
     // A play/pause still waiting behind one in flight must not go out after the Stop.
     serialize.cancel(deviceId, 'playState');
-    intentStore.reset(deviceId, 'playState');
+    // A play/pause, Next or queue edit still open is older than the Stop: it
+    // ends quietly, not as "stayed on" once the screen stops.
+    for (const control of ['playState', 'item', 'queue']) intentStore.reset(deviceId, control);
     return intentStore.open(deviceId, 'stop', {
       ...CONTROL_SPECS.stop, value: true,
       send: () => intentSend('stop'),

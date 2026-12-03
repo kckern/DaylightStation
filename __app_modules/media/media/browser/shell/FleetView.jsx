@@ -25,6 +25,7 @@ import AudienceRow from "../fleet/AudienceRow.jsx";
 import { useNav } from "./NavProvider.jsx";
 import { usePeek } from "../peek/usePeek.js";
 import { useIntent } from "../peek/useIntent.js";
+import { intentCue, intentWords } from "../peek/intent.js";
 import { useDevicePosition } from "../peek/useDevicePosition.js";
 import { stateColor } from "../theme/mediaTheme.js";
 import { deviceStateLabel } from "./stateCopy.js";
@@ -73,8 +74,9 @@ function FleetCard({ deviceId, startStatus, startedBy }) {
   const stopIntent = useIntent(deviceId, 'stop');
   const stopping = stopIntent?.showIntent === true;
   const devState = playIntent?.showIntent && ACTIVE_STATES.has(reportedState) ? playIntent.value : reportedState;
-  const intentWords = (stopIntent && stopIntent.state !== 'idle' && stopIntent.state !== 'sent' ? stopIntent.cue : null)
-    ?? (playIntent && playIntent.state !== 'idle' && playIntent.state !== 'sent' ? playIntent.cue : null);
+  // A line surface: it shows the pending cue and the words alike, a stop first.
+  const lineWords = intentWords(stopIntent) ?? intentCue(stopIntent)
+    ?? intentWords(playIntent) ?? intentCue(playIntent);
   const item = snap?.currentItem;
   const duration = item?.duration ?? 0;
   // The screen's clock (the one its Remote draws), re-read once a second
@@ -129,8 +131,8 @@ function FleetCard({ deviceId, startStatus, startedBy }) {
         </span>
         {entry?.isStale && <Badge size="xs" color="yellow" variant="light" className="fleet-card-stale">Out of date</Badge>}
       </div>
-      {intentWords && (
-        <Text size="xs" className="fleet-card-intent" data-testid={`fleet-intent-${deviceId}`} role="status" aria-live="polite">{intentWords}</Text>
+      {lineWords && (
+        <Text size="xs" className="fleet-card-intent" data-testid={`fleet-intent-${deviceId}`} role="status" aria-live="polite">{lineWords}</Text>
       )}
       {entry?.isStale && (
         <Text data-testid={`fleet-uncertain-${deviceId}`} size="xs" c="yellow">

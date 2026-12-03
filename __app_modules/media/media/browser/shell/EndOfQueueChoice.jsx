@@ -10,7 +10,7 @@ import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import { MediaRadioOption } from '../shared/MediaRadioOption.jsx';
 import { useIntent } from "../peek/useIntent.js";
-import { showsIntent, INTENT_SEND_DROPPED, INTENT_DROPPED_WORDS } from "../peek/intent.js";
+import { showsIntent, intentCue, intentWords, INTENT_SEND_DROPPED, INTENT_DROPPED_WORDS } from "../peek/intent.js";
 import "./SessionControls.scss";
 
 export const END_OF_QUEUE_CHOICES = [
@@ -55,8 +55,8 @@ export function EndOfQueueChoice({ target, targetName = null }) {
   const current = (intent?.showIntent ? intent.value : controls?.endOfQueue) ?? 'stop';
   const disabled = !available || !actions;
   const intentAttr = showsIntent(intent?.state) ? intent.state : undefined;
-  const cue = intent?.showIntent && intent.state !== 'lost' ? intent.cue : null;
-  const words = intent && intent.state !== 'idle' && (intent.state === 'lost' || !intent.showIntent) ? intent.cue : null;
+  const cue = intentCue(intent);
+  const words = intentWords(intent);
 
   const choose = async (mode) => {
     if (disabled || mode === current) return;

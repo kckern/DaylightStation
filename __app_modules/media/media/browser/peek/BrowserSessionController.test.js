@@ -238,6 +238,28 @@ describe('BrowserSessionController queue edits (intent store)', () => {
   });
 });
 
+describe('BrowserSessionController Stop ends an open Next or queue edit quietly', () => {
+  it('Next and a queue edit, then Stop before the report: no "stayed on" words, no queue words', async () => {
+    const { createIntentStore } = await import('./intent.js');
+    const correlator = { send: vi.fn(() => new Promise(() => {})) };
+    const items = ['One', 'Two', 'Three'].map((title, i) => ({ queueItemId: `q${i + 1}`, contentId: `plex:${i + 1}`, title }));
+    const fleet = fleetStore({ state: 'playing', currentItem: { contentId: 'plex:1', title: 'One' }, queue: { items, currentIndex: 0 }, config: {} });
+    const intentStore = createIntentStore({ fleetStore: fleet, nameOf: () => 'Phone', setIntervalFn: () => 1, clearIntervalFn: () => {} });
+    const controller = createBrowserSessionController({
+      deviceId: 'browser:target', callerDeviceId: 'browser:caller', fleetStore: fleet, correlator, intentStore,
+    });
+    controller.transport.skipNext();
+    controller.queue.remove('q3');
+    expect(intentStore.view('browser:target', 'item').showIntent).toBe(true);
+    expect(intentStore.view('browser:target', 'queue').showIntent).toBe(true);
+    controller.transport.stop();
+    expect(intentStore.view('browser:target', 'item')).toMatchObject({ state: 'idle', cue: null });
+    expect(intentStore.view('browser:target', 'queue')).toMatchObject({ state: 'idle', cue: null });
+    expect(intentStore.view('browser:target', 'stop').showIntent).toBe(true);
+    intentStore.destroy();
+  });
+});
+
 describe('browser target position (M15)', () => {
   it("a browser target's bar counts on between reports", () => {
     vi.useFakeTimers();

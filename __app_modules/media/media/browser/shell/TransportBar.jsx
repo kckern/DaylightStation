@@ -28,6 +28,7 @@ import { UiIcon } from '@/lib/ui/UiIcon.jsx';
 import { ActionMenu } from '@/lib/ui/ActionMenu.jsx';
 import { useSessionController } from "../controller/useSessionController.js";
 import { useIntent } from "../peek/useIntent.js";
+import { showsIntent, intentCue, intentWords } from "../peek/intent.js";
 import { PeekContext } from "../peek/PeekContext.js";
 import { shownQueueIndex } from "../peek/intentControls.js";
 import { commandFailureCopy, playbackRateLabel } from "./stateCopy.js";
@@ -41,7 +42,6 @@ const PLAYING_STATES = new Set(['playing', 'buffering']);
 // stays out of their way.
 // Next and Previous are the item intent: Peek's status line says what came of them.
 const INTENT_ACTIONS = new Set(['play', 'pause', 'stop', 'setVolume', 'skipNext', 'skipPrev']);
-const OPEN_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
 const OFFLINE_COPY = commandFailureCopy({ code: 'DEVICE_OFFLINE' });
 const SKIP_STEP_S = 10;
 const VOLUME_STEP = 10;
@@ -264,11 +264,9 @@ export function TransportBar({
   const playIntent = useIntent(remoteId, 'playState');
   const stopIntent = useIntent(remoteId, 'stop');
   const isPlaying = PLAYING_STATES.has(playIntent?.showIntent ? playIntent.value : snapshot?.state);
-  const playIntentAttr = OPEN_PHASES.has(playIntent?.state) ? playIntent.state : undefined;
-  const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
-  const transportWords = wordsOf(stopIntent) ?? wordsOf(playIntent);
-  const transportCue = (stopIntent?.showIntent && stopIntent.state !== 'lost' ? stopIntent.cue : null)
-    ?? (playIntent?.showIntent && playIntent.state !== 'lost' ? playIntent.cue : null);
+  const playIntentAttr = showsIntent(playIntent?.state) ? playIntent.state : undefined;
+  const transportWords = intentWords(stopIntent) ?? intentWords(playIntent);
+  const transportCue = intentCue(stopIntent) ?? intentCue(playIntent);
   const repeat = snapshot?.config?.repeat ?? 'off';
   // A screen's volume is an intent (CONTROL_SPECS.volume): the asked level
   // shows, and a step counts from it, until the screen reports it within 2.
@@ -276,10 +274,9 @@ export function TransportBar({
   const reportedVolume = snapshot?.config?.volume ?? 100;
   const volumeIntent = useIntent(remoteId, 'volume');
   const volume = volumeIntent?.showIntent ? volumeIntent.value : reportedVolume;
-  const volumeLost = volumeIntent?.state === 'lost';
-  const volumeIntentAttr = OPEN_PHASES.has(volumeIntent?.state) ? volumeIntent.state : undefined;
-  const volumeWords = wordsOf(volumeIntent);
-  const volumeCue = volumeIntent?.showIntent && !volumeLost ? volumeIntent.cue : null;
+  const volumeIntentAttr = showsIntent(volumeIntent?.state) ? volumeIntent.state : undefined;
+  const volumeWords = intentWords(volumeIntent);
+  const volumeCue = intentCue(volumeIntent);
   // A screen's speed is an intent (peek/intent.js): the asked rate shows, and
   // the next press steps from it, until the screen reports it. Three fast
   // presses all sent 1.25 when this read the snapshot alone (2026-12-02).
@@ -288,7 +285,8 @@ export function TransportBar({
   // Pending is quiet (announced only); Lost and the words after an unmet
   // change show. Lost greys the asked rate, like the seek bar's.
   const rateLost = rateIntent?.state === 'lost';
-  const rateWords = rateIntent && rateIntent.state !== 'idle' && (rateLost || !rateIntent.showIntent) ? rateIntent.cue : null;
+  const rateWords = intentWords(rateIntent);
+  const rateCue = intentCue(rateIntent);
   const rateIntentAttr = rateLost ? 'lost' : undefined;
   // A screen's track pick (the bar's Subtitles / Audio chips, M28): a refusal
   // or an unmet change says why here, naming the screen; the chips show the
@@ -306,7 +304,7 @@ export function TransportBar({
   // A screen's Next / Previous is an item intent: the neighbours are the
   // asked item's while it is open, so a second press steps on from it.
   const itemIntent = useIntent(remoteId, 'item');
-  const itemIntentAttr = OPEN_PHASES.has(itemIntent?.state) ? itemIntent.state : undefined;
+  const itemIntentAttr = showsIntent(itemIntent?.state) ? itemIntent.state : undefined;
   const currentIndex = shownQueueIndex(snapshot, itemIntent);
   // Neighbor checks mirror advancement.js: skipPrev never wraps; skipNext
   // wraps only under repeat='all'.
@@ -530,8 +528,8 @@ export function TransportBar({
       {/* A screen's speed gap: the pending cue is announced (the label already
           shows the asked rate); the words after a gap closes unmet show, unless
           a command failure already says why. */}
-      {rateIntent?.showIntent && !rateLost && rateIntent.cue && (
-        <span className="media-sr-only" role="status" data-testid="np-rate-cue">{rateIntent.cue}</span>
+      {rateCue && (
+        <span className="media-sr-only" role="status" data-testid="np-rate-cue">{rateCue}</span>
       )}
       {!commandFeedback && rateWords && (
         <div className="np-command-feedback" data-testid="np-rate-words" role="status">{rateWords}</div>

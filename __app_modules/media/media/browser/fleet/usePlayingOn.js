@@ -18,6 +18,7 @@ import { PeekContext } from "../peek/PeekContext.js";
 import { NavContext } from "../shell/navContext.js";
 import { deviceName } from "./deviceDisplay.js";
 import { playStateOf } from "../peek/intentControls.js";
+import { intentCue, intentWords } from "../peek/intent.js";
 import mediaLog from "../logging/mediaLog.js";
 
 const ON_STATES = new Set(['playing', 'paused', 'buffering', 'stalled']);
@@ -40,7 +41,7 @@ export function playingOnScreen({ contentId, devices = [], entryFor, localId = n
     if (stop?.showIntent) continue;
     const play = intentFor?.(device.id, 'playState') ?? null;
     const shown = play?.showIntent ? play.value : playStateOf(snap.state);
-    const words = stop?.state === 'contradicted' ? stop.cue : (play?.cue ?? null);
+    const words = stop?.state === 'contradicted' ? intentWords(stop) : (intentWords(play) ?? intentCue(play));
     return {
       deviceId: device.id, name: deviceName(device, device.id), state: snap.state,
       paused: shown === 'paused', cue: words ?? null, intent: play?.state ?? 'idle',

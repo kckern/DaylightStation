@@ -26,7 +26,7 @@ import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import mediaLog from "../logging/mediaLog.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 import { useIntent } from "../peek/useIntent.js";
-import { showsIntent, INTENT_SEND_DROPPED, INTENT_DROPPED_WORDS } from "../peek/intent.js";
+import { showsIntent, intentCue, intentWords, INTENT_SEND_DROPPED, INTENT_DROPPED_WORDS } from "../peek/intent.js";
 import { PUT_BACK_PREFIX, PUT_BACK_REASONS } from "../peek/intentControls.js";
 import "./SessionControls.scss";
 
@@ -62,9 +62,14 @@ export function shownSleepTimer(published, intent, now = Date.now()) {
   return { mode: 'minutes', minutes: asked.minutes, remainingSeconds: Math.max(0, asked.minutes * 60 - since) };
 }
 
-/** A pending intent's quiet cue (announced only) and the words after an unmet one. */
-const cueOf = (v) => (v?.showIntent && v.state !== 'lost' ? v.cue : null);
-const wordsOf = (v) => (v && v.state !== 'idle' && (v.state === 'lost' || !v.showIntent) ? v.cue : null);
+/**
+ * Whether the countdown banner owns the item's cue and words: while a
+ * countdown is reported, or its own intent (Cancel) is open or saying words.
+ * Play now is an `item` intent; any other item change (Next, a jump) is
+ * Peek's status line's to announce, once (cues announced once per gap).
+ */
+export const countdownOwnsItem = (countdownIntent, controls) => !!controls?.countdown
+  || (!!countdownIntent && countdownIntent.state !== 'idle');
 const intentAttr = (v) => (showsIntent(v?.state) ? v.state : undefined);
 
 /**
@@ -128,8 +133,8 @@ function NoteRow({ note, now, remoteId, onPutBack }) {
   const until = Date.parse(note.putBack?.availableUntil ?? '');
   const offered = Number.isFinite(until) && until > now;
   const canPutBack = intent?.showIntent ? intent.value !== false : offered;
-  const cue = cueOf(intent);
-  const words = wordsOf(intent);
+  const cue = intentCue(intent);
+  const words = intentWords(intent);
   return (
     <li className="session-controls-note" data-testid={`screen-note-${note.id}`} data-intent={intentAttr(intent)}>
       <Text size="sm" className="session-controls-note-label">
@@ -172,8 +177,9 @@ export function SessionControlsPanel({ target, targetName = null }) {
   const itemIntent = useIntent(remoteId, 'item');
   const countdownHidden = (countdownIntent?.showIntent && countdownIntent.value === false) || itemIntent?.showIntent === true;
   const countdown = countdownHidden ? null : controls?.countdown ?? null;
-  const countdownCue = cueOf(countdownIntent) ?? cueOf(itemIntent);
-  const countdownWords = wordsOf(countdownIntent) ?? wordsOf(itemIntent);
+  const ownsItem = countdownOwnsItem(countdownIntent, controls);
+  const countdownCue = intentCue(countdownIntent) ?? (ownsItem ? intentCue(itemIntent) : null);
+  const countdownWords = intentWords(countdownIntent) ?? (ownsItem ? intentWords(itemIntent) : null);
   const sleepResume = controls?.sleepResume ?? null;
   const notes = useMemo(() => (supports.notes ? (controls?.notes ?? []) : []), [controls?.notes, supports.notes]);
 
@@ -307,8 +313,8 @@ export function SessionControlMenuItems({ target, targetName = null }) {
   const disabled = !available || !actions;
   const stopAfter = asked(stopAfterIntent, controls?.stopAfterCurrent) === true;
   const addOnly = asked(addOnlyIntent, controls?.addOnly) === true;
-  const cue = cueOf(sleepIntent) ?? cueOf(stopAfterIntent) ?? cueOf(addOnlyIntent);
-  const words = wordsOf(sleepIntent) ?? wordsOf(stopAfterIntent) ?? wordsOf(addOnlyIntent);
+  const cue = intentCue(sleepIntent) ?? intentCue(stopAfterIntent) ?? intentCue(addOnlyIntent);
+  const words = intentWords(sleepIntent) ?? intentWords(stopAfterIntent) ?? intentWords(addOnlyIntent);
   return (
     <>
       <Menu.Item

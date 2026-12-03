@@ -8,6 +8,7 @@ import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { useSessionController } from "../controller/useSessionController.js";
 import { usePlaybackPosition } from "../controller/usePlaybackPosition.js";
 import { PeekContext } from "../peek/PeekContext.js";
+import { intentCue, intentWords } from "../peek/intent.js";
 import { useKeyedSubmission } from '@/lib/ui/useKeyedSubmission.js';
 import { formatTime } from "./formatTime.js";
 import { commandFailureCopy } from "./stateCopy.js";
@@ -211,8 +212,10 @@ export function SeekBar({ target, availability = null, onCommand = null, pending
   // target, the cue takes the time-remaining slot and the elapsed time pulses;
   // when it closes unmet, the words say so below. This device has none.
   const intent = scrub?.context === context ? null : (live.intent ?? null);
-  const intentCue = intent?.showIntent ? intent.cue : null;
-  const intentWords = intent && !intent.showIntent ? intent.cue : null;
+  // The cue slot carries the open gap's cue, Lost's "trying" included; the
+  // words below, only what follows a closed gap.
+  const seekCue = intent?.showIntent ? (intentCue(intent) ?? intentWords(intent)) : null;
+  const seekWords = intent?.showIntent ? null : intentWords(intent);
 
   return (
     <div className="np-seekbar" data-intent={intent?.state ?? undefined}>
@@ -240,8 +243,8 @@ export function SeekBar({ target, availability = null, onCommand = null, pending
         <div className="np-seek-fill" style={{ width: pct }} />
         {duration > 0 && <div className="np-seek-thumb" style={{ left: pct }} />}
       </div>
-      <span className={`np-seek-time${intentCue ? ' np-seek-cue' : ''}`} data-testid="np-seek-remaining" role={intentCue ? 'status' : undefined}>
-        {intentCue ?? (duration ? `-${formatTime(Math.max(0, duration - clamped))}` : '–:––')}
+      <span className={`np-seek-time${seekCue ? ' np-seek-cue' : ''}`} data-testid="np-seek-remaining" role={seekCue ? 'status' : undefined}>
+        {seekCue ?? (duration ? `-${formatTime(Math.max(0, duration - clamped))}` : '–:––')}
       </span>
       {!canSeek && capabilities.reason && (
         <div className="np-control-unavailable" role="status">{capabilities.reason}</div>
@@ -249,8 +252,8 @@ export function SeekBar({ target, availability = null, onCommand = null, pending
       {commandFeedback?.context === context && (
         <div className="np-command-feedback" data-testid="np-seek-command-feedback" role="status">{commandFeedback.message}</div>
       )}
-      {intentWords && commandFeedback?.context !== context && (
-        <div className="np-command-feedback" data-testid="np-seek-intent-words" role="status">{intentWords}</div>
+      {seekWords && commandFeedback?.context !== context && (
+        <div className="np-command-feedback" data-testid="np-seek-intent-words" role="status">{seekWords}</div>
       )}
     </div>
   );

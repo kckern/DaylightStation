@@ -17,6 +17,7 @@ import mediaLog from "../logging/mediaLog.js";
 import { deviceName, deviceLocation } from "../fleet/deviceDisplay.js";
 import { DeviceIcon } from "../fleet/DeviceIcon.jsx";
 import { useIntent } from "../peek/useIntent.js";
+import { intentCue, intentWords } from "../peek/intent.js";
 import { shownQueueIndex } from "../peek/intentControls.js";
 import { useNav } from "./NavProvider.jsx";
 import { QueuePanel } from "./QueuePanel.jsx";
@@ -26,7 +27,7 @@ import { remoteStatusLine, playbackStateLabel } from "./stateCopy.js";
 import { heroSubtitle } from "./nowPlayingModel.js";
 import { useRemoteStopFeedback } from "./useRemoteStopFeedback.js";
 import { SessionControlFrame } from "../controller/SessionControlFrame.jsx";
-import { SessionControlsPanel, SessionControlMenuItems } from "./SessionControlsPanel.jsx";
+import { SessionControlsPanel, SessionControlMenuItems, countdownOwnsItem } from "./SessionControlsPanel.jsx";
 import { useSearchLauncher } from "./SearchLauncherContext.js";
 import { LineUpOffer } from "./LineUpOffer.jsx";
 import { MoveToMenu } from "./MoveToMenu.jsx";
@@ -111,9 +112,16 @@ export function PeekPanel({ deviceId }) {
   const itemTitle = shownItem?.title ?? shownItem?.contentId ?? null;
   const heroSub = heroSubtitle(shownItem, heroEntry);
   const heroArt = shownItem?.thumbnail ?? heroEntry?.thumbnail ?? null;
-  // The item's gap: a quiet cue while pending, plain words when it did not happen.
-  const itemCue = itemIntent?.showIntent && itemIntent.state !== 'sent' ? itemIntent.cue : null;
-  const itemWords = itemIntent && itemIntent.state !== 'idle' && !itemIntent.showIntent ? itemIntent.cue : null;
+  // The item's gap: a quiet cue while pending, plain words when it did not
+  // happen or the screen cannot be reached. This status line is the only
+  // owner of the item's cue and words (the queue only marks the asked row),
+  // except while the countdown banner owns them (Play now): one live region
+  // per gap.
+  const countdownIntent = useIntent(deviceId, 'countdown');
+  const bannerOwnsItem = countdownOwnsItem(countdownIntent, realSnap?.controls);
+  const itemCue = intentCue(itemIntent);
+  const itemWords = intentWords(itemIntent);
+  const itemAnnounced = bannerOwnsItem ? null : (itemCue ?? itemWords);
   const [artFailed, setArtFailed] = useState(null);
   const statusLine = remoteStatusLine(snap?.state, itemTitle);
   const location = deviceLocation(device);
@@ -203,7 +211,7 @@ export function PeekPanel({ deviceId }) {
             {/* The screen is named once, in the header; the state is a word. */}
             {itemWords ?? (askedUnknown ? itemCue : null) ?? (shownItem ? (playbackStateLabel(snap?.state) || 'Waiting') : statusLine)}
           </Text>
-          {itemCue && <span className="media-sr-only" role="status" data-testid="peek-item-cue">{itemCue}</span>}
+          {itemAnnounced && <span className="media-sr-only" role="status" data-testid="peek-item-cue">{itemAnnounced}</span>}
           {snap?.currentItem && (
             <StartedByLine deviceId={deviceId} contentId={snap.currentItem.contentId ?? null} />
           )}

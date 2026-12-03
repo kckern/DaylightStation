@@ -382,7 +382,10 @@ export function createRemoteSessionController({
   const stopIntent = (opts) => {
     // A play/pause still waiting behind one in flight must not go out after the Stop.
     serialize.cancel(deviceId, 'playState');
-    store.reset(deviceId, 'playState');
+    // A play/pause, Next or queue edit still open is older than the Stop: it
+    // ends quietly, not as "stayed on" once the screen stops (as a Move to's
+    // source does, cast/screenMove.js).
+    for (const control of ['playState', 'item', 'queue']) store.reset(deviceId, control);
     return store.open(deviceId, 'stop', {
       ...CONTROL_SPECS.stop,
       value: true,

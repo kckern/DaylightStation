@@ -36,6 +36,7 @@ import { useDevice } from "../fleet/useDevice.js";
 import { PeekContext } from "../peek/PeekContext.js";
 import { useIntent } from "../peek/useIntent.js";
 import { playStateOf, shownQueueIndex } from "../peek/intentControls.js";
+import { showsIntent, intentCue, intentWords } from "../peek/intent.js";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { useCastTarget } from "../cast/useCastTarget.js";
@@ -60,8 +61,6 @@ function hasNextIn(snapshot, itemView = null) {
   return index >= 0 && (index < items.length - 1 || (repeat === 'all' && items.length > 1));
 }
 
-const OPEN_PHASES = new Set(['sent', 'pending', 'catching-up', 'lost']);
-
 /**
  * The screen's play state and item as the bar draws them: the asked ones
  * while their intents are open, else the reported ones; `cue` is the gap's
@@ -73,7 +72,8 @@ function usePlayStateView(deviceId, snapshot) {
   const stop = useIntent(deviceId, 'stop');
   const item = useIntent(deviceId, 'item');
   const state = play?.showIntent ? play.value : (snapshot?.state ?? null);
-  const said = (v) => (v && v.state !== 'idle' && v.state !== 'sent' ? v.cue : null);
+  // A line surface: it shows the pending cue and the words alike.
+  const said = (v) => intentWords(v) ?? intentCue(v);
   // A stop speaks first: "Stopping <screen>…" (e.g. the source of a Move
   // to, M35) until the screen reports it, or "<screen> didn't stop".
   const cue = said(stop) ?? said(item) ?? said(play) ?? null;
@@ -92,7 +92,7 @@ function useStopContradicted(deviceId, stopPhase, stops) {
 function SessionButtons({ deviceId, name, snapshot, controller, onStopped, view }) {
   const shown = view?.state ?? snapshot?.state;
   const playing = !shown || playStateOf(shown) === 'playing';
-  const intentPhase = OPEN_PHASES.has(view?.phase) ? view.phase : undefined;
+  const intentPhase = showsIntent(view?.phase) ? view.phase : undefined;
   const run = (action, invoke) => {
     mediaLog.screenHandleCommand({ deviceId, action });
     let result;
@@ -105,7 +105,7 @@ function SessionButtons({ deviceId, name, snapshot, controller, onStopped, view 
   // Steps on from the item asked for: a second Next while the first is open
   // is never disabled (the controller steps from the open intent).
   const hasNext = hasNextIn(snapshot, view?.item);
-  const itemPhase = OPEN_PHASES.has(view?.item?.state) ? view.item.state : undefined;
+  const itemPhase = showsIntent(view?.item?.state) ? view.item.state : undefined;
   return (
     <>
       <UnstyledButton

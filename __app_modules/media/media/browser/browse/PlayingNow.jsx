@@ -26,6 +26,7 @@ import { usePlayingOn } from "../fleet/usePlayingOn.js";
 import { useIntent } from "../peek/useIntent.js";
 import { useDevicePosition } from "../peek/useDevicePosition.js";
 import { playStateOf } from "../peek/intentControls.js";
+import { intentCue, intentWords } from "../peek/intent.js";
 import AudienceRow from "../fleet/AudienceRow.jsx";
 import { useMoveHere } from "../household/useMoveHere.js";
 import { useStartingOn } from "../cast/useStartingOn.js";
@@ -72,8 +73,10 @@ function PlayingNowRow({ entry, position, device, fleetEntry, startedBy, startin
   const playIntent = useIntent(deviceId, 'playState');
   const stopIntent = useIntent(deviceId, 'stop');
   const paused = (playIntent?.showIntent ? playIntent.value : playStateOf(snap?.state)) === 'paused';
-  const words = (stopIntent?.state === 'contradicted' ? stopIntent.cue : null)
-    ?? (playIntent && playIntent.state !== 'idle' && playIntent.state !== 'sent' ? playIntent.cue : null);
+  // A line surface: a stop's words only when it did not happen (an open
+  // stop hides the row), and play/pause's cue and words alike.
+  const words = (stopIntent?.state === 'contradicted' ? intentWords(stopIntent) : null)
+    ?? intentWords(playIntent) ?? intentCue(playIntent);
   const activity = appActivity({ appScreen: device?.appScreen ?? null, surface: startedBy?.surface ?? null });
   const itemTitle = presentTitle(entry) ?? entry.title ?? 'Something';
   const title = activity ?? itemTitle;

@@ -6,7 +6,7 @@
 //
 //   store.open(deviceId, control, { ...CONTROL_SPECS[control], value, send })
 //
-// Plus Ser (`serialize`): per screen and control, one send in flight; of the
+// Plus Ser (`createSerializer`, one per controller): per screen and control, one send in flight; of the
 // presses made meanwhile only the newest is sent once it settles, and one
 // older than INTENT_SER_DROP_MS is dropped (the intent then reads "Too slow to
 // send; try again"). Used for play/pause, volume and toggles.
@@ -669,8 +669,5 @@ export function createSerializer({ nowFn = () => Date.now(), dropAfterMs = INTEN
 
   return serialize;
 }
-
-/** The shared Ser for callers without their own (one lane per screen and control; `serialize.cancel`). */
-export const serialize = createSerializer();
 
 export default CONTROL_SPECS;

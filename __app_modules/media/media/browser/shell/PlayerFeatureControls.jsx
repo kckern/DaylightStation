@@ -31,8 +31,8 @@ import { trackLanguages, trackLanguageRank } from "./trackLanguages.js";
 import "./PlayerFeatureControls.scss";
 import { lockedControls } from "../controller/lockedControls.js";
 import { useIntent } from "../peek/useIntent.js";
-import { showsIntent } from "../peek/intent.js";
-import { shownTracks } from "../peek/intentControls.js";
+import { showsIntent, intentCue, intentWords } from "../peek/intent.js";
+import { shownTracks, playStateOf } from "../peek/intentControls.js";
 
 // Off, the current track and the three in the languages used last; the rest under More.
 const TRACKS_SHOWN = 3;
@@ -198,8 +198,8 @@ export function useTrackIntent(target) {
   return {
     view,
     attr: showsIntent(view?.state) ? view.state : undefined,
-    cue: view?.showIntent && view.state !== 'lost' ? view.cue : null,
-    words: view && view.state !== 'idle' && (view.state === 'lost' || !view.showIntent) ? view.cue : null,
+    cue: intentCue(view),
+    words: intentWords(view),
   };
 }
 
@@ -275,11 +275,15 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
   // (peek/intent.js): the asked state shows until the screen reports it, and
   // a second tap toggles from it. This device's own music has no gap.
   const musicIntent = useIntent(f.isLocal ? null : target?.deviceId, 'music');
-  const musicPlaying = (musicIntent?.showIntent ? musicIntent.value : music?.state) === 'playing';
+  // Loading / buffering count as playing (playStateOf), so the button does
+  // not flip back to Play while the asked music loads.
+  const musicPlaying = playStateOf(musicIntent?.showIntent ? musicIntent.value : music?.state) === 'playing';
   // Next song is an intent of its own ('musicTrack'), met by any other song.
   const songIntent = useIntent(f.isLocal ? null : target?.deviceId, 'musicTrack');
-  const said = (v) => (v && v.state !== 'idle' && v.state !== 'sent' ? v.cue : null);
-  const musicWords = said(songIntent) ?? said(musicIntent);
+  // Pending is announced only (the button already shows it); Lost and the
+  // words after an unmet change show.
+  const musicCue = intentCue(songIntent) ?? intentCue(musicIntent);
+  const musicWords = intentWords(songIntent) ?? intentWords(musicIntent);
   // Track words only where this panel draws the tracks (the bar says its own).
   const trackWords = withTracks ? trackIntent.words : null;
   const trackCue = withTracks ? trackIntent.cue : null;
@@ -346,6 +350,7 @@ export function PlayerFeatureControls({ target, snapshot: snapshotOverride = nul
         }}
       />
       {feedback && <div className="pf-feedback" role="status" data-testid="pf-feedback">{feedback}</div>}
+      {musicCue && <span className="media-sr-only" role="status" data-testid="pf-music-cue">{musicCue}</span>}
       {!feedback && musicWords && <div className="pf-feedback" role="status" data-testid="pf-music-words">{musicWords}</div>}
       {!feedback && !musicWords && trackWords && <div className="pf-feedback" role="status" data-testid="pf-track-words">{trackWords}</div>}
     </div>

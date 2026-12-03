@@ -25,6 +25,8 @@ vi.mock("../fleet/useFleetContext.js", () => ({
 vi.mock("../cast/useCastTarget.js", () => ({ useCastTarget: () => ({ targetIds: [] }) }));
 vi.mock("../household/PlayedEarlier.jsx", () => ({ PlayedEarlier: () => null }));
 vi.mock("../net/ws.js", () => ({ subscribeTopicKind: () => () => {}, parseDeviceTopic: () => null }));
+vi.mock("../peek/usePeek.js", () => ({ usePeek: () => ({ enterPeek() {}, exitPeek() {} }) }));
+vi.mock("../house/useHouseSignals.js", () => ({ useStartedBy: () => null }));
 
 import { createFleetStore } from "../fleet/fleetStore.js";
 import { FleetContext } from "../fleet/FleetProvider.jsx";
@@ -36,6 +38,8 @@ import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import { ScreenHandle } from "./ScreenHandle.jsx";
 import { QueuePanel } from "./QueuePanel.jsx";
 import { SessionControlsPanel } from "./SessionControlsPanel.jsx";
+import { PeekPanel } from "./PeekPanel.jsx";
+import { PlayerFeatureControls } from "./PlayerFeatureControls.jsx";
 import { handleStops } from "./handleStop.js";
 
 const T0 = Date.parse('2026-12-02T12:00:00.000Z');
@@ -164,6 +168,61 @@ describe('Next and Previous (M5, M10)', () => {
   });
 });
 
+describe('One owner of the item cue in Peek (cues announced once per gap)', () => {
+  const statuses = (re) => screen.queryAllByRole('status').filter((el) => re.test(el.textContent));
+
+  it('a Next in Peek is announced by exactly one live region', async () => {
+    render(<Providers><PeekPanel deviceId="office" /></Providers>);
+    fireEvent.click(screen.getByTestId('np-next'));
+    await act(async () => { vi.advanceTimersByTime(400); });
+    expect(intents.view('office', 'item').state).toBe('pending');
+    expect(statuses(/Starting/)).toHaveLength(1);
+  });
+
+  it('a refused Next in Peek shows and announces its words once', async () => {
+    render(<Providers><PeekPanel deviceId="office" /></Providers>);
+    fireEvent.click(screen.getByTestId('np-next'));
+    await flush();
+    await ack('cmd-1', T0 + 5, false);
+    await flush();
+    expect(statuses(/stayed on One/)).toHaveLength(1);
+    expect(screen.getByTestId('peek-status')).toHaveTextContent('Office stayed on One');
+    expect(screen.queryByTestId('queue-item-words')).toBeNull();
+  });
+
+  it('Play now in Peek is announced once, by the countdown banner', async () => {
+    const COUNTDOWN = { seconds: 10, endsAt: iso(T0 + 7000), remainingSeconds: 7, next: { contentId: 'plex:2', title: 'Two', queueItemId: 'q2' } };
+    world.store.receive({ deviceId: 'office', snapshot: snap({ controls: { countdown: COUNTDOWN } }), ts: iso(T0) });
+    render(<Providers><PeekPanel deviceId="office" /></Providers>);
+    fireEvent.click(screen.getByTestId('countdown-start-now'));
+    await act(async () => { vi.advanceTimersByTime(400); });
+    expect(statuses(/Starting Two/)).toHaveLength(1);
+    expect(screen.getByTestId('countdown-cue')).toHaveTextContent('Starting Two');
+  });
+});
+
+describe('Stop ends an open Next or queue edit quietly', () => {
+  it('Next and a queue edit, then Stop before the report: no "stayed on" words once the screen stops', async () => {
+    render(<Providers><PeekPanel deviceId="office" /></Providers>);
+    ctl.transport.skipNext();
+    ctl.queue.remove('q3');
+    ctl.transport.stop();
+    expect(intents.view('office', 'item')).toMatchObject({ state: 'idle', cue: null });
+    expect(intents.view('office', 'queue')).toMatchObject({ state: 'idle', cue: null });
+    await flush();
+    await ack('cmd-1', T0 + 5);
+    await ack('cmd-2', T0 + 6);
+    await ack('cmd-3', T0 + 7);
+    // The screen stops on the item it was on, with the queue unedited.
+    await report({ state: 'stopped' }, T0 + 600);
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    await report({ state: 'stopped' }, T0 + 5600);
+    expect(intents.view('office', 'item').cue).toBeNull();
+    expect(intents.view('office', 'queue').cue).toBeNull();
+    expect(screen.queryAllByText(/stayed on/)).toHaveLength(0);
+  });
+});
+
 describe('Queue jump (M21)', () => {
   it('jump to row 4 shows row 4 as now playing', async () => {
     render(<Providers><QueuePanel target={{ deviceId: 'office' }} /></Providers>);
@@ -180,7 +239,9 @@ describe('Queue jump (M21)', () => {
     await ack('cmd-1', T0 + 5, false);
     await flush();
     expect(screen.getByTestId('queue-item-q1')).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByTestId('queue-item-words')).toHaveTextContent('Office stayed on One');
+    // The words belong to Peek's status line (one owner); the queue only marks the rows.
+    expect(screen.queryByTestId('queue-item-words')).toBeNull();
+    expect(intents.view('office', 'item').cue).toBe('Office stayed on One');
   });
 });
 
@@ -303,5 +364,40 @@ describe('The music behind: Next song (M29)', () => {
     expect(intents.view('office', 'musicTrack').showIntent).toBe(true);
     await report({ controls: { musicBehind: { ...MUSIC, trackTitle: 'Hope' } } }, T0 + 600);
     expect(intents.view('office', 'musicTrack').state).toBe('idle');
+  });
+});
+
+describe('The music behind: play/pause (M29)', () => {
+  const MUSIC = { contentId: 'plex:500', title: 'Album', state: 'paused', trackTitle: 'Faith' };
+  const toggle = () => screen.getByTestId('pf-music-toggle');
+
+  it('a reported loading/buffering state reads as playing: the button offers Pause', () => {
+    world.store.receive({ deviceId: 'office', snapshot: snap({ controls: { musicBehind: { ...MUSIC, state: 'loading' } } }), ts: iso(T0) });
+    render(<Providers><PlayerFeatureControls target={{ deviceId: 'office' }} /></Providers>);
+    expect(toggle()).toHaveAttribute('aria-label', 'Pause music');
+  });
+
+  it('Play stays Pause while the music loads, and the report of loading closes the intent', async () => {
+    world.store.receive({ deviceId: 'office', snapshot: snap({ controls: { musicBehind: MUSIC } }), ts: iso(T0) });
+    render(<Providers><PlayerFeatureControls target={{ deviceId: 'office' }} /></Providers>);
+    expect(toggle()).toHaveAttribute('aria-label', 'Play music');
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-label', 'Pause music');
+    await flush();
+    await ack('cmd-1', T0 + 5);
+    await report({ controls: { musicBehind: { ...MUSIC, state: 'loading' } } }, T0 + 600);
+    expect(intents.view('office', 'music').state).toBe('idle');
+    expect(toggle()).toHaveAttribute('aria-label', 'Pause music');
+  });
+
+  it('a pending press is announced only (sr-only), like the other control panels', async () => {
+    world.store.receive({ deviceId: 'office', snapshot: snap({ controls: { musicBehind: MUSIC } }), ts: iso(T0) });
+    render(<Providers><PlayerFeatureControls target={{ deviceId: 'office' }} /></Providers>);
+    fireEvent.click(toggle());
+    await act(async () => { vi.advanceTimersByTime(400); });
+    expect(intents.view('office', 'music').state).toBe('pending');
+    expect(screen.queryByTestId('pf-music-words')).toBeNull();
+    expect(screen.getByTestId('pf-music-cue')).toHaveClass('media-sr-only');
+    expect(screen.getByTestId('pf-music-cue')).toHaveTextContent('Resuming the music on Office…');
   });
 });
