@@ -4,6 +4,8 @@ For decades, we’ve been giving the house little jobs. The intercom called ever
 
 **Daylight Station is a self-hosted operating system for your household and your lifestyle.** It connects the screens and devices you use at home with the activities, records, and routines you carry through your day.
 
+**Media · Wellness · Learning · Personal life · Household · Finance · Play · News and reading**
+
 ## For your home · Program the living-room TV
 
 ![Framed art bookends two TV episodes. In the break, a camping photo appears, followed by a library-book reminder and a note celebrating a recital.](__docs/assets/household-os.svg)
