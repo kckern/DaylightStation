@@ -1,13 +1,8 @@
 # Review household finances
 
-Use Finance to see household spending, cash flow, and budgets. Review day-to-day spending alongside short-term plans, holdings, and mortgage information where configured.
+Give your monthly spending budget a spot on a kiosk. The Finance widget charts how the balance falls as you spend and shows the current balance and days left in the month.
 
-```mermaid
-flowchart LR
-    start["Finance data source (Buxfer)"] --> action["Open a budget year in Finance"] --> result["Review spending and cash flow"]
-```
-
-**Start with** a configured finance data source (Buxfer) and open Finance at `/budget`. Select the budget year you want to review.
+**Start with** a configured finance data source (Buxfer) and open Finance at `/budget` to review day-to-day spending. Add the `finance` widget to a screen layout for the at-a-glance view. Choose a screen appropriate for household financial information. [Screen configuration](../reference/screen-configs.md)
 
 **Build on it** by refining how transactions are categorized and reviewing how day-to-day budget allocations change over time.
 

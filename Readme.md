@@ -79,8 +79,8 @@ Think of the whole installation as one computer. Daylight Station runs on top of
     </td>
     <td width="50%" valign="top">
       <a href="__docs/guides/money.md"><strong>Review household finances</strong><br>
-        <img src="__docs/assets/starting-points/money.svg" alt="Monthly groceries are under budget at $320 of $400. Dining out is over at $180 of $150." width="360"></a><br>
-      See which expenses are within budget and where spending ran over.
+        <img src="__docs/assets/starting-points/money.svg" alt="A kiosk burndown chart shows $240 left in the monthly budget with 10 days left." width="360"></a><br>
+      Put the monthly budget on a kiosk to see how much you have left to spend and how many days it needs to last.
     </td>
   </tr>
   <tr>
