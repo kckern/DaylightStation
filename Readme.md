@@ -103,6 +103,10 @@ Think of the whole installation as one computer. Daylight Station runs on top of
 
 You can start in a web browser. Add a dedicated screen or a physical control where it makes a routine easier.
 
+![Example floor plan showing an office display and thermal printer, a living-room TV and Bluetooth audio, a piano tablet, a school tablet with printing and paper scanning, a kitchen scale and barcode relay, and a garage workout screen with an ANT+ receiver.](__docs/assets/household-floorplan.svg)
+
+One home server can serve several rooms. This example includes six substations. Add the ones that fit your routines.
+
 | Where | How you use it |
 | --- | --- |
 | **Desk or phone** | Review your day in a desktop browser. Capture a note or play audio with the Android companion. A macOS companion is in development. [Android on a phone](__docs/reference/android/phone.md) |
