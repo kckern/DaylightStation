@@ -103,7 +103,7 @@ Think of the whole installation as one computer. Daylight Station runs on top of
 
 You can start in a web browser. Add a dedicated screen or a physical control where it makes a routine easier.
 
-![Example floor plan showing an office display and thermal printer, a living-room TV and a hallway Playback Hub linked to a bedroom speaker, a piano tablet, a study tablet with printing and paper scanning, a kitchen scale and barcode relay, and a garage workout screen driven by a wired mini PC with a USB ANT+ receiver.](__docs/assets/household-floorplan.svg)
+![Example floor plan showing an office display and server, a living-room TV and a hallway Playback Hub linked to a bedroom speaker, a piano tablet, a study tablet with a thermal printer and OMR reader, a kitchen laser printer, scale, and barcode relay, and a garage workout screen driven by a wired mini PC with a USB ANT+ receiver.](__docs/assets/household-floorplan.svg)
 
 The Daylight Station server lives in the office. The office TV uses a PC, the living-room TV uses an NVIDIA Shield running Android TV, and the garage display uses a mini PC. Each player is wired to the home network over Ethernet and drives its display over HDMI. The tablets, laser printer, and ESP32 relays join the network over Wi-Fi. The hallway Playback Hub sends audio over Bluetooth to a bedroom speaker. ANT+ carries heart-rate readings to the garage receiver.
 
