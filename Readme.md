@@ -244,6 +244,16 @@ For the prebuilt image, replace the `build` block with `image: kckern/daylight-s
 
 Run `docker compose up --build -d`, then open `/admin` on your server at port `3111`. Pick a [starting point](#find-your-starting-point) to connect your first service.
 
+## Architecture and builds
+
+**Domain-driven design.** Domain code owns the rules for areas such as playback, school, fitness, and finance. Application code coordinates the workflows. Adapters connect them to hardware, storage, and external services through defined interfaces. [DDD reference](__docs/reference/core/layers-of-abstraction/ddd-reference.md)
+
+**Full-stack modules.** A feature’s browser UI, server workflows, and API live together where applicable. Shared capabilities serve multiple modules, so screens and workflows can reuse playback, device events, and other common behavior. [Module reference](__app_modules/README.md) · [Repository layout](__docs/reference/core/project-layout.md)
+
+**Configuration-driven installs.** YAML describes your household, its users, connected services, and what each screen does. Device profiles select the capabilities and settings for a particular build. [Configuration reference](__docs/reference/core/configuration.md)
+
+**Built by developers and IoT tinkerers.** Build and flash ESP32 firmware, build Android APKs and desktop companions from source for your chosen profiles, and build Docker images for extensions you run as containers. The core Daylight Station server image on Docker Hub is the only prebuilt artifact we distribute. [ESP32 relay build](_extensions/kitchen-relay/README.md) · [Android builds](_extensions/daylight-android/README.md) · [Desktop builds](_extensions/daylight-desktop/README.md) · [Core Docker image](https://hub.docker.com/r/kckern/daylight-station)
+
 ## Project links
 
 [Development setup](CONTRIBUTING.md) · [Repository layout](__docs/reference/core/project-layout.md) · [Module reference](__app_modules/README.md) · [Docker Hub](https://hub.docker.com/r/kckern/daylight-station) · [Report an issue](https://github.com/kckern/DaylightStation/issues) · [MIT license](LICENSE)
