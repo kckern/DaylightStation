@@ -1,11 +1,10 @@
-# Manage money and rewards
+# Review household finances
 
-Use Finance to review household spending and budgets. In a household that uses rewards with learners, Economy provides balances and a market to make earning and spending visible.
+Use Finance to see household spending, cash flow, and budgets. Review day-to-day spending alongside short-term plans, holdings, and mortgage information where configured.
 
-**Start with** the Finance app at `/budget` and its configured data sources, or set up Economy for the household's learner rewards.
+**Start with** a configured finance data source (Buxfer) and open Finance at `/budget`. Select the budget year you want to review.
 
-**Build on it** by connecting rewards to the School or Piano routine where configured. Decide what a learner can earn, what they can spend it on, and when a reward is available.
+**Build on it** by refining how transactions are categorized and reviewing how day-to-day budget allocations change over time.
 
-- [Household Economy](../../__docs/reference/economy/economy.md)
-- [Market](../../__docs/reference/economy/market.md)
-- [Market rollout](../../__docs/runbooks/economy/market-rollout.md)
+- [Transaction categorization](../reference/finance/categorization.md)
+- [Day-to-day budget rebalancing](../reference/finance/day-to-day-rebalance.md)

@@ -20,7 +20,7 @@ Daylight Station runs on your server and brings everyday routines to the places 
 | Teach and practice at home | [Learning](__docs/guides/learning.md) |
 | Plan and reflect on my day | [Personal](__docs/guides/personal.md) |
 | Run the household | [Household](__docs/guides/household.md) |
-| Manage money and rewards | [Money](__docs/guides/money.md) |
+| Review household finances | [Finance](__docs/guides/money.md) |
 | Play together | [Games](__docs/guides/games.md) |
 
 **[For parents](__docs/guides/for-parents.md)** walks through a school day, piano practice, household rewards, and game access as parts of the same routine.
