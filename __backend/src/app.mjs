@@ -38,6 +38,7 @@ import {createMediaJobsRuntime} from "../../__app_modules/media/media/server/com
 import {createMediaMemoryValidator} from "../../__app_modules/media/media/server/composition/memory-validation.mjs";
 import { createMediaApiRuntime, mountHouseholdPlaylists } from "../../__app_modules/media/media/server/composition/api-runtime.mjs";
 import { createHomelineLease } from "../../__app_modules/household/homeline/server/composition.mjs";
+import { YamlHomelineVolumeHoldStore } from "../../__app_modules/household/homeline/server/adapters/YamlHomelineVolumeHoldStore.mjs";
 import { createAmbientScheduler } from "../../__app_modules/household/screens/server/ambient-runtime.mjs";
 import { createNutribotDestinationResolver } from "../../__app_modules/wellness/nutribot/server/composition/destinations.mjs";
 import { createHealthMentionsApi, createHealthScanRuntime, createHealthNutritionLookup, startHealthScaleObservation, registerHealthMaintenance } from "../../__app_modules/wellness/health/server/composition/app-runtime.mjs";
@@ -2904,7 +2905,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     devices: deviceServices.deviceService, configuration: null, callControl: null,
     volumeBoosts: getVolumeBoostService(), logger: rootLogger.child({ module: 'homeline-volume' }),
   });
-  callLeaseService = createHomelineLease({ deviceService: deviceServices.deviceService, wakeAndLoadService, volumeService: homelineVolumeService, logger: rootLogger.child({ module: 'homeline-lease' }), clock: { now: () => Date.now() }, scheduler: new NodeApplicationScheduler() });
+  callLeaseService = createHomelineLease({ deviceService: deviceServices.deviceService, wakeAndLoadService, volumeService: homelineVolumeService, volumeHoldStore: new YamlHomelineVolumeHoldStore({ configService }), logger: rootLogger.child({ module: 'homeline-lease' }), clock: { now: () => Date.now() }, scheduler: new NodeApplicationScheduler() });
   setCallLeaseAuthority(callLeaseService);
 
   // ==========================================================================

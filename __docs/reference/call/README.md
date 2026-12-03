@@ -185,6 +185,18 @@ ducked.
   rejoins and resumes heartbeating within 60 s keeps the TV ducked while the call
   continues. The lease's own 20 s participant-stale rule still applies: a reload
   that outlasts it ends the call, and the call end restores the level.
+- **Backend restart.** Each ducked hold `{ deviceId, preCallVolume, callId,
+  heldAt }` is also written to the household data file
+  `homeline/volume-holds.yml` (`server/adapters/YamlHomelineVolumeHoldStore.mjs`)
+  before the duck write, and removed only when its restore is confirmed. No
+  call survives a restart (leases live in memory), so a record still on disk at
+  boot belongs to a call that is gone: the server restores it at once with the
+  same confirming read and logs, `reason: 'boot-leftover'` (boot count in
+  `homeline.volume.leftovers`). A boot restore that does not land keeps the
+  record, and a new call on that device follows the one-record rule above: it
+  waits for the boot restore and inherits the leftover level instead of reading
+  5. A store write that fails logs `homeline.volume.store_failed` and the call
+  goes on with the in-memory hold.
 
 `mute-state` carries `{ audioMuted, videoMuted, seq }`. `seq` is monotonic
 (`Date.now()`-floored, so it also rises across a phone reload). The phone

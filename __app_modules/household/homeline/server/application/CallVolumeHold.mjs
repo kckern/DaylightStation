@@ -18,6 +18,16 @@
  *
  * Volume reads and writes go through the device fleet service (the same one
  * behind /api/v1/device/:id/volume), so caps and boosts still apply.
+ *
+ * Across a backend restart: each ducked record {deviceId, preCallVolume,
+ * callId, heldAt} is also written to an optional durable store and deleted
+ * when its restore is confirmed. The call itself cannot survive a restart (its
+ * lease lives only in memory), so a record still in the store at boot belongs
+ * to a call that is already gone: the constructor loads it as an unconfirmed
+ * hold and restoreLeftovers() puts its level back (reason 'boot-leftover').
+ * A new call on that device follows the same rule as after an unconfirmed
+ * restore: it waits for the boot restore and inherits the leftover level
+ * rather than reading 5.
  */
 
 export const HOMELINE_DUCK_LEVEL = 5;
@@ -30,10 +40,15 @@ const IN_PROCESS = Object.freeze({ viaLegacyRoute: false });
 const nearDuck = level => Number.isFinite(level) && Math.abs(level - HOMELINE_DUCK_LEVEL) <= HOMELINE_VOLUME_TOLERANCE;
 
 export class CallVolumeHold {
-  #volume; #logger; #clock; #scheduler;
+  #volume; #logger; #clock; #scheduler; #store;
   #records = new Map();
 
-  constructor({ volume, logger = console, clock, scheduler } = {}) {
+  /**
+   * @param {object} deps
+   * @param {{list:Function, put:Function, remove:Function}} [deps.store] durable held
+   *   records (sync); without one a restart mid-call loses the hold.
+   */
+  constructor({ volume, logger = console, clock, scheduler, store = null } = {}) {
     if (!volume?.volumeState || !volume?.volume || !clock?.now || !scheduler?.after) {
       throw new Error('CallVolumeHold requires volume, clock, and scheduler');
     }
@@ -41,6 +56,21 @@ export class CallVolumeHold {
     this.#logger = logger;
     this.#clock = clock;
     this.#scheduler = scheduler;
+    this.#store = store;
+    this.#loadLeftovers();
+  }
+
+  /**
+   * Put back the level of every hold a previous process left behind. The
+   * calls they belonged to ended with that process. Resolves when every
+   * leftover's restore has landed or failed.
+   */
+  restoreLeftovers() {
+    const leftovers = [...this.#records.values()].filter(record => record.leftover && record.state === 'holding');
+    if (leftovers.length) this.#logger.info?.('homeline.volume.leftovers', { count: leftovers.length,
+      deviceIds: leftovers.map(record => record.deviceId) });
+    return Promise.all(leftovers.map(record =>
+      this.release({ deviceId: record.deviceId, callId: record.callId, reason: 'boot-leftover' })));
   }
 
   /** The current hold on a device, or null. */
@@ -86,6 +116,43 @@ export class CallVolumeHold {
     return record.restoring;
   }
 
+  // Loaded before any call can start, so a new hold always finds a leftover.
+  #loadLeftovers() {
+    if (!this.#store) return;
+    let stored = [];
+    try { stored = this.#store.list() ?? []; } catch (error) {
+      this.#logger.warn?.('homeline.volume.store_failed', { op: 'list', error: error.message });
+      return;
+    }
+    for (const entry of stored) {
+      if (!entry?.deviceId || !entry.callId || this.#records.has(entry.deviceId)) continue;
+      const preCallVolume = Number.isFinite(Number(entry.preCallVolume)) && entry.preCallVolume !== null
+        ? Number(entry.preCallVolume) : null;
+      this.#records.set(entry.deviceId, { deviceId: entry.deviceId, callId: entry.callId, preCallVolume,
+        state: 'holding', ducked: true, ducking: Promise.resolve(), restoring: null, leftover: true,
+        heldAt: entry.heldAt ?? null, lastHeartbeatAt: this.#clock.now(), cancelWatchdog: null });
+    }
+  }
+
+  #persist(record) {
+    if (!this.#store) return;
+    try {
+      this.#store.put({ deviceId: record.deviceId, preCallVolume: record.preCallVolume,
+        callId: record.callId, heldAt: this.#clock.now() });
+    } catch (error) {
+      this.#logger.warn?.('homeline.volume.store_failed', { op: 'put', deviceId: record.deviceId,
+        callId: record.callId, error: error.message });
+    }
+  }
+
+  #unpersist(record) {
+    if (!this.#store) return;
+    try { this.#store.remove({ deviceId: record.deviceId, callId: record.callId }); } catch (error) {
+      this.#logger.warn?.('homeline.volume.store_failed', { op: 'remove', deviceId: record.deviceId,
+        callId: record.callId, error: error.message });
+    }
+  }
+
   async #duck(record, previous) {
     const { deviceId, callId } = record;
     // A previous call's restore must land before this call reads or ducks.
@@ -118,6 +185,8 @@ export class CallVolumeHold {
 
     if (record.state !== 'holding') return; // released before the duck: leave the TV alone
     record.ducked = true;
+    // Durable before the duck write: a restart after the write must still find it.
+    this.#persist(record);
     this.#armWatchdog(record);
     this.#logger.info?.('homeline.volume.held', { deviceId, callId, preCallVolume: reading,
       duckLevel: HOMELINE_DUCK_LEVEL, source });
@@ -175,6 +244,7 @@ export class CallVolumeHold {
   #forget(record, confirmed) {
     record.confirmed = confirmed;
     record.state = 'released';
+    if (confirmed && record.ducked) this.#unpersist(record);
     if (confirmed && this.#records.get(record.deviceId) === record) this.#records.delete(record.deviceId);
   }
 

@@ -21,12 +21,25 @@ function fakeTv(level, { gateLevel = null, gate = null, failRead = false } = {})
   return tv;
 }
 
-function make(tv, { now: start = 1_000 } = {}) {
+// A fake durable store for held records: what survives a backend restart.
+function memoryStore(initial = []) {
+  const records = new Map(initial.map(record => [record.deviceId, { ...record }]));
+  return {
+    records,
+    list: vi.fn(() => [...records.values()].map(record => ({ ...record }))),
+    put: vi.fn(record => { records.set(record.deviceId, { ...record }); }),
+    remove: vi.fn(({ deviceId, callId }) => {
+      if (records.get(deviceId)?.callId === callId) records.delete(deviceId);
+    }),
+  };
+}
+
+function make(tv, { now: start = 1_000, store } = {}) {
   let now = start;
   const timers = [];
   const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
   const hold = new CallVolumeHold({
-    volume: tv.volume, logger, clock: { now: () => now },
+    volume: tv.volume, logger, clock: { now: () => now }, ...(store && { store }),
     scheduler: { after: (delay, fn) => {
       const timer = { delay, fn, at: now + delay, cancelled: false };
       timers.push(timer);
@@ -235,5 +248,96 @@ describe('CallVolumeHold', () => {
     await hold.hold({ deviceId: 'tv', callId: 'c1' });
     await hold.release({ deviceId: 'tv', callId: 'c1', reason: 'hangup' });
     expect(tv.writes).toEqual([]);
+  });
+});
+
+describe('CallVolumeHold across a backend restart', () => {
+  it('persists each held record {deviceId, preCallVolume, callId, heldAt}', async () => {
+    const tv = fakeTv(12);
+    const store = memoryStore();
+    const { hold } = make(tv, { store, now: 7_000 });
+    await hold.hold({ deviceId: 'tv', callId: 'c1' });
+    expect([...store.records.values()]).toEqual([{ deviceId: 'tv', preCallVolume: 12, callId: 'c1', heldAt: 7_000 }]);
+  });
+
+  it('removes the record when the restore is confirmed, keeps it when it is not', async () => {
+    const tv = fakeTv(12);
+    const store = memoryStore();
+    const { hold } = make(tv, { store });
+    await hold.hold({ deviceId: 'tv', callId: 'c1' });
+    tv.volume.volume.mockImplementationOnce(async () => { throw new Error('adb offline'); });
+    await hold.release({ deviceId: 'tv', callId: 'c1', reason: 'hangup' });
+    expect(store.records.get('tv')).toMatchObject({ callId: 'c1', preCallVolume: 12 });
+
+    await hold.hold({ deviceId: 'tv', callId: 'c2' });
+    expect(store.records.get('tv')).toMatchObject({ callId: 'c2', preCallVolume: 12 });
+    await hold.release({ deviceId: 'tv', callId: 'c2', reason: 'hangup' });
+    expect(tv.level).toBe(12);
+    expect(store.records.size).toBe(0);
+  });
+
+  it('at boot restores a leftover record with a confirming read and reason boot-leftover', async () => {
+    const tv = fakeTv(5);
+    const store = memoryStore([{ deviceId: 'tv', preCallVolume: 12, callId: 'c-old', heldAt: 500 }]);
+    const { hold, logger } = make(tv, { store });
+    await hold.restoreLeftovers();
+    expect(tv.writes).toEqual([12]);
+    expect(tv.volume.volumeState).toHaveBeenCalledWith('tv'); // the confirming read
+    expect(logger.info).toHaveBeenCalledWith('homeline.volume.restored', expect.objectContaining({
+      deviceId: 'tv', callId: 'c-old', from: 5, to: 12, confirmed: true, reason: 'boot-leftover' }));
+    expect(store.records.size).toBe(0);
+    expect(hold.held('tv')).toBeNull();
+  });
+
+  it('a leftover whose boot restore fails is kept and logged restore_failed', async () => {
+    const tv = fakeTv(5);
+    tv.volume.volume.mockImplementationOnce(async () => { throw new Error('tv asleep'); });
+    const store = memoryStore([{ deviceId: 'tv', preCallVolume: 12, callId: 'c-old', heldAt: 500 }]);
+    const { hold, logger } = make(tv, { store });
+    await hold.restoreLeftovers();
+    expect(logger.warn).toHaveBeenCalledWith('homeline.volume.restore_failed', expect.objectContaining({
+      deviceId: 'tv', callId: 'c-old', to: 12, reason: 'boot-leftover' }));
+    expect(store.records.get('tv')).toMatchObject({ callId: 'c-old', preCallVolume: 12 });
+  });
+
+  it('a new call after a restart inherits the leftover level when the boot restore did not land', async () => {
+    const tv = fakeTv(5);
+    tv.volume.volume.mockImplementationOnce(async () => { throw new Error('tv asleep'); });
+    const store = memoryStore([{ deviceId: 'tv', preCallVolume: 12, callId: 'c-old', heldAt: 500 }]);
+    const { hold } = make(tv, { store });
+    await hold.restoreLeftovers();
+    await hold.hold({ deviceId: 'tv', callId: 'c2' });
+    expect(hold.held('tv')).toEqual({ deviceId: 'tv', preCallVolume: 12, callId: 'c2' });
+    await hold.release({ deviceId: 'tv', callId: 'c2', reason: 'hangup' });
+    expect(tv.level).toBe(12);
+    expect(store.records.size).toBe(0);
+  });
+
+  it('a new call that arrives while the boot restore is in flight waits for it and never reads 5', async () => {
+    const gate = deferred();
+    const tv = fakeTv(5, { gate, gateLevel: 12 });
+    const store = memoryStore([{ deviceId: 'tv', preCallVolume: 12, callId: 'c-old', heldAt: 500 }]);
+    const { hold } = make(tv, { store });
+    const booting = hold.restoreLeftovers();
+    await flush();
+    const second = hold.hold({ deviceId: 'tv', callId: 'c2' });
+    await flush();
+    expect(tv.level).toBe(5);
+    gate.resolve();
+    await Promise.all([booting, second]);
+    expect(hold.held('tv')).toEqual({ deviceId: 'tv', preCallVolume: 12, callId: 'c2' });
+    await hold.release({ deviceId: 'tv', callId: 'c2', reason: 'hangup' });
+    expect(tv.level).toBe(12);
+  });
+
+  it('a new call before the boot restore starts inherits the leftover, and the late boot restore leaves it alone', async () => {
+    const tv = fakeTv(5);
+    const store = memoryStore([{ deviceId: 'tv', preCallVolume: 12, callId: 'c-old', heldAt: 500 }]);
+    const { hold } = make(tv, { store });
+    await hold.hold({ deviceId: 'tv', callId: 'c2' });
+    expect(hold.held('tv')).toEqual({ deviceId: 'tv', preCallVolume: 12, callId: 'c2' });
+    await hold.restoreLeftovers();
+    expect(tv.writes).toEqual([5]); // no restore over the live call
+    expect(store.records.get('tv')).toMatchObject({ callId: 'c2', preCallVolume: 12 });
   });
 });
