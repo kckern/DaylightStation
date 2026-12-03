@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="348" viewBox="0 0 800 348" role="img" aria-labelledby="title desc">
+  <title id="title">Three things before game time</title>
+  <desc id="desc">An example household rule for one learner. Schoolwork finishes first, piano practice second, and exercise third. Game access stays locked until the exercise goal completes the set. The learner can then start a game on the piano kiosk.</desc>
+  <defs>
+    <pattern id="paper" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".85" fill="#c6bc9f"/>
+    </pattern>
+    <pattern id="waiting" width="8" height="8" patternUnits="userSpaceOnUse">
+      <path d="m-1 5 6-6m-4 10 8-8" fill="none" stroke="#b7af93" stroke-width="1.5"/>
+    </pattern>
+    <g id="done">
+      <circle r="12" fill="#1d6861"/><path d="m-5 0 3.5 3.5 6.5-8" fill="none" stroke="#fff7dc" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <style>
+      .row { font: 650 20px system-ui, sans-serif; fill: #192f30 }
+      .note { font: 16px system-ui, sans-serif; fill: #435750 }
+    </style>
+  </defs>
+  <rect width="800" height="348" rx="14" fill="#f6efdc"/>
+  <rect x="13" y="12" width="774" height="322" rx="6" fill="url(#paper)" opacity=".58"/>
+  <text x="29" y="46" font-family="Georgia, serif" font-size="35" fill="#1b3334">Three things before game time</text>
+  <text x="30" y="76" class="note">An example household rule for one learner’s afternoon</text>
+
+  <!-- Repeated times line up vertically. A filled track means the goal is met. -->
+  <g class="note" text-anchor="middle">
+    <text x="277" y="103">2 pm</text><text x="372" y="103">3 pm</text><text x="466" y="103">4 pm</text>
+  </g>
+  <g stroke="#c4baa1" stroke-width="1.5" stroke-dasharray="2 5">
+    <path d="M277 109v190m95-190v190"/>
+  </g>
+  <g fill="none" stroke="#a59f8c" stroke-width="2.5" stroke-dasharray="2 6" stroke-linecap="round">
+    <path d="M222 124h55m-55 49h150m-150 49h244"/>
+  </g>
+  <g fill="none" stroke="#1d6861" stroke-width="5" stroke-linecap="round">
+    <path d="M277 124h189m-94 49h94"/>
+  </g>
+  <path d="M466 124v98" fill="none" stroke="#1d6861" stroke-width="2.5"/>
+  <g fill="#1d6861"><circle cx="466" cy="124" r="4"/><circle cx="466" cy="173" r="4"/></g>
+  <use href="#done" x="277" y="124"/><use href="#done" x="372" y="173"/><use href="#done" x="466" y="222"/>
+
+  <!-- Pencil, piano keys, and a bicycle crank. -->
+  <g transform="translate(30 110) rotate(-5 13 14)" stroke="#244544" stroke-linejoin="round">
+    <path d="M2 1h20l5 5v23H2z" fill="#fffbec" stroke-width="1.7"/>
+    <path d="M20 1v6h7M7 11h11m-11 5h8m-8 5h5" fill="none" stroke-width="1.6"/>
+    <path d="m14 22 14-16 3 3-14 16-5 2z" fill="#e79e53" stroke-width="1.4"/>
+  </g>
+  <g transform="translate(28 163) rotate(-4 16 10)" stroke="#244544" stroke-linejoin="round">
+    <rect width="32" height="22" rx="2" fill="#fff7df" stroke-width="1.8"/><path d="M8 0v22m8-22v22m8-22v22" fill="none"/>
+    <path d="M5 0h6v12H5zm9 0h5v12h-5z" fill="#244544"/>
+  </g>
+  <g transform="translate(44 223) rotate(-24)" stroke="#244544" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <circle r="9.5" stroke-width="2.5"/><circle r="4" stroke-width="1.7"/>
+    <path d="m1-1 12-7m-3-2 7 3M-1 1l-12 7m3 2-7-3" stroke-width="2.6"/>
+  </g>
+  <g class="row">
+    <text x="75" y="131">Schoolwork</text>
+    <text x="75" y="180">Piano practice</text>
+    <text x="75" y="229">Exercise</text>
+  </g>
+  <path d="M29 255h492" stroke="#b4ac92"/>
+  <text x="29" y="290" class="row">Game access</text>
+  <rect x="222" y="268" width="244" height="28" rx="4" fill="url(#waiting)" stroke="#b7af93"/>
+  <rect x="285" y="270" width="83" height="24" rx="2" fill="#f6efdc"/>
+  <text x="326" y="288" text-anchor="middle" class="note">Locked</text>
+  <path d="M466 237v45h83" fill="none" stroke="#bf562f" stroke-width="3.5" stroke-linejoin="round"/>
+  <circle cx="466" cy="282" r="5" fill="#bf562f"/><path d="m546 275 10 7-10 7" fill="#bf562f"/>
+  <text x="466" y="324" text-anchor="middle" class="note">Last goal met</text>
+
+  <!-- The outcome is a real place in the house: the screen at the piano. -->
+  <g transform="translate(564 112)">
+    <ellipse cx="100" cy="136" rx="102" ry="9" fill="#ded4b8"/>
+    <path d="m81 93-7 34h52l-8-34" fill="#6b7970" stroke="#243b3c" stroke-width="2"/>
+    <rect x="9" y="0" width="180" height="111" rx="10" fill="#263c3d" stroke="#132e31" stroke-width="2.5"/>
+    <rect x="17" y="9" width="164" height="92" rx="5" fill="#163333"/>
+    <g fill="#ffdb90">
+      <path d="M35 38h3v3h-3zm19-12h4v4h-4zm87-3h3v3h-3zm16 41h3v3h-3zm-27 13h4v4h-4z"/>
+      <path d="M96 19h5v5h5v5h-5v5h-5v-5h-5v-5h5z"/>
+    </g>
+    <path d="M17 88 46 63l21 18 21-14 22 18 23-19 48 24v11H17z" fill="#2e5b58"/>
+    <rect x="61" y="45" width="76" height="28" rx="14" fill="#ffcf84"/>
+    <path d="m73 53 9 6-9 6z" fill="#233c3c"/>
+    <text x="104" y="65" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="bold" font-size="16" fill="#233c3c">Play</text>
+    <path d="m11 118 180-2 14 19-205 4z" fill="#273e3e" stroke="#163333" stroke-width="2"/>
+    <path d="m12 121 176-2 9 12-191 4z" fill="#fffae6"/>
+    <path d="m24 121-4 13m18-13-3 13m17-13-2 12m16-12-1 12m16-12v12m15-12 1 12m15-13 2 12m13-12 3 12m11-12 4 12m11-12 5 12m9-12 6 12" stroke="#728176" fill="none"/>
+    <path d="m20 121 9-.1-2 7h-9zm15-.2 9-.1-1 7-9 .1zm27-.3 9-.2v7h-9zm16-.2 8-.1v7h-8zm15-.2 8-.1 1 7-8 .1zm27-.3 8-.1 2 7h-8zm15-.2 9-.1 2 7h-8zm27-.3 8-.1 4 7h-8zm14-.2 8-.1 5 7h-8z" fill="#273e3e"/>
+  </g>
+  <text x="665" y="289" text-anchor="middle" class="row">Game unlocked</text>
+  <text x="665" y="315" text-anchor="middle" class="note">At the piano kiosk</text>
+</svg>

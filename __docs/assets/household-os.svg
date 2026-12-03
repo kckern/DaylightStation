@@ -1,40 +1,110 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="284" viewBox="0 0 720 284" role="img" aria-labelledby="title description">
-  <title id="title">Two ways Daylight Station connects a household</title>
-  <desc id="description">A configured media server supplies Daylight Station Media for playback on a living-room TV. Separately, completing School satisfies a household rule in State Gates and makes an allowed game available on the piano kiosk.</desc>
-  <style>
-    svg { font-family: system-ui, sans-serif; }
-    .background { fill: #f7f9fc; }
-    .card { fill: #fff; stroke: #c5d1df; stroke-width: 1.5; }
-    .platform { fill: #e5f0fd; stroke: #7296c2; }
-    .title { fill: #17324d; font-size: 19px; font-weight: 650; }
-    .step { fill: #17324d; font-size: 17px; font-weight: 650; text-anchor: middle; }
-    .detail { fill: #53697d; font-size: 15px; font-weight: 400; }
-    .arrow { fill: none; stroke: #526c88; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-    @media (prefers-color-scheme: dark) {
-      .background { fill: #141d29; }
-      .card { fill: #202d3d; stroke: #4e6580; }
-      .platform { fill: #243d58; stroke: #7097c3; }
-      .title, .step { fill: #edf4ff; }
-      .detail { fill: #bdcce0; }
-      .arrow { stroke: #a9bed7; }
-    }
-  </style>
-  <rect class="background" width="720" height="284" rx="18"/>
-  <text class="title" x="24" y="35">Use the services you already run</text>
-  <rect class="card" x="24" y="50" width="196" height="70" rx="10"/>
-  <rect class="card platform" x="262" y="50" width="196" height="70" rx="10"/>
-  <rect class="card" x="500" y="50" width="196" height="70" rx="10"/>
-  <text class="step" x="122" y="81">Media server<tspan class="detail" x="122" dy="22">(Plex, Jellyfin)</tspan></text>
-  <text class="step" x="360" y="81">Daylight Station<tspan class="detail" x="360" dy="22">Media</tspan></text>
-  <text class="step" x="598" y="91">Living-room TV</text>
-  <path class="arrow" d="M230 85h22m-6-6 6 6-6 6m222-6h22m-6-6 6 6-6 6"/>
-  <text class="detail" x="24" y="143">Plex is the current media-server integration.</text>
-  <text class="title" x="24" y="184">Carry progress across the household</text>
-  <rect class="card" x="24" y="199" width="196" height="62" rx="10"/>
-  <rect class="card platform" x="262" y="199" width="196" height="62" rx="10"/>
-  <rect class="card" x="500" y="199" width="196" height="62" rx="10"/>
-  <text class="step" x="122" y="236">School day complete</text>
-  <text class="step" x="360" y="226">Household rule is met<tspan class="detail" x="360" dy="21">State Gates</tspan></text>
-  <text class="step" x="598" y="226">Game unlocks<tspan class="detail" x="598" dy="21">Piano kiosk</tspan></text>
-  <path class="arrow" d="M230 230h22m-6-6 6 6-6 6m222-6h22m-6-6 6 6-6 6"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420" viewBox="0 0 800 420" role="img" aria-labelledby="title desc">
+  <title id="title">Movie night on the living-room TV</title>
+  <desc id="desc">A family slideshow plays before a movie. When the doorbell rings, the movie pauses at 24 minutes and 18 seconds. The porch camera takes the screen for a moment. The movie resumes at 24 minutes and 18 seconds.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#ec7459"/><stop offset="1" stop-color="#ffdba0"/>
+    </linearGradient>
+    <pattern id="screen" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 .5h4" stroke="#172928" opacity=".09"/>
+    </pattern>
+    <clipPath id="film"><rect x="228" y="28" width="344" height="156" rx="4"/></clipPath>
+    <clipPath id="snapshot"><rect x="0" y="0" width="147" height="104"/></clipPath>
+    <clipPath id="lens"><ellipse cx="0" cy="0" rx="68" ry="55"/></clipPath>
+    <style>
+      .label { font: 650 21px system-ui, sans-serif; fill: #fff3d8 }
+      .provider { font: 15px system-ui, sans-serif; fill: #c6c6b2 }
+      .time { font: bold 18px ui-monospace, Menlo, monospace; fill: #ffdd94 }
+      .action { font: 17px system-ui, sans-serif; fill: #fff3d8 }
+    </style>
+  </defs>
+  <rect width="800" height="420" rx="14" fill="#162e30"/>
+
+  <!-- A holiday snapshot, complete with the white border of a print. -->
+  <g transform="translate(39 59) rotate(-7 74 52)">
+    <rect x="-8" y="-8" width="163" height="132" fill="#102527" transform="translate(3 5)"/>
+    <rect x="-8" y="-8" width="163" height="132" fill="#fff0cf"/>
+    <g clip-path="url(#snapshot)">
+      <rect width="147" height="104" fill="#86c4c6"/>
+      <circle cx="112" cy="23" r="12" fill="#ffdf9a"/>
+      <path d="M-8 65 31 32 49 45 73 17 118 64 148 50v36H-8" fill="#517f81"/>
+      <path d="m46 49 27-32 18 19-11-5-6 4-6-7Z" fill="#f3e9c8"/>
+      <path d="M-5 64q52-14 91 0t68-5v22H-5" fill="#3f9b9e"/>
+      <path d="M-2 82q29-17 64-8t88 10v22H-2" fill="#f0b97d"/>
+      <g fill="#253d45">
+        <circle cx="46" cy="64" r="6"/><path d="M39 72q5-6 12-1l6 24H34Z"/>
+        <circle cx="67" cy="72" r="4.5"/><path d="M62 78q5-5 9 0l4 18H58Z"/>
+        <path d="m49 73 13 11 3-3-12-12z"/>
+      </g>
+      <path d="M14 79q9-4 17-2m64-7h13m-6 3h11" fill="none" stroke="#f3eecc" stroke-width="2"/>
+    </g>
+  </g>
+
+  <!-- A frame of the film: a night train crossing a viaduct at sunset. -->
+  <rect x="219" y="19" width="362" height="175" rx="7" fill="#0b1c22" stroke="#5b6e63" stroke-width="2"/>
+  <g clip-path="url(#film)">
+    <rect x="228" y="28" width="344" height="156" fill="url(#sky)"/>
+    <circle cx="487" cy="81" r="36" fill="#ffdf9b"/>
+    <path d="m222 112 46-13 24-22 29 6 49-33 16 18 28 2 28 27 25-8 32 5 26-23 53 30v85H222" fill="#c3756c"/>
+    <path d="m222 127 46-6 37-22 23 6 33-15 27 7 26-15 34 19 27-6 28 10 28-14 44 10v87H222" fill="#875c69"/>
+    <path d="M220 151q50-39 99-17t97-5 83 3 80-12v68H220" fill="#5e4e63"/>
+    <path d="M220 163q39-23 76-14l64 39H220m360-45q-20-2-45 14l-49 31h94" fill="#303a4e"/>
+    <path fill="#333643" fill-rule="evenodd" d="M221 121h357v71H221z
+      M237 191v-36a18 18 0 0 1 36 0v36z M282 191v-36a18 18 0 0 1 36 0v36z
+      M327 191v-36a18 18 0 0 1 36 0v36z M372 191v-36a18 18 0 0 1 36 0v36z
+      M417 191v-36a18 18 0 0 1 36 0v36z M462 191v-36a18 18 0 0 1 36 0v36z
+      M507 191v-36a18 18 0 0 1 36 0v36z M552 191v-36a18 18 0 0 1 36 0v36z"/>
+    <path d="M223 122h355" stroke="#df9680" stroke-width="2"/>
+    <path d="M308 109h85q12 0 21 10H308z" fill="#27313c"/>
+    <path d="M311 112h62m5 0h15l6 3h-21" stroke="#ffd58a" stroke-width="3" stroke-dasharray="7 3"/>
+    <path d="M275 83q4-4 8 0 4-6 8-5m141-12q3-3 6 0 3-4 6-4" fill="none" stroke="#83576a" stroke-width="1.5"/>
+    <rect x="228" y="28" width="344" height="156" fill="url(#screen)"/>
+  </g>
+
+  <!-- The doorstep camera sees a cat waiting on the mat. -->
+  <g transform="translate(684 113) rotate(5)">
+    <rect x="-81" y="-65" width="162" height="130" rx="19" fill="#102527" transform="translate(3 5)"/>
+    <rect x="-81" y="-65" width="162" height="130" rx="19" fill="#1c3636" stroke="#879b85" stroke-width="2"/>
+    <g clip-path="url(#lens)">
+      <rect x="-72" y="-57" width="144" height="114" fill="#a0b299"/>
+      <path d="M-74-24q66-24 148 0v15q-69-18-148 1Z" fill="#577972"/>
+      <path d="M-75-5q74-20 150 0v12Q0-4-75 16" fill="#6d8a79"/>
+      <path d="M-72 19q71-18 144 0v39H-72" fill="#c8c3a0"/>
+      <path d="M-54 56-29 12m88 44L29 12m-92 24q65-15 126-2" fill="none" stroke="#9d9e82" stroke-width="2"/>
+      <ellipse cx="2" cy="32" rx="30" ry="6" fill="#839887"/>
+      <g fill="#304947">
+        <path d="M-13 30q-2-12 4-20-7-7-5-19l8 7q5-2 10-1l8-8q3 14-3 20 8 9 8 22z"/>
+        <path d="M14 28q15 1 14-10-2-6 1-9 6-1 5 10 0 17-21 15Z"/>
+      </g>
+      <path d="M-7 5h3m5 0h3" stroke="#ffe0a1" stroke-width="2"/>
+      <rect x="-72" y="-57" width="144" height="114" fill="url(#screen)"/>
+    </g>
+  </g>
+
+  <g text-anchor="middle">
+    <text class="label" x="114" y="217">Photo library</text>
+    <text class="provider" x="114" y="239">(Immich)</text>
+    <text class="label" x="400" y="217">Media server</text>
+    <text class="provider" x="400" y="239">(Plex, Jellyfin)</text>
+    <text class="label" x="681" y="217">Doorbell</text>
+    <text class="provider" x="681" y="239">(Home Assistant)</text>
+  </g>
+
+  <path d="M28 257h744" stroke="#465c59"/>
+  <text x="40" y="291" font-family="Georgia, serif" font-size="26" fill="#fff3d8">On the living-room TV</text>
+  <!-- The camera temporarily takes the screen. The movie's clock stands still. -->
+  <path d="M46 334H182" fill="none" stroke="#82c2bb" stroke-width="7" stroke-linecap="round"/>
+  <path d="M182 334H394M596 334h151" fill="none" stroke="#ffc778" stroke-width="7"/>
+  <path d="M394 334h202" fill="none" stroke="#c5a46e" stroke-width="2" stroke-dasharray="3 6"/>
+  <path d="M394 334c26 0 23-27 50-27h101c28 0 25 27 51 27" fill="none" stroke="#ef947e" stroke-width="5"/>
+  <g fill="#162e30" stroke="#ffc778" stroke-width="3"><circle cx="394" cy="334" r="6"/><circle cx="596" cy="334" r="6"/></g>
+  <path d="m744 327 11 7-11 7" fill="#ffc778"/>
+  <g class="action">
+    <text x="40" y="369">Family slideshow</text>
+    <text x="195" y="369">Movie starts</text>
+    <text x="388" y="369" text-anchor="middle">Movie pauses</text>
+    <text x="598" y="369">Movie resumes</text>
+  </g>
+  <text x="495" y="294" class="action" text-anchor="middle">Porch camera</text>
+  <g class="time"><text x="388" y="395" text-anchor="middle">24:18</text><text x="598" y="395">24:18</text></g>
 </svg>

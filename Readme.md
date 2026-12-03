@@ -2,11 +2,17 @@
 
 **A self-hosted operating system for your household.**
 
-Watch something from your media library on the TV and put a family photo album on the kitchen display. Open Life to review the places you went and what you did that day. Finish a school day and let the games your household allows become available on another device.
+Daylight Station runs on your server and connects what happens around your home. The TV can show who’s at the door during a film. At the piano, a learner’s finished schoolwork can open a game. When you sit down to journal, you can see where you went that day alongside your activity log.
 
-Daylight Station runs on your server and brings everyday routines to the places they happen. Check in from your phone or browser, put the family agenda on a wall kiosk, or bring a printed worksheet into the school day.
+## Movie night in the living room
 
-![Two ways Daylight Station connects a household. A configured media server supplies playback on the TV. School completion can unlock a game on the piano kiosk under household rules.](__docs/assets/household-os.svg)
+Queue a family slideshow and a movie on the TV. When the doorbell rings, the porch camera takes the screen for a moment. Then the film picks up where you left off.
+
+![Three sources share the living-room TV. A family slideshow gives way to a movie. The movie pauses at 24:18 while the porch camera is on screen, then resumes at 24:18.](__docs/assets/household-os.svg)
+
+Plex is the supported media server in this example. [Set up the doorbell interruption](__docs/runbooks/media-show-briefly-doorbell.md)
+
+<!-- Future demo: show the doorbell interrupting a film and playback resuming. -->
 
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Docker Pulls](https://img.shields.io/docker/pulls/kckern/daylight-station)
@@ -57,7 +63,13 @@ Daylight Station runs on your server and brings everyday routines to the places 
 
 ## How it works around the home
 
-**Progress carries across the household.** School knows when today's work is complete. The piano kiosk and workout games can use that fact to decide what opens for each learner under your household's rules. Fitness can publish weekly activity progress for the School agenda. [State Gates](__docs/reference/state-gates/README.md) is the shared capability that makes this possible.
+### When can I play?
+
+The included school-day rule lets the piano kiosk and the Skyline Glider workout game check whether a learner has finished today’s schoolwork. Each screen can use the same answer. Fitness also shares weekly ring totals with the School agenda. [How State Gates works](__docs/reference/state-gates/README.md)
+
+Here’s a more involved rule a household might want. Schoolwork is done and piano practice is over. The exercise goal is still open. Finishing it would make a game available at the piano.
+
+![Illustrative household rule. Three tracks show one learner finishing schoolwork, piano practice, then exercise. Game access stays locked until all three are complete.](__docs/assets/household-game-rule.svg)
 
 **The services you run keep doing their jobs.** Daylight Station brings your media server (Plex), photo library (Immich), and home automation hub (Home Assistant) into the routines and screens you use at home. A location history service (GeoPulse) can supply Life with the day's movement and places visited alongside your activity log.
 
