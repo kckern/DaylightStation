@@ -14,6 +14,10 @@ describe('touchDetail', () => {
     const at = { lastNoteAt: null, now: 5 };
     expect(touchDetail(event({ pointerType: '', isTrusted: false }), at).source).toBe('synthetic');
     expect(touchDetail(event({ pointerType: '', isTrusted: true }), at).source).toBe('unknown-device');
+    // The piano bridge's keep-awake micro-swipe (TouchPulser): trusted, no pointer type, no contact size.
+    expect(touchDetail(event({ pointerType: '', isTrusted: true, width: 0, height: 0, clientX: 2, clientY: 3 }), at).source).toBe('bridge-pulse');
+    expect(touchDetail(event({ pointerType: '', isTrusted: true, width: 0, height: 4 }), at).source).toBe('unknown-device');
+    expect(touchDetail(event({ pointerType: '', isTrusted: false, width: 0, height: 0 }), at).source).toBe('synthetic');
     expect(touchDetail(event({ pointerType: 'mouse' }), at).source).toBe('mouse');
     expect(touchDetail(event({ pointerType: 'pen' }), at).source).toBe('pen');
     expect(touchDetail(event(), at).msSinceNote).toBeNull();

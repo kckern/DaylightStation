@@ -8,7 +8,11 @@ const sourceOf = (event) => {
   if (event.pointerType === 'touch') return 'finger';
   if (event.pointerType === 'pen') return 'pen';
   if (event.pointerType === 'mouse') return 'mouse';
-  return event.isTrusted ? 'unknown-device' : 'synthetic';
+  if (!event.isTrusted) return 'synthetic';
+  // The piano bridge's keep-awake micro-swipe (TouchPulser): trusted, no pointer type, no contact size. It was all 71
+  // of the drill's 'unknown-device' touches on 2026-12-02/03, at x≈2, y≈3 on the toolbar, ~33 ms after a note-on.
+  if (!event.pointerType && event.width === 0 && event.height === 0) return 'bridge-pulse';
+  return 'unknown-device';
 };
 
 const round = (value) => (Number.isFinite(value) ? Math.round(value) : null);
