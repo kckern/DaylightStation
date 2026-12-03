@@ -478,7 +478,8 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
     });
 
     describe('the piano\'s echo of the Listen is not the child (2026-12-02)', () => {
-      // The piano sends every note we play back to MIDI in ~0.5 s later. All three auto-listens on record were stopped
+      // The piano sends every note we play back to MIDI in, +80 to +300 ms after it is due (handed over ~400 ms before
+      // that). All three auto-listens on record were stopped
       // by the echo of their own first note, and the take graded the demonstration's echoed notes.
       const freeTake = async () => {
         const practiceRequirement = { mode: 'free', rubric: { id: 'learn-passage-v1', version: '1', criteria: { completeness: 1, cleanliness: 1 } } };
@@ -506,13 +507,15 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
         advance(600);
         const onKey = vi.fn(() => ended());
         coachListen(onKey);
-        const sentAt = firstNoteSent();
-        advance(sentAt + 500 - Date.now());
+        // Modelled on the record: a first note handed over ~400 ms ahead, due at 19.854 s, echoed at 19.935 s (due+81).
+        const dueAt = firstNoteSent();
+        expect(dueAt - Date.now()).toBeGreaterThan(81);
+        advance(dueAt + 81 - Date.now());
         strike(64); // the piano's echo
         expect(onKey).not.toHaveBeenCalled();
         expect(events('piano.exercise-countdown-started')).toHaveLength(0);
         expect(events('piano.exercise-armed')).toHaveLength(0);
-        expect(h.log.sampled).toHaveBeenCalledWith('piano.learn.echo-dropped', { pitch: 64, msSinceSent: 500 }, { maxPerMinute: 20, aggregate: true });
+        expect(h.log.sampled).toHaveBeenCalledWith('piano.learn.echo-dropped', { pitch: 64, msSinceSent: 81 }, { maxPerMinute: 20, aggregate: true });
         const pressedAt = Date.now();
         strike(62); // the child
         expect(onKey).toHaveBeenCalledTimes(1);
@@ -527,13 +530,14 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
         const onKey = vi.fn(() => ended());
         coachListen(onKey);
         const dueAt = firstNoteSent();
-        advance(dueAt + 50 - Date.now());
-        strike(64); // the child, with the coach
+        expect(dueAt - Date.now()).toBeGreaterThan(200);
+        advance(dueAt - 200 - Date.now());
+        strike(64); // the child, a little ahead of the coach
         expect(onKey).toHaveBeenCalledTimes(1);
         expect(events('piano.exercise-countdown-started')).toHaveLength(1);
-        advance(dueAt + 500 - Date.now());
+        advance(dueAt + 130 - Date.now());
         strike(64); // the piano's echo of the coach's 64
-        expect(h.log.sampled).toHaveBeenCalledWith('piano.learn.echo-dropped', { pitch: 64, msSinceSent: 500 }, { maxPerMinute: 20, aggregate: true });
+        expect(h.log.sampled).toHaveBeenCalledWith('piano.learn.echo-dropped', { pitch: 64, msSinceSent: 130 }, { maxPerMinute: 20, aggregate: true });
         expect(events('piano.exercise-countdown-started')).toHaveLength(1);
       });
 
@@ -541,9 +545,12 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
         h.sendNoteAt = sender();
         await freeTake();
         act(() => { current = { ...current, demonstration: { playing: true } }; rerender(); });
-        const sentAt = firstNoteSent();
+        const dueAt = firstNoteSent();
         ended();
-        advance(sentAt + 1100 - Date.now()); // past the 500 ms settle wait, inside the echo window
+        const endedAt = Date.now();
+        // The latest recorded echo, due+293, lands past the 500 ms settle wait when the Listen ends at the hand-over.
+        expect(dueAt + 293 - endedAt).toBeGreaterThan(500);
+        advance(dueAt + 293 - Date.now());
         strike(64);
         expect(run()).not.toHaveAttribute('data-phase', 'running');
         expect(events('piano.exercise-input-ignored').filter((e) => e.reason === 'listen-settle')).toHaveLength(0);

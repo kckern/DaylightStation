@@ -639,20 +639,24 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
   is the kiosk's: it is stripped before a selection or a take is sent to the coach. Logs:
   `piano.learn.control` `listen` with `auto: true`, and `piano.learn.listen` `auto: true`.
 - **The piano's echo of a Listen is never the child's key** (2026-12-02). The piano sends every note it is
-  sent back to MIDI in, ~0.5-0.7 s later; all three listen-first plays on record were stopped by the echo
-  of their own first note, and the take graded the demonstration's echoed notes. Every note-on a
-  demonstration hands the piano is kept as `{ pitch, sentAt }`, `sentAt` the epoch time the note is due to
-  sound (it is handed over up to 400 ms ahead) (`midiEchoLedger.js` `noteSent`, called from
-  `useRunDemonstration` when the send is accepted; one ledger per page, so it outlives a take's remount).
+  sent back to MIDI in, +80 to +300 ms after the note is due to sound (recorded: first notes at due+81, +94
+  and +130; later notes of a phrase at +169 to +293). The note is handed to the bridge up to ~400 ms before
+  it is due (`midi.out.note-at` logs that hand-over and its `inMs`), so the echo must be timed from the due
+  time, not the log line. All three listen-first plays on record were stopped by the echo of their own first
+  note, and the take graded the demonstration's echoed notes. Every note-on a demonstration hands the piano is
+  kept as `{ pitch, sentAt }`, `sentAt` the epoch time the note is due (`midiEchoLedger.js` `noteSent`, called
+  from `useRunDemonstration` when the send is accepted; one ledger per page, so it outlives a take's remount).
   `ExerciseRun` takes the echoes out where it takes its keys (`withoutEchoes`), so every consumer behind it
   (the Listen's `onKey`, arming, the count-in, the onset log, grading, the drawn keyboard) shares one
-  filter: an incoming note-on of the same pitch from `ECHO_MIN_DELAY_MS` (150) to `ECHO_WINDOW_MS` (1200)
-  after an unconsumed send's due time consumes that one send and is dropped, its note-off with it. One sooner
-  than 150 ms is a child playing along with the coach: it is kept, and the send stays for its echo. One send absorbs at most one echo; sends
-  older than the window expire; a key of another pitch is never dropped, and a real key of the same pitch
-  inside the window is (the accepted cost: the child's next key counts). It covers the child's own Listen
-  too, whose last notes' echoes can land after the 500 ms settle wait. Log: `piano.learn.echo-dropped`
-  (sampled, 20 a minute, aggregated) with `pitch`, `msSinceSent`.
+  filter: an incoming note-on of the same pitch from `ECHO_EARLY_TOLERANCE_MS` (50, clock and scheduling
+  jitter) before to `ECHO_WINDOW_MS` (1200) after an unconsumed send's due time consumes that one send (the
+  oldest) and is dropped, its note-off with it. A key earlier than that is the child's, and the send stays for
+  its echo. One send absorbs at most one echo; sends expire by due time, judged when a key arrives; a key of
+  another pitch is never dropped. A real key of the same pitch inside the window is dropped (the accepted
+  cost: a child playing along on the coach's note has that key taken as the echo, and the real echo ~100 ms
+  later counts as the key). It covers the child's own Listen too, whose last notes' echoes can land after the
+  500 ms settle wait. Log: `piano.learn.echo-dropped` (sampled, 20 a minute, aggregated) with `pitch`,
+  `msSinceSent` (from the due time; may be slightly negative).
 - **Every touch in a drill is logged** (`piano.learn.touch`, one capture-phase listener on the `LearnLab`
   root): `label` (the touched control's accessible name or text), `zone` (`result`, `prompt`, `status-line`,
   `rail`, `keyboard`, `score`, `settings`, `other`), `control`, `pointer`, `phase` (ready, countdown,
