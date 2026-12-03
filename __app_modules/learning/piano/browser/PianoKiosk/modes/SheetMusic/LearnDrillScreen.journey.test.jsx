@@ -47,10 +47,15 @@ beforeAll(async () => {
   build.onLoad({filter:/.*/,namespace:'sheet'},()=>({contents:'',loader:'js'}));
   build.onLoad({filter:/\.(jsx|js|mjs)$/},args=>{for(const [pattern,contents] of stubs)if(pattern.test(args.path))return{contents,loader:'jsx'};
     if(args.path.endsWith('/renderers/osmdRender.js')){
-      const source = fs.readFileSync(args.path, 'utf8').replace(
-        /((?:osmdEngrave|osmdRepaint)\([^)]*\) \{)/g,
-        "$1\n if (window.__rejectLearnZoom && opts.scale > 1) { window.__rejectedLearnZooms++; throw new Error('Test engraving failure at automatic zoom'); }",
-      );
+      const source = fs.readFileSync(args.path, 'utf8')
+        .replace(
+          /((?:osmdEngrave|osmdRepaint)\([^)]*\) \{)/g,
+          "$1\n if (window.__rejectLearnZoom && opts.scale > 1) { window.__rejectedLearnZooms++; throw new Error('Test engraving failure at automatic zoom'); }",
+        )
+        .replace(
+          /function extractLayoutSliced\(osmd, opts = \{\}\) \{/,
+          '$&\n if (window.__learnExtractionHold) await window.__learnExtractionHold;',
+        );
       return { contents: source, loader: 'js' };
     }
     if(args.path.endsWith('/ui/icons/Icon.jsx')){const dir=path.join(path.dirname(args.path),'svg');const files=[...fs.readdirSync(dir).filter(f=>f.endsWith('.svg')),...fs.readdirSync(path.join(dir,'generated')).filter(f=>f.endsWith('.svg')).map(f=>`generated/${f}`)];const assets=Object.fromEntries(files.map(f=>[`./svg/${f}`,fs.readFileSync(path.join(dir,f),'utf8')]));return{contents:fs.readFileSync(args.path,'utf8').replace(/import\.meta\.glob\([^\n]+\)/,JSON.stringify(assets)),loader:'jsx'};}return null;});
@@ -232,6 +237,25 @@ it('restores the usable Middle C score when its automatic engraving fails', asyn
   expect(recovered.staffCount).toBe(1);
   expect(recovered.scale).toBeCloseTo(1, 2);
   expect(Math.abs(recovered.leftGap - recovered.rightGap)).toBeLessThanOrEqual(0.05);
+
+  const badges = viewport.locator('.piano-learn-passage-map');
+  await badges.first().waitFor();
+  await page.evaluate(() => {
+   window.__learnExtractionHold = new Promise((resolve) => { window.__resumeLearnExtraction = resolve; });
+  });
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await page.waitForFunction((selector) => {
+   const host = document.querySelector(selector);
+   const svg = host?.querySelector('svg');
+   return svg && Math.abs(svg.getBoundingClientRect().width - 1134) < 1
+     && host.querySelector('.musicxml-renderer__progress');
+  }, learnScoreViewport, { timeout: 7000 });
+  expect(await badges.count()).toBe(0);
+  await page.evaluate(() => {
+   window.__learnExtractionHold = null;
+   window.__resumeLearnExtraction();
+  });
+  await badges.first().waitFor();
   expect(errors).toEqual([]);
  } finally {
   await page.close();

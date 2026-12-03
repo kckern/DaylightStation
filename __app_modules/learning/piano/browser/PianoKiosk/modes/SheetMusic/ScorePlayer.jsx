@@ -41,7 +41,7 @@ import { segmentNavigationState } from './LearnSegmentRail.jsx';
 import PassagePath from './PassagePath.jsx';
 import PassageBoard from './PassageBoard.jsx';
 import ScorePager from './ScorePager.jsx';
-import useSystemPaging from './useSystemPaging.js';
+import useSystemPaging, { useScoreViewport } from './useSystemPaging.js';
 import { SIZE_STEPS } from './ViewSheet.jsx';
 import { railModel, letterOf } from './passageRail.js';
 import usePieceGemOffer from './usePieceGemOffer.js';
@@ -430,6 +430,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
   // `runActive` as a dependency (onTempo's void check — wave-3 H).
   const runActiveRef = useRef(runActive); runActiveRef.current = runActive;
   const scrollRef = useRef(null);
+  const { width: viewportWidth, height: viewport, contentWidth } = useScoreViewport(scrollRef, layout);
   // The page turner (useSystemPaging, further down) for handlers declared above it.
   const pagingRef = useRef(null);
   const showTopRef = useRef(() => pagingRef.current?.followMeasure(0));
@@ -474,11 +475,12 @@ export default function ScorePlayer({ score: scoreMeta }) {
   // the OLD engrave and must not be drawn. A TRANSPOSE counts as much as the other
   // two: it re-engraves in a new KEY, so a resume taken before the new geometry
   // lands performs the old key against the new sheet (audit H2). Null/undefined
-  // layout.flow/scale/transpose (pre-first-layout) are treated as fresh so the very
-  // first paint isn't hidden.
+  // layout.flow/scale/transpose (pre-first-layout) are treated as fresh. Learn's
+  // automatic sizing also requires geometry engraved for the measured width.
   const layoutFresh = (!layout.flow || layout.flow === flow)
     && (layout.scale == null || layout.scale === scale)
-    && (layout.transpose == null || layout.transpose === transpose);
+    && (layout.transpose == null || layout.transpose === transpose)
+    && (!autoSize || !contentWidth || layout.engravingWidth === contentWidth);
 
   // ── Focus range (practice a section / custom loop) ────────────────────────────
   // Sections come from rehearsal marks (measure NUMBERS); `layout.measures` maps
@@ -2504,7 +2506,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
     .map(({ top, anchor }) => [Math.max(0, top - PASSAGE_NUMBER_HALO), anchor]), [placePassageNumbers]);
   // Every mode shows the score as pages of whole systems; nothing scrolls.
   const paging = useSystemPaging({
-    enabled: true, scrollRef, layout, measureRects, overlayInk: roadmapLearn ? passageNumberInk : null,
+    enabled: true, scrollRef, viewport, layout, measureRects, overlayInk: roadmapLearn ? passageNumberInk : null,
     onTurn: (turn) => logger.info('score.page.turn', { scoreId: scoreMeta.id, mode, ...turn }),
   });
   pagingRef.current = paging;
@@ -2526,8 +2528,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
     if (mode === 'perform' || roadmapLearn || cursorMeasure == null || !layoutFresh) return;
     followMeasure(cursorMeasure, { ahead: followAhead });
   }, [step, mode, roadmapLearn, cursorMeasure, layoutFresh, followAhead, followMeasure, paging.viewport]);
-  const { viewportWidth, viewport, contentWidth, systemCount } = paging;
-  const fitLayoutFresh = layoutFresh && layout.engravingWidth === contentWidth;
+  const { systemCount } = paging;
   const inkBounds = useMemo(() => {
     if (!autoSize || layout.musicXml !== scoreMeta.musicXml || systemCount !== 1 || !paging.ink.length) return null;
     let left = Infinity;
@@ -2562,7 +2563,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
       setShortScoreFit(null);
       return;
     }
-    if (!fitLayoutFresh || !paging.tallest) return;
+    if (!layoutFresh || !paging.tallest) return;
     if (fitForScore && fitForScore.width === contentWidth && fitForScore.height === viewport) {
       if (scale > 1 && (!inkBounds || inkBounds.width > viewportWidth || paging.tallest > viewport)) {
         rejectShortScoreFit('engraving-overflow');
@@ -2580,9 +2581,9 @@ export default function ScorePlayer({ score: scoreMeta }) {
     if (target <= 1.05) return;
     logger.debug('score.learn.size-fit', { scoreId: scoreMeta.id, from: 1, to: target, widthScale, heightScale, justify });
     setShortScoreFit({ musicXml: scoreMeta.musicXml, transpose, width: contentWidth, height: viewport, scale: target, justify });
-  }, [autoSize, selectedPassage, fitLayoutFresh, contentWidth, viewportWidth, viewport, paging.tallest, fitForScore, scale, inkBounds, logger, scoreMeta.id, scoreMeta.musicXml, transpose, rejectShortScoreFit]);
+  }, [autoSize, selectedPassage, layoutFresh, contentWidth, viewportWidth, viewport, paging.tallest, fitForScore, scale, inkBounds, logger, scoreMeta.id, scoreMeta.musicXml, transpose, rejectShortScoreFit]);
   // Translate the entire renderer so its ink and overlays share an origin.
-  const pagingStyle = autoSize && fitLayoutFresh && inkBounds && viewportWidth ? {
+  const pagingStyle = autoSize && layoutFresh && inkBounds && viewportWidth ? {
     ...paging.style,
     '--page-shift-x': `calc(${(viewportWidth - inkBounds.left - inkBounds.right) / 2}px - 0.5rem)`,
   } : paging.style;

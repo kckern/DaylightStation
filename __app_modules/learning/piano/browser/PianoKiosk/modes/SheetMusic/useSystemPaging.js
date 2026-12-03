@@ -22,46 +22,12 @@ function measureInk(container) {
   return ink;
 }
 
-/**
- * The score as pages of whole systems (see systemPaging.js), in every mode. The
- * container never scrolls; the engraving is moved and cut so that only the
- * systems of the current page show.
- *
- * A turn is view state only: it moves and clips the engraving and touches no
- * transport, click or grading clock. A turn made for the cursor slides (the
- * system being read moves to the top, so the eye can follow it); for that
- * moment the cut is the union of both pages, and the slide is a transform, which
- * costs no repaint of the notation. Every other turn is immediate.
- *
- * @param {boolean} p.enabled
- * @param {{current: HTMLElement|null}} p.scrollRef - the score's container
- * @param {object} p.layout - the renderer's published layout (its identity marks a re-engrave)
- * @param {Array} p.measureRects - per-measure rectangles carrying `system`
- * @param {Array<[number, number]>|((ink: Array) => Array<[number, number]>)} [p.overlayInk] - strips
- *   taken by overlays drawn over a staff (the passage numbers), or a function of the
- *   engraving's measured ink that returns them (an overlay placed clear of the ink it
- *   would cover). Each belongs to the system under it: no cut falls below one.
- * @param {(turn: {from: number, to: number, by: string}) => void} [p.onTurn]
- * The result carries `ink`, the strips measured on the current engraving, so an
- * overlay can be placed by the same measurement the page cut uses.
- */
-export default function useSystemPaging({ enabled, scrollRef, layout, measureRects, overlayInk, onTurn }) {
-  const [start, setStart] = useState(0);
-  const [{ width: viewportWidth, height: viewport, contentWidth }, setViewport] = useState({
-    width: 0, height: 0, contentWidth: 0,
-  });
-  // The ink strips, with the engraving they were measured on.
-  const [inked, setInked] = useState({ layout: null, ink: [] });
-  const inkCurrent = inked.layout === layout;
-  const ink = inkCurrent ? inked.ink : NO_INK;
-  // While a cursor turn slides: the strip that both pages cover.
-  const [glide, setGlide] = useState(null);
-  const glideTimer = useRef(null);
-  const systems = useMemo(() => (enabled ? engravedSystems(measureRects) : []), [enabled, measureRects]);
-
+/** Measure the scroll box and the width available to the renderer inside it. */
+export function useScoreViewport(scrollRef, layout) {
+  const [viewport, setViewport] = useState({ width: 0, height: 0, contentWidth: 0 });
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!enabled || !el) return undefined;
+    if (!el) return undefined;
     // A page is placed by moving the engraving, never by scrolling the container.
     el.scrollTop = 0; el.scrollLeft = 0;
     const read = () => {
@@ -79,7 +45,44 @@ export default function useSystemPaging({ enabled, scrollRef, layout, measureRec
     return () => observer.disconnect();
     // `layout` too: coming back from a drill mounts a new container, and the
     // re-engrave that follows is what says so.
-  }, [enabled, scrollRef, layout]);
+  }, [scrollRef, layout]);
+  return viewport;
+}
+
+/**
+ * The score as pages of whole systems (see systemPaging.js), in every mode. The
+ * container never scrolls; the engraving is moved and cut so that only the
+ * systems of the current page show.
+ *
+ * A turn is view state only: it moves and clips the engraving and touches no
+ * transport, click or grading clock. A turn made for the cursor slides (the
+ * system being read moves to the top, so the eye can follow it); for that
+ * moment the cut is the union of both pages, and the slide is a transform, which
+ * costs no repaint of the notation. Every other turn is immediate.
+ *
+ * @param {boolean} p.enabled
+ * @param {{current: HTMLElement|null}} p.scrollRef - the score's container
+ * @param {number} p.viewport - visible window height
+ * @param {object} p.layout - the renderer's published layout (its identity marks a re-engrave)
+ * @param {Array} p.measureRects - per-measure rectangles carrying `system`
+ * @param {Array<[number, number]>|((ink: Array) => Array<[number, number]>)} [p.overlayInk] - strips
+ *   taken by overlays drawn over a staff (the passage numbers), or a function of the
+ *   engraving's measured ink that returns them (an overlay placed clear of the ink it
+ *   would cover). Each belongs to the system under it: no cut falls below one.
+ * @param {(turn: {from: number, to: number, by: string}) => void} [p.onTurn]
+ * The result carries `ink`, the strips measured on the current engraving, so an
+ * overlay can be placed by the same measurement the page cut uses.
+ */
+export default function useSystemPaging({ enabled, scrollRef, viewport, layout, measureRects, overlayInk, onTurn }) {
+  const [start, setStart] = useState(0);
+  // The ink strips, with the engraving they were measured on.
+  const [inked, setInked] = useState({ layout: null, ink: [] });
+  const inkCurrent = inked.layout === layout;
+  const ink = inkCurrent ? inked.ink : NO_INK;
+  // While a cursor turn slides: the strip that both pages cover.
+  const [glide, setGlide] = useState(null);
+  const glideTimer = useRef(null);
+  const systems = useMemo(() => (enabled ? engravedSystems(measureRects) : []), [enabled, measureRects]);
 
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -158,13 +161,13 @@ export default function useSystemPaging({ enabled, scrollRef, layout, measureRec
 
   useEffect(() => { if (!enabled) setStart(0); }, [enabled]);
 
-  if (!enabled || !page) return { page: null, style: undefined, handlers: null, turning: false, tallest, viewport, viewportWidth, contentWidth, systemCount: systems.length, ink, next, prev, showMeasures, followMeasure };
+  if (!enabled || !page) return { page: null, style: undefined, handlers: null, turning: false, tallest, viewport, systemCount: systems.length, ink, next, prev, showMeasures, followMeasure };
   const cut = glide || page;
   return {
     page,
     style: { '--page-shift': `${page.shift}px`, '--page-top': `${cut.top}px`, '--page-bottom': `${cut.bottom}px` },
     handlers: { onPointerDown, onPointerUp, onPointerCancel, onClickCapture },
-    turning: Boolean(glide), tallest, viewport, viewportWidth, contentWidth, systemCount: systems.length, ink,
+    turning: Boolean(glide), tallest, viewport, systemCount: systems.length, ink,
     next, prev, showMeasures, followMeasure,
   };
 }
