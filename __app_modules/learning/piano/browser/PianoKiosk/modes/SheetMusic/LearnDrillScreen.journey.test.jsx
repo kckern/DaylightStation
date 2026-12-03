@@ -46,6 +46,13 @@ beforeAll(async () => {
   build.onResolve({filter:/\.(scss|css)$/},args=>{ const file=args.path.startsWith('.')?path.resolve(args.resolveDir,args.path):require.resolve(args.path);sheets.add(file);return{path:file,namespace:'sheet'};});
   build.onLoad({filter:/.*/,namespace:'sheet'},()=>({contents:'',loader:'js'}));
   build.onLoad({filter:/\.(jsx|js|mjs)$/},args=>{for(const [pattern,contents] of stubs)if(pattern.test(args.path))return{contents,loader:'jsx'};
+    if(args.path.endsWith('/renderers/osmdRender.js')){
+      const source = fs.readFileSync(args.path, 'utf8').replace(
+        /((?:osmdEngrave|osmdRepaint)\([^)]*\) \{)/g,
+        "$1\n if (window.__rejectLearnZoom && opts.scale > 1) { window.__rejectedLearnZooms++; throw new Error('Test engraving failure at automatic zoom'); }",
+      );
+      return { contents: source, loader: 'js' };
+    }
     if(args.path.endsWith('/ui/icons/Icon.jsx')){const dir=path.join(path.dirname(args.path),'svg');const files=[...fs.readdirSync(dir).filter(f=>f.endsWith('.svg')),...fs.readdirSync(path.join(dir,'generated')).filter(f=>f.endsWith('.svg')).map(f=>`generated/${f}`)];const assets=Object.fromEntries(files.map(f=>[`./svg/${f}`,fs.readFileSync(path.join(dir,f),'utf8')]));return{contents:fs.readFileSync(args.path,'utf8').replace(/import\.meta\.glob\([^\n]+\)/,JSON.stringify(assets)),loader:'jsx'};}return null;});
  }}] });js=bundle.outputFiles[0].text;
  const sass = await import('sass-embedded'); const out=[];
@@ -54,7 +61,7 @@ beforeAll(async () => {
  const {chromium}=await import('playwright');browser=await chromium.launch();fs.mkdirSync(ARTIFACTS,{recursive:true});
 },180000);
 afterAll(async()=>{await browser?.close();},60000); // closing Chromium under parallel journeys outruns the 20 s default
-async function open(viewport={width:1280,height:800},{seed=null,musicXml=xml}={}){
+async function open(viewport={width:1280,height:800},{seed=null,musicXml=xml,rejectFit=false}={}){
  const f=pianoCoachFixture(); f.pieceNotes=[]; if(seed)for(const[k,v]of seed)f.records.set(k,structuredClone(v)); let serverDay=-1;const service=new PianoLearnCoachService({...f,clock:()=>new Date(Date.now()+serverDay*86400000),skipping:SKIPPING,pieceLog:{note:(entry)=>{f.pieceNotes.push(entry);return entry;}}});const page=await browser.newPage({viewport});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  // The server's day: the ladder below Gold is earned "yesterday", and Gold is played today (Gold opens the day after
  // piece Silver), on the kiosk's own day once switched, so the day's warm-up and the Gold takes agree on what today is.
@@ -71,7 +78,7 @@ async function open(viewport={width:1280,height:800},{seed=null,musicXml=xml}={}
  await page.route('http://learn.test/**',route=>route.fulfill({status:200,body:'<!doctype html>'}));await page.goto('http://learn.test');
  // No app bar: a Learn drill claims the kiosk's full screen, so the app's top bar steps aside and the drill has the canvas (LearnLab.test).
  await page.setContent(`<style>${css}html,body{margin:0}#root{height:100vh;display:flex;flex-direction:column;min-height:0}</style><div class="piano-app"><div id="root"></div></div>`);
- await page.evaluate(value=>{window.__xml=value},musicXml);await page.addScriptTag({content:js});
+ await page.evaluate(({musicXml,rejectFit})=>{window.__xml=musicXml;window.__rejectLearnZoom=rejectFit;window.__rejectedLearnZooms=0;},{musicXml,rejectFit});await page.addScriptTag({content:js});
  return{page,f,errors};
 }
 // These journeys walk the ladder from its first step, so test-out-first is off here (it is covered in the coach unit tests).
@@ -214,6 +221,48 @@ it('fits the four-bar Middle C staff across the Learn score viewport before and 
   await page.close();
  }
 }, 90000);
+
+it('restores the usable Middle C score when its automatic engraving fails', async () => {
+ const { page, errors } = await open({ width: 1280, height: 800 }, { musicXml: middleCXml, rejectFit: true });
+ try {
+  const viewport = page.locator(learnScoreViewport);
+  await page.waitForFunction(() => window.__rejectedLearnZooms > 0, null, { timeout: 7000 });
+  await viewport.locator('g.staffline').first().waitFor({ timeout: 7000 });
+  const recovered = await viewport.evaluate(captureStaffGeometry);
+  expect(recovered.staffCount).toBe(1);
+  expect(recovered.scale).toBeCloseTo(1, 2);
+  expect(Math.abs(recovered.leftGap - recovered.rightGap)).toBeLessThanOrEqual(0.05);
+  expect(errors).toEqual([]);
+ } finally {
+  await page.close();
+ }
+});
+
+it('re-engraves Middle C at the current viewport width before choosing a new fit', async () => {
+ const { page, errors } = await open({ width: 1280, height: 800 }, { musicXml: middleCXml });
+ try {
+  const viewport = page.locator(learnScoreViewport);
+  await page.locator('.piano-passage-path__token[data-target]').waitFor();
+  await viewport.locator('g.staffline').first().waitFor();
+  for (const width of [560, 1280]) {
+   await page.setViewportSize({ width, height: 800 });
+   await page.waitForFunction(({ selector, width }) => {
+    const host = document.querySelector(selector);
+    const svg = host?.querySelector('svg');
+    return Math.abs((svg?.getBoundingClientRect().width ?? 0) - (width - 16)) < 1
+      && !host.querySelector('.musicxml-renderer__progress');
+   }, { selector: learnScoreViewport, width }, { timeout: 7000 });
+   const geometry = await viewport.evaluate(captureStaffGeometry);
+   expect(geometry.staffCount).toBe(1);
+   expect(Math.min(geometry.leftGap, geometry.rightGap)).toBeGreaterThanOrEqual(0);
+   expect(Math.abs(geometry.leftGap - geometry.rightGap)).toBeLessThanOrEqual(0.05);
+  }
+  expect((await viewport.evaluate(captureStaffGeometry)).span).toBeGreaterThanOrEqual(0.8);
+  expect(errors).toEqual([]);
+ } finally {
+  await page.close();
+ }
+});
 
 describe('the drill screen: header, tempo, volume, Listen, result',()=>{
  it('keeps every band fixed before, during and after a take, with state-aware actions and an icon result',async()=>{

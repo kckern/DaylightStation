@@ -2526,7 +2526,8 @@ export default function ScorePlayer({ score: scoreMeta }) {
     if (mode === 'perform' || roadmapLearn || cursorMeasure == null || !layoutFresh) return;
     followMeasure(cursorMeasure, { ahead: followAhead });
   }, [step, mode, roadmapLearn, cursorMeasure, layoutFresh, followAhead, followMeasure, paging.viewport]);
-  const { viewportWidth, viewport, systemCount } = paging;
+  const { viewportWidth, viewport, contentWidth, systemCount } = paging;
+  const fitLayoutFresh = layoutFresh && layout.engravingWidth === contentWidth;
   const inkBounds = useMemo(() => {
     if (!autoSize || layout.musicXml !== scoreMeta.musicXml || systemCount !== 1 || !paging.ink.length) return null;
     let left = Infinity;
@@ -2543,18 +2544,29 @@ export default function ScorePlayer({ score: scoreMeta }) {
     }
     return right > left ? { left, right, width: right - left } : null;
   }, [autoSize, layout.musicXml, layout.staffBoxes, scoreMeta.musicXml, systemCount, paging.ink]);
+  const rejectShortScoreFit = useCallback((reason) => {
+    if (!fitForScore || fitForScore.scale <= 1) return;
+    logger.debug('score.learn.size-fit', { scoreId: scoreMeta.id, from: fitForScore.scale, to: 1, reason });
+    // Remember the rejected attempt for these dimensions so it cannot loop.
+    setShortScoreFit((active) => active === fitForScore
+      ? { ...active, scale: 1, justify: false, failed: reason === 'engraving-failed' } : active);
+  }, [fitForScore, logger, scoreMeta.id]);
+  const onShortScoreFailed = useCallback(({ scale: failedScale, engravingWidth }) => {
+    if (failedScale === fitForScore?.scale && engravingWidth === contentWidth) {
+      rejectShortScoreFit('engraving-failed');
+    }
+  }, [fitForScore, contentWidth, rejectShortScoreFit]);
   useLayoutEffect(() => {
-    if (!autoSize || selectedPassage || !layoutFresh || !viewportWidth || !paging.tallest) return;
-    if (fitForScore && fitForScore.width === viewportWidth && fitForScore.height === viewport) {
-      if (scale > 1 && (!inkBounds || inkBounds.width > viewportWidth || paging.tallest > viewport)) {
-        logger.debug('score.learn.size-fit', { scoreId: scoreMeta.id, from: scale, to: 1, reason: 'engraving-overflow' });
-        // Keep the attempt for these dimensions so a fallback cannot trigger the same wrap again.
-        setShortScoreFit({ ...fitForScore, scale: 1, justify: false });
-      }
+    if (!autoSize || selectedPassage || !contentWidth || !viewport) return;
+    if (fitForScore && (fitForScore.width !== contentWidth || fitForScore.height !== viewport) && scale > 1) {
+      setShortScoreFit(null);
       return;
     }
-    if (scale !== 1) {
-      setShortScoreFit(null);
+    if (!fitLayoutFresh || !paging.tallest) return;
+    if (fitForScore && fitForScore.width === contentWidth && fitForScore.height === viewport) {
+      if (scale > 1 && (!inkBounds || inkBounds.width > viewportWidth || paging.tallest > viewport)) {
+        rejectShortScoreFit('engraving-overflow');
+      }
       return;
     }
     if (!inkBounds) return;
@@ -2567,10 +2579,10 @@ export default function ScorePlayer({ score: scoreMeta }) {
     const justify = widthScale <= heightScale && target >= widthScale * 0.8;
     if (target <= 1.05) return;
     logger.debug('score.learn.size-fit', { scoreId: scoreMeta.id, from: 1, to: target, widthScale, heightScale, justify });
-    setShortScoreFit({ musicXml: scoreMeta.musicXml, transpose, width: viewportWidth, height: viewport, scale: target, justify });
-  }, [autoSize, selectedPassage, layoutFresh, viewportWidth, viewport, paging.tallest, fitForScore, scale, inkBounds, logger, scoreMeta.id, scoreMeta.musicXml, transpose]);
+    setShortScoreFit({ musicXml: scoreMeta.musicXml, transpose, width: contentWidth, height: viewport, scale: target, justify });
+  }, [autoSize, selectedPassage, fitLayoutFresh, contentWidth, viewportWidth, viewport, paging.tallest, fitForScore, scale, inkBounds, logger, scoreMeta.id, scoreMeta.musicXml, transpose, rejectShortScoreFit]);
   // Translate the entire renderer so its ink and overlays share an origin.
-  const pagingStyle = autoSize && layoutFresh && inkBounds && viewportWidth ? {
+  const pagingStyle = autoSize && fitLayoutFresh && inkBounds && viewportWidth ? {
     ...paging.style,
     '--page-shift-x': `calc(${(viewportWidth - inkBounds.left - inkBounds.right) / 2}px - 0.5rem)`,
   } : paging.style;
@@ -2698,7 +2710,22 @@ export default function ScorePlayer({ score: scoreMeta }) {
         </div>
       )}
       <div className={`piano-score-player__scroll${paging.page ? ' piano-score-player__scroll--paged' : ''}${paging.turning ? ' piano-score-player__scroll--turning' : ''}`} ref={scrollRef} onClick={onScoreClick} style={pagingStyle} {...paging.handlers}>
-        <MusicXmlRenderer score={parsed} musicXml={scoreMeta.musicXml} flow={flow} scale={scale} transpose={transpose} systemHeadroom={passageHeadroom} stretchLastSystem={fitForScore?.justify} onLayout={onLayout} onReady={onReady} holdExtraction={running}>
+        {/* A failed renderer hides its engraving host. Recover into a fresh, measurable host. */}
+        <MusicXmlRenderer
+          key={fitForScore?.failed ? 'recovery' : 'score'}
+          score={parsed}
+          musicXml={scoreMeta.musicXml}
+          width={autoSize ? contentWidth || undefined : undefined}
+          flow={flow}
+          scale={scale}
+          transpose={transpose}
+          systemHeadroom={passageHeadroom}
+          stretchLastSystem={fitForScore?.justify}
+          onLayout={onLayout}
+          onReady={onReady}
+          onFailed={fitForScore?.scale > 1 ? onShortScoreFailed : undefined}
+          holdExtraction={running}
+        >
           {mode !== 'perform' && layoutFresh && (
             /* container is the ELEMENT, not a ref: React commits layout effects
                bottom-up, so an ancestor's ref is not yet attached when a child's
