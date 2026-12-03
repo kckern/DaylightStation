@@ -1,4 +1,4 @@
-# Daylight Station
+# Daylight Station: A Household and Lifestyle Operating System
 
 For decades, we’ve been giving the house little jobs. The intercom called everyone to dinner. A clap turned off the lights. The doorbell camera showed who was outside. Now imagine the same setup keeping track of the ride you took before breakfast, remembering the thought you recorded on your way home, and putting your own family photos between episodes that evening.
 
