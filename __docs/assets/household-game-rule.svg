@@ -15,9 +15,6 @@
     }
   </style>
   <defs>
-    <pattern id="paper" width="18" height="18" patternUnits="userSpaceOnUse">
-      <circle cx="1" cy="1" r=".85" fill="#8795a8"/>
-    </pattern>
     <pattern id="waiting" width="8" height="8" patternUnits="userSpaceOnUse">
       <path d="m-1 5 6-6m-4 10 8-8" fill="none" stroke="#b7af93" stroke-width="1.5"/>
     </pattern>
@@ -29,7 +26,6 @@
       .note { font-size: 17px; fill: #4b5768 }
     </style>
   </defs>
-  <rect x="13" y="12" width="774" height="322" rx="6" fill="url(#paper)" opacity=".58"/>
   <text x="29" y="46" font-weight="600" font-size="39" fill="#202e41">Three things before game time</text>
   <text x="30" y="76" class="note">An example household rule for one learner on a Thursday afternoon</text>
 
@@ -122,4 +118,5 @@
   </g>
   <text x="610" y="284" class="row">Console games</text>
   <text x="610" y="306" class="note">Open Friday evening</text>
+  <rect x=".75" y=".75" width="798.5" height="346.5" rx="13" fill="none" stroke="#c9d1da" stroke-width="1.5"/>
 </svg>
