@@ -29,7 +29,7 @@ describe('usePianoScreensaver MIDI-wake suppression', () => {
   beforeEach(() => { vi.useFakeTimers(); DaylightAPI.mockClear(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('mutes MIDI wake after screen-off, then re-arms once idle past the cooldown', () => {
+  it('mutes MIDI wake after screen-off, then re-arms once idle past the cooldown', async () => {
     const wrap = (notes) => (
       <PianoScreenControlProvider><Harness notes={notes} /></PianoScreenControlProvider>
     );
@@ -42,9 +42,11 @@ describe('usePianoScreensaver MIDI-wake suppression', () => {
     rerender(wrap(new Map([[60, {}]])));
     expect(wakeCalls()).toHaveLength(0);
 
-    // After 30+ min of no input, the poll clears suppression; the next note wakes.
+    // After 30+ min of no input, the poll clears suppression; the next note wakes
+    // (after the wake's device read settles).
     act(() => { vi.advanceTimersByTime(31 * 60_000); });
     rerender(wrap(new Map([[62, {}]])));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(wakeCalls().length).toBeGreaterThan(0);
   });
 });
@@ -173,6 +175,7 @@ describe('usePianoScreensaver ordering, queue, seed and backoff', () => {
     await act(async () => { poll.resolve({ override: { state: 'off' } }); await vi.advanceTimersByTimeAsync(1_100); });
     DaylightAPI.mockClear();
     rerender(wrap(new Map([[60, {}]])));
+    await flush(); // the wake follows its device read
     expect(wakeCalls()).toHaveLength(1);
   });
 
@@ -216,6 +219,7 @@ describe('usePianoScreensaver ordering, queue, seed and backoff', () => {
     await flush();
     DaylightAPI.mockClear();
     rerender(wrap(new Map([[60, {}]])));
+    await flush(); // the wake follows its device read
     expect(wakeCalls()).toHaveLength(1);
   });
 
@@ -235,9 +239,13 @@ describe('usePianoScreensaver ordering, queue, seed and backoff', () => {
 
   it('a stale mount read cannot undo Turn off screen: the next touch still wakes', async () => {
     const read = deferred();
-    DaylightAPI.mockImplementation((path) => (
-      path === 'api/v1/device/dev1' ? read.promise : Promise.resolve({ ok: true, override: null })
-    ));
+    let reads = 0;
+    DaylightAPI.mockImplementation((path) => {
+      if (path !== 'api/v1/device/dev1') return Promise.resolve({ ok: true, override: null });
+      reads += 1;
+      // The mount read is the stale one; the wake's own read sees the panel off.
+      return reads === 1 ? read.promise : Promise.resolve({ ok: true, content: { screenOn: false } });
+    });
     const { getByText } = render(wrap(new Map()));
     act(() => { getByText('off').click(); }); // believed off, after the read started
     await act(async () => { read.resolve({ ok: true, content: { screenOn: true } }); await vi.advanceTimersByTimeAsync(0); });
@@ -261,5 +269,131 @@ describe('usePianoScreensaver ordering, queue, seed and backoff', () => {
     DaylightAPI.mockClear();
     await act(async () => { window.dispatchEvent(new Event('pointerdown')); await vi.advanceTimersByTimeAsync(0); });
     expect(wakeCalls()).toHaveLength(1);
+  });
+});
+
+// Screen-state reconcile (2026-12-02): the believed state drifts from the
+// device's real one, so each wake attempt re-reads the device first, and a
+// page coming back to visible reads it once. No polling.
+describe('usePianoScreensaver screen-state reconcile', () => {
+  beforeEach(() => { vi.useFakeTimers(); DaylightAPI.mockReset(); });
+  afterEach(() => { vi.useRealTimers(); setVisibility('visible'); });
+
+  let visibility = 'visible';
+  function setVisibility(v) {
+    visibility = v;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  }
+  const fireVisibility = (v) => act(async () => {
+    setVisibility(v);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const wrap = (notes) => (
+    <PianoScreenControlProvider><Harness notes={notes} /></PianoScreenControlProvider>
+  );
+  const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  const reads = () => DaylightAPI.mock.calls.map(([p]) => p).filter((p) => p === 'api/v1/device/dev1');
+  // First device read answers `mount`, every later one answers `later` (a
+  // value, or a function returning the promise).
+  const device = (mount, later) => {
+    let n = 0;
+    DaylightAPI.mockImplementation((path) => {
+      if (path === 'api/v1/device/dev1') {
+        n += 1;
+        const v = n === 1 ? mount : later;
+        return typeof v === 'function' ? v() : Promise.resolve({ ok: true, content: { screenOn: v } });
+      }
+      if (path.endsWith('/screen/override')) return Promise.resolve({ override: null });
+      return Promise.resolve({ ok: true });
+    });
+  };
+
+  it('a wake attempt reads the device first; already on skips the wake and corrects state to on', async () => {
+    device(false, true);
+    const { rerender } = render(wrap(new Map()));
+    await flush(); // seeded off
+    DaylightAPI.mockClear();
+    rerender(wrap(new Map([[60, {}]])));
+    await flush();
+    expect(reads()).toHaveLength(1);
+    expect(wakeCalls()).toHaveLength(0);
+    // Corrected to on: the idle clock now sleeps it.
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+    expect(offCalls().length).toBeGreaterThan(0);
+  });
+
+  it('a wake attempt that reads off sends the wake after the read', async () => {
+    device(false, false);
+    const { rerender } = render(wrap(new Map()));
+    await flush();
+    DaylightAPI.mockClear();
+    rerender(wrap(new Map([[60, {}]])));
+    await flush();
+    const paths = DaylightAPI.mock.calls.map(([p]) => p);
+    expect(wakeCalls()).toHaveLength(1);
+    expect(paths.indexOf('api/v1/device/dev1')).toBeLessThan(paths.findIndex((p) => p.endsWith('/screen/on')));
+  });
+
+  it('a failed read never blocks the wake', async () => {
+    device(false, () => Promise.reject(new Error('fkb down')));
+    const { rerender } = render(wrap(new Map()));
+    await flush();
+    DaylightAPI.mockClear();
+    rerender(wrap(new Map([[60, {}]])));
+    await flush();
+    expect(wakeCalls()).toHaveLength(1);
+  });
+
+  it('a hung read counts as failed after 1500 ms and the wake goes out', async () => {
+    device(false, () => new Promise(() => {}));
+    const { rerender } = render(wrap(new Map()));
+    await flush();
+    DaylightAPI.mockClear();
+    rerender(wrap(new Map([[60, {}]])));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_499); });
+    expect(wakeCalls()).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(wakeCalls()).toHaveLength(1);
+  });
+
+  it('visibilitychange to visible reads once and corrects state without sending on/off', async () => {
+    device(false, true);
+    render(wrap(new Map()));
+    await flush(); // seeded off
+    DaylightAPI.mockClear();
+    await fireVisibility('hidden');
+    expect(reads()).toHaveLength(0);
+    await fireVisibility('visible');
+    expect(reads()).toHaveLength(1);
+    expect(wakeCalls()).toHaveLength(0);
+    expect(offCalls()).toHaveLength(0);
+    // Corrected to on: the idle clock now sleeps it.
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+    expect(offCalls().length).toBeGreaterThan(0);
+  });
+
+  it('a visible read never overrides a manual off hold', async () => {
+    device(true, true);
+    const { getByText } = render(wrap(new Map()));
+    await flush();
+    act(() => { getByText('off').click(); }); // manual off: believed off, MIDI-wake muted
+    DaylightAPI.mockClear();
+    await fireVisibility('visible');
+    expect(reads()).toHaveLength(1);
+    // Believed state stays off (the hold's), so the idle clock sends nothing.
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+    expect(offCalls()).toHaveLength(0);
+    expect(wakeCalls()).toHaveLength(0);
+  });
+
+  it('removes the visibilitychange listener on unmount', async () => {
+    device(true, true);
+    const { unmount } = render(wrap(new Map()));
+    await flush();
+    unmount();
+    DaylightAPI.mockClear();
+    await fireVisibility('visible');
+    expect(reads()).toHaveLength(0);
   });
 });

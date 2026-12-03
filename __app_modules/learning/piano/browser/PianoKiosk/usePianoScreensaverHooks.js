@@ -78,6 +78,9 @@ export function useScreenOffCooldown() {
 
 // ── Screensaver controller ───────────────────────────────────────────────────
 const POLL_INTERVAL_MS = 15_000;
+// A device screen read (a live Fully Kiosk call) that has not answered by then
+// counts as failed, so a hung read cannot hold a wake back.
+export const SCREEN_READ_TIMEOUT_MS = 1_500;
 
 /**
  * usePianoScreensaver — drives the piano tablet's screen via the backend
@@ -156,6 +159,29 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
   const failCountRef = useRef(0);
   const backoffUntilRef = useRef(0);
 
+  // One bounded read of the device's real screen state (GET /api/v1/device/:id,
+  // content.screenOn). Never rejects: resolves { ok, screenOn }, ok:false on an
+  // error, a timeout or an answer without a boolean screenOn.
+  const readDeviceScreen = useCallback((source) => {
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, screenOn: null, error: 'timeout' }), SCREEN_READ_TIMEOUT_MS);
+    });
+    const read = DaylightAPI(`api/v1/device/${deviceId}`)
+      .then((r) => {
+        const actual = r?.content?.screenOn;
+        return typeof actual === 'boolean'
+          ? { ok: true, screenOn: actual }
+          : { ok: false, screenOn: null, error: 'no-screen-state' };
+      })
+      .catch((err) => ({ ok: false, screenOn: null, error: err?.message || 'read-failed' }));
+    return Promise.race([read, timeout]).then((res) => {
+      clearTimeout(timer);
+      logger().info('piano.screen-reconcile', { deviceId, source, screenOn: res.screenOn, ok: res.ok, ...(res.error ? { error: res.error } : {}) });
+      return res;
+    });
+  }, [deviceId]);
+
   const sendScreen = useCallback((on) => {
     inFlightRef.current = true;
     inFlightTargetRef.current = on;
@@ -168,7 +194,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
       backoffUntilRef.current = Date.now() + delay;
       return delay;
     };
-    DaylightAPI(`api/v1/device/${deviceId}/screen/${state}`)
+    const send = () => DaylightAPI(`api/v1/device/${deviceId}/screen/${state}`)
       .then((res) => {
         if (res?.ok === false) {
           const backoffMs = fail();
@@ -183,7 +209,25 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
       .catch((err) => {
         const backoffMs = fail();
         logger().warn('piano.screen-failed', { deviceId, state, error: err.message, backoffMs });
+      });
+    // A wake re-reads the device first: the believed state drifts from the
+    // panel's real one. Already on skips the wake and corrects the belief; a
+    // failed or timed-out read never blocks it. Sleeps are sent unread.
+    const run = on
+      ? readDeviceScreen('wake').then((read) => {
+        if (lastScreenCmdRef.current !== mySeq) { // Turn off screen pressed during the read
+          logger().debug('piano.screen-wake-superseded', { deviceId });
+          return undefined;
+        }
+        if (read.ok && read.screenOn === true) {
+          screenOnRef.current = true;
+          logger().info('piano.screen-wake-skipped', { deviceId, reason: 'already-on' });
+          return undefined;
+        }
+        return send();
       })
+      : send();
+    run
       .finally(() => {
         inFlightRef.current = false;
         inFlightTargetRef.current = null;
@@ -198,7 +242,7 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
         logger().debug('piano.screen-queued-sent', { deviceId, state: queued ? 'on' : 'off' });
         sendScreen(queued);
       });
-  }, [deviceId]);
+  }, [deviceId, readDeviceScreen]);
 
   // Screen on/off is an intent. While a command is in flight the newest request
   // is queued (one slot, newest wins) and sent when the first settles; a queued
@@ -214,27 +258,42 @@ export function usePianoScreensaver({ deviceId, activeNotes, noteHistory, timeou
     sendScreen(on);
   }, [deviceId, sendScreen]);
 
-  // Read the device's actual screen state (mount seed only: the 15 s poll must not hit the tablet). Applies
-  // only if no on/off command started after the read did.
+  // Reconcile the believed state with the device: on mount (seed) and when the
+  // page comes back to visible. Never on the 15 s poll, which must not hit the
+  // tablet. Applies only if no on/off command started after the read did, and
+  // never lifts a manual off hold's believed off: the hold is the decision.
   const readActualScreen = useCallback((why) => {
     if (!deviceId) return;
     const seq = ++actionSeqRef.current;
-    DaylightAPI(`api/v1/device/${deviceId}`)
-      .then((r) => {
-        const actual = r?.content?.screenOn;
-        if (typeof actual !== 'boolean') return;
-        if (lastScreenCmdRef.current > seq || inFlightRef.current) return;
-        if (screenOnRef.current !== actual) {
-          logger().info('piano.screen-state-corrected', { deviceId, why, believed: screenOnRef.current, actual });
-          screenOnRef.current = actual;
-        }
-      })
-      .catch((err) => logger().debug('piano.screen-read-failed', { deviceId, why, error: err.message }));
-  }, [deviceId]);
+    readDeviceScreen(why).then(({ ok, screenOn: actual }) => {
+      if (!ok) return;
+      if (lastScreenCmdRef.current > seq || inFlightRef.current) return;
+      if (actual && (midiSuppressedRef.current || serverOffRef.current)) {
+        logger().debug('piano.screen-reconcile-held', { deviceId, why });
+        return;
+      }
+      if (screenOnRef.current !== actual) {
+        logger().info('piano.screen-state-corrected', { deviceId, why, believed: screenOnRef.current, actual });
+        screenOnRef.current = actual;
+      }
+    });
+  }, [deviceId, readDeviceScreen]);
 
   // Seed the believed state from the device rather than assuming "on".
   useEffect(() => {
     if (enabled) readActualScreen('mount');
+  }, [enabled, readActualScreen]);
+
+  // Page back to visible (the panel woke, by us or anyone): read once and
+  // correct the belief. It sends nothing itself; the state machine acts on the
+  // corrected state as usual.
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') readActualScreen('visible');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [enabled, readActualScreen]);
 
   // Who's-Playing "Turn off screen": the button already turned the backlight

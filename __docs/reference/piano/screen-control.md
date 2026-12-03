@@ -6,7 +6,7 @@ Who turns the piano tablet's backlight on and off, and how a manual hold works.
 
 | Writer | Where | Does |
 |---|---|---|
-| Browser screensaver | `frontend/src/modules/Piano/PianoKiosk/usePianoScreensaverHooks.js` | Wakes on MIDI/touch, sleeps after `screensaver.timeoutMinutes` idle or during quiet hours. Calls `GET /api/v1/device/:id/screen/{on,off}`. |
+| Browser screensaver | `__app_modules/learning/piano/browser/PianoKiosk/usePianoScreensaverHooks.js` | Wakes on MIDI/touch, sleeps after `screensaver.timeoutMinutes` idle or during quiet hours. Calls `GET /api/v1/device/:id/screen/{on,off}`. |
 | Manual "Turn off screen" | `usePianoScreenOff.js` → `useScreenControl.js` | FKB JS bridge `turnScreenOff()`, then `POST …/screen/suppress-wake` to open an **off hold**. |
 | Physical piano button | `DeviceScreenControlService.toggle` / `setOverride` | Toggles the panel; ON opens an **on hold** (`button.onHoldMinutes`). |
 | MIDI wake (backend) | `PianoMidiWakeService` | Pokes FKB `screenOn` on a note, unless an off hold is live. Relays the hold deadline to the bridge APK's on-device waker. |
@@ -34,7 +34,10 @@ The screensaver is page-internal automation with no visible control, so it uses 
 
 - **Override reads are ordered against writes.** Every override write (the touch-release `DELETE`) and every override `GET` poll takes a local monotonic sequence number when it starts. A poll's answer applies only if no write started after the poll did. A touch release followed by a late poll answer therefore cannot re-arm the hold it just released.
 - **On/off is an intent.** While a command is in flight, a newer request is queued (one slot, newest wins) and sent when the first settles. A queued target equal to the confirmed state is skipped. So a wake during an in-flight off is sent after it.
-- **The believed state is read, not assumed.** `screenOnRef` is seeded on mount from `GET /api/v1/device/:id` (`content.screenOn`, the live device status). It is not re-read on the poll: that GET makes a live Fully Kiosk call, and the server holds no last-known `screenOn` to return from the override GET. A read that started before the latest on/off command never overrides it.
+- **The believed state is read, not assumed.** `screenOnRef` is read from `GET /api/v1/device/:id` (`content.screenOn`, the live device status) at three moments only: on mount (the seed), before each wake, and once when the page comes back to `visibilitychange` → visible. It is never re-read on the 15 s poll: that GET makes a live Fully Kiosk call, and the server holds no last-known `screenOn` to return from the override GET. Each read logs `piano.screen-reconcile {source: mount|wake|visible, screenOn, ok}`.
+  - **Before a wake.** A wake (`screen/on`) is sent only after the read. A read showing the panel already on skips the wake and corrects the belief to on (`piano.screen-wake-skipped`). A read that fails, answers without a boolean `screenOn`, or has not answered within **1500 ms** (`SCREEN_READ_TIMEOUT_MS`) counts as failed, and the wake goes out anyway: a read never blocks a wake. A Turn off screen press during the read cancels the wake. Sleeps (`screen/off`) are sent without a read.
+  - **Back to visible.** One read, which only corrects the belief. It sends nothing itself; the idle poll and the wake paths then act on the corrected state as usual. The listener is removed on unmount.
+  - **Holds win.** A mount or visible read that shows the panel on while a manual off hold is live (the local cooldown or a server `off` hold) leaves the believed off in place (`piano.screen-reconcile-held`). Reads never clear a hold. A read that started before the latest on/off command never overrides it.
 - **On and off failures back off** 1, 2, 4, then 8 s (cap 8); a success resets. Requests inside the backoff are dropped, and the next note after it retries.
 
 ## Diagnosing "the screen keeps turning off"
