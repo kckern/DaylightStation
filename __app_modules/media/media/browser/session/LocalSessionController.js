@@ -17,7 +17,7 @@ import { pickNextQueueItem } from "./advancement.js";
 import { isContainerInput, expandContainerInput } from "./containerExpansion.js";
 import mediaLog from "../logging/mediaLog.js";
 import { seekToLiveEdge } from "../../../../../__capabilities/playback/browser/media/liveEdge.js";
-import { withInitiation, withCurrentInitiation } from "../../../../../__capabilities/playback/browser/player/lib/playContextFields.js";
+import { withInitiation, withCurrentInitiation } from "../../../../../__capabilities/playback/browser/play-context.mjs";
 import { createItemActionOwner } from "../actions/itemActionOwner.js";
 import { createLocalSessionControls } from "./localSessionControls.js";
 import { normalizePlaybackQuality, playbackQualityChange } from '@shared-contracts/media/playbackQuality.mjs';

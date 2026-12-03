@@ -1,3 +1,5 @@
+import { DayLocation } from './DayLocation.jsx';
+import { useLifeUsername } from '../../hooks/useLifeUser.js';
 import { useLogActivity } from './shared/useLogActivity.js';
 import { LogReadRegion } from './shared/LogReadRegion.jsx';
 import { LogTimeline } from "./LogTimeline.jsx";
@@ -13,11 +15,14 @@ import { formatDate } from "../../lib/format.js";
  * @param {string[]} [props.categories]
  */
 export function LogDayDetail({ date, username, categories }) {
+  const member = useLifeUsername();
+  const locationOwner = username || member;
   const read = useLogActivity({ date, username, categories });
 
   return (
     <LogReadRegion read={read}>
       <LifePage title={formatDate(date)}>
+        <DayLocation key={`${locationOwner}:${date}`} username={locationOwner} date={date} />
         <LogTimeline summaries={read.summaries} sources={read.sources} />
       </LifePage>
     </LogReadRegion>

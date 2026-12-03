@@ -1,3 +1,4 @@
+import { createLocationHistory } from './5_composition/integrations/locationHistory.mjs';
 import { JoplinAdapter } from '#adapters/joplin/JoplinAdapter.mjs';
 import { resolveNotesConfig } from '#adapters/joplin/notesConfig.mjs';
 import { createNotesRouter } from './4_api/v1/routers/notes.mjs';
@@ -40,8 +41,7 @@ import {createMediaPlayLedger} from "../../__app_modules/media/media/server/comp
 import {createMediaJobsRuntime} from "../../__app_modules/media/media/server/composition/jobs-runtime.mjs";
 import {createMediaMemoryValidator} from "../../__app_modules/media/media/server/composition/memory-validation.mjs";
 import { createMediaApiRuntime, mountHouseholdPlaylists } from "../../__app_modules/media/media/server/composition/api-runtime.mjs";
-import { createHomelineLease } from "../../__app_modules/household/homeline/server/composition.mjs";
-import { YamlHomelineVolumeHoldStore } from "../../__app_modules/household/homeline/server/adapters/YamlHomelineVolumeHoldStore.mjs";
+import { createHomelineLease, createHomelineVolumeHoldStore } from "../../__app_modules/household/homeline/server/composition.mjs";
 import { createAmbientScheduler } from "../../__app_modules/household/screens/server/ambient-runtime.mjs";
 import { createNutribotDestinationResolver } from "../../__app_modules/wellness/nutribot/server/composition/destinations.mjs";
 import { createHealthMentionsApi, createHealthScanRuntime, createHealthNutritionLookup, startHealthScaleObservation, registerHealthMaintenance } from "../../__app_modules/wellness/health/server/composition/app-runtime.mjs";
@@ -1481,7 +1481,20 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   // Lifeplan domain
   // Triage is built much later in boot; the coach's handle resolves it at call time.
   let triageRuntime = null;
+  const locationHistory = createLocationHistory({
+    httpClient: axios,
+    getUserAuth: (service, username) => configService.getUserAuth(service, username),
+    load: (username, source) => dataService.user.readStrict(`lifelog/${source}`, username),
+    save: (username, source, data) => {
+      if (!dataService.user.writeAtomic(`lifelog/${source}`, data, username)) {
+        throw new Error('Could not save location history');
+      }
+    },
+    timezoneFor: username => userService.getProfile(username)?.timezone || configService.getHouseholdTimezone() || 'UTC',
+  });
   const lifeplanResult = bootstrapLifeplan({
+    readLocationHistory: locationHistory.readLocationHistory,
+    readSavedWaypoints: locationHistory.readSavedWaypoints,
     triage: { run: (input) => (triageRuntime ? triageRuntime.pass.run(input) : Promise.resolve({ skipped: 'not_ready' })) },
     dataPath: path.join(dataBasePath, 'users'),
     aggregator: lifelogServices.lifelogAggregator,
@@ -1828,7 +1841,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   };
 
   const harvesterServices = createHarvesterServices({
-    io: harvesterIo,
+    locationHistory,    io: harvesterIo,
     httpClient: axios,
     configService,
     dataService, // Required for YamlWeatherDatastore (sharedStore)
@@ -2923,7 +2936,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     callControl: { hasActive: hasActiveCall, forceEnd: forceEndCall },
     logger: rootLogger.child({ module: 'device-api' }),
   });
-  callLeaseService = createHomelineLease({ deviceService: deviceServices.deviceService, wakeAndLoadService, volumeService: deviceFleetService, volumeHoldStore: new YamlHomelineVolumeHoldStore({ configService }), logger: rootLogger.child({ module: 'homeline-lease' }), clock: { now: () => Date.now() }, scheduler: new NodeApplicationScheduler() });
+  callLeaseService = createHomelineLease({ deviceService: deviceServices.deviceService, wakeAndLoadService, volumeService: deviceFleetService, volumeHoldStore: createHomelineVolumeHoldStore({ configService }), logger: rootLogger.child({ module: 'homeline-lease' }), clock: { now: () => Date.now() }, scheduler: new NodeApplicationScheduler() });
   setCallLeaseAuthority(callLeaseService);
 
   // ==========================================================================

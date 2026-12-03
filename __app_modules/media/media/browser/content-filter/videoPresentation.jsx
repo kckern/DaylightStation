@@ -9,8 +9,7 @@ import { filterSummary, isProvisional, bumperStartWindowSec } from './filterSumm
 import { useBumper } from './useBumper.js';
 import { previewStore, useTimingDrafts } from './preview/previewStore.js';
 import { useSurroundOverride } from "../../../../../__capabilities/playback/browser/surround-override.mjs";
-import { getDeviceFilterStore } from '../../../../../__capabilities/playback/browser/sessions/deviceFilterState.js';
-import { playableContentId } from '../../../../../__capabilities/playback/browser/sessions/playerSessionBridge.js';
+import { getDeviceFilterStore, playableContentId } from '../../../../../__capabilities/playback/browser/sessions.mjs';
 import { useClipStage } from './preview/useClipStage.jsx';
 
 /** A Set that reports every change (the unfiltered-peek ids). */

@@ -73,7 +73,7 @@ export class SchoolDayReadPrefetch {
     index, reads = [], liveStudyDay, schedule = (run) => { Promise.resolve().then(run); },
     logger = console, now = () => Date.now(),
     sweepEveryMs = DEFAULT_SWEEP_EVERY_MS, refreshAheadMs = DEFAULT_REFRESH_AHEAD_MS,
-    timers = { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (handle) => clearInterval(handle) },
+    timers = null,
   } = {}) {
     if (typeof index?.onInvalidate !== 'function') throw new Error('SchoolDayReadPrefetch requires a day-read index');
     if (typeof liveStudyDay !== 'function') throw new Error('SchoolDayReadPrefetch requires liveStudyDay');
@@ -91,7 +91,7 @@ export class SchoolDayReadPrefetch {
   /** Start listening to the index. Idempotent; returns `stop`. */
   start() {
     this.#unsubscribe ??= this.#index.onInvalidate((change) => this.#onInvalidate(change));
-    if (this.#sweepEveryMs && !this.#sweepTimer && typeof this.#index.dueForRefresh === 'function') {
+    if (this.#timers && this.#sweepEveryMs && !this.#sweepTimer && typeof this.#index.dueForRefresh === 'function') {
       this.#sweepTimer = this.#timers.setInterval(() => this.sweep(), this.#sweepEveryMs);
       this.#sweepTimer?.unref?.(); // never holds the process open
     }

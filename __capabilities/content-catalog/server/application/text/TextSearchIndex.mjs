@@ -24,15 +24,12 @@
 import { TextIndex, foldWords } from '../../domain/text/TextIndex.mjs';
 import { textKindOf } from '../../domain/text/textIds.mjs';
 
-/** Resolves on the next turn of the event loop, after pending I/O callbacks. */
-const yieldToLoop = () => new Promise(resolve => setImmediate(resolve));
-
 /**
  * `fn` over `items`, at most `limit` at once, answers in input order, each worker
  * yielding to the event loop before every item (the adapters' boundedMap, kept here so
  * the application layer imports no adapter).
  */
-async function mapBounded(items, fn, { limit }) {
+async function mapBounded(items, fn, { limit, yieldToLoop }) {
   const out = new Array(items.length);
   let next = 0;
   const worker = async () => {
@@ -68,6 +65,8 @@ export class TextSearchIndex {
   #logger;
   #now;
   #checkEveryMs;
+  #yieldToLoop;
+  #heapUsed;
   /** @type {TextIndex|null} */
   #index = null;
   #signature = null;
@@ -82,13 +81,20 @@ export class TextSearchIndex {
    * @param {object} [deps.logger]
    * @param {() => number} [deps.now] - wall clock in ms (for the change check)
    * @param {number} [deps.checkEveryMs]
+   * @param {() => Promise<void>} [deps.yieldToLoop] - yield before document work
+   * @param {() => number} [deps.heapUsed] - heap usage in bytes for build metrics
    */
-  constructor({ registry, logger = null, now = Date.now, checkEveryMs = CHECK_EVERY_MS } = {}) {
+  constructor({
+    registry, logger = null, now = Date.now, checkEveryMs = CHECK_EVERY_MS,
+    yieldToLoop = async () => {}, heapUsed = () => 0,
+  } = {}) {
     if (!registry?.get) throw new TypeError('TextSearchIndex requires registry');
     this.#registry = registry;
     this.#logger = logger;
     this.#now = now;
     this.#checkEveryMs = checkEveryMs;
+    this.#yieldToLoop = yieldToLoop;
+    this.#heapUsed = heapUsed;
   }
 
   /** Whether an index has been built. */
@@ -161,7 +167,7 @@ export class TextSearchIndex {
 
   async #build() {
     const started = performance.now();
-    const heapBefore = process.memoryUsage().heapUsed;
+    const heapBefore = this.#heapUsed();
     const signature = await this.#currentSignature();
     const index = new TextIndex();
     const collections = { scripture: 0, talk: 0, hymn: 0, poem: 0 };
@@ -178,7 +184,7 @@ export class TextSearchIndex {
         const chunk = docs.slice(start, start + CHUNK);
         const loaded = await mapBounded(chunk, async (doc) => {
           try { return await doc.load(); } catch { failed += 1; return null; }
-        }, { limit: DOC_READS });
+        }, { limit: DOC_READS, yieldToLoop: this.#yieldToLoop });
         for (let i = 0; i < chunk.length; i += 1) {
           const blocks = loaded[i];
           if (!Array.isArray(blocks)) continue;
@@ -192,7 +198,7 @@ export class TextSearchIndex {
             added = true;
           });
           if (added && kind in collections) collections[kind] += 1;
-          await yieldToLoop();
+          await this.#yieldToLoop();
         }
       }
     }
@@ -211,7 +217,7 @@ export class TextSearchIndex {
       this.#logger?.warn?.('text.index.kept-previous', { kind, docs: docs.size });
     }
     const ms = Math.round(performance.now() - started);
-    const bytes = Math.max(0, process.memoryUsage().heapUsed - heapBefore);
+    const bytes = Math.max(0, this.#heapUsed() - heapBefore);
     const stats = { collections, entries: index.size, docs: index.docs, words: index.words, ms, bytes, failed };
     if (!index.size) {
       this.#logger?.warn?.('text.index.empty', { ms, failed });

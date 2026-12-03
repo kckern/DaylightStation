@@ -17,7 +17,10 @@
  *    line (the filter worker cannot write the data volume; the app records them); without it
  *    the caller's ledger (the CLI ledger) is used.
  */
-import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync } from 'fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  appendTextFile, ensureDir, fileExists, readTextFromPath, writeFileExclusive,
+} from '../../../../../__backend/src/0_system/utils/FileIO.mjs';
 import path from 'path';
 import yaml from 'js-yaml';
 import {
@@ -46,10 +49,10 @@ const UNFETCHED_TEXT = 'Plex did not hand over its subtitles; nothing was read.'
 
 /** A ledger `{ record(entry) }` that appends one JSON line per entry (`ts` first, as the app's ledger writes). */
 export function fileUsageLedger(file, now = () => new Date()) {
-  mkdirSync(path.dirname(file), { recursive: true });
+  ensureDir(path.dirname(file));
   return {
     record(entry) {
-      appendFileSync(file, `${JSON.stringify({ ts: now().toISOString(), ...entry })}\n`);
+      appendTextFile(file, `${JSON.stringify({ ts: now().toISOString(), ...entry })}\n`);
     },
   };
 }
@@ -113,7 +116,7 @@ export async function runSubtitles({
   const contentId = `plex:${key}`;
   const write = args.includes('--write');
   const edlPath = path.join(mediaFilterDir, 'edl', `${key}.edl.yml`);
-  if (write && existsSync(edlPath)) throw new Error(GAINED_EDL_TEXT);
+  if (write && fileExists(edlPath)) throw new Error(GAINED_EDL_TEXT);
 
   // The gateway first: with no decision model nothing is fetched.
   let gateway = decisionGateway;
@@ -162,17 +165,17 @@ export async function runSubtitles({
   let wordList = null;
   if (wordPass) {
     const p = path.join(dataFilterDir, 'bad-words.yml');
-    const doc = existsSync(p) ? yaml.load(readFileSync(p, 'utf8')) : null;
+    const doc = fileExists(p) ? yaml.load(readTextFromPath(p)) : null;
     if (!doc?.words) throw new Error(`No word list at ${p}`);
     wordList = compileWordList(doc);
   }
   const passPath = path.join(dataFilterDir, 'subtitle-pass.yml');
-  const config = passConfig(existsSync(passPath) ? yaml.load(readFileSync(passPath, 'utf8')) : null);
+  const config = passConfig(fileExists(passPath) ? yaml.load(readTextFromPath(passPath)) : null);
 
   const logger = {
     debug() {}, info: (e, d) => log(e, d), warn: (e, d) => log(e, d), error: (e, d) => log(e, d),
   };
-  const pass = new SubtitleCuePass({ decisionGateway: gateway, config, logger, ...(sleep ? { sleep } : {}) });
+  const pass = new SubtitleCuePass({ decisionGateway: gateway, config, logger, sleep: sleep ?? delay });
   const result = await pass.run({
     contentId, title: meta.title ?? null, lines, wordList, wordPass,
     onProgress: ({ done, total }) => print(`Read ${done}/${total} stretches`),
@@ -196,13 +199,17 @@ export async function runSubtitles({
   let written = false;
   if (write) {
     // The film may have gained a cue list while Jev read: never write over it.
-    if (existsSync(edlPath)) throw new Error(GAINED_EDL_TEXT);
-    mkdirSync(path.dirname(edlPath), { recursive: true });
-    writeFileSync(edlPath, yaml.dump(edl, { lineWidth: 140 }));
+    try {
+      writeFileExclusive(edlPath, yaml.dump(edl, { lineWidth: 140 }));
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new Error(GAINED_EDL_TEXT);
+      throw error;
+    }
     const overridePath = path.join(dataFilterDir, 'overrides', `${key}.yml`);
-    if (!existsSync(overridePath)) {
-      mkdirSync(path.dirname(overridePath), { recursive: true });
-      writeFileSync(overridePath, yaml.dump({ contentId }));
+    try {
+      writeFileExclusive(overridePath, yaml.dump({ contentId }));
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
     }
     written = true;
     log('content-filter.subtitles.written', { contentId, source: edl.source, cues: edl.cues.length, edlPath });

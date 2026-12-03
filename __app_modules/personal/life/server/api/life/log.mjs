@@ -64,6 +64,21 @@ export default function createLogRouter(config) {
     }
   });
 
+  router.get('/:username/:date/location', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const { username, date } = req.params;
+    if (!req.user?.sub) return res.status(401).json({ error: 'Sign in to view location history' });
+    if (req.user.sub !== username) return res.status(403).json({ error: 'Location history is private' });
+    try {
+      const outcome = await lifeApi.dayLocation(username, date);
+      if (outcome.kind === 'invalid_date') return res.status(400).json({ error: 'Invalid date' });
+      if (outcome.kind === 'unconfigured') return res.status(404).json({ error: 'Location history unavailable' });
+      return res.json(outcome.value);
+    } catch {
+      return sendInternalError(res, { error: 'Location history unavailable' });
+    }
+  });
+
   // GET /:username/:date — single day
   router.get('/:username/:date', async (req, res) => {
     try {

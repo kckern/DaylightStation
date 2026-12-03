@@ -38,7 +38,7 @@ function useScreenAction(action,handler){
 }
 let _logger;
 import { withLoopAlias } from './loopAlias.js';
-import { withCurrentInitiation } from '../../../../../__capabilities/playback/browser/player/lib/playContextFields.js';
+import { withCurrentInitiation } from '../../../../../__capabilities/playback/browser/play-context.mjs';
 function logger() {
   if (!_logger) _logger = getLogger().child({ component: 'ScreenActionHandler' });
   return _logger;

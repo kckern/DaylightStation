@@ -89,10 +89,10 @@ export class SubtitleCuePass {
    * @param {Object|null} deps.decisionGateway - IDecisionGateway (Jev); absent or unconfigured = no-model
    * @param {Object} [deps.config] - pass knobs (`passConfig` fills any that are missing)
    * @param {Object} [deps.logger]
-   * @param {(ms: number) => Promise<void>} [deps.sleep] - wait before a retry
+   * @param {(ms: number) => Promise<void>} deps.sleep - wait before a retry
    */
   constructor({ decisionGateway = null, config = SUBTITLE_PASS_DEFAULTS, logger = NOOP_LOGGER,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+    sleep } = {}) {
     const usable = decisionGateway && decisionGateway.isConfigured?.() !== false ? decisionGateway : null;
     this.#gateway = usable && typeof usable.scoped === 'function' ? usable.scoped({ ...SUBTITLE_USAGE_TAGS }) : usable;
     this.#config = passConfig(config);

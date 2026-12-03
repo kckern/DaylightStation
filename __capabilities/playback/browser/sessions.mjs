@@ -9,3 +9,6 @@ export { createPlaybackStallWatch } from "./sessions/playbackStallWatch.js";
 export { useRegistryPlaybackState } from "./sessions/useRegistryPlaybackState.js";
 export { useDeviceAudience, getDeviceAudienceStore, createAudienceStore, audienceKey } from "./sessions/deviceAudience.js";
 
+
+export { getDeviceFilterStore } from './sessions/deviceFilterState.js';
+export { playableContentId } from './sessions/playerSessionBridge.js';

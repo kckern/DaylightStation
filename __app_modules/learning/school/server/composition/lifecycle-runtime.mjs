@@ -551,14 +551,11 @@ try {
   if (process.env.DAYLIGHT_SCHOOL_ROLLOVER_PROFILE === 'on') {
     const { scheduleAtStudyDayBoundary } = await import("./studyDayBoundaryScheduler.mjs");
     const { createRolloverProfiler } = await import("./rolloverProfiler.mjs");
-    const fsp = await import("node:fs/promises");
+    const { writeRolloverProfile } = await import("../adapters/persistence/RolloverProfileWriter.mjs");
     const { Session } = await import("node:inspector/promises");
     const profiler = createRolloverProfiler({
       openSession: async () => { const session = new Session(); session.connect(); return session; },
-      writeFile: async (file, body) => {
-        await fsp.mkdir(path.dirname(file), { recursive: true });
-        await fsp.writeFile(file, body);
-      },
+      writeFile: writeRolloverProfile,
       mediaDir: configService.getMediaDir(),
       logger: schoolLifecycleLogger,
     });
@@ -602,6 +599,7 @@ try {
       ].filter(Boolean),
       // Past the publisher's turn, before the Portal's request can arrive.
       schedule: (run) => { setImmediate(run); },
+      timers: { setInterval, clearInterval },
       // Watched answers near the 30-minute backstop are refreshed in the
       // background, one learner at a time, so the board never reads one cold.
       // Off with DAYLIGHT_SCHOOL_DAY_READ_REFRESH=off.

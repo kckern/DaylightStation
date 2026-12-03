@@ -43,7 +43,7 @@ import { createNoOpNotificationService } from '#adapters/integrations/noops.mjs'
  */
 export function bootstrapLifeplan(deps) {
   const { dataPath, aggregator, notificationService, userService, listHouseholdUsers, defaultUsername, timezone, clock, logger,
-    decisionGateway = null, lifeEventSignals = {}, triage = null } = deps;
+    decisionGateway = null, lifeEventSignals = {}, triage = null, readLocationHistory, readSavedWaypoints } = deps;
 
   // Validate the household timezone at the composition seam (the domain has no
   // logger; CadenceService itself falls back to UTC on an invalid zone).
@@ -156,6 +156,9 @@ export function bootstrapLifeplan(deps) {
     listHouseholdUsers,
     defaultUsername,
     lifePlanOperations,
+    readLocationHistory,
+    readSavedWaypoints,
+    timezone,
   });
 
   // Router config exposes application capabilities and presentation functions,

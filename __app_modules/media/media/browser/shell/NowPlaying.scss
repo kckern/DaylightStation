@@ -312,7 +312,7 @@ $np-amber-ink: $on-accent;
   &[data-intent='sent'],
   &[data-intent='pending'],
   &[data-intent='catching-up'] {
-    .np-seek-elapsed { animation: np-seek-held 1.6s steps(1, end) infinite; }
+    .np-seek-elapsed { animation: np-seek-held var(--ds-motion-sweep) steps(1, end) infinite; }
   }
 
   // Lost: the intent drawn greyed (solid grey, no translucency).
@@ -323,7 +323,7 @@ $np-amber-ink: $on-accent;
   }
 }
 
-@keyframes np-seek-held {
+@include keyframes(np-seek-held) {
   0% { color: var(--mantine-color-dark-1); }
   50% { color: var(--media-text, var(--mantine-color-dark-0)); }
 }

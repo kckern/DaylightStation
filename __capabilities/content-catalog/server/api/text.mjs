@@ -1,4 +1,5 @@
 import express from 'express';
+import { sendInternalError } from '#api/utils/internalError.mjs';
 import { splatPath } from '#api/utils/wildcard.mjs';
 
 const TEXT_CACHE_CONTROL = 'private, max-age=3600';
@@ -79,7 +80,7 @@ export function createTextRouter({ textService, textBrowse = null, logger = {} }
       return res.status(404).json({ error: 'not_found' });
     } catch (err) {
       logger.warn?.('text.item.failed', { source, id: localId, error: String(err?.message ?? err) });
-      return res.status(500).json({ error: 'failed' });
+      return sendInternalError(res, { error: 'failed' });
     }
   });
 
@@ -102,7 +103,7 @@ export function createTextRouter({ textService, textBrowse = null, logger = {} }
       return res.status(404).json({ error: 'not_found' });
     } catch (err) {
       logger.warn?.('text.anchor.failed', { source, id: localId, error: String(err?.message ?? err) });
-      return res.status(500).json({ error: 'failed' });
+      return sendInternalError(res, { error: 'failed' });
     }
   });
 
@@ -116,7 +117,7 @@ export function createTextRouter({ textService, textBrowse = null, logger = {} }
       return res.status(404).json({ error: 'not_found' });
     } catch (err) {
       logger.warn?.('text.browse.failed', { path: browsePath, error: String(err?.message ?? err) });
-      return res.status(500).json({ error: 'failed' });
+      return sendInternalError(res, { error: 'failed' });
     }
   });
 

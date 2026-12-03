@@ -12,7 +12,7 @@
 //    both reason about the band, never about a global upNext count.
 
 import { normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
-import { withInitiation } from "../../../../../__capabilities/playback/browser/player/lib/playContextFields.js";
+import { withInitiation } from "../../../../../__capabilities/playback/browser/play-context.mjs";
 
 function uid() {
   try {

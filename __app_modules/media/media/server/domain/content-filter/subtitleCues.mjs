@@ -25,7 +25,7 @@ const PRECISION = 'srt-line';
 /** A cue list read from subtitles, rough (its source) or refined (its clock). */
 export const isSubtitlesFilm = (edl) => edl?.source === SUBTITLES_SOURCE || edl?.timebase?.clock === SUBTITLES_SOURCE;
 
-/** The pass's knobs; `household/content-filter/subtitle-pass.yml` may override any of them. */
+/** Defaults for options supplied by the subtitle pass caller. */
 export const SUBTITLE_PASS_DEFAULTS = Object.freeze({
   linesPerBatch: 12, overlap: 2, maxBatches: 150, maxLinesPerBatch: 40,
   minPresent: 0.6, minConfidence: 0.75, maxWordChecks: 300,

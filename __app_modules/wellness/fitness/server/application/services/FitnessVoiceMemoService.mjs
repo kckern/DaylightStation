@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { sha256Bytes } from '#system/utils/sha256.mjs';
 import {
   ARTIFACT_STATES, classifyTranscriptionFailure, applyFailure, MAX_ATTEMPTS,
 } from "../../domain/services/voiceMemoArtifactLifecycle.mjs";
@@ -147,7 +147,7 @@ export class FitnessVoiceMemoService {
    */
   #recentDuplicate(householdId, sessionId, buffer) {
     if (!sessionId || !buffer?.length || typeof this.artifacts.list !== 'function') return null;
-    const checksum = `sha256:${createHash('sha256').update(buffer).digest('hex')}`;
+    const checksum = `sha256:${sha256Bytes(buffer)}`;
     const since = this.clock.now() - DUPLICATE_WINDOW_MS;
     try {
       return this.artifacts.list(householdId, { sessionId })

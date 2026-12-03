@@ -1,3 +1,4 @@
+import { YamlHomelineVolumeHoldStore } from './adapters/YamlHomelineVolumeHoldStore.mjs';
 import { CallLeaseService } from './application/CallLeaseService.mjs';
 import { CallVolumeHold } from './application/CallVolumeHold.mjs';
 import { SecureHomelineIdentityIssuer } from './adapters/SecureHomelineIdentityIssuer.mjs';
@@ -21,4 +22,8 @@ export function createHomelineLease({ deviceService, wakeAndLoadService, volumeS
   void volumeHold?.restoreLeftovers();
   return new CallLeaseService({ deviceService, wakeAndLoadService, logger, clock, scheduler, volumeHold,
     identityIssuer: new SecureHomelineIdentityIssuer() });
+}
+
+export function createHomelineVolumeHoldStore({ configService }) {
+  return new YamlHomelineVolumeHoldStore({ configService });
 }

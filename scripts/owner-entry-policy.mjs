@@ -1,5 +1,11 @@
 /** Reviewed build-time visibility and executable server layer; no discovery. */
 export const OWNER_ENTRY_POLICY = Object.freeze({
+  '__app_modules/personal/notes/browser/NotesApp.jsx': null,
+  '__app_modules/media/media/cli/contentfilter/rehearsal.mjs': null,
+  '__app_modules/media/media/server/composition/occasions-job.mjs': 'composition',
+  '__capabilities/home-control/server/application/ReadHomeAssistantEntity.mjs': 'application',
+  '__capabilities/content-catalog/server/domain/text/textIds.mjs': 'domain',
+  '__capabilities/content-catalog/server/domain/services/subtitleWebVtt.mjs': 'domain',
   '__app_modules/household/agenda/cli/agenda.cli.mjs': null,
   '__capabilities/content-catalog/server/list-artwork.mjs': 'adapters',
   '__capabilities/screen-host/portable/appIds.mjs': null,
@@ -387,6 +393,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__app_modules/personal/life/browser/kiosk.mjs': null,
   '__capabilities/agent-runtime/server/composition.mjs': 'composition',
   '__app_modules/personal/life/server/composition.mjs': 'composition',
+  '__app_modules/personal/life/server/application/ports/LocationHistoryReader.mjs': 'application',
   '__app_modules/personal/life/server/agent-registration.mjs': 'composition',
   '__app_modules/personal/life/server/maintenance.mjs': 'composition',
   '__app_modules/media/media/server/agent-registration.mjs': 'composition',
@@ -735,6 +742,7 @@ export const OWNER_ENTRY_POLICY = Object.freeze({
   '__app_modules/learning/piano/browser/learning.mjs': null,
   '__capabilities/playback/browser/public.mjs': null,
   '__capabilities/playback/browser/sessions.mjs': null,
+  '__capabilities/playback/browser/play-context.mjs': null,
   '__capabilities/playback/browser/contracts.mjs': null,
   '__capabilities/playback/browser/controller.mjs': null,
   '__capabilities/playback/browser/readalong.mjs': null,

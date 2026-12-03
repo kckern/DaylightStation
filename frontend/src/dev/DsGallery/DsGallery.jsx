@@ -14,8 +14,7 @@ import {
   Toast, ToastRegion, Skeleton, TouchButton, SubmitButton, PlaybackFrame,
   TopMoreList, TopMoreMenu, BootSurface,
 } from '../../lib/ui/index.js';
-import { PlayerHeldCard } from '../../../../__capabilities/playback/browser/player/components/PlayerHeldCard.jsx';
-import { heldRecoveryModel } from '../../../../__capabilities/playback/browser/player/lib/heldRecoveryModel.js';
+import { PlayerHeldCard, heldRecoveryModel } from '../../../../__capabilities/playback/browser/public.mjs';
 
 const tabs = [
   { id: 'controls', label: 'Controls', icon: <IconAdjustments aria-hidden="true" /> },

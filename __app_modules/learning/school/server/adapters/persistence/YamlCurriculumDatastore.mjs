@@ -37,11 +37,10 @@
  */
 import path from 'path';
 import { createHash } from 'node:crypto';
-import { promises as fsp } from 'node:fs';
 import yaml from 'js-yaml';
 import {
   fileExists, fileSignature, getFileStatsAsync, listYamlFiles, loadYamlSafe, readBinaryFromPathAsync,
-  readDirectory, readTextFromPath, readTextFromPathAsync, resolveYamlPath,
+  readDirectory, readDirectoryAsync, readTextFromPath, readTextFromPathAsync, resolveYamlPath,
 } from '#system/utils/FileIO.mjs';
 import { ICurriculumCatalog } from "../../application/ports/ICurriculumCatalog.mjs";
 import { SUBJECT_IDS } from "../../domain/curriculum/unitValidation.mjs";
@@ -109,7 +108,7 @@ export class YamlCurriculumDatastore extends ICurriculumCatalog {
     };
     const walk = async (dir) => {
       let dirents;
-      try { dirents = await limited(() => fsp.readdir(dir, { withFileTypes: true })); } catch (err) {
+      try { dirents = await limited(() => readDirectoryAsync(dir, { withFileTypes: true })); } catch (err) {
         if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return;
         throw err;
       }
@@ -120,7 +119,7 @@ export class YamlCurriculumDatastore extends ICurriculumCatalog {
         const isDir = d.isDirectory();
         if (!isDir && !d.isFile() && !d.isSymbolicLink()) return;
         let st;
-        try { st = await limited(() => fsp.stat(full)); } catch (err) {
+        try { st = await limited(() => getFileStatsAsync(full)); } catch (err) {
           if (err?.code === 'ENOENT') return; // vanished mid-walk; the next walk sees the change
           throw err;
         }

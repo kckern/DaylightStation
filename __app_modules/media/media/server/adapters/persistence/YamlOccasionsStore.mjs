@@ -12,9 +12,8 @@
  * parsed file is kept per household and read again only when its modification
  * time changes.
  */
-import fs from 'fs';
 import path from 'path';
-import { resolveYamlPathStrict } from '#system/utils/FileIO.mjs';
+import { fileMtimeMs, resolveYamlPathStrict } from '#system/utils/FileIO.mjs';
 import { readHouseholdYamlFile, writeHouseholdYamlFile } from './HouseholdYamlFile.mjs';
 
 function iso(value) {
@@ -38,7 +37,7 @@ export class YamlOccasionsStore {
   async load(householdId) {
     const base = this._path(householdId);
     const file = resolveYamlPathStrict(base);
-    const mtimeMs = file ? fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null : null;
+    const mtimeMs = file ? fileMtimeMs(file) : null;
     const key = householdId ?? '';
     const cached = this.#cache.get(key);
     if (cached && cached.file === file && cached.mtimeMs === mtimeMs) return cached.doc;

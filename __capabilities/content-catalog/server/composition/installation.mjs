@@ -8,6 +8,8 @@ import { ScriptureResolver } from "../adapters/providers/readalong/resolvers/scr
 import { ListAdapter } from "../adapters/providers/list/ListAdapter.mjs";
 import { YamlSequenceStore } from "../adapters/persistence/YamlSequenceStore.mjs";
 import path from "node:path";
+import { memoryUsage } from "node:process";
+import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { ImmichAdapter } from "../adapters/providers/gallery/immich/ImmichAdapter.mjs";
 import { AudiobookshelfAdapter } from "../adapters/providers/readable/audiobookshelf/AudiobookshelfAdapter.mjs";
 import { SingalongAdapter } from "../adapters/providers/singalong/SingalongAdapter.mjs";
@@ -254,7 +256,12 @@ export function registerTextCatalogSources(registry, config, mediaProgressMemory
         registry,
         mediaProgressMemory,
         logger: textLogger,
-        textIndex: new TextSearchIndex({ registry, logger: textLogger }),
+        textIndex: new TextSearchIndex({
+          registry,
+          logger: textLogger,
+          yieldToLoop,
+          heapUsed: () => memoryUsage().heapUsed,
+        }),
       }),
       { category: textManifest.capability, provider: textManifest.provider }
     );

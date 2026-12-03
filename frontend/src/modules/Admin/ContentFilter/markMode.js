@@ -1,5 +1,5 @@
 import { timecode } from './ReviewList.jsx';
-import { PREVIEW_LEAD_SEC } from '../../../../../__app_modules/media/media/browser/content-filter/preview/previewStore.js';
+import { PREVIEW_LEAD_SEC } from '../../../../../__app_modules/media/media/browser/content-filter/adminWorkspace.mjs';
 
 /**
  * What I and O will do at the playhead (owner, 2026-12-01: "whenever it's playing on a space that is
