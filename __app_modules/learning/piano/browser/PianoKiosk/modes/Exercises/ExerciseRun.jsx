@@ -294,18 +294,18 @@ const askEventsOf = (instance, snapshot) => (instance ? instance.events : (snaps
 const HINT_PROGRESS = new Set(['onset_complete', 'offbeat', 'span_complete', 'attempt_complete', 'miss', 'integrity_error']);
 const HINT_ENDED = new Set(['complete', 'terminated']);
 
-/**
- * Once a wrong key reveals the answer it stays revealed until the answer is played
- * (owner, 2026-12-01). Hands moving — a lifted key, part of a chord held, a wrong
- * chord still down — is not progress and keeps the hint. Drawing only: nothing
- * here touches scoring.
- */
 /** A tally number for its chip: three digits' room, `999+` beyond (the chip never changes width). */
 export function tallyCount(n) {
   const value = Number(n) || 0;
   return value > 999 ? '999+' : String(value);
 }
 
+/**
+ * Once a wrong key reveals the answer it stays revealed until the answer is played
+ * (owner, 2026-12-01). Hands moving — a lifted key, part of a chord held, a wrong
+ * chord still down — is not progress and keeps the hint. Drawing only: nothing
+ * here touches scoring.
+ */
 export function nextLastWrong(previous, event) {
   if (event?.type === 'wrong') return wrongEventState(event);
   if (!previous) return null;
