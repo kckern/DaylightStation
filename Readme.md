@@ -6,6 +6,8 @@ Watch something from your media library on the TV and put a family photo album o
 
 Daylight Station has apps for media, wellness, learning, personal life, household routines, money, and games. It runs on your server and reaches the places you use it, from a phone or browser to a wall kiosk, a TV, and even paper.
 
+![Two ways Daylight Station connects a household. A configured media server supplies playback on the TV. School completion can unlock a game on the piano kiosk under household rules.](__docs/assets/household-os.svg)
+
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Docker Pulls](https://img.shields.io/docker/pulls/kckern/daylight-station)
 
@@ -27,9 +29,9 @@ Daylight Station has apps for media, wellness, learning, personal life, househol
 
 **A routine can carry across apps.** School knows when today's work is complete. The piano kiosk and workout games can use that fact to decide what opens for each learner under your household's rules. Fitness can publish weekly activity progress for the School agenda. [State Gates](__docs/reference/state-gates/README.md) is the shared capability that makes this possible.
 
-**The screen or device depends on the activity.** Use a phone to check your day, a wall kiosk for the family agenda, or a TV with Playback Hub for playback. A thermal printer can put a briefing on paper. An optical mark recognition (OMR) reader can bring a marked worksheet back into School. ESP-based relays can bring sensors and physical controls into a setup, and heart-rate and cadence sensors can feed workout displays. Start with the surfaces that fit your home.
+**The screen or device depends on the activity.** Use a phone to check your day, a wall kiosk for the family agenda, or a TV with a playback appliance (Playback Hub). A thermal printer can put a briefing on paper. An optical mark recognition (OMR) reader can bring a marked worksheet back into School. Hardware relays (such as ESP-based relays) can bring sensors and physical controls into a setup, and heart-rate and cadence sensors can feed workout displays. Start with the surfaces that fit your home.
 
-**The services you run keep doing their jobs.** Plex can serve your media library, Immich your photos, and Home Assistant your devices. Daylight Station can bring those into its apps and screens. Other integrations bring in activity history. With GeoPulse configured, for example, Life can show the day's movement and places visited alongside your activity log.
+**The services you run keep doing their jobs.** Daylight Station brings your media server (Plex), photo library (Immich), and home automation hub (Home Assistant) into its apps and screens. A location history service (GeoPulse) can supply Life with the day's movement and places visited alongside your activity log.
 
 ## Run it
 

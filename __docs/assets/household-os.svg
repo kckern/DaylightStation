@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="284" viewBox="0 0 720 284" role="img" aria-labelledby="title description">
+  <title id="title">Two ways Daylight Station connects a household</title>
+  <desc id="description">A configured media server supplies Daylight Station Media for playback on a living-room TV. Separately, completing School satisfies a household rule in State Gates and makes an allowed game available on the piano kiosk.</desc>
+  <style>
+    svg { font-family: system-ui, sans-serif; }
+    .background { fill: #f7f9fc; }
+    .card { fill: #fff; stroke: #c5d1df; stroke-width: 1.5; }
+    .platform { fill: #e5f0fd; stroke: #7296c2; }
+    .title { fill: #17324d; font-size: 19px; font-weight: 650; }
+    .step { fill: #17324d; font-size: 17px; font-weight: 650; text-anchor: middle; }
+    .detail { fill: #53697d; font-size: 15px; font-weight: 400; }
+    .arrow { fill: none; stroke: #526c88; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    @media (prefers-color-scheme: dark) {
+      .background { fill: #141d29; }
+      .card { fill: #202d3d; stroke: #4e6580; }
+      .platform { fill: #243d58; stroke: #7097c3; }
+      .title, .step { fill: #edf4ff; }
+      .detail { fill: #bdcce0; }
+      .arrow { stroke: #a9bed7; }
+    }
+  </style>
+  <rect class="background" width="720" height="284" rx="18"/>
+  <text class="title" x="24" y="35">Use the services you already run</text>
+  <rect class="card" x="24" y="50" width="196" height="70" rx="10"/>
+  <rect class="card platform" x="262" y="50" width="196" height="70" rx="10"/>
+  <rect class="card" x="500" y="50" width="196" height="70" rx="10"/>
+  <text class="step" x="122" y="81">Media server<tspan class="detail" x="122" dy="22">(Plex, Jellyfin)</tspan></text>
+  <text class="step" x="360" y="81">Daylight Station<tspan class="detail" x="360" dy="22">Media</tspan></text>
+  <text class="step" x="598" y="91">Living-room TV</text>
+  <path class="arrow" d="M230 85h22m-6-6 6 6-6 6m222-6h22m-6-6 6 6-6 6"/>
+  <text class="detail" x="24" y="143">Plex is the current media-server integration.</text>
+  <text class="title" x="24" y="184">Let your household apps work together</text>
+  <rect class="card" x="24" y="199" width="196" height="62" rx="10"/>
+  <rect class="card platform" x="262" y="199" width="196" height="62" rx="10"/>
+  <rect class="card" x="500" y="199" width="196" height="62" rx="10"/>
+  <text class="step" x="122" y="236">School day complete</text>
+  <text class="step" x="360" y="226">Household rule is met<tspan class="detail" x="360" dy="21">State Gates</tspan></text>
+  <text class="step" x="598" y="226">Game unlocks<tspan class="detail" x="598" dy="21">Piano kiosk</tspan></text>
+  <path class="arrow" d="M230 230h22m-6-6 6 6-6 6m222-6h22m-6-6 6 6-6 6"/>
+</svg>
