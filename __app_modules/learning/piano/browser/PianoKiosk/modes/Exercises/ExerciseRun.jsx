@@ -52,6 +52,7 @@ import CountUpOverlay from '../SheetMusic/CountUpOverlay.jsx';
 import { beatLoopPosition, BEAT_LOOP_LEAD_MS } from './beatLoop.js';
 import { rhythmNotes, rhythmScoreVerdicts, toRhythmExpectation } from './rhythmOnly.js';
 import useRunDemonstration from './useRunDemonstration.js';
+import { withoutEchoes } from '../../midiEchoLedger.js';
 import { isRisingEdge } from '../SheetMusic/pedalEdge.js';
 import { exerciseCountInPlan, countdownPresentation, countUpPresentation, askPace, countInSentence } from '../SheetMusic/countIn.js';
 import { detectEntryShift, lateEntryWaitUntil, entryShiftSentence, entryShiftReason, missedCue, missedCueDueAt } from '../../../performance/entryShift.js';
@@ -561,7 +562,13 @@ const NO_KEYS = Object.freeze([]);
 export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, hideNotation = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, holdCaption = null, onUnavailable }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-exercise-run' }), []);
   const { currentUser } = usePianoUser();
-  const { activeNotes: pressedNotes } = usePianoMidiNotes();
+  const { activeNotes: pianoNotes } = usePianoMidiNotes();
+  // The piano's echo of a note a demonstration sent it is not the child (midiEchoLedger.js): taken out HERE, where the
+  // run takes its keys, so it never ends a Listen, arms, counts in or is graded. Each note-on is judged once.
+  const echoVerdictsRef = useRef(new Map());
+  const pressedNotes = useMemo(() => withoutEchoes(pianoNotes, echoVerdictsRef.current, {
+    onDrop: (echo) => logger.sampled('piano.learn.echo-dropped', echo, { maxPerMinute: 20, aggregate: true }),
+  }), [pianoNotes, logger]);
   // The rhythm rung reads any key as one pitch (see rhythmOnly.js); every other run sees the keys as played.
   const activeNotes = useMemo(() => (rhythmOnly ? rhythmNotes(pressedNotes) : pressedNotes), [rhythmOnly, pressedNotes]);
   const { connected, subscribeRaw } = usePianoMidi();

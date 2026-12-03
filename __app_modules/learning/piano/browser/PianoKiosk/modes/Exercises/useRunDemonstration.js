@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildNoteTimeline, buildStepTimeline, buildTempoMap } from '../../../../../../../__capabilities/music-notation/browser/scoreTimeline.js';
 import { useScoreTransport } from '../../score/useScoreTransport.js';
 import { usePianoMidi } from '../../PianoMidiContext.jsx';
+import { noteSent } from '../../midiEchoLedger.js';
 
 /** Silence before the first note, so the cursor is on it before it sounds. */
 export const DEMO_LEAD_MS = 400;
@@ -54,7 +55,8 @@ export default function useRunDemonstration({ expectation, active, playing = tru
       sent.current = true;
       if (event.type === 'note_on') {
         outstanding.current.set(event.note, [...(outstanding.current.get(event.note) ?? []), at]);
-        sendNoteAt?.(event.note, event.velocity ?? 80, at);
+        // The piano echoes what it is sent back to MIDI in: the run must know this note-on is ours (midiEchoLedger.js).
+        if (sendNoteAt?.(event.note, event.velocity ?? 80, at)) noteSent(event.note, Date.now());
       } else {
         const left = (outstanding.current.get(event.note) ?? []).slice(1);
         if (left.length) outstanding.current.set(event.note, left); else outstanding.current.delete(event.note);

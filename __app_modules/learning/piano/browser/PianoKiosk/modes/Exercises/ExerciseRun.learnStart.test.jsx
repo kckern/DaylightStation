@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ExerciseRun, { CLICK_PREROLL_MS, MAX_CUE_RESTARTS } from './ExerciseRun.jsx';
 import fourBars from './__fixtures__/fourBars.musicxml?raw';
+import { clearSentNotes } from '../../midiEchoLedger.js';
 
 /**
  * PART A OF THE LEARN TIMING SPEC (2026-11-20), on the real engine path: a cued
@@ -38,7 +39,9 @@ const h = vi.hoisted(() => ({
   record: vi.fn(),
   createAttempt: vi.fn(),
   prepareExercise: vi.fn(),
-  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), sampled: vi.fn() },
+  /** The demonstration's note-on sender; null = no piano to send to (no notes leave, none echo). */
+  sendNoteAt: null,
   text: vi.fn(),
   steps: null,
   /** Reproduce the placeholder state: OSMD threw, no layout is ever published. */
@@ -72,7 +75,7 @@ const fourBarSteps = () => [60, 62, 64, 65, 67, 69, 71, 72].map((midi, index) =>
 
 vi.mock('../../../../../../../frontend/src/lib/logging/Logger.js', () => ({ default: () => ({ child: () => h.log }) }));
 vi.mock('../../PianoMidiContext.jsx', () => ({
-  usePianoMidi: () => ({ connected: true, subscribeRaw: h.subscribeRaw }),
+  usePianoMidi: () => ({ connected: true, subscribeRaw: h.subscribeRaw, sendNoteAt: h.sendNoteAt }),
   usePianoMidiNotes: () => ({ activeNotes: h.activeNotes }),
 }));
 vi.mock('../../PianoUserContext.jsx', () => ({ usePianoUser: () => ({ currentUser: 'learner4' }) }));
@@ -199,6 +202,8 @@ beforeEach(() => {
   document.body.innerHTML = '';
   h.raw.clear();
   h.activeNotes = new Map();
+  h.sendNoteAt = null;
+  clearSentNotes();
   h.steps = fourBarSteps();
   h.engraveFails = false;
   h.measureMap = null;
@@ -468,6 +473,59 @@ describe('a cued Learn passage arms safely around its own notes and controls', (
       advance(1000);
       expect(current.onPassed).toHaveBeenCalledTimes(1);
       expect(current.onFailed).not.toHaveBeenCalled();
+    });
+
+    describe('the piano\'s echo of the Listen is not the child (2026-12-02)', () => {
+      // The piano sends every note we play back to MIDI in ~0.5 s later. All three auto-listens on record were stopped
+      // by the echo of their own first note, and the take graded the demonstration's echoed notes.
+      const freeTake = async () => {
+        const practiceRequirement = { mode: 'free', rubric: { id: 'learn-passage-v1', version: '1', criteria: { completeness: 1, cleanliness: 1 } } };
+        current = props({ practiceMode: 'free', practiceRequirement, armSettleMs: 500 });
+        view = render(<ExerciseRun {...current} />);
+        await screen.findByText(/Play the first note to begin/);
+        vi.useFakeTimers({ now: Date.now() });
+        advance(600);
+      };
+      /** Advance until the demonstration hands the piano its first note (64); the time it left. */
+      const firstNoteSent = () => {
+        for (let i = 0; i < 20 && !h.sendNoteAt.mock.calls.length; i += 1) advance(50);
+        expect(h.sendNoteAt.mock.calls[0][0]).toBe(64);
+        return Date.now();
+      };
+
+      it('cued: the echo of the coach\'s first note does not stop it or count in; a real key of another pitch does', async () => {
+        h.sendNoteAt = vi.fn(() => true);
+        await mount({ armSettleMs: 500 });
+        advance(600);
+        const onKey = vi.fn(() => ended());
+        coachListen(onKey);
+        const sentAt = firstNoteSent();
+        advance(sentAt + 500 - Date.now());
+        strike(64); // the piano's echo
+        expect(onKey).not.toHaveBeenCalled();
+        expect(events('piano.exercise-countdown-started')).toHaveLength(0);
+        expect(events('piano.exercise-armed')).toHaveLength(0);
+        expect(h.log.sampled).toHaveBeenCalledWith('piano.learn.echo-dropped', { pitch: 64, msSinceSent: 500 }, { maxPerMinute: 20, aggregate: true });
+        const pressedAt = Date.now();
+        strike(62); // the child
+        expect(onKey).toHaveBeenCalledTimes(1);
+        expect(events('piano.exercise-countdown-started')).toEqual([expect.objectContaining({ reason: 'arming-key', downbeat: true })]);
+        expect(events('piano.exercise-armed').at(-1)).toMatchObject({ at: pressedAt });
+      });
+
+      it('free, the child\'s own Listen: an echo after it ends and past the settle wait starts no take', async () => {
+        h.sendNoteAt = vi.fn(() => true);
+        await freeTake();
+        act(() => { current = { ...current, demonstration: { playing: true } }; rerender(); });
+        const sentAt = firstNoteSent();
+        ended();
+        advance(sentAt + 1100 - Date.now()); // past the 500 ms settle wait, inside the echo window
+        strike(64);
+        expect(run()).not.toHaveAttribute('data-phase', 'running');
+        expect(events('piano.exercise-input-ignored').filter((e) => e.reason === 'listen-settle')).toHaveLength(0);
+        strike(64); // the child's own key, its send already spent
+        expect(run()).toHaveAttribute('data-phase', 'running');
+      });
     });
 
     it('a Listen without onKey (the child\'s own) still ignores keys and keeps the settle wait', async () => {

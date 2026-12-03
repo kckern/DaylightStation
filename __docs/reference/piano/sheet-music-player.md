@@ -638,6 +638,19 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
   chose keeps playing under their keys (children play along with it) and keeps the settle rule above. The flag
   is the kiosk's: it is stripped before a selection or a take is sent to the coach. Logs:
   `piano.learn.control` `listen` with `auto: true`, and `piano.learn.listen` `auto: true`.
+- **The piano's echo of a Listen is never the child's key** (2026-12-02). The piano sends every note it is
+  sent back to MIDI in, ~0.5-0.7 s later; all three listen-first plays on record were stopped by the echo
+  of their own first note, and the take graded the demonstration's echoed notes. Every note-on a
+  demonstration hands the piano is kept as `{ pitch, sentAt }` (`midiEchoLedger.js` `noteSent`, called from
+  `useRunDemonstration` when the send is accepted; one ledger per page, so it outlives a take's remount).
+  `ExerciseRun` takes the echoes out where it takes its keys (`withoutEchoes`), so every consumer behind it
+  (the Listen's `onKey`, arming, the count-in, the onset log, grading, the drawn keyboard) shares one
+  filter: an incoming note-on of the same pitch within `ECHO_WINDOW_MS` (1200) after an unconsumed send
+  consumes that one send and is dropped, its note-off with it. One send absorbs at most one echo; sends
+  older than the window expire; a key of another pitch is never dropped, and a real key of the same pitch
+  inside the window is (the accepted cost: the child's next key counts). It covers the child's own Listen
+  too, whose last notes' echoes can land after the 500 ms settle wait. Log: `piano.learn.echo-dropped`
+  (sampled, 20 a minute, aggregated) with `pitch`, `msSinceSent`.
 - **Every touch in a drill is logged** (`piano.learn.touch`, one capture-phase listener on the `LearnLab`
   root): `label` (the touched control's accessible name or text), `zone` (`result`, `prompt`, `status-line`,
   `rail`, `keyboard`, `score`, `settings`, `other`), `control`, `pointer`, `phase` (ready, countdown,
@@ -645,7 +658,9 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
   context. A drill is meant to run from the piano; these lines are how to find each junction that still
   sends a child to the glass. Until 2026-11-29 the result card's buttons logged nothing of their own.
   Each touch also says who made it (`learnTouch.js`): `source` (`finger` for touch, `pen`, `mouse`,
-  `synthetic` when the event is not trusted, else `unknown-device`), `trusted`, `pointerId`, `primary`,
+  `synthetic` when the event is not trusted, `bridge-pulse` for a trusted event with no pointer type and a
+  0x0 contact (the piano bridge's TouchPulser keep-awake micro-swipe, at x≈2, y≈3 on the toolbar, ~33 ms
+  after a note-on), else `unknown-device`), `trusted`, `pointerId`, `primary`,
   `width`/`height`/`pressure` (contact size), `x`/`y`, `targetTag`/`targetClass`, and `msSinceNote` (ms since
   the last piano key-down, null if none yet). `piano.learn.touch-summary` (info) is told once per take cycle (the take plus
   its result card), when the next take starts, on abandon, or when the lab closes: `take` (the one that
