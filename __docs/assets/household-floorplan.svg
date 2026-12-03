@@ -9,6 +9,7 @@
   <defs><style>.room{font-weight:700;font-size:23px;fill:#314964}.label{font-size:16px;fill:#23394e}.wall{fill:none;stroke:#536d87;stroke-width:5;stroke-linecap:square}.door{fill:none;stroke:#a5b1be;stroke-width:1.6}.wire,.radio{fill:none;stroke:#b65835;stroke-width:2.5}.radio{stroke-dasharray:6 4}</style>
 <g id="screen" stroke="#314964" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="-24" y="-16" width="48" height="29" rx="2" fill="#365b86"/><path d="M-19 -11H19V8H-19Z" fill="#adc8da"/><path d="M0 13v6m-10 1h20"/></g>
 <g id="printer" stroke="#314964" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M-14 -8v-11h28v11" fill="#fff9e8"/><rect x="-21" y="-8" width="42" height="24" rx="4" fill="#89a2ac"/><path d="M-13 7h26v14h-26z" fill="#fff9e8"/><path d="M-8 12H8m-16 4H5"/></g>
+<g id="receipt-printer" stroke="#314964" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="-19" y="-14" width="38" height="28" rx="5" fill="#556e83"/><path d="M-13 -5h26" stroke="#25384c" stroke-width="4"/><path d="M-10 -4h20v24l-3-2-4 2-3-2-3 2-4-2-3 2z" fill="#fff9e8"/><path d="M-6 2H6m-12 5H4m-10 5H6" stroke="#819ab0" stroke-width="1.5"/><circle cx="12" cy="-9" r="1" fill="#fff5d5" stroke="none"/></g>
 <g id="hub" stroke="#314964" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="-17" y="-12" width="34" height="24" rx="5" fill="#556e83"/><path d="M-11 5H0m3 0h5" stroke="#fff5d5"/></g>
 <g id="speaker" stroke="#314964" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="-11" y="-19" width="22" height="38" rx="5" fill="#738f86"/><circle cy="6" r="6" fill="#314964"/><circle cy="-8" r="3" fill="#f2e8ce"/></g>
 <g id="tablet" stroke="#314964" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="-19" y="-14" width="38" height="28" rx="4" fill="#536b82"/><rect x="-14" y="-10" width="28" height="20" rx="1" fill="#bdd4d7"/></g>
@@ -76,7 +77,7 @@
 <text x="278" y="306" text-anchor="middle" class="label">MIDI piano</text>
 <use xlink:href="#tablet" transform="translate(465 250)"/>
 <text x="465" y="287" text-anchor="middle" class="label">Kiosk</text>
-<use xlink:href="#printer" transform="translate(550 250)"/>
+<use xlink:href="#receipt-printer" transform="translate(550 247)"/>
 <text x="550" y="287" text-anchor="middle" class="label">Thermal printer</text>
 <path d="M686 249h60v69h-54 M650 318h-91" class="wire"/>
 <use xlink:href="#reader" transform="translate(663 249)"/>
