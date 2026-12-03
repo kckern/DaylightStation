@@ -69,7 +69,11 @@ whichever control started it. Each record is one attempt at one screen, keyed
   it. A start that cannot be confirmed reads "It may not have started on
   <screen>" with Steer it and Try again, and stays until dismissed; a newer one
   for the same screen replaces it, and it clears itself when that screen reports
-  the same item playing.
+  the same item playing. The phase only moves forward (`cast/dispatchReducer.js`,
+  Starting → Sent → may not have started → failed / not sent → Playing): a step
+  that arrives late (the watchdog's timeout after the screen was already seen
+  playing, a failure after the confirmation) is kept in the steps but cannot
+  take a confirmed row back; "may not have started" still becomes Playing.
 - **Still starting after the Undo window:** a far start that is still waking or
   loading offers Stop (that screen's Stop, which keeps its queue), so a mis-sent
   cold wake can be aborted from the sending device.
@@ -183,8 +187,31 @@ send, words })`; adopting another control is that call plus its tolerance.
   offline, or its ack never came while it was: the intent greyed, "Can't reach
   Office · trying"; the timeout waits for contact), *Contradicted* (for 4 s: the
   actual, with plain words: "Office didn't move to 8:56", "Office didn't change
-  speed"), *Changed elsewhere* ("Changed by …", for a later control with a note
-  naming its origin).
+  speed"), *Changed elsewhere* (for 4 s: the actual, with "Changed by <who>").
+- **Changed elsewhere.** A screen writes a note (`snapshot.controls.notes`:
+  `{ id, kind, origin, count, at, label, putBack }`, screen-host
+  `screenSessionControls.js`) for each remote command that paused, stopped,
+  replaced or moved its playback. The store (`createIntentStore`'s
+  `elsewhere: elsewhereNotes` and `selfIds`, wired by PeekProvider and a
+  controller's own store) reads them on every report: a note ends an open
+  intent with "Changed by <who>" when it is new since the intent opened, came
+  from another device (its `origin.id` is not this device's command origin),
+  was made after the command applied (its `at` against the ack's `appliedAt`,
+  both the screen's clock; with no stamps, first seen here after the ack; a
+  note before the ack waits for it), and the report does not already show what
+  was asked (then the report closes it quietly). The who is the note's own:
+  the name in its label ("Paused by the TV remote" → "Changed by the TV
+  remote"; the screen has already turned a raw id into a name or "another
+  device"), else its origin's name, else "someone else". A note does not say
+  which control it changed, so each kind maps to the controls it can only have
+  changed (`NOTE_CONTROLS` in `peek/intentControls.js`): *paused* →
+  play/pause; *stopped* and *moved* → play/pause, the item and the queue;
+  *replaced* → those and Stop; *Shown briefly* → none. So a queue replaced by
+  another sender during an open queue edit reads "Changed by Kitchen tablet",
+  not "Office didn't take that change". Limits: a queue move or remove, a
+  volume, a toggle, a seek, or anything pressed on the screen itself (its own
+  remote or keyboard) writes no note, so those still end on the report
+  (contradicted, or closed when it matches).
 - **Stamp.** The screen's ack carries `appliedAt` (`peek/ackRouter.js` keeps it)
   and each report its own `ts` (the fleet store keeps it as `reportedAt`, with
   `replayed` for a server replay); both are on the screen's clock. A report
@@ -244,7 +271,18 @@ send, words })`; adopting another control is that call plus its tolerance.
     the card drops its transport buttons, the handle goes (handleStop.js), and
     a stop the screen did not carry out brings them back with "Office didn't
     stop". A play or pause ends an open stop quietly, and a stop an open
-    play/pause.
+    play/pause. The handle says the stop first ("Stopping Office…" while it
+    shows, then "Office didn't stop").
+  - **Move to…** (`shell/MoveToMenu.jsx`, `cast/screenMove.js`): once the
+    source's claim is OK, the source gets a `stop` intent (`showSourceStopping`),
+    so its handle, Remote and card read "Stopping Kitchen…" until its own
+    report says it stopped, or "Kitchen didn't stop" after 15 s. The claim has
+    already stopped the source (`transport stop`, intent `move`, so the people
+    there see "Moved by …"), so the intent's send is a no-op ack: no second
+    stop and no second note. Nothing opens when the source already reports
+    stopped by the time the claim answers, or when the claim is refused (the
+    move's own outcome says the source kept playing). Logged as
+    `screen-move.source-stopping`.
   - **The music behind a slideshow**, its play/pause (`music`, from
     `snapshot.controls.musicBehind.state`).
   - **Volume** (`volume`, 0–100 from `snapshot.config.volume`; met within ±2)

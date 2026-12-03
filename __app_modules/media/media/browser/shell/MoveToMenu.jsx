@@ -13,6 +13,7 @@ import { deviceName, deviceLocation } from "../fleet/deviceDisplay.js";
 import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { ClientIdentityContext } from "../identity/ClientIdentityProvider.jsx";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
+import { PeekContext } from "../peek/PeekContext.js";
 import { moveScreenPlayback, moveFailureReason } from "../cast/screenMove.js";
 import { canPlayOn } from "../habits/playDestination.js";
 import { rankScreens, SCREEN_TOP_N } from "../fleet/screenRanking.js";
@@ -43,6 +44,8 @@ export function MoveToMenu({ sourceId, available = true, title = null, captureLo
   const localController = useContext(LocalSessionContext)?.controller ?? null;
   const identity = useContext(ClientIdentityContext);
   const outcomes = useContext(DispatchContext);
+  // The source shows it stopping on every surface once the claim is OK (M35).
+  const intentStore = useContext(PeekContext)?.intents ?? null;
   const [moving, setMoving] = useState(false);
   // What plays there decides where it can go (no film to a speaker) and which
   // screens come first (the one this browser uses for that kind of thing).
@@ -73,7 +76,7 @@ export function MoveToMenu({ sourceId, available = true, title = null, captureLo
       targetId: destinationId, targetName: destinationName, command: { sourceId, sourceName },
     }) ?? null;
     const result = await moveScreenPlayback({
-      sourceId, destinationId, fleetStore: store, localController,
+      sourceId, destinationId, fleetStore: store, localController, intentStore,
       origin: originId ? { kind: 'device', id: originId, ...(identity?.displayName ? { name: String(identity.displayName).slice(0, 80) } : {}) } : null,
     });
     setMoving(false);

@@ -103,13 +103,34 @@ function supersedeUnconfirmed(byId, { attemptId, targetId }) {
   }
 }
 
+// The phase only moves forward (M32): a step that arrives late (a watchdog
+// timeout after the screen was already seen playing, a failure after the
+// confirmation) is recorded in `steps`, but cannot take the phase back.
+// `unconfirmed` may still become `confirmed` (the screen reported it after
+// all), and a failure after `sent` is a later phase, not a regression.
+const PHASE_RANK = Object.freeze({ running: 0, sent: 1, unconfirmed: 2, failed: 3, 'not-sent': 3, confirmed: 4 });
+// The fields that decide the phase: kept from before when a patch would regress it.
+const RESOLUTION_FIELDS = ['status', 'outcome', 'playback', 'reason', 'error', 'failedStep', 'refusal', 'outcomeIdentity'];
+
+function holdPhase(prev, record) {
+  const before = PHASE_RANK[prev.phase];
+  const after = PHASE_RANK[record.phase];
+  if (before == null || after == null || after >= before) return record;
+  const held = { ...record };
+  for (const field of RESOLUTION_FIELDS) {
+    if (field in prev) held[field] = prev[field];
+    else delete held[field];
+  }
+  return withPhase(held);
+}
+
 function update(state, attemptId, patch, { targetId } = {}) {
   const prev = state.byId.get(attemptId);
   if (!prev) return state;
   // A late update must locate its exact {attemptId, targetId}.
   if (targetId != null && prev.targetId !== targetId) return state;
   const next = new Map(state.byId);
-  let record = withPhase({ ...prev, ...patch(prev), updatedAt: now() });
+  let record = holdPhase(prev, withPhase({ ...prev, ...patch(prev), updatedAt: now() }));
   // When it entered `sent` (a speaker start's 60 s count starts here), once.
   if (record.phase === 'sent' && prev.phase !== 'sent' && !record.sentAt) record = { ...record, sentAt: record.updatedAt };
   next.set(attemptId, record);

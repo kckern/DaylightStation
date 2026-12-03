@@ -139,3 +139,45 @@ describe('dispatchReducer — Add only (PLAY.10a, appliedAs)', () => {
     expect(state.byId.get('d2')).toMatchObject({ kind: 'add', operation: 'add', appliedAs: 'add' });
   });
 });
+
+describe('the dispatch phase is monotonic (M32)', () => {
+  const start = () => {
+    let state = reduceDispatch(initialDispatchState, { type: 'INITIATED', dispatchId: 'd1', deviceId: 'lr', contentId: 'plex:1', mode: 'play' });
+    state = reduceDispatch(state, { type: 'SUCCEEDED', dispatchId: 'd1' });
+    return reduceDispatch(state, { type: 'STEP', dispatchId: 'd1', step: 'playback', status: 'confirmed' });
+  };
+
+  it('a late watchdog step after confirmed doesn\'t regress the phase', () => {
+    let state = start();
+    expect(state.byId.get('d1').phase).toBe('confirmed');
+    state = reduceDispatch(state, { type: 'STEP', dispatchId: 'd1', step: 'playback', status: 'timeout' });
+    expect(state.byId.get('d1')).toMatchObject({ phase: 'confirmed', outcome: 'confirmed', playback: 'confirmed', reason: null });
+    // The step is still recorded (the history stays honest); only the phase holds.
+    expect(state.byId.get('d1').steps.map((s) => s.status)).toEqual(['confirmed', 'timeout']);
+  });
+
+  it('a late queue timeout or a late failure after confirmed doesn\'t regress it either', () => {
+    let state = start();
+    state = reduceDispatch(state, { type: 'STEP', dispatchId: 'd1', step: 'queue', status: 'timeout' });
+    expect(state.byId.get('d1').phase).toBe('confirmed');
+    state = reduceDispatch(state, { type: 'FAILED', dispatchId: 'd1', error: 'late' });
+    expect(state.byId.get('d1')).toMatchObject({ phase: 'confirmed', status: 'success' });
+  });
+
+  it('a late failure after sent still says it failed (a later phase, not a regression)', () => {
+    let state = reduceDispatch(initialDispatchState, { type: 'INITIATED', dispatchId: 'd1', deviceId: 'lr', contentId: 'plex:1', mode: 'play' });
+    state = reduceDispatch(state, { type: 'SUCCEEDED', dispatchId: 'd1' });
+    expect(state.byId.get('d1').phase).toBe('sent');
+    state = reduceDispatch(state, { type: 'FAILED', dispatchId: 'd1', error: 'boom' });
+    expect(state.byId.get('d1').phase).toBe('failed');
+  });
+
+  it('may-not-have-started still moves on to confirmed when the screen reports it', () => {
+    let state = reduceDispatch(initialDispatchState, { type: 'INITIATED', dispatchId: 'd1', deviceId: 'lr', contentId: 'plex:1', mode: 'play' });
+    state = reduceDispatch(state, { type: 'SUCCEEDED', dispatchId: 'd1' });
+    state = reduceDispatch(state, { type: 'STEP', dispatchId: 'd1', step: 'playback', status: 'timeout' });
+    expect(state.byId.get('d1').phase).toBe('unconfirmed');
+    state = reduceDispatch(state, { type: 'STEP', dispatchId: 'd1', step: 'playback', status: 'confirmed' });
+    expect(state.byId.get('d1').phase).toBe('confirmed');
+  });
+});

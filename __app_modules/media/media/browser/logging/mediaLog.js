@@ -166,6 +166,7 @@ export const mediaLog = {
   screenMoveInitiated:    info('screen-move.initiated'),
   screenMoveSucceeded:    info('screen-move.succeeded'),
   screenMoveFailed:       warn('screen-move.failed'),
+  screenMoveSourceStopping: info('screen-move.source-stopping'),
   // Player features (P2): tracks, Show briefly, music behind.
   playerFeature:          info('player-feature.command'),
   playerFeatureFailed:    warn('player-feature.failed'),

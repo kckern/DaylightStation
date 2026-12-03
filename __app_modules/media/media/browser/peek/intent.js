@@ -26,6 +26,11 @@
 //   refused ack, an ack that never came while the screen was reachable, or
 //   the timeout (TIMEOUT_MS, BUFFERING_TIMEOUT_MS while buffering).
 // - The newest intent replaces the older one silently.
+// - Changed elsewhere: a note on the screen (`controls.notes`, one per remote
+//   command that paused, stopped, replaced or moved it) from another device,
+//   new since the intent opened and made after the command applied, ends the
+//   gap with "Changed by <who>" (who from the note), unless the actual is
+//   what was asked. Which controls a note changed: intentControls.NOTE_CONTROLS.
 //
 // `createIntent` is pure (time passed in). `createIntentStore` owns the
 // machines per device and control, feeds them the fleet store's reports and
@@ -197,12 +202,31 @@ export function createIntent({
       if (at - gap.ackAt >= contradictAfterAckMs) contradict(at, 'differs', value);
     },
 
-    /** Someone else changed this control while the gap was open. */
-    changedElsewhere({ actual: value, origin = null, at }) {
+    /**
+     * Someone else changed this control while the gap was open. With no
+     * `stamp`/`seenAt` the caller has already judged it. With them (the
+     * store's notes), it counts only once the ack has arrived, for a change
+     * made after the command applied (`stamp`, the screen's clock, against
+     * the ack's `appliedAt`; else first seen here after the ack), and only
+     * when the actual is not what was asked (then the report closes it).
+     * Returns true when it ended the gap.
+     */
+    changedElsewhere({ actual: value, origin = null, at, stamp, seenAt, ctx = {} }) {
       actual = value;
-      if (!gap) return;
+      if (!gap) return false;
+      if (stamp !== undefined || seenAt !== undefined) {
+        if (gap.ackAt == null) return false;
+        const stampMs = toMs(stamp);
+        if (gap.appliedStamp != null && stampMs != null) {
+          if (stampMs < gap.appliedStamp) return false;
+        } else if (!(Number.isFinite(seenAt) && seenAt >= gap.ackAt)) {
+          return false;
+        }
+        if (matches(value, gap.target, { ...ctx, elapsedMs: elapsed(at) })) return false;
+      }
       emit('closed', { target: gap.target, actual: value, ms: at - gap.openedAt, outcome: 'changed-elsewhere', origin });
       showActual('changed-elsewhere', at, { origin });
+      return true;
     },
 
     /** Drop everything (a new item). No words. */
@@ -264,6 +288,10 @@ const IDLE_VIEW = Object.freeze({ phase: 'idle', state: 'idle', target: null, ac
  * @param {object} opts.fleetStore      - reports come from here
  * @param {(deviceId:string) => string} [opts.nameOf] - the screen's name, for words
  * @param {(event:object) => void} [opts.log] - `{ type, deviceId, control, target, actual, ms, … }`
+ * @param {(snap:object) => Array<{ key:string, controls:string[], origin:object, at:string|null }>} [opts.elsewhere]
+ *   - the snapshot's notes of changes made by remote commands
+ *   (intentControls.elsewhereNotes), for Changed elsewhere
+ * @param {() => string[]} [opts.selfIds] - this device's origin ids: its own notes never count
  */
 export function createIntentStore({
   fleetStore,
@@ -273,14 +301,16 @@ export function createIntentStore({
   setIntervalFn = setInterval,
   clearIntervalFn = clearInterval,
   tickMs = INTENT_TICK_MS,
+  elsewhere = null,
+  selfIds = () => [],
 } = {}) {
-  const devices = new Map(); // deviceId -> { controls: Map<control, slot>, listeners: Set, detach }
+  const devices = new Map(); // deviceId -> { controls: Map<control, slot>, listeners: Set, detach, noteSeen }
   let ticker = null;
 
   const device = (deviceId) => {
     let d = devices.get(deviceId);
     if (!d) {
-      d = { controls: new Map(), listeners: new Set(), detach: null };
+      d = { controls: new Map(), listeners: new Set(), detach: null, noteSeen: new Map() };
       devices.set(deviceId, d);
     }
     return d;
@@ -329,16 +359,52 @@ export function createIntentStore({
 
   const reachable = (entry) => !!entry && !entry.isStale && !entry.offline;
 
+  // Changed elsewhere: the screen's notes, each remembered with when it was
+  // first seen here. A note counts for a control's intent when it is new
+  // since the intent opened (not in the slot's baseline), names that control
+  // and came from another device; the machine then judges its order against
+  // the command's ack.
+  const notesOf = (d, snap, at) => {
+    if (typeof elsewhere !== 'function' || !snap) return [];
+    let notes;
+    try { notes = elsewhere(snap) ?? []; } catch { return []; }
+    for (const note of notes) if (!d.noteSeen.has(note.key)) d.noteSeen.set(note.key, at);
+    if (d.noteSeen.size > 50) {
+      const live = new Set(notes.map((n) => n.key));
+      for (const key of d.noteSeen.keys()) if (!live.has(key)) d.noteSeen.delete(key);
+    }
+    return notes;
+  };
+  const isSelf = (origin) => {
+    const id = origin?.id;
+    if (typeof id !== 'string' || !id) return false;
+    let mine = [];
+    try { mine = selfIds() ?? []; } catch { /* none */ }
+    return mine.includes(id);
+  };
+  const judgeElsewhere = (d, slot, control, notes, value, at, snap) => {
+    for (const note of notes) {
+      if (!note.controls?.includes(control) || slot.baseline?.has(note.key) || isSelf(note.origin)) continue;
+      const ended = slot.machine.changedElsewhere({
+        actual: value, origin: note.origin ?? null, at, stamp: note.at ?? null,
+        seenAt: d.noteSeen.get(note.key) ?? at, ctx: slot.spec.ctx?.(snap) ?? {},
+      });
+      if (ended) return;
+    }
+  };
+
   const feed = (deviceId, entry) => {
     const d = devices.get(deviceId);
     if (!d) return;
     const at = nowFn();
     const snap = entry?.snapshot ?? null;
     const ok = reachable(entry);
-    for (const slot of d.controls.values()) {
+    const notes = ok && entry?.replayed !== true ? notesOf(d, snap, at) : [];
+    for (const [control, slot] of d.controls) {
       slot.machine.connection(ok, at);
       if (!ok || !snap) continue;
       const value = slot.spec.read(snap);
+      if (notes.length) judgeElsewhere(d, slot, control, notes, value, at, snap);
       slot.machine.report({
         actual: value,
         at,
@@ -390,6 +456,8 @@ export function createIntentStore({
       const at = nowFn();
       const snap = fleetStore?.getEntry?.(deviceId)?.snapshot ?? null;
       if (snap) slot.machine.report({ actual: spec.read(snap), at, replay: true }); // seed the actual only
+      // The notes already there were made before this intent: never "Changed by".
+      slot.baseline = new Set(notesOf(devices.get(deviceId), snap, at).map((n) => n.key));
       const token = slot.machine.open(spec.value, at);
       refresh(deviceId, at);
       startTicker();

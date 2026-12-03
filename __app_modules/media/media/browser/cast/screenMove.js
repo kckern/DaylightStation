@@ -10,6 +10,14 @@
 // The snapshot is the source's last published state (§9.2) with its spot
 // carried forward by the time since it was heard, so the destination picks
 // up at the same moment.
+//
+// Once the claim is OK the source gets a `stop` intent in the per-device
+// intent store (peek/intent.js), so every surface showing it (its handle,
+// Peek, the fleet) reads "Stopping <screen>…" until its own report says it
+// stopped, or "<screen> didn't stop" if it never does (M35). The claim has
+// already stopped it (`transport stop`, intent "move"), so the intent sends
+// nothing more: its send is a no-op ack. A second stop would be a second
+// command and a second note ("Stopped by …" after "Moved by …").
 import { DaylightAPI } from "../../../../../frontend/src/lib/api.mjs";
 import { createMoveRequest, executeMove } from "./movePlayback.js";
 import { createLocalMoveDestination } from './localMoveDestination.js';
@@ -17,6 +25,7 @@ import { createRemoteMoveDestination } from "./remoteMoveDestination.js";
 import { reportedSpot } from "./reportedSpot.js";
 import mediaLog from "../logging/mediaLog.js";
 import { isHubSpeaker, SPEAKER_CONNECT_TIMEOUT_MS } from "./speakerStart.js";
+import { CONTROL_SPECS } from "../peek/intentControls.js";
 
 const ACTIVE = new Set(['playing', 'paused', 'buffering']);
 
@@ -120,18 +129,41 @@ export function createScreenMoveDestination({ deviceId, fleetStore, http = Dayli
 }
 
 /**
+ * The source of a move, stopped by its claim: show it stopping on every
+ * surface until it reports so. Nothing opens when it already reports stopped
+ * (the claim answers after the screen stopped; its report can beat the HTTP
+ * reply). Returns true when an intent opened.
+ */
+export function showSourceStopping({ intentStore, sourceId, fleetStore }) {
+  if (typeof intentStore?.open !== 'function') return false;
+  const snap = fleetStore?.getEntry?.(sourceId)?.snapshot ?? null;
+  if (CONTROL_SPECS.stop.read(snap) === true) return false;
+  // A play/pause still open on the source is older than the move: it ends quietly.
+  intentStore.reset?.(sourceId, 'playState');
+  const opened = intentStore.open(sourceId, 'stop', {
+    ...CONTROL_SPECS.stop,
+    value: true,
+    // The claim already stopped it: acknowledge at once, send nothing.
+    send: () => Promise.resolve({ ok: true }),
+  });
+  Promise.resolve(opened).catch(() => {});
+  return true;
+}
+
+/**
  * @param {object} opts
  * @param {string} opts.sourceId         the screen playing now
  * @param {string} opts.destinationId    another screen's id, or 'local'
  * @param {object} opts.fleetStore
  * @param {object} [opts.localController]
  * @param {object} [opts.origin]         this device, for the source's note
+ * @param {object} [opts.intentStore]    the per-device intent store: the source shows it stopping
  * @returns {Promise<{ ok: boolean, status?, reason?, sourceStopped? , title? }>}
  */
 export async function moveScreenPlayback({
   sourceId, destinationId, fleetStore, localController = null, origin = null,
   http = DaylightAPI, operationId = uuid(), now = () => Date.now(),
-  destination: destinationOverride = null,
+  destination: destinationOverride = null, intentStore = null,
 }) {
   const entry = fleetStore?.getEntry?.(sourceId);
   const published = entry?.snapshot;
@@ -162,7 +194,10 @@ export async function moveScreenPlayback({
         const claimed = await http(`api/v1/device/${sourceId}/session/claim`, {
           commandId: `${operationId}:claim`, ...(origin ? { origin } : {}),
         }, 'POST');
-        return claimed?.ok === true ? { ok: true } : { ok: false, code: claimed?.code ?? 'claim-refused' };
+        if (claimed?.ok !== true) return { ok: false, code: claimed?.code ?? 'claim-refused' };
+        const stopping = showSourceStopping({ intentStore, sourceId, fleetStore });
+        mediaLog.screenMoveSourceStopping({ sourceId, operationId, intent: stopping });
+        return { ok: true };
       } catch (error) {
         return { ok: false, code: error?.message ?? 'claim-failed' };
       }

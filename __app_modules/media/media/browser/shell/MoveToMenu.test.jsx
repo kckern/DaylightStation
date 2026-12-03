@@ -9,6 +9,8 @@ import { LocalSessionContext } from "../session/LocalSessionContext.js";
 import { DispatchContext } from "../cast/DispatchProvider.jsx";
 import { createFleetStore } from "../fleet/fleetStore.js";
 import { createLocalSessionController } from "../session/LocalSessionController.js";
+import { PeekContext } from "../peek/PeekContext.js";
+import { createIntentStore } from "../peek/intent.js";
 
 const api = vi.fn(async () => ({ ok: true }));
 vi.mock("../../../../../frontend/src/lib/api.mjs", () => ({ DaylightAPI: (...args) => api(...args) }));
@@ -58,14 +60,17 @@ describe('MoveToMenu', () => {
     const recordLocal = vi.fn(() => 'a1');
     const resolveLocal = vi.fn();
     const navigateAfterMove = vi.fn();
+    const intents = createIntentStore({ fleetStore: store, setIntervalFn: () => 1, clearIntervalFn: () => {} });
     render(
       <MantineProvider>
         <FleetContext.Provider value={{ devices, store, identity: { deviceId: 'browser:me' } }}>
-          <LocalSessionContext.Provider value={{ controller: local }}>
-            <DispatchContext.Provider value={{ recordLocal, resolveLocal }}>
-              <MoveToMenu sourceId="kitchen" title="Hospital" captureLocalMoveNavigation={() => navigateAfterMove} />
-            </DispatchContext.Provider>
-          </LocalSessionContext.Provider>
+          <PeekContext.Provider value={{ intents }}>
+            <LocalSessionContext.Provider value={{ controller: local }}>
+              <DispatchContext.Provider value={{ recordLocal, resolveLocal }}>
+                <MoveToMenu sourceId="kitchen" title="Hospital" captureLocalMoveNavigation={() => navigateAfterMove} />
+              </DispatchContext.Provider>
+            </LocalSessionContext.Provider>
+          </PeekContext.Provider>
         </FleetContext.Provider>
       </MantineProvider>,
     );
@@ -84,6 +89,9 @@ describe('MoveToMenu', () => {
     expect(local.getSnapshot().currentItem.contentId).toBe('plex:1');
     expect(api).toHaveBeenCalledWith('api/v1/device/kitchen/session/claim', expect.objectContaining({ origin: { kind: 'device', id: 'browser:me' } }), 'POST');
     expect(navigateAfterMove).toHaveBeenCalledOnce();
+    // M35: the source shows it stopping (the claim stopped it; nothing more is sent).
+    expect(intents.view('kitchen', 'stop')).toMatchObject({ showIntent: true, value: true });
+    expect(api).toHaveBeenCalledTimes(1);
   });
 
   function renderMenu(house, playing) {

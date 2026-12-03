@@ -74,7 +74,9 @@ function usePlayStateView(deviceId, snapshot) {
   const item = useIntent(deviceId, 'item');
   const state = play?.showIntent ? play.value : (snapshot?.state ?? null);
   const said = (v) => (v && v.state !== 'idle' && v.state !== 'sent' ? v.cue : null);
-  const cue = (stop?.state === 'contradicted' ? stop.cue : null) ?? said(item) ?? said(play) ?? null;
+  // A stop speaks first: "Stopping <screen>…" (e.g. the source of a Move
+  // to, M35) until the screen reports it, or "<screen> didn't stop".
+  const cue = said(stop) ?? said(item) ?? said(play) ?? null;
   const itemTitle = item?.showIntent ? item.value?.title ?? null : null;
   return { state, cue, phase: play?.state ?? 'idle', stopPhase: stop?.state ?? 'idle', item, itemTitle };
 }

@@ -18,6 +18,8 @@
 // and countdown (its Cancel), queue (Move up / down, Remove, Clear), tracks
 // (audio / subtitles), quality, and a note's Put it back (`putBack:<noteId>`,
 // see `controlSpec`). Later controls add their entries here in the same shape.
+// A screen's notes end an open intent as Changed elsewhere ("Changed by
+// <who>"): which controls each note kind changed is NOTE_CONTROLS.
 import { INTENT_SER_DROP_MS, INTENT_SEND_DROPPED, seekMatches } from "./intent.js";
 import { formatTime } from "../shell/formatTime.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
@@ -347,6 +349,61 @@ export function putBackSpec(noteId) {
         : `${screen} didn't put it back`),
     }),
   });
+}
+
+/**
+ * Which controls each kind of screen note changed (Changed elsewhere). A
+ * screen writes a note (`snapshot.controls.notes`, screenSessionControls.js)
+ * only for a remote command that paused, stopped, replaced or moved its
+ * playback; the note names who (`origin`, `label`) and when (`at`, the
+ * screen's clock) but not the control, so each kind maps to the controls it
+ * can only have changed. A queue move or remove, a volume, a toggle or a
+ * seek from another sender writes no note, so those controls never read
+ * "Changed by": their intents end as the report says ("didn't take that
+ * change") or close if the report matches. A "Shown briefly" note changes
+ * nothing for good (the programme returns itself) and maps to nothing.
+ */
+export const NOTE_CONTROLS = Object.freeze({
+  paused: Object.freeze(['playState']),
+  stopped: Object.freeze(['playState', 'item', 'queue']),
+  moved: Object.freeze(['playState', 'item', 'queue']),
+  replaced: Object.freeze(['playState', 'stop', 'item', 'queue']),
+});
+
+const LABEL_WHO = /^\S+ by (.+)$/;
+
+/**
+ * Who the note says changed it: the name in its label ("Paused by Living
+ * Room TV": the screen's own cleaned-up name, never a raw id), else the
+ * origin's name. Null when neither says (the store words it "someone else").
+ */
+export function noteWho(note) {
+  const fromLabel = typeof note?.label === 'string' ? LABEL_WHO.exec(note.label.trim())?.[1] : null;
+  if (fromLabel) return fromLabel;
+  const name = typeof note?.origin?.name === 'string' ? note.origin.name.trim() : '';
+  return name || null;
+}
+
+/**
+ * A snapshot's notes as the intent store's Changed elsewhere reads them
+ * (createIntentStore `elsewhere`): `{ key, controls, origin, at }`, newest
+ * first. `key` changes when a note groups a further press (count, at), so a
+ * repeat by the same sender counts as new.
+ */
+export function elsewhereNotes(snap) {
+  const notes = Array.isArray(snap?.controls?.notes) ? snap.controls.notes : [];
+  const out = [];
+  for (const note of notes) {
+    const controls = NOTE_CONTROLS[note?.kind];
+    if (!controls || typeof note.id !== 'string') continue;
+    out.push({
+      key: `${note.id}|${note.count ?? 1}|${note.at ?? ''}`,
+      controls,
+      origin: { ...(note.origin && typeof note.origin === 'object' ? note.origin : {}), name: noteWho(note) },
+      at: note.at ?? null,
+    });
+  }
+  return out;
 }
 
 /**
