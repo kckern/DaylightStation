@@ -26,6 +26,7 @@ import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 import { reorder as reorderQueue, remove as removeFromQueue, clear as clearQueue } from "../session/queueOps.js";
 import { SUBTITLES_OFF } from '@shared-contracts/media/playerFeatures.mjs';
 import { normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
+import { getDeviceId } from "../../../../../frontend/src/lib/deviceIdentity.js";
 
 /** States a screen passes through on its way to playing. */
 const PLAYING_STATES = new Set(['playing', 'buffering', 'loading', 'stalled']);
@@ -382,6 +383,19 @@ export function noteWho(note) {
   if (fromLabel) return fromLabel;
   const name = typeof note?.origin?.name === 'string' ? note.origin.name.trim() : '';
   return name || null;
+}
+
+/**
+ * This device's origin ids as a screen's notes can record them: the command
+ * origin this browser sends, and the `X-Daylight-Device` header id
+ * (`getDeviceId`), which the backend puts in the note's origin ahead of the
+ * body's (on a rendered fleet screen that is `fleet:<name>`). The intent
+ * store's `selfIds`: this device's own notes never read "Changed by".
+ */
+export function selfOriginIds(...ids) {
+  let header = null;
+  try { header = getDeviceId(); } catch { /* no identity */ }
+  return [...new Set([...ids, header].filter((id) => typeof id === 'string' && id.length > 0))];
 }
 
 /**

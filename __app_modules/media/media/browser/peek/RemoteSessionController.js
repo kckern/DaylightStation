@@ -11,7 +11,7 @@ import { createIntentStore, rateMatches } from "./intent.js";
 import { logIntentEvent } from "./intentLog.js";
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
-  queueOf, queueEditTarget, tracksAsked, putBackSpec, PUT_BACK_PREFIX, seekTarget, elsewhereNotes,
+  queueOf, queueEditTarget, tracksAsked, putBackSpec, PUT_BACK_PREFIX, seekTarget, elsewhereNotes, selfOriginIds,
 } from "./intentControls.js";
 import { playbackRateLabel } from "../shell/stateCopy.js";
 import { addResultFromSnapshot } from "../session/queueOps.js";
@@ -77,7 +77,7 @@ export function createRemoteSessionController({
   const clock = createPositionClock();
   const store = intentStore ?? createIntentStore({
     fleetStore, nowFn, setIntervalFn, clearIntervalFn, log: logIntentEvent,
-    elsewhere: elsewhereNotes, selfIds: () => [origin?.id].filter(Boolean),
+    elsewhere: elsewhereNotes, selfIds: () => selfOriginIds(origin?.id),
   });
   // A held seek: its target, counting on the way the screen plays.
   let held = null;

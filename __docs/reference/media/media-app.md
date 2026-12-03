@@ -195,7 +195,9 @@ send, words })`; adopting another control is that call plus its tolerance.
   `elsewhere: elsewhereNotes` and `selfIds`, wired by PeekProvider and a
   controller's own store) reads them on every report: a note ends an open
   intent with "Changed by <who>" when it is new since the intent opened, came
-  from another device (its `origin.id` is not this device's command origin),
+  from another device (its `origin.id` is neither this device's command
+  origin nor its `X-Daylight-Device` id, which the backend records ahead of
+  the body's: `selfOriginIds`),
   was made after the command applied (its `at` against the ack's `appliedAt`,
   both the screen's clock; with no stamps, first seen here after the ack; a
   note before the ack waits for it), and the report does not already show what
@@ -279,7 +281,8 @@ send, words })`; adopting another control is that call plus its tolerance.
     report says it stopped, or "Kitchen didn't stop" after 15 s. The claim has
     already stopped the source (`transport stop`, intent `move`, so the people
     there see "Moved by …"), so the intent's send is a no-op ack: no second
-    stop and no second note. Nothing opens when the source already reports
+    stop and no second note. A play/pause, Next or queue edit still open on
+    the source ends quietly (not as a refusal once it stops). Nothing opens when the source already reports
     stopped by the time the claim answers, or when the claim is refused (the
     move's own outcome says the source kept playing). Logged as
     `screen-move.source-stopping`.

@@ -8,7 +8,7 @@ import { createAckRouter } from "./ackRouter.js";
 import { createRemoteSessionController } from "./RemoteSessionController.js";
 import { logIntentEvent } from "./intentLog.js";
 import { createIntentStore } from "./intent.js";
-import { elsewhereNotes } from "./intentControls.js";
+import { elsewhereNotes, selfOriginIds } from "./intentControls.js";
 import { deviceName } from "../fleet/deviceDisplay.js";
 import { createBrowserSessionController } from "./BrowserSessionController.js";
 import { createClientControlCorrelator } from "../externalControl/clientControlCorrelator.js";
@@ -55,7 +55,7 @@ export function PeekProvider({ children }) {
       log: logIntentEvent,
       // Changed elsewhere: the screen's notes say who, except this device's own.
       elsewhere: elsewhereNotes,
-      selfIds: () => [originRef.current?.id].filter(Boolean),
+      selfIds: () => selfOriginIds(originRef.current?.id),
     });
   }
   const intentStore = intentStoreRef.current;

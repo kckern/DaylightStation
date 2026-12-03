@@ -138,8 +138,9 @@ export function showSourceStopping({ intentStore, sourceId, fleetStore }) {
   if (typeof intentStore?.open !== 'function') return false;
   const snap = fleetStore?.getEntry?.(sourceId)?.snapshot ?? null;
   if (CONTROL_SPECS.stop.read(snap) === true) return false;
-  // A play/pause still open on the source is older than the move: it ends quietly.
-  intentStore.reset?.(sourceId, 'playState');
+  // A play/pause, Next or queue edit still open on the source is older than
+  // the move: it ends quietly, not as a refusal once the source stops.
+  for (const control of ['playState', 'item', 'queue']) intentStore.reset?.(sourceId, control);
   const opened = intentStore.open(sourceId, 'stop', {
     ...CONTROL_SPECS.stop,
     value: true,

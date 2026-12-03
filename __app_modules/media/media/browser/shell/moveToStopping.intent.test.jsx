@@ -126,4 +126,15 @@ describe('Move to stops the source visibly', () => {
     await moveScreenPlayback({ sourceId: 'kitchen', destinationId: 'den', fleetStore: fleet, http, destination: { adopt: async () => ({ status: 'adopted' }) }, intentStore: store });
     expect(store.view('kitchen', 'stop')).toMatchObject({ state: 'idle' });
   });
+
+  it('an item or queue intent still open on the source ends quietly, not as a refusal', async () => {
+    const http = vi.fn(async () => ({ ok: true }));
+    store.open('kitchen', 'item', { read: () => null, matches: () => false, value: { queueItemId: 'q9' }, send: () => new Promise(() => {}), words: {} });
+    store.open('kitchen', 'queue', { read: () => null, matches: () => false, value: { items: [] }, send: () => new Promise(() => {}), words: {} });
+    expect(store.view('kitchen', 'item').showIntent).toBe(true);
+    await moveScreenPlayback({ sourceId: 'kitchen', destinationId: 'den', fleetStore: fleet, http, destination: { adopt: async () => ({ status: 'adopted' }) }, intentStore: store });
+    expect(store.view('kitchen', 'item')).toMatchObject({ state: 'idle' });
+    expect(store.view('kitchen', 'queue')).toMatchObject({ state: 'idle' });
+    expect(store.view('kitchen', 'stop').showIntent).toBe(true);
+  });
 });

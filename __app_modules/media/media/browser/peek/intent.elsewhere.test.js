@@ -5,7 +5,7 @@
 // the intent's command applied, count.
 import { describe, it, expect, vi } from 'vitest';
 import { createIntentStore, INTENT_WORDS_MS } from './intent.js';
-import { CONTROL_SPECS, elsewhereNotes } from './intentControls.js';
+import { CONTROL_SPECS, elsewhereNotes, selfOriginIds } from './intentControls.js';
 
 const SCREEN = Date.parse('2026-12-02T10:00:00.000Z');
 const iso = (ms) => new Date(ms).toISOString();
@@ -150,5 +150,29 @@ describe('changed elsewhere, from the screen\'s notes', () => {
     const replaced = note({ kind: 'replaced', origin: { kind: 'device', id: 'browser:other', name: 'Kitchen tablet' }, at: SCREEN + 900 });
     fleet.push('tv', { snapshot: snap({ state: 'playing', items: ['n1', 'n2'], notes: [replaced] }), reportedAt: iso(SCREEN + 900) });
     expect(store.view('tv', 'queue')).toMatchObject({ state: 'changed-elsewhere', cue: 'Changed by Kitchen tablet' });
+  });
+
+  it('on a fleet screen this device\'s notes carry its fleet id (the header wins), and still never count', async () => {
+    // A rendered screen names itself (deviceIdentity.js); this spec runs without a DOM.
+    const hadWindow = typeof globalThis.window !== 'undefined';
+    if (!hadWindow) globalThis.window = {};
+    globalThis.window.__DAYLIGHT_DEVICE_ID = 'office-tv';
+    try {
+      expect(selfOriginIds(ME)).toEqual([ME, 'fleet:office-tv']);
+      let now = 0;
+      const fleet = fakeFleet();
+      const store = createIntentStore({
+        fleetStore: fleet, nameOf: () => 'Office', nowFn: () => now, setIntervalFn: () => 1, clearIntervalFn: () => {},
+        elsewhere: elsewhereNotes, selfIds: () => selfOriginIds(ME),
+      });
+      fleet.push('tv', { snapshot: snap(), reportedAt: iso(SCREEN) });
+      await playIntent(store);
+      now = 400;
+      fleet.push('tv', { snapshot: snap({ notes: [note({ origin: { kind: 'device', id: 'fleet:office-tv', name: 'Office' }, at: SCREEN + 900 })] }), reportedAt: iso(SCREEN + 900) });
+      expect(store.view('tv', 'playState')).toMatchObject({ state: 'pending', value: 'playing' });
+    } finally {
+      if (hadWindow) delete globalThis.window.__DAYLIGHT_DEVICE_ID;
+      else delete globalThis.window;
+    }
   });
 });
