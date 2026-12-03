@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PianoMidiContext from '../../../PianoMidiContext.jsx';
+import getLogger from '../../../../../../../../frontend/src/lib/logging/Logger.js';
 
 const NO_OP = () => {};
 const NO_UNSUBSCRIBE = () => () => {};
@@ -39,7 +40,13 @@ export function musicClaim({ menuOpen = false, edges = [], held = null } = {}) {
  * hold cannot fail a check with a stray wrong note. Only the two edge keys wait.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- shared with the tests
-export const EDGE_GRACE_MS = 50;
+export const EDGE_GRACE_MS = 150;
+
+let _logger;
+function defaultLog(event, data) {
+  if (!_logger) _logger = getLogger().child({ component: 'office-sheet-music' });
+  _logger.info(event, data);
+}
 
 /** Notes the gate heard within this long are never swept by `settle` (the held map lags the events). */
 const SETTLE_GUARD_MS = 250;
@@ -66,7 +73,7 @@ const SETTLE_GUARD_MS = 250;
 // eslint-disable-next-line react-refresh/only-export-components -- pure rule is exported for its own tests
 export function createEdgeGate({
   edges, sticky, menuOpen = () => false, emit = () => {}, onChange = () => {},
-  held = null, graceMs = EDGE_GRACE_MS, now = () => Date.now(),
+  held = null, graceMs = EDGE_GRACE_MS, now = () => Date.now(), log = defaultLog,
 }) {
   const pair = edgePair(edges);
   const isEdge = (note) => !!pair && pair.includes(note);
@@ -75,6 +82,11 @@ export function createEdgeGate({
   const pending = new Map(); // edge note -> { event, timer }
   if (pair && held instanceof Map) for (const edge of pair) if (held.has(edge)) down.set(edge, 0);
 
+  // One line per completed gesture: how far apart the two presses really were, so the window can be tuned.
+  const logGesture = (note, other) => {
+    const at = down.get(other);
+    if (at) log('office-sheet-music.edge-gesture', { offsetMs: Math.abs(down.get(note) - at) });
+  };
   const deliver = (event) => { delivered.set(event.note, now()); emit(event); };
   const flush = (note) => {
     const entry = pending.get(note);
@@ -104,12 +116,14 @@ export function createEdgeGate({
     if (menuOpen() || sticky.has(note)) return;
     const other = pair[0] === note ? pair[1] : pair[0];
     if (pending.has(other)) {
+      logGesture(note, other);
       clearTimeout(pending.get(other).timer);
       pending.delete(other);
       sticky.add(note); sticky.add(other);
       return;
     }
     if (down.has(other)) {
+      logGesture(note, other);
       sticky.add(note); sticky.add(other);
       if (delivered.delete(other)) emit({ type: 'note_off', note: other, velocity: 0, time: now(), synthetic: 'edge-hold' });
       onChange();

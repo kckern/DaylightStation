@@ -141,10 +141,20 @@ describe('OfficeMidiProvider note events (what Learn grades)', () => {
     expect(heard).toEqual([]);
   });
 
-  it('E1 then G7 80 ms later: E1 was music, G7 claims both and E1 is let go', () => {
+  it('E1 then G7 120 ms apart: still the gesture, nothing reaches the music', () => {
     const { heard, seen, send, wait } = mount();
     send('note_on', 28);
-    wait(80);
+    wait(120);
+    send('note_on', 103);
+    wait(2000);
+    expect(heard).toEqual([]);
+    expect(seen.held).toEqual([]);
+  });
+
+  it('E1 then G7 200 ms later: E1 was music, G7 claims both and E1 is let go', () => {
+    const { heard, seen, send, wait } = mount();
+    send('note_on', 28);
+    wait(200);
     send('note_on', 103);
     expect(heard).toEqual(['note_on:28', 'note_off:28']);
     expect(seen.held).toEqual([]);
@@ -175,6 +185,42 @@ describe('OfficeMidiProvider note events (what Learn grades)', () => {
     send('note_off', 60);
     send('note_off', 28);
     expect(heard).toEqual([]);
+  });
+});
+
+describe('createEdgeGate window and gesture log', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('the grace window is 150 ms', () => { expect(EDGE_GRACE_MS).toBe(150); });
+
+  it('a lone E1 reaches the music after the window with its original press time', () => {
+    const out = [];
+    const gate = createEdgeGate({ edges: EDGES, sticky: new Set(), emit: (e) => out.push(e) });
+    const pressedAt = Date.now();
+    gate.handle({ type: 'note_on', note: 28, velocity: 80, time: pressedAt });
+    vi.advanceTimersByTime(EDGE_GRACE_MS - 1);
+    expect(out).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(out).toHaveLength(1);
+    expect(out[0].time).toBe(pressedAt);
+  });
+
+  it('a completed gesture logs office-sheet-music.edge-gesture once with the absolute offset', () => {
+    const calls = [];
+    const gate = createEdgeGate({ edges: EDGES, sticky: new Set(), log: (event, data) => calls.push([event, data]) });
+    gate.handle({ type: 'note_on', note: 103, velocity: 80 });
+    vi.advanceTimersByTime(120);
+    gate.handle({ type: 'note_on', note: 28, velocity: 80 });
+    expect(calls).toEqual([['office-sheet-music.edge-gesture', { offsetMs: 120 }]]);
+  });
+
+  it('a lone edge key logs no gesture', () => {
+    const calls = [];
+    const gate = createEdgeGate({ edges: EDGES, sticky: new Set(), log: (e, d) => calls.push([e, d]) });
+    gate.handle({ type: 'note_on', note: 28, velocity: 80 });
+    vi.advanceTimersByTime(EDGE_GRACE_MS + 10);
+    expect(calls).toEqual([]);
   });
 });
 
