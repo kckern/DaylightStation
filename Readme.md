@@ -55,7 +55,7 @@ Think of the whole installation as one computer. Daylight Station runs on top of
     </td>
     <td width="50%" valign="top">
       <a href="__docs/guides/wellness.md"><strong>Train and track my health</strong><br>
-        <img src="__docs/assets/starting-points/wellness.svg" alt="The show plays above the heart-rate target, pauses below it, and resumes when the rider recovers." width="360"></a><br>
+        <img src="__docs/assets/starting-points/wellness.svg" alt="A rider watches a TV from an exercise bike. Playback pauses after time below the heart-rate target and resumes when the rider recovers." width="360"></a><br>
       Watch your show while you ride. If your heart rate stays below the target, playback pauses until you get back into zone.
     </td>
   </tr>

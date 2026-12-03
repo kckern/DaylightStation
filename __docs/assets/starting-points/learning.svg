@@ -9,28 +9,28 @@
   <defs>
     <circle id="bubble" r="3.3"/>
   </defs>
-  <rect width="360" height="168" rx="10" fill="#f6efdc"/>
-  <path d="M33 19h52l18 18v87H33z" fill="#fffaf0" stroke="#192f30" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M85 19v18h18M45 38h26" fill="none" stroke="#998d70" stroke-width="1.5" stroke-linecap="round"/>
-  <g fill="none" stroke="#192f30" stroke-width="1.15">
-    <use href="#bubble" x="48" y="49"/><use href="#bubble" x="62" y="49"/><use href="#bubble" x="76" y="49" fill="#192f30"/><use href="#bubble" x="90" y="49"/>
-    <use href="#bubble" x="48" y="60" fill="#192f30"/><use href="#bubble" x="62" y="60"/><use href="#bubble" x="76" y="60"/><use href="#bubble" x="90" y="60"/>
-    <use href="#bubble" x="48" y="71"/><use href="#bubble" x="62" y="71"/><use href="#bubble" x="76" y="71"/><use href="#bubble" x="90" y="71" fill="#192f30"/>
-    <use href="#bubble" x="48" y="82"/><use href="#bubble" x="62" y="82" fill="#192f30"/><use href="#bubble" x="76" y="82"/><use href="#bubble" x="90" y="82"/>
-    <use href="#bubble" x="48" y="93" fill="#192f30"/><use href="#bubble" x="62" y="93"/><use href="#bubble" x="76" y="93"/><use href="#bubble" x="90" y="93"/>
-    <use href="#bubble" x="48" y="104"/><use href="#bubble" x="62" y="104"/><use href="#bubble" x="76" y="104" fill="#192f30"/><use href="#bubble" x="90" y="104"/>
+  <rect width="360" height="168" rx="10" fill="#f4f6fa"/>
+  <path d="M33 19h52l18 18v87H33z" fill="#ffffff" stroke="#202e41" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M85 19v18h18M45 38h26" fill="none" stroke="#8896a8" stroke-width="1.5" stroke-linecap="round"/>
+  <g fill="none" stroke="#202e41" stroke-width="1.15">
+    <use href="#bubble" x="48" y="49"/><use href="#bubble" x="62" y="49"/><use href="#bubble" x="76" y="49" fill="#202e41"/><use href="#bubble" x="90" y="49"/>
+    <use href="#bubble" x="48" y="60" fill="#202e41"/><use href="#bubble" x="62" y="60"/><use href="#bubble" x="76" y="60"/><use href="#bubble" x="90" y="60"/>
+    <use href="#bubble" x="48" y="71"/><use href="#bubble" x="62" y="71"/><use href="#bubble" x="76" y="71"/><use href="#bubble" x="90" y="71" fill="#202e41"/>
+    <use href="#bubble" x="48" y="82"/><use href="#bubble" x="62" y="82" fill="#202e41"/><use href="#bubble" x="76" y="82"/><use href="#bubble" x="90" y="82"/>
+    <use href="#bubble" x="48" y="93" fill="#202e41"/><use href="#bubble" x="62" y="93"/><use href="#bubble" x="76" y="93"/><use href="#bubble" x="90" y="93"/>
+    <use href="#bubble" x="48" y="104"/><use href="#bubble" x="62" y="104"/><use href="#bubble" x="76" y="104" fill="#202e41"/><use href="#bubble" x="90" y="104"/>
   </g>
-  <path d="M39 49v-5h5m49 0h5v5m0 58v5h-5m-49 0h-5v-5" fill="none" stroke="#bf562f" stroke-width="1.7" stroke-linecap="round"/>
-  <path d="M116 65h99m-6-4 6 4-6 4" fill="none" stroke="#bf562f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="165" y="54" fill="#99411f" font-size="18" font-weight="700" text-anchor="middle">Read marks</text>
-  <rect x="227" y="23" width="109" height="98" rx="8" fill="#eef1e5" stroke="#192f30" stroke-width="2"/>
-  <path d="M227 52h109" stroke="#192f30" stroke-width="1.5"/>
-  <text x="240" y="44" fill="#192f30" font-size="19" font-weight="700">Graded</text>
-  <text x="241" y="92" fill="#192f30" font-size="29" font-weight="700">5 / 6</text>
-  <path d="m305 82 5 6 10-12" fill="none" stroke="#1d6861" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M240 103h82" fill="none" stroke="#998d70" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M281 124v11q0 14-14 14h-19M112 149H82q-14 0-14-14v-4" fill="none" stroke="#1d6861" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="m63 136 5-6 5 6" fill="none" stroke="#1d6861" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="180" y="154" fill="#1d6861" font-size="18" font-weight="700" text-anchor="middle">Result receipt</text>
+  <path d="M39 49v-5h5m49 0h5v5m0 58v5h-5m-49 0h-5v-5" fill="none" stroke="#a24c32" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M116 65h99m-6-4 6 4-6 4" fill="none" stroke="#a24c32" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="165" y="54" fill="#8c432e" font-size="18" font-weight="700" text-anchor="middle">Read marks</text>
+  <rect x="227" y="23" width="109" height="98" rx="8" fill="#e8eff8" stroke="#202e41" stroke-width="2"/>
+  <path d="M227 52h109" stroke="#202e41" stroke-width="1.5"/>
+  <text x="240" y="44" fill="#202e41" font-size="19" font-weight="700">Graded</text>
+  <text x="241" y="92" fill="#202e41" font-size="29" font-weight="700">5 / 6</text>
+  <path d="m305 82 5 6 10-12" fill="none" stroke="#365b86" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M240 103h82" fill="none" stroke="#8896a8" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M281 124v11q0 14-14 14h-19M112 149H82q-14 0-14-14v-4" fill="none" stroke="#365b86" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="m63 136 5-6 5 6" fill="none" stroke="#365b86" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="180" y="154" fill="#365b86" font-size="18" font-weight="700" text-anchor="middle">Result receipt</text>
   <rect x=".75" y=".75" width="358.5" height="166.5" rx="9" fill="none" stroke="#c9d1da" stroke-width="1.5"/>
 </svg>
