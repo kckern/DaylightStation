@@ -27,6 +27,7 @@ const sheetMusicAdminService = {
   draftImpact: async () => ({}),
   impact: async () => [],
   savePoster: async () => ({}),
+  saveFingerings: async () => ({}),
 };
 
 function appWith(services) {
