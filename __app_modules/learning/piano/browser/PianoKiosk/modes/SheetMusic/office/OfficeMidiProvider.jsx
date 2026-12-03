@@ -85,7 +85,7 @@ export function createEdgeGate({
   // One line per completed gesture: how far apart the two presses really were, so the window can be tuned.
   const logGesture = (note, other) => {
     const at = down.get(other);
-    if (at) log('office-sheet-music.edge-gesture', { offsetMs: Math.abs(down.get(note) - at) });
+    if (at && !sticky.has(other)) log('office-sheet-music.edge-gesture', { offsetMs: Math.abs(down.get(note) - at) });
   };
   const deliver = (event) => { delivered.set(event.note, now()); emit(event); };
   const flush = (note) => {

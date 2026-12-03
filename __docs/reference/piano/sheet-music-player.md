@@ -2214,7 +2214,7 @@ piece, a result, the "who is practising" row. A hold ring says the hold is count
 - **An edge key alone is music; the two together are not.** A score may ask for the board's lowest
   or highest note (E1 under a left-hand line), so `musicClaim` claims the edge keys only while BOTH
   are down. The note events go through one shared upstream subscription and `createEdgeGate`:
-  - An edge key's note-on waits `EDGE_GRACE_MS` (150 ms; only E1 and G7 pay it; every completed gesture logs `office-sheet-music.edge-gesture` `{ offsetMs }`, the real gap between the two presses, so the window can be tuned). If the other edge's
+  - An edge key's note-on waits `EDGE_GRACE_MS` (150 ms; only E1 and G7 pay it; every completed gesture logs `office-sheet-music.edge-gesture` `{ offsetMs }`, the real gap between the two presses, so the window can be tuned). A lone E1 or G7 therefore shows up to 150 ms late (key strip, grading); the sound itself is not delayed. A re-press of one edge while the other is still held after a claimed gesture logs nothing. If the other edge's
     note-on comes inside the window, both are the menu gesture and nothing reaches the take, so the
     hold cannot fail a 100% check. Otherwise the note is delivered with its own timing, or at once if
     the key comes up first. The held-note map hides an edge key the same way until the gate has

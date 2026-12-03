@@ -215,6 +215,27 @@ describe('createEdgeGate window and gesture log', () => {
     expect(calls).toEqual([['office-sheet-music.edge-gesture', { offsetMs: 120 }]]);
   });
 
+  it('G7 then E1 200 ms apart (partner already delivered) logs exactly one gesture with offsetMs 200', () => {
+    const calls = [];
+    const gate = createEdgeGate({ edges: EDGES, sticky: new Set(), emit: () => {}, log: (e, d) => calls.push([e, d]) });
+    gate.handle({ type: 'note_on', note: 103, velocity: 80 });
+    vi.advanceTimersByTime(200);
+    gate.handle({ type: 'note_on', note: 28, velocity: 80 });
+    expect(calls).toEqual([['office-sheet-music.edge-gesture', { offsetMs: 200 }]]);
+  });
+
+  it('re-pressing one edge while the other is still held after a claimed gesture logs no second gesture', () => {
+    const calls = [];
+    const gate = createEdgeGate({ edges: EDGES, sticky: new Set(), log: (e, d) => calls.push([e, d]) });
+    gate.handle({ type: 'note_on', note: 103, velocity: 80 });
+    vi.advanceTimersByTime(40);
+    gate.handle({ type: 'note_on', note: 28, velocity: 80 });
+    gate.handle({ type: 'note_off', note: 28, velocity: 0 });
+    vi.advanceTimersByTime(5000);
+    gate.handle({ type: 'note_on', note: 28, velocity: 80 });
+    expect(calls).toEqual([['office-sheet-music.edge-gesture', { offsetMs: 40 }]]);
+  });
+
   it('a lone edge key logs no gesture', () => {
     const calls = [];
     const gate = createEdgeGate({ edges: EDGES, sticky: new Set(), log: (e, d) => calls.push([e, d]) });
