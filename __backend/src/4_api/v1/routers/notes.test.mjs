@@ -3,6 +3,15 @@ import request from 'supertest';
 import { expect, it, vi } from 'vitest';
 import { createNotesRouter } from './notes.mjs';
 
+it('503 names the missing settings but no values', async () => {
+  const app = express();
+  app.use((req, _res, next) => { req.user = { sub: 'u' }; next(); });
+  app.use('/notes', createNotesRouter({ adapter: null, owner: 'o', missing: ['data_api_token'] }));
+  const res = await request(app).get('/notes').expect(503);
+  expect(res.body.error).toContain('data_api_token');
+  expect(res.body.missing).toEqual(['data_api_token']);
+});
+
 it('allows only the signed-in Joplin owner to write and forwards only note fields', async () => {
   const id = 'a'.repeat(32);
   const draft = { title: '  Note  ', body: '# Markdown', parent_id: 'b'.repeat(32), permanent: 1 };

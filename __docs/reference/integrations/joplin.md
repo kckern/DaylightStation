@@ -17,12 +17,21 @@ Open Notes at `/notes`. It uses `/api/v1/notes` for
 search, listing notebooks, and creating, reading, updating, or trashing
 notes. The connected profile supplies all available notebooks.
 
-Set these variables in the DaylightStation backend runtime:
+Configure Notes in the household auth file `data/household/auth/joplin.yml`
+(read through ConfigService, default household):
 
-- `JOPLIN_DATA_API_URL` is the private URL reachable from the backend.
-- `JOPLIN_DATA_API_TOKEN` is the clipper token for that Joplin profile.
-- `JOPLIN_OWNER` is the DaylightStation sign-in username authorized to use
+- `data_api_url` is the private URL reachable from the backend.
+- `data_api_token` is the clipper token for that Joplin profile.
+- `owner` is the DaylightStation sign-in username authorized to use
   the profile. The Life household selector does not grant access.
+- `sync: { url, email, password }` is for setup only; the backend ignores it.
+
+The env vars `JOPLIN_DATA_API_URL`, `JOPLIN_DATA_API_TOKEN` and
+`JOPLIN_OWNER` are a per-key fallback; the file wins. Empty strings count as
+unset. At startup the backend logs `notes.config.loaded` with `source`
+(`file`, `env` or `none`), `hasUrl`, `hasToken` and `owner`. When a setting is
+missing the routes answer 503 and the body names the missing keys (never
+values).
 
 Run a Joplin client with the Data API enabled and sync that profile to
 Joplin Server. The sync server URL and clipper URL serve different APIs.

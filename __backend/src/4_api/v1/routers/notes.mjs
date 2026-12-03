@@ -1,12 +1,15 @@
 import { Router } from 'express';
 
-export function createNotesRouter({ adapter, owner }) {
+export function createNotesRouter({ adapter, owner, missing = [] }) {
   const router = Router();
 
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (!req.user?.sub) return res.status(401).json({ error: 'Sign in to open Notes' });
-    if (!adapter || !owner) return res.status(503).json({ error: 'Notes is not configured' });
+    if (!adapter || !owner) {
+      const names = missing.length ? missing : ['data_api_url', 'data_api_token', 'owner'];
+      return res.status(503).json({ error: `Notes is not configured: missing ${names.join(', ')} (household auth joplin.yml)`, missing: names });
+    }
     if (req.user.sub !== owner) return res.status(403).json({ error: 'This Joplin account belongs to another user' });
     next();
   });

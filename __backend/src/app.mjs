@@ -1,4 +1,5 @@
 import { JoplinAdapter } from '#adapters/joplin/JoplinAdapter.mjs';
+import { resolveNotesConfig } from '#adapters/joplin/notesConfig.mjs';
 import { createNotesRouter } from './4_api/v1/routers/notes.mjs';
 import {hostname} from 'node:os';
 import {createKnowledgeRuntime,createAuthoredJournalEvidence,createJournalKnowledgeSource} from '../../__app_modules/personal/lifelog/server/knowledge-runtime.mjs';
@@ -1893,11 +1894,18 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   });
 
   // Lifelog domain router
-  const { JOPLIN_DATA_API_URL, JOPLIN_DATA_API_TOKEN, JOPLIN_OWNER } = process.env;
+  const notesConfig = resolveNotesConfig({ getHouseholdAuth: (s) => configService.getHouseholdAuth(s) });
+  rootLogger.child({ module: 'notes' }).info('notes.config.loaded', {
+    source: notesConfig.source,
+    hasUrl: !!notesConfig.url,
+    hasToken: !!notesConfig.token,
+    owner: notesConfig.owner || null,
+  });
   v1Routers.notes = createNotesRouter({
-    owner: JOPLIN_OWNER,
-    adapter: JOPLIN_DATA_API_URL && JOPLIN_DATA_API_TOKEN && JOPLIN_OWNER
-      ? new JoplinAdapter({ baseUrl: JOPLIN_DATA_API_URL, token: JOPLIN_DATA_API_TOKEN })
+    owner: notesConfig.owner,
+    missing: notesConfig.missing,
+    adapter: notesConfig.missing.length === 0
+      ? new JoplinAdapter({ baseUrl: notesConfig.url, token: notesConfig.token })
       : null,
   });
 
