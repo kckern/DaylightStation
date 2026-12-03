@@ -17,37 +17,37 @@ Daylight Station runs on your server and brings everyday routines to the places 
   <tr>
     <td width="50%" valign="top">
       <a href="__docs/guides/media.md"><strong>Watch, listen, and enjoy my library</strong></a><br>
-      <a href="__docs/guides/media.md"><img src="__docs/assets/starting-points/media.svg" width="280" alt="Media server (Plex) → Choose something to watch → Play it on the TV"></a>
+      Play your media on the TV and bring family photos to shared screens.
     </td>
     <td width="50%" valign="top">
       <a href="__docs/guides/wellness.md"><strong>Train and track my health</strong></a><br>
-      <a href="__docs/guides/wellness.md"><img src="__docs/assets/starting-points/wellness.svg" width="280" alt="Workout video (Sensors optional) → Train with the Fitness screen → Review your workout history"></a>
+      Train with live heart-rate or cadence readings and review past workouts.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <a href="__docs/guides/learning.md"><strong>Teach and practice at home</strong></a><br>
-      <a href="__docs/guides/learning.md"><img src="__docs/assets/starting-points/learning.svg" width="280" alt="Assign a learning activity → Complete it in School → Review progress on the agenda"></a>
+      Run school days, piano practice, and printed assignments.
     </td>
     <td width="50%" valign="top">
       <a href="__docs/guides/personal.md"><strong>Plan and reflect on my day</strong></a><br>
-      <a href="__docs/guides/personal.md"><img src="__docs/assets/starting-points/personal.svg" width="280" alt="Calendar, tasks, and activity → See your day in Life → Reflect and plan what’s next"></a>
+      Review your day in Life and capture notes or journal entries.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <a href="__docs/guides/household.md"><strong>Run the household</strong></a><br>
-      <a href="__docs/guides/household.md"><img src="__docs/assets/starting-points/household.svg" width="280" alt="Schedule and routines → Build the family agenda → Show it on a wall kiosk"></a>
+      Put the agenda on a wall kiosk and connect household controls.
     </td>
     <td width="50%" valign="top">
       <a href="__docs/guides/money.md"><strong>Review household finances</strong></a><br>
-      <a href="__docs/guides/money.md"><img src="__docs/assets/starting-points/money.svg" width="280" alt="Finance data source (Buxfer) → Open a budget year in Finance → Review spending and cash flow"></a>
+      Review budgets, spending, and cash flow in Finance.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <a href="__docs/guides/games.md"><strong>Play together</strong></a><br>
-      <a href="__docs/guides/games.md"><img src="__docs/assets/starting-points/games.svg" width="280" alt="Pick a game → Open it on a shared screen → Play together"></a>
+      Start a board, arcade, or party game on a shared screen.
     </td>
     <td></td>
   </tr>
@@ -59,9 +59,30 @@ Daylight Station runs on your server and brings everyday routines to the places 
 
 **Progress carries across the household.** School knows when today's work is complete. The piano kiosk and workout games can use that fact to decide what opens for each learner under your household's rules. Fitness can publish weekly activity progress for the School agenda. [State Gates](__docs/reference/state-gates/README.md) is the shared capability that makes this possible.
 
-**The screen or device depends on the activity.** Use a phone to check your day, a wall kiosk for the family agenda, or a TV with a playback appliance (Playback Hub). A thermal printer can put a briefing on paper. An optical mark recognition (OMR) reader can bring a marked worksheet back into School. Hardware relays (such as ESP-based relays) can bring sensors and physical controls into a setup, and heart-rate and cadence sensors can feed workout displays. Start with the surfaces that fit your home.
-
 **The services you run keep doing their jobs.** Daylight Station brings your media server (Plex), photo library (Immich), and home automation hub (Home Assistant) into the routines and screens you use at home. A location history service (GeoPulse) can supply Life with the day's movement and places visited alongside your activity log.
+
+## Screens, devices, and paper
+
+Pick a surface for each place you want Daylight Station to show up. The same household server can serve a browser, a phone, and several dedicated screens.
+
+| Surface | What it can do |
+| --- | --- |
+| **Web app** | Open Life, Notes, Finance, or the household controls in a browser. |
+| **Mobile app** | Use the Android companion for quick capture, widgets, audio playback, and Android Auto. [Android phone guide](__docs/reference/android/phone.md) |
+| **Desktop app** | A macOS companion is in development. The browser is the current desktop entry point. |
+| **Screen kiosks** | Give a wall display the family agenda, a school console the day's work, a tablet at the piano a MIDI practice station, or a workout screen live heart rate and cadence. [Kiosk guide](__docs/reference/android/kiosk.md) |
+| **TV and playback** | Use a dedicated screen for media, or add a playback appliance (Playback Hub). [Playback Hub](_extensions/playback-hub/README.md) |
+| **Paper** | Print a worksheet or briefing. A supported optical mark recognition (OMR) reader can send marked worksheet answers back to School. [OMR guide](__docs/reference/omr/README.md) |
+
+Hardware can feed the same routines through a browser connection, a device bridge, or a network relay.
+
+| Connection | What it makes possible |
+| --- | --- |
+| **MIDI** | A digital piano sends played notes to Piano for practice and assessment. [MIDI guide](__docs/reference/piano/midi-architecture.md) |
+| **ANT+ and Bluetooth Low Energy** | Heart-rate and cycling cadence sensors feed Fitness. [Fitness sensor guide](__docs/reference/fitness/fitness-system-architecture.md) |
+| **ESP32 relays and barcode scanners** | A small network relay can send readings from a Bluetooth kitchen scale and scans from a paired barcode reader. [Kitchen relay](_extensions/kitchen-relay/README.md) |
+| **NFC** | A card tap can start a learner session at a configured worksheet reader. [OMR card setup](__docs/reference/omr/README.md#nfc-tap-optional-added-2026-07-29) |
+| **Home automation triggers** | A doorbell event can show the camera briefly on a configured screen, then return to the program that was playing. [Doorbell on a screen](__docs/runbooks/media-show-briefly-doorbell.md) |
 
 ## Run it
 
