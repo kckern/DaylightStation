@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
 import { createSettle } from '@shared-contracts/intent/settle.mjs';
+import { createSerializer } from '@shared-contracts/intent/serialize.mjs';
 import { deviceWords } from '@shared-contracts/intent/deviceWords.mjs';
 
 import { DaylightAPI } from '../../../../frontend/src/lib/api.mjs';
@@ -31,6 +32,13 @@ export default function CameraControls({ cameraId, logger }) {
   const settleFor = (id) => {
     if (!settles.current.has(id)) settles.current.set(id, createSettle());
     return settles.current.get(id);
+  };
+  // One serializer per control (newest-wins sends, `serialize.mjs`): one POST in flight; a press
+  // during it replaces any press still waiting, and one that waited over 5 s is dropped.
+  const serializers = useRef(new Map());
+  const serializerFor = (id) => {
+    if (!serializers.current.has(id)) serializers.current.set(id, createSerializer({ logger }));
+    return serializers.current.get(id);
   };
   const views = new Map(controls.map(c => [c.id, settleFor(c.id).view()]));
   const anyOpen = [...views.values()].some(v => v.phase !== 'idle');
@@ -67,30 +75,44 @@ export default function CameraControls({ cameraId, logger }) {
     return () => { stopped = true; clearInterval(timerId); };
   }, [anyOpen, path, feed, bump, logger]);
 
-  async function execute(ctrl, action) {
+  const post = async (ctrl, action) => {
+    const result = await DaylightAPI(`${path}/${encodeURIComponent(ctrl.id)}`, { action }, 'POST');
+    if (result?.ok === false) throw new Error(result.error || 'Camera control failed');
+    logger.info?.('controls.executed', { controlId: ctrl.id, action });
+    return result;
+  };
+
+  /** The siren trigger: no intent, its own submission gate. */
+  async function trigger(ctrl) {
+    setCommandError(null);
+    try {
+      await post(ctrl, 'trigger');
+    } catch (err) {
+      setCommandError(err.message);
+      logger.warn?.('controls.executeError', { controlId: ctrl.id, error: err.message });
+    }
+  }
+
+  /** An on/off toggle: the intent shows at once; the POST goes through the control's serializer. */
+  async function toggle(ctrl, action) {
     setCommandError(null);
     const settle = settleFor(ctrl.id);
-    const toggleable = action === 'on' || action === 'off';
-    const token = toggleable ? settle.open(action, {
+    const token = settle.open(action, {
       matches: (t, actual) => actual === t,
       words: (t, _actual, reason) => deviceWords(ctrl.name || ctrl.label, t, reason),
       staleMayClose: true,
-    }) : null;
-    if (toggleable) bump();
-    try {
-      const sentAt = Date.now();
-      const result = await DaylightAPI(`${path}/${encodeURIComponent(ctrl.id)}`, { action }, 'POST');
-      if (result?.ok === false) throw new Error(result.error || 'Camera control failed');
-      logger.info?.('controls.executed', { controlId: ctrl.id, action });
-      if (toggleable) settle.accepted(token, sentAt);
-    } catch (err) {
-      // A refused toggle is contradicted at once, with words that name the device.
-      if (toggleable) settle.rejected(token, err.message);
-      else setCommandError(err.message);
-      logger.warn?.('controls.executeError', { controlId: ctrl.id, error: err.message });
-    } finally {
-      bump();
+    });
+    bump();
+    let sentAt;
+    const result = await serializerFor(ctrl.id).send(() => { sentAt = Date.now(); return post(ctrl, action); }, { controlId: ctrl.id, target: action });
+    if (result.outcome === 'sent') settle.accepted(token, sentAt);
+    else if (result.outcome !== 'superseded') {
+      // A refused or too-late toggle is contradicted at once, with words that name the device.
+      const reason = result.outcome === 'dropped' ? result.words : result.error?.message;
+      settle.rejected(token, reason);
+      logger.warn?.('controls.executeError', { controlId: ctrl.id, outcome: result.outcome, error: reason });
     }
+    bump();
   }
 
   function handleClick(ctrl) {
@@ -98,7 +120,7 @@ export default function CameraControls({ cameraId, logger }) {
       clearTimeout(timer.current);
       if (confirming === ctrl.id) {
         setConfirming(null);
-        runCommand(ctrl.id, () => execute(ctrl, 'trigger'));
+        runCommand(ctrl.id, () => trigger(ctrl));
       } else {
         setConfirming(ctrl.id);
         timer.current = setTimeout(() => setConfirming(null), 3000);
@@ -110,9 +132,9 @@ export default function CameraControls({ cameraId, logger }) {
       const shown = view?.phase === 'pending' ? view.target : ctrl.state;
       const target = shown === 'on' ? 'off' : 'on';
       if (view?.phase === 'pending' && view.target === target) return;
-      // No submission gate: the settle token orders intents, so a press during an in-flight
-      // POST supersedes it instead of being dropped. (Only the siren trigger is gated.)
-      execute(ctrl, target);
+      // No submission gate: the intent shows at once and the serializer orders the POSTs, so a
+      // press during an in-flight POST is sent after it (only the newest waiting press).
+      toggle(ctrl, target);
     }
   }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import getLogger from '../../../../../frontend/src/lib/logging/Logger.js';
 import { createSettle } from '@shared-contracts/intent/settle.mjs';
+import { createSerializer } from '@shared-contracts/intent/serialize.mjs';
 import TransportButton from './transport/TransportButton.jsx';
 import { createBluetoothClient } from './bluetoothClient.js';
 
@@ -107,6 +108,9 @@ export default function BluetoothPanel({ onBack }) {
   const session = useRef(null);
   const intents = useRef(null);
   if (!intents.current) intents.current = {}; // intentKey(row, address) -> settle, made on first press
+  // One serializer per intent key (newest-wins sends, `serialize.mjs`): one command in flight;
+  // a press during it replaces any press still waiting, and one that waited over 5 s is dropped.
+  const senders = useRef({});
   const loggedContradiction = useRef({});
   // A bridge error is pinned on the most recently accepted command's row only when it is new
   // since that accept: the bridge does not clear lastError on every accept (stop scan, unpair,
@@ -200,22 +204,29 @@ export default function BluetoothPanel({ onBack }) {
     setError(null); setRevision((value) => value + 1);
     logger.info('piano.bluetooth.intent-opened', { row, target: action, address: body.address, profile: body.profile });
     if (action === 'scan') scanRequested.current = true;
+    const sender = (senders.current[key] ||= createSerializer({ logger }));
+    // PINs never enter logs or intent state: the log meta names only the row and action.
+    const result = await sender.send(() => {
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      return client.command(action, body, { signal: controller.signal });
+    }, { row, action });
     try {
-      await client.command(action, body, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      if (action === 'scan/stop') scanRequested.current = false;
-      settle.accepted(token, Date.now());
-      lastAccepted.current = { key, errorAtAccept: errorText(latestState.current?.lastError) };
-      logger.info('piano.bluetooth.accepted', { row, action });
-    } catch (failure) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || result.outcome === 'superseded') return;
+      if (result.outcome === 'sent') {
+        if (action === 'scan/stop') scanRequested.current = false;
+        settle.accepted(token, Date.now());
+        lastAccepted.current = { key, errorAtAccept: errorText(latestState.current?.lastError) };
+        logger.info('piano.bluetooth.accepted', { row, action });
+        return;
+      }
+      const failure = result.outcome === 'dropped' ? { message: result.words, code: 'too_slow' } : result.error || {};
       const reason = failure.message || 'Bluetooth action failed.';
       settle.rejected(token, reason);
       setError(reason);
       logger.warn('piano.bluetooth.command-failed', { row, action, code: failure.code || 'request_failed' });
       audit();
     } finally {
-      // PINs never enter logs or intent state, and the field clears after each send.
+      // The PIN field clears after each send.
       if (!controller.signal.aborted) { setPin(''); setRevision((value) => value + 1); }
     }
   }, [audit, client, logger]);

@@ -40,6 +40,11 @@ actual with "<device>'s brightness didn't change" for 4 s. Music volume seeds fr
 `summary.volume` when a provider reports one (neither current adapter does); otherwise the
 field is empty and says "unknown", and Set does nothing until a number is typed.
 
+Each field sends through its own newest-wins serializer (`shared/contracts/intent/serialize.mjs`):
+one command in flight; an Apply made meanwhile replaces any Apply still waiting, and one that
+waited over 5 s for its turn is dropped with "<device>'s brightness didn't change: Too slow to
+send; try again". A refused command's words carry its reason the same way.
+
 ## Admin API
 
 All endpoints are beneath:

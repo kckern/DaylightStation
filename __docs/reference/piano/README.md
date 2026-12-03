@@ -233,7 +233,10 @@ A few components appear across many modes because they are the kiosk's visual vo
   MIDI…") until a status read begun after the bridge accepted agrees; pressing it again
   meanwhile sends nothing, and a press for another device opens its own intent beside it (one intent per row and device address; power and scan keep one each). After 15 s, or at
   once when the bridge reports an error, the actual comes back with plain words for 4 s
-  ("MIDI didn't connect to <device>", with the bridge's reason). Log events:
+  ("MIDI didn't connect to <device>", with the bridge's reason). Each row and address sends
+  through its own newest-wins serializer (`shared/contracts/intent/serialize.mjs`): one command
+  in flight, only the newest waiting press sent after it, and a press that waited over 5 s
+  dropped with "… : Too slow to send; try again". Log events:
   `piano.bluetooth.intent-opened`, `intent-closed`, `intent-contradicted`. Then a power strip along the bottom for Turn off display, Restart
   piano app and Reboot tablet, red at rest and amber while armed (two taps each). Voice tiles carry colour
   illustrations from `media/img/music/instruments/`, with the family icon as the fallback

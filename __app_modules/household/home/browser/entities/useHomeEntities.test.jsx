@@ -95,4 +95,33 @@ describe('home switch settles', () => {
     await act(async () => { await result.current.toggle({ ...result.current.entities[0], stateClass: 'on' }); });
     expect(mocks.api).toHaveBeenCalledTimes(2);
   });
+
+  it('three taps during a slow send go out as two: the first, then the newest', async () => {
+    let answer;
+    mocks.api.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const hook = renderHook(() => useHomeEntities());
+    const tap = () => act(async () => { hook.result.current.toggle(hook.result.current.entities[0]); });
+    await tap(); // off -> on, in flight
+    await tap(); // shows on -> off, queued
+    await tap(); // shows off -> on, replaces the queued off
+    expect(hook.result.current.entities[0].stateClass).toBe('on');
+    expect(mocks.api).toHaveBeenCalledTimes(1);
+    await act(async () => { answer({}); });
+    expect(mocks.api.mock.calls.map(c => c[1].desiredState)).toEqual(['on', 'on']);
+  });
+
+  it('a tap that waited over 5 s for its turn is dropped with words', async () => {
+    let answer;
+    mocks.api.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const hook = renderHook(() => useHomeEntities());
+    const tap = () => act(async () => { hook.result.current.toggle(hook.result.current.entities[0]); });
+    await tap(); // on, in flight
+    await tap(); // off, queued
+    await tap(); // on, replaces it (HA still reads off, so the intent stays open)
+    await wait(5100);
+    await act(async () => { answer({}); });
+    await wait(0);
+    expect(mocks.api).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.entities[0].intentWords).toBe("The garage light didn't turn on: Too slow to send; try again");
+  });
 });

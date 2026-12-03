@@ -234,6 +234,52 @@ describe('Bluetooth in the piano kiosk', () => {
     expect(sent('pairing')).toHaveLength(0);
   });
 
+  const holdPairing = () => {
+    const releases = [];
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options) => {
+      if (options.method === 'POST' && url.endsWith('/bluetooth/pairing')) {
+        requests.push({ path: url.replace('http://localhost:8770', ''), ...options, body: JSON.parse(options.body) });
+        await new Promise((resolve) => { releases.push(resolve); });
+        return { ok: true, json: async () => ({ ok: true, accepted: true }) };
+      }
+      return base(url, options);
+    });
+    return releases;
+  };
+  const confirmPairing = () => {
+    current.capabilities.confirm = true;
+    current.pairing = { address, name: 'Keyboard', variant: 'confirm', passkey: 888888, expiresAtMs: Date.now() + 60000, error: null };
+  };
+
+  it('three pairing presses while the first is in flight send the first and the newest only', async () => {
+    confirmPairing();
+    const releases = holdPairing();
+    await mount();
+    await press('Confirm pairing'); // accept, in flight
+    await press('Reject pairing'); // queued
+    await press('Confirm pairing'); // replaces the queued reject
+    expect(sent('pairing').map((r) => r.body.accept)).toEqual([true]);
+    expect(logs.info).toHaveBeenCalledWith('intent.send.superseded', expect.objectContaining({ row: 'pairing', action: 'pairing' }));
+    await act(async () => { releases[0](); });
+    await flush();
+    expect(sent('pairing').map((r) => r.body.accept)).toEqual([true, true]);
+    await act(async () => { releases[1](); });
+  });
+
+  it('a pairing press that waited over 5 s for its turn is dropped with words', async () => {
+    confirmPairing();
+    const releases = holdPairing();
+    await mount();
+    await press('Confirm pairing'); // in flight
+    await press('Reject pairing'); // queued
+    for (let i = 0; i < 6; i += 1) await tick();
+    await act(async () => { releases[0](); });
+    await flush();
+    expect(sent('pairing')).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Too slow to send; try again');
+  });
+
   it('handles supported confirmation, display codes and expired pairing', async () => {
     current.capabilities.confirm = true;
     current.pairing = { address, name: 'Keyboard', variant: 'confirm', passkey: 888888, expiresAtMs: Date.now() + 30000, error: null };

@@ -3,6 +3,7 @@ import { useVisibleRefresh } from '@/lib/hooks/useVisibleRefresh.js';
 import { invalidateApiResources, useApiResource } from '@/lib/hooks/useApiResource.js';
 import { DaylightAPI } from '@/lib/api.mjs';
 import { createSettle } from '@shared-contracts/intent/settle.mjs';
+import { createSerializer } from '@shared-contracts/intent/serialize.mjs';
 import { deviceWords } from '@shared-contracts/intent/deviceWords.mjs';
 import homeLogger from '../homeLogger.js';
 
@@ -34,7 +35,9 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
   const settles = useRef(new Map());
   const [tick, setTick] = useState(0);
   const bump = useCallback(() => setTick(n => n + 1), []);
-  const submitting = useRef(new Set());
+  // One serializer per entity (newest-wins sends, `serialize.mjs`): one command in flight; a
+  // tap during it replaces any tap still waiting, and one that waited over 5 s is dropped.
+  const serializers = useRef(new Map());
   const [roomCommands, setRoomCommands] = useState({});
 
   useVisibleRefresh({ active, intervalMs: refreshMs, reload, poll });
@@ -42,6 +45,10 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
   const settleFor = (id) => {
     if (!settles.current.has(id)) settles.current.set(id, createSettle({ timeoutMs: PENDING_MS }));
     return settles.current.get(id);
+  };
+  const serializerFor = (id) => {
+    if (!serializers.current.has(id)) serializers.current.set(id, createSerializer({ logger }));
+    return serializers.current.get(id);
   };
 
   // A reading stamped with the entity's own last_changed. A reading that already equals the
@@ -86,7 +93,6 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
     const settle = settleFor(id);
     const open = settle.view();
     if (open.phase === 'pending' && open.target === target) return true; // same target: no re-send
-    submitting.current.add(id);
     const token = settle.open(target, {
       matches: (t, actual) => actual === t,
       words: (t, _actual, reason) => deviceWords(entity.name, t, reason),
@@ -94,20 +100,22 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
     });
     bump();
     logger.info('home.entities.toggle', { entityId: id, from: entity.stateClass, to: target });
+    // An explicit target, not 'toggle': a change someone else made between render and tap must
+    // not be inverted. The command time stamps the accept: HA may change the entity before the
+    // response comes back.
+    let sentAt;
+    const result = await serializerFor(id).send(() => {
+      sentAt = Date.now();
+      return DaylightAPI('api/v1/home-dashboard/toggle', { entityId: id, desiredState: target }, 'POST');
+    }, { entityId: id, target });
     try {
-      // An explicit target, not 'toggle': a change someone else made between
-      // render and tap must not be inverted. The command time stamps the accept: HA may
-      // change the entity before the response comes back.
-      const sentAt = Date.now();
-      await DaylightAPI('api/v1/home-dashboard/toggle', { entityId: id, desiredState: target }, 'POST');
-      settle.accepted(token, sentAt);
-      return true;
-    } catch (err) {
-      logger.warn('home.entities.toggle.failed', { entityId: id, error: err.message });
-      settle.rejected(token, err.message);
+      if (result.outcome === 'sent') { settle.accepted(token, sentAt); return true; }
+      if (result.outcome === 'superseded') return true; // the newer tap's intent carries on
+      const reason = result.outcome === 'dropped' ? result.words : result.error?.message;
+      logger.warn('home.entities.toggle.failed', { entityId: id, outcome: result.outcome, error: reason });
+      settle.rejected(token, reason);
       return false;
     } finally {
-      submitting.current.delete(id);
       bump();
       invalidateApiResources(path => path === PATH);
     }
@@ -115,7 +123,7 @@ export function useHomeEntities({ active = true, refreshMs = REFRESH_MS } = {}) 
 
   /** Turn off every entity given (a room's lit lamps); one request each, together. */
   const turnOff = useCallback(async (roomId, list) => {
-    const lit = list.filter(entity => canTurnOff(entity) && !submitting.current.has(entity.id));
+    const lit = list.filter(entity => canTurnOff(entity) && !serializers.current.get(entity.id)?.busy());
     if (!lit.length) return;
     setRoomCommands(current => ({ ...current, [roomId]: { pending: true, ids: lit.map(entity => entity.id) } }));
     logger.info('home.entities.turn-off-many', { count: lit.length, entityIds: lit.map((e) => e.id) });

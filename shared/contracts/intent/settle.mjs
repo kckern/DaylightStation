@@ -37,8 +37,9 @@
  *     Never a silent flip back.
  *   settle.reset()   drops the intent and its words (keeps the last actual).
  *
- * Callers own the transport: send once per open, and treat a press whose target equals the
- * open intent's target as a no-op (no re-send).
+ * Callers own the transport: send once per open, through the device's newest-wins serializer
+ * (`./serialize.mjs`), and treat a press whose target equals the open intent's target as a
+ * no-op (no re-send). A press the serializer drops as too slow is `rejected(token, words)`.
  */
 
 const FALLBACK_WORDS = () => "That didn't take effect";

@@ -81,17 +81,52 @@ describe('camera light settles on a fresh reading', () => {
     expect(screen.getByRole('button', { name: 'Floodlight' }).disabled).toBe(false);
   });
 
-  it('a press while the first POST is still in flight supersedes it', async () => {
-    let release;
+  const holdPosts = () => {
+    const releases = [];
     api.DaylightAPI.mockImplementation(async (path, body, method) => {
-      if (method === 'POST') { await new Promise(r => { release = r; }); return { ok: true }; }
+      if (method === 'POST') { await new Promise(r => { releases.push(r); }); return { ok: true }; }
       return { controls: [{ id: 'floodlight', type: 'light', label: 'Floodlight', name: 'Garage light', ...ha }] };
     });
+    return releases;
+  };
+
+  it('a press while the first POST is still in flight shows at once and is sent after it', async () => {
+    const releases = holdPosts();
     await mount();
     await press(); // on, POST held open
     await press(); // off, while the first is in flight
+    expect(screen.getByRole('button', { name: 'Floodlight' }).className).not.toContain('active');
+    expect(posts().map(c => c[1].action)).toEqual(['on']);
+    await act(async () => { releases[0](); await vi.advanceTimersByTimeAsync(0); });
     expect(posts().map(c => c[1].action)).toEqual(['on', 'off']);
-    release();
+    releases[1]();
+  });
+
+  it('three presses in 200 ms send the first and the newest only', async () => {
+    const releases = holdPosts();
+    await mount();
+    await press(); // on
+    await wait(100);
+    await press(); // off (queued)
+    await wait(100);
+    await press(); // on (replaces the queued off)
+    expect(screen.getByText(/Turning on/)).toBeTruthy();
+    await act(async () => { releases[0](); await vi.advanceTimersByTimeAsync(0); });
+    expect(posts().map(c => c[1].action)).toEqual(['on', 'on']);
+    releases[1]();
+    expect(logger.info).toHaveBeenCalledWith('intent.send.superseded', expect.objectContaining({ controlId: 'floodlight', target: 'off' }));
+  });
+
+  it('a press that waited over 5 s for its turn is dropped with words', async () => {
+    const releases = holdPosts();
+    await mount();
+    await press(); // on
+    await press(); // off (queued)
+    await press(); // on (queued; HA still reads off, so the intent stays open)
+    await wait(5100);
+    await act(async () => { releases[0](); await vi.advanceTimersByTimeAsync(0); });
+    expect(posts()).toHaveLength(1);
+    expect(screen.getByRole('status').textContent).toBe("The garage light didn't turn on: Too slow to send; try again");
   });
 
   it('a later poll that closed the intent is not overwritten by an older read', async () => {
