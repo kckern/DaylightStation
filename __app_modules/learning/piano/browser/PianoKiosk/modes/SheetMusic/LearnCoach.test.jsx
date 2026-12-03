@@ -154,6 +154,41 @@ describe('LearnCoach', () => {
   await outcome({ ...passed, score: 0.2, verdict: { passed: false }, criteria: { completeness: 0.5, cleanliness: 0.5, placement: 0.5 }, diagnostics: { expected_notes: 8, matched_notes: 4 } });
   expect(h.lab.autoListen).toBe(false);
  });
+ it('a unit that holds its certificate never auto-listens: its Practice Bronze replay of Together, however slow its takes', () => {
+  const slow = (state, skill, i) => applyCoachEvent(state, { id: `${skill}-${i}`, type: 'outcome', task: plan.tasks.find((t) => t.passageId === 'a' && t.skill === skill),
+    result: { ...passed, diagnostics: { ...passed.diagnostics, response_median_ms: 2400 } } }, { plan, now: '2026-12-02T12:00:00Z', dayKey: '2026-12-02' });
+  let state;
+  for (const skill of ['right', 'left', 'together', 'silver']) for (let i = 0; i < 3; i += 1) state = slow(state, skill, i);
+  const projection = projectCoach({ plan, state, dayKey: '2026-12-02' });
+  expect(projection.segments[0].certification.silver).toBeTruthy();
+  const coach = { profileId: 'learner4', loaded: true, projection, state, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
+  render(<LearnCoach {...props} coach={coach} />);
+  // Gold work, with "Practice Bronze" offered: the replay is a joined-hands step, read slowly, on a certified unit.
+  fireEvent.click(screen.getAllByRole('button', { name: 'Practice Bronze' })[0]);
+  expect(h.lab.coachingTask).toMatchObject({ skill: 'together', depth: 0 });
+  expect(h.lab.autoListen).toBe(false);
+ });
+ it('"or tap Bronze to practise it again" stays offered until the lab says it was on screen, not merely until a take began', async () => {
+  const pass = (state, skill, i) => applyCoachEvent(state, { id: `${skill}-${i}`, type: 'outcome', task: plan.tasks.find((t) => t.passageId === 'a' && t.skill === skill),
+    result: passed }, { plan, now: '2026-12-02T12:00:00Z', dayKey: '2026-12-02' });
+  let state;
+  for (const skill of ['right', 'left', 'together', 'silver']) for (let i = 0; i < 3; i += 1) state = pass(state, skill, i);
+  const coach = { profileId: 'learner4', loaded: true, projection: projectCoach({ plan, state, dayKey: '2026-12-02' }), state, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() };
+  render(<LearnCoach {...props} coach={coach} />);
+  const hint = 'or tap Bronze to practise it again';
+  expect(h.lab.coachingTask.skill).toBe('rhythm');
+  expect(h.lab.readyHint).toBe(hint);
+  // Back to this step's ready from the rail (another step, then this one again): a fresh ready of the same step.
+  const again = () => { act(() => h.lab.onPickStep({ id: keyOf('together') })); act(() => h.lab.onPickStep({ id: keyOf('rhythm') })); expect(h.lab.coachingTask.skill).toBe('rhythm'); };
+  // A take began (a key ended the coach's listen straight into it) before the hint was ever up: it is offered again.
+  act(() => h.lab.onStarted());
+  again();
+  expect(h.lab.readyHint).toBe(hint);
+  // Once the lab says it was on screen it is said: the step does not repeat it.
+  act(() => h.lab.onReadyHintShown());
+  again();
+  expect(h.lab.readyHint).toBeNull();
+ });
  it('a hand step never auto-listens', () => {
   render(<LearnCoach {...props} coach={{ profileId: 'learner4', loaded: true, projection: projectCoach({ plan }), state: {}, saveStatus: 'saved', selectTask: vi.fn(), record: vi.fn() }} />);
   expect(h.lab.coachingTask).toMatchObject({ skill: 'right' });

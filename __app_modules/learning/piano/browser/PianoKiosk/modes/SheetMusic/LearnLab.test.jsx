@@ -709,6 +709,33 @@ describe('LearnLab', () => {
       expect(stops()[0][1]).toMatchObject({ reason: 'key', passageId: 'm0-3' });
     });
 
+    // "or tap Bronze to practise it again" is said once a step, so it counts as said only once the child could read it
+    // (final review, 2026-12-02): a key that ends the coach's listen starts the take before the ready prompt is ever up.
+    it('the ready hint is reported said only after it has stayed on screen, never when a key ended the listen into the take', () => {
+      vi.useFakeTimers();
+      const onReadyHintShown = vi.fn();
+      const hint = 'or tap Bronze to practise it again';
+      render(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen readyHint={hint} onReadyHintShown={onReadyHintShown} onListen={vi.fn()} onOutcome={vi.fn()} />);
+      expect(screen.queryByText(hint)).toBeNull();
+      act(() => { exercise.props.demonstration.onKey(); exercise.props.onPhase('countdown'); });
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(onReadyHintShown).not.toHaveBeenCalled();
+    });
+
+    it('a ready hint that is up and stays up is reported said, once', () => {
+      vi.useFakeTimers();
+      const onReadyHintShown = vi.fn();
+      const hint = 'or tap Bronze to practise it again';
+      const { rerender } = render(<LearnLab {...base} coachingTask={{ key: 'task' }} readyHint={hint} onReadyHintShown={onReadyHintShown} onListen={vi.fn()} onOutcome={vi.fn()} />);
+      expect(screen.getByText(hint)).toBeInTheDocument();
+      expect(onReadyHintShown).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(onReadyHintShown).toHaveBeenCalledTimes(1);
+      rerender(<LearnLab {...base} coachingTask={{ key: 'task' }} readyHint={hint} onReadyHintShown={onReadyHintShown} onListen={vi.fn()} onOutcome={vi.fn()} />);
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(onReadyHintShown).toHaveBeenCalledTimes(1);
+    });
+
     it('a Listen the child chose has no key stop (playing along), even after an auto one', () => {
       render(<LearnLab {...base} coachingTask={{ key: 'task' }} autoListen onListen={vi.fn()} onOutcome={vi.fn()} />);
       act(() => exercise.props.demonstration.onDone());
@@ -777,6 +804,33 @@ describe('LearnLab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Listen' })); // from a finished take: a fresh run
     expect(summaries()).toHaveLength(1);
     expect(summaries()[0][1]).toMatchObject({ take: 0, outcome: 'done', total: 3, duringTake: { total: 1 }, afterTake: { total: 2 } });
+  });
+
+  // The piano bridge's keep-awake micro-swipe lands on the toolbar ~33 ms after a note-on: a take touched by nothing else
+  // was not touched, and tells no summary (final review, 2026-12-02).
+  it('a take touched only by the bridge\'s keep-awake pulse tells no summary; one with a finger too tells it, pulses counted', () => {
+    const pulse = (el) => {
+      const event = new Event('pointerdown', { bubbles: true, cancelable: true });
+      for (const [name, value] of Object.entries({ isTrusted: true, pointerType: '', width: 0, height: 0 })) Object.defineProperty(event, name, { value });
+      el.dispatchEvent(event);
+    };
+    const { unmount } = render(<LearnLab {...base} />);
+    phase('running');
+    pulse(screen.getByRole('button', { name: 'Pause' }));
+    pulse(screen.getByRole('button', { name: 'Pause' }));
+    const touches = () => log.info.mock.calls.filter(([name]) => name === 'piano.learn.touch');
+    expect(touches().map(([, data]) => data.source)).toEqual(['bridge-pulse', 'bridge-pulse']);
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    phase('paused');
+    fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
+    const summaries = () => log.info.mock.calls.filter(([name]) => name === 'piano.learn.touch-summary');
+    expect(summaries()).toHaveLength(0);
+    phase('running');
+    pulse(screen.getByRole('button', { name: 'Pause' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Pause' }), { pointerType: '' });
+    unmount();
+    expect(summaries()).toHaveLength(1);
+    expect(summaries()[0][1]).toMatchObject({ total: 2, bySource: { 'bridge-pulse': 1, synthetic: 1 } });
   });
 
   it('closing the lab mid-take with no pause tells one abandoned summary', () => {

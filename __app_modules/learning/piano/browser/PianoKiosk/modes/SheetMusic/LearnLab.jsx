@@ -51,6 +51,9 @@ export function learnDrillProjection(segment, rung) {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- pure adapter is exported for focused contract tests
+/** How long the ready hint must be on screen before it counts as said. */
+export const READY_HINT_SEEN_MS = 800;
+
 export function learnPracticeRequirement(rung, tempoPercent = rung.tempoPercent, { rhythm = false } = {}) {
   const criteria = { ...(rung.criteria || {}) };
   if (rung.mode === 'free' && criteria.cleanliness == null) criteria.cleanliness = 0.8;
@@ -97,7 +100,7 @@ function learningTempoTake(rung, tempoPercent, rhythm = false) {
   return tempoPercent != null && Number.isFinite(percent) && percent < 100;
 }
 
-export default function LearnLab({ score, revision, segment, segments = {}, rung, creditRung = rung, tempo = {}, feedback = SHEET_MUSIC_DEFAULTS.learn.feedback, launchSource = 'recommended', creditEligible = true, startOnReady = false, coachingTask = null, readyHint = null, onHoldEnd = null, holdCaption = null, assist = null, drill = null, card = null, ceremony = null, onCardDone, notice = null, extraControls = null, resultLabel = null, resultActions = null, resultContinueLabel = null, onResultContinue = null, onPickStep = null, onListen = null, autoListen = false, tempoChoice = null, player = null, railStart = null, railEnd = null, onStarted, onOutcome, onRecord, onClose, onChangePractice, onRungPassed, onMastered, onFinished, onUnavailable, maxCueRestarts }) {
+export default function LearnLab({ score, revision, segment, segments = {}, rung, creditRung = rung, tempo = {}, feedback = SHEET_MUSIC_DEFAULTS.learn.feedback, launchSource = 'recommended', creditEligible = true, startOnReady = false, coachingTask = null, readyHint = null, onReadyHintShown = null, onHoldEnd = null, holdCaption = null, assist = null, drill = null, card = null, ceremony = null, onCardDone, notice = null, extraControls = null, resultLabel = null, resultActions = null, resultContinueLabel = null, onResultContinue = null, onPickStep = null, onListen = null, autoListen = false, tempoChoice = null, player = null, railStart = null, railEnd = null, onStarted, onOutcome, onRecord, onClose, onChangePractice, onRungPassed, onMastered, onFinished, onUnavailable, maxCueRestarts }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-learn-lab' }), []);
   const reactRunId = useId();
   const runIdRef = useRef(`learn-${reactRunId.replace(/[^a-z0-9_-]/gi, '')}`);
@@ -281,7 +284,9 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
     const duringTake = duringTallyRef.current.summary();
     const afterTake = afterTallyRef.current.summary();
     const total = duringTake.total + afterTake.total;
-    if (total === 0) return;
+    // The piano bridge's keep-awake pulse is not a touch of the take: one touched by nothing else tells no summary.
+    const pulses = (duringTake.bySource['bridge-pulse'] ?? 0) + (afterTake.bySource['bridge-pulse'] ?? 0);
+    if (total - pulses === 0) return;
     summarisedTakeRef.current = endedTake;
     const merge = (key) => { const out = { ...duringTake[key] }; for (const [k, n] of Object.entries(afterTake[key])) out[k] = (out[k] ?? 0) + n; return out; };
     logger.info('piano.learn.touch-summary', { ...contextRef.current, take: endedTake, outcome: takeDoneRef.current ? 'done' : outcome,
@@ -396,6 +401,17 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
   useLearnDrillFullscreen(!coachingTask && !keyOnly);
   const phaseShown = listening ? 'listening' : runPhase;
   const bars = coachingTask ? passageName : segment.barLabel;
+  // THE READY HINT is said once a step (LearnCoach `readyHint`), so it is reported said only once the child could read it:
+  // up for READY_HINT_SEEN_MS. A key that ends the coach's Listen starts the take before the ready prompt is ever up, and a
+  // hint that never showed is offered again on the step's next ready (final review, 2026-12-02).
+  const hintUp = Boolean(readyHint) && runPhase === 'ready' && !listening;
+  const onReadyHintShownRef = useRef(onReadyHintShown); onReadyHintShownRef.current = onReadyHintShown;
+  const hintReported = useRef(false);
+  useEffect(() => {
+    if (!hintUp || hintReported.current) return undefined;
+    const timer = setTimeout(() => { hintReported.current = true; onReadyHintShownRef.current?.(); }, READY_HINT_SEEN_MS);
+    return () => clearTimeout(timer);
+  }, [hintUp]);
   const pieceTitle = score?.title ? String(score.title) : (score?.id ? titleFromScoreId(score.id) : null);
 
   // EVERY TOUCH IN A DRILL IS LOGGED (owner, 2026-11-29: "once they're in learning mode it should be spoon-fed,

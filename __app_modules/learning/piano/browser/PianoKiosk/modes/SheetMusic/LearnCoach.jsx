@@ -310,7 +310,8 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   const task = run ?? selected ?? next;
   const taskRef = useRef(task); taskRef.current = task;
   // LISTEN FIRST: judged for the step being played, however it was opened (the recommendation, the rail, Previous / Next).
-  const listenFirst = Boolean(task) && wantsListenFirst(coach.state?.evidence, task);
+  // Never on a unit that holds the step's certificate (a held check, a Practice Bronze replay) or a review.
+  const listenFirst = Boolean(task) && wantsListenFirst(coach.state?.evidence, task, projected);
   // HINT FADE (Stage 5): the first take of a no-beat step-back today lights the key before any mistake; later takes of it
   // ease back to after-wrong. Today's takes of its key are in the coach's evidence (the household day when the coach knows it).
   const regression = task?.reason !== 'no-beat' ? null
@@ -361,12 +362,13 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
     }
     setRunNumber((number) => number + 1);
   };
-  // The steps a take has begun on in this sitting: the ladder's "tap Bronze" hint is said on a step's first ready only.
-  const takenKeys = useRef(new Set());
+  // The steps whose ladder hint ("or tap Bronze to practise it again") has been on screen this sitting: said once a step.
+  // Marked when the lab reports it was actually up (LearnLab `onReadyHintShown`), not when a take began: a key that ends
+  // the coach's Listen starts the take before the ready prompt is ever shown.
+  const hintSaid = useRef(new Set());
   const started = () => {
     const playing = taskRef.current;
     if (!playing) return;
-    takenKeys.current.add(playing.key);
     // LISTEN FIRST is for before the step's first take: a retake or the next rep (a fresh lab, the same key) never listens first.
     autoListened?.add(`${coach.profileId}:${playing.key}`);
     setRun(playing); setResult(null); setOffer(null);
@@ -743,7 +745,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   };
   const onRung = (level) => moveLadder(level === firstLevel && backMove ? 'back' : 'forward', 'tap');
   // SAY IT ONCE, in the prompt slot (no banner, no new page space): the first ready of the coach's task on a certified unit.
-  const readyHint = !keyOnly && ladderMoves && backMove && !takenKeys.current.has(task.key) ? `or tap ${firstWord} to practise it again` : null;
+  const readyHint = !keyOnly && ladderMoves && backMove && !hintSaid.current.has(task.key) ? `or tap ${firstWord} to practise it again` : null;
   const openBoardKey = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleBoard(null); } };
   const ladder = keyOnly ? <LevelLadder ladder={shownLadder} variant="word" />
     // A div, not a button: the unit's coins inside it are buttons of their own. A tap anywhere else on it opens the board.
@@ -789,7 +791,7 @@ function CoachSession({ score, title, plan, segment, coach, measures = EMPTY_LIS
   if (!task) return <section className="piano-learn-coach"><h2>No playable notes in this passage</h2>{!keyOnly && <button type="button" onClick={onBack}>Back to score</button>}{map}{menuMap}</section>;
   return <div className="piano-learn-coach piano-learn-coach--running" data-save={coach.saveStatus} data-level={certification.gold ? 'gold' : certification.silver ? 'silver' : undefined} data-input={keyOnly ? 'keyboard-only' : undefined}>
     {loaded && material ? <LearnLab key={`${runNumber}:${task.key}`} score={score} revision={plan.fingerprint} segment={material.segment} rung={material.rung}
-      coachingTask={task} readyHint={readyHint} assist={takeAssist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
+      coachingTask={task} readyHint={readyHint} onReadyHintShown={() => { if (task?.key) hintSaid.current.add(task.key); }} assist={takeAssist} drill={drill} card={card} ceremony={ceremony} onCardDone={momentDone} notice={notice}
       resultLabel={result?.message.title ?? null} resultActions={keyOnly ? null : resultActions} resultContinueLabel={resultContinueLabel} onResultContinue={resultContinue}
       extraControls={keyOnly || result ? null : <>{offerButton}{memoryButton}{silverButton}{laterButton}</>} tempoChoice={keyOnly ? null : tempoChoice}
       onPickStep={keyOnly ? null : pickStep} onStarted={started} onOutcome={finish} onHoldEnd={endHold} holdCaption={holdWords} player={player} {...railProps}

@@ -677,18 +677,28 @@ export function reviewsPlayedOn(state, dayKey) {
  * touch) when the hands join on a passage still read note by note. Over five days the child's median response was 1.5-2.4 s
  * per note on joined-hands steps, and he pressed Listen himself four times in a row. A joined-hands step is `together`, the
  * "Almost on your own" step (`nearly`) or the Silver check (`silver`), at depth 0 and never a Gold step (a drill is a
- * shrunken take of one, with its own reason). It is still read note by note when the newest take of that STEP on that passage
- * that timed its notes (`result.diagnostics.response_median_ms`) took LISTEN_FIRST_MEDIAN_MS or more a note, or when the
- * step has no timed take on the passage at all (the first time the hands join). The kiosk plays it once per step a sitting.
+ * shrunken take of one, with its own reason).
+ *
+ * The evidence is the passage's depth-0 takes of ANY of the three joined-hands steps, not the step's own (final review,
+ * 2026-12-02): hands that joined quickly on `together` do not need the Silver check played to them. With no such take at
+ * all, the hands are joining here for the first time: listen first. Otherwise the newest of them that timed its notes
+ * (`result.diagnostics.response_median_ms`) decides: LISTEN_FIRST_MEDIAN_MS or more a note listens first. Takes with none
+ * timed say the hands have joined here before and nothing says they read slowly: no.
+ *
+ * Never when the unit already holds the step's certificate (`segment.certification`, Silver for these steps): the held clean
+ * check, a "Practice Bronze" replay. Never on a review (`task.review`: freshness reviews and other proofs of a certified
+ * unit). The kiosk plays it once per step a sitting.
  */
 export const LISTEN_FIRST_MEDIAN_MS = 1200;
 const LISTEN_FIRST_SKILLS = new Set(['together', 'nearly', 'silver']);
-export function wantsListenFirst(evidence, task) {
-  if (!task || !LISTEN_FIRST_SKILLS.has(task.skill) || (task.depth ?? 0) !== 0 || task.track === 'gold') return false;
-  const timed = (Array.isArray(evidence) ? evidence : []).filter((item) => item?.task?.passageId === task.passageId && item.task.skill === task.skill
-    && (item.task.depth ?? 0) === 0 && Number.isFinite(item.result?.diagnostics?.response_median_ms));
-  const newest = timed.at(-1);
-  return !newest || newest.result.diagnostics.response_median_ms >= LISTEN_FIRST_MEDIAN_MS;
+export function wantsListenFirst(evidence, task, segment = null) {
+  if (!task || !LISTEN_FIRST_SKILLS.has(task.skill) || (task.depth ?? 0) !== 0 || task.track === 'gold' || task.review) return false;
+  if (segment?.certification?.[task.track === 'gold' ? 'gold' : 'silver']) return false;
+  const joined = (Array.isArray(evidence) ? evidence : []).filter((item) => item?.task?.passageId === task.passageId
+    && LISTEN_FIRST_SKILLS.has(item.task.skill) && (item.task.depth ?? 0) === 0);
+  if (!joined.length) return true;
+  const newest = joined.filter((item) => Number.isFinite(item.result?.diagnostics?.response_median_ms)).at(-1);
+  return Boolean(newest) && newest.result.diagnostics.response_median_ms >= LISTEN_FIRST_MEDIAN_MS;
 }
 
 /**
@@ -853,7 +863,9 @@ export function projectCoach({ plan, state, legacy = {}, dayKey, reviewedElsewhe
   const lapNext = drillWarmUp ?? drill ?? (lap === 'gold' ? (nextGold ? stopTask(nextGold) : null) : inOrder.map(lapStep).find(Boolean) ?? null);
   const chosenNext = drillWarmUp ?? drill ?? dueReviews[0] ?? lapNext;
   // LISTEN FIRST: the kiosk plays the bars before the child plays them (`wantsListenFirst`).
-  const recommended = chosenNext ? { ...chosenNext, listenFirst: wantsListenFirst(current.evidence, chosenNext) } : chosenNext;
+  const recommended = chosenNext
+    ? { ...chosenNext, listenFirst: wantsListenFirst(current.evidence, chosenNext, segments.find((segment) => segment.id === chosenNext.passageId)) }
+    : chosenNext;
   // The board's Review button: the first queued review, else a mastery review of a Gold unit (offered, never recommended).
   const review = dueReviews[0] ?? (reviewTask ? { ...reviewTask, review: true } : null);
   const baseBpm = Number.isFinite(plan.tempoMap?.[0]?.bpm) && plan.tempoMap[0].bpm > 0 ? plan.tempoMap[0].bpm : null;

@@ -408,7 +408,7 @@ under five bands):
 
 | Band | Height | What |
 |------|--------|------|
-| **Status line** (`.piano-learn-lab__toolbar`) | 64 CSS px tablet, 56 office | the piece's poster (2:3, the line's height); `<title> · <bars> · <step instruction>` on one line; the **prompt slot** (fixed width: ready, the start prompt; counting, the count; during a take, empty with its width kept; after a take, the way on); tablet only, the speed, the click volume and Back (‹, an icon) at 48px; then, at the far right, the player's avatar and name |
+| **Status line** (`.piano-learn-lab__toolbar`) | 64 CSS px tablet, 56 office | the piece's poster (2:3, the line's height); `<title> · <bars> · <step instruction>` on one line; the **prompt slot** (content-sized, up to `--learn-prompt-w`: ready, the start prompt; counting, the count; during a take, empty; after a take, the way on); tablet only, the speed, the click volume and Back (‹, an icon) at 48px; then, at the far right, the player's avatar and name |
 | **The score** (`.piano-exercise-run__stage`) | the rest | the engraving, edge to edge between the rails; nothing of the run's own is drawn over it |
 | **Coach rail** (`.piano-learn-lab__rail`) | 72 CSS px | three fixed zones: the passage coins (`PassagePath variant="rail"`, about 44px, the unit being drilled ringed, tomatoes and flowers as on the path) · this passage's step dots, or after a take the docked result · the level ladder with its word (`LevelLadder variant="word"`: `Bronze`, no count) |
 
@@ -477,8 +477,8 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
   Which sets can be tapped depends on the [skipping mode](#skipping-steps); a set
   that cannot be started yet is a disabled button, and outside `strict` its picture
   is dimmed under a small lock (the piano `lock` icon).
-- **The status line** (two rails, 2026-11-24). Regions of fixed width, so nothing
-  shifts between states: the piece's poster and title; after a `·` on the same line, the bars (`Pickup + bars 1–4`, muted:
+- **The status line** (two rails, 2026-11-24). Fixed regions, so the heading
+  does not shift between states: the piece's poster and title; after a `·` on the same line, the bars (`Pickup + bars 1–4`, muted:
   `barLabel` in `resolveLearnPlan.js` names a printed bar 0 **Pickup**, so 0..4 reads `Pickup + bars 1–4`,
   1..4 `Bars 1–4`, 0..0 `Pickup`), then after another `·` the step's instruction (`Tap the rhythm`, bold); the **prompt** (`Press a key to start` over `or a pedal` while a
   timed take is ready, `Play the first note to begin` for a free one; nothing during a take, or during
@@ -491,8 +491,9 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
   where it goes: `Back to score`), and last the player's avatar and name (on the office too, which draws
   no actions). No status-line control is ever shown through `opacity`,
   `visibility: hidden` or an `is-quiet` state. Every band (status line, score, coach rail) has a fixed
-  height, and the prompt slot a fixed width, so nothing moves when a take starts, pauses or ends, when
-  the result appears, or while listening (checked box by box in real Chromium:
+  height. The prompt slot is sized to its content, up to `--learn-prompt-w` (`flex: 0 0 auto`,
+  `max-width`), so the step and the piece's name keep the room it does not need; the bands do not move
+  when a take starts, pauses or ends, when the result appears, or while listening (checked box by box in real Chromium:
   `LearnDrillScreen.journey.test.jsx`). A drill on part of the passage is named by the bars it covers,
   by their printed numbers (`measureRangeLabel` in `resolveLearnPlan.js`, from the score's measures that
   `ScorePlayer` hands `LearnCoach` as `measures`): `Bar 2`, and on a score with a pickup the first two
@@ -614,12 +615,14 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
 - **Listen first, hands on the keys** (2026-12-02). When the hands join on a passage the child still reads
   note by note, the coach plays the bars before the child plays them, with no touch: the child's median
   response was 1.5-2.4 s a note over five days, and he pressed Listen himself four times in a row. The
-  rule is the shared coach's (`wantsListenFirst(evidence, task)` in `shared/music/learnCoach.mjs`;
+  rule is the shared coach's (`wantsListenFirst(evidence, task, segment)` in `shared/music/learnCoach.mjs`;
   `projectCoach` sets `recommended.listenFirst`): a `together`, `nearly` ("Almost on your own") or
-  `silver` step at depth 0, never a Gold step, whose newest take of that step on that passage timed its
-  notes at `LISTEN_FIRST_MEDIAN_MS` (1200) or more a note (`result.diagnostics.response_median_ms`), or
-  which has no timed take on the passage yet (the first time the hands join). Hand steps, hands warm-ups
-  and drills never listen first. `LearnCoach` judges it for the step being played, however the passage was
+  `silver` step at depth 0, never a Gold step. The evidence is the passage's depth-0 takes of ANY of those
+  three steps, not the step's own: with none at all the hands are joining here for the first time and it
+  listens first; otherwise the newest of them that timed its notes decides, at `LISTEN_FIRST_MEDIAN_MS`
+  (1200) or more a note (`result.diagnostics.response_median_ms`), and takes with none timed mean no.
+  Never when the unit already holds the step's certificate (the held clean check, a "Practice Bronze"
+  replay) or the step is a review (`task.review`). Hand steps, hands warm-ups and drills never listen first. `LearnCoach` judges it for the step being played, however the passage was
   opened (the recommendation, the rail, Previous / Next), and passes `LearnLab` `autoListen` once per step per
   child a sitting (a set of `profile:taskKey` kept while Learn is open, across passages; a take or the child's
   own Listen on the step spends it too, so a retake or the next rep never listens first). `LearnLab` plays it once,
@@ -672,7 +675,9 @@ wholly, its `·` with it); the step ellipsizes only when too long for the line o
   its result card), when the next take starts, on abandon, or when the lab closes: `take` (the one that
   ended), `outcome` (`done` once the take reached done, else `abandoned`), `total`/`bySource`/`byZone`, and
   the same tally split as `duringTake` and `afterTake` (touches before / after the take reached done, so
-  result-card taps show up as `afterTake`); no summary for an untouched cycle.
+  result-card taps show up as `afterTake`); no summary for an untouched cycle, nor for one touched only by
+  `bridge-pulse` (the bridge's keep-awake swipe is not a touch of the take; mixed in with real touches it is
+  counted in `bySource` as usual).
   `_msg:"piano.learn.touch" AND _time:7d | stats by (data.source, data.zone) count()`
 - **Coins and board.** The coach rail's left zone is the piece's passages as coins
   (the path's tokens, without its caption, bars, practice mark, ladder, Listen or All), this unit
@@ -2688,8 +2693,10 @@ coach's choice. A warm-up (R4's, R5's hands warm-up) offers neither.
   pointing forward; at the coach's task a chevron at its left points back. Chevrons only where a swipe goes somewhere,
   solid `--piano-muted` ink.
 - **Said once:** on the coach's task's first ready in the sitting the prompt slot's second line reads
-  `or tap Bronze to practise it again` (`… Silver …` on a join). Not after a take of it, not while replaying, not on the
-  office screen. No banner.
+  `or tap Bronze to practise it again` (`… Silver …` on a join). It counts as said once it has been on screen for
+  `READY_HINT_SEEN_MS` (800 ms; `LearnLab` `onReadyHintShown`), not when a take begins: a key that ends the coach's
+  Listen starts the take before the ready prompt is ever up, and the hint is then offered at the step's next ready.
+  Not once said, not while replaying, not on the office screen. No banner.
 
 Every move is logged `piano.learn.ladder.swipe` (info) `{ scoreId, passageId, direction: 'back'|'forward',
 via: 'swipe'|'tap', from, to, atEnd }`: `from`/`to` are task skills, `to` is null and `atEnd` true at either end.
