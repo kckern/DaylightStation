@@ -1,8 +1,8 @@
 # Daylight Station: A Household and Lifestyle Operating System
 
-For decades, households have added devices and services to make everyday life easier. Each comes with its own controls and records. Getting them to work together around the way you live is still a job you have to do yourself.
+For decades, we’ve brought new devices into our homes and used software to handle more of daily life. When something we do depends on several of them, we still switch apps, move information between them, and start the next step ourselves.
 
-Daylight Station is a self-hosted operating system for your household and your lifestyle. It connects the screens and devices in your home with the services and records you use throughout the day. From one server, you decide what each screen is for, which records you want to see together, and when an activity in one place should trigger something in another.
+Daylight Station is a self-hosted operating system for your household and lifestyle. It connects the hardware and services you use and lets you set the rules for how they work together. A device can report what happened, a household rule can decide what’s available next, and the result can reach whatever fits the task: a TV, a speaker, a printer, or a phone.
 
 **[Media](__docs/guides/media.md) · [Wellness](__docs/guides/wellness.md) · [Learning](__docs/guides/learning.md) · [Personal life](__docs/guides/personal.md) · [Household](__docs/guides/household.md) · [Finance](__docs/guides/money.md) · [Play](__docs/guides/games.md) · [News and reading](__docs/guides/morning-paper.md)**
 
