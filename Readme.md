@@ -1,6 +1,6 @@
 # Daylight Station: A Household and Lifestyle Operating System
 
-A kitchen intercom had a button for the room you wanted. A doorbell camera lets you see who’s outside. Both work best when you can use them right where you are. The same idea belongs at the piano, on the exercise bike, and on the screen you pass every morning.
+For decades, we’ve been putting controls where we use them. A kitchen intercom had a button for the room you wanted. A doorbell camera lets you see who’s outside. Both work best when you can use them right where you are. The same idea belongs at the piano, on the exercise bike, and on the screen you pass every morning.
 
 Daylight Station is self-hosted software for those places and for the parts of your day that happen away from them. It connects the screens, sensors, and services you choose to a server you run. A phone can capture something while you’re out, a kiosk can pick up the routine at home, and the day’s records are there when you want to look back. You decide what each screen does and what should happen when one part of your day leads to the next.
 
