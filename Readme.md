@@ -217,6 +217,19 @@ Daylight Station is a build-it-yourself project for developers and IoT tinkerers
 | Ride or unlock a game | An exercise bike with a cadence sensor for pedal-controlled games. Add a heart-rate strap and compatible ANT+ or BLE receiver to measure effort, or an enrolled fingerprint reader for approvals. [Bike controls](__docs/reference/fitness/cycle-game.md) · [Fingerprint setup](__docs/reference/fitness/fingerprint-unlock.md) |
 | Play audio around the house | A small Linux host with Bluetooth and paired speakers or headphones for a dedicated Playback Hub. [Playback Hub build](_extensions/playback-hub/README.md) |
 
+### Bring your own software and content
+
+Set up the libraries and accounts your routines will use, then connect them in Daylight Station. You choose the content, organize it at the source, and configure where and when it appears.
+
+| What you want to do | What you bring and configure |
+| --- | --- |
+| Follow a fitness program | Source the workout videos, organize them in your media library, and configure what Fitness should offer on the workout screen. [Fitness starting point](__docs/guides/wellness.md) |
+| Program a TV evening | Build and organize your media library in Plex and choose a photo album in Immich. In Daylight Station, choose the show, the album, and the cards that go between episodes. [Media starting point](__docs/guides/media.md) |
+| Read comics or listen to audiobooks | Add and organize your own collections in Komga or Audiobookshelf, then connect those libraries to Daylight Station. [Media integrations](__docs/reference/media/integration.md) |
+| Launch console games | Set up RetroArch on the playback device with the cores and game files you can use. Configure the game library and where titles launch in Daylight Station. [RetroArch integration](__docs/reference/integrations/retroarch.md) |
+| Show the porch camera on the TV | Set up the camera and doorbell event in Home Assistant. Configure the Daylight Station routine to show the camera on the TV and return to the program afterward. [Doorbell setup](__docs/runbooks/media-show-briefly-doorbell.md) |
+| Review your spending or route | Maintain your transactions and categories in Buxfer or set up location capture with a phone tracker and GeoPulse. Connect those sources to populate the budget or daily map. [Finance](__docs/guides/money.md) · [Day review](__docs/guides/personal.md) |
+
 ## Run it
 
 Create `data` and `media` directories in your checkout. Before starting, configure `data/system/config/system.yml`, your household in `data/household/household.yml`, and the admin’s `profile.yml` in their user directory under `data/users/`. [System configuration](__docs/reference/core/configuration.md#system-configuration) · [Household and user profiles](__docs/reference/core/configuration.md#household-configuration)
