@@ -1,6 +1,6 @@
 import { buildCommandEnvelope } from '@shared-contracts/media/envelopes.mjs';
 import { createPositionChannel } from "../session/positionChannel.js";
-import { createPositionClock } from "./positionClock.js";
+import { createPositionClock, clockAt } from "./positionClock.js";
 import { normalizePlaybackQualityChange, normalizePlaybackQuality } from '@shared-contracts/media/playbackQuality.mjs';
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
@@ -14,7 +14,7 @@ function defaultUuid() {
 
 /** Remote controller for another browser. State stays Fleet-owned; commands
  * use the registered stable client route and never touch a hardware API.
- * With `intentStore` (PeekProvider's), play/pause, Stop and volume are intents
+ * With `intentStore` (PeekProvider's), play/pause, Stop, volume and seek are intents
  * (peek/intent.js) like a screen's, so every surface shows the same one. */
 export function createBrowserSessionController({
   deviceId, callerDeviceId, fleetStore, correlator, randomUuid = defaultUuid, intentStore = null,
@@ -28,44 +28,78 @@ export function createBrowserSessionController({
   const snapshot = () => fleetStore.getEntry(deviceId)?.snapshot ?? null;
   // The position between the browser's reports (M15): the same clock a
   // screen's Remote draws (peek/positionClock.js), counting on at the rate
-  // while it plays and gliding over small corrections. Stale or offline, the
-  // clock holds where it is. Ticks only while a seek bar is watching.
+  // while it plays and gliding over small corrections. A seek or a ±10 s is
+  // the `seek` intent (CONTROL_SPECS.seek) when there is an intent store: its
+  // target is drawn, counting on the way the browser plays, until a report
+  // meets it. Stale or offline, the clock (and a held seek) holds where it
+  // is. Ticks only while a seek bar is watching.
   const position = createPositionChannel({ nowFn });
   const clock = createPositionClock();
+  let held = null;
+  let heldShowing = false;
   const rateOf = (snap) => (Number.isFinite(snap?.config?.playbackRate) && snap.config.playbackRate > 0
     ? snap.config.playbackRate : 1);
+  const seekView = () => (intentStore ? intentStore.view(deviceId, 'seek') : null);
+  const drawn = (at) => (seekView()?.showIntent && held ? Math.max(0, clockAt(held, at)) : clock.read(at));
   const publishPosition = (at = nowFn()) => {
-    if (!clock.anchor()) return;
-    const seconds = clock.read(at);
-    if (position.get().seconds === seconds && position.get().ts) return;
-    position.set(seconds, at);
+    if (!clock.anchor() && !held) return;
+    const view = seekView();
+    const intent = view && view.state !== 'idle' ? view : null;
+    const seconds = drawn(at);
+    const prev = position.get();
+    if (prev.ts && prev.seconds === seconds && (prev.intent ?? null) === intent) return;
+    position.set(seconds, at, intent ? { intent } : null);
   };
   const reportPosition = (entry) => {
     const snap = entry?.snapshot;
     const at = nowFn();
     if (!snap || entry?.isStale || entry?.offline) {
       const anchor = clock.anchor();
-      if (anchor?.playing) clock.report({ position: clock.read(at), at, rate: anchor.rate, playing: false });
+      if (held?.playing) held = { ...held, position: clockAt(held, at), at, playing: false };
+      if (anchor?.playing) clock.report({ position: clockAt(anchor, at), at, rate: anchor.rate, playing: false });
     } else if (Number.isFinite(snap.position)) {
-      clock.report({ position: snap.position, at, rate: rateOf(snap), playing: snap.state === 'playing' });
+      const rate = rateOf(snap);
+      const playing = snap.state === 'playing';
+      if (held) held = { position: clockAt(held, at), at, rate, playing };
+      clock.report({ position: snap.position, at, rate, playing });
     }
     publishPosition(at);
   };
-  reportPosition(fleetStore.getEntry(deviceId));
-  if (!clock.anchor()) position.set(0);
+  // The seek intent changed: on closing, hand back to the clock (glide when
+  // it matched, snap when it did not), as a screen's Remote does.
+  const detachIntents = intentStore?.subscribe(deviceId, () => {
+    const at = nowFn();
+    const view = seekView();
+    if (heldShowing && !view?.showIntent) {
+      clock.absorb(view?.state === 'idle' && held ? clockAt(held, at) : NaN, at);
+      held = null;
+    }
+    heldShowing = view?.showIntent === true;
+    publishPosition(at);
+  }) ?? (() => {});
   let posSubscribers = 0;
   let ticker = null;
   const stopTicker = () => { if (ticker) { clearIntervalFn(ticker); ticker = null; } };
-  // A new item ends the old item's quality intent with no words (as a screen's).
+  // A new item ends the old item's seek and quality intents with no words (as a screen's).
   let lastItemKey;
-  const detachFleet = fleetStore.subscribeDevice(deviceId, (entry) => {
-    reportPosition(entry);
+  const followItem = (entry) => {
     const snap = entry?.snapshot;
     if (!snap || entry?.isStale || entry?.offline) return;
     const current = itemOf(snap);
     const itemKey = current ? `${current.queueItemId ?? ''}|${current.contentId ?? ''}` : null;
-    if (lastItemKey !== undefined && itemKey !== lastItemKey) intentStore?.reset(deviceId, 'quality');
+    if (lastItemKey !== undefined && itemKey !== lastItemKey) {
+      held = null;
+      intentStore?.reset(deviceId, 'seek');
+      intentStore?.reset(deviceId, 'quality');
+    }
     lastItemKey = itemKey;
+  };
+  followItem(fleetStore.getEntry(deviceId));
+  reportPosition(fleetStore.getEntry(deviceId));
+  if (!clock.anchor()) position.set(0);
+  const detachFleet = fleetStore.subscribeDevice(deviceId, (entry) => {
+    followItem(entry);
+    reportPosition(entry);
   });
 
   const send = (command, params) => correlator.send({
@@ -113,6 +147,24 @@ export function createBrowserSessionController({
     return intentStore.open(deviceId, 'stop', {
       ...CONTROL_SPECS.stop, value: true,
       send: () => intentSend('stop'),
+    });
+  };
+
+  // A seek, like a screen's: the `seek` intent, held at the target at once.
+  // Without an intent store it is a plain command.
+  const clampToItem = (seconds) => {
+    const duration = snapshot()?.currentItem?.duration;
+    const upper = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
+    return Math.min(upper, Math.max(0, seconds));
+  };
+  const seekTo = (target, sendSeek) => {
+    if (!intentStore) return sendSeek();
+    const at = nowFn();
+    const anchor = clock.anchor();
+    held = { position: target, at, rate: anchor?.rate ?? 1, playing: anchor?.playing === true };
+    heldShowing = true;
+    return intentStore.open(deviceId, 'seek', {
+      ...CONTROL_SPECS.seek, value: target, send: () => acked(sendSeek()),
     });
   };
 
@@ -185,7 +237,10 @@ export function createBrowserSessionController({
         posSubscribers += 1;
         if (!ticker) ticker = setIntervalFn(() => publishPosition(), tickerIntervalMs);
         const unsub = position.subscribe(fn);
+        let done = false;
         return () => {
+          if (done) return;
+          done = true;
           unsub();
           posSubscribers -= 1;
           if (posSubscribers <= 0) stopTicker();
@@ -193,14 +248,19 @@ export function createBrowserSessionController({
       },
     },
     // Null until the browser has reported a position.
-    clock: { read: (at = nowFn()) => (clock.anchor() ? clock.read(at) : null) },
+    clock: { read: (at = nowFn()) => (clock.anchor() || held ? drawn(at) : null) },
     transport: {
       play: () => setPlayState('playing'), pause: () => setPlayState('paused'),
       toggle: () => setPlayState((intentStore
         ? intentStore.valueOr(deviceId, 'playState', playStateOf(snapshot()?.state))
         : playStateOf(snapshot()?.state)) === 'playing' ? 'paused' : 'playing'),
       stop,
-      seekAbs: seconds => transport('seekAbs', seconds), seekRel: delta => transport('seekRel', delta),
+      seekAbs: (seconds) => seekTo(clampToItem(Number(seconds) || 0), () => transport('seekAbs', seconds)),
+      // A ±10 s steps from the open seek intent's target, else the clock.
+      seekRel: (delta) => seekTo(
+        clampToItem((intentStore ? intentStore.valueOr(deviceId, 'seek', drawn(nowFn())) : drawn(nowFn())) + (Number(delta) || 0)),
+        () => transport('seekRel', delta),
+      ),
       goLive: () => transport('goLive'),
       skipNext: () => stepItem(1, 'skipNext'), skipPrev: () => stepItem(-1, 'skipPrev'),
       restartCurrent: () => transport('seekAbs', 0),
@@ -242,7 +302,7 @@ export function createBrowserSessionController({
       return { seekable: Number.isFinite(item?.duration) && item.duration > 0, live: item?.isLive === true, reason: null, acked: true,
         speed: { available: false, reason: 'Playback speed is not supported remotely' } };
     },
-    destroy: () => { stopTicker(); detachFleet(); },
+    destroy: () => { stopTicker(); detachFleet(); detachIntents(); },
   };
 }
 

@@ -7,13 +7,12 @@
 import { DaylightAPI } from "../../../../../frontend/src/lib/api.mjs";
 import { createPositionChannel } from "../session/positionChannel.js";
 import { createPositionClock, clockAt } from "./positionClock.js";
-import { createIntentStore, seekMatches, rateMatches } from "./intent.js";
+import { createIntentStore, rateMatches } from "./intent.js";
 import { logIntentEvent } from "./intentLog.js";
 import {
   CONTROL_SPECS, createSerializer, playStateOf, itemOf, itemTarget, stepItemTarget,
   queueOf, queueEditTarget, tracksAsked, putBackSpec, PUT_BACK_PREFIX,
 } from "./intentControls.js";
-import { formatTime } from "../shell/formatTime.js";
 import { playbackRateLabel } from "../shell/stateCopy.js";
 import { addResultFromSnapshot } from "../session/queueOps.js";
 import mediaLog from "../logging/mediaLog.js";
@@ -113,9 +112,22 @@ export function createRemoteSessionController({
 
   const rateOf = (snap) => (Number.isFinite(snap?.config?.playbackRate) && snap.config.playbackRate > 0
     ? snap.config.playbackRate : 1);
+  const holdClock = (at) => {
+    const anchor = clock.anchor();
+    if (!anchor?.playing && !held?.playing) return;
+    if (held) held = { ...held, position: clockAt(held, at), at, playing: false };
+    if (anchor?.playing) clock.report({ position: clockAt(anchor, at), at, rate: anchor.rate, playing: false });
+    publishPosition(at);
+    publishActual(at);
+  };
   const syncFromSnapshot = (entry) => {
     const snap = entry?.snapshot;
-    if (!snap || entry?.isStale || entry?.offline) return;
+    if (!snap || entry?.isStale || entry?.offline) {
+      // Out of touch: the clock (and a held seek) stops where it stands
+      // until the screen is heard again (Review Focus 2).
+      if (entry && (entry.isStale || entry.offline)) holdClock(nowFn());
+      return;
+    }
     const at = nowFn();
     // A new item (the item intent's close, or any other change): the old
     // item's seek, tracks and quality intents end with no words. Play/pause
@@ -162,10 +174,6 @@ export function createRemoteSessionController({
     if (actualTicker) { clearIntervalFn(actualTicker); actualTicker = null; }
   };
 
-  const seekWords = {
-    pending: ({ value }) => `Seeking to ${formatTime(value)}…`,
-    contradicted: ({ value, screen }) => `${screen} didn't move to ${formatTime(value)}`,
-  };
   const rateWords = {
     pending: ({ value }) => `Setting speed to ${playbackRateLabel(value)}…`,
     contradicted: ({ screen }) => `${screen} didn't change speed`,
@@ -177,14 +185,7 @@ export function createRemoteSessionController({
     const anchor = clock.anchor();
     held = { position: target, at, rate: anchor?.rate ?? 1, playing: anchor?.playing === true };
     heldShowing = true;
-    return store.open(deviceId, 'seek', {
-      value: target,
-      read: (snap) => (Number.isFinite(snap?.position) ? snap.position : undefined),
-      matches: seekMatches,
-      ctx: (snap) => ({ playing: snap?.state === PLAYING, rate: rateOf(snap) }),
-      send,
-      words: seekWords,
-    });
+    return store.open(deviceId, 'seek', { ...CONTROL_SPECS.seek, value: target, send });
   };
   const clampToItem = (seconds) => {
     const duration = snapshot()?.currentItem?.duration;
@@ -605,7 +606,10 @@ export function createRemoteSessionController({
         posSubscribers += 1;
         startTicker();
         const unsub = position.subscribe(fn);
+        let done = false;
         return () => {
+          if (done) return;
+          done = true;
           unsub();
           posSubscribers -= 1;
           if (posSubscribers <= 0) stopTicker();
@@ -626,7 +630,10 @@ export function createRemoteSessionController({
         actualSubscribers += 1;
         if (!actualTicker) actualTicker = setIntervalFn(() => publishActual(), ACTUAL_TICK_MS);
         const unsub = actualPosition.subscribe(fn);
+        let done = false;
         return () => {
+          if (done) return;
+          done = true;
           unsub();
           actualSubscribers -= 1;
           if (actualSubscribers <= 0) stopActualTicker();

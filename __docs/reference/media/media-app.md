@@ -430,13 +430,18 @@ send, words })`; adopting another control is that call plus its tolerance.
   held seek that closes hands back the same way.
 - **One clock on every surface.** Each remote controller exposes
   `clock.read(at)`: the drawn position (a held seek while open, else the
-  screen's clock), null until the screen has reported one. Another browser as
-  the target (`BrowserSessionController`) runs the same clock, so its seek bar
-  counts on between reports too (stale or offline, it holds). The Devices card
-  and the Home "Playing now" row read it once a second while the screen plays
-  (`peek/useDevicePosition.js`: one interval per mounted card or row, cleared
-  on unmount, none while paused or offline); this device's own card carries
-  its last report forward instead (`cast/reportedSpot.js`).
+  screen's clock), null until the screen has reported one. While the screen
+  is stale or offline the clock (and a held seek) stops where it stands until
+  it is heard again. Another browser as the target (`BrowserSessionController`)
+  runs the same clock and the same `seek` intent (`CONTROL_SPECS.seek`): its
+  seek bar counts on between reports, a seek is held at the target, a ±10 s
+  steps from the held target, and Line up and the arrows behave as on a
+  screen. The Devices card and the Home "Playing now" row read the clock once
+  a second while the screen plays (`peek/useDevicePosition.js`: one interval
+  per mounted card or row, cleared on unmount, none while paused or offline)
+  and re-render at once when the seek intent changes. Only a card or row with
+  an item reads it; this device's own card (`isLocal`, or the fleet identity's
+  id) carries its last report forward instead (`cast/reportedSpot.js`).
 - **Logs:** `peek.intent.opened|closed|contradicted|timeout|superseded`
   `{deviceId, control, target, actual, ms}` (`closed` adds `outcome`).
 

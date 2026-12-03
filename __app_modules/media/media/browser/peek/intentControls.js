@@ -11,14 +11,15 @@
 // older than INTENT_SER_DROP_MS is dropped (the intent then reads "Too slow to
 // send; try again"). Used for play/pause, volume and toggles.
 //
-// Wired so far: playState, stop, music (the music behind a slideshow, its
+// Wired so far: seek, playState, stop, music (the music behind a slideshow, its
 // play/pause), musicTrack (its Next song), volume, shuffle, repeat, the
 // session toggles (toggle:stopAfterCurrent, toggle:addOnly), sleep,
 // endOfQueue, item (Next, Previous, a queue jump, the countdown's Play now)
 // and countdown (its Cancel), queue (Move up / down, Remove, Clear), tracks
 // (audio / subtitles), quality, and a note's Put it back (`putBack:<noteId>`,
 // see `controlSpec`). Later controls add their entries here in the same shape.
-import { INTENT_SER_DROP_MS, INTENT_SEND_DROPPED } from "./intent.js";
+import { INTENT_SER_DROP_MS, INTENT_SEND_DROPPED, seekMatches } from "./intent.js";
+import { formatTime } from "../shell/formatTime.js";
 import { ADD_ONLY_COPY } from "../controller/addOnlyCopy.js";
 import { reorder as reorderQueue, remove as removeFromQueue, clear as clearQueue } from "../session/queueOps.js";
 import { SUBTITLES_OFF } from '@shared-contracts/media/playerFeatures.mjs';
@@ -349,6 +350,19 @@ export function putBackSpec(noteId) {
 }
 
 export const CONTROL_SPECS = Object.freeze({
+  /** A seek (or a ±10 s step): seconds, met within ±3 s or past it by the play since (seekMatches). */
+  seek: Object.freeze({
+    read: (snap) => (Number.isFinite(snap?.position) ? snap.position : undefined),
+    matches: seekMatches,
+    ctx: (snap) => ({
+      playing: snap?.state === 'playing',
+      rate: Number.isFinite(snap?.config?.playbackRate) && snap.config.playbackRate > 0 ? snap.config.playbackRate : 1,
+    }),
+    words: Object.freeze({
+      pending: ({ value }) => `Seeking to ${formatTime(value)}…`,
+      contradicted: ({ value, screen }) => `${screen} didn't move to ${formatTime(value)}`,
+    }),
+  }),
   /** Play / pause: `'playing' | 'paused'`. */
   playState: Object.freeze({
     read: (snap) => snap?.state ?? undefined,

@@ -18,9 +18,9 @@ vi.mock("../logging/mediaLog.js", () => {
 const nav = { push: vi.fn(), view: 'home', params: {} };
 vi.mock("./NavProvider.jsx", () => ({ useNav: () => nav }));
 
-const world = { store: null, devices: [] };
+const world = { store: null, devices: [], identity: {} };
 vi.mock("../fleet/useFleetContext.js", () => ({
-  useFleetContext: () => ({ store: world.store, devices: world.devices, loading: false, error: null, connected: true, refresh: () => {}, identity: {} }),
+  useFleetContext: () => ({ store: world.store, devices: world.devices, loading: false, error: null, connected: true, refresh: () => {}, identity: world.identity }),
 }));
 vi.mock("../cast/useCastTarget.js", () => ({ useCastTarget: () => ({ targetIds: [] }) }));
 vi.mock("../household/useMoveHere.js", () => ({ useMoveHere: () => vi.fn() }));
@@ -42,12 +42,13 @@ import { FleetView } from "./FleetView.jsx";
 import { PlayingNow } from "../browse/PlayingNow.jsx";
 import { LineUpOffer } from "./LineUpOffer.jsx";
 import { SeekBar } from "./SeekBar.jsx";
+import { createBrowserSessionController } from "../peek/BrowserSessionController.js";
 
 const T0 = Date.parse('2026-12-02T12:00:00.000Z');
 const iso = (ms) => new Date(ms).toISOString();
 const ITEM = { contentId: 'plex:1', title: 'Bluey', duration: 600 };
 
-let ctl; let intents; let ackRouter; let http; let n;
+let ctl; let intents; let ackRouter; let http; let n; let browserCtl; let correlator; let getController;
 
 function report(deviceId, state, position, at) {
   world.store.receive({
@@ -64,10 +65,10 @@ const seeks = () => http.mock.calls
   .map(([, body]) => body.value);
 
 function Providers({ children }) {
-  const peek = { getController: (id) => (id === 'office' ? ctl : null), intents, lastSteeredId: 'office', enterPeek() {}, exitPeek() {} };
+  const peek = { getController, intents, lastSteeredId: 'office', enterPeek() {}, exitPeek() {} };
   return (
     <MantineProvider>
-      <FleetContext.Provider value={{ store: world.store, devices: world.devices, identity: {} }}>
+      <FleetContext.Provider value={{ store: world.store, devices: world.devices, identity: world.identity }}>
         <PeekContext.Provider value={peek}>{children}</PeekContext.Provider>
       </FleetContext.Provider>
     </MantineProvider>
@@ -84,10 +85,17 @@ beforeEach(() => {
   n = 0;
   intents = createIntentStore({ fleetStore: world.store, nameOf: (id) => world.devices.find((d) => d.id === id)?.name ?? id });
   ctl = createRemoteSessionController({ deviceId: 'office', fleetStore: world.store, ackRouter, http, randomUuid: () => `cmd-${++n}`, intentStore: intents });
+  correlator = { send: vi.fn(async () => ({ ok: true })) };
+  browserCtl = createBrowserSessionController({
+    deviceId: 'browser:den', callerDeviceId: 'browser:me', fleetStore: world.store, correlator, intentStore: intents,
+  });
+  getController = vi.fn((id) => (id === 'office' ? ctl : id === 'browser:den' ? browserCtl : null));
+  world.identity = {};
   report('office', 'playing', 10, T0);
 });
 
 afterEach(() => {
+  browserCtl.destroy();
   ctl.destroy();
   intents.destroy();
   vi.useRealTimers();
@@ -158,5 +166,114 @@ describe('seek bar arrows (M13)', () => {
     await act(async () => { vi.advanceTimersByTime(1000); });
     await act(async () => { fireEvent.keyDown(bar, { key: 'ArrowRight' }); });
     expect(seeks()).toEqual([15, 20, 25]);
+  });
+});
+
+const browserSeeks = () => correlator.send.mock.calls
+  .map(([input]) => input.command)
+  .filter((c) => c.command === 'transport' && c.params?.action === 'seekAbs')
+  .map((c) => c.params.value);
+
+describe('another browser as the target (review fix 1)', () => {
+  it('Line up on a browser target seeks through the intent and a double press sends one seek', async () => {
+    report('browser:den', 'playing', 40, T0);
+    report('kitchen', 'playing', 100, T0);
+    render(<Providers><LineUpOffer target={{ deviceId: 'browser:den' }} targetName="Den" /></Providers>);
+    await act(async () => { fireEvent.click(screen.getByTestId('line-up-kitchen')); });
+    expect(intents.view('browser:den', 'seek')).toMatchObject({ showIntent: true, target: 100 });
+    expect(browserCtl.position.get().seconds).toBe(100);
+    await act(async () => { vi.advanceTimersByTime(200); });
+    await act(async () => { fireEvent.click(screen.getByTestId('line-up-kitchen')); });
+    expect(browserSeeks()).toEqual([100]);
+  });
+
+  it('arrows on a browser target step from the held seek', async () => {
+    report('browser:den', 'playing', 10, T0);
+    render(<Providers><SeekBar target={{ deviceId: 'browser:den' }} /></Providers>);
+    const bar = screen.getByTestId('np-seek');
+    await act(async () => { fireEvent.keyDown(bar, { key: 'ArrowRight' }); });
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    await act(async () => { fireEvent.keyDown(bar, { key: 'ArrowRight' }); });
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    await act(async () => { fireEvent.keyDown(bar, { key: 'ArrowRight' }); });
+    expect(browserSeeks()).toEqual([15, 20, 25]);
+  });
+
+  it('a ±10 s on a browser target steps from the held seek', async () => {
+    report('browser:den', 'playing', 10, T0);
+    browserCtl.transport.seekRel(10);
+    vi.advanceTimersByTime(1000);
+    browserCtl.transport.seekRel(10);
+    await act(async () => { await Promise.resolve(); });
+    expect(correlator.send.mock.calls.map(([i]) => i.command.params)).toEqual([
+      { action: 'seekRel', value: 10 }, { action: 'seekRel', value: 10 },
+    ]);
+    expect(intents.view('browser:den', 'seek')).toMatchObject({ showIntent: true, target: 30 });
+  });
+});
+
+describe('the fleet card asks for a clock only when it has one to read (review fixes 2, 3)', () => {
+  // Other card parts bind a controller of their own (useSessionController),
+  // so the clock's own read is what is checked here.
+  it('an idle card reads no clock', async () => {
+    const idleRead = vi.fn(() => 0);
+    const idle = { clock: { read: idleRead }, getSnapshot: () => null, subscribe: () => () => {}, transport: {} };
+    getController.mockImplementation((id) => (id === 'office' ? ctl : id === 'den-tv' ? idle : null));
+    const officeRead = vi.spyOn(ctl.clock, 'read');
+    world.devices = [...world.devices, { id: 'den-tv', name: 'Den TV' }];
+    render(<Providers><FleetView /></Providers>);
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(idleRead).not.toHaveBeenCalled();
+    expect(officeRead).toHaveBeenCalled();
+  });
+
+  it("this device's own card (by identity) never reads a remote controller's clock", async () => {
+    world.identity = { deviceId: 'browser:den' };
+    world.devices = [{ id: 'browser:den', name: 'This browser' }];
+    report('browser:den', 'playing', 10, T0);
+    const read = vi.spyOn(browserCtl.clock, 'read');
+    render(<Providers><FleetView /></Providers>);
+    expect(screen.getByTestId('fleet-card-browser:den')).toHaveTextContent('0:10');
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(screen.getByTestId('fleet-card-browser:den')).toHaveTextContent('0:12');
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('a screen out of touch (review fix 4)', () => {
+  it("the Remote's clock holds while the screen is offline", () => {
+    vi.advanceTimersByTime(2000);
+    expect(ctl.clock.read(Date.now())).toBeCloseTo(12, 1);
+    world.store.receive({ deviceId: 'office', reason: 'offline' });
+    vi.advanceTimersByTime(5000);
+    expect(ctl.clock.read(Date.now())).toBeCloseTo(12, 1);
+    // Heard again: the report is the clock.
+    report('office', 'playing', 30, Date.now());
+    vi.advanceTimersByTime(1000);
+    expect(ctl.clock.read(Date.now())).toBeCloseTo(31, 0);
+  });
+});
+
+describe('a held seek on a paused screen (review fix 5)', () => {
+  it('the card shows a new held spot at once', async () => {
+    report('office', 'paused', 42, T0);
+    render(<Providers><FleetView /></Providers>);
+    expect(screen.getByTestId('fleet-card-office')).toHaveTextContent('0:42');
+    await act(async () => { ctl.transport.seekAbs(100); });
+    expect(screen.getByTestId('fleet-card-office')).toHaveTextContent('1:40');
+  });
+});
+
+describe('position unsubscribers (review fix 6)', () => {
+  it.each([['remote', () => ctl], ['browser', () => browserCtl]])('a %s unsubscriber called twice leaves the other watcher ticking', (_kind, get) => {
+    report('browser:den', 'playing', 10, T0);
+    const controller = get();
+    const first = controller.position.subscribe(() => {});
+    const seen = [];
+    controller.position.subscribe((p) => seen.push(p.seconds));
+    first();
+    first();
+    vi.advanceTimersByTime(1000);
+    expect(seen.length).toBeGreaterThan(0);
   });
 });

@@ -53,6 +53,7 @@ const ACTIVE_STATES = new Set(['playing', 'paused', 'buffering', 'stalled']);
 
 function FleetCard({ deviceId, startStatus, startedBy }) {
   const { device, entry } = useDevice(deviceId);
+  const localId = useFleetContext()?.identity?.deviceId ?? null;
   const { push } = useNav();
   const { getController } = usePeek();
   const moveHere = useMoveHere();
@@ -78,8 +79,11 @@ function FleetCard({ deviceId, startStatus, startedBy }) {
   const duration = item?.duration ?? 0;
   // The screen's clock (the one its Remote draws), re-read once a second
   // while it plays (peek/useDevicePosition.js).
-  const position = useDevicePosition(deviceId, {
-    entry, playing: !offline && !entry?.isStale && snap?.state === 'playing', remote: !device?.isLocal,
+  // This device's own card (as fleet/usePlayingOn.js decides) never asks
+  // for a remote controller; an idle or offline card asks for nothing.
+  const isThisDevice = device?.isLocal === true || (localId != null && deviceId === localId);
+  const position = useDevicePosition(item && !offline ? deviceId : null, {
+    entry, playing: !offline && !entry?.isStale && snap?.state === 'playing', remote: !isThisDevice,
   }) ?? snap?.position ?? 0;
   const isActive = !offline && !stopping && ACTIVE_STATES.has(devState);
   const isPaused = devState === 'paused';
