@@ -174,11 +174,12 @@ Bring music, film, reading, coding, and communication history into your day log.
 
 <p>
   <img src="__docs/assets/integrations/home-assistant.png" width="105" height="99" alt="Home Assistant">
+  <img src="__docs/assets/integrations/reolink.png" width="105" height="99" alt="Reolink">
   <img src="__docs/assets/integrations/zigbee2mqtt.png" width="105" height="99" alt="Zigbee2MQTT">
   <img src="__docs/assets/integrations/fully-kiosk.png" width="105" height="99" alt="Fully Kiosk Browser">
 </p>
 
-Show a doorbell camera, assign a bike with a wireless button, or control a wall tablet’s display. [Doorbell setup](__docs/runbooks/media-show-briefly-doorbell.md) · [Kiosk controls](__docs/reference/integrations/fully-kiosk-admin-console.md)
+Use a Home Assistant doorbell trigger to show a Reolink camera feed on the TV, assign a bike with a Zigbee button, or manage a wall tablet. Daylight Station connects to Reolink cameras directly. [Reolink camera setup](__docs/reference/camera-feed.md) · [Doorbell setup](__docs/runbooks/media-show-briefly-doorbell.md) · [Kiosk controls](__docs/reference/integrations/fully-kiosk-admin-console.md)
 
 ### Location history
 
@@ -227,7 +228,7 @@ Set up the libraries and accounts your routines will use, then connect them in D
 | Program a TV evening | Build and organize your media library in Plex and choose a photo album in Immich. In Daylight Station, choose the show, the album, and the cards that go between episodes. [Media starting point](__docs/guides/media.md) |
 | Read comics or listen to audiobooks | Add and organize your own collections in Komga or Audiobookshelf, then connect those libraries to Daylight Station. [Media integrations](__docs/reference/media/integration.md) |
 | Launch console games | Set up RetroArch on the playback device with the cores and game files you can use. Configure the game library and where titles launch in Daylight Station. [RetroArch integration](__docs/reference/integrations/retroarch.md) |
-| Show the porch camera on the TV | Set up the camera and doorbell event in Home Assistant. Configure the Daylight Station routine to show the camera on the TV and return to the program afterward. [Doorbell setup](__docs/runbooks/media-show-briefly-doorbell.md) |
+| Show the porch camera on the TV | Connect the Reolink camera to Daylight Station and set up the doorbell trigger in Home Assistant. Configure the routine to show the camera on the TV and return to the program afterward. [Doorbell setup](__docs/runbooks/media-show-briefly-doorbell.md) |
 | Review your spending or route | Maintain your transactions and categories in Buxfer or set up location capture with a phone tracker and GeoPulse. Connect those sources to populate the budget or daily map. [Finance](__docs/guides/money.md) · [Day review](__docs/guides/personal.md) |
 
 ## Run it
