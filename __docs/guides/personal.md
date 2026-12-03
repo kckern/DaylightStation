@@ -1,16 +1,9 @@
 # Plan and reflect on your day
 
-Open Life to see what's on your mind and what's been happening. Review recent activity, work on a plan, or capture a thought before it slips away.
+Open a date in Life’s Log to review your route and stops, calendar entries, and transcribed journal voice memos. See when you stopped at the library, what you had on the calendar, and the thought you recorded on the way home.
 
-```mermaid
-flowchart LR
-    start["Calendar, tasks, and activity"] --> action["See the day together in Life"] --> result["Reflect and plan what comes next"]
-```
+**Start with** Life at `/life` and a configured household profile. Connect a calendar source and a location history service such as GeoPulse. Sign in to see your own movement history. [Life user journey](../reference/life/user-journey.md)
 
-**Start with** Life at `/life` and a configured household profile. Connect the calendar, task, or activity sources you want to see in your log.
+**Capture a thought** with the Journal voice memo shortcut in the Android app. The transcript can appear in the day’s log. [Phone capture](../reference/android/phone.md) · [Journalist](../reference/journalist/journalist-domain.md)
 
-**Build on it** with a location history service (GeoPulse) for a signed-in view in Life, or a notes service (Joplin) for capture in Notes. Journalist adds a journaling workflow.
-
-- [Life user journey](../../__docs/reference/life/user-journey.md)
-- [Joplin and Notes](../../__docs/reference/integrations/joplin.md)
-- [Journalist](../../__docs/reference/journalist/journalist-domain.md)
+**Build on it** by connecting task or activity sources for more context, or use Joplin to capture notes. [Joplin and Notes](../reference/integrations/joplin.md)

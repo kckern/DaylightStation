@@ -67,8 +67,8 @@ Think of the whole installation as one computer. Daylight Station runs on top of
     </td>
     <td width="50%" valign="top">
       <a href="__docs/guides/personal.md"><strong>Look back on my day</strong><br>
-        <img src="__docs/assets/starting-points/personal.svg" alt="A morning route connects stops at home, the library, and the park with a time for each." width="360"></a><br>
-      See where you stopped and how long you stayed alongside your activity log.
+        <img src="__docs/assets/starting-points/personal.svg" alt="A daily map shows a stop at the library alongside a calendar entry and a transcribed journal voice memo." width="360"></a><br>
+      See where you went, what was on your calendar, and what you recorded in a journal voice memo.
     </td>
   </tr>
   <tr>
