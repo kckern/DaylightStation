@@ -644,10 +644,42 @@ plays a video, and what it lacks is compositing and paint, not script. On
   own layer, quantized to quarter seconds (`fillTransform`): the footer repaints
   once or twice a second, when the clock text changes.
 
+- **The poster rail asks for the poster at its drawn size, and ignores the
+  clock.** Measured on the Shield the same day, the christmas-hall frame
+  (`christmas-still`, no snow) played at 10 to 25fps, and at a median 37 with
+  only `poster-card` taken out. `PosterCard` now:
+  - requests `/api/v1/display/<id>?w=&h=`, the rail's measured 2:3 frame times
+    `devicePixelRatio` (capped at 2), snapped up to a width ladder (160, 240,
+    320, 480, 640, 960; `posterImage.js`). The display route forwards the size
+    onto the Plex proxy redirect, and the proxy resizes through Plex's
+    transcoder; other sources ignore it. Until the rail is laid out it asks for
+    480x720, never the original (originals run from 341x512 to 1336x1920). On
+    the Shield (960x540 CSS at 2x) the rail asks for 480x720;
+  - decodes the poster and the ensemble's logo with `decoding="async"`;
+  - frames the poster with a solid border and a solid dark keyline
+    (`outline`), not a blurred translucent `box-shadow`;
+  - is `React.memo`'d on `data` and `logger`, so the frame's 10 Hz clock no
+    longer re-renders it (`PosterCard.test.jsx` counts renders across ticks).
+  The clip band's "Next, from" poster asks for 160x240 (it was the 667x1000
+  original for a 47x70 box), and warms the next concert's rail poster at the
+  rail's own size so the rail's request hits the cache.
+  On the 960x540 at 2x harness (`christmas-still`, clip mode) the decoded image
+  bytes went from 3.42 MB to 1.59 MB (next poster 2.67 MB to 0.15 MB; this
+  concert's 341x512 poster is upscaled once by Plex to 480x720, 0.70 MB to
+  1.38 MB, and drawn near 1:1). Paints (4/s, all the footer's clock) and
+  composited area (2.91 screens) did not change: in `christmas-still` the card
+  is painted into the page's own layer, never a layer of its own. Headless
+  Chromium does not reproduce the Shield's frame-rate cost, so the device's
+  `playback.render_fps` is the measure to read after a deploy. Under `christmas`
+  (snow) the card is a rail-sized composited layer of its own, because it sits
+  above the animated snow sheet; that is the price of snow behind the poster.
+
 For any new module or theme over a playing video: no `filter` or
 `backdrop-filter`, no translucent layer over or behind the picture that changes,
 no continuous animation outside the rail, nothing set from the clock that
-causes layout, and nothing that re-renders the Player.
+causes layout, nothing that re-renders the Player, no blurred `box-shadow`,
+images asked for at the size they are drawn, and a module that reads nothing
+from the clock is memoized so the tick passes it by.
 
 ## Clips: the clip band and the change curtain
 
@@ -666,8 +698,8 @@ now playing is the band's loudest type, beside a small grid of the concert's
 pieces with this one lit, over its own progress bar and clock. The concert is
 not named in the band; the plate and the poster rail carry it. Up next, when
 the next clip is from ANOTHER concert, is partitioned behind a gilt rule with
-that concert's poster (`/api/v1/display/<work>`, which also warms the rail's
-poster) and reads "Next, from <concert> (<year>)" above the piece; from the same
+that concert's poster (`/api/v1/display/<work>?w=160&h=240`; the band also
+fetches the rail-sized poster ahead, so the rail's request hits the cache) and reads "Next, from <concert> (<year>)" above the piece; from the same
 concert it is just "Up next" and the name.
 
 *The band's type is measured* (`clipBandFit.js`). A piece's name can be a

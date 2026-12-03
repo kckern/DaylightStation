@@ -86,7 +86,12 @@ describe('surround builtins', () => {
     builtins.registerSurroundBuiltins();
     const registry = getSurroundRegistry();
     builtins.SURROUND_BUILTIN_MODULES.forEach((name) => {
-      expect(typeof registry.get(name), `${name} resolves to no component`).toBe('function');
+      // A function component, or a React.memo of one (PosterCard: it ignores the clock).
+      const component = registry.get(name);
+      const real = typeof component === 'function'
+        || (component !== null && typeof component === 'object' && typeof component.$$typeof === 'symbol'
+          && typeof component.type === 'function');
+      expect(real, `${name} resolves to no component`).toBe(true);
       const slots = registry.getMeta(name)?.regions;
       expect(Array.isArray(slots) && slots.length > 0, `${name} declares no regions`).toBe(true);
     });

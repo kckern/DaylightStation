@@ -107,7 +107,7 @@ describe('ClipBand', () => {
     expect(next.querySelector('.clip-band__next-label').textContent).toBe('Next, from');
     expect(next.querySelector('.clip-band__next-work').textContent).toBe('Snow Concert (2011)');
     expect(next.querySelector('.clip-band__next-title').textContent).toBe('Snow Song');
-    expect(next.querySelector('img.clip-band__next-poster').getAttribute('src')).toBe('/api/v1/display/plex:2002');
+    expect(next.querySelector('img.clip-band__next-poster').getAttribute('src')).toBe('/api/v1/display/plex:2002?w=160&h=240');
   });
 
   it('keeps up next simple when the next clip is from the same concert', () => {

@@ -316,7 +316,7 @@ When the resolver returns a volume container (e.g., `scripture/nt`), the info re
 A Plex artist or album's info carries Plex's Country, Genre and Style tags as string
 arrays, `metadata.countries`, `metadata.genres` and `metadata.styles` (each left out when
 empty): the phone's author and artist pages read them for their facts line.
-| `/api/v1/display/:source/:id` | Displayable image | Image redirect or stream |
+| `/api/v1/display/:source/:id` | Displayable image (Plex: `?w=&h=` resizes to fit) | Image redirect or stream |
 | `/api/v1/play/:source/:id` | Play info with resume | Playable with resume position |
 | `/api/v1/list/:source/:id` | List container contents | Children array |
 | `/api/v1/siblings/:source/:id` | Sibling browse | Parent descriptor plus peer items |

@@ -1,4 +1,3 @@
-@use "../../theme/ink" as *;
 @use "../../theme/motion" as *;
 
 /* The rail: the concert's poster as large as the rail allows, one fact, and
@@ -40,7 +39,10 @@
   object-fit: cover;
   background: #0c1a12; // data-color: christmas palette fallback (the theme publishes the custom property)
   border: 2px solid var(--brass, #c9a24a); // data-color: christmas palette fallback (the theme publishes the custom property)
-  box-shadow: 0 6px 18px scrim(0.45);
+  /* The lift off the pine is a solid dark keyline, not a blurred translucent
+     shadow: a blur beside a playing video is the kind of paint the Shield's
+     GPU cannot spare (design.md, Performance on the Shield). */
+  outline: 2px solid #06120b; // data-color: christmas palette fallback (pine shade under the gilt)
 }
 
 /* Four lines held whatever the fact (the longest is three at this width), so

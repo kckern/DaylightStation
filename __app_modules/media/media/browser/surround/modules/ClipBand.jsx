@@ -28,6 +28,7 @@ import PropTypes from 'prop-types';
 import { smartQuotes, trimmed } from "../../../../../../__capabilities/playback/browser/surround-typography.mjs";
 import { surroundLogger } from "../../../../../../__capabilities/playback/browser/surround-module-kit.mjs";
 import { fitClipBand } from "./clipBandFit.js";
+import { posterSrc, railPosterSize, POSTER_THUMB_SIZE } from "./posterImage.js";
 import "./ClipBand.scss";
 
 const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -174,6 +175,17 @@ export default function ClipBand({ data = null, position = 0, logger = null }) {
 
   // `step` is a dep because the chevron comes and goes with it, and the chevron
   // changes Up next's width (and so the title's column).
+  // Warm the next concert's RAIL poster at the exact URL the rail will ask
+  // for (its size is the rail's own, not this thumbnail's), so it is cached
+  // when that concert begins. Fetch only: nothing decodes it until it is drawn.
+  const warmWork = elsewhere ? next.work : null;
+  useEffect(() => {
+    const railSize = railPosterSize();
+    if (!warmWork || !railSize || typeof Image !== 'function') return;
+    const img = new Image();
+    img.src = posterSrc(warmWork, railSize);
+  }, [warmWork]);
+
   useBandFit({
     bandRef, titleRef, headingRef, nextTextRef, log, deps: [title, nextTitle, nextWork, elsewhere, step],
   });
@@ -246,8 +258,8 @@ export default function ClipBand({ data = null, position = 0, logger = null }) {
             {...props}
           >
             {elsewhere && (
-              <img className="clip-band__next-poster" src={`/api/v1/display/${next.work}`}
-                alt=""
+              <img className="clip-band__next-poster" src={posterSrc(next.work, POSTER_THUMB_SIZE)}
+                alt="" decoding="async"
                 // A poster that will not load leaves the words, not a broken box.
                 onError={(e) => { e.currentTarget.hidden = true; }}
               />

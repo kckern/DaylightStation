@@ -19,6 +19,17 @@ import { parseActionRouteId } from "#api/v1/utils/actionRouteParser.mjs";
 import { generatePlaceholderSvg } from "#api/v1/utils/placeholderSvg.mjs";
 import { splatPath } from "#api/utils/wildcard.mjs";
 
+const MAX_SIDE = 4000;
+const SIDE = /^[1-9]\d{0,3}$/;
+
+/** A requested `?w=&h=`: two whole numbers from 1 to MAX_SIDE, else null. */
+function requestedSize(query = {}) {
+  const { w, h } = query;
+  if (typeof w !== 'string' || typeof h !== 'string' || !SIDE.test(w) || !SIDE.test(h)) return null;
+  const size = { w: Number(w), h: Number(h) };
+  return size.w <= MAX_SIDE && size.h <= MAX_SIDE ? size : null;
+}
+
 /**
  * Create display API router for retrieving displayable content (images/thumbnails)
  *
@@ -26,6 +37,8 @@ import { splatPath } from "#api/utils/wildcard.mjs";
  * - GET /api/v1/display/:source/:id - Get displayable image
  * - GET /api/v1/display/:source::id - Get displayable image (compound ID)
  * - GET /api/v1/display/:id - Get displayable image (heuristic resolution)
+ *   Any of these takes `?w=&h=` (Plex only): the redirect carries them on to
+ *   the Plex proxy, which returns the image resized to fit.
  *
  * @param {Object} config
  * @param {Object} config.contentAccessService - Semantic content display query
@@ -81,7 +94,12 @@ export function createDisplayRouter(config) {
     // Redirect through proxy (replace external host with proxy path). Covers are
     // immutable per ratingKey, so let the browser cache the mapping — a cold reload
     // otherwise re-resolves every cover (the "no caching" the kiosk felt).
-    const proxyUrl = thumbnailUrl.replace(/https?:\/\/[^\/]+/, `/api/v1/proxy/${resolvedSource}`);
+    // `?w=&h=` asks for the image at the size the caller draws it. Only the
+    // Plex proxy resizes (`resizePlexThumbnail` in routers/proxy.mjs, via Plex's
+    // own transcoder); any other source gets its image as before.
+    const size = resolvedSource === 'plex' ? requestedSize(req.query) : null;
+    let proxyUrl = thumbnailUrl.replace(/https?:\/\/[^\/]+/, `/api/v1/proxy/${resolvedSource}`);
+    if (size) proxyUrl += `${proxyUrl.includes('?') ? '&' : '?'}w=${size.w}&h=${size.h}`;
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.redirect(proxyUrl);
   });
