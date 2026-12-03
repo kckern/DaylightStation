@@ -1,8 +1,8 @@
 # Daylight Station: A Household and Lifestyle Operating System
 
-For decades, we’ve been giving the house little jobs. The intercom called everyone to dinner. A clap turned off the lights. The doorbell camera showed who was outside. Now imagine the same setup keeping track of the ride you took before breakfast, remembering the thought you recorded on your way home, and putting your own family photos between episodes that evening.
+A kitchen intercom had a button for the room you wanted. A doorbell camera lets you see who’s outside. Both work best when you can use them right where you are. The same idea belongs at the piano, on the exercise bike, and on the screen you pass every morning.
 
-**Daylight Station is a self-hosted operating system for your household and your lifestyle.** It connects the screens and devices you use at home with the activities, records, and routines you carry through your day.
+Daylight Station is self-hosted software for those places and for the parts of your day that happen away from them. It connects the screens, sensors, and services you choose to a server you run. A phone can capture something while you’re out, a kiosk can pick up the routine at home, and the day’s records are there when you want to look back. You decide what each screen does and what should happen when one part of your day leads to the next.
 
 **[Media](__docs/guides/media.md) · [Wellness](__docs/guides/wellness.md) · [Learning](__docs/guides/learning.md) · [Personal life](__docs/guides/personal.md) · [Household](__docs/guides/household.md) · [Finance](__docs/guides/money.md) · [Play](__docs/guides/games.md) · [News and reading](__docs/guides/morning-paper.md)**
 
