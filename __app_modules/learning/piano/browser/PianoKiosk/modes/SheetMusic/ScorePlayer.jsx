@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
+import { useMemo, useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import sha256 from 'crypto-js/sha256.js';
 import { parseMusicXml } from "../../../../../../../__capabilities/music-notation/browser/parseMusicXml.js";
@@ -41,7 +41,7 @@ import { segmentNavigationState } from './LearnSegmentRail.jsx';
 import PassagePath from './PassagePath.jsx';
 import PassageBoard from './PassageBoard.jsx';
 import ScorePager from './ScorePager.jsx';
-import useSystemPaging from './useSystemPaging.js';
+import useSystemPaging, { useScoreViewport } from './useSystemPaging.js';
 import { SIZE_STEPS } from './ViewSheet.jsx';
 import { railModel, letterOf } from './passageRail.js';
 import usePieceGemOffer from './usePieceGemOffer.js';
@@ -344,8 +344,16 @@ export default function ScorePlayer({ score: scoreMeta }) {
   // systems. The one-line "Across" layout is retired: it could only be read by
   // scrolling, and it cut bars at both edges of the screen.
   const flow = 'wrapped';
-  const [scale, setScale] = useState(1);
+  const [viewScale, setScale] = useState(1);
+  const [manualSize, setManualSize] = useState(false);
+  const [shortScoreFit, setShortScoreFit] = useState(null);
   const [transpose, setTranspose] = useState(0); // Listen key transpose (semitones)
+  // The keyboard-only office screen always opens the coached path.
+  const roadmapLearn = mode === 'learn' && (Boolean(keyOnly) || config?.sheetmusic?.learn?.roadmap !== false);
+  const autoSize = roadmapLearn && !keyOnly && !manualSize && viewScale === 1;
+  const fitForScore = autoSize && shortScoreFit && shortScoreFit.musicXml === scoreMeta.musicXml && shortScoreFit.transpose === transpose
+    ? shortScoreFit : null;
+  const scale = fitForScore?.scale ?? viewScale;
   const [tempoMult, setTempoMult] = useState(() => { // Listen/Polish tempo: 1 = written, 0.5 = half
     const t = Number(restored.tempoMult);
     return Number.isFinite(t) && t >= 0.25 && t <= 2 ? t : 1;
@@ -422,6 +430,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
   // `runActive` as a dependency (onTempo's void check — wave-3 H).
   const runActiveRef = useRef(runActive); runActiveRef.current = runActive;
   const scrollRef = useRef(null);
+  const { width: viewportWidth, height: viewport, contentWidth } = useScoreViewport(scrollRef, layout);
   // The page turner (useSystemPaging, further down) for handlers declared above it.
   const pagingRef = useRef(null);
   const showTopRef = useRef(() => pagingRef.current?.followMeasure(0));
@@ -458,7 +467,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
     layout.measures, layout.measureBounds, layout.staffBoxes, layout.steps, selectionStepBoxes,
   ), [layout.measures, layout.measureBounds, layout.staffBoxes, layout.steps, selectionStepBoxes]);
   const current = events[step] || null;
-  const onLayout = useCallback((res) => { setLayout(res); }, []);
+  const onLayout = useCallback((res) => { setLayout({ ...res, musicXml: scoreMeta.musicXml }); }, [scoreMeta.musicXml]);
 
   // Overlay geometry must match what's on screen: after a zoom/flow/transpose
   // change the sheet repaints immediately but extraction may be deferred
@@ -466,11 +475,12 @@ export default function ScorePlayer({ score: scoreMeta }) {
   // the OLD engrave and must not be drawn. A TRANSPOSE counts as much as the other
   // two: it re-engraves in a new KEY, so a resume taken before the new geometry
   // lands performs the old key against the new sheet (audit H2). Null/undefined
-  // layout.flow/scale/transpose (pre-first-layout) are treated as fresh so the very
-  // first paint isn't hidden.
+  // layout.flow/scale/transpose (pre-first-layout) are treated as fresh. Learn's
+  // automatic sizing also requires geometry engraved for the measured width.
   const layoutFresh = (!layout.flow || layout.flow === flow)
     && (layout.scale == null || layout.scale === scale)
-    && (layout.transpose == null || layout.transpose === transpose);
+    && (layout.transpose == null || layout.transpose === transpose)
+    && (!autoSize || !contentWidth || layout.engravingWidth === contentWidth);
 
   // ── Focus range (practice a section / custom loop) ────────────────────────────
   // Sections come from rehearsal marks (measure NUMBERS); `layout.measures` maps
@@ -490,8 +500,6 @@ export default function ScorePlayer({ score: scoreMeta }) {
   // Learn always means silent wait-for-correct. A focused loop changes the
   // cursor range, never who performs the music; machine demonstration belongs
   // exclusively to Listen.
-  // The office screen (keyboard only) always runs the coached path: it has no score view to fall back to.
-  const roadmapLearn = mode === 'learn' && (Boolean(keyOnly) || config?.sheetmusic?.learn?.roadmap !== false);
   const learnGate = mode === 'learn' && !roadmapLearn;
   // The audio plane's one predicate: who actually sends notes to the piano. Every
   // flush/panic guard reads THIS, never a literal mode check (wave-3 §0).
@@ -1556,7 +1564,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
       pageBy(e.clientY < r.top + r.height / 2 ? 'back' : 'fwd', 'tap');
       return;
     }
-    if (!rdr || !events.length) return;
+    if (!rdr || !events.length || (roadmapLearn && !layoutFresh)) return;
     const r = rdr.getBoundingClientRect();
     if (roadmapLearn && (selectionPhase || armedSelectionEdge)) {
       const mi = measureAtPosition(measureRects, e.clientX - r.left, e.clientY - r.top);
@@ -1632,7 +1640,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
     // Listen, stopped: a tap on the music plays from there (2026-11-30). Children tapped the score expecting
     // sound (up to 13 taps before finding Play), and a stray tap left Play starting mid-piece.
     if (mode === 'listen' && !transport.playing) requestListenPlayRef.current?.('score-tap');
-  }, [resyncPolishClick, mode, sendsAudio, pageBy, events, transport, stepTimeline, silenceScheduled, tempoMult, arming, commitEndpoint, layout.measures, range, logger, countIn, scale, tapIntent, voidCycle, roadmapLearn, selectionPhase, selectionAnchor, armedSelectionEdge, measureRects, practice, saveCustomRange]);
+  }, [resyncPolishClick, mode, sendsAudio, pageBy, events, transport, stepTimeline, silenceScheduled, tempoMult, arming, commitEndpoint, layout.measures, range, logger, countIn, scale, tapIntent, voidCycle, roadmapLearn, layoutFresh, selectionPhase, selectionAnchor, armedSelectionEdge, measureRects, practice, saveCustomRange]);
 
   // Single unmount teardown: immediate silence + one delayed panic (see the
   // silenceScheduled note above), so a note-on already dispatched into the
@@ -1885,6 +1893,10 @@ export default function ScorePlayer({ score: scoreMeta }) {
   // Never past the largest size that shows a whole system (maxScale, further down).
   const onScaleStep = useCallback((v) => { pauseForViewChange(); setScale(Math.min(v, maxScaleRef.current)); }, [pauseForViewChange]);
   onScaleStepRef.current = onScaleStep;
+  const onManualScale = useCallback((value) => {
+    setManualSize(true);
+    onScaleStep(value);
+  }, [onScaleStep]);
 
   const reset = useCallback(() => {
     resumeAfterRef.current = null; // Restart supersedes a pending rebuild-resume
@@ -2494,7 +2506,7 @@ export default function ScorePlayer({ score: scoreMeta }) {
     .map(({ top, anchor }) => [Math.max(0, top - PASSAGE_NUMBER_HALO), anchor]), [placePassageNumbers]);
   // Every mode shows the score as pages of whole systems; nothing scrolls.
   const paging = useSystemPaging({
-    enabled: true, scrollRef, layout, measureRects, overlayInk: roadmapLearn ? passageNumberInk : null,
+    enabled: true, scrollRef, viewport, layout, measureRects, overlayInk: roadmapLearn ? passageNumberInk : null,
     onTurn: (turn) => logger.info('score.page.turn', { scoreId: scoreMeta.id, mode, ...turn }),
   });
   pagingRef.current = paging;
@@ -2516,6 +2528,65 @@ export default function ScorePlayer({ score: scoreMeta }) {
     if (mode === 'perform' || roadmapLearn || cursorMeasure == null || !layoutFresh) return;
     followMeasure(cursorMeasure, { ahead: followAhead });
   }, [step, mode, roadmapLearn, cursorMeasure, layoutFresh, followAhead, followMeasure, paging.viewport]);
+  const { systemCount } = paging;
+  const inkBounds = useMemo(() => {
+    if (!autoSize || layout.musicXml !== scoreMeta.musicXml || systemCount !== 1 || !paging.ink.length) return null;
+    let left = Infinity;
+    let right = -Infinity;
+    for (const [, , start, end] of paging.ink) {
+      left = Math.min(left, start);
+      right = Math.max(right, end);
+    }
+    // The DOM strips omit zero-height elements such as individual staff lines.
+    for (const staff of layout.staffBoxes || []) {
+      if (!(staff.right > staff.left)) continue;
+      left = Math.min(left, staff.left);
+      right = Math.max(right, staff.right);
+    }
+    return right > left ? { left, right, width: right - left } : null;
+  }, [autoSize, layout.musicXml, layout.staffBoxes, scoreMeta.musicXml, systemCount, paging.ink]);
+  const rejectShortScoreFit = useCallback((reason) => {
+    if (!fitForScore || fitForScore.scale <= 1) return;
+    logger.debug('score.learn.size-fit', { scoreId: scoreMeta.id, from: fitForScore.scale, to: 1, reason });
+    // Remember the rejected attempt for these dimensions so it cannot loop.
+    setShortScoreFit((active) => active === fitForScore
+      ? { ...active, scale: 1, justify: false, failed: reason === 'engraving-failed' } : active);
+  }, [fitForScore, logger, scoreMeta.id]);
+  const onShortScoreFailed = useCallback(({ scale: failedScale, engravingWidth }) => {
+    if (failedScale === fitForScore?.scale && engravingWidth === contentWidth) {
+      rejectShortScoreFit('engraving-failed');
+    }
+  }, [fitForScore, contentWidth, rejectShortScoreFit]);
+  useLayoutEffect(() => {
+    if (!autoSize || selectedPassage || !contentWidth || !viewport) return;
+    if (fitForScore && (fitForScore.width !== contentWidth || fitForScore.height !== viewport) && scale > 1) {
+      setShortScoreFit(null);
+      return;
+    }
+    if (!layoutFresh || !paging.tallest) return;
+    if (fitForScore && fitForScore.width === contentWidth && fitForScore.height === viewport) {
+      if (scale > 1 && (!inkBounds || inkBounds.width > viewportWidth || paging.tallest > viewport)) {
+        rejectShortScoreFit('engraving-overflow');
+      }
+      return;
+    }
+    if (!inkBounds) return;
+    // Leave some paper at both edges. Limit by the height including the passage numbers.
+    const widthScale = (viewportWidth * 0.92) / inkBounds.width;
+    const heightScale = (viewport - 2) / paging.tallest;
+    // OSMD scales its page margins with zoom. Limit zoom to leave the justified
+    // staff room to grow, and only justify when width is the limiting dimension.
+    const target = Math.min(2.25, widthScale, heightScale);
+    const justify = widthScale <= heightScale && target >= widthScale * 0.8;
+    if (target <= 1.05) return;
+    logger.debug('score.learn.size-fit', { scoreId: scoreMeta.id, from: 1, to: target, widthScale, heightScale, justify });
+    setShortScoreFit({ musicXml: scoreMeta.musicXml, transpose, width: contentWidth, height: viewport, scale: target, justify });
+  }, [autoSize, selectedPassage, layoutFresh, contentWidth, viewportWidth, viewport, paging.tallest, fitForScore, scale, inkBounds, logger, scoreMeta.id, scoreMeta.musicXml, transpose, rejectShortScoreFit]);
+  // Translate the entire renderer so its ink and overlays share an origin.
+  const pagingStyle = autoSize && layoutFresh && inkBounds && viewportWidth ? {
+    ...paging.style,
+    '--page-shift-x': `calc(${(viewportWidth - inkBounds.left - inkBounds.right) / 2}px - 0.5rem)`,
+  } : paging.style;
   // The largest size at which one whole system still fits the window. Systems
   // grow with the size, so it is read off the engraving on screen. The View
   // sheet offers no size past it, and a size that stops fitting (the keyboard
@@ -2529,13 +2600,13 @@ export default function ScorePlayer({ score: scoreMeta }) {
   }, [paging.tallest, paging.viewport, engravedScale]);
   maxScaleRef.current = maxScale;
   useEffect(() => {
-    if (!(scale > maxScale) || !layoutFresh) return undefined;
+    if (!(viewScale > maxScale) || !layoutFresh) return undefined;
     const timer = setTimeout(() => {
-      logger.info('score.size.fit', { scoreId: scoreMeta.id, mode, from: scale, to: maxScale });
+      logger.info('score.size.fit', { scoreId: scoreMeta.id, mode, from: viewScale, to: maxScale });
       onScaleStepRef.current(maxScale);
     }, 0);
     return () => clearTimeout(timer);
-  }, [scale, maxScale, layoutFresh]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viewScale, maxScale, layoutFresh]); // eslint-disable-line react-hooks/exhaustive-deps
   const railVisible = Boolean(roadmapLearn && practiceLoaded && (layout.measures?.length ?? 0) > 0 && !selectedPassage);
   const rail = useMemo(() => railModel({ segments: coachedPassages, projection: coach.projection, selectedId: railPassageId, polish: polishAwards }),
     [coachedPassages, coach.projection, railPassageId, polishAwards]);
@@ -2639,8 +2710,23 @@ export default function ScorePlayer({ score: scoreMeta }) {
           <img className="piano-score-splash__img" src={scoreMeta.splashImage} alt="" decoding="async" />
         </div>
       )}
-      <div className={`piano-score-player__scroll${paging.page ? ' piano-score-player__scroll--paged' : ''}${paging.turning ? ' piano-score-player__scroll--turning' : ''}`} ref={scrollRef} onClick={onScoreClick} style={paging.style} {...paging.handlers}>
-        <MusicXmlRenderer score={parsed} musicXml={scoreMeta.musicXml} flow={flow} scale={scale} transpose={transpose} systemHeadroom={passageHeadroom} onLayout={onLayout} onReady={onReady} holdExtraction={running}>
+      <div className={`piano-score-player__scroll${paging.page ? ' piano-score-player__scroll--paged' : ''}${paging.turning ? ' piano-score-player__scroll--turning' : ''}`} ref={scrollRef} onClick={onScoreClick} style={pagingStyle} {...paging.handlers}>
+        {/* A failed renderer hides its engraving host. Recover into a fresh, measurable host. */}
+        <MusicXmlRenderer
+          key={fitForScore?.failed ? 'recovery' : 'score'}
+          score={parsed}
+          musicXml={scoreMeta.musicXml}
+          width={autoSize ? contentWidth || undefined : undefined}
+          flow={flow}
+          scale={scale}
+          transpose={transpose}
+          systemHeadroom={passageHeadroom}
+          stretchLastSystem={fitForScore?.justify}
+          onLayout={onLayout}
+          onReady={onReady}
+          onFailed={fitForScore?.scale > 1 ? onShortScoreFailed : undefined}
+          holdExtraction={running}
+        >
           {mode !== 'perform' && layoutFresh && (
             /* container is the ELEMENT, not a ref: React commits layout effects
                bottom-up, so an ancestor's ref is not yet attached when a child's
@@ -2823,9 +2909,9 @@ export default function ScorePlayer({ score: scoreMeta }) {
         total={events.length}
         measure={(layout.steps?.[step]?.measure ?? 0) + 1}
         measureTotal={layout.measures?.length ?? 0}
-        scale={scale}
+        scale={viewScale}
         maxScale={maxScale}
-        onScale={onScaleStep}
+        onScale={onManualScale}
         tempoMult={tempoMult}
         onTempo={onTempo}
         transpose={transpose}

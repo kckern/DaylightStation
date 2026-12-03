@@ -39,13 +39,13 @@ function logger() {
  *   every system's ink (and above the first system), for marks a host draws there,
  *   such as the Learn passage numbers. 0 (default) keeps OSMD's own spacing. A change
  *   takes the cheap repaint path. See osmdRender's applySystemHeadroom.
- * @param {(res:{width,height,events,notes,steps,tempoEntries,flow,scale,transpose}) => void} [onLayout]
- *   — `flow`/`scale`/`transpose` report WHICH engrave the geometry belongs to, so
- *   a consumer can tell a stale layout from a current one.
+ * @param {(res:{width,height,events,notes,steps,tempoEntries,flow,scale,transpose,engravingWidth}) => void} [onLayout]
+ *   — `flow`, `scale`, `transpose` and the input `engravingWidth` identify the
+ *   engraving the geometry belongs to. Output `width` is the painted SVG width.
  * @param {(p:number) => void} [onProgress] - extraction progress fraction 0..1
  * @param {() => void} [onReady] - fired once geometry extraction completes and
  *   the play-along overlay can be armed (the sheet is already painted before this)
- * @param {(reason:{error?:string}) => void} [onFailed] - this document could not be
+ * @param {(reason:{error?:string,scale:number,engravingWidth:number}) => void} [onFailed] - this document could not be
  *   engraved, and no `onLayout` is coming. Fired exactly where the placeholder
  *   ("Could not read this score.") is raised, so a consumer that is WAITING on
  *   geometry has a terminal answer instead of an indefinite wait. Optional and
@@ -132,7 +132,7 @@ export function MusicXmlRenderer({ musicXml, width, flow = 'wrapped', scale = 1,
       // geometry yet, so overlays must wait. `transpose` matters as much as the
       // other two — it is part of the cache key above and forces a full re-engrave,
       // and without it the consumer resumed on the OLD key (audit H2).
-      onLayout?.({ ...res, width: engWidth, height: engHeight, flow: engFlow, scale, transpose });
+      onLayout?.({ ...res, width: engWidth, height: engHeight, flow: engFlow, scale, transpose, engravingWidth: w });
       onReady?.(); // exactly once per successful extraction
     };
 
@@ -193,7 +193,7 @@ export function MusicXmlRenderer({ musicXml, width, flow = 'wrapped', scale = 1,
         logger().warn('musicxml.render-failed', { error: err?.message });
         // The placeholder is a terminal state: no `onLayout` will follow. Say so,
         // or a consumer waiting on geometry waits forever.
-        onFailedRef.current?.({ error: err?.message });
+        onFailedRef.current?.({ error: err?.message, scale, engravingWidth: w });
       } finally {
         // Only the live render resets its flags; a stale run leaves them to the
         // newer owner (or to unmount), so nothing gets stuck true.
