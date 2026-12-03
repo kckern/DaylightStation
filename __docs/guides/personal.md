@@ -1,9 +1,13 @@
-# Plan and reflect on your day
+# Look back on your day
 
-Open a date in Life’s Log to review your route and stops, calendar entries, and transcribed journal voice memos. See when you stopped at the library, what you had on the calendar, and the thought you recorded on the way home.
+At night, open the date in Life’s Log. The map shows where you stopped, the calendar shows book club, and your journal has the thought you recorded on the way home.
 
-**Start with** Life at `/life` and a configured household profile. Connect a calendar source and a location history service such as GeoPulse. Sign in to see your own movement history. [Life user journey](../reference/life/user-journey.md)
+## Review one date
 
-**Capture a thought** with the Journal voice memo shortcut in the Android app. The transcript can appear in the day’s log. [Phone capture](../reference/android/phone.md) · [Journalist](../reference/journalist/journalist-domain.md)
+1. Connect a calendar source for your profile. Open Life at `/life`, go to Log, and choose a date with a calendar entry you recognize. [Life user journey](../reference/life/user-journey.md)
+2. Set up location capture with a phone tracker and a location history service such as GeoPulse. Sign in as the member whose route you want to see and check a day with recorded stops. For an empty map, first verify that the location service has a route for that date. [Life log architecture](../reference/life/life-domain-architecture.md)
+3. Record a short Journal voice memo from the Android app. Check that capture succeeds, then return to that date in Life to see the transcript alongside your other entries. [Phone capture](../reference/android/phone.md) · [Journalist](../reference/journalist/journalist-domain.md)
 
-**Build on it** by connecting task or activity sources for more context, or use Joplin to capture notes. [Joplin and Notes](../reference/integrations/joplin.md)
+## Add context from the day
+
+Connect the activity sources you actually want to revisit. A workout and nutrition history can help explain how a day felt, while completed tasks can remind you what you finished. If you keep longer notes in Joplin, connect it separately for capture and browsing in Notes. [Joplin integration](../reference/integrations/joplin.md)

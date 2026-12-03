@@ -1,16 +1,14 @@
-# Teach and practice at home
+# Give today’s schoolwork a place to start
 
-Give a learner a clear place to find today's work and a parent or teacher a place to review it. Piano brings practice and lessons to the instrument. School can also incorporate work done on paper.
+A learner opens today’s agenda, sees what to work on next, and finishes one assigned activity. The adult can review the result from the same school day.
 
-```mermaid
-flowchart LR
-    start["Assign a learner an activity"] --> action["Complete it in School"] --> result["Review progress on the agenda"]
-```
+## Set up one learner and one activity
 
-**Start with** a learner profile and one School activity or Piano program. Use the browser for School or set up a practice station at a MIDI-capable keyboard for Piano.
+1. Set up the learner’s profile and enrollment. From the teacher tools, choose a program or activity and put it on the learner’s agenda. [School setup](../runbooks/school/README.md) · [Enrollment](../reference/school/enrollment.md) · [Teacher tools](../reference/school/teacher.md)
+2. Open School as that learner and complete the activity from the agenda. Review the result as the teacher. If the activity is missing, first check the learner and date on the assignment. [Agenda and completion](../reference/school/agenda-and-completion.md)
 
-**Build on it** with printed worksheets and an optical mark recognition reader for supported forms. School can share study-day completion with other apps when the household uses it as part of a daily routine.
+## Give paper and practice their own stations
 
-- [School setup and operations](../../__docs/runbooks/school/README.md)
-- [Piano](../../__docs/reference/piano/README.md)
-- [Optical mark recognition](../../__docs/reference/omr/README.md)
+Print a worksheet with a page printer. Set up a compatible optical mark reader to scan the separate marked answer card, then check that its grade lands in the learner’s record. An NFC reader can identify the learner at the station, and a thermal printer can return a receipt. [Paper workflow](../reference/school/print-documents.md) · [Reader setup](../reference/omr/README.md)
+
+At the piano, a dedicated screen can use MIDI events from the keyboard during practice. A household can also use a completed school day in rules for activities such as Skyline Glider. [Piano station](../reference/piano/midi-architecture.md) · [Rules for game time](../guides/for-parents.md)

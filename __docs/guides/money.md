@@ -1,10 +1,11 @@
-# Review household finances
+# See how much you have left to spend
 
-Give your monthly spending budget a spot on a kiosk. The Finance widget charts how the balance falls as you spend and shows the current balance and days left in the month.
+Before heading to the store, glance at the budget screen. Suppose it shows **$240 left** and **10 days left**. The burndown chart shows how the remaining balance has changed through the month.
 
-**Start with** a configured finance data source (Buxfer) and open Finance at `/budget` to review day-to-day spending. Add the `finance` widget to a screen layout for the at-a-glance view. Choose a screen appropriate for household financial information. [Screen configuration](../reference/screen-configs.md)
+## Confirm the numbers in Finance
 
-**Build on it** by refining how transactions are categorized and reviewing how day-to-day budget allocations change over time.
+1. Connect a finance data source such as Buxfer and open Finance at `/budget`. Compare a recent transaction with the source and check that the category matches how you budget. [Transaction categorization](../reference/finance/categorization.md)
+2. Review your current day-to-day budget and remaining balance before putting them on a display. If the balance surprises you, inspect the transactions and allocations there first. [Day-to-day budget rebalancing](../reference/finance/day-to-day-rebalance.md)
+3. Add the `finance` widget to a screen layout. Choose a screen appropriate for financial information. Confirm that it shows the month’s spending, balance, days left, and the burndown chart. [Screen configuration](../reference/screen-configs.md)
 
-- [Transaction categorization](../reference/finance/categorization.md)
-- [Day-to-day budget rebalancing](../reference/finance/day-to-day-rebalance.md)
+Use the kiosk for a quick check and return to Finance when you want to see the transactions behind the chart.

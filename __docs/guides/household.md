@@ -1,16 +1,13 @@
-# Run the household
+# Give the rooms in your home an address
 
-Put the household agenda where people will see it. Give a shared screen a job, use Home controls for routine tasks, or set up a display people can use to make a household call.
+Someone is at the door halfway through an episode. The living-room TV shows the porch, then returns to the episode. The doorbell supplies the event, the camera supplies the picture, and the TV is the screen you already have in front of you.
 
-```mermaid
-flowchart LR
-    start["Schedule and household routines"] --> action["Build the family agenda"] --> result["Show it on a wall kiosk"]
-```
+## Set up the doorbell view
 
-**Start with** the Home app at `/home` or one configured wall kiosk. Connect a home automation hub (Home Assistant) for the devices you want to control.
+1. Give the living-room screen its own device configuration. Confirm you can send something to that screen before wiring the doorbell. [Screen configuration](../reference/screen-configs.md)
+2. Connect a supported camera such as Reolink and verify that Daylight Station can display the feed. Set up the doorbell event in Home Assistant. [Camera setup](../reference/camera-feed.md)
+3. Configure the doorbell routine to show the camera briefly. With an episode playing, ring the bell and check that the episode resumes at the same spot afterward. If the feed works by itself but the TV stays on the episode, check that the trigger targets the living-room device. [Doorbell runbook](../runbooks/media-show-briefly-doorbell.md)
 
-**Build on it** with a Home Line call station, a thermal printer, or relays for physical inputs. Choose each device for a specific routine, such as a display in a shared room or a paper briefing by the door.
+## Give a second screen a job
 
-- [Home app](../../__docs/reference/home/README.md)
-- [Home Line calls](../../__docs/reference/call/README.md)
-- [Configuration and screen layout](../../__docs/reference/core/configuration.md)
+Put a spare tablet on the wall for the household schedule, or set up a Home Line destination that someone can call from a phone. Test a call to the chosen display before mounting it. If you also use Home Assistant for lights or scenes, connect it to Home and choose the controls you want accessible there. [Home Line](../reference/call/README.md) · [Home controls](../reference/home/README.md)

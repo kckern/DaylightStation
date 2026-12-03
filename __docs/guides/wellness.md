@@ -1,11 +1,13 @@
-# Train and track your health
+# Watch while you ride
 
-Watch a show on the TV where you train. Fitness can use your live heart-rate zone to govern playback. Stay at or above the configured zone to keep watching. If you stay below it past the grace period, the show pauses. Bring your heart rate back up to resume.
+Put a show on the screen by the bike. When your heart rate stays below your target zone through the grace period, the show pauses. Get back into the zone and it resumes.
 
-**Start with** the Fitness app at `/fitness`, a display, a configured media source, and a compatible heart-rate monitor. Set the playback zone in your Fitness configuration. [Playback rules](../reference/fitness/governance-system-architecture.md)
+## Check playback and the sensor first
 
-**Build on it** with a cadence sensor or the Health app. Connect a workout history service (Strava) or a health data service (Withings) to bring in more history. A household using School can also show Fitness's weekly ring progress on the School agenda.
+1. Source and organize the episodes or workout videos you want, then connect the media library. Open Fitness at `/fitness` on the workout screen and play one title. [Media setup](../reference/media/integration.md)
+2. Connect a supported heart-rate monitor and make sure Fitness shows live readings for the right rider. If the reading disappears, check the sensor connection before changing playback rules. [Fitness hardware](../reference/fitness/fitness-system-architecture.md) · [BLE heart-rate monitors](../reference/fitness/ble-heart-rate.md)
+3. Configure the applicable heart-rate zone and playback rules. During an ordinary ride, check that playback continues in zone, pauses after the configured grace period below it, and resumes on recovery. [Playback governance](../reference/fitness/governance-system-architecture.md)
 
-- [Fitness system](../../__docs/reference/fitness/fitness-system-architecture.md)
-- [Bluetooth heart-rate monitors](../../__docs/reference/fitness/ble-heart-rate.md)
-- [Health app](../../__docs/reference/health/README.md)
+## Review the ride afterward
+
+Open the saved session to see how your heart rate changed. A cadence sensor adds pedal-speed readings and can control games such as Skyline Glider. Health can show your recorded workout alongside meals, and Strava or Withings can contribute additional activity or measurement history. [Cycling games](../reference/fitness/cycle-game.md) · [Health](../reference/health/README.md)
