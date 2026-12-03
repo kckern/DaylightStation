@@ -559,7 +559,7 @@ const PEDAL_CONTROLLERS = Object.freeze([64, 66, 67]);
 const NO_TARGETS = new Map();
 const NO_KEYS = Object.freeze([]);
 
-export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, hideNotation = false, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, holdCaption = null, onUnavailable }) {
+export default function ExerciseRun({ instance, score, requirement = null, practiceRequirement = null, intent = 'practice', practiceMode = 'free', programId = null, stepId = null, drillProjection = null, framing = null, bare = false, hideHeading = false, ask = null, askTuple = null, tier = null, traceContext = null, surface = 'default', scoreCursorPolicy = 'timed', scoreLayoutPolicy = 'readable-system', keyboardHintPolicy = 'always', fullKeyboardHints = false, wrongNoteGhosts = false, incompleteAfterMs = null, failurePresentation = 'host', clickGain, exitHint = 'Hold the lowest and highest keys for two seconds to leave.', paused = false, resumeDelayMs = 1000, persistInterrupted = true, persistAssessment = true, startOnReady = false, maxCueRestarts = MAX_CUE_RESTARTS, rhythmOnly = false, hideNotation = false, fingerings = null, leadInLoop = false, armSettleMs = 0, resultLabel = null, resultActions = null, resultPresentation = 'inline', resultContinueLabel = null, onResultContinue = null, onPickStep = null, demonstration = null, onPhase = null, slots = null, keyboard: keyboardDrawn = true, onStarted, onExit, onPassed, onFailed, onHoldEnd, holdCaption = null, onUnavailable }) {
   const logger = useMemo(() => getLogger().child({ component: 'piano-exercise-run' }), []);
   const { currentUser } = usePianoUser();
   const { activeNotes: pianoNotes } = usePianoMidiNotes();
@@ -2456,6 +2456,7 @@ export default function ExerciseRun({ instance, score, requirement = null, pract
             wrongNoteGhosts={wrongNoteGhosts}
             troubleSpots={troubleView}
             hideNotation={hideNotation}
+            fingerings={rhythmOnly ? null : fingerings}
             {...(verdicts && !demo.active ? { verdicts: scoreVerdicts, windowOpen } : {})}
           />
         )}

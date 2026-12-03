@@ -2447,7 +2447,9 @@ export default function ScorePlayer({ score: scoreMeta }) {
   }, [logger, scoreMeta.id, learnFileVerdict, learnFileCount]);
 
   // The poster rides along for the drill's status line (LearnLab), which leads with the piece.
-  const learnScore = useMemo(() => ({ id: scoreMeta.id, title: meta.title, musicXml: scoreMeta.musicXml, splashImage: scoreMeta.splashImage || null }), [meta.title, scoreMeta.id, scoreMeta.musicXml, scoreMeta.splashImage]);
+  // The Learn file's fingerings ride with the score into the drill (LearnCoach -> LearnLab -> ExerciseRun -> ScorePassage),
+  // where the child practises them; the server sends them only while they match this score.
+  const learnScore = useMemo(() => ({ id: scoreMeta.id, title: meta.title, musicXml: scoreMeta.musicXml, splashImage: scoreMeta.splashImage || null, fingerings: scoreMeta.learnFile?.fingerings ?? null }), [meta.title, scoreMeta.id, scoreMeta.musicXml, scoreMeta.splashImage, scoreMeta.learnFile?.fingerings]);
   const learnSegmentMetadata = useMemo(() => Object.fromEntries(
     learnPlan.segments.map((segment) => [segment.id, { fingerprint: segment.fingerprint }]),
   ), [learnPlan.segments]);

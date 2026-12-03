@@ -4,6 +4,7 @@ import getLogger from '../../../../../../../frontend/src/lib/logging/Logger.js';
 import { MusicXmlRenderer } from "../../../../../../../__capabilities/music-notation/browser/renderers/MusicXmlRenderer.jsx";
 import { parseMusicXml } from "../../../../../../../__capabilities/music-notation/browser/parseMusicXml.js";
 import NoteHighlightLayer from '../SheetMusic/NoteHighlightLayer.jsx';
+import FingeringLayer, { stemReach } from '../SheetMusic/FingeringLayer.jsx';
 import { compileScoreExpectation } from '../../../performance/assessmentAttempt.js';
 import { excerptMusicXml, selectMusicXmlParts, firstSoundingOnsetQuarter } from './scorePassageXml.js';
 import { scaleScoreTempoMap, scaledScoreBpm } from './scoreTempo.js';
@@ -156,11 +157,16 @@ export function passageCursorBounds({ noteBounds = [], staffBoxes = [], activeSt
  *   cannot serve a score passage: there the ask comes from a bank instance, here from this engraving.
  * @param {boolean} [props.windowOpen] Timed runs: the cursor is lit while the
  *   current event's window is open and dimmed between windows.
+ * @param {Object|null} [props.fingerings] The piece's Learn-file fingerings (`fingerings.measures`, keyed by the SCORE's
+ *   zero-based measure index, staff 0 = rh, 1 = lh), drawn by the score view's own `FingeringLayer` over this excerpt:
+ *   the engraved steps are mapped back to the score's measures and staves first, so a passage starting at bar 9 draws
+ *   bar 11's numbers over bar 11. None while the notation is hidden.
  */
 export default function ScorePassage({
   musicXml, sourceId, measures = null, onExpectation, onUnrunnable, cursorIndex = 0, wrongMidi = null, showCursor = false,
   verdicts = null, windowOpen = undefined, activeParts: requestedParts = null, rangeIndices = null, tempoPercent = 100,
   keepWholePassage = false, wrongNoteGhosts = false, onNaturalHeight = null, troubleSpots = null, hideNotation = false,
+  fingerings = null,
 }) {
   const containerRef = useRef(null);
   const judged = verdicts instanceof Map;
@@ -426,6 +432,90 @@ export default function ScorePassage({
   const naturalHeight = useMemo(() => naturalPassageHeight(layout, viewport.width), [layout, viewport.width]);
   useEffect(() => { onNaturalHeight?.(naturalHeight); }, [naturalHeight, onNaturalHeight]);
   const presentationLogRef = useRef(null);
+
+  /**
+   * FINGERINGS (the Learn file's numbers) over the excerpt. The engraved steps carry the EXCERPT's measures and
+   * staves; the Learn file names the score's. Each step is mapped back, the way the expectation's notes are above,
+   * and the score view's FingeringLayer pairs them as it does there.
+   *
+   * Placement. The layer is an <svg> over the renderer with the engraving's own camera (its viewBox, `xMidYMid
+   * meet`), so the numbers move with the music when the stage fits it. A step's box, though, was measured at
+   * engrave time in the renderer box's pixels, not the SVG's own units: here the engraving sits centred in a stage
+   * taller than it, so those boxes are shifted from the SVG's units (the score view's SVG sits at its box's corner,
+   * where they agree). The shift (and scale) is read off one engraved note: its element's box now, in SVG units,
+   * against the box the layout recorded for it.
+   *
+   * Clearance. The score view clears each note's stem; the drill's engraving also draws tuplet numerals over the
+   * beams (the score view's does not), and a finger set at the stem tip landed on a triplet's "3". So here a note's
+   * reach is the furthest engraved ink in its column out to 4.5 staff spaces past its own staff (stems, beams, tuplet
+   * numerals, slurs; not the next system's staff), read on screen once per camera and scaled back to SVG units.
+   */
+  const [camera, setCamera] = useState(NO_CAMERA);
+  useLayoutEffect(() => {
+    if (!fingerings || !layout) return;
+    const svg = containerRef.current?.querySelector('.musicxml-renderer__svg svg');
+    const viewBox = svg?.getAttribute?.('viewBox') || null;
+    const ctm = svg?.getScreenCTM?.();
+    const unit = Number.isFinite(ctm?.a) && ctm.a > 0 ? 1 / ctm.a : 1;
+    let shift = null;
+    if (ctm && typeof svg.createSVGPoint === 'function') {
+      const inverse = ctm.inverse();
+      const toUser = (x, y) => { const point = svg.createSVGPoint(); point.x = x; point.y = y; return point.matrixTransform(inverse); };
+      for (const note of (layout.steps ?? []).flatMap((step) => step.notes ?? [])) {
+        const box = note.el?.getBoundingClientRect?.();
+        if (!box?.height || !(note.bottom > note.top)) continue;
+        const top = toUser(box.left + box.width / 2, box.top);
+        const bottom = toUser(box.left + box.width / 2, box.bottom);
+        shift = { scale: (bottom.y - top.y) / (note.bottom - note.top), x0: note.x, y0: note.top, x: top.x, y: top.y };
+        break;
+      }
+    }
+    // The engraved ink, on screen: everything but our own marks (cursor, verdicts, badges are `piano-*`).
+    const ink = ctm ? [...svg.querySelectorAll('path, rect, text, line')]
+      .filter((el) => { for (let node = el; node && node !== svg; node = node.parentNode) if (String(node.getAttribute?.('class') ?? '').includes('piano-')) return false; return true; })
+      .map((el) => el.getBoundingClientRect())
+      .filter((box) => box.width || box.height)
+      .map(({ left, right, top, bottom }) => ({ left, right, top, bottom })) : [];
+    // Each staff's lines on screen: the clearance stops a few spaces past the note's own staff.
+    const staves = ctm ? (layout.staffBoxes ?? []).map((box) => ({ top: ctm.d * box.top + ctm.f,
+      bottom: ctm.d * (box.top + 4 * box.lineSpacing) + ctm.f, space: box.lineSpacing * ctm.d })) : [];
+    setCamera((previous) => (previous.viewBox === viewBox && previous.unit === unit && previous.ink.length === ink.length
+      && previous.staves.length === staves.length && previous.staves.every((staff, i) => staff.top === staves[i].top)
+      && JSON.stringify(previous.shift) === JSON.stringify(shift) ? previous : { viewBox, unit, shift, ink, staves }));
+  }, [fingerings, layout, presentation, viewport]);
+  const fingeringSteps = useMemo(() => {
+    if (!fingerings) return null;
+    const { shift } = camera;
+    const ux = (x) => (shift ? shift.x + (x - shift.x0) * shift.scale : x);
+    const uy = (y) => (shift ? shift.y + (y - shift.y0) * shift.scale : y);
+    return (layout?.steps ?? []).map((step) => ({
+      ...step,
+      measure: excerpt.originalMeasureIndices[step.measure] ?? step.measure,
+      notes: (step.notes ?? []).map((note) => ({ ...note, staff: focused.originalStaffIndices?.[note.staff ?? 0] ?? note.staff,
+        ...(Number.isFinite(note.x) ? { x: ux(note.x) } : {}),
+        ...(Number.isFinite(note.top) ? { top: uy(note.top) } : {}),
+        ...(Number.isFinite(note.bottom) ? { bottom: uy(note.bottom) } : {}) })),
+    }));
+  }, [camera, excerpt.originalMeasureIndices, fingerings, focused.originalStaffIndices, layout]);
+  const fingeringReach = useCallback((note) => {
+    let { up, down } = stemReach(note);
+    const head = note?.el?.getBoundingClientRect?.();
+    const centre = head ? (head.top + head.bottom) / 2 : null;
+    const staff = head?.height ? camera.staves.reduce((nearest, box) => {
+      const distance = Math.abs(centre - (box.top + box.bottom) / 2);
+      return !nearest || distance < nearest.distance ? { box, distance } : nearest;
+    }, null)?.box : null;
+    if (staff) {
+      const above = staff.top - 4.5 * staff.space;
+      const below = staff.bottom + 4.5 * staff.space;
+      for (const box of camera.ink) {
+        if (box.right < head.left - 2 || box.left > head.right + 2) continue;
+        if (box.top < head.top && box.top >= above) up = Math.max(up, head.top - box.top);
+        if (box.bottom > head.bottom && box.bottom <= below) down = Math.max(down, box.bottom - head.bottom);
+      }
+    }
+    return { up: up * camera.unit, down: down * camera.unit };
+  }, [camera]);
   useLayoutEffect(() => {
     if (!presentation) return;
     const key = `${presentation.mode}:${presentation.activeSystem}:${viewport.width}x${viewport.height}`;
@@ -614,6 +704,10 @@ export default function ScorePassage({
       ) : focused.musicXml ? (
         <MusicXmlRenderer key={`${systemBreakBefore ?? 'auto'}:${renderScale}:${stretchLastSystem}`} musicXml={focused.musicXml} scale={renderScale} newSystemFromXML stretchLastSystem={stretchLastSystem} fillContainer presentationViewBox={presentation?.viewBox} onLayout={handleLayout} onFailed={handleEngraveFailed}>
           <NoteHighlightLayer step={currentStep} activeParts={activeParts} />
+          {fingeringSteps && !hideNotation && engravingReady && (
+            <FingeringLayer steps={fingeringSteps} fingerings={fingerings} lineSpacing={layout?.staffBoxes?.[0]?.lineSpacing}
+              viewBox={camera.viewBox} reach={fingeringReach} />
+          )}
         </MusicXmlRenderer>
       ) : (
         <div className="musicxml-renderer musicxml-renderer--placeholder" role="status">
@@ -734,6 +828,9 @@ export function troubleBadge(els, count, staffBoxes = []) {
   svg.appendChild(group);
   return group;
 }
+
+/** No camera read yet: layout pixels as they are. */
+const NO_CAMERA = Object.freeze({ viewBox: null, unit: 1, shift: null, ink: [], staves: [] });
 
 /** The owed note, when something else was played. */
 const WRONG = 'piano-note-wrong';

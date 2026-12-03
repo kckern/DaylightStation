@@ -251,6 +251,19 @@ describe('LearnLab', () => {
     expect(exercise.props.ask).toMatch(/from memory/i);
   });
 
+  it('hands the piece\'s fingerings to the run, but none on the rhythm step or From memory', () => {
+    const fingerings = { 10: { rh: [3, 1] } };
+    const score = { ...base.score, fingerings };
+    const task = { key: 'k', skill: 'right', mode: 'free', parts: ['rh'], range: { start: 0, end: 3 } };
+    const { rerender } = render(<LearnLab {...base} score={score} coachingTask={task} />);
+    expect(exercise.props.fingerings).toBe(fingerings);
+    rerender(<LearnLab {...base} score={score} coachingTask={{ ...task, key: 'r', rhythm: true }} />);
+    expect(exercise.props.fingerings).toBeNull();
+    rerender(<LearnLab {...base} score={score} coachingTask={{ ...task, key: 'm', skill: 'memory', hideNotation: true }} />);
+    expect(exercise.props.hideNotation).toBe(true);
+    expect(exercise.props.fingerings).toBeNull();
+  });
+
   it('keeps ordinary coached practice hinted and without a stall', () => {
     render(<LearnLab {...base} coachingTask={{ tempoPercent: null, parts: ['rh'] }} />);
     expect(exercise.props.keyboardHintPolicy).toBe('after-wrong');

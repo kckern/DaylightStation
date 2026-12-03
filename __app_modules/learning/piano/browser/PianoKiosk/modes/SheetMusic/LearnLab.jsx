@@ -500,6 +500,7 @@ export default function LearnLab({ score, revision, segment, segments = {}, rung
       hideHeading scoreLayoutPolicy="whole-passage"
       framing={`${passageName} · ${rung.label}`}
       hideNotation={fromMemory}
+      fingerings={rhythm || fromMemory ? null : score?.fingerings ?? null}
       ask={fromMemory ? 'Play the passage from memory, with the beat.' : rhythm ? 'Tap the rhythm on any key.' : rung.mode === 'free' ? 'Play the passage accurately.' : 'Play the passage with the beat.'}
       traceContext={{ runId: runIdRef.current, take, tempoPercent, tempoStage: stage.id, clickLevel: clickLevel.id, tempoSource: tempo.tempoSource ?? 'inferred', launchSource }} surface="learn-lab"
       exitHint={keyOnly ? 'Hold the lowest and highest keys for the menu.' : undefined}

@@ -2454,6 +2454,16 @@ fingerings:
   tips of the engraved stems so they stay clear of the beams. A hand-measure
   whose note count differs from its list draws nothing and logs
   `piano.score.fingering-mismatch` `{ measure, hand, notes, fingers }` once.
+- **In the Learn drill** (2026-12-02), where the child actually practises them: the
+  score's `fingerings` ride on the Learn score (`ScorePlayer` `learnScore`) through
+  `LearnCoach` and `LearnLab` to `ExerciseRun`, and `ScorePassage` mounts the same
+  `FingeringLayer` over the passage's engraving. The passage's steps are mapped back
+  to the score's measure indices and staves first, so a passage starting at bar 10
+  draws bar 12's numbers over bar 12. The layer takes the engraving's viewBox (the
+  stage fits the music with one), the step boxes are re-based onto the SVG's units
+  from one engraved note, and the row clears all ink in each note's column up to
+  4.5 staff spaces past its staff (the drill engraves tuplet numerals over the
+  beams; the score view does not). None on the rhythm step or From memory.
 - **The reach rule** for fingerings written for a child: no 1–5 span wider than
   a sixth; the hand moves instead. Within one hand position (the notes between
   two moves), the note under finger 1 and the note under finger 5 are at most a

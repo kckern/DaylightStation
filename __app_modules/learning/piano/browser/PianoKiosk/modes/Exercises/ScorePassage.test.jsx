@@ -670,3 +670,48 @@ describe('From memory (hideNotation, Learn Stage 6)', () => {
     } finally { dom.cleanup(); }
   });
 });
+
+describe('ScorePassage fingerings (the Learn file\'s numbers, in the drill)', () => {
+  /** A twelve-bar copy of the fixture: its four bars three times over, numbered 1-12. */
+  const twelveBars = (() => {
+    const doc = new DOMParser().parseFromString(fourBars, 'application/xml');
+    const part = doc.querySelector('part');
+    const bars = [...part.querySelectorAll('measure')];
+    for (let copy = 1; copy < 3; copy += 1) {
+      for (const bar of bars) {
+        const clone = bar.cloneNode(true);
+        clone.querySelectorAll('attributes, direction').forEach((node) => node.remove());
+        part.appendChild(clone);
+      }
+    }
+    [...part.querySelectorAll('measure')].forEach((bar, index) => bar.setAttribute('number', String(index + 1)));
+    return new XMLSerializer().serializeToString(doc);
+  })();
+  /** Two notes a bar for twelve bars, each at its own x so a number can be traced to its note. */
+  const twelveBarSteps = () => Array.from({ length: 24 }, (_, index) => ({
+    onsetQuarter: index * 2,
+    measure: Math.floor(index / 2),
+    number: Math.floor(index / 2) + 1,
+    notes: [{ midi: 60 + (index % 12), staff: 0, durationQuarters: 2, x: 100 + index * 10, top: 50, bottom: 60, el: notehead(60 + (index % 12)) }],
+  }));
+  const numbers = () => [...document.querySelectorAll('.piano-fingering__number')].map((el) => ({ finger: el.textContent, x: Number(el.getAttribute('x')) }));
+
+  it('a passage starting at bar 9 draws bar 11\'s numbers over bar 11\'s notes (the Learn file keys bars by score index)', async () => {
+    h.steps = twelveBarSteps();
+    // Score index 10 is printed bar 11, the passage's third bar; index 2 is bar 3, outside the passage.
+    const fingerings = { 10: { rh: [3, 1] }, 2: { rh: [5, 5] } };
+    renderPassage({ musicXml: twelveBars, measures: [9, 12], fingerings });
+    await waitFor(() => expect(numbers()).toHaveLength(2));
+    // Bar 11's notes are steps 20 and 21 of the score: x 300 and 310.
+    expect(numbers()).toEqual([{ finger: '3', x: 300 }, { finger: '1', x: 310 }]);
+  });
+
+  it('draws none From memory (the notation is hidden) and none when the piece has no fingerings', async () => {
+    h.steps = twelveBarSteps();
+    const { rerender } = renderPassage({ musicXml: twelveBars, measures: [9, 12], fingerings: { 10: { rh: [3, 1] } }, hideNotation: true });
+    await waitFor(() => expect(document.querySelector('[data-engraving-ready]')).not.toBeNull());
+    expect(numbers()).toEqual([]);
+    rerender(<ScorePassage musicXml={twelveBars} sourceId="files:docs/sheet-music/four-bars.musicxml" measures={[9, 12]} fingerings={null} />);
+    expect(numbers()).toEqual([]);
+  });
+});
