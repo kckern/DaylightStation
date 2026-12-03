@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Access lock</title>
+  <rect x="1" y="1" width="46" height="46" rx="9" fill="#f5ecd9" stroke="#bdad8e"/>
+  <path d="M16 21v-5a8 8 0 0 1 16 0v5" fill="none" stroke="#a94726" stroke-width="4" stroke-linecap="round"/>
+  <rect x="10" y="19" width="28" height="21" rx="4" fill="#20514d"/>
+  <circle cx="24" cy="27" r="3" fill="#f5ecd9"/>
+  <path d="M24 28v5" stroke="#f5ecd9" stroke-width="3" stroke-linecap="round"/>
+</svg>

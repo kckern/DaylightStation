@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Connected network nodes</title>
+  <rect x="1" y="1" width="46" height="46" rx="9" fill="#f5ecd9" stroke="#bdad8e"/>
+  <path d="M24 15v9m-11 8v-8h22v8" fill="none" stroke="#20514d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="17" y="7" width="14" height="12" rx="3" fill="#20514d"/>
+  <circle cx="24" cy="13" r="2" fill="#f5ecd9"/>
+  <rect x="6" y="30" width="14" height="10" rx="2.5" fill="#a94726"/>
+  <rect x="28" y="30" width="14" height="10" rx="2.5" fill="#a94726"/>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Software window</title>
+  <rect x="1" y="1" width="46" height="46" rx="9" fill="#f5ecd9" stroke="#bdad8e"/>
+  <rect x="6" y="10" width="36" height="29" rx="4" fill="#20514d"/>
+  <path d="M9 18h30v16a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2z" fill="#f5ecd9"/>
+  <path d="M12 14h3m3 0h2" stroke="#f5ecd9" stroke-width="2" stroke-linecap="round"/>
+  <rect x="13" y="22" width="8" height="10" rx="1.5" fill="#a94726"/>
+  <path d="M25 24h9m-9 5h7" stroke="#20514d" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

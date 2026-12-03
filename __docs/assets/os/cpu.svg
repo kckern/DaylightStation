@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Microprocessor</title>
+  <rect x="1" y="1" width="46" height="46" rx="9" fill="#f5ecd9" stroke="#bdad8e"/>
+  <g fill="none" stroke="#20514d" stroke-width="3" stroke-linecap="round">
+    <path d="M17 9v5m7-5v5m7-5v5M17 34v5m7-5v5m7-5v5M9 17h5m-5 7h5m-5 7h5m20-14h5m-5 7h5m-5 7h5"/>
+  </g>
+  <rect x="13" y="13" width="22" height="22" rx="3.5" fill="#20514d"/>
+  <rect x="18" y="18" width="12" height="12" rx="2" fill="#f5ecd9"/>
+  <rect x="21" y="21" width="6" height="6" rx="1" fill="#a94726"/>
+</svg>

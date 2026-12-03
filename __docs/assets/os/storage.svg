@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Disk storage</title>
+  <rect x="1" y="1" width="46" height="46" rx="9" fill="#f5ecd9" stroke="#bdad8e"/>
+  <path d="M10 15h28v18c0 4-6.3 7-14 7s-14-3-14-7z" fill="#20514d"/>
+  <ellipse cx="24" cy="15" rx="14" ry="7" fill="#20514d" stroke="#f5ecd9" stroke-width="2"/>
+  <path d="M11 23c5 5.8 21 5.8 26 0m-26 7.5c5 5.8 21 5.8 26 0" fill="none" stroke="#f5ecd9" stroke-width="2"/>
+  <ellipse cx="24" cy="15" rx="5" ry="2" fill="#f5ecd9"/>
+</svg>

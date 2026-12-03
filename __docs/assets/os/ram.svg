@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Memory module</title>
+  <rect x="1" y="1" width="46" height="46" rx="9" fill="#f5ecd9" stroke="#bdad8e"/>
+  <path d="M7 14h34v17h-4v4H11v-4H7z" fill="#20514d"/>
+  <g fill="#f5ecd9">
+    <rect x="11" y="18" width="6" height="9" rx="1"/>
+    <rect x="21" y="18" width="6" height="9" rx="1"/>
+    <rect x="31" y="18" width="6" height="9" rx="1"/>
+  </g>
+  <path d="M14 32v4m5-4v4m5-4v4m5-4v4m5-4v4" stroke="#a94726" stroke-width="2"/>
+</svg>

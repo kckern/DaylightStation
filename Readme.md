@@ -28,19 +28,19 @@ In the example above, a worksheet reader, a MIDI piano, and an ANT+ heart-rate s
 
 ## What makes it an operating system?
 
-Think of the whole installation as one computer. Daylight Station runs on top of the operating systems already on your server and devices. It gives the software in different rooms a common way to read inputs, remember what happened, and act on household rules.
+Think of the whole installation as one computer. Daylight Station runs on top of the operating systems on your server and devices. It gives software across the house a common way to use hardware, share records, and apply household rules.
 
-| Part of a computer | Its counterpart in the household |
-| --- | --- |
-| **Processor (CPU)** | Your home server does the shared work. It subtracts the bowl’s saved weight from the scale reading to get the weight of your lunch. |
-| **Working memory (RAM)** | The server tracks which episode is playing on each screen right now. |
-| **Persistent storage** | The server saves where you stopped in the episode so you can resume tomorrow. Workout history and journal entries also survive a restart. |
-| **Peripherals and drivers** | The scale, scanner, MIDI piano, heart-rate strap, and printer are peripherals. Relays and software adapters translate what each device sends or accepts. |
-| **Input and output (I/O)** | At a school desk, the learner feeds in a marked answer sheet. The reader supplies the answers, School grades them, and the printer returns a receipt. |
-| **Network** | The home network carries messages between rooms. A sensor relay publishes a heart-rate reading, and the workout screen receives it over a live connection. |
-| **Scheduler** | Background jobs can refresh activity history while every kiosk is idle. |
-| **Users and permissions** | Household rules can give two people at the same screen different access. A cycling game can check whether this learner finished school today. |
-| **Applications** | Fitness records the ride, Health shows it beside meals, and Life recalls it alongside a journal entry. Each can use the work the others have already done. |
+| | OS part | Technical role | Example |
+| --- | --- | --- | --- |
+| <img src="__docs/assets/os/cpu.svg" width="28" alt=""> | **CPU** | Runs shared code to process events and evaluate rules. | Subtract the bowl’s weight from a scale reading to log the food. |
+| <img src="__docs/assets/os/ram.svg" width="28" alt=""> | **RAM** | Holds ephemeral state for active sessions and in-flight actions. | The server tracks what the TV is playing now. |
+| <img src="__docs/assets/os/storage.svg" width="28" alt=""> | **Storage** | Persists user and household records across restarts. | Yesterday’s ride stays in Fitness history after a reboot. |
+| <img src="__docs/assets/os/peripherals.svg" width="28" alt=""> | **Devices and drivers** | Map device protocols to events and commands other software can use. | A MIDI bridge passes note-on and note-off events to the piano kiosk. |
+| <img src="__docs/assets/os/io.svg" width="28" alt=""> | **I/O** | Accepts input and sends output to screens, speakers, or paper. | Read a marked answer card. Print the grade. |
+| <img src="__docs/assets/os/network.svg" width="28" alt=""> | **Network** | Routes requests, commands, and live events between devices. | The bike screen receives heart-rate updates from a relay. |
+| <img src="__docs/assets/os/scheduler.svg" width="28" alt=""> | **Scheduler** | Runs timed jobs even when the screens are idle. | Import recent workouts overnight. |
+| <img src="__docs/assets/os/permissions.svg" width="28" alt=""> | **Users and access** | Checks identity, policy, and current state to grant access. | The cycling game checks if this rider finished school today. |
+| <img src="__docs/assets/os/applications.svg" width="28" alt=""> | **Apps** | Combine shared services, data, and device access into user workflows. | Health shows a ride logged by Fitness next to the rider’s meals. |
 
 [How devices exchange messages](__docs/reference/core/features/websocket-bus.md) · [Background jobs](__docs/reference/admin/scheduler.md) · [How access decisions work](__docs/reference/state-gates/README.md)
 
@@ -107,21 +107,119 @@ You can start in a web browser. Add a dedicated screen or a physical control whe
 
 ## Integrations
 
-Connect the services you already use for the parts of the household you want to set up.
+Start with the services you already use. Each group shows what they contribute to a household routine.
 
-| What you bring | Services |
+### Movies, photos, and games
+
+<p>
+  <img src="__docs/assets/integrations/plex.png" width="105" height="99" alt="Plex">
+  <img src="__docs/assets/integrations/immich.png" width="105" height="99" alt="Immich">
+  <img src="__docs/assets/integrations/youtube.png" width="105" height="99" alt="YouTube">
+  <img src="__docs/assets/integrations/retroarch.png" width="105" height="99" alt="RetroArch">
+  <img src="__docs/assets/integrations/jellyfin.png" width="105" height="99" alt="Jellyfin (configuration only)">
+</p>
+
+Play media from your server, show an album, queue a video, or launch a game. Jellyfin is recognized in configuration only. Its playback adapter is still missing. [Media integrations](__docs/reference/media/integration.md) · [RetroArch](__docs/reference/integrations/retroarch.md)
+
+### Books, comics, and feeds
+
+<p>
+  <img src="__docs/assets/integrations/komga.png" width="105" height="99" alt="Komga">
+  <img src="__docs/assets/integrations/audiobookshelf.png" width="105" height="99" alt="Audiobookshelf">
+  <img src="__docs/assets/integrations/libby.png" width="105" height="99" alt="Libby">
+  <img src="__docs/assets/integrations/freshrss.png" width="105" height="99" alt="FreshRSS">
+  <img src="__docs/assets/integrations/open-library.png" width="105" height="99" alt="Open Library">
+</p>
+
+Open a comic from Komga, resume an audiobook, play an active Libby loan, or read your feeds. Open Library and Google Books look up titles when a reader scans an ISBN. [Reading shelf](__docs/reference/school/reading-log.md)
+
+### Food, fitness, and practice
+
+<p>
+  <img src="__docs/assets/integrations/open-food-facts.png" width="105" height="99" alt="Open Food Facts">
+  <img src="__docs/assets/integrations/strava.png" width="105" height="99" alt="Strava">
+  <img src="__docs/assets/integrations/withings.png" width="105" height="99" alt="Withings">
+  <img src="__docs/assets/integrations/fitnesssyncer.png" width="105" height="99" alt="FitnessSyncer">
+  <img src="__docs/assets/integrations/jamcorder.png" width="105" height="99" alt="JamCorder">
+</p>
+
+Look up packaged food, bring in workouts and weight measurements, or record piano practice over MIDI. [Health](__docs/reference/health/README.md) · [Piano](__docs/reference/piano/midi-architecture.md)
+
+### Schedules, tasks, and notes
+
+<p>
+  <img src="__docs/assets/integrations/google-calendar.png" width="105" height="99" alt="Google Calendar">
+  <img src="__docs/assets/integrations/todoist.png" width="105" height="99" alt="Todoist">
+  <img src="__docs/assets/integrations/clickup.png" width="105" height="99" alt="ClickUp">
+  <img src="__docs/assets/integrations/joplin.png" width="105" height="99" alt="Joplin">
+  <img src="__docs/assets/integrations/telegram.png" width="105" height="99" alt="Telegram">
+</p>
+
+Read calendar events and task lists, work with your notes, or send a journal entry by voice. [Notes](__docs/reference/integrations/joplin.md) · [Journaling](__docs/reference/journalist/journalist-domain.md)
+
+### Activity history
+
+<p>
+  <img src="__docs/assets/integrations/lastfm.png" width="105" height="99" alt="Last.fm">
+  <img src="__docs/assets/integrations/letterboxd.png" width="105" height="99" alt="Letterboxd">
+  <img src="__docs/assets/integrations/goodreads.png" width="105" height="99" alt="Goodreads">
+  <img src="__docs/assets/integrations/github.png" width="105" height="99" alt="GitHub">
+  <img src="__docs/assets/integrations/reddit.png" width="105" height="99" alt="Reddit">
+  <img src="__docs/assets/integrations/gmail.png" width="105" height="99" alt="Gmail">
+</p>
+
+Bring music, film, reading, coding, and communication history into your day log. [Personal history](__docs/guides/personal.md)
+
+### Home automation and screens
+
+<p>
+  <img src="__docs/assets/integrations/home-assistant.png" width="105" height="99" alt="Home Assistant">
+  <img src="__docs/assets/integrations/zigbee2mqtt.png" width="105" height="99" alt="Zigbee2MQTT">
+  <img src="__docs/assets/integrations/fully-kiosk.png" width="105" height="99" alt="Fully Kiosk Browser">
+</p>
+
+Show a doorbell camera, assign a bike with a wireless button, or control a wall tablet’s display. [Doorbell setup](__docs/runbooks/media-show-briefly-doorbell.md) · [Kiosk controls](__docs/reference/integrations/fully-kiosk-admin-console.md)
+
+### Location history
+
+<p>
+  <img src="__docs/assets/integrations/owntracks.png" width="105" height="99" alt="OwnTracks">
+  <img src="__docs/assets/integrations/geopulse.png" width="105" height="99" alt="GeoPulse">
+</p>
+
+OwnTracks on the phone sends location updates to GeoPulse. Daylight Station reads the routes and stops for your daily map. [Tracker setup](https://geopulse.cc/docs/user-guide/gps-sources/owntracks)
+
+### Personal finance
+
+<p>
+  <img src="__docs/assets/integrations/buxfer.png" width="105" height="99" alt="Buxfer">
+</p>
+
+Review transactions against your household budget. [Finance](__docs/guides/money.md)
+
+Other connectors include legacy Foursquare check-ins, Open-Meteo forecasts, and optional Nutritionix food lookups. [Activity and weather sources](__backend/src/1_adapters/harvester) · [Barcode lookup](__app_modules/wellness/health/server/adapters/nutrition/UPCGateway.mjs)
+
+## Batteries Not Included
+
+Daylight Station is a build-it-yourself project for developers and IoT tinkerers. You supply the hardware, run the server with Docker Compose, and describe your rooms and services in YAML. If you build a relay, the repository includes wiring notes and firmware you can flash.
+
+**Core · Run it.** Start with an always-on computer or NAS that can run Docker Compose, persistent storage for configuration and history, and a home network. Open the server from a browser on a phone or laptop you already own. [Installation guide](__docs/runbooks/installation.md)
+
+**Key · Give one room a station.** Pick a place where the screen belongs. A powered tablet can be both the kiosk and its display. For the living room, pair an existing TV with a browser-capable player and a remote. A wall mount and continuous power make a spare tablet usable as an everyday fixture. [Screen setup](__docs/reference/screen-configs.md)
+
+**Optional · Build the stations you’ll use.**
+
+| Routine | Hardware to bring |
 | --- | --- |
-| **Media libraries**<br>Play a TV series or resume an audiobook. | <img src="__docs/assets/integrations/plex.png" width="24" height="24" alt="">&nbsp;Plex · <img src="__docs/assets/integrations/audiobookshelf.png" width="24" height="24" alt="">&nbsp;Audiobookshelf<br><img src="__docs/assets/integrations/jellyfin.png" width="24" height="24" alt="">&nbsp;Jellyfin (configuration only, playback unavailable) |
-| **Photo library**<br>Choose the album for a TV break or a framed display. | <img src="__docs/assets/integrations/immich.png" width="24" height="24" alt="">&nbsp;Immich |
-| **Workouts and health**<br>Bring in recorded activities and weight measurements. | <img src="__docs/assets/integrations/strava.png" width="24" height="24" alt="">&nbsp;Strava · <img src="__docs/assets/integrations/withings.png" width="24" height="24" alt="">&nbsp;Withings |
-| **Calendar and tasks**<br>See calendar events and completed tasks in your day log. | <img src="__docs/assets/integrations/google-calendar.png" width="24" height="24" alt="">&nbsp;Google Calendar · <img src="__docs/assets/integrations/todoist.png" width="24" height="24" alt="">&nbsp;Todoist |
-| **Home automation**<br>Show the porch camera when the doorbell rings. | <img src="__docs/assets/integrations/home-assistant.png" width="24" height="24" alt="">&nbsp;Home Assistant |
-| **Personal finance**<br>Review transactions against the household budget. | <img src="__docs/assets/integrations/buxfer.png" width="24" height="24" alt="">&nbsp;Buxfer |
-| **Location history**<br>See the route you took and the places you stopped. | <img src="__docs/assets/integrations/owntracks.png" width="24" height="24" alt="">&nbsp;OwnTracks → <img src="__docs/assets/integrations/geopulse.png" width="24" height="24" alt="">&nbsp;GeoPulse<br>The phone sends locations to GeoPulse, which supplies the route to Daylight Station. [OwnTracks setup](https://geopulse.cc/docs/user-guide/gps-sources/owntracks) |
+| Weigh lunch | A compatible Bluetooth Low Energy scale and barcode/QR scanner. Both connect to one ESP32 relay. [Kitchen parts and firmware](_extensions/kitchen-relay/README.md) |
+| Grade paper schoolwork | A page printer for worksheets, compatible bubble cards, an optical mark reader, and a serial-to-ESP32 relay. Add an NFC reader for learner tap-in or a thermal printer for receipts. [Reader build](_extensions/omr-relay/README.md) · [Paper formats](__docs/reference/school/print-documents.md) |
+| Record piano practice | A digital piano or keyboard with MIDI and a compatible connection to the kiosk. The documented setup uses a USB-to-Bluetooth MIDI bridge. [Piano wiring](__docs/reference/piano/midi-architecture.md) |
+| Ride or unlock a game | An exercise bike with a cadence sensor for pedal-controlled games. Add a heart-rate strap and compatible ANT+ or BLE receiver to measure effort, or an enrolled fingerprint reader for approvals. [Bike controls](__docs/reference/fitness/cycle-game.md) · [Fingerprint setup](__docs/reference/fitness/fingerprint-unlock.md) |
+| Play audio around the house | A small Linux host with Bluetooth and paired speakers or headphones for a dedicated Playback Hub. [Playback Hub build](_extensions/playback-hub/README.md) |
 
 ## Run it
 
-Create `data` and `media` directories in your checkout. Before starting, configure `data/system/config/system.yml`, your household in `data/household/household.yml`, and its admin user in `data/users/<username>/profile.yml`. [System configuration](__docs/reference/core/configuration.md#system-configuration) · [Household and user profiles](__docs/reference/core/configuration.md#household-configuration)
+Create `data` and `media` directories in your checkout. Before starting, configure `data/system/config/system.yml`, your household in `data/household/household.yml`, and the admin’s `profile.yml` in their user directory under `data/users/`. [System configuration](__docs/reference/core/configuration.md#system-configuration) · [Household and user profiles](__docs/reference/core/configuration.md#household-configuration)
 
 <details>
 <summary>Save as compose.yaml in the repository root</summary>
