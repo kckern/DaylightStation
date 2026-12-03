@@ -35,6 +35,8 @@ values).
 
 Run a Joplin client with the Data API enabled and sync that profile to
 Joplin Server. The sync server URL and clipper URL serve different APIs.
+On the prod host this is a headless terminal client run as systemd user
+services; see `__docs/runbooks/joplin-headless-client.md`.
 
 ## Capture from Chrome
 
