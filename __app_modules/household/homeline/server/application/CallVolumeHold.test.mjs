@@ -105,6 +105,40 @@ describe('CallVolumeHold', () => {
     expect(tv.level).toBe(12);
   });
 
+  it('a pre-call level above the everyday cap restores at the cap without a false restore_failed', async () => {
+    const tv = fakeTv(70);
+    // The fleet service clamps a write above the cap (55) and says so.
+    tv.volume.volume.mockImplementation(async (deviceId, to) => {
+      const applied = Math.min(to, 55);
+      tv.writes.push(applied); tv.level = applied;
+      return { kind: 'ok', result: { ok: true }, ...(applied !== to && { capped: true, requested: to, level: applied }) };
+    });
+    const { hold, logger } = make(tv);
+    await hold.hold({ deviceId: 'tv', callId: 'c1' });
+    await hold.release({ deviceId: 'tv', callId: 'c1', reason: 'hangup' });
+    expect(tv.writes).toEqual([5, 55]);
+    expect(logger.warn).not.toHaveBeenCalledWith('homeline.volume.restore_failed', expect.anything());
+    expect(logger.info).toHaveBeenCalledWith('homeline.volume.restored', expect.objectContaining({
+      to: 55, requested: 70, capped: true, confirmed: true }));
+    expect(hold.held('tv')).toBeNull();
+  });
+
+  it('a release while the pre-call read is in flight leaves the TV untouched', async () => {
+    const tv = fakeTv(12);
+    const read = deferred();
+    tv.volume.volumeState.mockImplementationOnce(async () => { await read.promise; return { kind: 'ok', result: { ok: true, level: 12 } }; });
+    const { hold, logger } = make(tv);
+    const ducking = hold.hold({ deviceId: 'tv', callId: 'c1' });
+    await flush();
+    const restoring = hold.release({ deviceId: 'tv', callId: 'c1', reason: 'hangup' });
+    read.resolve();
+    await Promise.all([ducking, restoring]);
+    expect(tv.writes).toEqual([]);
+    expect(tv.level).toBe(12);
+    expect(logger.info).not.toHaveBeenCalledWith('homeline.volume.held', expect.anything());
+    expect(hold.held('tv')).toBeNull();
+  });
+
   it('holding twice for the same call (a reconnect) keeps the first reading', async () => {
     const tv = fakeTv(12);
     const { hold } = make(tv);

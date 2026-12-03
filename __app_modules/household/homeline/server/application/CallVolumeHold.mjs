@@ -133,12 +133,20 @@ export class CallVolumeHold {
     const { deviceId, callId } = record;
     await record.ducking; // the restore always lands after the duck write
     if (!record.ducked) { this.#forget(record, true); return; } // never ducked: nothing to put back
-    const to = record.preCallVolume ?? HOMELINE_VOLUME_FALLBACK_LEVEL;
+    const requested = record.preCallVolume ?? HOMELINE_VOLUME_FALLBACK_LEVEL;
+    // A pre-call level above the everyday cap (a boost that lapsed mid-call)
+    // comes back at the cap: confirm against what was applied, not what was asked.
+    let to = requested; let capped = false;
     let error = null;
     try {
-      const written = await this.#volume.volume(deviceId, to, IN_PROCESS);
+      const written = await this.#volume.volume(deviceId, requested, IN_PROCESS);
       if (written?.result?.ok === false) error = written.result.error || 'restore write refused';
       else if (written?.kind && written.kind !== 'ok') error = `restore write ${written.kind}`;
+      else {
+        const applied = written?.result?.capped ? Number(written.result.level)
+          : written?.capped ? Number(written.level) : NaN;
+        if (Number.isFinite(applied) && applied !== requested) { to = applied; capped = true; }
+      }
     } catch (thrown) { error = thrown.message; }
 
     let readLevel = null;
@@ -153,12 +161,12 @@ export class CallVolumeHold {
 
     if (error) {
       this.#logger.warn?.('homeline.volume.restore_failed', { deviceId, callId, from: HOMELINE_DUCK_LEVEL,
-        to, readLevel, reason, error });
+        to, readLevel, reason, error, ...(capped && { requested, capped }) });
       this.#forget(record, false);
       return;
     }
     this.#logger.info?.('homeline.volume.restored', { deviceId, callId, from: HOMELINE_DUCK_LEVEL,
-      to, readLevel, confirmed: true, reason });
+      to, readLevel, confirmed: true, reason, ...(capped && { requested, capped }) });
     this.#forget(record, true);
   }
 

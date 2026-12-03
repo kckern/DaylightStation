@@ -47,6 +47,7 @@ describe('DeviceFleetControlService volume governance', () => {
     expect(result.kind).toBe('ok');
     expect(result.capped).toBe(true);
     expect(result.requested).toBe(90);
+    expect(result.level).toBe(55);
   });
 
   it('passes a request below the cap through untouched', async () => {

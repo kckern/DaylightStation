@@ -167,7 +167,12 @@ ducked.
   back (50 only when the pre-call read failed) and reads again to confirm within
   2. Logged as `homeline.volume.restored` `{ from, to, readLevel, confirmed,
   reason }`; a write or confirming read that fails logs
-  `homeline.volume.restore_failed` `{ to, readLevel, reason, error }`.
+  `homeline.volume.restore_failed` `{ to, readLevel, reason, error }`. A
+  pre-call level above the everyday cap (a boost that lapsed mid-call) comes
+  back at the cap: the confirming read is checked against the applied level and
+  the event carries `requested` and `capped: true`. On a lease end the volume
+  is restored before the lease's own device restore, so it is never written to
+  a TV the lease is powering off.
 - **Order.** The restore waits for an in-flight duck, so a call that ends before
   the duck write lands still returns to the pre-call level; a call released
   before the duck never ducks at all.

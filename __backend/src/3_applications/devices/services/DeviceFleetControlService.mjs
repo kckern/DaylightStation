@@ -102,7 +102,7 @@ export class DeviceFleetControlService {
       ...(until && { boostUntil: new Date(until).toISOString() }),
       ...(capped && { requested, capped: true }),
     });
-    return { kind: 'ok', result: await device.setVolume(level), ...(capped && { capped: true, requested }) };
+    return { kind: 'ok', result: await device.setVolume(level), ...(capped && { capped: true, requested, level }) };
   }
 
   /** Current hardware level plus the policy governing it. */

@@ -257,10 +257,13 @@ export class CallLeaseService {
     this.#revokeLease(lease);
     this.#byDevice.delete(lease.deviceId);
     this.#restoring.set(lease.deviceId, lease);
-    this.#releaseVolume(lease, reason);
+    const volumeReleased = this.#releaseVolume(lease, reason);
     const pending = lease.operation;
     lease.endPromise = (async () => {
       if (pending) await pending.catch(() => {});
+      // The volume goes back first: a write to a TV the restore is powering
+      // off would fail.
+      await volumeReleased;
       lease.restoration = await this.#restoreOnce(lease);
       this.#event('lease.ended', lease, { reason, outcome: lease.restoration.outcome });
       return { kind: 'ok', body: { ok: true, ...publicLease(lease), restoration: lease.restoration } };
@@ -426,9 +429,10 @@ export class CallLeaseService {
     lease.state = 'expired'; this.#byDevice.delete(lease.deviceId); this.#revokeLease(lease);
     this.#restoring.set(lease.deviceId, lease);
     this.#event('lease.expired', lease, { outcome: 'expired' });
-    this.#releaseVolume(lease, 'expired');
+    const volumeReleased = this.#releaseVolume(lease, 'expired');
     const pending = lease.operation;
-    void (pending ? pending.catch(() => {}) : Promise.resolve()).then(() => this.#restoreOnce(lease)).then(result => {
+    void (pending ? pending.catch(() => {}) : Promise.resolve()).then(() => volumeReleased)
+      .then(() => this.#restoreOnce(lease)).then(result => {
       lease.restoration = result;
       this.#event('device.restored', lease, { outcome: result.outcome, reason: result.reason });
     });
@@ -458,8 +462,7 @@ export class CallLeaseService {
       lease.state = 'expired'; lease.phase = 'ended'; this.#byDevice.delete(lease.deviceId); this.#revokeLease(lease);
       this.#restoring.set(lease.deviceId, lease);
       this.#event('lease.participant-stale', lease, { outcome: 'expired' });
-      this.#releaseVolume(lease, 'participant_stale');
-      void this.#restoreOnce(lease).then(result => {
+      void this.#releaseVolume(lease, 'participant_stale').then(() => this.#restoreOnce(lease)).then(result => {
         lease.restoration = result;
         this.#event('device.restored', lease, { outcome: result.outcome, reason: result.reason });
       });
@@ -505,8 +508,10 @@ export class CallLeaseService {
     this.#restoring.set(lease.deviceId, promise);
     return promise;
   }
+  /** Resolves once the held volume is back (or failed, logged); never rejects. */
   #releaseVolume(lease, reason) {
-    void this.#volumeHold?.release({ deviceId: lease.deviceId, callId: lease.callId, reason });
+    return Promise.resolve(this.#volumeHold?.release({ deviceId: lease.deviceId, callId: lease.callId, reason }))
+      .catch(() => {});
   }
   #event(name, lease, extra = {}) {
     const previousState = lease.lastLoggedState ?? null;

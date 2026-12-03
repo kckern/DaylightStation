@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CallLeaseService } from "./CallLeaseService.mjs";
+import { CallVolumeHold } from "./CallVolumeHold.mjs";
 
 const device = overrides => ({
   screenPath: '/screen/living-room',
@@ -406,6 +407,44 @@ describe('CallLeaseService', () => {
     scheduled.findLast(timer => timer.delay === 20_000).fn();
     await Promise.resolve();
     expect(volumeHold.release).toHaveBeenCalledWith({ deviceId: 'tv', callId: body.callId, reason: 'participant_stale' });
+  });
+
+  it('puts the volume back before the lease powers off a TV the call turned on', async () => {
+    const order = [];
+    let releaseDone;
+    const volumeHold = { hold: vi.fn(async () => {}), heartbeat: vi.fn(),
+      release: vi.fn(() => new Promise(resolve => { releaseDone = () => { order.push('volume'); resolve(); }; })) };
+    const dev = device({ powerOff: vi.fn(async () => { order.push('powerOff'); return { ok: true }; }) });
+    const wake = { execute: vi.fn(async () => ({ ok: true, steps: { power: { ok: true } } })) };
+    const service = new CallLeaseService({ deviceService: { get: () => dev }, wakeAndLoadService: wake,
+      logger: { info() {}, warn() {} }, volumeHold, ...testPorts() });
+    const { body } = await service.reserve({ deviceId: 'tv', attemptId: 'a1', phonePeerId: 'p1', callerId: 'u1' });
+    await service.wake(body.callId, 'u1');
+    const ending = service.end(body.callId, 'u1', 'hangup');
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(dev.powerOff).not.toHaveBeenCalled();
+    releaseDone();
+    await ending;
+    expect(order).toEqual(['volume', 'powerOff']);
+  });
+
+  it('a setup lease that expires before the call is active leaves the TV volume untouched', async () => {
+    let now = 1_000;
+    const scheduled = [];
+    const ports = testPorts({ now: () => now,
+      after: (delay, fn) => { const timer = { fn, delay, cancelled: false }; scheduled.push(timer); return () => { timer.cancelled = true; }; } });
+    const volume = { volumeState: vi.fn(async () => ({ kind: 'ok', result: { level: 12 } })),
+      volume: vi.fn(async () => ({ kind: 'ok', result: { ok: true } })) };
+    const volumeHold = new CallVolumeHold({ volume, logger: { info() {}, warn() {} }, clock: ports.clock, scheduler: ports.scheduler });
+    const service = new CallLeaseService({ deviceService: { get: () => device() }, wakeAndLoadService: { execute: vi.fn() },
+      logger: { info() {}, warn() {} }, volumeHold, ...ports });
+    await service.reserve({ deviceId: 'tv', attemptId: 'a1', phonePeerId: 'p1', callerId: 'u1' });
+    now += 180_001; scheduled[0].fn();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(service.hasActive('tv')).toBe(false);
+    expect(volume.volumeState).not.toHaveBeenCalled();
+    expect(volume.volume).not.toHaveBeenCalled();
+    expect(volumeHold.held('tv')).toBeNull();
   });
 
   it('completes the mocked lease, wake, two-peer media, and restoration lifecycle', async () => {
