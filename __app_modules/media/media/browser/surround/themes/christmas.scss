@@ -6,15 +6,21 @@
  * which builtins.js loads first, so this sheet names the families and does not
  * declare them a second time.
  *
- * Two looks from one sheet: `christmas` snows, `christmas-still` does not.
+ * Two looks from one sheet: `christmas` snows, `christmas-still` does not. A
+ * definition sets how much it snows with `snow: off | light | full` (the frame
+ * publishes it as `surround-frame--snow-<level>`); unset is `light`.
  *
- * THE SNOW is two sheets of flakes (far: small, faint, slow; near: larger,
- * brighter, faster), each a hand-scattered tile of different width so the two
- * never line up into a grid, falling by TRANSFORM (compositor-only: no
- * repaint, no layout) with a sideways sway. It falls BEHIND everything (z -1 in
- * an isolated column) so the picture, which is opaque, always hides it, and it
- * runs the full height of the screen. Never `filter`; still under reduced
- * motion.
+ * THE SNOW falls IN THE SIDE RAIL ONLY, never behind the picture or the band.
+ * It used to fill the whole column too, behind the video: four sheets each a
+ * screen tall plus a tile, about three screens of translucent layer blended on
+ * every frame, which the living-room Shield could not afford (render fps 51 to
+ * ~30 under this frame, 2026-12-02). Now: `light` is one sheet (far: small,
+ * slow), `full` adds a second (near: larger, faster). Each sheet is ONE layer
+ * that moves by `transform` only (compositor, no repaint, no layout), in
+ * steps of about eight a second rather than every frame, its flakes solid
+ * colours (no alpha ink), never `filter`, never an opacity animation, and the
+ * tiles are short (300px, 360px) so each layer is the rail plus one tile. Still under
+ * reduced motion.
  *
  * THE BOUGHS are two inline SVG tiles (a horizontal garland, a vertical one),
  * drawn only where nothing else is: the strip of hall above the picture, the
@@ -128,11 +134,6 @@ $looks: ".surround-frame--theme-christmas, .surround-frame--theme-christmas-stil
   }
 }
 
-/* THE COLUMN: snow behind everything, isolated so z -1 stays inside it. */
-:where(#{$looks}) .surround-frame__main {
-  isolation: isolate;
-}
-
 /* The hall above the picture: a garland hanging from the top edge. The plate
    (z 30, opaque) covers its middle. */
 :where(#{$looks}) .surround-frame__stage {
@@ -179,7 +180,7 @@ $looks: ".surround-frame--theme-christmas, .surround-frame--theme-christmas-stil
   background-position: 0 var(--band-overlap, 10px), center bottom -4px;
 }
 
-/* The band itself is see-through to the snow and the column's pine, and
+/* The band itself is see-through to the column's pine, and
    sits centred in the footer's slack, between the picture and the garland,
    rather than hard under the picture with a gap beneath. */
 .surround-frame--theme-christmas .surround-frame__footer,
@@ -213,14 +214,6 @@ $looks: ".surround-frame--theme-christmas, .surround-frame--theme-christmas-stil
   background-position: right -4px top, center;
 }
 
-/* Band type keeps a halo of the ground about it, so a flake drifting behind
-   a word never reads as a mark on it. A static shadow, not a filter. */
-:where(#{$looks}) .clip-band__title,
-:where(#{$looks}) .clip-band__next-text,
-:where(#{$looks}) .clip-band__progress {
-  text-shadow: 0 0 4px $pine-deep, 0 0 8px $pine-deep;
-}
-
 /* THE CHANGE CURTAIN: pine velvet with soft folds and a gilt edge at the seam. */
 :where(#{$looks}) .surround-frame__curtain-panel {
   background-image:
@@ -238,96 +231,86 @@ $looks: ".surround-frame--theme-christmas, .surround-frame--theme-christmas-stil
   box-shadow: inset 3px 0 0 $gilt, inset 5px 0 0 $pine-deep;
 }
 
-/* SNOW: the snowing look only. Each sheet is one tile tall taller than its
-   box and travels exactly one tile, so the loop is seamless; the sway returns
-   to zero at the loop for the same reason. */
+/* SNOW: the snowing look only, in the rail only. Each sheet is one tile taller
+   than its box and travels exactly one tile, so the loop is seamless; the
+   sway returns to zero at the loop for the same reason. The timing is
+   `steps()` per keyframe segment: the flakes move ~2px about eight times a
+   second, so the compositor has a new snow frame to draw 8 times a second,
+   not 60. Flakes are solid colours on a transparent tile (no alpha ink). */
+$flake-far: #8fa396;   // data-color: christmas far flake (cream over pine, solid)
+$flake-near: #d9dfd3;  // data-color: christmas near flake (cream, solid)
+$snow-tile: 300px;       // far sheet
+$snow-tile-near: 360px;  // near sheet: a different period, so the two never repeat together
+
 @include keyframes(christmas-snow-far) {
   0% { transform: translate3d(0, 0, 0); }
-  25% { transform: translate3d(9px, 150px, 0); }
-  50% { transform: translate3d(0, 300px, 0); }
-  75% { transform: translate3d(-9px, 450px, 0); }
-  100% { transform: translate3d(0, 600px, 0); }
+  25% { transform: translate3d(6px, 75px, 0); }
+  50% { transform: translate3d(0, 150px, 0); }
+  75% { transform: translate3d(-6px, 225px, 0); }
+  100% { transform: translate3d(0, 300px, 0); }
 }
 
 @include keyframes(christmas-snow-near) {
   0% { transform: translate3d(0, 0, 0); }
-  30% { transform: translate3d(-16px, 180px, 0); }
-  60% { transform: translate3d(10px, 360px, 0); }
-  100% { transform: translate3d(0, 600px, 0); }
+  50% { transform: translate3d(-10px, 180px, 0); }
+  100% { transform: translate3d(0, 360px, 0); }
 }
 
-:where(.surround-frame--theme-christmas) .surround-frame__main::before,
-:where(.surround-frame--theme-christmas) .surround-frame__main::after,
-:where(.surround-frame--theme-christmas) .surround-frame__region--right::before,
-:where(.surround-frame--theme-christmas) .surround-frame__region--right::after {
+$snowing: ".surround-frame--theme-christmas:not(.surround-frame--snow-off)";
+
+:where(#{$snowing}) .surround-frame__region--right::before,
+:where(.surround-frame--theme-christmas.surround-frame--snow-full) .surround-frame__region--right::after {
   content: "";
   position: absolute;
-  top: -600px;
+  top: -$snow-tile;
   bottom: 0;
-  left: -24px;
-  right: -24px;
+  left: -12px;
+  right: -12px;
   z-index: -1;
   pointer-events: none;
   will-change: transform;
 }
 
-:where(.surround-frame--theme-christmas) .surround-frame__main::before,
-:where(.surround-frame--theme-christmas) .surround-frame__region--right::before {
+/* Far: 19s a tile (16px/s), four segments of 38 steps = 8 steps a second. */
+:where(#{$snowing}) .surround-frame__region--right::before {
   background-image:
-    radial-gradient(circle at 112px 327px, chalk(0.49) 1.5px, transparent 2.4px),
-    radial-gradient(circle at 174px 362px, chalk(0.37) 1.0px, transparent 1.9px),
-    radial-gradient(circle at 294px 39px, chalk(0.60) 1.5px, transparent 2.4px),
-    radial-gradient(circle at 6px 502px, chalk(0.55) 0.9px, transparent 1.8px),
-    radial-gradient(circle at 122px 141px, chalk(0.39) 1.1px, transparent 2.0px),
-    radial-gradient(circle at 468px 282px, chalk(0.54) 1.0px, transparent 1.9px),
-    radial-gradient(circle at 393px 286px, chalk(0.36) 1.5px, transparent 2.4px),
-    radial-gradient(circle at 300px 90px, chalk(0.36) 1.3px, transparent 2.2px),
-    radial-gradient(circle at 298px 521px, chalk(0.43) 1.4px, transparent 2.3px),
-    radial-gradient(circle at 246px 445px, chalk(0.60) 1.5px, transparent 2.4px),
-    radial-gradient(circle at 356px 355px, chalk(0.60) 1.2px, transparent 2.1px),
-    radial-gradient(circle at 142px 19px, chalk(0.37) 1.0px, transparent 1.9px),
-    radial-gradient(circle at 336px 553px, chalk(0.36) 1.3px, transparent 2.2px),
-    radial-gradient(circle at 186px 481px, chalk(0.45) 1.0px, transparent 1.9px),
-    radial-gradient(circle at 209px 561px, chalk(0.39) 1.3px, transparent 2.2px),
-    radial-gradient(circle at 413px 58px, chalk(0.57) 0.8px, transparent 1.7px),
-    radial-gradient(circle at 64px 130px, chalk(0.59) 1.1px, transparent 2.0px),
-    radial-gradient(circle at 295px 181px, chalk(0.44) 1.5px, transparent 2.4px),
-    radial-gradient(circle at 238px 232px, chalk(0.48) 1.2px, transparent 2.1px),
-    radial-gradient(circle at 403px 595px, chalk(0.50) 1.3px, transparent 2.2px),
-    radial-gradient(circle at 425px 341px, chalk(0.51) 1.2px, transparent 2.1px),
-    radial-gradient(circle at 335px 127px, chalk(0.48) 1.6px, transparent 2.5px);
-  background-size: 470px 600px;
-  animation: christmas-snow-far sweep(38000) linear infinite;
+    radial-gradient(circle at 294px 39px, $flake-far 1.5px, transparent 2.3px),
+    radial-gradient(circle at 122px 141px, $flake-far 1.1px, transparent 1.9px),
+    radial-gradient(circle at 300px 90px, $flake-far 1.3px, transparent 2.1px),
+    radial-gradient(circle at 142px 19px, $flake-far 1.0px, transparent 1.8px),
+    radial-gradient(circle at 413px 58px, $flake-far 0.8px, transparent 1.6px),
+    radial-gradient(circle at 64px 130px, $flake-far 1.1px, transparent 1.9px),
+    radial-gradient(circle at 295px 181px, $flake-far 1.5px, transparent 2.3px),
+    radial-gradient(circle at 238px 232px, $flake-far 1.2px, transparent 2.0px),
+    radial-gradient(circle at 335px 127px, $flake-far 1.6px, transparent 2.4px),
+    radial-gradient(circle at 393px 286px, $flake-far 1.5px, transparent 2.3px),
+    radial-gradient(circle at 468px 282px, $flake-far 1.0px, transparent 1.8px),
+    radial-gradient(circle at 20px 251px, $flake-far 1.3px, transparent 2.1px);
+  background-size: 470px $snow-tile;
+  animation: christmas-snow-far sweep(19000) steps(38) infinite;
 }
 
-:where(.surround-frame--theme-christmas) .surround-frame__main::after,
-:where(.surround-frame--theme-christmas) .surround-frame__region--right::after {
+/* Near (full only): 13s a 360px tile (28px/s), two segments of 52 steps = 8 a second. */
+:where(.surround-frame--theme-christmas.surround-frame--snow-full) .surround-frame__region--right::after {
   background-image:
-    radial-gradient(circle at 282px 224px, chalk(0.66) 2.0px, transparent 2.9px),
-    radial-gradient(circle at 85px 520px, chalk(0.84) 2.0px, transparent 2.9px),
-    radial-gradient(circle at 4px 302px, chalk(0.87) 1.9px, transparent 2.8px),
-    radial-gradient(circle at 548px 48px, chalk(0.62) 2.8px, transparent 3.7px),
-    radial-gradient(circle at 338px 370px, chalk(0.75) 2.1px, transparent 3.0px),
-    radial-gradient(circle at 25px 227px, chalk(0.73) 1.6px, transparent 2.5px),
-    radial-gradient(circle at 429px 271px, chalk(0.63) 2.9px, transparent 3.8px),
-    radial-gradient(circle at 442px 94px, chalk(0.64) 2.4px, transparent 3.3px),
-    radial-gradient(circle at 145px 67px, chalk(0.87) 2.4px, transparent 3.3px),
-    radial-gradient(circle at 309px 554px, chalk(0.60) 1.9px, transparent 2.8px),
-    radial-gradient(circle at 360px 465px, chalk(0.76) 1.7px, transparent 2.6px),
-    radial-gradient(circle at 234px 448px, chalk(0.63) 1.6px, transparent 2.5px),
-    radial-gradient(circle at 257px 53px, chalk(0.88) 2.3px, transparent 3.2px);
-  background-size: 610px 600px;
-  animation: christmas-snow-near sweep(21000) linear infinite;
+    radial-gradient(circle at 282px 224px, $flake-near 2.0px, transparent 2.8px),
+    radial-gradient(circle at 4px 151px, $flake-near 1.9px, transparent 2.7px),
+    radial-gradient(circle at 548px 48px, $flake-near 2.8px, transparent 3.6px),
+    radial-gradient(circle at 25px 227px, $flake-near 1.6px, transparent 2.4px),
+    radial-gradient(circle at 429px 271px, $flake-near 2.9px, transparent 3.7px),
+    radial-gradient(circle at 442px 94px, $flake-near 2.4px, transparent 3.2px),
+    radial-gradient(circle at 145px 67px, $flake-near 2.4px, transparent 3.2px),
+    radial-gradient(circle at 338px 185px, $flake-near 2.1px, transparent 2.9px),
+    radial-gradient(circle at 85px 330px, $flake-near 2.0px, transparent 2.8px),
+    radial-gradient(circle at 360px 312px, $flake-near 1.7px, transparent 2.5px),
+    radial-gradient(circle at 257px 53px, $flake-near 2.3px, transparent 3.1px);
+  top: -$snow-tile-near;
+  background-size: 610px $snow-tile-near;
+  animation: christmas-snow-near sweep(13000) steps(52) infinite;
+  animation-delay: -5s;
 }
-
-/* The rail's sheets start part-way through their fall, so the rail and the
-   column never drop the same flake at the same moment. */
-:where(.surround-frame--theme-christmas) .surround-frame__region--right::before { animation-delay: -13s; }
-:where(.surround-frame--theme-christmas) .surround-frame__region--right::after { animation-delay: -8s; }
 
 @media (prefers-reduced-motion: reduce) {
-  :where(.surround-frame--theme-christmas) .surround-frame__main::before,
-  :where(.surround-frame--theme-christmas) .surround-frame__main::after,
   :where(.surround-frame--theme-christmas) .surround-frame__region--right::before,
   :where(.surround-frame--theme-christmas) .surround-frame__region--right::after {
     animation: none;

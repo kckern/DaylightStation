@@ -1625,6 +1625,18 @@ describe('YamlSurroundStore — the band’s fields (design wave 7)', () => {
     expect('theme' in store.lookup('plex:663134', '').definition).toBe(false);
   });
 
+  // THE SNOW is authored per definition (`snow: off | light | full`).
+  // TO GO RED: drop `snow` from the projection.
+  it('carries an authored definition.snow, and leaves it absent when unauthored', () => {
+    const plain = new YamlSurroundStore({ rootDir: root, libraryDir: library, logger: makeLogger() });
+    expect('snow' in plain.lookup('plex:663134', '').definition).toBe(false);
+    write('_surrounds/concert-hall.yml',
+      'id: concert-hall\ntheme: christmas\nsnow: full\nregions:\n  right: { width: 20%, module: composer-card }\n'
+      + 'collapse: { footerFloor: 90 }\n');
+    const store = new YamlSurroundStore({ rootDir: root, libraryDir: library, logger: makeLogger() });
+    expect(store.lookup('plex:663134', '').definition.snow).toBe('full');
+  });
+
   // THE CLIP FORM. A definition may author a second region set, `clip:`, that
   // the frame draws while an item plays only a window of its media.
   // TO GO RED: drop `clip` from the projection.

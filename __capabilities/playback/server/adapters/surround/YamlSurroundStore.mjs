@@ -1531,6 +1531,10 @@ export class YamlSurroundStore extends ISurroundStore {
           // when authored: the frame's default is the neutral theme, and the
           // store knows nothing about any particular look.
           ...(typeof definition.theme === 'string' && definition.theme ? { theme: definition.theme } : {}),
+          // THE SNOW (`snow: off | light | full`), a knob on a theme that
+          // snows (christmas). Passed through only when authored; the frame
+          // validates it and the theme owns the default.
+          ...(typeof definition.snow === 'string' && definition.snow ? { snow: definition.snow } : {}),
           // THE CLIP FORM: the regions the frame draws while an item plays
           // only a window of its media (a surround-segments clip). Slots it
           // does not name fall back to `regions` in the frame, so it is passed

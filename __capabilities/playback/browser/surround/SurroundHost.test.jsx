@@ -386,6 +386,29 @@ describe('SurroundHost', () => {
     expect(identities.size).toBe(1);
   });
 
+  it('does not re-render the player on a clock tick (the modules move, the player does not)', async () => {
+    // The clock commits ~10x a second for the modules. The Player is a large
+    // component and is not memoized, so a fresh cloned element per tick made it
+    // re-render at the clock's rate on the living-room Shield (2026-12-02:
+    // render fps halved under the christmas-hall frame).
+    let playerRenders = 0;
+    const RenderCounter = () => { playerRenders += 1; return <video data-testid="the-player" />; };
+    const child = <RenderCounter />;
+    const media = new FakeMedia();
+    const player = makePlayer({ item: { id: 'plex:663134', surround: SURROUND }, media });
+    renderHost({ getPlayerHandle: player.get, logger, children: child });
+    await act(async () => { vi.advanceTimersByTime(1500); });
+
+    const before = playerRenders;
+    const modulesBefore = recorded.length;
+    for (let t = 1; t <= 5; t += 1) {
+      act(() => { media.seekTo(t * 10); });
+      await act(async () => { vi.advanceTimersByTime(200); });
+    }
+    expect(recorded.length).toBeGreaterThan(modulesBefore);
+    expect(playerRenders).toBe(before);
+  });
+
   it('does not re-render the frame on a poll tick that changes nothing', async () => {
     const media = new FakeMedia();
     const player = makePlayer({ item: { id: 'plex:663134', surround: SURROUND }, media });

@@ -2,7 +2,7 @@
 import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render } from '@testing-library/react';
-import ClipBand, { formatClock, clipNumber, gridShape } from './ClipBand.jsx';
+import ClipBand, { formatClock, clipNumber, gridShape, fillTransform } from './ClipBand.jsx';
 import { SURROUND_BUILTIN_MODULES } from '../builtins.js';
 import { getSurroundRegistry } from '../../../../../../__capabilities/playback/browser/surround-registry.mjs';
 
@@ -52,6 +52,27 @@ describe('clipNumber', () => {
   it('is null without a rail', () => {
     expect(clipNumber([], 10)).toBeNull();
     expect(clipNumber(undefined, 10)).toBeNull();
+  });
+});
+
+describe('fillTransform', () => {
+  // The clock reaches the band ~10x a second; the bar moves 4x a second and
+  // writes the same value in between. TO GO RED: drop the quantizing.
+  it('steps four times a second and is the same string within a step', () => {
+    expect(fillTransform(10.0, 100)).toBe('scaleX(0.1)');
+    expect(fillTransform(10.1, 100)).toBe('scaleX(0.1)');
+    expect(fillTransform(10.24, 100)).toBe('scaleX(0.1)');
+    expect(fillTransform(10.25, 100)).toBe('scaleX(0.1025)');
+    const seen = new Set();
+    for (let t = 0; t < 2; t += 0.1) seen.add(fillTransform(t, 100));
+    expect(seen.size).toBeLessThanOrEqual(8);
+  });
+
+  it('clamps, and never throws on nonsense', () => {
+    expect(fillTransform(-3, 100)).toBe('scaleX(0)');
+    expect(fillTransform(500, 100)).toBe('scaleX(1)');
+    expect(fillTransform(NaN, 100)).toBe('scaleX(0)');
+    expect(fillTransform(5, 0)).toBe('scaleX(0)');
   });
 });
 
@@ -111,21 +132,22 @@ describe('ClipBand', () => {
     expect(container.querySelector('.clip-band__elapsed').textContent).toBe('1:15');
     expect(container.querySelector('.clip-band__remaining').textContent).toBe('-3:20');
     const fill = container.querySelector('.clip-band__fill');
-    expect(fill.style.width).toBe(`${(75 / 275) * 100}%`);
+    expect(fill.style.transform).toBe(`scaleX(${Number((75 / 275).toFixed(5))})`);
+    expect(fill.style.width).toBe('');
   });
 
   it('clamps progress before the window opens', () => {
     const { container } = render(<ClipBand data={makeData()} position={100} />);
     expect(container.querySelector('.clip-band__elapsed').textContent).toBe('0:00');
     expect(container.querySelector('.clip-band__remaining').textContent).toBe('-4:35');
-    expect(container.querySelector('.clip-band__fill').style.width).toBe('0%');
+    expect(container.querySelector('.clip-band__fill').style.transform).toBe('scaleX(0)');
   });
 
   it('clamps progress after the window closes', () => {
     const { container } = render(<ClipBand data={makeData()} position={900} />);
     expect(container.querySelector('.clip-band__elapsed').textContent).toBe('4:35');
     expect(container.querySelector('.clip-band__remaining').textContent).toBe('-0:00');
-    expect(container.querySelector('.clip-band__fill').style.width).toBe('100%');
+    expect(container.querySelector('.clip-band__fill').style.transform).toBe('scaleX(1)');
   });
 
   it('hides up next at the end of the queue', () => {

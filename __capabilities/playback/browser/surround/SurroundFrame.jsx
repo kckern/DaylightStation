@@ -119,6 +119,18 @@ export function surroundTheme(definition) {
 }
 
 /**
+ * THE SNOW, a knob for a theme that snows (`christmas`): `off`, `light` (one
+ * slow sheet in the side rail) or `full` (two sheets in the rail). null when
+ * the definition does not say or says something else, and then no class is
+ * set and the theme's own default stands. The frame draws no snow itself.
+ */
+export const SURROUND_SNOW_LEVELS = Object.freeze(['off', 'light', 'full']);
+export function surroundSnow(definition) {
+  const s = definition?.snow;
+  return SURROUND_SNOW_LEVELS.includes(s) ? s : null;
+}
+
+/**
  * The region slots this frame draws. A definition may author a second set,
  * `clip:`, for an item that plays only a window of its media (a single piece
  * cut from a concert, which arrives with `data.clip`): while both exist each
@@ -211,6 +223,7 @@ export default function SurroundFrame({
 
   const definition = data?.definition ?? null;
   const theme = surroundTheme(definition);
+  const snow = surroundSnow(definition);
   const clip = data?.clip ?? null;
   const regions = useMemo(() => regionsFor(definition, clip), [definition, clip]);
   // A SET (set.js): the picture plays on a screen inside a backdrop.
@@ -614,6 +627,7 @@ export default function SurroundFrame({
   const rootClass = [
     'surround-frame',
     `surround-frame--theme-${theme}`,
+    snow && `surround-frame--snow-${snow}`,
     sideSide === 'left' && 'surround-frame--rail-left',
     lyricUp && 'surround-frame--lyric',
     slides && 'surround-frame--slides',

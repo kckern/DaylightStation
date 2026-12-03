@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, act } from '@testing-library/react';
 import * as sass from 'sass-embedded';
-import SurroundFrame, { surroundTheme, regionsFor } from "./SurroundFrame.jsx";
+import SurroundFrame, { surroundTheme, surroundSnow, regionsFor } from "./SurroundFrame.jsx";
 import {
   ENTER_MS, ENTER_MEDIA_MS, ENTER_DELAY, ENTER_TOTAL_MS, ENTER_UNCLIP_MS, shrinkFrom,
 } from "./entrance.js";
@@ -1082,6 +1082,15 @@ describe('SurroundFrame — themes', () => {
     expect(root.className).not.toContain('theme-classical');
     expect(root.getAttribute('data-surround-theme')).toBe('content-filter');
     expect(frame({ theme: 'classical', regions: {} }).className).toContain('surround-frame--theme-classical');
+  });
+
+  it('carries the definition\'s snow level as a class, and only a known one', () => {
+    expect(frame({ theme: 'christmas', snow: 'full', regions: {} }).className).toContain('surround-frame--snow-full');
+    expect(frame({ theme: 'christmas', snow: 'off', regions: {} }).className).toContain('surround-frame--snow-off');
+    expect(frame({ theme: 'christmas', regions: {} }).className).not.toContain('surround-frame--snow-');
+    expect(surroundSnow({ snow: 'blizzard' })).toBeNull();
+    expect(surroundSnow({ snow: 3 })).toBeNull();
+    expect(surroundSnow(null)).toBeNull();
   });
 
   it('never turns an odd value into a class name', () => {

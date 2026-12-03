@@ -214,9 +214,15 @@ function SurroundStage({ contentId, surround, active, mode, logger, getMediaEl, 
   // prop update on the existing element, never a remount (constant depth, see
   // module header). Inactive/un-enriched items pass `children` through
   // untouched, so nothing about today's shader behaviour changes for them.
-  const framedChildren = active && React.isValidElement(children)
+  //
+  // MEMOIZED, because this stage re-renders at the clock's rate (~10 Hz) for
+  // the modules, and a fresh clone per render is a new element, which React
+  // re-renders. The Player is large and not memoized: cloning per tick made it
+  // re-render ten times a second for the whole piece, which on the
+  // living-room Shield took render fps from ~51 to ~30 (2026-12-02).
+  const framedChildren = useMemo(() => (active && React.isValidElement(children)
     ? React.cloneElement(children, { forceShader: 'focused', advanceGate })
-    : children;
+    : children), [active, children, advanceGate]);
 
   return (
     <SurroundFrame

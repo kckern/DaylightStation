@@ -573,7 +573,7 @@ else is `neutral`) and carries it on the root as
 |---|---|---|
 | `neutral` | `SurroundFrame.scss`, the zero-specificity `:where(.surround-frame)` ground | Black ground, system sans, no region fill, no curtain. What a definition that names no theme wears, and what a new theme starts from. |
 | `classical` | media module, `surround/themes/classical.scss` (above) | Velvet drape, curtain bleed, paper stock, mahogany band and rail, the Garamonds. |
-| `christmas`, `christmas-still` | media module, `surround/themes/christmas.scss` | Evergreen ground, gilt rules, cream type; a solid pine plate set wholly above the picture (6px overlap); inline-SVG pine garlands with holly along the hall above the picture, the foot of the screen (the footer reserves its height), the rail's inner edge and a pillared picture's gutters. `christmas` also snows: two hand-scattered flake sheets of different tile widths falling by `transform` with a sway, behind everything, full height; still under reduced motion. Used by the `christmas-hall` definition. |
+| `christmas`, `christmas-still` | media module, `surround/themes/christmas.scss` | Evergreen ground, gilt rules, cream type; a solid pine plate set wholly above the picture (6px overlap); inline-SVG pine garlands with holly along the hall above the picture, the foot of the screen (the footer reserves its height), the rail's inner edge and a pillared picture's gutters. `christmas` also snows, in the side rail only (see [Performance on the Shield](#performance-on-the-shield)); `snow: off \| light \| full` on the definition sets how much (unset is `light`), and `christmas-still` never snows. Still under reduced motion. Used by the `christmas-hall` definition. |
 | `content-filter` | `__app_modules/media/media/browser/content-filter/preview/contentFilterTheme.scss` (palette in `_palette.scss`) | Slate edit bay: no plate inset, no drape, Atkinson Hyperlegible Next. See [Content Filter, Preview surround](../../core/content-filter.md#preview-surround). |
 
 **Who names `classical`.** Every host that wants the concert hall says so:
@@ -603,6 +603,51 @@ two sheets in. Verified pixel-identical against the classical-default build on a
 classical work. A new theme scopes its rules under
 `.surround-frame--theme-<name>` in the host module's own sheet; the capability's
 sheet is never edited for a look.
+
+**Snow** (`christmas` only). A definition may set `snow:`:
+
+```yaml
+theme: christmas
+snow: light     # off | light | full; unset = light
+```
+
+`YamlSurroundStore` passes an authored `snow` through to `payload.definition`;
+the frame (`surroundSnow`) accepts only `off`, `light` or `full` and sets
+`surround-frame--snow-<level>` on the root (no class when unset or unknown, and
+the theme's default stands). `light` is one far sheet of small, slow flakes in
+the rail; `full` adds a near sheet of larger, faster ones; `off` draws none.
+
+### Performance on the Shield
+
+The living-room TV (Shield, Android WebView) has little to spare while it
+plays a video, and what it lacks is compositing and paint, not script. On
+2026-12-02 the christmas-hall frame took its render rate from ~51 to ~30fps
+(lows of 9). Three causes, all fixed, and the rules they leave:
+
+- **The Player must not re-render on the clock.** `SurroundStage` re-renders
+  at the clock's ~10 Hz for the modules. It cloned the Player element (to force
+  the `focused` shader) on every render, so the Player, which is large and not
+  memoized, re-rendered ten times a second for the whole piece. The clone is
+  memoized now (`SurroundHost.test.jsx` counts the Player's renders across
+  clock ticks).
+- **No layer behind the picture or the band that moves.** The snow filled the
+  whole column, behind the video: four sheets, each a screen tall plus a tile,
+  about three screens of translucent layer blended on every frame. Snow now
+  falls in the rail only, one layer per sheet, moving by `transform` alone in
+  `steps()` (about eight moves a second, not sixty), solid flake colours, short
+  tiles (300px and 360px), no `filter`, no opacity animation
+  (`christmas.test.mjs` guards each of these). Composited area on a 1080p
+  harness: 6.05 screens before, 3.38 with `light`.
+- **Progress moves by transform, at most 4x a second.** The clip band's bar
+  was a `width` set on every tick, which re-laid and repainted the whole footer
+  (garland, blurred type) ten times a second. It is now `scaleX` on the fill's
+  own layer, quantized to quarter seconds (`fillTransform`): the footer repaints
+  once or twice a second, when the clock text changes.
+
+For any new module or theme over a playing video: no `filter` or
+`backdrop-filter`, no translucent layer over or behind the picture that changes,
+no continuous animation outside the rail, nothing set from the clock that
+causes layout, and nothing that re-renders the Player.
 
 ## Clips: the clip band and the change curtain
 

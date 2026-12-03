@@ -64,6 +64,28 @@ function nextWorkLabel(next) {
   return trimmed(next?.subtitle) || null;
 }
 
+/**
+ * How often the progress bar moves: four times a second. The clock reaches the
+ * band at ~10 Hz; a bar 800px wide over a four-minute piece moves under 4px a
+ * second, so four steps a second is a 1px step and the eye sees a glide.
+ */
+export const FILL_STEPS_PER_SEC = 4;
+
+/**
+ * The bar's fill as a TRANSFORM (`scaleX`, from the left edge), quantized to
+ * FILL_STEPS_PER_SEC. A `width` re-laid and repainted the band (garland, type,
+ * the lot) on every clock tick; a transform on the fill's own layer is a
+ * compositor property, and the quantizing means it changes 4x a second, not
+ * 10x. Same string for every position within one step, so React writes
+ * nothing to the DOM between steps.
+ */
+export function fillTransform(elapsed, length) {
+  if (!isFiniteNumber(elapsed) || !isFiniteNumber(length) || length <= 0) return 'scaleX(0)';
+  const stepped = Math.floor(elapsed * FILL_STEPS_PER_SEC) / FILL_STEPS_PER_SEC;
+  const scale = clamp(stepped / length, 0, 1);
+  return `scaleX(${Number(scale.toFixed(5))})`;
+}
+
 /** The piece grid's shape: as near a square as n allows (ceil(sqrt n) columns). */
 export function gridShape(n) {
   const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
@@ -201,7 +223,7 @@ export default function ClipBand({ data = null, position = 0, logger = null }) {
           <div className="clip-band__progress">
             <span className="clip-band__elapsed">{formatClock(elapsed)}</span>
             <div className="clip-band__bar">
-              <div className="clip-band__fill" style={{ width: `${(elapsed / length) * 100}%` }} />
+              <div className="clip-band__fill" style={{ transform: fillTransform(elapsed, length) }} />
             </div>
             <span className="clip-band__remaining">{`-${formatClock(remaining)}`}</span>
           </div>
