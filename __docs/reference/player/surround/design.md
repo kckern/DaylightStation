@@ -687,13 +687,33 @@ plays a video, and what it lacks is compositing and paint, not script. On
   | What | Where | Now |
   |---|---|---|
   | Media box `overflow: hidden` (a clip of a box its children fill exactly) | `SurroundFrame.scss`, `.surround-frame__media` | removed; the rule carries no clip, radius, filter, opacity or `will-change` |
-  | Picture's top edge at 67.2px (`--placard-inset: 4.2rem`), 134.4 device px at 2x | `SurroundFrame.scss` | `round(4.2rem, 1px)` where `round()` is supported |
-  | Media box sized by `min(100%, cap)` + `aspect-ratio`: 681x383.06 at 960x540 | `SurroundFrame.jsx` | laid out at an explicit width and height on whole device pixels at the exact ratio, with an even gutter so the centred box lands on a pixel (`snapMediaBox`): 680x382.5 CSS, 1360x765 device, on the Shield |
+  | Picture's top edge at 67.2px (`--placard-inset: 4.2rem`), 134.4 device px at 2x | `SurroundFrame.scss` | `round(4.2rem, calc(1px / var(--surround-dpr)))` where `round()` is supported: a whole DEVICE pixel at any DPR (67 CSS at 2x, 67.33 at 1.5x); without `round()`, the frame moves the picture up onto one instead |
+  | Media box sized by `min(100%, cap)` + `aspect-ratio`, centred in a column that starts on a fraction: under the authored christmas-hall rail (33%, left) on the Shield the column starts at 316.8 CSS and is 643.2 wide, so the box was 643.2x361.8 at x 316.8 (1286.4x723.6 device px at 633.6) | `SurroundFrame.jsx` | sized AND placed by `snapMediaBox`: an explicit width and height on whole device pixels at the exact ratio, and the stage stops centring (`--media-placed`) so the box's left edge is a margin from the column's edge to the whole device pixel nearest the centre. On the Shield: 640x360 CSS, 1280x720 device px, left edge at 637, top at 134 |
   | The parted change curtain: a full-frame layer (z 60) over the picture, empty | `SurroundFrame.scss`, `.surround-frame__curtain` | `visibility: hidden` once parted (after the 900ms parting), visible the moment it closes |
   | The Player's upscale effects (a CSS `blur()` on the video, or a CRT canvas over it, for a small source drawn larger) | `useUpscaleEffects.js` via `VideoPlayer.jsx` | off in the frame: `SurroundHost` passes `forceUpscaleEffects: 'none'`, which the Player applies over the item's own `upscaleEffects` |
   | The plate over the picture's top edge (christmas: the whole plate less 6px, plus a `0 4px 14px` shadow) | `--placard-straddle`, `christmas.scss` | a clear picture (below) |
   | The band riding 10px up over the picture's foot (`--band-overlap`, footer z 20) | `SurroundFrame.scss` | a clear picture (below) |
   | Classical: the curtain veil (`stage::after`, 15px into the picture) and the band's 22px fade (`footer::before`) | `classical.scss` | a clear picture (below) |
+
+  What is placed, and where it is exact: the left edge is a margin from the
+  stage's own edge, which the engine lays out in 1/64 px, so at an integer DPR
+  every edge lands on a whole device pixel (`ClipBand.measure.test.jsx` checks
+  left, top, width and height at 2x at every fleet size, in Chromium). At a
+  fractional DPR (1.5) the CSS sizes are not always representable in 1/64 px,
+  so the box is within a sixty-fourth of a CSS pixel of whole device pixels.
+  The placement is redone whenever the column is resized, not when it only
+  moves: the slides layout's column slides between two lefts without resizing,
+  and can land on a fraction there until the next resize.
+
+  The clips left around the picture: the stage (`overflow: hidden`) and the
+  frame root (`overflow: hidden`). They stay. Both are axis-aligned rectangles
+  the picture lies wholly inside at rest (the placement keeps the box inside
+  the column, and the upward nudge only moves it into the stage's own
+  padding), so neither cuts a pixel of it; what costs the video its overlay is
+  a clip that does cut it, a rounded clip, a `clip-path` or a mask, and the
+  media box carried a clip of its own (now gone). The stage's clip is what
+  holds the entrance's scaled picture off the band while it settles, and the
+  root's keeps the parked rails off screen. Not yet measured on the Shield.
 
   Already clean: the video's own `filter` is `none` under every shader but
   `night`; the grain overlay in `Player.scss` (`.video-grain-overlay`,
@@ -706,8 +726,11 @@ plays a video, and what it lacks is compositing and paint, not script. On
   sits on the picture's top edge and is clipped there, shadow included), drops
   the band's negative margin, and takes the band's overlap (`--band-overlap`,
   read back from the root) off the picture so the band keeps the height it was
-  tuned at. On the Shield the christmas picture is 10px shorter for it
-  (656x369 against 680x382.5 at a 90px reserve). The theme's entry module
+  tuned at (only when there is a band). Under the authored christmas-hall rail
+  (33%, left) the 16:9 picture is limited by the column's width, not its
+  height, so this costs it nothing on the Shield: 640x360 either way (the
+  height allows 373 CSS). It would cost a picture limited by height, such as
+  a 4:3 concert: 496x372 against 510x382.5 on the Shield. The theme's entry module
   registers it (`registerSurroundThemeVideoPath(theme, { clear: true })` from
   `surround-video-path.mjs`); `christmas` and `christmas-still` do. A definition
   overrides the theme either way:
@@ -722,18 +745,21 @@ plays a video, and what it lacks is compositing and paint, not script. On
   off the top of the screen at 960x540 (an 85px plate under a 67px inset) or
   shrink the picture to make room. A classical definition that plays on the
   Shield can set `videoOverlap: false`; the theme then drops its veil and fade.
-  `ClipBand.measure.test.jsx` checks in a real browser, at every fleet size,
-  that the christmas plate rests above the picture and on screen and the band
-  starts below it; `SurroundFrame.videoPath.test.jsx` and `videoPath.test.js`
-  pin the rest.
+  `ClipBand.measure.test.jsx` checks in a real browser at 2x, at every fleet
+  size, that the christmas plate rests above the picture and on screen, the
+  band starts below it, and the picture's edges are whole device pixels; `SurroundFrame.videoPath.test.jsx` and `videoPath.test.js`
+  pin the rest. Every change of the geometry logs `surround.video-path` (info:
+  theme, `clear`, DPR, the box in CSS px with its offset, and in device px),
+  to read beside `playback.render_fps`.
 
   **Not done: a stream no larger than the box.** The play response is built
   before the surround is known (`PlaybackReadService` asks `describeItem` for
   the stream, then `PlayResponseService.toPlayResponse` attaches the surround),
   and in Plex any `maxResolution` forces a video re-encode
   (`expectedConversion` returns `'video'`), moving the cost to the server for
-  files that direct-play today. On the Shield the box is 1360x765 device
-  pixels, so a 720p cap would also be upscaled. The way to do it: resolve the
+  files that direct-play today. On the Shield the christmas-hall box is
+  exactly 1280x720 device pixels, so a 720p stream would be drawn 1:1, and a
+  1080p source is scaled down by the GPU on every frame today. The way to do it: resolve the
   surround first in `PlaybackReadService.#response`/`resolve`, and when the
   definition sets `videoMaxHeight` and the source is taller than it, add
   `maxResolution` to the quality the descriptor and the mint use, before the

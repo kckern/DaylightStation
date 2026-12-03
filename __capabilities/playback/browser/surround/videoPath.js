@@ -72,21 +72,40 @@ const EPS = 1e-6;
 const SEARCH = 64;
 
 /**
- * The media box, in CSS px, on WHOLE DEVICE PIXELS.
+ * The media box, in CSS px, on WHOLE DEVICE PIXELS: its size AND where it lands.
  *
  * `availW` is the column's width and `availH` the tallest the picture may be
- * (both CSS px, as the frame measures them); `aspect` is width / height. The
- * box is the largest that fits, stepped down until both its sides are whole
- * device pixels at the exact ratio, and the gutter either side of the centred
- * box is a whole device pixel too (an even leftover). A ratio with no such fit
- * within a few pixels keeps the fitted width and rounds the height.
+ * (both CSS px, as the frame measures them); `aspect` is width / height.
+ * `left` is the column's left edge and `top` the picture's natural top edge
+ * (the stage's top plus its inset), both CSS px from the viewport, as
+ * `getBoundingClientRect` reports them. The column itself may start on a
+ * fraction (a 33% rail on a 960px root starts it at 316.797, the engine's
+ * 1/64 px nearest 316.8), so no width alone can put a CENTRED box on a pixel,
+ * and the engine's own centring rounds to its layout unit besides. The box is
+ * therefore PLACED, not centred: `offsetX` is its left edge from the column's
+ * (CSS px, published as the box's margin while the stage stops centring), at
+ * the whole device pixel nearest the centre that keeps it inside the column.
+ * Against a column edge that is itself a layout unit, that offset is exact.
+ * `dy` moves it upward only, into the hall above it (the stage clips its
+ * foot, never its head), when the inset leaves its top on a fraction.
+ *
+ * The size is the largest that fits, stepped down until both sides are whole
+ * device pixels at the exact ratio and a whole-pixel position exists inside
+ * the column. A ratio with no such fit within a few pixels keeps the fitted
+ * width and rounds the height.
+ *
+ * Exact at an integer DPR. At a fractional one (1.5) the CSS sizes are not
+ * always representable in the engine's layout units (1/64 px), so the box is
+ * within a sixty-fourth of a CSS pixel of whole device pixels.
  *
  * null when anything is missing, so the stylesheet's own sizing stands.
  */
-export function snapMediaBox({ availW, availH, aspect, dpr } = {}) {
+export function snapMediaBox({ availW, availH, aspect, dpr, left = 0, top = 0 } = {}) {
   if (!(availW > 0) || !(availH > 0) || !(aspect > 0) || !Number.isFinite(aspect)) return null;
   const scale = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-  const maxW = Math.floor(availW * scale + EPS);
+  const a = (Number.isFinite(left) ? left : 0) * scale;
+  const A = availW * scale;
+  const maxW = Math.floor(A + EPS);
   const maxH = Math.floor(availH * scale + EPS);
   const fitW = Math.min(maxW, Math.floor(maxH * aspect + EPS));
   if (fitW <= 0) return null;
@@ -96,15 +115,39 @@ export function snapMediaBox({ availW, availH, aspect, dpr } = {}) {
     const rh = Math.round(h);
     return Math.abs(h - rh) < EPS * Math.max(1, h) && rh > 0 && rh <= maxH ? rh : null;
   };
-  const pick = (needEven) => {
-    for (let w = fitW; w > 0 && w > fitW - SEARCH; w -= 1) {
-      if (needEven && (maxW - w) % 2 !== 0) continue;
-      const h = whole(w);
-      if (h != null) return { w, h };
-    }
-    return null;
+  // The whole device pixel nearest the centred position that keeps a box of
+  // width w inside the column; null when the column has none for it.
+  const place = (w) => {
+    const x0 = a + (A - w) / 2;
+    const lo = Math.ceil(a - EPS);
+    const hi = Math.floor(a + A - w + EPS);
+    if (lo > hi) return null;
+    return { x0, x: Math.min(hi, Math.max(lo, Math.round(x0))) };
   };
-  const found = pick(true) ?? pick(false)
-    ?? { w: fitW, h: Math.min(maxH, Math.max(1, Math.round(fitW / aspect))) };
-  return { width: found.w / scale, height: found.h / scale };
+  let found = null;
+  for (let w = fitW; w > 0 && w > fitW - SEARCH; w -= 1) {
+    const h = whole(w);
+    if (h == null) continue;
+    const at = place(w);
+    if (at) { found = { w, h, ...at }; break; }
+  }
+  if (!found) {
+    for (let w = fitW; w > 0 && w > fitW - SEARCH; w -= 1) {
+      const at = place(w);
+      if (at) { found = { w, h: Math.min(maxH, Math.max(1, Math.round(w / aspect))), ...at }; break; }
+    }
+  }
+  if (!found) return null;
+  const y0 = (Number.isFinite(top) ? top : 0) * scale;
+  const y = Math.floor(y0 + EPS);
+  // To 1/1024 px: float noise off, while every layout-unit (1/64) value and
+  // every half pixel stays exact.
+  const tidy = (v) => { const r = Math.round(v * 1024) / 1024; return r === 0 ? 0 : r; };
+  return {
+    width: found.w / scale,
+    height: found.h / scale,
+    offsetX: tidy(found.x / scale - (Number.isFinite(left) ? left : 0)),
+    // Not to 1/1024: a fractional inset (67.2) is not dyadic, and must not grow.
+    dy: (() => { const v = (Math.min(y, y0) - y0) / scale; return Math.abs(v) < EPS ? 0 : v; })(),
+  };
 }

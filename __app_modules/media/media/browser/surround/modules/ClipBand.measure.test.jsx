@@ -110,6 +110,13 @@ async function layout(page, css, { width, height, data }) {
     { waitUntil: 'load' },
   );
   await page.evaluate(() => document.fonts.ready);
+  // The frame's own snap (videoPath.js has no imports), run as SurroundFrame runs it.
+  await page.addScriptTag({
+    content: `(() => {
+${fs.readFileSync(path.join(CAP, 'videoPath.js'), 'utf8').replace(/^export /gm, '')}
+window.__videoPath = { snapMediaBox };
+})();`,
+  });
 
   // The frame's effects, as `band.measure.test.jsx` reproduces them: entrance
   // classes off, the media cap that keeps the band's reserve, the measured
@@ -117,6 +124,8 @@ async function layout(page, css, { width, height, data }) {
   await page.evaluate(({ mediaReserve }) => {
     const root = document.querySelector('.surround-frame');
     root.classList.remove('surround-frame--entering', 'surround-frame--arriving');
+    // The DPR the frame publishes for the inset's rounding (the server render had none).
+    root.style.setProperty('--surround-dpr', String(window.devicePixelRatio || 1));
     const main = document.querySelector('.surround-frame__main');
     const stage = document.querySelector('.surround-frame__stage');
     if (main && stage) {
@@ -126,8 +135,24 @@ async function layout(page, css, { width, height, data }) {
       // SurroundFrame's cap.
       const reclaimed = root.classList.contains('surround-frame--video-clear')
         ? (parseFloat(getComputedStyle(root).getPropertyValue('--band-overlap')) || 0) : 0;
-      const capH = main.getBoundingClientRect().height - padTop - mediaReserve - reclaimed;
+      const mainRect = main.getBoundingClientRect();
+      const capH = mainRect.height - padTop - mediaReserve - reclaimed;
       if (capH > 0) root.style.setProperty('--surround-media-cap-w', `${Math.round(capH * 16 / 9)}px`);
+      // SurroundFrame's snap, applied as the frame applies it: an explicit
+      // size on whole device pixels, and a relative offset onto one.
+      const at = stage.getBoundingClientRect();
+      const box = window.__videoPath.snapMediaBox({
+        availW: mainRect.width, availH: capH, aspect: 16 / 9, dpr: window.devicePixelRatio || 1,
+        left: at.left, top: at.top + padTop,
+      });
+      const m = document.querySelector('[data-testid="surround-media"]');
+      if (box) {
+        m.style.width = `${box.width}px`;
+        m.style.height = `${box.height}px`;
+        m.style.marginLeft = `${box.offsetX}px`;
+        m.style.top = `${box.dy}px`;
+        root.classList.add('surround-frame--media-placed');
+      }
     }
     const media = document.querySelector('[data-testid="surround-media"]');
     const w = media.getBoundingClientRect().width;
@@ -201,7 +226,8 @@ window.__plateFit = { fitPlate, plateStyle };
       viewportH: window.innerHeight,
       clear: document.querySelector('.surround-frame').classList.contains('surround-frame--video-clear'),
       plateBox: { top: plateBox.top, bottom: plateBox.bottom },
-      mediaBox: { top: mediaBox.top, bottom: mediaBox.bottom },
+      mediaBox: { top: mediaBox.top, bottom: mediaBox.bottom, left: mediaBox.left, width: mediaBox.width, height: mediaBox.height },
+      dpr: window.devicePixelRatio,
       plate: {
         fit: plateFit,
         cut: name ? name.scrollWidth > name.clientWidth + 0.5 : null,
@@ -222,7 +248,8 @@ describe('the clip band, measured: a medley sets inside the room under the pictu
   beforeAll(async () => {
     css = await compileSheet();
     browser = await chromium.launch();
-    page = await browser.newPage();
+    // The living-room Shield draws at 2x: the picture's edges are checked in device px.
+    page = await browser.newPage({ deviceScaleFactor: 2 });
   }, 60000);
 
   // Closing Chromium can take past the default 20s hook limit when the whole
@@ -261,6 +288,22 @@ describe('the clip band, measured: a medley sets inside the room under the pictu
     expect(m.plateBox.bottom, 'the plate hangs over the picture').toBeLessThanOrEqual(m.mediaBox.top + 0.01);
     expect(m.plateBox.top, 'the plate rides off the top of the screen').toBeGreaterThanOrEqual(0);
     expect(m.footer.top, 'the band rides up over the picture').toBeGreaterThanOrEqual(m.mediaBox.bottom - 0.01);
+  }, 60000);
+
+  // ...and the picture's half of the cheap path: every edge on a whole device
+  // pixel, under the authored 33% left rail (the column starts on a fraction:
+  // 316.8 CSS at 960). TO GO RED: centre the box without the snap's offset,
+  // or drop the inset's rounding.
+  it.each(FLEET)('$name at 2x — the picture sits on whole device pixels', async ({ width, height }) => {
+    const m = await layout(page, css, { width, height, data: payload('fill') });
+    expect(m.dpr).toBe(2);
+    const whole = (v) => Math.abs(v - Math.round(v)) < 1e-3;
+    const d = { left: m.mediaBox.left * 2, top: m.mediaBox.top * 2, width: m.mediaBox.width * 2, height: m.mediaBox.height * 2 };
+    expect(whole(d.left), `left ${d.left}`).toBe(true);
+    expect(whole(d.top), `top ${d.top}`).toBe(true);
+    expect(whole(d.width), `width ${d.width}`).toBe(true);
+    expect(whole(d.height), `height ${d.height}`).toBe(true);
+    expect(Math.round(d.width) * 9).toBe(Math.round(d.height) * 16);
   }, 60000);
 
   it.each(FLEET)('$name — a short name keeps the stylesheet size (nothing shrinks that fits)', async ({ width, height }) => {

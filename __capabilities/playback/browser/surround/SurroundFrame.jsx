@@ -341,10 +341,12 @@ export default function SurroundFrame({
   /**
    * THE MEDIA BOX ON WHOLE DEVICE PIXELS (videoPath.js `snapMediaBox`): the
    * same box the cap above describes, stepped down to a width and height that
-   * are whole device pixels at the exact ratio, with an even gutter so the
-   * centred box lands on a pixel too. Published inline as the box's width and
-   * height — laid out at its size, never scaled to it. null until measured,
-   * and always null for a set, whose screen rect sizes the picture.
+   * are whole device pixels at the exact ratio, and PLACED on one (a left
+   * margin from the column's edge; the stage stops centring). Published inline
+   * as the box's width, height and margin — laid out at its size, never scaled
+   * to it. Tagged with the ratio it was made for (`aspect`), so a new item
+   * never wears the last one's box. null until measured, and always null for
+   * a set, whose screen rect sizes the picture.
    */
   const [mediaBox, setMediaBox] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -414,14 +416,25 @@ export default function SurroundFrame({
           setMainWidth(mainW > 0 ? mainW : null);
           // A clear picture: the band no longer rides up over the picture, so
           // the picture gives up that strip and the band keeps its height.
-          const reclaimed = clear ? bandOverlapPx(rootRef.current) : 0;
+          // No band, no overlap to give back.
+          const reclaimed = clear && footerRegions.length > 0 ? bandOverlapPx(rootRef.current) : 0;
           const reserveH = mainH - padTop - mediaReserve - reclaimed;
           // A pillared picture is no taller than a 16:9 one at this width.
           const capH = pillared && mainW > 0 ? Math.min(reserveH, mainW * (9 / 16)) : reserveH;
           setMediaCapW(aspect && capH > 0 ? capH * aspect : null);
           const dpr = typeof window !== 'undefined' ? Number(window.devicePixelRatio) || 1 : 1;
-          const box = hasSet ? null : snapMediaBox({ availW: mainW, availH: capH, aspect, dpr });
-          setMediaBox((prev) => (prev && box && prev.width === box.width && prev.height === box.height ? prev : box));
+          // Where the picture would land: the column may start on a fraction
+          // (a 33% rail), so the box is placed as well as sized.
+          const at = stage && typeof stage.getBoundingClientRect === 'function' ? stage.getBoundingClientRect() : null;
+          const snapped = hasSet ? null : snapMediaBox({
+            availW: mainW, availH: capH, aspect, dpr,
+            left: Number(at?.left) || 0,
+            top: (Number(at?.top) || 0) + padTop,
+          });
+          // Tagged with its ratio, so a new item never wears the last one's box.
+          const box = snapped ? { ...snapped, aspect, dpr } : null;
+          setMediaBox((prev) => (prev && box && prev.width === box.width && prev.height === box.height
+            && prev.offsetX === box.offsetX && prev.dy === box.dy && prev.aspect === box.aspect && prev.dpr === box.dpr ? prev : box));
         } else if (entry.target === footerRef.current) {
           const h = Number(rect.height) || 0;
           footerHeightRef.current = h;
@@ -437,6 +450,22 @@ export default function SurroundFrame({
     if (mainRef.current) observer.observe(mainRef.current);
     return () => observer.disconnect();
   }, [enabled, footerFloor, footerRegions.length, mediaReserve, aspect, pillared, hasSet, clear]);
+
+  // THE VIDEO'S PATH, logged whenever its geometry changes, so a
+  // `playback.render_fps` reading can be matched to the box it was drawn in.
+  const liveBox = mediaBox && mediaBox.aspect === aspect ? mediaBox : null;
+  useEffect(() => {
+    if (!enabled) return;
+    log.info('surround.video-path', {
+      contentId,
+      surroundId: data?.id ?? null,
+      theme,
+      clear,
+      dpr: liveBox?.dpr ?? null,
+      box: liveBox ? { width: liveBox.width, height: liveBox.height, offsetX: liveBox.offsetX, dy: liveBox.dy } : null,
+      device: liveBox ? { width: liveBox.width * liveBox.dpr, height: liveBox.height * liveBox.dpr } : null,
+    });
+  }, [enabled, clear, theme, liveBox]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Report collapse transitions only — not the steady state on every render.
   const prevCollapsed = useRef(collapsed);
@@ -658,6 +687,7 @@ export default function SurroundFrame({
     arriving && 'surround-frame--arriving',
     pillared && 'surround-frame--pillared',
     clear && 'surround-frame--video-clear',
+    liveBox && 'surround-frame--media-placed',
     set && 'surround-frame--set',
     className,
   ].filter(Boolean).join(' ');
@@ -710,6 +740,8 @@ export default function SurroundFrame({
       // exactly this and parks each rail exactly this far off its own edge, so
       // the three pieces travel as one and the geometry is stated once.
       '--rail-w': railWidth,
+      // The inset rounds to a whole DEVICE pixel (SurroundFrame.scss).
+      '--surround-dpr': typeof window !== 'undefined' ? Number(window.devicePixelRatio) || 1 : 1,
       // A clear picture: the plate wholly above it. Inline, so a theme's own
       // straddle cannot put it back on the picture. (The band's half is the
       // sheet's `--video-clear` footer rule.)
@@ -764,7 +796,12 @@ export default function SurroundFrame({
                 aspectRatio,
                 maxWidth: '100%',
                 maxHeight: '100%',
-                ...(mediaBox ? { width: `${mediaBox.width}px`, height: `${mediaBox.height}px` } : null),
+                ...(liveBox ? {
+                  width: `${liveBox.width}px`,
+                  height: `${liveBox.height}px`,
+                  marginLeft: `${liveBox.offsetX}px`,
+                  top: `${liveBox.dy}px`,
+                } : null),
               }
               : NO_BOX}
           >

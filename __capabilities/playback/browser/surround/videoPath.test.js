@@ -53,36 +53,60 @@ describe('bandOverlapPx', () => {
 });
 
 describe('snapMediaBox', () => {
-  const device = (box, dpr) => ({ w: box.width * dpr, h: box.height * dpr });
+  const EPSILON = 1e-6;
+  const isWhole = (v) => Math.abs(v - Math.round(v)) < EPSILON;
 
-  it('gives the living-room Shield a whole-device-pixel 16:9 box (960x540 @2x, 20% rail, 67px inset, 90px reserve)', () => {
-    const box = snapMediaBox({ availW: 768, availH: 383, aspect: 16 / 9, dpr: 2 });
-    expect(box).toEqual({ width: 680, height: 382.5 });
-    const d = device(box, 2);
-    expect(d).toEqual({ w: 1360, h: 765 });
+  it('gives the living-room Shield a whole-device-pixel 16:9 box ON a whole device pixel (960x540 @2x, the authored 33% left rail)', () => {
+    // The column starts at 316.8 CSS and is 643.2 wide (in the engine's 1/64
+    // px, 316.796875 and 643.203125); the picture's top is at 67.
+    const box = snapMediaBox({ availW: 643.203125, availH: 383, aspect: 16 / 9, dpr: 2, left: 316.796875, top: 67 });
+    expect(box.width).toBe(640);
+    expect(box.height).toBe(360);
+    // Centred: 318.4 CSS = 636.8 device. Placed at 637: 318.5 CSS.
+    expect(box.offsetX).toBe(1.703125);
+    expect(box.dy).toBe(0);
+    expect((316.796875 + box.offsetX) * 2).toBe(637);
   });
 
-  it('keeps the ratio exact, never exceeds the room, and leaves an even gutter so the centred box lands on a pixel', () => {
-    for (const [availW, availH, dpr] of [[768, 383, 2], [1536, 700, 1], [1280, 591.3, 1.5], [960, 1000, 2], [1094.7, 480, 1]]) {
-      const box = snapMediaBox({ availW, availH, aspect: 16 / 9, dpr });
-      const d = device(box, dpr);
-      expect(Math.abs(d.w - Math.round(d.w))).toBeLessThan(1e-6);
-      expect(Math.abs(d.h - Math.round(d.h))).toBeLessThan(1e-6);
-      expect(Math.round(d.w) * 9).toBe(Math.round(d.h) * 16);
-      expect(box.width).toBeLessThanOrEqual(availW);
+  it('keeps the ratio exact, never leaves the column, and lands every edge on a device pixel at every fleet size', () => {
+    // [root width, root height, dpr, rail fraction]: Shield, office, garage, 4:3-ish, odd widths.
+    const cases = [[960, 540, 2, 0.33], [1280, 720, 1, 0.33], [1920, 1080, 1, 0.33], [960, 540, 2, 0.2],
+      [1280, 800, 1, 0.33], [1094.7, 600, 1, 0.25], [1920, 1080, 2, 0.33], [1280, 720, 2, 0.33]];
+    const unit = (v) => Math.round(v * 64) / 64;
+    for (const [rootW, rootH, dpr, rail] of cases) {
+      const left = unit(rootW * rail);
+      const availW = unit(rootW - left);
+      const availH = rootH - 67 - 90 - 10;
+      const box = snapMediaBox({ availW, availH, aspect: 16 / 9, dpr, left, top: 67 });
+      const x = left + box.offsetX;
+      expect(isWhole(box.width * dpr)).toBe(true);
+      expect(isWhole(box.height * dpr)).toBe(true);
+      expect(Math.round(box.width * dpr) * 9).toBe(Math.round(box.height * dpr) * 16);
+      expect(isWhole(x * dpr)).toBe(true);
+      expect(isWhole((67 + box.dy) * dpr)).toBe(true);
+      expect(x).toBeGreaterThanOrEqual(left - EPSILON);
+      expect(x + box.width).toBeLessThanOrEqual(left + availW + EPSILON);
       expect(box.height).toBeLessThanOrEqual(availH);
-      const gutter = Math.floor(availW * dpr + 1e-6) - Math.round(d.w);
-      expect(gutter % 2).toBe(0);
       // Never more than a hair smaller than the unsnapped box it replaces.
       const ideal = Math.min(availW, availH * 16 / 9);
       expect(ideal - box.width).toBeLessThan(40 / dpr);
     }
   });
 
+  it('moves the picture up, never down, off a fractional top (the stage clips its foot)', () => {
+    const box = snapMediaBox({ availW: 768, availH: 383, aspect: 16 / 9, dpr: 2, left: 0, top: 67.2 });
+    expect(box.dy).toBeCloseTo(-0.2, 9);
+  });
+
+  it('is exact at a fractional DPR only to the engine\'s layout unit', () => {
+    const box = snapMediaBox({ availW: 853.33, availH: 400, aspect: 16 / 9, dpr: 1.5, left: 0, top: 67.333 });
+    expect(isWhole(box.width * 1.5)).toBe(true);
+    expect(isWhole(box.height * 1.5)).toBe(true);
+  });
+
   it('snaps a 4:3 picture the same way', () => {
     const box = snapMediaBox({ availW: 768, availH: 383, aspect: 4 / 3, dpr: 2 });
-    const d = device(box, 2);
-    expect(Math.round(d.w) * 3).toBe(Math.round(d.h) * 4);
+    expect(Math.round(box.width * 2) * 3).toBe(Math.round(box.height * 2) * 4);
     expect(box.height).toBeLessThanOrEqual(383);
   });
 
@@ -97,6 +121,6 @@ describe('snapMediaBox', () => {
     expect(snapMediaBox({ availW: 0, availH: 300, aspect: 16 / 9, dpr: 2 })).toBeNull();
     expect(snapMediaBox({ availW: 800, availH: -5, aspect: 16 / 9, dpr: 2 })).toBeNull();
     expect(snapMediaBox({ availW: 800, availH: 450, aspect: null, dpr: 2 })).toBeNull();
-    expect(snapMediaBox({ availW: 800, availH: 450, aspect: 16 / 9, dpr: undefined })).toEqual({ width: 800, height: 450 });
+    expect(snapMediaBox({ availW: 800, availH: 450, aspect: 16 / 9, dpr: undefined })).toEqual({ width: 800, height: 450, offsetX: 0, dy: 0 });
   });
 });

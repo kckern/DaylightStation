@@ -42,13 +42,17 @@ const resize = (target, rect) => act(() => {
   observers.forEach((o) => { if (o.targets.includes(target)) o.callback([{ target, contentRect: rect }], o); });
 });
 
+// The authored christmas-hall definition (content/surround/_surrounds), its
+// modules stubbed: a 33% rail on the LEFT, so on the Shield (960x540 at 2x)
+// the column starts at 316.8 CSS px and is 643.2 wide (316.796875 and
+// 643.203125: the engine lays out in 1/64 px).
 const DEFINITION = {
   id: 'christmas-hall',
   theme: 'christmas-still',
   regions: {
     top: { module: 'plate' },
-    right: { width: '20%', module: 'card' },
-    bottom: [{ module: 'band', height: 60 }],
+    right: [{ module: 'card', width: '33%', side: 'left' }],
+    bottom: [{ module: 'band', height: 64 }],
   },
   collapse: { footerFloor: 90 },
 };
@@ -104,38 +108,119 @@ describe('SurroundFrame: a clear picture', () => {
     expect(root.style.getPropertyValue('--placard-straddle')).toBe('');
   });
 
-  const shield = (bandOverlap) => {
+  // The Shield's column, as the browser lays it out under the authored rail.
+  const COLUMN = { left: 316.796875, top: 0, width: 643.203125, height: 540 };
+  const shield = (bandOverlap, { inset = '67px' } = {}) => {
     Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
     const real = window.getComputedStyle.bind(window);
     vi.spyOn(window, 'getComputedStyle').mockImplementation((el, ...rest) => {
-      if (el?.classList?.contains('surround-frame__stage')) return { paddingTop: '67px' };
+      if (el?.classList?.contains('surround-frame__stage')) return { paddingTop: inset };
       if (el?.classList?.contains('surround-frame')) return { getPropertyValue: (n) => (n === '--band-overlap' ? bandOverlap : '') };
       return real(el, ...rest);
     });
+    const realRect = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function rect() {
+      if (this.classList?.contains('surround-frame__stage')) {
+        return { left: COLUMN.left, top: COLUMN.top, width: COLUMN.width, height: 400, right: COLUMN.left + COLUMN.width, bottom: 400 };
+      }
+      return realRect.call(this);
+    });
   };
+  const measure = (container) => resize(container.querySelector('.surround-frame__main'), { width: COLUMN.width, height: COLUMN.height });
+  const devicePx = (media, side) => parseFloat(media.style[side]) * 2;
 
-  it('sizes the media box by layout on whole device pixels once the column is measured', () => {
+  it('sizes the media box by layout on whole device pixels, and puts it on one, under the authored 33% rail', () => {
     shield('10px');
     const { container, getByTestId } = renderFrame({ ...DATA, definition: { ...DEFINITION, theme: 'classical' } });
     const media = getByTestId('surround-media');
     expect(media.style.width).toBe('');
-    // The living-room Shield: a 960x540 root at 2x, the 20% rail leaves 768.
-    // 540 - 67 inset - 90 reserve = 383px of picture at most.
-    resize(container.querySelector('.surround-frame__main'), { width: 768, height: 540 });
-    expect(media.style.width).toBe('680px');
-    expect(media.style.height).toBe('382.5px');
+    measure(container);
+    // Width-limited: 643.2 CSS = 1286.4 device px; the largest whole 16:9
+    // box inside it is 1280x720, 640x360 CSS.
+    expect(media.style.width).toBe('640px');
+    expect(media.style.height).toBe('360px');
+    // Centred it would start at 318.4 CSS, 636.8 device px. It is PLACED
+    // instead, at 637 device px: 318.5 CSS, 1.703125 from the column's edge.
+    // Its top (0 + 67 = 134 device px) stays.
+    expect(container.querySelector('.surround-frame').className).toContain('surround-frame--media-placed');
+    expect(media.style.marginLeft).toBe('1.703125px');
+    expect(media.style.top).toBe('0px');
+    const left = (COLUMN.left + parseFloat(media.style.marginLeft)) * 2;
+    expect(left).toBe(637);
+    expect(devicePx(media, 'width')).toBe(1280);
+    expect(devicePx(media, 'height')).toBe(720);
     // Never a transform: the box is laid out at its size.
     expect(media.style.transform).toBe('');
     expect(media.style.aspectRatio).toBe('16 / 9');
   });
 
-  it('takes the strip the band used to borrow off a clear picture, so the band keeps its height', () => {
+  it('moves the picture up, never down, onto a whole pixel when the inset is a fraction', () => {
+    // A browser without CSS round(): the inset stays 67.2 (134.4 device px).
+    shield('10px', { inset: '67.2px' });
+    const { container, getByTestId } = renderFrame();
+    measure(container);
+    const media = getByTestId('surround-media');
+    expect(parseFloat(media.style.top)).toBeCloseTo(-0.2, 6);
+  });
+
+  it('a clear 16:9 picture under the 33% rail is width-limited, so giving the band its strip back costs it nothing', () => {
     shield('10px');
     const { container, getByTestId } = renderFrame();
-    resize(container.querySelector('.surround-frame__main'), { width: 768, height: 540 });
-    // 540 - 67 - 90 - 10 = 373px at most: 1312x738 device pixels.
-    expect(getByTestId('surround-media').style.width).toBe('656px');
-    expect(getByTestId('surround-media').style.height).toBe('369px');
+    measure(container);
+    expect(getByTestId('surround-media').style.width).toBe('640px');
+    expect(getByTestId('surround-media').style.height).toBe('360px');
+  });
+
+  it('takes the band\'s strip off a height-limited (4:3) clear picture, and only when there is a band', () => {
+    const piece = { title: 'Carols', aspectRatio: '4 / 3' };
+    shield('10px');
+    const clear = renderFrame({ ...DATA, piece });
+    measure(clear.container);
+    // 540 - 67 - 90 - 10 = 373 CSS, 746 device: 992x744, 496x372 CSS.
+    expect(clear.getByTestId('surround-media').style.width).toBe('496px');
+    expect(clear.getByTestId('surround-media').style.height).toBe('372px');
+    clear.unmount();
+    observers = [];
+    const noBand = renderFrame({ ...DATA, piece, definition: { ...DEFINITION, regions: { ...DEFINITION.regions, bottom: [] } } });
+    measure(noBand.container);
+    // No band, nothing given back: 383 CSS, 766 device: 1020x765.
+    expect(noBand.getByTestId('surround-media').style.height).toBe('382.5px');
+  });
+
+  it('never lets a new item wear the last one\'s box: a change of ratio drops it until the column is measured again', () => {
+    shield('10px');
+    const view = renderFrame();
+    measure(view.container);
+    expect(view.getByTestId('surround-media').style.width).toBe('640px');
+    view.rerender(
+      <SurroundFrame data={{ ...DATA, piece: { title: 'Next', aspectRatio: '4 / 3' } }} contentId="plex:671919" position={0} duration={100} playing seeking={false}
+        logger={{ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }}>
+        <video data-testid="the-player" />
+      </SurroundFrame>,
+    );
+    expect(view.getByTestId('surround-media').style.width).toBe('');
+    expect(view.getByTestId('surround-media').style.aspectRatio).toBe('4 / 3');
+  });
+
+  it('logs the clear flag and the box in CSS and device px whenever the geometry changes', () => {
+    shield('10px');
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const { container } = render(
+      <SurroundFrame data={DATA} contentId="plex:671918" position={0} duration={100} playing seeking={false} logger={logger}>
+        <video data-testid="the-player" />
+      </SurroundFrame>,
+    );
+    measure(container);
+    const events = [...logger.info.mock.calls, ...logger.debug.mock.calls]
+      .filter(([name]) => name === 'surround.video-path').map(([, d]) => d);
+    const last = events[events.length - 1];
+    expect(last).toMatchObject({
+      clear: true,
+      theme: 'christmas-still',
+      dpr: 2,
+      box: { width: 640, height: 360, offsetX: 1.703125, dy: 0 },
+      device: { width: 1280, height: 720 },
+    });
   });
 
   it('leaves a set alone: its screen rect sizes the picture', () => {
@@ -156,13 +241,18 @@ describe('the sheets: nothing on the picture at rest', () => {
     }
   });
 
-  it('puts the inset on a whole pixel where the browser can round', () => {
-    expect(FRAME_CSS).toMatch(/@supports \(width: round\(1\.5px, 1px\)\) \{ \.surround-frame \{ --placard-inset: round\(4\.2rem, 1px\); \} \}/);
+  it('puts the inset on a whole DEVICE pixel where the browser can round', () => {
+    expect(FRAME_CSS).toMatch(/@supports \(width: round\(1\.5px, 1px\)\) \{ \.surround-frame \{ --placard-inset: round\(4\.2rem, calc\(1px \/ var\(--surround-dpr, 1\)\)\); \} \}/);
   });
 
   it('clips the plate (and its shadow) at the picture\'s top edge in clear mode', () => {
     const [header] = rulesFor(FRAME_CSS, (s) => s === '.surround-frame--video-clear .surround-frame__header');
     expect(header?.body).toMatch(/clip-path: inset\(-\d+vmax -\d+vmax 0 -\d+vmax\)/);
+  });
+
+  it('stops centring the stage once the frame places the picture', () => {
+    const [rule] = rulesFor(FRAME_CSS, (s) => s === '.surround-frame--media-placed .surround-frame__stage');
+    expect(rule?.body).toMatch(/justify-content: flex-start/);
   });
 
   it('starts the band at the picture\'s bottom edge in clear mode, and keeps the token the component reads back', () => {

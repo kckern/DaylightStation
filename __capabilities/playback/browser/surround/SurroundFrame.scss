@@ -58,14 +58,17 @@
   overflow: hidden;
 }
 
-/* THE INSET ON A WHOLE PIXEL. 4.2rem is 67.2px, which put the picture's top
-   edge at 134.4 device pixels on the living-room Shield (2x): a picture on a
-   fractional pixel is resampled by the GPU on every frame. Rounded where the
-   browser can (`round()`); the plain rem stands where it cannot. The frame
-   reads the inset back from the stage, so its measurement follows. */
+/* THE INSET ON A WHOLE DEVICE PIXEL. 4.2rem is 67.2px, which put the
+   picture's top edge at 134.4 device pixels on the living-room Shield (2x): a
+   picture on a fractional pixel is resampled by the GPU on every frame.
+   Rounded to 1/devicePixelRatio (`--surround-dpr`, published by the frame) so
+   it holds at 1.5x too, where the browser can (`round()`); the plain rem
+   stands where it cannot, and the frame's upward nudge (videoPath.js) puts the
+   picture on a pixel instead. The frame reads the inset back from the stage,
+   so its measurement follows. */
 @supports (width: #{"round(1.5px, 1px)"}) {
   .surround-frame {
-    --placard-inset: round(4.2rem, 1px);
+    --placard-inset: round(4.2rem, calc(1px / var(--surround-dpr, 1)));
   }
 }
 
@@ -230,6 +233,14 @@
      not die on an inert nameplate: this layer is see-through to input, not
      just to light. */
   pointer-events: none;
+}
+
+/* THE PICTURE PLACED, NOT CENTRED (videoPath.js `snapMediaBox`): once the
+   column is measured, the frame gives the box its left edge as a margin on a
+   whole device pixel; centring would put it back on whatever fraction the
+   column and the engine's rounding leave. */
+.surround-frame--media-placed .surround-frame__stage {
+  justify-content: flex-start;
 }
 
 /* A CLEAR PICTURE (videoPath.js; the theme opts in): the plate hangs wholly above
