@@ -1,8 +1,8 @@
 # Daylight Station
 
-**A self-hosted operating system for your household.**
+For decades, we’ve been giving the house little jobs. The intercom called everyone to dinner. A clap turned off the lights. The doorbell camera showed who was outside. Now imagine the same setup keeping track of the ride you took before breakfast, remembering the thought you recorded on your way home, and putting your own family photos between episodes that evening.
 
-The living-room TV, a kiosk beside the piano, and a scale on the kitchen counter can all use the same household server. You choose what plays between episodes, how meals get into your food diary, and which games open after school. A single screen with a browser is enough to get started.
+**Daylight Station is a self-hosted operating system for your household and your lifestyle.** It connects the screens and devices you use at home with the activities, records, and routines you carry through your day.
 
 ## For your home · Program the living-room TV
 
