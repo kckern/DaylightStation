@@ -103,16 +103,16 @@ Think of the whole installation as one computer. Daylight Station runs on top of
 
 You can start in a web browser. Add a dedicated screen or a physical control where it makes a routine easier.
 
-![Example floor plan showing an office display and thermal printer, a living-room TV and Bluetooth audio, a piano tablet, a school tablet with printing and paper scanning, a kitchen scale and barcode relay, and a garage workout screen with an ANT+ receiver.](__docs/assets/household-floorplan.svg)
+![Example floor plan showing an office display and thermal printer, a living-room TV and Bluetooth audio, a piano tablet, a study tablet with printing and paper scanning, a kitchen scale and barcode relay, and a garage workout screen driven by a wired mini PC with a USB ANT+ receiver.](__docs/assets/household-floorplan.svg)
 
-One home server can serve several rooms. This example includes six substations. Add the ones that fit your routines.
+The Daylight Station server lives in the office. The office TV uses a PC, the living-room TV uses an NVIDIA Shield running Android TV, and the garage display uses a mini PC. Each player is wired to the home network over Ethernet and drives its display over HDMI. The tablets, laser printer, and ESP32 relays join the network over Wi-Fi. Bluetooth and ANT+ connect nearby peripherals.
 
 | Where | How you use it |
 | --- | --- |
 | **Desk or phone** | Review your day in a desktop browser. Capture a note or play audio with the Android companion. A macOS companion is in development. [Android on a phone](__docs/reference/android/phone.md) |
 | **Wall or living room** | A wall kiosk holds the agenda. A doorbell trigger from a home automation hub (Home Assistant) can briefly put the porch camera on the TV. For dedicated playback, add a Playback Hub. [Kiosks](__docs/reference/android/kiosk.md) · [Doorbell setup](__docs/runbooks/media-show-briefly-doorbell.md) · [Playback Hub](_extensions/playback-hub/README.md) |
 | **Piano or exercise bike** | Play notes into the piano kiosk over MIDI. A workout screen reads heart rate and cadence from ANT+ or Bluetooth Low Energy sensors. [Piano](__docs/reference/piano/midi-architecture.md) · [Fitness sensors](__docs/reference/fitness/fitness-system-architecture.md) |
-| **School desk** | Print a worksheet, tap an NFC card to identify the learner, and feed a marked answer sheet into an optical mark reader (OMR). The result goes back to School. [Paper and reader setup](__docs/reference/omr/README.md) |
+| **Study** | Print a worksheet, tap an NFC card to identify the learner, and feed a marked answer sheet into an optical mark reader (OMR). The result goes back to School. [Paper and reader setup](__docs/reference/omr/README.md) |
 | **Kitchen counter** | An ESP32 relay sends readings from a Bluetooth kitchen scale and scans from a barcode reader to the household server. [Kitchen relay](_extensions/kitchen-relay/README.md) |
 
 ## Integrations
