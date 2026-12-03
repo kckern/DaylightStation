@@ -2148,7 +2148,7 @@ Mutates the remote session's queue.
 **`:op` values:**
 | Op | Body | Semantics |
 |---|---|---|
-| `play-now` | `{ contentId, clearRest?: bool, commandId }` | Replace current item; queue cleared iff `clearRest` is true. |
+| `play-now` | `{ contentId, clearRest?: bool, commandId }` | `true`: the content is read whole from `/queue` and replaces the queue. `false`: one item from `/play` replaces the current item. Absent (a device load: HA, a Media cast, `/device/:id/load`): played as a cold screen would — a container (more than one item from `/queue`, honouring `shuffle`) replaces the queue, a leaf replaces only the current item. A warm screen once took one `/play` pick of a container here, which for a surround-segments query was a bare clip with no window and no frame. |
 | `play-next` | `{ contentId, commandId }` | Insert after current item. |
 | `add-up-next` | `{ contentId, commandId }` | Append to Up Next sub-queue. |
 | `add` | `{ contentId, commandId }` | Append to end. |

@@ -115,12 +115,24 @@ const PLAYBACK_START_QUEUE_OPS = ['play-now', 'play-next'];
 const HELD_PROGRESS_CLEAR_SEC = 3;
 const HELD_PROGRESS_JUMP_SEC = 30;
 
-async function resolveQueueCommand(contentId, { clearRest, quality, signal }) {
-  if (clearRest) {
+const isShuffleParam = (v) => v === true || v === 1 || v === '1' || v === 'true';
+
+/**
+ * What a queue command plays. `clearRest` reads the content whole from /queue.
+ * `containerAware` is a play-now whose sender left clearRest out (a device load:
+ * HA, a Media cast, `/device/:id/load`): it plays as a cold screen would — a
+ * container (more than one item) is queued whole, exactly as ScreenActionHandler
+ * mounts a fresh Player with `queue:` — and a leaf still takes /play below and
+ * replaces only the current item. Without this, a warm screen asked /play for ONE
+ * pick of the container, and a surround-segments pick is a bare clip: no
+ * `segment` window and no `surround` (2026-12-02, a whole concert with no frame).
+ */
+async function resolveQueueCommand(contentId, { clearRest, containerAware = false, shuffle = false, quality, signal }) {
+  if (clearRest || containerAware) {
     try {
-      const queue = await DaylightAPI(`api/v1/queue/${contentId}`, {}, 'GET', { signal });
+      const queue = await DaylightAPI(`api/v1/queue/${contentId}${shuffle ? '?shuffle=true' : ''}`, {}, 'GET', { signal });
       if (signal.aborted) return null;
-      if (Array.isArray(queue?.items) && queue.items.length > 0) {
+      if (Array.isArray(queue?.items) && queue.items.length > (clearRest ? 0 : 1)) {
         const items = queue.items.map(item => item.format === 'audio' || item.mediaType === 'audio'
           ? item : withPlaybackQuality(item, quality));
         // startIndex: an ordered work (a book) keeps its order and starts there.
@@ -3134,7 +3146,13 @@ const Player = forwardRef(function Player(props, ref) {
     // A single shared video is not resolved here: its intro holds the play request until the fetch has
     // something to play, and SinglePlayer asks /play then (resolving it now would only pick a stream).
     const singleShare = Boolean(share?.jobId) && !share.playlist && !(op === 'play-now' && payload.clearRest);
-    const resolved = await (singleShare ? Promise.resolve({ info: { contentId } }) : resolveQueueCommand(contentId, { clearRest: op === 'play-now' && payload.clearRest, quality, signal }))
+    const resolved = await (singleShare ? Promise.resolve({ info: { contentId } }) : resolveQueueCommand(contentId, {
+      clearRest: op === 'play-now' && payload.clearRest,
+      containerAware: op === 'play-now' && payload.clearRest === undefined,
+      shuffle: isShuffleParam(payload.shuffle),
+      quality,
+      signal,
+    }))
       .catch(() => null)
       .finally(() => pendingQueueLookupsRef.current.delete(controller));
     if (signal.aborted) {
