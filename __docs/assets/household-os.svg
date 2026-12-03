@@ -29,7 +29,7 @@
   <text class="step" x="598" y="91">Living-room TV</text>
   <path class="arrow" d="M230 85h22m-6-6 6 6-6 6m222-6h22m-6-6 6 6-6 6"/>
   <text class="detail" x="24" y="143">Plex is the current media-server integration.</text>
-  <text class="title" x="24" y="184">Let your household apps work together</text>
+  <text class="title" x="24" y="184">Carry progress across the household</text>
   <rect class="card" x="24" y="199" width="196" height="62" rx="10"/>
   <rect class="card platform" x="262" y="199" width="196" height="62" rx="10"/>
   <rect class="card" x="500" y="199" width="196" height="62" rx="10"/>
