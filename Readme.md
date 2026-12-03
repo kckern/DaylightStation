@@ -89,7 +89,11 @@ Think of the whole installation as one computer. Daylight Station runs on top of
         <img src="__docs/assets/starting-points/games.svg" alt="The host selects a clue from a phone while everyone sees the quiz board on the TV." width="360"></a><br>
       Choose the next clue on your phone while everyone sees the board on TV.
     </td>
-    <td></td>
+    <td width="50%" valign="top">
+      <a href="__docs/guides/morning-paper.md"><strong>Print my morning paper</strong><br>
+        <img src="__docs/assets/starting-points/morning-paper.svg" alt="A thermal printer produces a morning edition with a local headline, the forecast, and a calendar reminder." width="360"></a><br>
+      Turn the news sources you follow and a few details about your day into a printed morning edition.
+    </td>
   </tr>
 </table>
 
