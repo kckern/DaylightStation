@@ -2659,13 +2659,17 @@ One screen, `BrowseActivity` (not exported), in three modes:
   Web remote controls outside the Media app follow the same rule through
   `shared/contracts/intent/settle.mjs` (`createSettle`: open/accepted/reading/view, the 15 s and 30 s
   windows, 4 s of words, readings stamped at their request's start). Their commands go through
-  `shared/contracts/intent/serialize.mjs` (`createSerializer`, one per controlled thing: an entity, a
-  camera control, a Bluetooth row and address, an admin field): one command in flight; a press made while
-  it is in flight replaces any press still waiting (logged `intent.send.superseded`), so three presses in
-  200 ms are two sends, the first and the newest; when the in-flight one finishes (answered or refused)
-  the waiting one goes out, unless it has waited over 5 s: then it is dropped (`intent.send.dropped`) and
-  its intent is contradicted with "Too slow to send; try again" in the words. The intent opens on the
-  press, so the control shows the newest target throughout; only the sending is serialized.
+  `shared/contracts/intent/serialize.mjs` (`createSerializer`, one per device: a home entity, a camera
+  control's entity, the piano's Bluetooth bridge, an admin console's tablet), the same contract as the
+  phone's **Commands** above: one command in flight per device, and one waiting slot per control on it
+  (the `key`: a Bluetooth row and address, an admin field). A press made while a command is in flight
+  replaces the waiting press of the same control (logged `intent.send.superseded`), so three presses of
+  one control in 200 ms are two sends, the first and the newest; presses of different controls wait
+  side by side in tap order. When the in-flight one finishes (answered or refused) the first waiting one
+  goes out, unless it has waited over 5 s since its control's newest press: then it is dropped
+  (`intent.send.dropped`), its intent is contradicted with "Too slow to send; try again" in the words,
+  and the next waiting one is considered. The intent opens on the press, so the control shows the newest
+  target throughout; only the sending is serialized.
 - **Movies and Shows** (the same Library, after the audio libraries and before the
   lists): one entry per Plex library whose section `type` is `movie` (Movies) or `show`
   (Shows), titled as the library is. They come from `GET /api/v1/list/plex?take=60`, the

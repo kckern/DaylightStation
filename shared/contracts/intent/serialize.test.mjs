@@ -135,4 +135,62 @@ describe('createSerializer', () => {
     await expect(a).resolves.toEqual({ outcome: 'sent', value: 1 });
     await expect(c).resolves.toEqual({ outcome: 'sent', value: 3 });
   });
+
+  describe('one device, several controls (keys)', () => {
+    it('brightness in flight, then volume, then brightness again: each sent once, in tap order', async () => {
+      const { serializer, logger, sent, answers, press } = rig();
+      serializer.send(press('brightness 40'), { key: 'brightness' });
+      const volume = serializer.send(press('volume 20'), { key: 'volume' });
+      const oldBrightness = serializer.send(press('brightness 60'), { key: 'brightness' });
+      const newBrightness = serializer.send(press('brightness 80'), { key: 'brightness' });
+      await expect(oldBrightness).resolves.toEqual({ outcome: 'superseded' });
+      expect(logger.info).toHaveBeenCalledWith('intent.send.superseded', { key: 'brightness' });
+      expect(sent).toEqual(['brightness 40']);
+      answers[0].resolve();
+      await flush();
+      expect(sent).toEqual(['brightness 40', 'volume 20']); // only one in flight
+      answers[1].resolve();
+      await expect(volume).resolves.toMatchObject({ outcome: 'sent' });
+      await flush();
+      expect(sent).toEqual(['brightness 40', 'volume 20', 'brightness 80']);
+      answers[2].resolve();
+      await expect(newBrightness).resolves.toMatchObject({ outcome: 'sent' });
+      expect(serializer.busy()).toBe(false);
+    });
+
+    it('a different key never supersedes a waiting press', () => {
+      const { serializer, logger, press } = rig();
+      serializer.send(press('a'), { key: 'brightness' });
+      serializer.send(press('b'), { key: 'volume' });
+      serializer.send(press('c'), { key: 'screen' });
+      expect(logger.info).not.toHaveBeenCalled();
+    });
+
+    it('a pressed-again key moves behind the keys tapped before its newest press', async () => {
+      const { serializer, sent, answers, press } = rig();
+      serializer.send(press('first'), { key: 'x' });
+      serializer.send(press('a1'), { key: 'a' });
+      serializer.send(press('b1'), { key: 'b' });
+      serializer.send(press('a2'), { key: 'a' });
+      answers[0].resolve(); await flush();
+      answers[1].resolve(); await flush();
+      expect(sent).toEqual(['first', 'b1', 'a2']);
+      answers[2].resolve();
+    });
+
+    it('drops each too-old waiting press at its turn and sends the next fresh one', async () => {
+      const { serializer, clock, sent, answers, press } = rig();
+      serializer.send(press('first'), { key: 'brightness' });
+      const old = serializer.send(press('volume'), { key: 'volume' });
+      clock.advance(4000);
+      const fresh = serializer.send(press('brightness again'), { key: 'brightness' });
+      clock.advance(1500); // volume waited 5.5 s, brightness 1.5 s
+      answers[0].resolve();
+      await expect(old).resolves.toEqual({ outcome: 'dropped', words: TOO_SLOW_WORDS });
+      await flush();
+      expect(sent).toEqual(['first', 'brightness again']);
+      answers[1].resolve();
+      await expect(fresh).resolves.toMatchObject({ outcome: 'sent' });
+    });
+  });
 });

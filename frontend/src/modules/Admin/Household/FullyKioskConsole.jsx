@@ -46,6 +46,8 @@ import { useKeyedSubmission } from '@/lib/ui/useKeyedSubmission.js';
 import { notifyFailure, notifySuccess } from '../shared/feedback.js';
 import fullyKioskAdminApi from './fullyKioskAdminApi.js';
 import { useSettledNumber } from './useSettledNumber.js';
+import { createSerializer } from '@shared-contracts/intent/serialize.mjs';
+import getLogger from '../../../lib/logging/Logger.js';
 import './FullyKioskConsole.scss';
 
 // One console serves both kiosk providers. A device on the DaylightStation
@@ -187,8 +189,11 @@ function DeviceConsole({ deviceId }) {
   const deviceLabel = status?.device?.name || deviceId;
   const brightnessWords = useCallback(() => `${deviceLabel}'s brightness didn't change`, [deviceLabel]);
   const volumeWords = useCallback(() => `${deviceLabel}'s volume didn't change`, [deviceLabel]);
-  const brightness = useSettledNumber({ field: 'brightness', tolerance: 2, wordsFor: brightnessWords });
-  const volume = useSettledNumber({ field: 'volume', tolerance: 2, wordsFor: volumeWords });
+  // One command at a time per device (newest-wins, `serialize.mjs`): brightness and volume share
+  // it, each with its own waiting slot.
+  const deviceSender = useMemo(() => createSerializer({ logger: getLogger().child({ component: 'fully-kiosk-console', deviceId }) }), [deviceId]);
+  const brightness = useSettledNumber({ field: 'brightness', tolerance: 2, wordsFor: brightnessWords, serializer: deviceSender });
+  const volume = useSettledNumber({ field: 'volume', tolerance: 2, wordsFor: volumeWords, serializer: deviceSender });
   const { read: readBrightness } = brightness;
   const { read: readVolume } = volume;
   const [targetUrl, setTargetUrl] = useState('');
@@ -299,9 +304,10 @@ function DeviceConsole({ deviceId }) {
   const applyNumber = useCallback(async (field, action) => {
     setLoadingActions(current => ({ ...current, [action]: true }));
     setActionError('');
+    let outcome = null;
     try {
-      const sent = await field.apply(level => fullyKioskAdminApi.action(deviceId, action, { level }));
-      if (sent) {
+      outcome = await field.apply(level => fullyKioskAdminApi.action(deviceId, action, { level }));
+      if (outcome === 'sent') {
         notifySuccess({ title: 'Command sent', message: humanize(action) });
         await refreshStatus({ quiet: true });
       }
@@ -309,11 +315,14 @@ function DeviceConsole({ deviceId }) {
       setActionError(error.message || 'Command failed');
       notifyFailure({ title: 'Command failed', message: error.message });
     } finally {
-      setLoadingActions(current => {
-        const next = { ...current };
-        delete next[action];
-        return next;
-      });
+      // A superseded apply leaves the loading state to the newer apply still on its way.
+      if (outcome !== 'superseded') {
+        setLoadingActions(current => {
+          const next = { ...current };
+          delete next[action];
+          return next;
+        });
+      }
     }
   }, [deviceId, refreshStatus]);
 

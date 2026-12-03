@@ -240,8 +240,8 @@ describe('Bluetooth in the piano kiosk', () => {
     fetch.mockImplementation(async (url, options) => {
       if (options.method === 'POST' && url.endsWith('/bluetooth/pairing')) {
         requests.push({ path: url.replace('http://localhost:8770', ''), ...options, body: JSON.parse(options.body) });
-        await new Promise((resolve) => { releases.push(resolve); });
-        return { ok: true, json: async () => ({ ok: true, accepted: true }) };
+        const reply = await new Promise((resolve) => { releases.push(resolve); });
+        return { ok: true, json: async () => reply || ({ ok: true, accepted: true }) };
       }
       return base(url, options);
     });
@@ -278,6 +278,34 @@ describe('Bluetooth in the piano kiosk', () => {
     await flush();
     expect(sent('pairing')).toHaveLength(1);
     expect(screen.getByRole('alert')).toHaveTextContent('Too slow to send; try again');
+  });
+
+  it('one bridge: a press on another row waits behind the command in flight, then goes out', async () => {
+    confirmPairing();
+    current.devices = [device({ bond: 'none', type: 'le' })];
+    const releases = holdPairing();
+    await mount();
+    await press('Confirm pairing'); // in flight
+    await press('Connect MIDI'); // another row: waits, is not superseded
+    expect(screen.getByRole('button', { name: 'Connecting MIDI…' })).toBeTruthy();
+    expect(sent('connect')).toHaveLength(0);
+    await act(async () => { releases[0](); });
+    await flush();
+    expect(sent('connect')).toHaveLength(1);
+    expect(logs.info).not.toHaveBeenCalledWith('intent.send.superseded', expect.anything());
+  });
+
+  it('a stale command failing after a newer press on its row does not show its error', async () => {
+    confirmPairing();
+    const releases = holdPairing();
+    await mount();
+    await press('Confirm pairing'); // in flight; it will fail
+    await press('Reject pairing'); // newer intent on the same row
+    await act(async () => { releases[0]({ ok: false, error: 'Pairing refused by device' }); });
+    await flush();
+    expect(screen.queryByText(/Pairing refused by device/)).toBeNull();
+    expect(sent('pairing').map((r) => r.body.accept)).toEqual([true, false]);
+    await act(async () => { releases[1](); });
   });
 
   it('handles supported confirmation, display codes and expired pairing', async () => {

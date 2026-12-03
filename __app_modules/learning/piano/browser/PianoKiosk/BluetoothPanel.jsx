@@ -108,9 +108,10 @@ export default function BluetoothPanel({ onBack }) {
   const session = useRef(null);
   const intents = useRef(null);
   if (!intents.current) intents.current = {}; // intentKey(row, address) -> settle, made on first press
-  // One serializer per intent key (newest-wins sends, `serialize.mjs`): one command in flight;
-  // a press during it replaces any press still waiting, and one that waited over 5 s is dropped.
-  const senders = useRef({});
+  // One serializer for the bridge (newest-wins sends, `serialize.mjs`): one command in flight;
+  // each intent key is a control with one waiting slot, so a press replaces only its own row's
+  // waiting press, rows wait in tap order, and a press that waited over 5 s is dropped.
+  const sender = useRef(null);
   const loggedContradiction = useRef({});
   // A bridge error is pinned on the most recently accepted command's row only when it is new
   // since that accept: the bridge does not clear lastError on every accept (stop scan, unpair,
@@ -204,12 +205,12 @@ export default function BluetoothPanel({ onBack }) {
     setError(null); setRevision((value) => value + 1);
     logger.info('piano.bluetooth.intent-opened', { row, target: action, address: body.address, profile: body.profile });
     if (action === 'scan') scanRequested.current = true;
-    const sender = (senders.current[key] ||= createSerializer({ logger }));
-    // PINs never enter logs or intent state: the log meta names only the row and action.
-    const result = await sender.send(() => {
+    if (!sender.current) sender.current = createSerializer({ logger });
+    // PINs never enter logs or intent state: the log meta names only the key, row and action.
+    const result = await sender.current.send(() => {
       if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       return client.command(action, body, { signal: controller.signal });
-    }, { row, action });
+    }, { key, row, action });
     try {
       if (controller.signal.aborted || result.outcome === 'superseded') return;
       if (result.outcome === 'sent') {
@@ -221,6 +222,12 @@ export default function BluetoothPanel({ onBack }) {
       }
       const failure = result.outcome === 'dropped' ? { message: result.words, code: 'too_slow' } : result.error || {};
       const reason = failure.message || 'Bluetooth action failed.';
+      // A failure for an intent a newer press (or a reading) already replaced is stale: settle
+      // ignores it, and the panel's error line must not show it over the newer intent.
+      if (settle.view().token !== token) {
+        logger.warn('piano.bluetooth.command-failed', { row, action, code: failure.code || 'request_failed', stale: true });
+        return;
+      }
       settle.rejected(token, reason);
       setError(reason);
       logger.warn('piano.bluetooth.command-failed', { row, action, code: failure.code || 'request_failed' });

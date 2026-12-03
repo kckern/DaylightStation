@@ -23,15 +23,20 @@ const isNumber = (v) => v !== null && v !== undefined && v !== '' && Number.isFi
  *
  * `read(actual, startedAt)` takes a status read stamped with the time its request STARTED.
  * `apply(send)` runs the command; `send(level)` resolves when the device took it. Sends go
- * through this field's serializer (`serialize.mjs`, newest wins): one in flight; an apply during
- * it replaces any apply still waiting (resolves false), and one that waited over 5 s is dropped
- * with "Too slow to send; try again" in `words` (resolves false). A refused send throws.
+ * through the DEVICE's serializer (`serialize.mjs`, newest wins), passed in as `serializer` and
+ * shared by every field of one device, with `field` as the control key: one command in flight
+ * for the device; an apply replaces only this field's waiting apply. `apply` resolves to its
+ * outcome: 'sent', 'superseded' (a newer apply of this field carries on), 'dropped' (waited over
+ * 5 s; "Too slow to send; try again" shows in `words`), or null when there is no number. A
+ * refused send throws.
  */
-export function useSettledNumber({ field, tolerance = 0, wordsFor }) {
+export function useSettledNumber({ field, tolerance = 0, wordsFor, serializer }) {
   const settleRef = useRef(null);
   if (!settleRef.current) settleRef.current = createSettle({});
-  const serializerRef = useRef(null);
-  if (!serializerRef.current) serializerRef.current = createSerializer({ logger: logger() });
+  // A field used alone still gets one command at a time.
+  const ownSerializerRef = useRef(null);
+  if (!serializer && !ownSerializerRef.current) ownSerializerRef.current = createSerializer({ logger: logger() });
+  const sender = serializer || ownSerializerRef.current;
   const editedRef = useRef(false);
   const actualRef = useRef(null);
   const adoptedTokenRef = useRef(null);
@@ -78,7 +83,7 @@ export function useSettledNumber({ field, tolerance = 0, wordsFor }) {
   }, []);
 
   const apply = useCallback(async (send) => {
-    if (!isNumber(value)) return false;
+    if (!isNumber(value)) return null;
     const level = Number(value);
     const settle = settleRef.current;
     const token = settle.open(level, {
@@ -91,20 +96,20 @@ export function useSettledNumber({ field, tolerance = 0, wordsFor }) {
     editedRef.current = false;
     logger().info('settled-number.apply', { field, level });
     sync();
-    const result = await serializerRef.current.send(() => send(level), { field, level });
+    const result = await sender.send(() => send(level), { key: field, level });
     if (result.outcome === 'sent') {
       settle.accepted(token, Date.now());
       sync();
-      return true;
+      return 'sent';
     }
-    if (result.outcome === 'superseded') return false; // the newer apply carries on
+    if (result.outcome === 'superseded') return 'superseded'; // the newer apply carries on
     const reason = result.outcome === 'dropped' ? result.words : result.error?.message;
     settle.rejected(token, reason);
     logger().warn('settled-number.rejected', { field, level, outcome: result.outcome, error: reason });
     sync();
     if (result.outcome === 'failed') throw result.error;
-    return false;
-  }, [value, field, tolerance, wordsFor, sync]);
+    return 'dropped';
+  }, [value, field, tolerance, wordsFor, sync, sender]);
 
   return { value, words, pending, edit, read, apply };
 }
