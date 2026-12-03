@@ -196,6 +196,21 @@ describe('DeviceFleetControlService volume governance', () => {
     expect(logger.warn).not.toHaveBeenCalledWith('device.volume.deprecated', expect.anything());
   });
 
+  it('does not emit the route deprecation warning for an in-process caller (Home Line volume hold)', async () => {
+    const device = makeDevice();
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const service = new DeviceFleetControlService({
+      devices: { get: () => device, listDevices: () => [] },
+      configuration: {}, logger,
+    });
+
+    const result = await service.volume('tv', 12, { viaLegacyRoute: false });
+
+    expect(result.kind).toBe('ok');
+    expect(device.applied).toEqual([12]);
+    expect(logger.warn).not.toHaveBeenCalledWith('device.volume.deprecated', expect.anything());
+  });
+
   it('reports the governing ceiling alongside the reading', async () => {
     const boosts = new VolumeBoostService({ clock: fakeClock() });
     const device = makeDevice({ cap: 55, boostMax: 85 });

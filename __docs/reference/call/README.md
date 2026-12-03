@@ -150,13 +150,36 @@ cannot continue into preparation or content loading.
 
 ## TV volume and the caller's mute badge
 
-When a call connects, the TV page reads the screen's own volume
-(`GET api/v1/device/:id/volume`), keeps it as the pre-call level and ducks to 5.
-When the call ends it writes that level back (50 only when the read failed) and
-reads again to confirm, logging `homeline.volume.restored` `{ from, to,
-confirmed }`. The restore waits for an in-flight duck, so a call that ends
-before the duck write lands still returns to the pre-call level
-(`call/volumeDuck.js`).
+The server holds the TV's volume around a call
+(`server/application/CallVolumeHold.mjs`, wired into `CallLeaseService`). The
+TV page does no volume work, so a page that dies mid-call cannot leave the TV
+ducked.
+
+- **Hold.** When the lease goes `active` (both sides `media-verified`) the
+  server reads the TV's level through the device fleet volume service (the one
+  behind `GET /api/v1/device/:id/volume`, so caps and boost windows apply),
+  keeps `{ deviceId, preCallVolume, callId }` and ducks to 5. Logged as
+  `homeline.volume.held` `{ deviceId, callId, preCallVolume, duckLevel, source }`
+  (`source`: `read`, `inherited` or `unknown`). A reconnect that re-verifies
+  media in the same call keeps the first reading.
+- **Restore.** On lease end (hang-up, `participant_stale`) or when the TV has
+  sent no heartbeat for 60 s (`tv_heartbeat_lost`), it writes the pre-call level
+  back (50 only when the pre-call read failed) and reads again to confirm within
+  2. Logged as `homeline.volume.restored` `{ from, to, readLevel, confirmed,
+  reason }`; a write or confirming read that fails logs
+  `homeline.volume.restore_failed` `{ to, readLevel, reason, error }`.
+- **Order.** The restore waits for an in-flight duck, so a call that ends before
+  the duck write lands still returns to the pre-call level; a call released
+  before the duck never ducks at all.
+- **One record per device.** A call that starts while the previous call's
+  restore is in flight waits for it. If that restore did not land, or an older
+  hold was never released, and the TV now reads about 5, the new call inherits
+  the earlier pre-call level rather than taking 5. A release names its call, so
+  a late release of an old call never restores over a newer one.
+- **Page reload.** TV heartbeats (every 5 s) keep the hold; a reloaded page that
+  rejoins and resumes heartbeating within 60 s keeps the TV ducked while the call
+  continues. The lease's own 20 s participant-stale rule still applies: a reload
+  that outlasts it ends the call, and the call end restores the level.
 
 `mute-state` carries `{ audioMuted, videoMuted, seq }`. `seq` is monotonic
 (`Date.now()`-floored, so it also rises across a phone reload). The phone

@@ -167,6 +167,8 @@ import {randomUUID as supervisionCommandId} from 'node:crypto';
 import {createPortalInputLock,createSupervisionRuntime,createDoNowSupervisionAuthority,createEnforcementIncidentNotifier,createShutdownIncidentReporting} from '#composition/modules/supervision.mjs';
 import {AccessDenied} from '../../__app_modules/household/supervision/server/index.mjs';
 import { KioskFrictionTracker } from '#apps/devices/services/KioskFrictionTracker.mjs';
+import { DeviceFleetControlService } from '#apps/devices/services/DeviceFleetControlService.mjs';
+import { getVolumeBoostService } from '#composition/modules/volumeBoost.mjs';
 
 // AI router import
 import { createAIRouter } from "./4_api/v1/routers/ai.mjs";
@@ -2896,7 +2898,13 @@ export async function createApp({ server, logger, configPaths, configExists, ena
     logger: rootLogger.child({ module: 'wake-and-load' })
   });
 
-  callLeaseService = createHomelineLease({ deviceService: deviceServices.deviceService, wakeAndLoadService, logger: rootLogger.child({ module: 'homeline-lease' }), clock: { now: () => Date.now() }, scheduler: new NodeApplicationScheduler() });
+  // The TV volume around a call is held here, through the same fleet volume
+  // service (cap + shared boost window) as /api/v1/device/:id/volume.
+  const homelineVolumeService = new DeviceFleetControlService({
+    devices: deviceServices.deviceService, configuration: null, callControl: null,
+    volumeBoosts: getVolumeBoostService(), logger: rootLogger.child({ module: 'homeline-volume' }),
+  });
+  callLeaseService = createHomelineLease({ deviceService: deviceServices.deviceService, wakeAndLoadService, volumeService: homelineVolumeService, logger: rootLogger.child({ module: 'homeline-lease' }), clock: { now: () => Date.now() }, scheduler: new NodeApplicationScheduler() });
   setCallLeaseAuthority(callLeaseService);
 
   // ==========================================================================

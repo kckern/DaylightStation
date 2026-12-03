@@ -73,7 +73,12 @@ export class DeviceFleetControlService {
       : { ceiling: cap, source: 'cap' };
   }
 
-  async volume(deviceId, level) {
+  /**
+   * Set the hardware level under the cap. `viaLegacyRoute: false` marks an
+   * in-process caller (the Home Line volume hold), which is not the deprecated
+   * route and must not log as one.
+   */
+  async volume(deviceId, level, { viaLegacyRoute = true } = {}) {
     const device = this.#devices.get(deviceId); if (!device) return { kind: 'not_found' };
     if (!device.hasCapability('volume')) return { kind: 'unsupported' };
 
@@ -81,8 +86,10 @@ export class DeviceFleetControlService {
     // whether anything happens at all. Emitted first, it was the only volume
     // event an unsupported device produced — which read as "the volume was set,
     // via a legacy path" when in fact nothing was.
-    this.#logger.warn?.('device.volume.deprecated', { deviceId,
-      note: 'Use PUT /api/v1/device/:id/session/volume instead' });
+    if (viaLegacyRoute) {
+      this.#logger.warn?.('device.volume.deprecated', { deviceId,
+        note: 'Use PUT /api/v1/device/:id/session/volume instead' });
+    }
 
     const { ceiling, source, until } = this.#volumeCeiling(deviceId, device);
     const requested = level;

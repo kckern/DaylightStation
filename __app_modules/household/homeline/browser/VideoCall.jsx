@@ -8,7 +8,6 @@ import { useNativeAudioBridge } from "../../../../frontend/src/modules/Input/hoo
 import { useWebRTCPeer } from "../../../../frontend/src/modules/Input/hooks/useWebRTCPeer.js";
 import { useCallSignaling } from "./call/useCallSignaling.js";
 import { createMuteStateKeeper } from "./call/muteSeq.js";
-import { createVolumeDuck } from "./call/volumeDuck.js";
 import { useMediaHealth } from "../../../../frontend/src/modules/Input/hooks/useMediaHealth.js";
 import getLogger from "../../../../frontend/src/lib/logging/Logger.js";
 import "./VideoCall.scss";
@@ -211,25 +210,10 @@ function DeviceVideoCall({ deviceId, clear, inputConfig, configError }) {
     return () => clearInterval(interval);
   }, [peerConnected]);
 
-  // Volume ducking — read the TV's own level, duck to 5 on connect, put that
-  // same level back on disconnect (50 only if the read failed). The duck holds
-  // the pre-call level in a ref so the restore never guesses.
-  // One duck per call session, not per connection edge: a connect/disconnect/
-  // connect blip must not read the already-ducked 5 as the pre-call level.
-  const volumeDuckRef = useRef(null);
-  const duckCallId = callSession?.callId ?? null;
-  useEffect(() => {
-    if (!duckCallId) return;
-    const duck = createVolumeDuck({ api: DaylightAPI, deviceId, logger });
-    volumeDuckRef.current = duck;
-    return () => {
-      if (volumeDuckRef.current === duck) volumeDuckRef.current = null;
-      void duck.restore(); // no-op if the call never connected
-    };
-  }, [duckCallId, deviceId, logger]);
-  useEffect(() => {
-    if (peerConnected) void volumeDuckRef.current?.duck();
-  }, [peerConnected, duckCallId]);
+  // Volume ducking is the server's job: it reads the TV's level when the call
+  // goes active, ducks to 5 and puts the level back on call end or when this
+  // page stops heartbeating for 60 s (CallVolumeHold). The page does neither,
+  // so a page that dies mid-call can no longer leave the TV at 5.
 
   // AEC reference signal — tap remote audio and feed to main-thread AEC.
   //

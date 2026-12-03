@@ -45,10 +45,10 @@ const publicLease = lease => ({
 });
 
 export class CallLeaseService {
-  #devices; #wake; #logger; #clock; #scheduler; #identityIssuer;
+  #devices; #wake; #logger; #clock; #scheduler; #identityIssuer; #volumeHold;
   #byCall = new Map(); #byDevice = new Map(); #credentials = new Map(); #restoring = new Map();
 
-  constructor({ deviceService, wakeAndLoadService, logger = console, clock, scheduler, identityIssuer } = {}) {
+  constructor({ deviceService, wakeAndLoadService, logger = console, clock, scheduler, identityIssuer, volumeHold = null } = {}) {
     if (!clock?.now || !scheduler?.after || !scheduler?.wait || !identityIssuer?.newCallId
       || !identityIssuer?.newDispatchId || !identityIssuer?.newTvPeerId || !identityIssuer?.newCredential) {
       throw new Error('CallLeaseService requires clock, scheduler, and identityIssuer');
@@ -59,6 +59,8 @@ export class CallLeaseService {
     this.#clock = clock;
     this.#scheduler = scheduler;
     this.#identityIssuer = identityIssuer;
+    // Optional: the TV volume held around the call (CallVolumeHold).
+    this.#volumeHold = volumeHold;
   }
 
   async reserve({ deviceId, attemptId, phonePeerId, callerId }) {
@@ -255,6 +257,7 @@ export class CallLeaseService {
     this.#revokeLease(lease);
     this.#byDevice.delete(lease.deviceId);
     this.#restoring.set(lease.deviceId, lease);
+    this.#releaseVolume(lease, reason);
     const pending = lease.operation;
     lease.endPromise = (async () => {
       if (pending) await pending.catch(() => {});
@@ -324,6 +327,9 @@ export class CallLeaseService {
     lease.sequence.set(key, sequence);
     lease.participants.set(message.role, { clientId, peerId: message.peerId, lastSeenAt: this.#clock.now() });
     if (message.type === 'heartbeat') this.#refreshActiveState(lease);
+    if (message.role === 'tv' && message.type === 'heartbeat') {
+      this.#volumeHold?.heartbeat({ deviceId: lease.deviceId, callId: lease.callId });
+    }
     if (message.type === 'ready') lease.signals.phoneReady = true;
     if (message.type === 'waiting') lease.signals.tvWaiting = true;
     if (message.type === 'offer') {
@@ -343,6 +349,9 @@ export class CallLeaseService {
       if (lease.signals.mediaVerified.size === 2) {
         lease.phase = 'active'; lease.state = 'active'; lease.wasActive = true;
         lease.timer?.(); this.#armParticipantStale(lease);
+        // Duck the TV once both ends hear each other. Idempotent per call, so a
+        // reconnect that re-verifies media keeps the first pre-call reading.
+        void this.#volumeHold?.hold({ deviceId: lease.deviceId, callId: lease.callId });
       }
     }
     if (!['candidate', 'heartbeat'].includes(message.type)) {
@@ -417,6 +426,7 @@ export class CallLeaseService {
     lease.state = 'expired'; this.#byDevice.delete(lease.deviceId); this.#revokeLease(lease);
     this.#restoring.set(lease.deviceId, lease);
     this.#event('lease.expired', lease, { outcome: 'expired' });
+    this.#releaseVolume(lease, 'expired');
     const pending = lease.operation;
     void (pending ? pending.catch(() => {}) : Promise.resolve()).then(() => this.#restoreOnce(lease)).then(result => {
       lease.restoration = result;
@@ -448,6 +458,7 @@ export class CallLeaseService {
       lease.state = 'expired'; lease.phase = 'ended'; this.#byDevice.delete(lease.deviceId); this.#revokeLease(lease);
       this.#restoring.set(lease.deviceId, lease);
       this.#event('lease.participant-stale', lease, { outcome: 'expired' });
+      this.#releaseVolume(lease, 'participant_stale');
       void this.#restoreOnce(lease).then(result => {
         lease.restoration = result;
         this.#event('device.restored', lease, { outcome: result.outcome, reason: result.reason });
@@ -493,6 +504,9 @@ export class CallLeaseService {
     lease.restorationPromise = promise;
     this.#restoring.set(lease.deviceId, promise);
     return promise;
+  }
+  #releaseVolume(lease, reason) {
+    void this.#volumeHold?.release({ deviceId: lease.deviceId, callId: lease.callId, reason });
   }
   #event(name, lease, extra = {}) {
     const previousState = lease.lastLoggedState ?? null;

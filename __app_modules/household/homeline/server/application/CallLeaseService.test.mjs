@@ -356,6 +356,58 @@ describe('CallLeaseService', () => {
     expect(service.hasActive('tv')).toBe(false);
   });
 
+  it('holds the TV volume when the call goes active, feeds TV heartbeats, and releases on end', async () => {
+    const volumeHold = { hold: vi.fn(async () => {}), heartbeat: vi.fn(), release: vi.fn(async () => {}) };
+    const service = new CallLeaseService({
+      deviceService: { get: () => device({ getState: vi.fn(async () => ({ power: { state: 'on' } })) }) },
+      wakeAndLoadService: { execute: vi.fn() }, logger: { info() {}, warn() {} }, volumeHold, ...testPorts(),
+    });
+    const { body } = await service.reserve({ deviceId: 'tv', attemptId: 'a1', phonePeerId: 'p1', callerId: 'u1' });
+    const joined = service.joinActive({ deviceId: 'tv', declaredDeviceId: 'tv', isLocal: true }).body;
+    service.authorize({ clientId: 'p', topic: body.topic, credential: body.phoneCredential, role: 'phone', peerId: 'p1' });
+    service.authorize({ clientId: 't', topic: body.topic, credential: joined.tvCredential, role: 'tv', peerId: joined.tvPeerId });
+    const send = (clientId, role, peerId, type, sequence) => service.validateSignal(clientId, {
+      topic: body.topic, callId: body.callId, attemptId: 'a1', role, peerId, revision: 0, sequence, type, payload: {},
+    });
+    send('t', 'tv', joined.tvPeerId, 'waiting', 0); send('p', 'phone', 'p1', 'offer', 0);
+    send('t', 'tv', joined.tvPeerId, 'answer', 1); send('p', 'phone', 'p1', 'media-verified', 1);
+    expect(volumeHold.hold).not.toHaveBeenCalled();
+    send('t', 'tv', joined.tvPeerId, 'media-verified', 2);
+    expect(volumeHold.hold).toHaveBeenCalledWith({ deviceId: 'tv', callId: body.callId });
+    volumeHold.heartbeat.mockClear();
+    send('p', 'phone', 'p1', 'heartbeat', 2);
+    expect(volumeHold.heartbeat).not.toHaveBeenCalled();
+    send('t', 'tv', joined.tvPeerId, 'heartbeat', 3);
+    expect(volumeHold.heartbeat).toHaveBeenCalledWith({ deviceId: 'tv', callId: body.callId });
+    await service.end(body.callId, 'u1', 'hangup');
+    expect(volumeHold.release).toHaveBeenCalledWith({ deviceId: 'tv', callId: body.callId, reason: 'hangup' });
+  });
+
+  it('releases the held volume when the lease goes participant-stale', async () => {
+    let now = 1_000;
+    const scheduled = [];
+    const volumeHold = { hold: vi.fn(async () => {}), heartbeat: vi.fn(), release: vi.fn(async () => {}) };
+    const service = new CallLeaseService({
+      deviceService: { get: () => device({ getState: vi.fn(async () => ({ power: { state: 'on' } })) }) },
+      wakeAndLoadService: { execute: vi.fn() }, logger: { info() {}, warn() {} }, volumeHold, ...testPorts({ now: () => now,
+        after: (delay, fn) => { const timer = { fn, delay, unref() {} }; scheduled.push(timer); return () => {}; } }),
+    });
+    const { body } = await service.reserve({ deviceId: 'tv', attemptId: 'a1', phonePeerId: 'p1', callerId: 'u1' });
+    const joined = service.joinActive({ deviceId: 'tv', declaredDeviceId: 'tv', isLocal: true }).body;
+    service.authorize({ clientId: 'p', topic: body.topic, credential: body.phoneCredential, role: 'phone', peerId: 'p1' });
+    service.authorize({ clientId: 't', topic: body.topic, credential: joined.tvCredential, role: 'tv', peerId: joined.tvPeerId });
+    const send = (clientId, role, peerId, type, sequence) => service.validateSignal(clientId, {
+      topic: body.topic, callId: body.callId, attemptId: 'a1', role, peerId, revision: 0, sequence, type, payload: {},
+    });
+    send('t', 'tv', joined.tvPeerId, 'waiting', 0); send('p', 'phone', 'p1', 'offer', 0);
+    send('t', 'tv', joined.tvPeerId, 'answer', 1); send('p', 'phone', 'p1', 'media-verified', 1);
+    send('t', 'tv', joined.tvPeerId, 'media-verified', 2);
+    now += 20_001;
+    scheduled.findLast(timer => timer.delay === 20_000).fn();
+    await Promise.resolve();
+    expect(volumeHold.release).toHaveBeenCalledWith({ deviceId: 'tv', callId: body.callId, reason: 'participant_stale' });
+  });
+
   it('completes the mocked lease, wake, two-peer media, and restoration lifecycle', async () => {
     const { service, dev } = make();
     const { body } = await service.reserve({ deviceId: 'tv', attemptId: 'a1', phonePeerId: 'p1', callerId: 'u1' });
