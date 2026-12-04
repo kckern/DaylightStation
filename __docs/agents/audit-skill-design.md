@@ -192,7 +192,7 @@ These were in baseline but no longer detected.
 ### File Structure
 
 ```
-cli/audit/
+tools/cli/audit/
 ├── index.mjs          # Main scanner entry point
 ├── utils.mjs          # File discovery, annotation checking
 ├── baseline.mjs       # Baseline YAML read/write
@@ -214,11 +214,11 @@ ops:docs/_wip/audits/baseline.yml  # Violation tracking
 
 ```bash
 # Direct CLI usage
-node cli/audit/index.mjs                    # Full backend
-node cli/audit/index.mjs fitness            # Single domain
-node cli/audit/index.mjs 1_domains          # Entire layer
-node cli/audit/index.mjs --changed          # Changed files only
-node cli/audit/index.mjs --json             # JSON output
+node tools/cli/audit/index.mjs                    # Full backend
+node tools/cli/audit/index.mjs fitness            # Single domain
+node tools/cli/audit/index.mjs 1_domains          # Entire layer
+node tools/cli/audit/index.mjs --changed          # Changed files only
+node tools/cli/audit/index.mjs --json             # JSON output
 ```
 
 ---

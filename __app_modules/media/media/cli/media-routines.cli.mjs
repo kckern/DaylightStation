@@ -9,9 +9,9 @@
 // on a machine that can read the HA config after changing an automation.
 //
 // Usage:
-//   node cli/media-routines.cli.mjs list  --dir <HA _includes dir>
-//   node cli/media-routines.cli.mjs push  --dir <HA _includes dir> [--url http://localhost:3111]
-//   node cli/media-routines.cli.mjs show  [--url http://localhost:3111]     # what the app has now
+//   node tools/cli/media-routines.cli.mjs list  --dir <HA _includes dir>
+//   node tools/cli/media-routines.cli.mjs push  --dir <HA _includes dir> [--url http://localhost:3111]
+//   node tools/cli/media-routines.cli.mjs show  [--url http://localhost:3111]     # what the app has now
 //
 // --dir defaults to $HA_INCLUDES_DIR; --url to $DAYLIGHT_URL, then http://localhost:3111.
 // Exit code 1 when nothing could be read or the app refused the import.

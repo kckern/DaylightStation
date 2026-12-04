@@ -7,7 +7,7 @@
 // and both had drifted: Jest could not load the vitest files that had landed
 // in them, and tests/integrated walked only five of its seven folders (api/ and
 // lifeplan/ were run by nothing). The files are vitest now, so one harness
-// walks both trees whole. The unit gate (scripts/gate-vitest.mjs) leaves these
+// walks both trees whole. The unit gate (tools/scripts/gate-vitest.mjs) leaves these
 // trees out because only this harness sets DAYLIGHT_DATA_PATH to the demo.
 //
 // Usage:

@@ -136,7 +136,7 @@ function writeQuizSource(argv, io, sourceRoot, source, extraNextLine = '') {
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text, 'utf8');
-  io.stdout.write(`wrote ${file}\nnext: node cli/school.mjs docs publish ${path.relative(sourceRoot, file)}\n${extraNextLine}`);
+  io.stdout.write(`wrote ${file}\nnext: node tools/cli/school.mjs docs publish ${path.relative(sourceRoot, file)}\n${extraNextLine}`);
   return 0;
 }
 

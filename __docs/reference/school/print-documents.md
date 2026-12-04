@@ -364,7 +364,7 @@ For safe proofing without issuing an enrollment, use the same composition core
 from the CLI:
 
 ```sh
-node cli/school.mjs worksheet compose \
+node tools/cli/school.mjs worksheet compose \
   --lesson science/molecules-ted-gray/molecules-ch01-house-built-of-elements \
   --lesson science/molecules-ted-gray/molecules-ch02-power-of-names \
   --profile upper --seed friday --out /tmp/friday.pdf
@@ -967,7 +967,7 @@ record — recover with `release-card`. Accepted at household scale.
 
 ## 7. The CLI
 
-`node cli/school.mjs docs` (`npm run school:docs`):
+`node tools/cli/school.mjs docs` (`npm run school:docs`):
 
 - `validate <file|dir>` — parse + validate, render-free, sub-second (the AI
   repair loop's inner step).
@@ -1040,7 +1040,7 @@ record — recover with `release-card`. Accepted at household scale.
   rev resolves to the LATEST revision, which would turn every orphan into a
   false pass.
 
-`node cli/barcode-scan-sim.cli.mjs proof <learnerId> <courseId> --out <directory>`
+`node tools/cli/barcode-scan-sim.cli.mjs proof <learnerId> <courseId> --out <directory>`
 is the file-only lifecycle proof (formerly `school.mjs sim`,
 generalized and folded into this file — see that CLI's own header comment). It
 builds the learner's real agenda, scans the agenda QR, issues and renders the
@@ -1222,7 +1222,7 @@ day bonus.
 
 ### Card-ladder quizzes
 
-`node cli/school.mjs card-ladder quiz --deck <deckId|slug>` writes a
+`node tools/cli/school.mjs card-ladder quiz --deck <deckId|slug>` writes a
 `school.document-source/v1` quiz for a lexicon deck at
 `content/school/learning-catalog/documents/<deckId>-quiz.yml`: one `question`
 per word with `itemId: <wordId>`, answer + three authored decoys, alternating
@@ -1782,7 +1782,7 @@ Known, accepted limits (each was reviewed, not overlooked):
 | PDF rendering | `__backend/src/1_rendering/school/documents/` — workbook theme, measure/place, draw, furniture |
 | API | `__backend/src/4_api/v1/routers/school.mjs` → `GET /api/v1/school/print/*` (proof renders + card lookup) and `POST /api/v1/school/print/render` (card-minting renders) |
 | Scan wiring | `__backend/src/5_composition/modules/schoolPrintScanConsumer.mjs` |
-| CLI | `cli/school.mjs docs` |
+| CLI | `tools/cli/school.mjs docs` |
 | Content (sources) | `data/content/school/catalog/documents/` — hand-authored, by taxonomy path (CLI: `--source-root`) |
 | Content (artifacts) | `data/content/school/print-documents/` — `published/`, `derived-banks/`, `allocations/` only (CLI: `--content-root`) |
 | Evidence | `data/users/{id}/apps/school/attempts/` (shared with the on-screen engine) |

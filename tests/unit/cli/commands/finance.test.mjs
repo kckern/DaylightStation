@@ -13,7 +13,7 @@ function makeBuffers() {
   return { stdout, stderr };
 }
 
-describe('cli/commands/finance', () => {
+describe('tools/cli/commands/finance', () => {
   describe('accounts action', () => {
     it('emits JSON with accounts array and a total balance', async () => {
       const { stdout, stderr } = makeBuffers();

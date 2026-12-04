@@ -23,10 +23,10 @@ persistent home preference (`dd lockdown owner resume`), which survives reboots.
 
 | Placeholder | Meaning |
 |---|---|
-| `dd` | `node cli/daylight-device.cli.mjs portal` |
-| `acc` | `node cli/daylight-acceptance.cli.mjs portal` |
+| `dd` | `node tools/cli/daylight-device.cli.mjs portal` |
+| `acc` | `node tools/cli/daylight-acceptance.cli.mjs portal` |
 | `pkctl` | `node _extensions/portal-keys/pkctl.mjs`, pointed at the Portal |
-| `fkb` | `node cli/fkb.cli.mjs`, pointed at the Portal |
+| `fkb` | `node tools/cli/fkb.cli.mjs`, pointed at the Portal |
 | `<serial>` | `{device-address}:5555`; `<usb-serial>` is the cable's serial from `adb devices` |
 | `{log-store-url}` | the log store's base URL (`CLAUDE.local.md`) |
 | `{laptop-address}:{port}` | this machine's LAN address and a free port, for `--serve-bad-payload` |

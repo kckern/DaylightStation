@@ -921,7 +921,7 @@ supplier is an adapter.
 | API | `__backend/src/4_api/v1/routers/sentenceLadder.mjs` → `/api/v1/school/sentence-ladder` (`/language` is deprecated) |
 | Frontend (sentence-ladder pedagogy) | `frontend/src/modules/School/Programs/SentenceLadder/` |
 | Legacy dump reader | `__backend/src/1_adapters/glossika/LegacyDumpReader.mjs` |
-| Ingest CLI | `cli/glossika.cli.mjs` (`import-db` is authoritative) |
+| Ingest CLI | `tools/cli/glossika.cli.mjs` (`import-db` is authoritative) |
 | Corpus | `data/content/school/language/{corpusId}.yml` |
 | Per-user | `data/users/{id}/apps/school/language/{corpusId}/` (progress + append-only log) |
 | Media | `media/school/language/{corpusId}/` (audio + per-user recordings) |
@@ -1083,7 +1083,7 @@ card.
 
 Published `school.course/v2` packages require `poster: poster.jpg`. The asset
 must be a contained JPEG; runtime never reads the source PDF/EPUB. Use
-`node scripts/school/build-course-posters.mjs` to normalize the published
+`node tools/scripts/school/build-course-posters.mjs` to normalize the published
 catalog to 1200×1800 sRGB artwork.
 
 The poster BYTES live in the media tree, at
@@ -1423,7 +1423,7 @@ other `recorded:false` outcome, none of which fire anything (see
 `variety=hand` for on-page bubbles) is the surface — and
 `GET /print/<7-digit card id>` alone reproduces the sheet that card was
 printed for;
-`cli/school.mjs docs` covers validate/publish/render/release-card.
+`tools/cli/school.mjs docs` covers validate/publish/render/release-card.
 Sources live at `data/content/school/catalog/documents/` under hierarchical
 taxonomy ids (`subject/course/slug`) — the authored document *class*, on the
 same catalog shelf as the `school.learning-document/v1` files;
@@ -2605,7 +2605,7 @@ did.
 | API | `GET /api/v1/school/report-card`, `GET /report-card/frozen`, `POST /report-card/close`, `GET /teacher/today`, `GET /periods`, `GET /review/learner/:learnerId` (`__backend/src/4_api/v1/routers/school.mjs`) |
 | Frontend | `frontend/src/modules/School/report/useTeacherToday.js`, `ReportPanel.jsx` (Today strip) |
 | Frontend | `frontend/src/modules/School/home/useLearnerFeedback.js`, `useLearnerStanding.js`, `StudentPanel.jsx` |
-| CLI | `cli/school.mjs certify` — `--strict-concepts` |
+| CLI | `tools/cli/school.mjs certify` — `--strict-concepts` |
 | Content | `data/content/school/concepts.yml` — the concept label registry |
 | Config | `data/household/school/school.yml` → `progress.academicPeriods` |
 
@@ -3074,7 +3074,7 @@ links its spec.
 - **`\fbox` switches TeX to text mode**, where `\phantom` is invalid — use
   `\enclose{box}{\phantom{X}}` for a fill-in blank. Schema validation cannot
   catch this class of error; only the catalog's `--render-probe` can, which is
-  why it exists. Run `node cli/school.mjs catalog validate --render-probe`
+  why it exists. Run `node tools/cli/school.mjs catalog validate --render-probe`
   before promoting authored curriculum.
 - **Never build a MathJax document without filtering out the `noundefined`
   package.** With it (the default in `AllPackages`), an undefined control
@@ -3109,6 +3109,6 @@ Academic `stage` is derived from paper/card evidence; `access: { allowed, reason
 
 The card screen refetches assessment truth after learner/unit-scoped `assessment-changed` notifications on the `school` channel, item changes, focus, visibility restoration, and reconnect. Live card-day completion emits `school.card-ladder.day-complete` only after the durable transition; the completion bridge recomputes immediately and State Gates retain polling as recovery.
 
-Korean choice repairs use `cli/korean-course-repair.cli.mjs --base <content-base> --out <staging>` to preview and `--apply` to activate checked immutable document revisions and compatible unit pins. Existing issued worksheets retain their original revision, allocation, and answer key; new unissued attempts use compatible current forms. The normal course installer remains append-only.
+Korean choice repairs use `tools/cli/korean-course-repair.cli.mjs --base <content-base> --out <staging>` to preview and `--apply` to activate checked immutable document revisions and compatible unit pins. Existing issued worksheets retain their original revision, allocation, and answer key; new unissued attempts use compatible current forms. The normal course installer remains append-only.
 
 `school ops course-outcome-recover SESSION --teacher ID [--apply]` previews or applies narrow recovery of an erroneous `course_questions_unresolved` outcome. Recovery requires original and current cumulative completion, valid grading/gates, and eligible session evidence; it reuses normal settlement and reward identity without physically printing during repair.

@@ -4,7 +4,7 @@ import YAML from 'yaml';
 import { promises as fs } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { YamlCharadesClueHistory } from "../server/adapters/persistence/YamlCharadesClueHistory.mjs";
-import { runCli } from "../../../../cli/charades-history.cli.mjs";
+import { runCli } from "../../../../tools/cli/charades-history.cli.mjs";
 
 const roots = [];
 const SESSION = 'game:canonical';

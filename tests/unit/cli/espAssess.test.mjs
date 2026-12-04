@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { assessFoodScale } from '../../../cli/esp.cli.mjs';
+import { assessFoodScale } from '../../../tools/cli/esp.cli.mjs';
 
 /** A relay with everything healthy; override per test. */
 const status = (over = {}) => ({

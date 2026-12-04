@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {migrateSupervisionPolicy} from '../../../../scripts/migrate-supervision-policy.mjs';
+import {migrateSupervisionPolicy} from '../../../../tools/scripts/migrate-supervision-policy.mjs';
 import {INSTALLED_STATE_GATES_POLICY} from '../../../../__backend/src/5_composition/modules/installedStateGatesPolicy.mjs';
 import {stateGatesFixture} from '../../../_fixtures/supervision/stateGates.mjs';
 import {StateGatesSupervisionPort} from '../../../../__app_modules/household/supervision/server/adapters/StateGatesSupervisionPort.mjs';

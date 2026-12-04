@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { parseArgv } from '../../../cli/_argv.mjs';
+import { parseArgv } from '../../../tools/cli/_argv.mjs';
 
 describe('parseArgv', () => {
   it('returns help=true for empty argv', () => {

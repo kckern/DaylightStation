@@ -630,7 +630,7 @@ public class BridgeCore {
      * Fire-and-forget by nature — the MDG-400 has no read-back — so the honest return
      * value is "did we hand it to the port", not "did the piano act on it". Confirm
      * delivery at the far end with the JamCorder's `ble.in` counter
-     * (cli/piano-midi-e2e.cli.mjs), which is outside this process's control.
+     * (tools/cli/piano-midi-e2e.cli.mjs), which is outside this process's control.
      */
     public synchronized boolean sendMidi(byte[] bytes) {
         if (bytes == null || bytes.length == 0) return false;

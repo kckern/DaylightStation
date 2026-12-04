@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-const load = () => import('../../../scripts/setup-owner-dependencies.mjs');
+const load = () => import('../../../tools/scripts/setup-owner-dependencies.mjs');
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'owner-dependencies-'));
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));

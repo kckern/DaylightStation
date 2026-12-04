@@ -4,7 +4,7 @@
 // Detects scripture references in free text, resolves them through the physical
 // page index, and reports the page (or page span) a student should open to.
 //
-// Usage: node cli/bible-lesson-pages.mjs "Today we're studying Mark 3:15 and Psalm 23."
+// Usage: node tools/cli/bible-lesson-pages.mjs "Today we're studying Mark 3:15 and Psalm 23."
 
 import fs from 'node:fs';
 import yaml from 'js-yaml';

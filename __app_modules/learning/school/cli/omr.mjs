@@ -26,11 +26,11 @@
  * disagrees with production exactly when you most need to trust it.
  *
  * Usage:
- *   node cli/school.mjs omr                       # rebuild (default, back-compat)
- *   node cli/school.mjs omr rebuild [--data-dir DIR]
+ *   node tools/cli/school.mjs omr                       # rebuild (default, back-compat)
+ *   node tools/cli/school.mjs omr rebuild [--data-dir DIR]
  *
- *   node cli/school.mjs omr replay --hex <frame-hex>   [--apply]
- *   node cli/school.mjs omr replay --marks 1056,1536,… [--apply]
+ *   node tools/cli/school.mjs omr replay --hex <frame-hex>   [--apply]
+ *   node tools/cli/school.mjs omr replay --marks 1056,1536,… [--apply]
  *     --hex        a raw frame exactly as /recent reports it (2 bytes/column)
  *     --marks      already-decoded 12-bit column masks, comma separated
  *     --reader     reader id (default: the first in the household SSOT)

@@ -3,7 +3,7 @@
  * `school booklog migrate` — convert one learner's reading shelf to
  * `school.book-log/v2`, and refuse to unless the conversion measures the same.
  *
- *   node cli/school.mjs booklog migrate <learnerId> [--data-dir <path>]
+ *   node tools/cli/school.mjs booklog migrate <learnerId> [--data-dir <path>]
  *                                       [--timezone <tz>] [--apply]
  *
  * ## DRY RUN BY DEFAULT, ONE LEARNER AT A TIME
@@ -207,7 +207,7 @@ export function runMigration({
 const HELP = `school booklog — the reading shelf's storage
 
 Usage:
-  node cli/school.mjs booklog migrate <learnerId> [--data-dir <path>] [--timezone <tz>] [--apply]
+  node tools/cli/school.mjs booklog migrate <learnerId> [--data-dir <path>] [--timezone <tz>] [--apply]
 
 Converts one learner's shelf from the v1 item shape to ${SCHEMA}.
 DRY RUN by default: prints what would change and verifies it, writing nothing.

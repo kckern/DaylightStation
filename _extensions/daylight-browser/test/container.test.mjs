@@ -30,7 +30,7 @@ test('production overlay durably joins the authoritative daylightstation service
   let config;
   try {
     config = JSON.parse(execFileSync('docker', ['compose',
-      '-f', base, '-f', 'docker/daylight-browser.compose.yaml',
+      '-f', base, '-f', 'tools/docker/daylight-browser.compose.yaml',
       'config', '--format', 'json'], { cwd: root, encoding: 'utf8' }));
   } finally {
     rmSync(outside, { recursive: true, force: true });

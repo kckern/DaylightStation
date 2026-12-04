@@ -8,7 +8,7 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgv } from "../../../../cli/_argv.mjs";
+import { parseArgv } from "../../../../tools/cli/_argv.mjs";
 import {
   ValidateSchoolCalcPublication,
 } from "../server/application/schoolcalc/index.mjs";

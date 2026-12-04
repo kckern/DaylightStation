@@ -486,7 +486,7 @@ correction still moves the whole stint.
 
 ### Retroactive heal (saved sessions)
 
-`node cli/fitness.cli.mjs session heal <date> <sessionId> [--apply]` and
+`node tools/cli/fitness.cli.mjs session heal <date> <sessionId> [--apply]` and
 `… session heal --sweep [--since=Nd] [--apply]` re-reconcile saved YAML with the
 backend `SessionIdentityHealer` (dry run by default). It:
 

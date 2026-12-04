@@ -185,7 +185,7 @@ recognizing a new instance quickly rather than diagnosing from zero:
   quiz minting a *new* session id and splitting one child's answers across
   two records, an append failure leaving a gap that makes every future resume
   attempt refuse and loop until a TTL clears it. **The sanctioned repair is
-  `node cli/school.mjs ops abandon <sessionId> --reason "..." --apply`** —
+  `node tools/cli/school.mjs ops abandon <sessionId> --reason "..." --apply`** —
   never edit or delete session events directly; see
   [`operations.md`](../../reference/school/operations.md).
 - **Mode/attribution confusion.** Keeping "someone else is using this" as a

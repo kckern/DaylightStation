@@ -9,7 +9,7 @@ import {
   EXIT_USAGE,
   EXIT_CONFIG,
   EXIT_BACKEND,
-} from '../../../cli/_output.mjs';
+} from '../../../tools/cli/_output.mjs';
 
 function makeBuffer() {
   const chunks = [];

@@ -7,9 +7,9 @@
  * so the feed adapter can serve chapters without per-request downloads.
  *
  * Usage:
- *   node cli/prefetch-abs-ebooks.mjs              # prefetch uncached
- *   node cli/prefetch-abs-ebooks.mjs --force       # rebuild all
- *   node cli/prefetch-abs-ebooks.mjs --dry-run     # show what would be fetched
+ *   node tools/cli/prefetch-abs-ebooks.mjs              # prefetch uncached
+ *   node tools/cli/prefetch-abs-ebooks.mjs --force       # rebuild all
+ *   node tools/cli/prefetch-abs-ebooks.mjs --dry-run     # show what would be fetched
  */
 
 import path from 'path';

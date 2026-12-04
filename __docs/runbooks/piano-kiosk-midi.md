@@ -18,7 +18,7 @@ waits for the MDG-400 to echo it. The piano is the only witness downstream of ev
 component that can lie.
 
 ```bash
-node cli/piano-midi-e2e.cli.mjs        # reads the loopback verdict; exit 0 = healthy
+node tools/cli/piano-midi-e2e.cli.mjs        # reads the loopback verdict; exit 0 = healthy
 curl -s http://{tablet}:8770/loopback  # the raw verdict
 ```
 
@@ -41,7 +41,7 @@ check. Use the echo.
 | 2 | JamCorder routing | `curl -s http://{jamcorder}/api/midi-io/settings/get` | `bleToDin: true`, `bleToUsb: true`, `filtering: false` |
 | 3 | Tablet↔JamCorder BLE up | `curl -s http://{tablet}:8770/status` | `ble.state: CONNECTED` |
 | 4 | **The piano echoes** | `curl -s http://{tablet}:8770/loopback` | `outVerified: true` |
-| 5 | Far-end receipt climbs | `node cli/piano-midi-e2e.cli.mjs --send` | `ble.in` **delta** > 0 |
+| 5 | Far-end receipt climbs | `node tools/cli/piano-midi-e2e.cli.mjs --send` | `ble.in` **delta** > 0 |
 
 Checks 1–3 were green during every outage so far. They are necessary, never
 sufficient.
@@ -194,10 +194,10 @@ melodic Program Change, and three notes. It is dry-run by default; `--send` is
 required for live output:
 
 ```bash
-node cli/piano-midi-smoke.cli.mjs              # inspect the exact sequence
-PB_HOST={tablet}:8770 node cli/piano-midi-smoke.cli.mjs --send
+node tools/cli/piano-midi-smoke.cli.mjs              # inspect the exact sequence
+PB_HOST={tablet}:8770 node tools/cli/piano-midi-smoke.cli.mjs --send
 # very short (~2–3 s) pilot:
-PB_HOST={tablet}:8770 node cli/piano-midi-smoke.cli.mjs --mini --send
+PB_HOST={tablet}:8770 node tools/cli/piano-midi-smoke.cli.mjs --mini --send
 ```
 
 The marker uses GM channel 10 (kick/snare/closed-hat/snare/kick), while the
@@ -378,7 +378,7 @@ Meanwhile the backend's MIDI-wake WebSocket logged 7,950
 **Recover by hand** (clears the stopped state; the kiosk reconnects by itself):
 
 ```bash
-FKB_PW=<from data/household/auth/fullykiosk-piano.yml> node cli/fkb.cli.mjs launch net.kckern.pianobridge
+FKB_PW=<from data/household/auth/fullykiosk-piano.yml> node tools/cli/fkb.cli.mjs launch net.kckern.pianobridge
 curl -s http://{tablet}:8770/status      # ble.state CONNECTED, outVerified true
 ```
 

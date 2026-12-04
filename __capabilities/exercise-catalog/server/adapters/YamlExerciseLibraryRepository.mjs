@@ -7,7 +7,7 @@
 // The corpus (~1,296 exercises, 38 muscles, 12 groups, 29 equipment types, ~4,000
 // images and 66 videos — 437 MB) lives on a cloud-synced tree whose files are
 // online-only placeholders; a single cold read has measured >120s. NOTHING here may
-// walk it. `cli/exercise-library.cli.mjs` walks it once, offline, and publishes a
+// walk it. `tools/cli/exercise-library.cli.mjs` walks it once, offline, and publishes a
 // single manifest; this adapter reads that manifest whole, once, and serves both
 // consumers (the Fitness browse/build/run module and the School anatomy shelf) from
 // memory.

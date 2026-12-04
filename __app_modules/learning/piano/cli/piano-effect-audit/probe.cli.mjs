@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // probe.cli.mjs — analyze an effect-PROBE run: which reverb/chorus command works?
 //
-// Usage: node cli/piano-effect-audit/probe.cli.mjs <runId>
+// Usage: node tools/cli/piano-effect-audit/probe.cli.mjs <runId>
 //
 // Each candidate has a `<id>-dry` and `<id>-wet` clip (same note). A candidate
 // WORKS if its wet clip has a louder/longer post-strike tail than its dry clip —

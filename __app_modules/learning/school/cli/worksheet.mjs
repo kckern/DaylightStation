@@ -35,7 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
-import { parseArgv } from "../../../../cli/_argv.mjs";
+import { parseArgv } from "../../../../tools/cli/_argv.mjs";
 import {
   issueWorksheet,
   createWorksheetInstance,
@@ -53,7 +53,7 @@ const PROFILES = ['lower', 'upper'];
 const HELP = `school worksheet — issue a course lesson worksheet
 
 Usage:
-  node cli/school.mjs worksheet <command> <lesson> [options]
+  node tools/cli/school.mjs worksheet <command> <lesson> [options]
 
 Commands:
   validate <lesson>   parse the bank and run validateQuestionBank. Render-free.

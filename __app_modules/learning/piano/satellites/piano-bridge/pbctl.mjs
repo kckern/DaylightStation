@@ -4,7 +4,7 @@
 // The bridge APK serves a REST control plane on the same NanoHTTPD socket as its
 // WebSocket. NanoHTTPD binds all interfaces, so this works over the LAN — no ADB.
 // Target: PB_HOST=<host>:8770, or PB_DEVICE=<device id> to read the tablet's
-// address from the household device registry (cli/_deviceHost.mjs). No default.
+// address from the household device registry (tools/cli/_deviceHost.mjs). No default.
 //
 //   node pbctl.mjs status            # BLE/MIDI connection state (diagnose)
 //   node pbctl.mjs connect           # force scan + connect the configured WIDI
@@ -33,7 +33,7 @@
 //   node pbctl.mjs kiosk-rearm       # resume drift repair now
 
 import { bluetoothUsage, runBluetoothCommand } from '../../cli/bluetooth-control.mjs';
-import { resolveDeviceHostOrExit } from '../../../../../cli/_deviceHost.mjs';
+import { resolveDeviceHostOrExit } from '../../../../../tools/cli/_deviceHost.mjs';
 
 const HOST = await resolveDeviceHostOrExit({ hostVar: 'PB_HOST', deviceVar: 'PB_DEVICE', port: 8770 });
 const BASE = `http://${HOST}`;
@@ -219,7 +219,7 @@ const cmds = {
   // The ONLY route SysEx can take: the FKB WebView is permanently denied Web MIDI
   // SysEx (NotAllowedError on {sysex:true}), so effects can never originate in the
   // browser. Bytes are handed to the BLE write port; confirm they actually landed
-  // with `node cli/piano-midi-e2e.cli.mjs` (the JamCorder's ble.in counter).
+  // with `node tools/cli/piano-midi-e2e.cli.mjs` (the JamCorder's ble.in counter).
   //   pbctl midi "C0 18"                       # Program Change -> voice 24
   //   pbctl midi "F0 41 10 42 12 40 01 30 04 15 F7" 3   # GS reverb=Hall2, x3
   async midi(args) {

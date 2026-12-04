@@ -338,7 +338,7 @@ when none were priced.
   Idempotent by `runId`: runs already in any writer's file are skipped. Run it
   where the data tree is (inside `{env.docker_container}` on
   `{env.prod_host}`), `--dry-run` first.
-- `node cli/openai-usage.cli.mjs ledger --since YYYY-MM-DD --by agentId,model`
+- `node tools/cli/openai-usage.cli.mjs ledger --since YYYY-MM-DD --by agentId,model`
   shows the auditor's ledger rows; `--by app,feature` splits all spend by owner;
   `--untagged` lists rows no app claimed, grouped by `origin`. `reconcile`
   compares the provider's billed dollars with the ledger per day (needs an

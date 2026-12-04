@@ -411,7 +411,7 @@ export function availableOpponents(progress, roster) {
  * What each level actually plays like.
  *
  * The ladder used to be level N = Stockfish skill N. Measurement killed that:
- * `cli/chess-calibrate.cli.mjs` scored every skill level against positions from
+ * `tools/cli/chess-calibrate.cli.mjs` scored every skill level against positions from
  * the children's own games and found the entire 0-20 range clustered at 32-79
  * centipawns lost per move, while the child it was built for scored 111. Skill 0
  * was never a beginner — it is a weakened strong engine, and Stockfish has no

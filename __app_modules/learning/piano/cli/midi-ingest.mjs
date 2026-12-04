@@ -34,10 +34,10 @@
  * Dry-run by default (prints stats only). Pass --write to persist.
  *
  * Usage:
- *   node cli/midi-ingest.mjs                       # dry-run over the whole tree
- *   node cli/midi-ingest.mjs --limit=3000          # dry-run, first N files (fast)
- *   node cli/midi-ingest.mjs --write               # write canonical tree + index.yml
- *   node cli/midi-ingest.mjs --src=PATH --out=PATH # override source / destination
+ *   node tools/cli/midi-ingest.mjs                       # dry-run over the whole tree
+ *   node tools/cli/midi-ingest.mjs --limit=3000          # dry-run, first N files (fast)
+ *   node tools/cli/midi-ingest.mjs --write               # write canonical tree + index.yml
+ *   node tools/cli/midi-ingest.mjs --src=PATH --out=PATH # override source / destination
  */
 
 import path from 'path';

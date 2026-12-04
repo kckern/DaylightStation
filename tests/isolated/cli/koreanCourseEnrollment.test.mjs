@@ -39,7 +39,7 @@ it('adds Korean lessons while preserving unrelated decks, linked courses and ser
     write(path.join(base, 'data/users/adult/profile.yml'), { birthyear: 1980 });
     write(path.join(base, 'data/content/school/science/biology/units/biology.cells.yml'), { schema: 'school.unit/v1', unitId: 'biology.cells', courseId: 'biology', subject: 'science', practice: { deckId: 'biology/cells' } });
     const before = fs.readFileSync(planFile);
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL('../../../cli/korean-course.cli.mjs', import.meta.url)), 'enroll', '--base', base, '--out', out, '--learner', 'kid', '--assigned-by', 'adult'], { encoding: 'utf8', timeout: 30000 });
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('../../../tools/cli/korean-course.cli.mjs', import.meta.url)), 'enroll', '--base', base, '--out', out, '--learner', 'kid', '--assigned-by', 'adult'], { encoding: 'utf8', timeout: 30000 });
     expect(result.status, result.stderr).toBe(0);
     const proposed = yaml.load(fs.readFileSync(path.join(out, 'kid-enrollment-proposed.yml'), 'utf8'));
     expect(proposed.programs.slice(0, 3)).toEqual(old.programs);
@@ -50,7 +50,7 @@ it('adds Korean lessons while preserving unrelated decks, linked courses and ser
     expect(fs.readFileSync(planFile)).toEqual(before);
     // Preserving the enrollment does not excuse a changed/missing durable linkage.
     write(path.join(base, 'data/content/school/science/biology/units/biology.cells.yml'), { unitId: 'biology.cells', courseId: 'biology', subject: 'science', practice: { deckId: 'biology/different' } });
-    const rejected = spawnSync(process.execPath, [fileURLToPath(new URL('../../../cli/korean-course.cli.mjs', import.meta.url)), 'enroll', '--base', base, '--out', out, '--learner', 'kid', '--assigned-by', 'adult'], { encoding: 'utf8', timeout: 30000 });
+    const rejected = spawnSync(process.execPath, [fileURLToPath(new URL('../../../tools/cli/korean-course.cli.mjs', import.meta.url)), 'enroll', '--base', base, '--out', out, '--learner', 'kid', '--assigned-by', 'adult'], { encoding: 'utf8', timeout: 30000 });
     expect(rejected.status).not.toBe(0);
     expect(rejected.stderr).toContain('Invalid practice linkage: biology.cells');
     expect(fs.readFileSync(planFile)).toEqual(before);

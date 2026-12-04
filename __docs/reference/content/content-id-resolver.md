@@ -38,7 +38,7 @@ System aliases are defined in bootstrap config. Each maps a friendly prefix to `
 | `narrated` | `readalong:` | `narrated:scripture/x` → `readalong:scripture/x` (simple rename) |
 | `list` | `menu:` | `list:fhe` → `menu:fhe` (simple rename) |
 
-`talk:` is not an alias: it is the local-content adapter's own prefix (it selects a talk from a series or conference). The legacy `readalong:talks/<id>` answers that same `talk:<id>` item (ReadalongAdapter delegates; spec B7), so a talk has one id and one stream. A talk id from before talks moved under a series folder (`talk:ldsgc202510/26`) answers the talk under its long id (`talk:ldsgc/ldsgc202510/26`); progress saved under the old keys is moved once with `node cli/talk-progress-ids.cli.mjs --file <data>/household/media/memory/talk.yml` (dry run by default, `--apply` keeps a backup in `_backups/` first). Series-less keys (`talk:ldsgc/15`) are left as they are.
+`talk:` is not an alias: it is the local-content adapter's own prefix (it selects a talk from a series or conference). The legacy `readalong:talks/<id>` answers that same `talk:<id>` item (ReadalongAdapter delegates; spec B7), so a talk has one id and one stream. A talk id from before talks moved under a series folder (`talk:ldsgc202510/26`) answers the talk under its long id (`talk:ldsgc/ldsgc202510/26`); progress saved under the old keys is moved once with `node tools/cli/talk-progress-ids.cli.mjs --file <data>/household/media/memory/talk.yml` (dry run by default, `--apply` keeps a backup in `_backups/` first). Series-less keys (`talk:ldsgc/15`) are left as they are.
 
 Aliases with a non-empty path prefix (like `hymn → singalong:hymn`) prepend that path to the rest: `hymn:166` becomes `singalong:hymn/166`.
 

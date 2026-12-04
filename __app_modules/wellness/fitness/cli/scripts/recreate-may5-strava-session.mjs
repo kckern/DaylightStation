@@ -42,7 +42,7 @@ const SLIVER_FILE = '20260505130756';
 // Was cli/strava.cli.mjs, which the fitness CLI consolidation absorbed as the
 // `strava` command group. This script is a completed one-off kept for the
 // record; only the invocation path was retargeted.
-const stravaCli = path.join(projectRoot, 'cli/fitness.cli.mjs');
+const stravaCli = path.join(projectRoot, 'tools/cli/fitness.cli.mjs');
 function callStrava(args) {
   // strava CLI emits dotenv banner on stdout. Skip lines starting with '[dotenv'
   // and look for the first line that begins with '{' or '['.

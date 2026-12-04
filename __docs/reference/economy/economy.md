@@ -1317,7 +1317,7 @@ timezone of its own. Two caveats:
 
 - The scheduler (`AgentAssignmentScheduler.registerTask`) parses the cron with
   no timezone, so the job fires in the **process** TZ. In the container that is
-  `TZ`, set by `docker/entrypoint.sh` from `system.yml` `.timezone` (the
+  `TZ`, set by `tools/docker/entrypoint.sh` from `system.yml` `.timezone` (the
   Dockerfile defaults it to `America/Los_Angeles`). The bank and the passes read
   the household timezone (`getHouseholdTimezone`), a separate setting. The two
   must match, or `weekEndsAt` and the real close disagree. `createEconomyApi`

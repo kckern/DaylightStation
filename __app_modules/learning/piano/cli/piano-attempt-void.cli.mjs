@@ -4,7 +4,7 @@
  * The records stay on disk with `voided: { at, reason }`; every attempt
  * listing (and so every challenge policy) skips them.
  *
- *   node cli/piano-attempt-void.cli.mjs <userId> <attemptId...> --reason "<why>" [--dry-run]
+ *   node tools/cli/piano-attempt-void.cli.mjs <userId> <attemptId...> --reason "<why>" [--dry-run]
  */
 import dotenv from 'dotenv';
 import path from 'node:path';

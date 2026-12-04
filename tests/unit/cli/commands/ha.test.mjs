@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { Writable } from 'node:stream';
-import ha from '../../../../cli/commands/ha.mjs';
+import ha from '../../../../tools/cli/commands/ha.mjs';
 
 function makeBuffers() {
   const stdoutChunks = [];
@@ -13,7 +13,7 @@ function makeBuffers() {
   return { stdout, stderr };
 }
 
-describe('cli/commands/ha', () => {
+describe('tools/cli/commands/ha', () => {
   describe('state action', () => {
     it('emits JSON for an existing entity', async () => {
       const { stdout, stderr } = makeBuffers();

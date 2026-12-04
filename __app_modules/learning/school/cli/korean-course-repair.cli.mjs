@@ -11,7 +11,7 @@ import {publishDocument} from "../server/domain/documents/documentSource.mjs";
 import {YamlPrintDocumentRepository} from "../server/adapters/documents/YamlPrintDocumentRepository.mjs";
 import {PublishPrintDocument} from "../server/application/documents/PublishPrintDocument.mjs";
 const {values}=parseArgs({options:{course:{type:'string',default:'korean-3-2'},base:{type:'string'},out:{type:'string'},apply:{type:'boolean',default:false}}});
-if(!values.base||!values.out)throw Error('Usage: node cli/korean-course-repair.cli.mjs --base <content-base> --out <stage> [--course <id>] [--apply]');
+if(!values.base||!values.out)throw Error('Usage: node tools/cli/korean-course-repair.cli.mjs --base <content-base> --out <stage> [--course <id>] [--apply]');
 const courseId=values.course;
 if(!/^[a-z0-9][a-z0-9-]*$/.test(courseId))throw Error(`Invalid --course: ${courseId}`);
 const base=fs.realpathSync(values.base),out=path.resolve(values.out);

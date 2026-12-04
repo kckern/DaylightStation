@@ -21,9 +21,9 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { parseArgv } from "../../../../cli/_argv.mjs";
-import { EXIT_OK, EXIT_FAIL, EXIT_USAGE, printJson, printError } from "../../../../cli/_output.mjs";
-import { getConfigService } from "../../../../cli/_bootstrap.mjs";
+import { parseArgv } from "../../../../tools/cli/_argv.mjs";
+import { EXIT_OK, EXIT_FAIL, EXIT_USAGE, printJson, printError } from "../../../../tools/cli/_output.mjs";
+import { getConfigService } from "../../../../tools/cli/_bootstrap.mjs";
 import { buildExerciseIndex, PER_RECORD_KINDS } from "./exerciseLibraryIndex.lib.mjs";
 import { saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 

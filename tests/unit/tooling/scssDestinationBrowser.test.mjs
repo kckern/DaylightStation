@@ -15,15 +15,15 @@ function fixture(t) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), source);
   };
-  const source = readFileSync(new URL('../../../scripts/check-scss-build.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../../tools/scripts/check-scss-build.mjs', import.meta.url), 'utf8');
   const original = "import * as sass from 'sass';";
   assert.equal(source.split(original).length, 2, 'replace precisely the installed Sass import');
   const sassPath = createRequire(import.meta.url).resolve('sass').replace(/sass\.node\.js$/, 'sass.node.mjs');
   assert.ok(existsSync(sassPath), 'installed ESM Sass entry exists');
   const sassUrl = pathToFileURL(sassPath).href;
-  put('scripts/check-scss-build.mjs', source.replace(original, `import * as sass from '${sassUrl}';`));
+  put('tools/scripts/check-scss-build.mjs', source.replace(original, `import * as sass from '${sassUrl}';`));
   return { root, put, run() {
-    return spawnSync(process.execPath, [join(root, 'scripts/check-scss-build.mjs')], { cwd: root, encoding: 'utf8' });
+    return spawnSync(process.execPath, [join(root, 'tools/scripts/check-scss-build.mjs')], { cwd: root, encoding: 'utf8' });
   } };
 }
 

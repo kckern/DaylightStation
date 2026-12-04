@@ -3,7 +3,7 @@
 // without running vitest, and refuses a report that is not of this population.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -11,19 +11,19 @@ import { spawnSync } from 'node:child_process';
 const vitest = "import { test } from 'vitest'; test('synthetic', () => {});";
 
 function fixture(t, files) {
-  const root = mkdtempSync(join(tmpdir(), 'vitest-from-report-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'vitest-from-report-')));
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const put = (file, text) => {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), text);
   };
   // Any child launch (vitest, npx) is intercepted and recorded.
-  const source = readFileSync(new URL('../../../scripts/gate-vitest.mjs', import.meta.url), 'utf8');
-  put('scripts/gate-vitest.mjs', source.replace("from 'node:child_process'", "from './child-stub.mjs'"));
-  put('scripts/child-stub.mjs', "import { writeFileSync } from 'node:fs'; export function spawnSync() { writeFileSync(new URL('../child-started', import.meta.url), 'bad'); throw new Error('Child execution forbidden'); }");
-  put('scripts/audit-baseline.vitest.txt', [
+  const source = readFileSync(new URL('../../../tools/scripts/gate-vitest.mjs', import.meta.url), 'utf8');
+  put('tools/scripts/gate-vitest.mjs', source.replace("from 'node:child_process'", "from './child-stub.mjs'"));
+  put('tools/scripts/child-stub.mjs', "import { writeFileSync } from 'node:fs'; export function spawnSync() { writeFileSync(new URL('../../child-started', import.meta.url), 'bad'); throw new Error('Child execution forbidden'); }");
+  put('tools/scripts/audit-baseline.vitest.txt', [
     '# old header',
-    '# Regenerate with: node scripts/gate-vitest.mjs --update',
+    '# Regenerate with: node tools/scripts/gate-vitest.mjs --update',
     '# Kept because the fixture is slow.',
     'tests/unit/a.test.mjs',
     '',
@@ -39,8 +39,8 @@ function fixture(t, files) {
   // The gate's own settings are not inherited: the nightly sets GATE_COVERAGE=1, and the copied gate
   // (in a temp dir with no node_modules) must not try to load the coverage merger (nightly, 2026-11-29).
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GATE_')));
-  const run = (...args) => spawnSync(process.execPath, [join(root, 'scripts/gate-vitest.mjs'), ...args], { cwd: root, encoding: 'utf8', env });
-  const baseline = () => readFileSync(join(root, 'scripts/audit-baseline.vitest.txt'), 'utf8');
+  const run = (...args) => spawnSync(process.execPath, [join(root, 'tools/scripts/gate-vitest.mjs'), ...args], { cwd: root, encoding: 'utf8', env });
+  const baseline = () => readFileSync(join(root, 'tools/scripts/audit-baseline.vitest.txt'), 'utf8');
   const childStarted = () => existsSync(join(root, 'child-started'));
   return { report, run, baseline, childStarted };
 }

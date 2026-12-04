@@ -224,7 +224,7 @@ provenance even after their transition envelopes age out.
   that window is lost. Do it in this order:
   1. confirm `ops:scripts/deploy-gate.sh` reports clear;
   2. run the converter inside the container:
-     `node cli/state-gates-legacy-yaml.cli.mjs data/household/state-gates/current.json data/household/state-gates/current.yml`
+     `node tools/cli/state-gates-legacy-yaml.cli.mjs data/household/state-gates/current.json data/household/state-gates/current.yml`
   3. immediately stop the container — anything committed between step 2 and
      this step is the residual loss window, not covered by the converter;
   4. move `current.json` into `data/_deleteme/`;

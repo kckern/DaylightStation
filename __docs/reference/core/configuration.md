@@ -208,8 +208,8 @@ with `characters`, priced per million characters (`tts-1`, `tts-1-hd`). Audio
 rates live in the same `aiPricing.mjs` and take the same `pricing:` overrides.
 The AI-calling CLIs (`backfill-toc-offset`, `journalist-debrief-preview`,
 `finance-jev-replay`) write to the same directory under their own writer file
-(`YYYY-MM.cli.jsonl`, via `cli/_aiUsage.mjs`), attributed `<app>/cli`.
-`node cli/openai-usage.cli.mjs ledger --by app,feature` splits spend by owner;
+(`YYYY-MM.cli.jsonl`, via `tools/cli/_aiUsage.mjs`), attributed `<app>/cli`.
+`node tools/cli/openai-usage.cli.mjs ledger --by app,feature` splits spend by owner;
 `ledger --untagged` lists the rows no app claimed, grouped by origin — the
 place to look for a consumer that escaped scoping; `ledger --untagged --by
 caller` names the code that made each call (see `caller` below).
@@ -1141,7 +1141,7 @@ with aggregate HTTP counts and separate WebSocket upgrade counts. Use the
 read-only inventory CLI with the installation's log-store URL.
 
 ```sh
-node cli/identity-access.cli.mjs inventory \
+node tools/cli/identity-access.cli.mjs inventory \
   --since <UTC-start> --until <UTC-end> --evidence <private.json>
 ```
 
@@ -1195,7 +1195,7 @@ npm run install:assets -- --check            # report missing/mismatched; exit 1
 npm run install:assets -- --only <id> --media-dir <dir>
 ```
 
-- **Production install.** The container image has no `scripts/` directory and no `__docs/assets/assets.manifest.yml` (`.dockerignore` drops `*.yml`), so `install:assets` cannot run inside it. Run it from a repo checkout on the host against the production media mount, or stage the files straight into the volume's `media/vendor/` tree (same relative `target` paths as the manifest):
+- **Production install.** The container image does not include the asset installer or `__docs/assets/assets.manifest.yml` (`.dockerignore` drops `*.yml`), so `install:assets` cannot run inside it. Run it from a repo checkout on the host against the production media mount, or stage the files straight into the volume's `media/vendor/` tree (same relative `target` paths as the manifest):
 
   ```bash
   npm run install:assets -- --media-dir <host path of the media volume>
@@ -1213,9 +1213,9 @@ npm run install:assets -- --only <id> --media-dir <dir>
 - Source kinds: `url` (https or file), `npm` (`<pkg>/<path>` under `node_modules`), `local` (owner-provided: never fetched, only checked).
 - A hash mismatch aborts that entry only; the file is not written. Re-running is idempotent.
 - The backend serves the directory at `/vendor/**` (`4_api/v1/routers/vendor.mjs`) with `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that sandboxes direct navigation to scriptable files such as SVG; an absent file is a 404 so callers can fall back. The Vite dev server proxies `/vendor` to the backend.
-- Household data (curriculum, course content) is not media and is not in the manifest; it lives under `data/content/`: the Plex piano curriculum at `data/content/piano/curriculum/<showRatingKey>.json` (read by `CurriculumIndex.mjs`, directory injected from `ConfigService.getDataDir()`; absent per-show file -> `piano.curriculum.unavailable` at debug once per show; unconfigured or unreadable -> warn), the Korean course under `data/content/school/learning-catalog/documents/language/korean-3-2/` (`korean-course.cli.mjs build` reads `--source-dir`, default `<base>/.../korean-3-2/full-course/lessons`), and word-package seeds at `data/content/school/seeds/<package>/` (installed with `scripts/school/seed-word-package.sh`). Repo tests use synthetic fixtures (`tests/_fixtures/school/sample-course/`, `tests/_fixtures/piano/sample-curriculum.json`, `seeds/sample-vocab`).
+- Household data (curriculum, course content) is not media and is not in the manifest; it lives under `data/content/`: the Plex piano curriculum at `data/content/piano/curriculum/<showRatingKey>.json` (read by `CurriculumIndex.mjs`, directory injected from `ConfigService.getDataDir()`; absent per-show file -> `piano.curriculum.unavailable` at debug once per show; unconfigured or unreadable -> warn), the Korean course under `data/content/school/learning-catalog/documents/language/korean-3-2/` (`korean-course.cli.mjs build` reads `--source-dir`, default `<base>/.../korean-3-2/full-course/lessons`), and word-package seeds at `data/content/school/seeds/<package>/` (installed with `tools/scripts/school/seed-word-package.sh`). Repo tests use synthetic fixtures (`tests/_fixtures/school/sample-course/`, `tests/_fixtures/piano/sample-curriculum.json`, `seeds/sample-vocab`).
 - Noto Sans KR (`vendor/fonts/noto-sans-kr/`) is resolved by the school document renderers from the same media dir; see `__docs/reference/school/print-documents.md`.
-- `npm run audit:public` fails on any tracked binary, or text file of 100 KB or more, that is not named in `scripts/public-tree-allowlist.yml` (`keep`, `largeText`, or the temporary `pending` list, each pending entry tagged with the task that removes it).
+- `npm run audit:public` fails on any tracked binary, or text file of 100 KB or more, that is not named in `tools/scripts/public-tree-allowlist.yml` (`keep`, `largeText`, or the temporary `pending` list, each pending entry tagged with the task that removes it).
 
 ### Agenda installation
 

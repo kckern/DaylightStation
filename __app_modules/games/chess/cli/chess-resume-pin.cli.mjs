@@ -24,7 +24,7 @@ import { emptySlot, normalizeSlot, pinGame, playedMoves } from '../portable/resu
 
 const USAGE = `Pin an archived chess game as a player's resumable game.
 
-  node cli/chess-resume-pin.cli.mjs --user <id> --game <game_id> [--data <data dir>] [--write]
+  node tools/cli/chess-resume-pin.cli.mjs --user <id> --game <game_id> [--data <data dir>] [--write]
 
   --user <id>     The player (a users/<id> profile)
   --game <id>     The archived game_id to resume (e.g. chess-1791514906380)
@@ -116,7 +116,7 @@ export function run(options, { now = new Date(), log = console.log } = {}) {
   return { wrote: true, slot, superseded };
 }
 
-if (process.argv[1] && (fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) || fileURLToPath(new URL('../../../../cli/chess-resume-pin.cli.mjs', import.meta.url)) === path.resolve(process.argv[1]))) {
+if (process.argv[1] && (fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) || fileURLToPath(new URL('../../../../tools/cli/chess-resume-pin.cli.mjs', import.meta.url)) === path.resolve(process.argv[1]))) {
   try {
     const options = parseArgs(process.argv.slice(2));
     if (options.help) console.log(USAGE);

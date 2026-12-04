@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const CLI = path.join(repoRoot, 'cli/contentfilter.cli.mjs');
+const CLI = path.join(repoRoot, 'tools/cli/contentfilter.cli.mjs');
 
 const SRT = `1
 00:00:10,000 --> 00:00:12,000

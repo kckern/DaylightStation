@@ -21,10 +21,10 @@ check `adb connect {device-address}:5555`; if it fails, connect the cable and ru
 
 | Placeholder | Meaning |
 |---|---|
-| `dd` | `node cli/daylight-device.cli.mjs piano` |
-| `acc` | `node cli/daylight-acceptance.cli.mjs piano` |
+| `dd` | `node tools/cli/daylight-device.cli.mjs piano` |
+| `acc` | `node tools/cli/daylight-acceptance.cli.mjs piano` |
 | `pbctl` | `node _extensions/piano-bridge/pbctl.mjs`, pointed at the tablet |
-| `fkb` | `node cli/fkb.cli.mjs`, pointed at the tablet |
+| `fkb` | `node tools/cli/fkb.cli.mjs`, pointed at the tablet |
 | `<serial>` | `{device-address}:5555`; `<usb-serial>` is the cable's serial from `adb devices` |
 | `{backend-id}` | the tablet's id in the backend's devices.yml |
 | `{log-store-url}` | the log store's base URL (`CLAUDE.local.md`) |

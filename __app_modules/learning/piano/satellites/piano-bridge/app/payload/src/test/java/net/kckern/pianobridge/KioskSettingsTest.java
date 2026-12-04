@@ -39,7 +39,7 @@ public class KioskSettingsTest {
     @Test
     public void desiredSetCoversTheKioskCriticalKeys() {
         // The trigger for the whole feature, plus the wake/recovery sets that
-        // cli/fkb.cli.mjs already applies. Host CLI and APK must not disagree.
+        // tools/cli/fkb.cli.mjs already applies. Host CLI and APK must not disagree.
         for (String k : new String[]{
                 "kioskMode", "keepScreenOn", "setWifiWakelock", "preventSleepWhileScreenOff",
                 "reloadOnWifiOn", "reloadOnInternet", "waitInternetOnReload", "restartOnCrash",
@@ -51,7 +51,7 @@ public class KioskSettingsTest {
 
     @Test
     public void reloadOnIdleAndReloadEachSecondsAreAssertedOff() {
-        // Deliberate: both would interrupt idle video watching (cli/fkb.cli.mjs:248-249).
+        // Deliberate: both would interrupt idle video watching (tools/cli/fkb.cli.mjs:248-249).
         assertEquals("0", KioskSettings.DESIRED.get("reloadOnIdle").value);
         assertEquals("0", KioskSettings.DESIRED.get("reloadEachSeconds").value);
         assertEquals(KioskSettings.Type.STRING, KioskSettings.DESIRED.get("reloadOnIdle").type);

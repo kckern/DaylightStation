@@ -23,9 +23,9 @@
  * (query the log store for that event to collect them). This CLI lists the
  * eligible pieces so they can be proposed there.
  *
- * Usage: node cli/piano-segment-calibrate.cli.mjs [--dir <learn dir>] [--household <id>] [--target 4] [--min 4] [--json]
+ * Usage: node tools/cli/piano-segment-calibrate.cli.mjs [--dir <learn dir>] [--household <id>] [--target 4] [--min 4] [--json]
  *
- * Exit codes (cli/_output.mjs): 0 ok, 1 unexpected failure, 2 usage, 3 fewer than
+ * Exit codes (tools/cli/_output.mjs): 0 ok, 1 unexpected failure, 2 usage, 3 fewer than
  * `--min` (default 4) hand-segmented pieces to measure.
  */
 import fs from 'node:fs';
@@ -35,9 +35,9 @@ import yaml from 'js-yaml';
 import {
   boundaryProbabilities, partitionSegments, recordsFromRows, splitAgreement,
 } from '../portable/music/phraseSegments.mjs';
-import { EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_CONFIG } from '../../../../cli/_output.mjs';
+import { EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_CONFIG } from '../../../../tools/cli/_output.mjs';
 
-const USAGE = 'Usage: node cli/piano-segment-calibrate.cli.mjs [--dir <learn dir>] [--household <id>] [--target 4] [--min 4] [--json]\n'
+const USAGE = 'Usage: node tools/cli/piano-segment-calibrate.cli.mjs [--dir <learn dir>] [--household <id>] [--target 4] [--min 4] [--json]\n'
   + '  --dir        folder of Learn files (default: $DAYLIGHT_BASE_PATH/data/household[-<id>]/piano/sheetmusic)\n'
   + '  --household  household id (default: the default household)\n'
   + '  --target     targetLen for the partition (default 4, the household passages default)\n'

@@ -41,11 +41,11 @@ tiled partial updates). Measured impact, same session, same interaction:
 > `graphicsAccelerationMode` is a per-device Fully Kiosk setting (persists across reboots).
 > It must be **0** on the piano tablet. A value of **1** (forced hardware) is the trap —
 > it sounds faster but disables tiling; **2** is software rendering. Set via the FKB REST
-> API: `node cli/fkb.cli.mjs set graphicsAccelerationMode 0` then restart FKB.
+> API: `node tools/cli/fkb.cli.mjs set graphicsAccelerationMode 0` then restart FKB.
 
 ### Measuring jank (the right way — and a pitfall)
 
-**`node cli/fkb.cli.mjs jank [minFps]`** is the canonical check: it injects a `requestAnimationFrame`
+**`node tools/cli/fkb.cli.mjs jank [minFps]`** is the canonical check: it injects a `requestAnimationFrame`
 counter, reads the steady-state fps back out of an offscreen DOM node via `getHtmlSource`, and exits
 non-zero below the threshold (default 20). It is **pure FKB REST — no ADB** — so it works after a
 reboot (adb-over-wifi is non-persistent and dies on reboot; FKB's REST on `:2323` comes back on its
@@ -241,9 +241,9 @@ A transient load failure (e.g. the app restarts mid-load) can strand the WebView
 recover it — the screensaver, MIDI wake, everything is dead until the page reloads. The
 symptom looks like "the screensaver stopped working" (screen stuck on), but the whole app is
 down. Confirm by fetching the DOM (`getHtmlSource` shows `<title>Webpage not available</title>`
-instead of `id="root"`); recover immediately with `node cli/fkb.cli.mjs reload` (`loadStartUrl`).
+instead of `id="root"`); recover immediately with `node tools/cli/fkb.cli.mjs reload` (`loadStartUrl`).
 
-FKB's own auto-reload settings prevent it from getting stuck: run **`node cli/fkb.cli.mjs
+FKB's own auto-reload settings prevent it from getting stuck: run **`node tools/cli/fkb.cli.mjs
 recovery`** (idempotent — re-run after any re-provision, like `keepawake`). It sets
 `reloadPageFailure=30` (retry a failed load after 30s — the key one), `reloadOnInternet` /
 `reloadOnWifiOn` / `waitInternetOnReload` (recover on connectivity return), and asserts
@@ -252,7 +252,7 @@ never force-reloaded. These are per-device FKB settings and persist across reboo
 
 ## Diagnosing on-device (what worked, what misled)
 
-The decisive tools were **adb** (via the in-container `AdbAdapter`, `cli/pianobridge.cli.mjs`
+The decisive tools were **adb** (via the in-container `AdbAdapter`, `tools/cli/pianobridge.cli.mjs`
 for the no-adb fallback) and Fully's REST/JS channel:
 
 - **`adb shell dumpsys gfxinfo de.ozerov.fully`** — the breakthrough. Its per-stage counters

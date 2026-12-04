@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs realistic phrases through the real decision gateway and scores how
 // DayInstructionReader reads them. Makes paid Jev calls; writes no food data.
-// Usage: DAYLIGHT_BASE_PATH=<content-base> node cli/day-instruction-calibrate.mjs [--only id,id]
+// Usage: DAYLIGHT_BASE_PATH=<content-base> node tools/cli/day-instruction-calibrate.mjs [--only id,id]
 import { readTextFromPath } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

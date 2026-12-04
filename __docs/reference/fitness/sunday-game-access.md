@@ -17,7 +17,7 @@ The installed policy includes the gate and entitlement from policy revision 5. W
 An authored policy replaces the installed graph, so prepare an additive candidate first:
 
 ```sh
-node scripts/migrate-fitness-sunday-policy.mjs \
+node tools/scripts/migrate-fitness-sunday-policy.mjs \
   /path/to/config.yml /path/to/new-candidate.yml /path/to/state-gates/current.json
 ```
 

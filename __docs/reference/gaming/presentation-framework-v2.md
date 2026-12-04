@@ -249,7 +249,7 @@ Runtime QA decodes every hash-pinned PNG and rejects edge contact not represente
 Run the production showcase gate:
 
 ```bash
-node cli/gaming-assets.cli.mjs scene-qa-set --root /path/to/_common \
+node tools/cli/gaming-assets.cli.mjs scene-qa-set --root /path/to/_common \
   --manifest /path/to/_common/catalog/showcase-v2/scenes.yml \
   --out-dir /tmp/presentation-v2-qa
 ```
@@ -274,12 +274,12 @@ A production suite sets `baseline` to a relative `presentation-artifact-baseline
 `scene-qa-set` cannot update the baseline. On any missing, unexpected, or changed artifact it records the regression in `report.yml`, emits a red pixel-diff PNG under the QA output's `diffs/` directory, and fails. The only promotion path is an explicit reviewed command:
 
 ```bash
-node cli/gaming-assets.cli.mjs scene-qa-set --root /path/to/_common \
+node tools/cli/gaming-assets.cli.mjs scene-qa-set --root /path/to/_common \
   --manifest /path/to/_common/catalog/showcase-v2/scenes.yml \
   --out-dir /path/to/reviewed-qa \
   --candidate true
 
-node cli/gaming-assets.cli.mjs scene-qa-approve --root /path/to/_common \
+node tools/cli/gaming-assets.cli.mjs scene-qa-approve --root /path/to/_common \
   --manifest /path/to/_common/catalog/showcase-v2/scenes.yml \
   --report /path/to/reviewed-qa/report.yml \
   --artifacts-dir /path/to/_common/previews/baselines/showcase-v2

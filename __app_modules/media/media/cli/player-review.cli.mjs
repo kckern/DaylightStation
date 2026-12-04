@@ -11,9 +11,9 @@
  * player uses (resolveEffectiveCues → gotoForCueId), so the sync offset + lead match.
  *
  * Usage:
- *   node cli/player-review.cli.mjs cues  <contentId>
- *   node cli/player-review.cli.mjs goto  <contentId> <seconds> [flags]
- *   node cli/player-review.cli.mjs cue   <contentId> <cueId> [lead] [flags]
+ *   node tools/cli/player-review.cli.mjs cues  <contentId>
+ *   node tools/cli/player-review.cli.mjs goto  <contentId> <seconds> [flags]
+ *   node tools/cli/player-review.cli.mjs cue   <contentId> <cueId> [lead] [flags]
  *
  *   contentId : plex:662170  (or bare 662170)
  *   flags:
@@ -29,10 +29,10 @@
  *     --width/--height viewport             (default 1280x720)
  *
  * Examples:
- *   node cli/player-review.cli.mjs cues plex:662170
- *   node cli/player-review.cli.mjs goto plex:662170 1800
- *   node cli/player-review.cli.mjs cue  plex:662170 va3388882      # ~1.5s before it fires
- *   node cli/player-review.cli.mjs cue  plex:662170 va3388882 3    # 3s lead, headed
+ *   node tools/cli/player-review.cli.mjs cues plex:662170
+ *   node tools/cli/player-review.cli.mjs goto plex:662170 1800
+ *   node tools/cli/player-review.cli.mjs cue  plex:662170 va3388882      # ~1.5s before it fires
+ *   node tools/cli/player-review.cli.mjs cue  plex:662170 va3388882 3    # 3s lead, headed
  */
 
 import { chromium } from 'playwright';
@@ -95,7 +95,7 @@ async function cmdCues(contentId) {
       + `${String(c.id).padEnd(12)} ${fmt(c.in)}–${fmt(c.out)}  ${c.category || ''}`
     );
   });
-  console.log(`\n→ review one:  node cli/player-review.cli.mjs cue ${contentId} <id>\n`);
+  console.log(`\n→ review one:  node tools/cli/player-review.cli.mjs cue ${contentId} <id>\n`);
 }
 
 async function drive({ contentId, goto, filter, label, waitUntilTime = null }) {
@@ -183,7 +183,7 @@ async function cmdCue(contentId, cueId, lead) {
   const cue = cues.find((c) => c.id === cueId);
   if (!cue) {
     const near = cues.slice(0, 6).map((c) => c.id).join(', ');
-    die(`cue "${cueId}" not found among ${cues.length} cues. First few: ${near}\n  list them:  node cli/player-review.cli.mjs cues ${contentId}`);
+    die(`cue "${cueId}" not found among ${cues.length} cues. First few: ${near}\n  list them:  node tools/cli/player-review.cli.mjs cues ${contentId}`);
   }
   const leadSec = lead != null ? parseFloat(lead) : DEFAULT_LEAD_SEC;
   // Default: nonFiringLeadIn — land at the nearest CLEAN gap before the cue (walks back
@@ -201,9 +201,9 @@ async function cmdCue(contentId, cueId, lead) {
 // ---- main ---------------------------------------------------------------------
 const USAGE = `player-review — surgical Player review loop (${HOST})
 
-  node cli/player-review.cli.mjs cues  <contentId>
-  node cli/player-review.cli.mjs goto  <contentId> <seconds> [--headed --no-filter --out p]
-  node cli/player-review.cli.mjs cue   <contentId> <cueId> [lead] [--exact --headed --out p]
+  node tools/cli/player-review.cli.mjs cues  <contentId>
+  node tools/cli/player-review.cli.mjs goto  <contentId> <seconds> [--headed --no-filter --out p]
+  node tools/cli/player-review.cli.mjs cue   <contentId> <cueId> [lead] [--exact --headed --out p]
 
   contentId = plex:662170 (or bare 662170).  Screenshots land in _deleteme/player-review/.
   cue default lands at the nearest clean gap before the cue; --exact lands <lead>s before it.

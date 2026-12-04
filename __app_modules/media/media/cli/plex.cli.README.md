@@ -3,7 +3,7 @@
 Command-line tool for Plex library work: list libraries and their items, search,
 fetch metadata, verify rating keys, edit metadata, manage collections, playlists
 and posters, trigger scans, and audit/repair cover art. Many commands write to
-Plex; most writing ones accept `--dry-run`. See `node cli/plex.cli.mjs --help`
+Plex; most writing ones accept `--dry-run`. See `node tools/cli/plex.cli.mjs --help`
 for the full list (this page covers the most-used ones). Credentials setup is
 under [Configuration](#configuration).
 
@@ -12,7 +12,7 @@ under [Configuration](#configuration).
 From the project root:
 
 ```bash
-node cli/plex.cli.mjs <command> [args] [flags]
+node tools/cli/plex.cli.mjs <command> [args] [flags]
 ```
 
 Shorthand aliases are accepted for every command (shown in parens below).
@@ -24,8 +24,8 @@ Shorthand aliases are accepted for every command (shown in parens below).
 List all library sections with their keys, types, and agents.
 
 ```bash
-node cli/plex.cli.mjs libraries
-node cli/plex.cli.mjs libraries --json
+node tools/cli/plex.cli.mjs libraries
+node tools/cli/plex.cli.mjs libraries --json
 ```
 
 ### `search <query>` (alias: `s`)
@@ -34,17 +34,17 @@ Search one or all library sections by title.
 
 ```bash
 # Shallow: top-level items (shows, movies, artists)
-node cli/plex.cli.mjs search "yoga"
+node tools/cli/plex.cli.mjs search "yoga"
 
 # Deep: hub search, includes episodes, tracks, etc.
-node cli/plex.cli.mjs search "ninja warrior" --deep
+node tools/cli/plex.cli.mjs search "ninja warrior" --deep
 
 # Limit to a specific library section
-node cli/plex.cli.mjs search "ninja" --section 14
+node tools/cli/plex.cli.mjs search "ninja" --section 14
 
 # Machine-readable output
-node cli/plex.cli.mjs search "yoga" --json
-node cli/plex.cli.mjs search "yoga" --ids-only
+node tools/cli/plex.cli.mjs search "yoga" --json
+node tools/cli/plex.cli.mjs search "yoga" --ids-only
 ```
 
 ### `info <id>` (alias: `i`)
@@ -52,8 +52,8 @@ node cli/plex.cli.mjs search "yoga" --ids-only
 Show metadata for a specific rating key.
 
 ```bash
-node cli/plex.cli.mjs info 673634
-node cli/plex.cli.mjs info 673634 --json      # full Plex metadata object
+node tools/cli/plex.cli.mjs info 673634
+node tools/cli/plex.cli.mjs info 673634 --json      # full Plex metadata object
 ```
 
 ### `verify <id> [id2…]` (alias: `v`)
@@ -62,8 +62,8 @@ Check whether one or more rating keys still exist in Plex. Handy for sanity-
 checking references stored in YAML (media_memory, watchlists, etc.).
 
 ```bash
-node cli/plex.cli.mjs verify 606037 11570 11571
-node cli/plex.cli.mjs verify 606037 --json
+node tools/cli/plex.cli.mjs verify 606037 11570 11571
+node tools/cli/plex.cli.mjs verify 606037 --json
 ```
 
 Exit code is `0` even if some IDs are missing — check the output. Use `--json`
@@ -76,8 +76,8 @@ location contains the folder). Requires exactly one target so it never triggers 
 full scan. `--dry-run` shows what would be scanned; `--json` prints `{"refreshed":[...],"dryRun":bool}`.
 
 ```bash
-node cli/plex.cli.mjs refresh --path "/data/media/video/movies/Forrest Gump (1994)"
-node cli/plex.cli.mjs refresh --section 6
+node tools/cli/plex.cli.mjs refresh --path "/data/media/video/movies/Forrest Gump (1994)"
+node tools/cli/plex.cli.mjs refresh --section 6
 ```
 
 `--force` adds `force=1` so the scanner re-reads files it would otherwise skip as "nothing has
@@ -97,8 +97,8 @@ overwriting edited fields; `--dry-run` previews changes without sending PUTs.
 An explicit `--year YYYY` works for tracks as well as other item types.
 
 ```bash
-node cli/plex.cli.mjs set 12345 --year 1996 --lock
-node cli/plex.cli.mjs set-from-yaml manifest.yml --lock
+node tools/cli/plex.cli.mjs set 12345 --year 1996 --lock
+node tools/cli/plex.cli.mjs set-from-yaml manifest.yml --lock
 ```
 
 For existing tags containing literal commas, use a YAML array and
@@ -120,7 +120,7 @@ behavior.
 Ask Plex to refresh metadata for items and everything under them. `--dry-run` / `--json` supported.
 
 ```bash
-node cli/plex.cli.mjs refresh-metadata 98390 --dry-run
+node tools/cli/plex.cli.mjs refresh-metadata 98390 --dry-run
 ```
 
 ### `leaves <id>`
@@ -130,7 +130,7 @@ artist field, and file path. Works at the **artist** level (not on a single albu
 for the full list, e.g. to diff Plex against files on disk.
 
 ```bash
-node cli/plex.cli.mjs leaves 98390 --json > nt-tracks.json
+node tools/cli/plex.cli.mjs leaves 98390 --json > nt-tracks.json
 ```
 
 ### `merge <primaryId> <dupId> [dupId…]`
@@ -140,8 +140,8 @@ title and parent. A scan that hits read errors can split an artist or album in t
 first, then its duplicate albums.
 
 ```bash
-node cli/plex.cli.mjs merge 98390 707769 --dry-run      # artist
-node cli/plex.cli.mjs merge 532225 707770 707772        # albums
+node tools/cli/plex.cli.mjs merge 98390 707769 --dry-run      # artist
+node tools/cli/plex.cli.mjs merge 532225 707770 707772        # albums
 ```
 
 ### `empty-trash --section <id>`
@@ -151,7 +151,7 @@ Remove "unavailable" items (files that no longer exist) from one library section
 missing (NFS flicker). `--dry-run` / `--json` supported.
 
 ```bash
-node cli/plex.cli.mjs empty-trash --section 19 --dry-run
+node tools/cli/plex.cli.mjs empty-trash --section 19 --dry-run
 ```
 
 ### `seasons` / `albums` / `movies` `--section <id>`
@@ -167,8 +167,8 @@ row per item, with a count on stderr; `--json` prints objects.
 | `movies` | id, year, studio, title |
 
 ```bash
-node cli/plex.cli.mjs seasons --section 4
-node cli/plex.cli.mjs albums --section 5 --json
+node tools/cli/plex.cli.mjs seasons --section 4
+node tools/cli/plex.cli.mjs albums --section 5 --json
 ```
 
 ### Cover art: `audit`, `rematch`, `select-thumbs`
@@ -198,9 +198,9 @@ continues, so one bad item can't abort a long sweep.
 errored.
 
 ```bash
-node cli/plex.cli.mjs audit section 4 --depth 1 --ids-only
-node cli/plex.cli.mjs rematch section 4 --dry-run
-node cli/plex.cli.mjs select-thumbs item 1234 --type episode --slot 1 --force --dry-run
+node tools/cli/plex.cli.mjs audit section 4 --depth 1 --ids-only
+node tools/cli/plex.cli.mjs rematch section 4 --dry-run
+node tools/cli/plex.cli.mjs select-thumbs item 1234 --type episode --slot 1 --force --dry-run
 ```
 
 Requests time out after 30 s; reads are retried on network errors, timeouts,
@@ -227,7 +227,7 @@ Requests time out after 30 s; reads are retried on network errors, timeouts,
 **Find an episode's rating key:**
 
 ```bash
-node cli/plex.cli.mjs search "cold start" --deep --ids-only
+node tools/cli/plex.cli.mjs search "cold start" --deep --ids-only
 ```
 
 **Verify a batch of IDs from a YAML file:**
@@ -235,14 +235,14 @@ node cli/plex.cli.mjs search "cold start" --deep --ids-only
 ```bash
 grep -oE '[0-9]+' data/household/common/watchlist.yml \
   | sort -u \
-  | xargs node cli/plex.cli.mjs verify --json \
+  | xargs node tools/cli/plex.cli.mjs verify --json \
   | jq '.[] | select(.exists | not) | .id'
 ```
 
 **Read full metadata for debugging:**
 
 ```bash
-node cli/plex.cli.mjs info 8744 --json | jq '.Media[].Part[].file'
+node tools/cli/plex.cli.mjs info 8744 --json | jq '.Media[].Part[].file'
 ```
 
 ## Configuration

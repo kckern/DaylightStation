@@ -26,7 +26,7 @@ sudo docker exec {env.docker_container} sh -c "cd $L/archives/strava && for f in
 ## 2. Plan
 
 ```bash
-node cli/health-reconstruct-untracked.cli.mjs --export $X --from 2025-06-01 --to 2026-07-31 \
+node tools/cli/health-reconstruct-untracked.cli.mjs --export $X --from 2025-06-01 --to 2026-07-31 \
   --dexa-date 2025-01-15 --dexa-rmr 1622 --age 41 \
   --corrupt-fitness 2025-12-23:2026-01-24 --out plan.json
 ```

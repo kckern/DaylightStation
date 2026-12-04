@@ -2593,7 +2593,7 @@ A barline without an answer gets p 0.5; more than 20% of them fails the proposal
 **Calibration before `jev`.** The heuristic is measured offline:
 
 ```bash
-node cli/piano-segment-calibrate.cli.mjs [--dir <learn dir>] [--household <id>] [--target 4] [--min 4] [--json]
+node tools/cli/piano-segment-calibrate.cli.mjs [--dir <learn dir>] [--household <id>] [--target 4] [--min 4] [--json]
 ```
 
 It reads the Learn files, keeps pieces whose approved segments were cut by hand

@@ -31,7 +31,7 @@
  *   --from / --to     → explicit { from, to } (highest precedence)
  */
 
-import { printJson, printError, EXIT_OK, EXIT_USAGE, EXIT_FAIL } from "../../../../../cli/_output.mjs";
+import { printJson, printError, EXIT_OK, EXIT_USAGE, EXIT_FAIL } from "../../../../../tools/cli/_output.mjs";
 
 const HELP = `
 dscli health — health analytics surface

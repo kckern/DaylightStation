@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-const cli = fileURLToPath(new URL('../../../cli/korean-course.cli.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../../../tools/cli/korean-course.cli.mjs', import.meta.url));
 
 it('build without --source-dir looks in the data volume and says so when the lessons are not there', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'korean-src-'));

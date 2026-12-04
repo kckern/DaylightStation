@@ -38,10 +38,10 @@
  * index is backed up to index.yml.bak-YYYYMMDD-HHmmss.
  *
  * Usage:
- *   node cli/loop-enrich.cli.mjs --dry-run              # compute + report, write nothing
- *   node cli/loop-enrich.cli.mjs --dry-run --sample=5   # also print 5 sample analyses
- *   node cli/loop-enrich.cli.mjs                        # real run: backup + write index.yml
- *   node cli/loop-enrich.cli.mjs --dir=/path/to/loops   # override loops dir
+ *   node tools/cli/loop-enrich.cli.mjs --dry-run              # compute + report, write nothing
+ *   node tools/cli/loop-enrich.cli.mjs --dry-run --sample=5   # also print 5 sample analyses
+ *   node tools/cli/loop-enrich.cli.mjs                        # real run: backup + write index.yml
+ *   node tools/cli/loop-enrich.cli.mjs --dir=/path/to/loops   # override loops dir
  *
  * Exit codes: 0 on success (flagged entries are still success), 1 when the
  * index can't be read or the output can't be written.

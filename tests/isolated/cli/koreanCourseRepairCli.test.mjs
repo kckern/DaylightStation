@@ -31,7 +31,7 @@ it('previews without base mutation, refuses stale save and retains original publ
   save(`data/household/school/artifacts/print/documents/${source.id}/${p.rev}/answers.yml`,p.bank);
  }
  for(const u of units)save(`data/content/school/language/korean-3-2/units/${u.unitId}.yml`,u);
- const run=(apply=false)=>spawnSync(process.execPath,['cli/korean-course-repair.cli.mjs','--base',base,'--out',out,...(apply?['--apply']:[])],{encoding:'utf8'});
+ const run=(apply=false)=>spawnSync(process.execPath,['tools/cli/korean-course-repair.cli.mjs','--base',base,'--out',out,...(apply?['--apply']:[])],{encoding:'utf8'});
  const before=fs.readFileSync(path.join(base,'data/content/school/language/korean-3-2/units/korean-3-2.lesson-02.yml'));
  expect(run().status).toBe(0);
  expect(fs.readFileSync(path.join(base,'data/content/school/language/korean-3-2/units/korean-3-2.lesson-02.yml'))).toEqual(before);

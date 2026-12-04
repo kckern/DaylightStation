@@ -11,10 +11,10 @@
  * Reads mortgage config from budget.config.yml and live balance from the finance API.
  *
  * Usage:
- *   node cli/mortgage-cost-of-capital.cli.mjs [amount...]
- *   node cli/mortgage-cost-of-capital.cli.mjs 1000
- *   node cli/mortgage-cost-of-capital.cli.mjs 500 1000 2500
- *   node cli/mortgage-cost-of-capital.cli.mjs --rate 5.5 --balance 200000 --payment 3000
+ *   node tools/cli/mortgage-cost-of-capital.cli.mjs [amount...]
+ *   node tools/cli/mortgage-cost-of-capital.cli.mjs 1000
+ *   node tools/cli/mortgage-cost-of-capital.cli.mjs 500 1000 2500
+ *   node tools/cli/mortgage-cost-of-capital.cli.mjs --rate 5.5 --balance 200000 --payment 3000
  *
  * @module cli/mortgage-cost-of-capital
  */
@@ -182,7 +182,7 @@ Reads mortgage config from budget.config.yml and live balance from the finance A
 Override any value with CLI flags.
 
 Usage:
-  node cli/mortgage-cost-of-capital.cli.mjs [amount...] [options]
+  node tools/cli/mortgage-cost-of-capital.cli.mjs [amount...] [options]
 
 Arguments:
   amount        Dollar amount(s) withheld from mortgage (default: 1000 2000 5000 10000)
@@ -194,9 +194,9 @@ Options:
   --help        Show this help
 
 Examples:
-  node cli/mortgage-cost-of-capital.cli.mjs 1000
-  node cli/mortgage-cost-of-capital.cli.mjs 500 1000 2500
-  node cli/mortgage-cost-of-capital.cli.mjs --rate 2.0 --balance 350000 --payment 1800
+  node tools/cli/mortgage-cost-of-capital.cli.mjs 1000
+  node tools/cli/mortgage-cost-of-capital.cli.mjs 500 1000 2500
+  node tools/cli/mortgage-cost-of-capital.cli.mjs --rate 2.0 --balance 350000 --payment 1800
   `);
 }
 

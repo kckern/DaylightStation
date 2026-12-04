@@ -26,7 +26,7 @@ This bit us on 2026-07-21: the first successful sleep took the panel off the net
 of the session and nothing could be verified remotely.
 
 ```bash
-FKB_HOST=<portal-ip>:2323 node cli/fkb.cli.mjs keepawake   # sets the wake locks
+FKB_HOST=<portal-ip>:2323 node tools/cli/fkb.cli.mjs keepawake   # sets the wake locks
 node _extensions/portal-keys/pkctl.mjs preflight           # verifies them
 node _extensions/portal-keys/pkctl.mjs config set screenToggleEnabled true
 ```

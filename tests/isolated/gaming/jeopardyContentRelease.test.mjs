@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {afterEach,it,expect} from 'vitest';
 import YAML from 'yaml';
 import {createDurableJeopardyFixture} from '../../_lib/createDurableJeopardyFixture.mjs';
-import {auditJeopardyContent} from '../../../scripts/audit-jeopardy-content.mjs';
+import {auditJeopardyContent} from '../../../tools/scripts/audit-jeopardy-content.mjs';
 const read=name=>YAML.parse(fs.readFileSync(new URL('../../_fixtures/group-play/'+name,import.meta.url),'utf8'));
 const fixtures=[];afterEach(()=>{for(const f of fixtures.splice(0))f.dispose();});
 const release=raw=>({...raw,rounds:raw.rounds.map(round=>({...round,mode:'hosted'}))});
@@ -23,7 +23,7 @@ it('catches the missing installed hints even while the reviewed fixture passes',
  expect(audit.differences.filter(d=>d.path.endsWith('.scripture_reference'))).toHaveLength(31);
  const expectedFile=path.join(fixture.root,'expected.yml'),actualFile=path.join(fixture.root,'definitions','jeopardy:test','content.yml');fs.writeFileSync(expectedFile,YAML.stringify(expected));
  const before=fs.readFileSync(actualFile,'utf8');
- const cli=spawnSync(process.execPath,['scripts/audit-jeopardy-content.mjs',expectedFile,actualFile],{encoding:'utf8'});
+ const cli=spawnSync(process.execPath,['tools/scripts/audit-jeopardy-content.mjs',expectedFile,actualFile],{encoding:'utf8'});
  expect(cli.status).toBe(1);expect(JSON.parse(cli.stdout).matches).toBe(false);
  expect(cli.stdout).not.toContain(old.final.answer);expect(cli.stdout).not.toContain(expected.final.answer);
  expect(fs.readFileSync(actualFile,'utf8')).toBe(before);

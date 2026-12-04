@@ -337,7 +337,7 @@ into. The consequence is deliberate: **a vacation added mid-year needs an
 explicit re-materialize**, the same as every other frozen field.
 
 ```bash
-node cli/school.mjs ops rematerialize <learner> \
+node tools/cli/school.mjs ops rematerialize <learner> \
   --syllabus <id> --teacher <teacher> --apply
 ```
 

@@ -8,10 +8,10 @@
  *   timeline.events: adds media event entries with timestamps
  *
  * Usage:
- *   node cli/scripts/enrich-session-media.mjs <sessions-dir> <api-url> [--dry-run]
+ *   node tools/cli/scripts/enrich-session-media.mjs <sessions-dir> <api-url> [--dry-run]
  *
  * Example:
- *   node cli/scripts/enrich-session-media.mjs \
+ *   node tools/cli/scripts/enrich-session-media.mjs \
  *     /path/to/fitness/log/ \
  *     http://localhost:3112 \
  *     --dry-run

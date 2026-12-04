@@ -243,7 +243,7 @@ A few components appear across many modes because they are the kiosk's visual vo
   piano app and Reboot tablet, red at rest and amber while armed (two taps each). Voice tiles carry colour
   illustrations from `media/img/music/instruments/`, with the family icon as the fallback
   when a voice has none. Neither sheet scrolls at 1280×800; the backend-free screenshot
-  harness (`tests/_scratch/piano-settings-harness/run.sh`) renders both sheets at that size
+  harness (`tests/manual-harnesses/piano-settings-harness/run.sh`) renders both sheets at that size
   and fails on a scrolling body, a cut label or a blank icon. There is deliberately no
   Settings gear. Connection health, the reconnect banner, and Maintenance share one connection model,
   so only Maintenance exposes diagnostics, Bluetooth pairing, repair, or recovery actions.

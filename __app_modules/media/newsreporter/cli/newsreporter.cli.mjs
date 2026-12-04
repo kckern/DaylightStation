@@ -7,7 +7,7 @@
  * in the CLI.
  *
  * Usage:
- *   node cli/newsreporter.cli.mjs <reporter-id> [options]
+ *   node tools/cli/newsreporter.cli.mjs <reporter-id> [options]
  *
  * Report reporters (POST /:id/run):
  *   --date <YYYY-MM-DD>   run for a specific day (resolves {{yesterday}}/{{date}})
@@ -26,14 +26,14 @@
  *
  * Examples:
  *   # preview the office paper as an image, store nothing
- *   node cli/newsreporter.cli.mjs office-paper --compose --dry-run --out /tmp/paper.png
+ *   node tools/cli/newsreporter.cli.mjs office-paper --compose --dry-run --out /tmp/paper.png
  *   # compose for real, then print it on the office printer
- *   node cli/newsreporter.cli.mjs office-paper --compose
- *   node cli/newsreporter.cli.mjs office-paper --deliver
+ *   node tools/cli/newsreporter.cli.mjs office-paper --compose
+ *   node tools/cli/newsreporter.cli.mjs office-paper --deliver
  *   # reprint today's paper upstairs
- *   node cli/newsreporter.cli.mjs office-paper --deliver --force --printer upstairs
+ *   node tools/cli/newsreporter.cli.mjs office-paper --deliver --force --printer upstairs
  *   # report kind: preview without printing
- *   node cli/newsreporter.cli.mjs world-cup-reporter --dry-run --force
+ *   node tools/cli/newsreporter.cli.mjs world-cup-reporter --dry-run --force
  */
 import { writeBinary } from '#system/utils/FileIO.mjs';
 
@@ -72,9 +72,9 @@ export function parse(argv) {
 
 function usage() {
   process.stdout.write(
-    'Usage: node cli/newsreporter.cli.mjs <reporter-id> [--date <YYYY-MM-DD>] [--printer <name>] [--dry-run] [--force]\n' +
-    '       node cli/newsreporter.cli.mjs <edition-id> --compose [--dry-run] [--date <YYYY-MM-DD>] [--out <file.png>]\n' +
-    '       node cli/newsreporter.cli.mjs <edition-id> --deliver [--printer <name>] [--force] [--date <YYYY-MM-DD>]\n' +
+    'Usage: node tools/cli/newsreporter.cli.mjs <reporter-id> [--date <YYYY-MM-DD>] [--printer <name>] [--dry-run] [--force]\n' +
+    '       node tools/cli/newsreporter.cli.mjs <edition-id> --compose [--dry-run] [--date <YYYY-MM-DD>] [--out <file.png>]\n' +
+    '       node tools/cli/newsreporter.cli.mjs <edition-id> --deliver [--printer <name>] [--force] [--date <YYYY-MM-DD>]\n' +
     `  [--base-url <url>]  default: ${DEFAULT_BASE}\n`
   );
 }

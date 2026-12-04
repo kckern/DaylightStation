@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 const timingPath = process.argv[2];
 const outputRoot = process.argv[3];
 if (!timingPath || !outputRoot) {
-  console.error('usage: node cli/piano-voice-sweep-slice.cli.mjs <timing.json> <output-dir>');
+  console.error('usage: node tools/cli/piano-voice-sweep-slice.cli.mjs <timing.json> <output-dir>');
   process.exit(1);
 }
 

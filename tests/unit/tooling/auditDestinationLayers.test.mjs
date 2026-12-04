@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { scanAstViolations, scanViolations, scanContent, scanDomainHierarchyViolations, analyzePortGovernance } from '../../../scripts/audit-layer-imports.mjs';
-import { scanDirectFsImports } from '../../../scripts/audit-direct-fs-imports.mjs';
+import { scanAstViolations, scanViolations, scanContent, scanDomainHierarchyViolations, analyzePortGovernance } from '../../../tools/scripts/audit-layer-imports.mjs';
+import { scanDirectFsImports } from '../../../tools/scripts/audit-direct-fs-imports.mjs';
 
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const rules = (findings) => findings.map(({ rule }) => rule);
@@ -15,14 +15,14 @@ const put = (root, file, source) => {
   mkdirSync(dirname(join(root, file)), { recursive: true });
   writeFileSync(join(root, file), source);
 };
-const cli = (repo, script, ...args) => spawnSync(process.execPath, [join(project, 'scripts', script), ...args], { cwd: repo, encoding: 'utf8' });
+const cli = (repo, script, ...args) => spawnSync(process.execPath, [join(project, 'tools', 'scripts', script), ...args], { cwd: repo, encoding: 'utf8' });
 function repository(t) {
   const repo = mkdtempSync(join(tmpdir(), 'destination-audits-'));
   t.onTestFinished(() => rmSync(repo, { recursive: true, force: true }));
   execFileSync('git', ['init', '--quiet'], { cwd: repo });
   mkdirSync(join(repo, '__backend/src'), { recursive: true });
   mkdirSync(join(repo, 'shared'));
-  put(repo, 'scripts/audit-baseline.json', readFileSync(join(project, 'scripts/audit-baseline.json')));
+  put(repo, 'tools/scripts/audit-baseline.json', readFileSync(join(project, 'tools/scripts/audit-baseline.json')));
   return repo;
 }
 

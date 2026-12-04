@@ -580,8 +580,8 @@ The transcript fills the draft for review. Send submits the answer explicitly.
   values, hand-rolled `keydown` listeners, native `<button>`/`<select>`
   elements outside `lib/ui`, and `--ds-*` names outside the token manifest —
   and compares each count against a checked-in baseline kept per root
-  (`scripts/audit-ui-tokens.baseline.json`, `{ root: { rule: n } }`;
-  `node scripts/audit-ui-tokens.mjs --write-baseline` rewrites it and refuses
+  (`tools/scripts/audit-ui-tokens.baseline.json`, `{ root: { rule: n } }`;
+  `node tools/scripts/audit-ui-tokens.mjs --write-baseline` rewrites it and refuses
   to raise any existing root's count; a new root must be added deliberately with
   `--add-root <root>`, and `--init-baseline` only works when no baseline file exists). A count at or below its baseline
   passes; a count above it fails the gate. **Baselines only shrink.** Fixing
@@ -607,13 +607,13 @@ The transcript fills the draft for review. Send submits the answer explicitly.
   sheet it lists the classes no other stylesheet defines, finds them as
   className tokens in `.js`/`.jsx` files outside that app's entry and own module
   folder, and compares the count per app with
-  `scripts/audit-css-ownership.baseline.json` (same only-shrink rule). It sees
+  `tools/scripts/audit-css-ownership.baseline.json` (same only-shrink rule). It sees
   class names only — a component that renders another module's component (and
   so its classes) is covered by that component importing its own sheet.
 
 ## Audit roots and accepted residuals
 
-Final counts from `node scripts/audit-ui-tokens.mjs` (raw-color / raw-motion / raw-keydown / native-control / undefined-token). Every root is 0 on raw-color and undefined-token. Counts that are not zero are reviewed and accepted:
+Final counts from `node tools/scripts/audit-ui-tokens.mjs` (raw-color / raw-motion / raw-keydown / native-control / undefined-token). Every root is 0 on raw-color and undefined-token. Counts that are not zero are reviewed and accepted:
 
 | Root | motion | keydown | native | Notes |
 | --- | --- | --- | --- | --- |

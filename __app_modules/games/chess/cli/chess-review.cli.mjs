@@ -414,7 +414,7 @@ export function renderTrend(rows) {
 
 const USAGE = `Review archived Piano Chess games with a full-strength engine.
 
-  node cli/chess-review.cli.mjs [file] [options]
+  node tools/cli/chess-review.cli.mjs [file] [options]
 
 Selecting games:
   --file <path>    Archived game YAML to review

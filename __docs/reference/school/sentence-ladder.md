@@ -13,7 +13,7 @@ with the training philosophy this program implements; the framework itself
 names no vendor and no language. A second language pair is a corpus file and
 an enrollment. The supplier's name survives only as provenance: in the live
 corpus id, the adapter that reads its archived dump, and the import CLI under
-`cli/`.
+`tools/cli/`.
 
 The canonical program id and endpoint are `sentence-ladder` and
 `/api/v1/school/sentence-ladder`. `language` is a deprecated alias kept for old
@@ -361,7 +361,7 @@ Audio is one file per sentence per language:
 media/school/language/{corpusId}/{NNNN}-{LANG}.mp3      # 0001-KR.mp3, 0001-EN.mp3
 ```
 
-The import CLI under `cli/` lands a supplier's archive — sentence table,
+The import CLI under `tools/cli/` lands a supplier's archive — sentence table,
 sentence audio, and any surviving learner recordings — in these shapes, scoped
 by corpus id so two courses never collide.
 
@@ -1124,7 +1124,7 @@ not charged.
 (`useRungStall`, sharing the word ladder's timer, `shared/useInputStall.js`).
 `screen` is `hidden` when the page was not visible.
 
-**Reading it back:** `node cli/school.mjs sentence-ladder trace --learner <id>
+**Reading it back:** `node tools/cli/school.mjs sentence-ladder trace --learner <id>
 --day YYYY-MM-DD [--corpus <id>]` prints each sitting per sentence and rung —
 cuts with their spans, takes with voice/silence, playbacks, review idle,
 restarts with `[via · phase]`, stalls — and a summary line per sentence. The

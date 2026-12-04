@@ -113,11 +113,7 @@ node __backend/chatbots/cli/telegram-admin.mjs commands:set nutribot
    # If > 100, consider dropping pending updates
    ```
 
-2. **Deploy code:**
-   ```bash
-   # Deploy via standard pipeline
-   ./docker/deploy.sh
-   ```
+2. **Build and deploy:** Build the image with `tools/scripts/build-daylight.sh`, then use the [production deployment procedure](docker-compose-production.md).
 
 3. **Post-deployment verification:**
    ```bash
@@ -405,8 +401,9 @@ If bot is compromised:
 1. **Switch to known-good version:**
    ```bash
    git checkout <last-known-good-tag>
-   ./docker/deploy.sh
+   tools/scripts/build-daylight.sh
    ```
+   Deploy the rebuilt image using the [production procedure](docker-compose-production.md).
 
 2. **Verify webhook is working:**
    ```bash

@@ -50,7 +50,7 @@ async function main() {
   const isUp = await checkBackend(env.url);
   if (!isUp) {
     console.error(`${COLORS.red}Backend not responding at ${env.url}${COLORS.reset}`);
-    console.log(`Start with: npm run dev (for dev) or scripts/test-env.sh start (for test)`);
+    console.log(`Start with: npm run dev (for dev) or tools/scripts/test-env.sh start (for test)`);
     process.exit(1);
   }
   console.log(`${COLORS.green}✓ Backend ready${COLORS.reset}`);

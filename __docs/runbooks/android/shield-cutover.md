@@ -36,9 +36,9 @@ undoing these changes): [Shield: the Home button and Fully](shield-home-and-full
 
 | Placeholder | Meaning |
 |---|---|
-| `dd` | `node cli/daylight-device.cli.mjs shield` |
-| `acc` | `node cli/daylight-acceptance.cli.mjs shield` |
-| `fkb` | `node cli/fkb.cli.mjs`, pointed at the Shield |
+| `dd` | `node tools/cli/daylight-device.cli.mjs shield` |
+| `acc` | `node tools/cli/daylight-acceptance.cli.mjs shield` |
+| `fkb` | `node tools/cli/fkb.cli.mjs`, pointed at the Shield |
 | `<serial>` | `{device-address}:5555` |
 | `{backend-id}` | the Shield's id in the backend's devices.yml |
 | `{log-store-url}` | the log store's base URL (`CLAUDE.local.md`) |

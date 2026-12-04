@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { createWriteAuditor } from '../../../cli/_writeAudit.mjs';
+import { createWriteAuditor } from '../../../tools/cli/_writeAudit.mjs';
 
 const FALLBACK_DIR = '/tmp/dscli-cli-transcripts';
 

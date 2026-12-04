@@ -2,9 +2,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { runGroups, uniquePath, groupedJourneys, groupStem } from '../../../scripts/media-gate-runner.mjs';
-import { validateReport, runGate } from '../../../scripts/media-stable-core-gate.mjs';
-import { runP0Gate } from '../../../scripts/media-p0-gate.mjs';
+import { runGroups, uniquePath, groupedJourneys, groupStem } from '../../../tools/scripts/media-gate-runner.mjs';
+import { validateReport, runGate } from '../../../tools/scripts/media-stable-core-gate.mjs';
+import { runP0Gate } from '../../../tools/scripts/media-p0-gate.mjs';
 
 const passing = { suites: [{ specs: [{ tests: [{ results: [{ status: 'passed' }] }] }] }] };
 const failing = { suites: [{ specs: [{ tests: [{ title: 'A', results: [{ status: 'failed' }] }] }] }] };

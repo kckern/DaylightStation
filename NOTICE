@@ -1,6 +1,0 @@
-DaylightStation
-Copyright (c) 2026 the copyright holder named in LICENSE and DaylightStation contributors
-
-This project is licensed under the MIT License. See the LICENSE file for the full text.
-
-Third-party assets are not distributed in this repository; they are installed into the media volume (`<media>/vendor`) by `npm run install:assets`, which downloads and checksum-verifies each entry listed in `__docs/assets/assets.manifest.yml` (items marked `local` are owner-provided and only checked).

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getConfigService } from "../../../../cli/_bootstrap.mjs";
+import { getConfigService } from "../../../../tools/cli/_bootstrap.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const seedRoot = path.resolve(here, '../seeds/flashcards');

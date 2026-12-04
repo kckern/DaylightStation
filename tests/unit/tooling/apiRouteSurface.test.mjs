@@ -15,7 +15,7 @@ function fixture(t, backendRoot = 'backend') {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
   };
-  put('scripts/audit-api-route-surface.mjs', readFileSync(join(repo, 'scripts/audit-api-route-surface.mjs'), 'utf8'));
+  put('tools/scripts/audit-api-route-surface.mjs', readFileSync(join(repo, 'tools/scripts/audit-api-route-surface.mjs'), 'utf8'));
   put(`${backendRoot}/src/4_api/routes.mjs`, "router.get('/kept', handler);\n");
   put(`${backendRoot}/src/0_system/http/placeholder.mjs`, 'export const placeholder = true;\n');
   put(`${backendRoot}/src/app.mjs`, 'export const app = true;\n');
@@ -27,7 +27,7 @@ function fixture(t, backendRoot = 'backend') {
     '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'Route baseline'], { cwd: root });
   if (backendRoot === 'backend') renameSync(join(root, 'backend'), join(root, '__backend'));
   const run = () => {
-    const result = spawnSync(process.execPath, [join(root, 'scripts/audit-api-route-surface.mjs'), '--base=HEAD'],
+    const result = spawnSync(process.execPath, [join(root, 'tools/scripts/audit-api-route-surface.mjs'), '--base=HEAD'],
       { cwd: root, encoding: 'utf8' });
     assert.ok(result.stdout, result.stderr);
     return { status: result.status, report: JSON.parse(result.stdout) };

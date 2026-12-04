@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LogStoreRequestObservationSource } from './LogStoreRequestObservationSource.mjs';
-import { main } from '../../../../cli/identity-access.cli.mjs';
+import { main } from '../../../../tools/cli/identity-access.cli.mjs';
 
 const since = '2026-11-26T00:00:00Z';
 const until = '2026-11-26T00:01:00Z';

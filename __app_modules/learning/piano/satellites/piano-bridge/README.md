@@ -181,7 +181,7 @@ other Settings view is recalled on the next one-second sample. Android's pairing
 configuration; the Bluetooth panel does not change it.
 Disconnect and Forget persist role disable flags so reconnect watchdogs respect them;
 Connect re-enables the selected audio or MIDI target. `pbctl bluetooth` exposes the same
-commands; see `cli/README.md` for syntax.
+commands; see `tools/cli/README.md` for syntax.
 
 
 > **2026-10-14: PAYLOAD p28 (`p28-foreground-watch`).** The bridge samples the window
@@ -573,7 +573,7 @@ timer, its own config keys, and touches nothing in the self-heal ladder.
 > ⚠️ **`reloadOnIdle` and `reloadEachSeconds` are asserted OFF deliberately. Do not
 > "fix" them to a non-zero value.** Both reload a page that is working fine, which
 > interrupts idle video watching. Only `reloadPageFailure` is wanted, because it fires
-> solely on an actual load failure. Same reasoning as `cli/fkb.cli.mjs:248-249`.
+> solely on an actual load failure. Same reasoning as `tools/cli/fkb.cli.mjs:248-249`.
 
 **How a tick behaves.** Every 60 s the guard reads FKB's live settings
 (`cmd=listSettings&type=json`), compares, and **writes only the keys that have
@@ -681,7 +681,7 @@ from a healthy FKB and still be sitting unlocked.
 | `kioskSettingsInstallHoldUntilEpochMs` | `0` | The computed hold **deadline**, epoch ms. Written by `/update`; persisted so the hold survives the service restart the install causes. `0` = no hold |
 | `kioskSettingsDisarmUntilEpochMs` | `0` | Disarm deadline, epoch ms. Set by the disarm API; `0` = armed |
 
-> ⚠️ **`kioskMode` is NOT in `cli/fkb.cli.mjs`'s `keepawake` or `recovery` sets.**
+> ⚠️ **`kioskMode` is NOT in `tools/cli/fkb.cli.mjs`'s `keepawake` or `recovery` sets.**
 > Ten of the eleven keys above mirror those two host-CLI commands exactly; `kioskMode`
 > is a net-new assertion that **only the APK makes**. Consequence: running
 > `fkb.cli.mjs keepawake && fkb.cli.mjs recovery` by hand will **not** restore kiosk
@@ -715,13 +715,13 @@ Then, to update (confirm dialog surfaces reliably if you foreground the app firs
 
 - **Primary (native, verified 2026-07-02):**
   ```bash
-  node cli/fkb.cli.mjs launch net.kckern.pianobridge      # foreground the app first
+  node tools/cli/fkb.cli.mjs launch net.kckern.pianobridge      # foreground the app first
   pbctl update http://<host>/piano-bridge.apk             # bridge downloads + PackageInstaller
   ```
   Foregrounding the app first is what lets the confirm dialog win the race against
   Fully's kiosk foreground-reclaim (`InstallReceiver` `startActivity`s it). Watch
   `pbctl log` for `launching install confirm dialog` → tap **Update** → `status=0`.
-- **Fallback:** Fully's own installer, `node cli/fkb.cli.mjs install http://<host>/x.apk`.
+- **Fallback:** Fully's own installer, `node tools/cli/fkb.cli.mjs install http://<host>/x.apk`.
   It surfaces the dialog too, but its `mdmApkToInstall` fetch proved **flaky** (often
   never downloads on the `restartApp` nudge; use a **unique filename** each time so FKB
   doesn't dedupe a URL it already processed).
@@ -729,7 +729,7 @@ Then, to update (confirm dialog surfaces reliably if you foreground the app firs
 Host the APK anywhere the tablet can reach (a LAN HTTP server, or drop it in the DS
 prod container's served `frontend/dist/`). **Post-update the service is stopped** (the
 in-place update kills the process) — relaunch it ADB-free with
-`node cli/fkb.cli.mjs launch net.kckern.pianobridge`.
+`node tools/cli/fkb.cli.mjs launch net.kckern.pianobridge`.
 
 ### 🚀 The no-fumble deploy checklist (copy-paste, verified 2026-07-15)
 
@@ -821,7 +821,7 @@ actually required:
   `setprop service.adb.tcp.port` is denied to `untrusted_app`, and although
   `adb_enabled=1`, it was USB-only. Plan for the `/update` (pull) path, not ADB.
 - **The service does not auto-start after a replace-install** (fresh-install stopped
-  state). Relaunch ADB-free: `node cli/fkb.cli.mjs launch net.kckern.pianobridge`.
+  state). Relaunch ADB-free: `node tools/cli/fkb.cli.mjs launch net.kckern.pianobridge`.
 - **✅ Config-clobber bug — FIXED in versionCode 19 (`1.11-config-merge`, 2026-07-15).**
   Root cause was NOT the install: `DeviceConfig.writeOverride` did a *truncating* write,
   so any partial `POST /config` replaced the whole override. The backend's MIDI-wake
@@ -841,7 +841,7 @@ actually required:
 - **Reboot:** `BootReceiver` → `startForegroundService` auto-starts the service
   (verified 2026-07-02: bridge back on `:8770` ~60 s after boot, no launch needed).
 - **Mid-run OS kill:** the service is `START_STICKY` (revives itself).
-- **Manual restart:** `node cli/fkb.cli.mjs launch net.kckern.pianobridge` (FKB
+- **Manual restart:** `node tools/cli/fkb.cli.mjs launch net.kckern.pianobridge` (FKB
   `startApplication` → MainActivity → service). No ADB.
 - Config override + granted perms **persist** across reboots and self-updates.
 

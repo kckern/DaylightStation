@@ -6,7 +6,7 @@
  * THE BUG: `IssueDocument` armed `state.lastPrintedAt` — and therefore the
  * `printCooldownMinutes` debounce — the moment the injected `printer.printPdf()`
  * call resolved without throwing. That is "the port accepted this call," not
- * "a sheet came out of a physical printer": `cli/barcode-scan-sim.cli.mjs`'s
+ * "a sheet came out of a physical printer": `tools/cli/barcode-scan-sim.cli.mjs`'s
  * own `capturingPrinter()` is a real, shipped example of a printer double
  * that resolves successfully while sending nothing anywhere (by design — see
  * that function's doc comment, "dry run by default"). Before the fix below,

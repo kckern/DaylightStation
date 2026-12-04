@@ -309,7 +309,7 @@ describe('entry points', () => {
   const cli = (args) => spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
 
   it('the shim and the module both run from a relative path', () => {
-    for (const entry of ['cli/concert-index.cli.mjs', '__app_modules/media/media/cli/concert-index.cli.mjs']) {
+    for (const entry of ['tools/cli/concert-index.cli.mjs', '__app_modules/media/media/cli/concert-index.cli.mjs']) {
       const r = cli([entry, '--help']);
       expect(r.status).toBe(0);
       expect(r.stdout).toContain('clips <media>');
@@ -325,7 +325,7 @@ describe('entry points', () => {
       writeFileSync(path.join(tmp, 'chapters.json'), JSON.stringify([{ title: 'Only', start: 0, end: 30 }]));
       writeFileSync(path.join(tmp, 'subs.srt'), '1\n00:00:10,000 --> 00:00:12,000\nla la\n');
       const out = path.join(tmp, 'e.json');
-      const r = cli(['cli/concert-index.cli.mjs', 'evidence', '--chapters', path.join(tmp, 'chapters.json'),
+      const r = cli(['tools/cli/concert-index.cli.mjs', 'evidence', '--chapters', path.join(tmp, 'chapters.json'),
         '--classified', path.join(tmp, 'cls'), '--srt', path.join(tmp, 'subs.srt'), '--out', out]);
       expect(r.status).toBe(0);
       const ev = JSON.parse(readFileSync(out, 'utf8'));
@@ -335,7 +335,7 @@ describe('entry points', () => {
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   });
   it('evidence without --chapters or --classified fails with a message', () => {
-    const r = cli(['cli/concert-index.cli.mjs', 'evidence', '--classified', '/nowhere']);
+    const r = cli(['tools/cli/concert-index.cli.mjs', 'evidence', '--classified', '/nowhere']);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('evidence needs --chapters and --classified');
   });
@@ -343,7 +343,7 @@ describe('entry points', () => {
     const tmp = mkdtempSync(path.join(tmpdir(), 'concert-index-'));
     try {
       const out = path.join(tmp, 'clips');
-      const r = cli(['cli/concert-index.cli.mjs', 'clips', path.join(tmp, 'none.mp4'), '--at', '1,,2', '--out', out]);
+      const r = cli(['tools/cli/concert-index.cli.mjs', 'clips', path.join(tmp, 'none.mp4'), '--at', '1,,2', '--out', out]);
       expect(r.status).toBe(1);
       expect(r.stderr).toMatch(/--at entry 2[\s\S]*--help/);
       expect(existsSync(out)).toBe(false);
@@ -353,7 +353,7 @@ describe('entry points', () => {
     const tmp = mkdtempSync(path.join(tmpdir(), 'concert-index-'));
     try {
       const out = path.join(tmp, 'c');
-      const r = cli(['cli/concert-index.cli.mjs', 'clips', path.join(tmp, 'none.mp4'), '--at', '5', '--out', out, '--pad', 'wide']);
+      const r = cli(['tools/cli/concert-index.cli.mjs', 'clips', path.join(tmp, 'none.mp4'), '--at', '5', '--out', out, '--pad', 'wide']);
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('--pad must be a number');
       expect(existsSync(out)).toBe(false);

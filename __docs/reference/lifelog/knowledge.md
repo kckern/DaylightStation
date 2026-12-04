@@ -40,9 +40,9 @@ reducer independently checks exact quotes, targets, dates and pins; model output
 never writes an object directly.
 
 ```sh
-node cli/knowledge.cli.mjs show --username sample
-node cli/knowledge.cli.mjs questions --username sample --ask-date 2026-11-03 --as-of 2026-11-03T15:00:00Z
-node cli/knowledge.cli.mjs extract --dry-run --username sample --since 2026-11-01 --until 2026-11-03 --as-of 2026-11-03T15:00:00Z --usage-dir {usage_dir}
+node tools/cli/knowledge.cli.mjs show --username sample
+node tools/cli/knowledge.cli.mjs questions --username sample --ask-date 2026-11-03 --as-of 2026-11-03T15:00:00Z
+node tools/cli/knowledge.cli.mjs extract --dry-run --username sample --since 2026-11-01 --until 2026-11-03 --as-of 2026-11-03T15:00:00Z --usage-dir {usage_dir}
 ```
 
 `since` and `until` are inclusive user-local dates; `as-of` bounds the evidence
@@ -168,7 +168,7 @@ activation. The ten-date generation fixture checks report/ask-date separation,
 question caps and empty selections without real model calls or data mutation.
 
 ```sh
-node cli/knowledge.cli.mjs metrics --username sample --since 2026-11-01 --until 2026-11-03 --as-of 2026-11-21T15:00:00Z
+node tools/cli/knowledge.cli.mjs metrics --username sample --since 2026-11-01 --until 2026-11-03 --as-of 2026-11-21T15:00:00Z
 ```
 
 The first fourteen activated days alternate odd local ask dates (KB) and even
@@ -225,7 +225,7 @@ has no delivery or writer capability. The legacy headline-preview CLI is not pro
 of KB rendering behavior.
 
 ```sh
-node cli/journalist-knowledge-preview.cli.mjs --username sample --input {private_dir}/extraction.json --requests {private_dir}/requests.json > {private_dir}/rendered.json
+node tools/cli/journalist-knowledge-preview.cli.mjs --username sample --input {private_dir}/extraction.json --requests {private_dir}/requests.json > {private_dir}/rendered.json
 ```
 
 A requests file is an array of up to ten items:

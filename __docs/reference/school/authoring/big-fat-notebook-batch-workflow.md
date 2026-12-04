@@ -40,13 +40,13 @@ The author delivers the complete bank in one pass:
 Run the deterministic gate once, before review:
 
 ```sh
-python3 cli/scripts/bfn-author-preflight.py "$BFN_ROOT" "$CHAPTER"
-node cli/school.mjs worksheet validate "$CHAPTER/worksheet.yml"
+python3 tools/cli/scripts/bfn-author-preflight.py "$BFN_ROOT" "$CHAPTER"
+node tools/cli/school.mjs worksheet validate "$CHAPTER/worksheet.yml"
 python3 "$BFN_ROOT/make_blind_review_packet.py" \
   "$CHAPTER/worksheet.yml" "$CHAPTER/blind-production.yml"
 ```
 
-`cli/scripts/bfn-author-preflight.py` uses the production validator with a deliberately
+`tools/cli/scripts/bfn-author-preflight.py` uses the production validator with a deliberately
 pending approval and fails on every author-controlled error. It also flags
 absolute-language decoys before the packet reaches a reviewer. Production
 promotion still requires the independent approval sidecar.

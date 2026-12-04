@@ -78,7 +78,7 @@ export class YamlVehicleHistoryDatastore extends IVehicleHistoryRepository {
 
     if (legacyCount) {
       this.#logger.warn?.('automotive.history.legacy_records_skipped', {
-        vehicleId, count: legacyCount, remedy: 'node cli/automotive.cli.mjs migrate --apply',
+        vehicleId, count: legacyCount, remedy: 'node tools/cli/automotive.cli.mjs migrate --apply',
       });
     }
     this.lastLegacyCount = legacyCount;
@@ -221,7 +221,7 @@ export class YamlVehicleHistoryDatastore extends IVehicleHistoryRepository {
 
     if (orphans.length) {
       this.#logger.warn?.('automotive.history.unindexed_trips_recovered', {
-        vehicleId, count: orphans.length, remedy: 'node cli/automotive.cli.mjs migrate --apply',
+        vehicleId, count: orphans.length, remedy: 'node tools/cli/automotive.cli.mjs migrate --apply',
       });
     }
     return orphans;
@@ -315,7 +315,7 @@ export class YamlVehicleHistoryDatastore extends IVehicleHistoryRepository {
  *
  * They are SKIPPED rather than rendered as empty outings, and counted so the
  * app can say what is missing and name the fix. The migration
- * (`cli/automotive.cli.mjs migrate`) is what converts them; until it runs, this
+ * (`tools/cli/automotive.cli.mjs migrate`) is what converts them; until it runs, this
  * keeps 55 empty rows off the timeline.
  *
  * The test is structural, not version-flagged: a record with neither a file

@@ -23,7 +23,7 @@ different stores. The comparison table at the end says which is which.
 | **The shelf** | a child | the school wall panel, `frontend/src/modules/School/books/` |
 | **The printed card** | a child | the daily agenda, on thermal tape |
 | **The workspace** | a grown-up | `/school/teacher/students/:learnerId/reading` |
-| **The CLI** | an operator | `cli/school/booklog.cli.mjs` |
+| **The CLI** | an operator | `tools/cli/school/booklog.cli.mjs` |
 
 ---
 
@@ -638,7 +638,7 @@ different job, and it is [`reading-shelf.md`](reading-shelf.md).
 | Barcode camera | `frontend/src/lib/camera/useBarcodeScanner.js` |
 | HTTP | `__capabilities/book-catalog/server/api/books.mjs`; `__app_modules/learning/school/server/api/{schoolBooks,school.teacherReading}.mjs` |
 | Scan-only gate | `__app_modules/learning/school/server/application/BookEntryPolicy.mjs`, pass in `application/usecases/PrepareBookScan.mjs` |
-| CLI | `cli/school/booklog.cli.mjs` (entry), `__app_modules/learning/school/cli/booklog.cli.mjs` |
+| CLI | `tools/cli/school/booklog.cli.mjs` (entry), `__app_modules/learning/school/cli/booklog.cli.mjs` |
 
 ## Related
 

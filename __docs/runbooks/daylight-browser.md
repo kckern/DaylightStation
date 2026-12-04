@@ -31,7 +31,7 @@ docker compose -f _extensions/daylight-browser/docker-compose.yaml config --quie
 docker compose -f _extensions/daylight-browser/docker-compose.yaml build
 ```
 
-Production wiring is checked in at `docker/daylight-browser.compose.yaml`. It
+Production wiring is checked in at `tools/docker/daylight-browser.compose.yaml`. It
 is an overlay for the authoritative backend Compose service name
 `daylightstation` documented in `__docs/runbooks/docker-compose-production.md`.
 Build the reviewed sidecar from the repository root, then merge the image-only
@@ -44,9 +44,9 @@ both services to `daylight-private` and injects
 ```sh
 docker build -t daylight-browser:1.63.0 _extensions/daylight-browser
 docker compose -f '<production-base-compose.yml>' \
-  -f docker/daylight-browser.compose.yaml config --quiet
+  -f tools/docker/daylight-browser.compose.yaml config --quiet
 docker compose -f '<production-base-compose.yml>' \
-  -f docker/daylight-browser.compose.yaml up -d
+  -f tools/docker/daylight-browser.compose.yaml up -d
 ```
 
 The base file must define `services.daylightstation`; a different local name

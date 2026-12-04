@@ -5,7 +5,7 @@
  * header comment) was missing entirely: a PDF payload has to become raster
  * bytes BEFORE it reaches a printer whose `document-format-supported` never
  * listed PDF in the first place. Ghostscript is added to the container image
- * specifically for this (see docker/Dockerfile).
+ * specifically for this (see tools/docker/Dockerfile).
  *
  * ── Incident #2 ──────────────────────────────────────────────────────────
  * Getting the CONTAINER right (`image/urf`/`image/pwg-raster` instead of a

@@ -13,7 +13,7 @@ import {fileExists} from '#system/utils/FileIO.mjs';
  *   writer: { writer_env: <DAYLIGHT_ENV>, writer_host: <hostname, optional> }
  *
  * Unconfigured, the writer is the prod container, and all three must hold:
- * DAYLIGHT_ENV is exactly `docker` (docker/entrypoint.sh exports it; unset does
+ * DAYLIGHT_ENV is exactly `docker` (tools/docker/entrypoint.sh exports it; unset does
  * NOT count, or any Linux backend started without a .env would qualify), the
  * platform is Linux, and /.dockerenv exists (the marker app.mjs already uses to
  * tell the prod container apart). Any hostname is accepted there because a

@@ -3,8 +3,8 @@ import {
   ACCEPTED_STORIES,
   SUPPORTING_ACCEPTED_CRITERIA,
   validateReport,
-} from '../../../scripts/media-stable-core-gate.mjs';
-import { P0_EXTENSION_ENTRIES, validateP0Manifest } from '../../../scripts/media-p0-gate.mjs';
+} from '../../../tools/scripts/media-stable-core-gate.mjs';
+import { P0_EXTENSION_ENTRIES, validateP0Manifest } from '../../../tools/scripts/media-p0-gate.mjs';
 
 const BASE = [...ACCEPTED_STORIES, ...SUPPORTING_ACCEPTED_CRITERIA];
 

@@ -16,7 +16,7 @@
  *   balance  = 14-day slope of a 15-day centered weight trend x 3500 kcal/lb
  *
  * Usage:
- *   node cli/health-reconstruct-untracked.cli.mjs --export <dir> --from 2025-06-01 --to 2026-07-31 \
+ *   node tools/cli/health-reconstruct-untracked.cli.mjs --export <dir> --from 2025-06-01 --to 2026-07-31 \
  *     --dexa-date 2025-01-15 --dexa-rmr 1622 --age 41 --out plan.json [--min 1200] \
  *     [--corrupt-fitness 2025-12-23:2026-01-24]
  *

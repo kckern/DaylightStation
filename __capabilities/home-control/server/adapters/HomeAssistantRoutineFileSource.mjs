@@ -18,7 +18,7 @@
  * The directory is configured (system config `media-routines.yml`,
  * `homeAssistant.configDir`). Where it is not reachable (the container does
  * not mount it) the source reports unavailable and the catalog falls back to
- * the stored snapshot (see `cli/media-routines.cli.mjs`).
+ * the stored snapshot (see `tools/cli/media-routines.cli.mjs`).
  */
 import path from 'path';
 import yaml from 'js-yaml';

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 const input = process.argv[2];
 const output = process.argv[3];
 if (!input || !output) {
-  console.error('usage: node cli/piano-voice-sweep-analyze.cli.mjs <source.wav> <timing.json>');
+  console.error('usage: node tools/cli/piano-voice-sweep-analyze.cli.mjs <source.wav> <timing.json>');
   process.exit(1);
 }
 

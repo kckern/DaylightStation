@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Integration test for cli/ingest-health-archive.cli.mjs
+ * Integration test for tools/cli/ingest-health-archive.cli.mjs
  *
  * Spawns the CLI as a subprocess (NOT a dynamic import — the CLI's top-level
  * code runs immediately) and asserts on exit code + on-disk filesystem state.
@@ -52,7 +52,7 @@ async function pathExists(p) {
   }
 }
 
-describe('cli/ingest-health-archive.cli.mjs', () => {
+describe('tools/cli/ingest-health-archive.cli.mjs', () => {
   let tmpRoot;
   let sourceDir;
   let dataRoot;

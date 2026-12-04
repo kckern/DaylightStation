@@ -15,8 +15,8 @@
  * that STRICTER (deny instead of ask); there is no bypass here by design.
  *
  * Usage:
- *   node cli/piano-play.cli.mjs list [query]
- *   node cli/piano-play.cli.mjs play <query|contentId> [--mode listen] [--dry-run]
+ *   node tools/cli/piano-play.cli.mjs list [query]
+ *   node tools/cli/piano-play.cli.mjs play <query|contentId> [--mode listen] [--dry-run]
  *
  * Options:
  *   --mode <m>        listen | learn | polish | perform   (default: listen)
@@ -27,9 +27,9 @@
  *   --base-url <url>  app base URL (default: $DAYLIGHT_BASE_URL or http://localhost:3111)
  *
  * Examples:
- *   node cli/piano-play.cli.mjs play "green hill"
- *   node cli/piano-play.cli.mjs play "green hill" --mode perform
- *   node cli/piano-play.cli.mjs list sonic
+ *   node tools/cli/piano-play.cli.mjs play "green hill"
+ *   node tools/cli/piano-play.cli.mjs play "green hill" --mode perform
+ *   node tools/cli/piano-play.cli.mjs list sonic
  *
  * @module cli/piano-play
  */

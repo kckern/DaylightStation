@@ -27,10 +27,10 @@
  * prior copies rather than accumulating duplicates.
  *
  * Usage:
- *   node cli/glossika.cli.mjs ingest-corpus  [--src path] [--corpus id] [--dry-run]
- *   node cli/glossika.cli.mjs ingest-audio   [--src path] [--corpus id] [--dry-run]
- *   node cli/glossika.cli.mjs import-legacy  [--src path] [--corpus id] [--dry-run]
- *   node cli/glossika.cli.mjs all            [--src path] [--corpus id] [--dry-run]
+ *   node tools/cli/glossika.cli.mjs ingest-corpus  [--src path] [--corpus id] [--dry-run]
+ *   node tools/cli/glossika.cli.mjs ingest-audio   [--src path] [--corpus id] [--dry-run]
+ *   node tools/cli/glossika.cli.mjs import-legacy  [--src path] [--corpus id] [--dry-run]
+ *   node tools/cli/glossika.cli.mjs all            [--src path] [--corpus id] [--dry-run]
  *
  * Flags:
  *   --src <path>     source archive root (or set GLOSSIKA_SRC; no default)

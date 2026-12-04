@@ -1,6 +1,6 @@
 # Health ledger repair
 
-Use `cli/health-ledger-repair.cli.mjs` for an explicit, evidence-backed conversion
+Use `tools/cli/health-ledger-repair.cli.mjs` for an explicit, evidence-backed conversion
 of a user's existing nutrition ledger. This is not a startup task.
 
 ## Safety contract
@@ -24,7 +24,7 @@ of a user's existing nutrition ledger. This is not a startup task.
 ## Dry run and rehearsal
 
 ```bash
-node cli/health-ledger-repair.cli.mjs \
+node tools/cli/health-ledger-repair.cli.mjs \
   --nutrition-dir <exact-user-nutrition-directory> \
   --report <new-private-report.json>
 ```
@@ -47,7 +47,7 @@ After the gate is clear and every writer is stopped, generate/review a fresh
 report, then:
 
 ```bash
-node cli/health-ledger-repair.cli.mjs \
+node tools/cli/health-ledger-repair.cli.mjs \
   --apply <reviewed-private-report.json> \
   --backup <new-private-backup-directory> \
   --offline
@@ -77,7 +77,7 @@ the new ledger's replay/tombstone contract; coordinate both deliberately.
 
 ## Scan data repair (2026-09 barcode cleanup)
 
-`cli/health-scan-repair.cli.mjs` fixes rows written before the barcode intake gate:
+`tools/cli/health-scan-repair.cli.mjs` fixes rows written before the barcode intake gate:
 
 - **Deletes:** re-fire duplicates (same UPC-sourced food, same meal and calories,
   ≤ 30 s apart; the report names the kept sibling and the delay) and explicitly
@@ -110,10 +110,10 @@ retired icon would fall through to `default`. The table lives in the private dat
 tree, not in git.
 
 ```bash
-node cli/health-scan-repair.cli.mjs --nutrition-dir <dir> --manifest <icon-manifest.yml> \
+node tools/cli/health-scan-repair.cli.mjs --nutrition-dir <dir> --manifest <icon-manifest.yml> \
   --icon-table <private-table.yml> --food-names ops:docs/_wip/plans/2026-09-22-icon-food-names.yml \
   [--delete-ids id1,id2] --report <new-report.json>
-node cli/health-scan-repair.cli.mjs --apply <new-report.json> --backup <new-dir> --offline
+node tools/cli/health-scan-repair.cli.mjs --apply <new-report.json> --backup <new-dir> --offline
 ```
 
 Apply order and checks:
@@ -146,6 +146,6 @@ temp file back from `_backups/` if it was moved. `scan-repair.json` and
 `scan-repair-result.json` in the backup are the reviewed plan and the outcome;
 delete them from the nutrition directory after the copy.
 
-`cli/health-icon-manifest-merge.cli.mjs --manifest <path> --food-names <path>` dry-runs the
+`tools/cli/health-icon-manifest-merge.cli.mjs --manifest <path> --food-names <path>` dry-runs the
 `foodNames` merge; `--apply --backup <new-path>` writes it. Restart the backend afterwards.
 Regenerate the scan report immediately before applying: the live ledger changes constantly.

@@ -242,7 +242,7 @@ class Foo {
 ```
 
 Existing entity `toJSON()`s are ratcheted by the `domains-tojson` rule in
-`scripts/audit-layer-imports.mjs` — the count may only fall.
+`tools/scripts/audit-layer-imports.mjs` — the count may only fall.
 
 ---
 

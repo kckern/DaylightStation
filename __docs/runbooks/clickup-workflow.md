@@ -90,7 +90,7 @@ backlog → on deck → in progress → ready → done
 
 ### Phase 5: Ship (User → Production)
 
-1. User runs `./docker/deploy.sh` (manual per workspace rules)
+1. A maintainer deploys using the [production runbook](docker-compose-production.md)
 2. Copilot sets status to `done`
 3. Copilot adds final comment with deployment notes
 
@@ -153,20 +153,20 @@ Ready for review. Branch: `feature/task-id-description`
 
 ## CLI Commands
 
-The ClickUp CLI at `cli/clickup.cli.mjs` supports this workflow:
+The ClickUp CLI at `tools/cli/clickup.cli.mjs` supports this workflow:
 
 ```bash
 # List all tasks in a list
-node cli/clickup.cli.mjs tasks 901607520316
+node tools/cli/clickup.cli.mjs tasks 901607520316
 
 # Get task details
-node cli/clickup.cli.mjs task <task-id>
+node tools/cli/clickup.cli.mjs task <task-id>
 
 # Update task status
-node cli/clickup.cli.mjs update <task-id> --status "in progress"
+node tools/cli/clickup.cli.mjs update <task-id> --status "in progress"
 
 # Add a comment (via interactive mode)
-node cli/clickup.cli.mjs
+node tools/cli/clickup.cli.mjs
 ```
 
 ---

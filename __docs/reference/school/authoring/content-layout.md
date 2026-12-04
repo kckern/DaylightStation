@@ -145,14 +145,14 @@ the existing `asset` block between the prompt and the OMR response row. SVG
 files live under `content/assets/<ref>.svg`; raw SVG never belongs in lesson
 YAML. School refuses scripts, event handlers, external references, embedded
 images, and unresolved assets rather than printing an incomplete question.
-Use `node cli/school.mjs math-assets generate <spec-or-dir> --data-dir <root>`
+Use `node tools/cli/school.mjs math-assets generate <spec-or-dir> --data-dir <root>`
 for deterministic number lines, ten frames, counters, base-ten blocks, arrays,
 fraction bars, clocks, graphs, and shape sets. Generated specs use
 `school.math-svg/v1` and may coexist with safe hand-authored SVGs.
 
 ### Elementary Math 2–3 release gate
 
-`scripts/generate-elementary-math-course.mjs` is the generic renderer, auditor and
+`tools/scripts/generate-elementary-math-course.mjs` is the generic renderer, auditor and
 publisher for a math course. The course itself (lessons, items, worked examples,
 figure specs, printed-page study references, titles, book names, poster) is
 household content and lives in the data mount as a course source:
@@ -177,13 +177,13 @@ fallback.
 Before refreshing the live course, run:
 
 ```bash
-npm run test:file -- scripts/generate-elementary-math-course.test.mjs cli/school/math-assets.test.mjs
-node scripts/generate-elementary-math-course.mjs --check --data-dir "$DAYLIGHT_BASE_PATH/data" [--course elementary-math-2-3] [--source <dir>]
-node cli/school.mjs decoys audit math/elementary-math-2-3 --data-dir "$DAYLIGHT_BASE_PATH/data"
+npm run test:file -- tools/scripts/generate-elementary-math-course.test.mjs cli/school/math-assets.test.mjs
+node tools/scripts/generate-elementary-math-course.mjs --check --data-dir "$DAYLIGHT_BASE_PATH/data" [--course elementary-math-2-3] [--source <dir>]
+node tools/cli/school.mjs decoys audit math/elementary-math-2-3 --data-dir "$DAYLIGHT_BASE_PATH/data"
 ```
 
 The last command audits the currently published copy; run it again after a
-refresh, followed by `node cli/school.mjs catalog validate --render-probe`.
+refresh, followed by `node tools/cli/school.mjs catalog validate --render-probe`.
 
 For a rich lesson, `_index.yml` is the `school.unit/v1` manifest and each other
 YAML file is a typed artifact. The artifact's stable bank id, not its physical
@@ -253,10 +253,10 @@ know which one your content belongs to (admin advocacy #17):
 
 | tree | system | validator / CLI |
 |---|---|---|
-| `content/school/{subject}/{course}/…` (courses, units, lessons, documents, quizzes) | lifecycle curriculum | `node cli/school.mjs catalog validate` — parses, cross-resolves references, checks the bank↔unit seam (duplicate `unit:` claims and dead curriculum backlinks are refusals), and prints history drift |
+| `content/school/{subject}/{course}/…` (courses, units, lessons, documents, quizzes) | lifecycle curriculum | `node tools/cli/school.mjs catalog validate` — parses, cross-resolves references, checks the bank↔unit seam (duplicate `unit:` claims and dead curriculum backlinks are refusals), and prints history drift |
 | `content/school/learning-catalog/…` (`school.catalog/v1` Learning Catalog) | Learning Catalog | `npm run school:certify` — catalog + surface certification |
-| `content/school/learning-catalog/documents/…` | print document SOURCES (`school.document-source/v1`) **and** learning documents (`school.learning-document/v1`) — one shelf, told apart by schema | `node cli/school.mjs docs validate` (print sources; skips learning documents) / `npm run school:certify` (learning documents) |
-| `household/school/artifacts/print/…` | print ARTIFACTS — published revisions, derived banks, allocations | `node cli/school.mjs docs audit` |
+| `content/school/learning-catalog/documents/…` | print document SOURCES (`school.document-source/v1`) **and** learning documents (`school.learning-document/v1`) — one shelf, told apart by schema | `node tools/cli/school.mjs docs validate` (print sources; skips learning documents) / `npm run school:certify` (learning documents) |
+| `household/school/artifacts/print/…` | print ARTIFACTS — published revisions, derived banks, allocations | `node tools/cli/school.mjs docs audit` |
 
 `school:certify` does NOT cover the lifecycle curriculum; run the
 school-catalog CLI before mounting new works.

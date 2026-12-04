@@ -50,10 +50,10 @@ Neither refresh path activates task relevance. Shutdown cancels timers and
 prevents late reads from writing after its five-second grace period.
 
 ```sh
-node cli/work.cli.mjs inspect --username sample
-node cli/work.cli.mjs backfill prepare --username sample --days 90 --as-of 2026-11-17T18:00:00Z --output-dir /private/work-job
-node cli/work.cli.mjs backfill preview --manifest /private/work-job/JOB.manifest.json --usage-dir /private/shared-kb-usage
-node cli/work.cli.mjs backfill apply --manifest /private/work-job/JOB.manifest.json --artifact /private/work-job/JOB.artifact.json
+node tools/cli/work.cli.mjs inspect --username sample
+node tools/cli/work.cli.mjs backfill prepare --username sample --days 90 --as-of 2026-11-17T18:00:00Z --output-dir /private/work-job
+node tools/cli/work.cli.mjs backfill preview --manifest /private/work-job/JOB.manifest.json --usage-dir /private/shared-kb-usage
+node tools/cli/work.cli.mjs backfill apply --manifest /private/work-job/JOB.manifest.json --artifact /private/work-job/JOB.artifact.json
 ```
 
 Prepare returns the actual manifest path. Private directories must be outside

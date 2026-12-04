@@ -6,7 +6,7 @@
 // can only ever go up. Anything that goes backwards, repeats, or lands outside
 // its book means the alignment slipped somewhere.
 //
-// Usage: node cli/bible-page-index-verify.mjs [--verbose]
+// Usage: node tools/cli/bible-page-index-verify.mjs [--verbose]
 
 import fs from 'node:fs';
 import path from 'node:path';

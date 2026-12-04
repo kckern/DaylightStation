@@ -104,7 +104,7 @@ function loadRecords({ user = null } = {}) {
 
 const USAGE = `Measure how strong the opponent ladder's rungs actually are.
 
-  node cli/chess-calibrate.cli.mjs [options]
+  node tools/cli/chess-calibrate.cli.mjs [options]
 
   --skills <list>    Stockfish skill levels to measure, e.g. 0,4,8,12,16,20
                      (default: the whole ladder, 0-20 in steps of 2)

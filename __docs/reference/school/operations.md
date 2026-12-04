@@ -6,19 +6,19 @@ default, and no command fabricates completion or rewards.
 ## Diagnose and monitor
 
 ```bash
-node cli/school.mjs ops completion learner3
-node cli/school.mjs ops status learner3
-node cli/school.mjs ops monitor learner3 learner4
-node cli/school.mjs ops monitor learner3 learner4 --watch --interval 15
-node cli/school.mjs ops timeline learner3 --limit 50
-node cli/school.mjs ops session ses_123
-node cli/school.mjs ops gates learner3
-node cli/school.mjs ops review            # every question waiting on a mark
-node cli/school.mjs ops review ses_123    # one session's queue
-node cli/school.mjs ops audit --since 2026-08-01T00:00:00Z
-node cli/school.mjs ops agenda-preview learner3 --output /tmp/learner3-agenda.png
-node cli/school.mjs ops artifact art_123 --view manifest
-node cli/school.mjs ops launch-preview learner3 --subject arts
+node tools/cli/school.mjs ops completion learner3
+node tools/cli/school.mjs ops status learner3
+node tools/cli/school.mjs ops monitor learner3 learner4
+node tools/cli/school.mjs ops monitor learner3 learner4 --watch --interval 15
+node tools/cli/school.mjs ops timeline learner3 --limit 50
+node tools/cli/school.mjs ops session ses_123
+node tools/cli/school.mjs ops gates learner3
+node tools/cli/school.mjs ops review            # every question waiting on a mark
+node tools/cli/school.mjs ops review ses_123    # one session's queue
+node tools/cli/school.mjs ops audit --since 2026-08-01T00:00:00Z
+node tools/cli/school.mjs ops agenda-preview learner3 --output /tmp/learner3-agenda.png
+node tools/cli/school.mjs ops artifact art_123 --view manifest
+node tools/cli/school.mjs ops launch-preview learner3 --subject arts
 ```
 
 `completion` returns the four-state daily projection. `status` joins completion,
@@ -49,8 +49,8 @@ the next page, and rescanning the card changes nothing (`scan-already-recorded`)
 Rule each item; ruling the last one grades and settles the session:
 
 ```bash
-node cli/school.mjs ops review
-node cli/school.mjs ops review-resolve ses_123 --item north-dakota-statehood \
+node tools/cli/school.mjs ops review
+node tools/cli/school.mjs ops review-resolve ses_123 --item north-dakota-statehood \
   --verdict correct --note "two marks, one right" --teacher kckern --apply
 ```
 
@@ -127,9 +127,9 @@ breadcrumb that reads wrong, a button offering the wrong thing — needs no code
 and no paper.
 
 ```bash
-node cli/school.mjs ops launch-preview learner3 --subject arts
-node cli/school.mjs ops launch-preview learner3 --subject scripture --continue
-node cli/school.mjs ops launch-preview learner3 --subject arts --resolve
+node tools/cli/school.mjs ops launch-preview learner3 --subject arts
+node tools/cli/school.mjs ops launch-preview learner3 --subject scripture --continue
+node tools/cli/school.mjs ops launch-preview learner3 --subject arts --resolve
 ```
 
 The command prints a link and mints nothing:
@@ -224,7 +224,7 @@ The CLI sends `--teacher ID` as the write's actor field and nothing else.
 
 ## Simulate
 
-Existing `node cli/school.mjs sim ...` commands are the deterministic test and
+Existing `node tools/cli/school.mjs sim ...` commands are the deterministic test and
 hardware-simulation surface. Use simulation for scenarios; use `ops status` and
 `ops monitor` for live read-only observation.
 
@@ -232,45 +232,45 @@ hardware-simulation surface. Use simulation for scenarios; use `ops status` and
 
 ```bash
 # Preview an assignment write
-node cli/school.mjs ops assign learner3 \
+node tools/cli/school.mjs ops assign learner3 \
   --file plan.yml --teacher kckern
 
 # Apply enrollment
-node cli/school.mjs ops enroll learner3 \
+node tools/cli/school.mjs ops enroll learner3 \
   --syllabus come-follow-me-ot-2026-lower \
   --teacher kckern --apply
 
 # Rebuild a frozen enrollment snapshot
-node cli/school.mjs ops rematerialize learner3 \
+node tools/cli/school.mjs ops rematerialize learner3 \
   --syllabus come-follow-me-ot-2026-lower \
   --teacher kckern --apply
 
 # Resolve a ghost session explicitly
-node cli/school.mjs ops abandon ses_123 \
+node tools/cli/school.mjs ops abandon ses_123 \
   --learner learner3 --reason "worksheet lost" \
   --teacher kckern --apply
 
 # Preview, then dispatch one durable agenda print
-node cli/school.mjs ops agenda-dispatch learner3 \
+node tools/cli/school.mjs ops agenda-dispatch learner3 \
   --teacher kckern
-node cli/school.mjs ops agenda-dispatch learner3 \
+node tools/cli/school.mjs ops agenda-dispatch learner3 \
   --teacher kckern --idempotency-key agenda-learner3-20260824 --apply
 
 # Preview, then append a grade correction (never overwrite machine evidence)
-node cli/school.mjs ops grade-adjust ses_123 \
+node tools/cli/school.mjs ops grade-adjust ses_123 \
   --percent 92 --reason "scanner read an erased bubble" \
   --teacher kckern
-node cli/school.mjs ops grade-adjust ses_123 \
+node tools/cli/school.mjs ops grade-adjust ses_123 \
   --percent 92 --reason "scanner read an erased bubble" \
   --teacher kckern --base-revision 7 --apply
 
 # Other dry-run-first repair lanes
-node cli/school.mjs ops grade-retract ses_123 --adjustment adj_1 \
+node tools/cli/school.mjs ops grade-retract ses_123 --adjustment adj_1 \
   --reason "correction applied to wrong session" --teacher kckern
-node cli/school.mjs ops regrade science/sample-science/01-checkpoint \
+node tools/cli/school.mjs ops regrade science/sample-science/01-checkpoint \
   --from-day 2026-08-01 --to-day 2026-08-24 --reason "bank answer-key correction" \
   --teacher kckern
-node cli/school.mjs ops reassign assessment_123 --from learner3 --to learner4 \
+node tools/cli/school.mjs ops reassign assessment_123 --from learner3 --to learner4 \
   --day 2026-08-24 --teacher kckern
 ```
 

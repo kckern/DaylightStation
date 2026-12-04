@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // analyze.cli.mjs — offline analysis of an effect-audit run.
 //
-// Usage: node cli/piano-effect-audit/analyze.cli.mjs <runId>
+// Usage: node tools/cli/piano-effect-audit/analyze.cli.mjs <runId>
 //
 // Reads media/logs/piano/effect-audit/<runId>/{manifest.json,*.webm} from inside
 // the daylight-station container, decodes each clip with ffmpeg, computes

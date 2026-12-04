@@ -715,8 +715,8 @@ listener meant.
 ### 1. Find the piece
 
 ```bash
-node cli/plex.cli.mjs search "Eroica" --deep
-node cli/plex.cli.mjs info 10001 --json
+node tools/cli/plex.cli.mjs search "Eroica" --deep
+node tools/cli/plex.cli.mjs info 10001 --json
 ```
 
 The Plex **summary is often authoritative for segment names** — the hr-Sinfonieorchester

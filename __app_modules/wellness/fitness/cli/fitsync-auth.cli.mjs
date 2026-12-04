@@ -5,7 +5,7 @@
  * Usage:
  *   1. Go to: https://www.fitnesssyncer.com/oauth/authorize?client_id=YOUR_CLIENT_ID&response_type=code&redirect_uri=YOUR_REDIRECT
  *   2. After authorization, copy the 'code' from the redirect URL
- *   3. Run: node cli/fitsync-auth.cli.mjs --code YOUR_CODE
+ *   3. Run: node tools/cli/fitsync-auth.cli.mjs --code YOUR_CODE
  *
  * This will exchange the code for tokens and save them to the user's auth file.
  */
@@ -13,7 +13,7 @@
 import { fileURLToPath } from 'url';
 import path from 'path';
 import axios from 'axios';
-import { getConfigService } from "../../../../cli/_bootstrap.mjs";
+import { getConfigService } from "../../../../tools/cli/_bootstrap.mjs";
 import { DataService } from '#adapters/persistence/files/DataService.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -49,7 +49,7 @@ const printUsage = () => {
 FitnessSyncer OAuth Token Exchange
 
 Usage:
-  node cli/fitsync-auth.cli.mjs --code <authorization_code>
+  node tools/cli/fitsync-auth.cli.mjs --code <authorization_code>
 
 Options:
   --code <code>           Authorization code from OAuth redirect (required for exchange)
@@ -66,7 +66,7 @@ Steps:
 
   3. Copy the 'code' parameter from the redirect URL
 
-  4. Run: node cli/fitsync-auth.cli.mjs --code <YOUR_CODE>
+  4. Run: node tools/cli/fitsync-auth.cli.mjs --code <YOUR_CODE>
 
 Current config:
   Username: ${username}

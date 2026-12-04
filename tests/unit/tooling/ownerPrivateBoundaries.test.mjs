@@ -12,15 +12,15 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'owner-boundaries-'));
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const put = (file, text) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
-  let source = readFileSync(new URL('../../../scripts/audit-owner-boundaries.mjs', import.meta.url), 'utf8');
+  let source = readFileSync(new URL('../../../tools/scripts/audit-owner-boundaries.mjs', import.meta.url), 'utf8');
   for (const dependency of ['@babel/parser', '@babel/traverse']) {
     const original = `from '${dependency}'`;
     assert.equal(source.split(original).length, 2);
     source = source.replace(original, `from '${pathToFileURL(createRequire(import.meta.url).resolve(dependency)).href}'`);
   }
-  for (const file of ['audit-esm-links.mjs', 'index-snapshot.mjs']) source = source.replace(`from './${file}'`, `from '${new URL('../../../scripts/' + file, import.meta.url).href}'`);
-  source = source.replaceAll("from './owner-entry-policy.mjs'", `from '${new URL('../../../scripts/owner-entry-policy.mjs', import.meta.url).href}'`);
-  put('scripts/audit-owner-boundaries.mjs', source);
+  for (const file of ['audit-esm-links.mjs', 'index-snapshot.mjs']) source = source.replace(`from './${file}'`, `from '${new URL('../../../tools/scripts/' + file, import.meta.url).href}'`);
+  source = source.replaceAll("from './owner-entry-policy.mjs'", `from '${new URL('../../../tools/scripts/owner-entry-policy.mjs', import.meta.url).href}'`);
+  put('tools/scripts/audit-owner-boundaries.mjs', source);
   put('package.json', JSON.stringify({ imports: { '#piano-private': './__app_modules/learning/piano/browser/Private.jsx', '#piano-public': './__app_modules/learning/piano/browser/widget.mjs' } }));
   put('__backend/package.json', JSON.stringify({ imports: { '#piano-private': '../__app_modules/learning/piano/server/Private.mjs', '#piano-public': '../__app_modules/learning/piano/server/public.mjs' } }));
   for (const surface of ['server', 'browser']) {
@@ -30,7 +30,7 @@ function fixture(t) {
   }
   execFileSync('git', ['init', '--quiet'], { cwd: root });
   return { root, put, stage(...files) { execFileSync('git', ['add', '--', ...(files.length ? files : ['.'])], { cwd: root }); }, run(staged = false) {
-    return spawnSync(process.execPath, [join(root, 'scripts/audit-owner-boundaries.mjs'), ...(staged ? ['--staged'] : [])], { cwd: root, encoding: 'utf8' });
+    return spawnSync(process.execPath, [join(root, 'tools/scripts/audit-owner-boundaries.mjs'), ...(staged ? ['--staged'] : [])], { cwd: root, encoding: 'utf8' });
   } };
 }
 const green = (r) => assert.equal(r.status, 0, r.stdout + r.stderr);

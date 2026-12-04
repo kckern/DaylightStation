@@ -389,7 +389,7 @@ npm run test:file -- \
   __backend/src/1_adapters/persistence/yaml/piano/YamlPianoAttemptStore.test.mjs \
   __backend/src/4_api/v1/routers/piano.attempts.test.mjs
 
-node cli/gaming-artifacts.cli.mjs verify card-game \
+node tools/cli/gaming-artifacts.cli.mjs verify card-game \
   --data-dir /path/to/daylight-data --json
 ```
 

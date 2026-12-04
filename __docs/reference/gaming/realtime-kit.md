@@ -12,7 +12,7 @@ Two layers, matching the gaming capability's usual split:
 | Browser | `__capabilities/gaming/browser/platform/realtime/` | rAF, `window` and logging glue. |
 
 Both barrels (`index.mjs`, `index.js`) are registered public entries in
-`scripts/owner-entry-policy.mjs`. Import from the barrel, never a sibling file.
+`tools/scripts/owner-entry-policy.mjs`. Import from the barrel, never a sibling file.
 
 ## Tiers and the promotion rule
 

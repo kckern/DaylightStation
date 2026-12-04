@@ -4,7 +4,7 @@
 // The APK serves REST on the same NanoHTTPD socket as its WebSocket, bound on all
 // interfaces, so this works over the LAN with no ADB. Mirrors pbctl.mjs.
 // Target: PK_HOST=<host>:8771, or PK_DEVICE=<device id> to read the Portal's
-// address from the household device registry (cli/_deviceHost.mjs). No default.
+// address from the household device registry (tools/cli/_deviceHost.mjs). No default.
 //
 //   node pkctl.mjs status                 # serviceBound + keysSeen + display + config
 //   node pkctl.mjs log                    # recent key/screen/config events
@@ -24,7 +24,7 @@ import yaml from 'js-yaml';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { resolveDeviceHostOrExit } from '../../cli/_deviceHost.mjs';
+import { resolveDeviceHostOrExit } from '../../tools/cli/_deviceHost.mjs';
 
 const HOST = await resolveDeviceHostOrExit({ hostVar: 'PK_HOST', deviceVar: 'PK_DEVICE', port: 8771 });
 const BASE = `http://${HOST}`;
@@ -395,7 +395,7 @@ const commands = {
       if (!pf.ok) {
         console.error('✗ refusing to enable screenToggleEnabled — wake locks not set.\n');
         for (const line of pf.lines) console.error('  ' + line);
-        console.error('\n  Fix first:  FKB_HOST=' + fkbHost() + ' node cli/fkb.cli.mjs keepawake');
+        console.error('\n  Fix first:  FKB_HOST=' + fkbHost() + ' node tools/cli/fkb.cli.mjs keepawake');
         console.error('  Override (you accept the panel may strand):  --force');
         if (!process.argv.includes('--force')) process.exit(1);
         console.error('\n  --force given; proceeding anyway.');
@@ -411,7 +411,7 @@ const commands = {
     for (const line of pf.lines) console.log(line);
     console.log(pf.ok
       ? '\n✓ safe to enable: node pkctl.mjs config set screenToggleEnabled true'
-      : '\n✗ NOT safe. Run: FKB_HOST=' + fkbHost() + ' node cli/fkb.cli.mjs keepawake');
+      : '\n✗ NOT safe. Run: FKB_HOST=' + fkbHost() + ' node tools/cli/fkb.cli.mjs keepawake');
     process.exit(pf.ok ? 0 : 1);
   },
 

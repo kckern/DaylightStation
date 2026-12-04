@@ -477,17 +477,17 @@ superseded, not deleted. A finished game is refused.
 
 The archive says which rung a child faced and whether they won. It cannot say how well they
 played, and those are different questions: "lost to Level 0" covers both a child who was outplayed
-from move one and a child who was winning until one move. `cli/chess-review.cli.mjs` answers the
+from move one and a child who was winning until one move. `tools/cli/chess-review.cli.mjs` answers the
 second one.
 
 ```bash
-node cli/chess-review.cli.mjs --user <child> --date 2026-08-15   # coaching report
-node cli/chess-review.cli.mjs --user <child> --latest --brief    # without the move table
-node cli/chess.cli.mjs analyze --user <child> --latest --dialogue # exact displayed dialogue evidence
-node cli/chess-review.cli.mjs --user <child> --trend             # form over every game
-node cli/chess-review.cli.mjs --user <child> --latest --pgn      # annotated PGN
-node cli/chess-review.cli.mjs --user <child> --all --drills      # mistakes to re-solve
-node cli/chess.cli.mjs analyze --user user_3 --opponent Caterpie --all --brief
+node tools/cli/chess-review.cli.mjs --user <child> --date 2026-08-15   # coaching report
+node tools/cli/chess-review.cli.mjs --user <child> --latest --brief    # without the move table
+node tools/cli/chess.cli.mjs analyze --user <child> --latest --dialogue # exact displayed dialogue evidence
+node tools/cli/chess-review.cli.mjs --user <child> --trend             # form over every game
+node tools/cli/chess-review.cli.mjs --user <child> --latest --pgn      # annotated PGN
+node tools/cli/chess-review.cli.mjs --user <child> --all --drills      # mistakes to re-solve
+node tools/cli/chess.cli.mjs analyze --user user_3 --opponent Caterpie --all --brief
                                                                # the player-facing CLI entry point
 ```
 
@@ -533,14 +533,14 @@ is the default and takes a minute or two per game; higher is slower and more acc
 
 ## Calibrating the ladder
 
-`cli/chess-calibrate.cli.mjs` measures how strong the rungs actually are, rather than what their
+`tools/cli/chess-calibrate.cli.mjs` measures how strong the rungs actually are, rather than what their
 labels claim. Every candidate answers the same positions — sampled from games the children really
 played — and is scored against a full-strength reference, so rungs, the homegrown teaching
 opponent, and the children themselves all land on one comparable scale.
 
 ```bash
-node cli/chess-calibrate.cli.mjs --player <child>
-node cli/chess-calibrate.cli.mjs --skills 0,4,8,12,16,20 --homegrown
+node tools/cli/chess-calibrate.cli.mjs --player <child>
+node tools/cli/chess-calibrate.cli.mjs --skills 0,4,8,12,16,20 --homegrown
 ```
 
 It reports candidates within 25cp of each other as a single band. That grouping is the point: two
@@ -555,7 +555,7 @@ something a child wants to defeat.
 
 ### What the rungs actually measure
 
-Measured with `cli/chess-calibrate.cli.mjs` over positions from the children's own games. Lower
+Measured with `tools/cli/chess-calibrate.cli.mjs` over positions from the children's own games. Lower
 ACPL is stronger; the children's own numbers are on the same scale.
 
 | Candidate | ACPL |

@@ -64,13 +64,13 @@ per-launch config, so this file is the only per-game lever.
   game launches with whatever file is already there. Look for
   `retroarch.override.prelaunch` / `retroarch.override.failed` (warn) in the log
   store.
-- **In bulk.** `cli/retroarch-overrides.cli.mjs` plans or writes every catalog
+- **In bulk.** `tools/cli/retroarch-overrides.cli.mjs` plans or writes every catalog
   game in one pass. Run it inside the container, where both adb and the data
   volume exist:
 
   ```bash
-  sudo docker exec {env.docker_container} node cli/retroarch-overrides.cli.mjs plan
-  sudo docker exec {env.docker_container} node cli/retroarch-overrides.cli.mjs sync
+  sudo docker exec {env.docker_container} node tools/cli/retroarch-overrides.cli.mjs plan
+  sudo docker exec {env.docker_container} node tools/cli/retroarch-overrides.cli.mjs sync
   ```
 
   `sync` refuses while RetroArch is running (a game may be in progress); pass

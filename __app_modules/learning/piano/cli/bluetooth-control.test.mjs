@@ -153,12 +153,12 @@ for (const failure of [false, true, 'transport']) {
 
 // Execute each public entry: importing the old duplicate used to omit modern commands.
 const entries = [
-  'cli/pianobridge.cli.mjs',
+  'tools/cli/pianobridge.cli.mjs',
   '__app_modules/learning/piano/cli/pianobridge.cli.mjs',
   '__app_modules/learning/piano/satellites/piano-bridge/pbctl.mjs',
 ];
 // PB_HOST names no port, so the CLI appends the control plane's :8770
-// (cli/_deviceHost.mjs); the fake transport only answers that address.
+// (tools/cli/_deviceHost.mjs); the fake transport only answers that address.
 const transport = `globalThis.fetch = async (url, init) => { const expected = JSON.parse(process.env.TEST_REQUEST); if (url !== 'http://bridge.example:8770' + expected.path || init.method !== expected.method || (expected.body && JSON.stringify(JSON.parse(init.body)) !== JSON.stringify(expected.body))) throw new Error('wrong command dispatch'); return Response.json(JSON.parse(process.env.TEST_RESPONSE), {status: Number(process.env.TEST_STATUS || 200)}); };`;
 function execute(entry, args, response = state, expected = { method: 'GET', path: '/bluetooth' }, status = 200) {
   return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(transport)}`, entry, ...args], {

@@ -3,7 +3,7 @@ import axios from 'axios';
 import {writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {wireRequest} from './http-wire.mjs';
-const cli = fileURLToPath(new URL('../../../cli/plex.cli.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../../../tools/cli/plex.cli.mjs', import.meta.url));
 const directories = JSON.parse(process.env.PLEX_FIXTURE_DIRECTORIES || '[]');
 // Optional canned responses: { "<METHOD> <path[?query]>" | "<path[?query]>": { status?, body? } }.
 // Paths are matched with the X-Plex-Token param removed; a query-less key matches any query.

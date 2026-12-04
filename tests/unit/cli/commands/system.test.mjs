@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { Writable } from 'node:stream';
-import system from '../../../../cli/commands/system.mjs';
+import system from '../../../../tools/cli/commands/system.mjs';
 
 function makeBuffers() {
   const stdoutChunks = [];
@@ -17,7 +17,7 @@ function makeBuffers() {
   return { stdout, stderr };
 }
 
-describe('cli/commands/system', () => {
+describe('tools/cli/commands/system', () => {
   describe('health action', () => {
     it('emits JSON with backend reachability info on success', async () => {
       const { stdout, stderr } = makeBuffers();

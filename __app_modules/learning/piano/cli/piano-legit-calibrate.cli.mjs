@@ -104,10 +104,10 @@ export function parseArgs(argv) {
 
 async function loadRealRuntime() {
   const [{ getConfigService }, { JevAdapter }, { default: axios }, { createCliAiUsageLedger }] = await Promise.all([
-    import('../../../../cli/_bootstrap.mjs'),
+    import('../../../../tools/cli/_bootstrap.mjs'),
     import('#adapters/ai/JevAdapter.mjs'),
     import('axios'),
-    import('../../../../cli/_aiUsage.mjs'),
+    import('../../../../tools/cli/_aiUsage.mjs'),
   ]);
   const configService = await getConfigService();
   const apiKey = configService.getSystemAuth('jev', 'api_key');

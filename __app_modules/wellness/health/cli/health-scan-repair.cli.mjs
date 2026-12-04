@@ -24,9 +24,9 @@
 // verifies the backup, applies, and re-plans to prove convergence.
 //
 // Usage:
-//   node cli/health-scan-repair.cli.mjs --nutrition-dir DIR --manifest ICON_MANIFEST.yml \
+//   node tools/cli/health-scan-repair.cli.mjs --nutrition-dir DIR --manifest ICON_MANIFEST.yml \
 //     --icon-table REASSIGNMENT.yml --food-names FOOD_NAMES.yml [--delete-ids ID,ID] --report NEW.json
-//   node cli/health-scan-repair.cli.mjs --apply REPORT.json --backup NEW_DIR --offline
+//   node tools/cli/health-scan-repair.cli.mjs --apply REPORT.json --backup NEW_DIR --offline
 
 import { readTextFromPath, readBinaryFromPath, fileExists, readDirectory, makeDirStrict, getFileStats, renameFile, copyFileExclusive, writeFileExclusive, saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';

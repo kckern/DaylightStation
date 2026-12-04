@@ -5,7 +5,7 @@ Enables the container to execute commands on the Docker host machine via SSH.
 ## Related code
 
 - Container run configuration (the deploy wrapper) - Volume mount configuration
-- `docker/entrypoint.sh` - Key permission setup
+- `tools/docker/entrypoint.sh` - Key permission setup
 - `__backend/src/1_adapters/devices/SshOsAdapter.mjs` - SSH command execution
 
 ## Configuration

@@ -33,14 +33,14 @@ ADB is used in two ways:
 
 ### Fleet diagnostics with `fkb.cli.mjs`
 
-`cli/fkb.cli.mjs` is the fleet-wide operator CLI for any Android device running
+`tools/cli/fkb.cli.mjs` is the fleet-wide operator CLI for any Android device running
 Fully Kiosk. Select the device with `FKB_HOST` and supply that device's Fully
 password with `FKB_PW`:
 
 ```bash
-FKB_HOST={device-ip}:2323 FKB_PW=... node cli/fkb.cli.mjs info
-FKB_HOST={device-ip}:2323 FKB_PW=... node cli/fkb.cli.mjs adb-connect
-FKB_HOST={device-ip}:2323 FKB_PW=... node cli/fkb.cli.mjs adb 'dumpsys input'
+FKB_HOST={device-ip}:2323 FKB_PW=... node tools/cli/fkb.cli.mjs info
+FKB_HOST={device-ip}:2323 FKB_PW=... node tools/cli/fkb.cli.mjs adb-connect
+FKB_HOST={device-ip}:2323 FKB_PW=... node tools/cli/fkb.cli.mjs adb 'dumpsys input'
 ```
 
 The CLI derives the ADB target IP from `FKB_HOST`; `FKB_ADB_PORT` overrides the

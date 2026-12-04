@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scanDirectFsImports } from '../../../scripts/audit-direct-fs-imports.mjs';
+import { scanDirectFsImports } from '../../../tools/scripts/audit-direct-fs-imports.mjs';
 
 describe('direct filesystem import gate', () => {
   it('flags fs imports in adapters, applications, rendering, domains, and API', () => {

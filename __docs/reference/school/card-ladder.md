@@ -1690,8 +1690,8 @@ The header instruction and `topics` come from the lexicon's `quiz` block.
 
 ### Whole-deck quiz (every word in one deck)
 
-    node cli/school.mjs card-ladder quiz --deck week-01-classroom
-    node cli/school.mjs docs publish language/korean/week-01-classroom-quiz.yml
+    node tools/cli/school.mjs card-ladder quiz --deck week-01-classroom
+    node tools/cli/school.mjs docs publish language/korean/week-01-classroom-quiz.yml
 
 Writes `<deckId>-quiz.yml`, one question per word in the deck — including
 un-introduced words, whose miss is logged only, never demoted. A bare
@@ -1700,8 +1700,8 @@ otherwise the CLI lists the matches — pass the full id.
 
 ### Per-learner weekly quiz (only what the learner has been introduced to)
 
-    node cli/school.mjs card-ladder quiz --learner <id> --package korean-vocab [--week 2026-W39] [--rows 20] [--seed N] [--force]
-    node cli/school.mjs docs publish language/korean/korean-vocab-quiz-<id>-2026-w39.yml
+    node tools/cli/school.mjs card-ladder quiz --learner <id> --package korean-vocab [--week 2026-W39] [--rows 20] [--seed N] [--force]
+    node tools/cli/school.mjs docs publish language/korean/korean-vocab-quiz-<id>-2026-w39.yml
 
 Writes `<deckDir>/<pkg>-quiz-<learnerId>-<isoWeek>.yml` (`quizId.mjs`
 `learnerQuizDocumentId`; `deckDir` is every deck sharing the package's

@@ -1,6 +1,6 @@
 # Gaming Asset Audit CLI
 
-`cli/gaming-assets.cli.mjs` is the authoring and verification tool for the private game-art library. It preserves `sprites/` as the raw vendor source and can create a separately named canonical `assets/` copy only from an explicit, collision-free plan.
+`tools/cli/gaming-assets.cli.mjs` is the authoring and verification tool for the private game-art library. It preserves `sprites/` as the raw vendor source and can create a separately named canonical `assets/` copy only from an explicit, collision-free plan.
 
 The default root is `$DAYLIGHT_BASE_PATH/media/games/_common`. Pass `--root` explicitly for fixtures, another media mount, or a temporary working copy.
 
@@ -187,7 +187,7 @@ requirements:
 Normal QA never updates that baseline. It verifies the approved PNG files themselves, compares the exact artifact path set and SHA-256 values, writes red pixel-diff images under `diffs/`, and fails if an artifact is missing, unexpected, changed, or no longer matches its own baseline hash. After a human has reviewed an intentional complete QA run, promote it with the separate command:
 
 ```bash
-node cli/gaming-assets.cli.mjs scene-qa-approve \
+node tools/cli/gaming-assets.cli.mjs scene-qa-approve \
   --root /path/to/_common \
   --manifest /path/to/_common/catalog/showcase-v2/scenes.yml \
   --report /path/to/_common/previews/qa/showcase-v2/report.yml \
@@ -297,7 +297,7 @@ The generated hierarchy uses reviewed pack roots and a `quarantine` root for unc
 Production scene work uses strict Presentation V2. See the [Presentation Framework V2 reference](../../docs/reference/gaming/presentation-framework-v2.md).
 
 ```bash
-node cli/gaming-assets.cli.mjs scene-qa-set --root /path/to/_common \
+node tools/cli/gaming-assets.cli.mjs scene-qa-set --root /path/to/_common \
   --manifest /path/to/_common/catalog/showcase-v2/scenes.yml \
   --out-dir /tmp/presentation-v2-qa
 ```
@@ -325,7 +325,7 @@ The canonical mounted v2 suite additionally requires an approved visual baseline
 For an intentional visual revision, render a fully gated review candidate before explicit promotion:
 
 ```bash
-node cli/gaming-assets.cli.mjs scene-qa-set --root /path/to/_common \
+node tools/cli/gaming-assets.cli.mjs scene-qa-set --root /path/to/_common \
   --manifest /path/to/_common/catalog/showcase-v2/scenes.yml \
   --out-dir /path/to/reviewed-qa \
   --candidate true

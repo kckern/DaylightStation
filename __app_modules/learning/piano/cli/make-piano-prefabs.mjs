@@ -29,9 +29,9 @@
  *   media/midi/prefabs/songs/{id}.yml       — { id, title, author, kind, meta, carried, sections, arrangement }
  *
  * Usage:
- *   node cli/make-piano-prefabs.mjs                 # write to the media tree
- *   node cli/make-piano-prefabs.mjs --out=/path     # write elsewhere
- *   node cli/make-piano-prefabs.mjs --loops=/path/to/loops  # verify against a specific index
+ *   node tools/cli/make-piano-prefabs.mjs                 # write to the media tree
+ *   node tools/cli/make-piano-prefabs.mjs --out=/path     # write elsewhere
+ *   node tools/cli/make-piano-prefabs.mjs --loops=/path/to/loops  # verify against a specific index
  */
 
 import path from 'path';

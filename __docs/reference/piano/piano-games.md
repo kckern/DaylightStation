@@ -92,7 +92,7 @@ Mounted artifact readiness is verified without encoding any product pack in sour
 ```bash
 # Local/mounted, read-only: artifact metadata, ownership separation, rule-module
 # validation, and the exact rules/content/definition hashes.
-node cli/gaming-artifacts.cli.mjs verify card-game --json
+node tools/cli/gaming-artifacts.cli.mjs verify card-game --json
 
 ```
 

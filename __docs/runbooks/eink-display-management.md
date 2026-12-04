@@ -343,7 +343,7 @@ Widget or framework changes need a rebuild (config changes do not). On {env.prod
 
 ```bash
 cd /opt/Code/DaylightStation
-sudo docker build -f docker/Dockerfile -t kckern/daylight-station:latest \
+sudo docker build -f tools/docker/Dockerfile -t kckern/daylight-station:latest \
   --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --build-arg COMMIT_HASH="$(git rev-parse --short HEAD)" .
 sudo docker stop daylight-station && sudo docker rm daylight-station && sudo deploy-daylight

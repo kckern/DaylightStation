@@ -5,7 +5,7 @@
 // and typesets a booklet sized to the book itself, so it can be printed and
 // bound into the back. Page numbers are the printed book's own.
 //
-// Usage: node cli/bible-page-index-pdf.mjs [out.pdf]
+// Usage: node tools/cli/bible-page-index-pdf.mjs [out.pdf]
 
 import fs from 'node:fs';
 import path from 'node:path';

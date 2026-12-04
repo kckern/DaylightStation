@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { runInstaller, validateManifest, resolveTarget } from '../../../scripts/install-assets.mjs';
+import { runInstaller, validateManifest, resolveTarget } from '../../../tools/scripts/install-assets.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 

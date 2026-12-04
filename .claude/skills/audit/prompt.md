@@ -33,7 +33,7 @@ Extract scope from user input:
 Execute the audit scanner:
 
 ```bash
-node cli/audit/index.mjs [scope] --json
+node tools/cli/audit/index.mjs [scope] --json
 ```
 
 This returns JSON with all detected violations.
@@ -138,7 +138,7 @@ When user wants to triage NEW violations, for each one ask:
 
 ## Rules Reference
 
-Rules are defined in `cli/audit/rules/`:
+Rules are defined in `tools/cli/audit/rules/`:
 - `imports.mjs` - Wrong-layer imports, path traversal
 - `exports.mjs` - Missing default exports
 - `naming.mjs` - Underscore privates, generic names

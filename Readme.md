@@ -2,7 +2,7 @@
 
 For decades, we’ve brought new devices into our homes and used software to handle more of daily life. When something we do depends on several of them, we still switch apps, move information between them, and start the next step ourselves.
 
-Daylight Station is a self-hosted operating system for your household and lifestyle. It connects the hardware and services you use and lets you set the rules for how they work together. A device can report what happened, a household rule can decide what’s available next, and the result can reach whatever fits the task: a TV, a speaker, a printer, or a phone.
+Daylight Station is a self-hosted operating system for your household and lifestyle. It connects the hardware and services you use and lets you set the rules for how they work together. A device can report what happened, a household rule can decide what’s available next, and the result can reach whatever fits the task: a TV, a speaker, a printer, a phone, or something else entirely. Use Daylight Station to build yourself an intentional life.
 
 **[Media](__docs/guides/media.md) · [Wellness](__docs/guides/wellness.md) · [Learning](__docs/guides/learning.md) · [Personal life](__docs/guides/personal.md) · [Household](__docs/guides/household.md) · [Finance](__docs/guides/money.md) · [Play](__docs/guides/games.md) · [News and reading](__docs/guides/morning-paper.md)**
 
@@ -260,13 +260,13 @@ Set up the libraries and accounts your routines will use, then connect them in D
 
 Create `data` and `media` directories in your checkout. Before starting, configure `data/system/config/system.yml`, your household in `data/household/household.yml`, and the admin’s `profile.yml` in their user directory under `data/users/`. [System configuration](__docs/reference/core/configuration.md#system-configuration) · [Household and user profiles](__docs/reference/core/configuration.md#household-configuration)
 
-From the repository root, start the Docker Hub image with the [Compose example](docker/docker-compose.yml):
+From the repository root, start the Docker Hub image with the [Compose example](tools/docker/docker-compose.yml):
 
 ```sh
-docker compose --project-directory . -f docker/docker-compose.yml up -d
+docker compose --project-directory . -f tools/docker/docker-compose.yml up -d
 ```
 
-To build the image from your checkout, first run `docker build -f docker/Dockerfile -t kckern/daylight-station:latest .`, then use the same Compose command. Open `/admin` on your server at port `3111` and pick a [starting point](#find-your-starting-point).
+To build the image from your checkout, first run `docker build -f tools/docker/Dockerfile -t kckern/daylight-station:latest .`, then use the same Compose command. Open `/admin` on your server at port `3111` and pick a [starting point](#find-your-starting-point).
 
 ## Architecture and builds
 
@@ -280,4 +280,4 @@ To build the image from your checkout, first run `docker build -f docker/Dockerf
 
 ## Project links
 
-[Development setup](CONTRIBUTING.md) · [Repository layout](__docs/reference/core/project-layout.md) · [Module reference](__app_modules/README.md) · [Docker Hub](https://hub.docker.com/r/kckern/daylight-station) · [Report an issue](https://github.com/kckern/DaylightStation/issues) · [MIT license](LICENSE)
+[Development setup](.github/CONTRIBUTING.md) · [Repository layout](__docs/reference/core/project-layout.md) · [Module reference](__app_modules/README.md) · [Docker Hub](https://hub.docker.com/r/kckern/daylight-station) · [Report an issue](https://github.com/kckern/DaylightStation/issues) · [MIT license](LICENSE)

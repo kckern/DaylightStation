@@ -16,7 +16,7 @@
 // Apply only where that server is the one that reads this tree.
 //
 // Usage:
-//   node cli/health-artwork-sweep.cli.mjs --user ID [--since-days N] [--manifest PATH] [--json] [--apply]
+//   node tools/cli/health-artwork-sweep.cli.mjs --user ID [--since-days N] [--manifest PATH] [--json] [--apply]
 //   (DAYLIGHT_BASE_PATH must point at the data root; --since-days defaults to all history)
 
 import { readTextFromPath, fileExists } from '#system/utils/FileIO.mjs';

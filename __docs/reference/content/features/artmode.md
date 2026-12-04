@@ -193,11 +193,11 @@ returns `{trackIds}`; the second returns the normal artwork presentation plus
 
 ### Audit and acquisition CLI
 
-Run `node cli/art-ambiance.cli.mjs help` for flags. Audit concrete playlist contents
+Run `node tools/cli/art-ambiance.cli.mjs help` for flags. Audit concrete playlist contents
 against the catalog and actual artwork files before publication:
 
 ```bash
-node cli/art-ambiance.cli.mjs audit --catalog "$CATALOG" --profile quiet \
+node tools/cli/art-ambiance.cli.mjs audit --catalog "$CATALOG" --profile quiet \
   --playlist "$PLAYLIST_JSON" --art-root "$ART_ROOT" --output "$REPORT"
 ```
 
@@ -239,4 +239,4 @@ studio file. Framed mockups or unavailable clean sources remain held.
 | Background-music playlist (shuffle wrap-seam) | `__capabilities/playback/browser/playlist.js` |
 | Catalogs (collections, presets/frames, ambiance) | `data/household/art/` |
 | Persistent recency log | `data/household/media/memory/art.yml` |
-| Audit and acquisition tooling | `__app_modules/media/art/cli/`, `cli/art-ambiance.cli.mjs` |
+| Audit and acquisition tooling | `__app_modules/media/art/cli/`, `tools/cli/art-ambiance.cli.mjs` |

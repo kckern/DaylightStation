@@ -186,11 +186,11 @@ evidence.
 CLI writes are dry-run unless `--apply` is present:
 
 ```bash
-node cli/school.mjs ops enroll learner3 \
+node tools/cli/school.mjs ops enroll learner3 \
   --syllabus come-follow-me-ot-2026-lower \
   --teacher kckern
 
-node cli/school.mjs ops rematerialize learner3 \
+node tools/cli/school.mjs ops rematerialize learner3 \
   --syllabus come-follow-me-ot-2026-lower \
   --teacher kckern --apply
 ```

@@ -115,7 +115,7 @@ function printHelp(stream = process.stdout) {
     'per-user structured store and write per-category manifest.yml files.',
     '',
     'Usage:',
-    '  node cli/ingest-health-archive.cli.mjs --user <userId> [options]',
+    '  node tools/cli/ingest-health-archive.cli.mjs --user <userId> [options]',
     '',
     'Required:',
     '  --user <userId>          owning user identifier (e.g. test-user)',

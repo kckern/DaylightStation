@@ -90,7 +90,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
-import { parseArgv } from "../../../../cli/_argv.mjs";
+import { parseArgv } from "../../../../tools/cli/_argv.mjs";
 import { validateAnyDocument, DOCUMENT_V2_SCHEMA } from "../server/domain/documents/documentV2.mjs";
 import { DOCUMENT_SOURCE_SCHEMA } from "../server/domain/documents/documentSource.mjs";
 import { RenderPrintDocument } from "../server/application/documents/RenderPrintDocument.mjs";

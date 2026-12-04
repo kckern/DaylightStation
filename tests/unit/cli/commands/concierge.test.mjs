@@ -16,7 +16,7 @@ function makeBuffers() {
   return { stdout, stderr };
 }
 
-describe('cli/commands/concierge', () => {
+describe('tools/cli/commands/concierge', () => {
   describe('satellites action', () => {
     it('emits JSON with satellites array', async () => {
       const { stdout, stderr } = makeBuffers();

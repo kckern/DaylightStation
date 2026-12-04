@@ -59,15 +59,15 @@ curl -s localhost:3111/api/v1/school/roster
 curl -s localhost:3111/api/v1/school/teacher/today     # one row per learner, today
 
 # Per-learner state
-node cli/school.mjs ops status learner3
-node cli/school.mjs ops completion learner3
-node cli/school.mjs ops gates learner3
+node tools/cli/school.mjs ops status learner3
+node tools/cli/school.mjs ops completion learner3
+node tools/cli/school.mjs ops gates learner3
 
 # Live, continuous
-node cli/school.mjs ops monitor learner3 learner4 --watch --interval 15
+node tools/cli/school.mjs ops monitor learner3 learner4 --watch --interval 15
 
 # Print-document / OMR allocation integrity (read-only, exit 1 on any real defect)
-node cli/school.mjs docs audit
+node tools/cli/school.mjs docs audit
 ```
 
 See [`operations.md`](../../reference/school/operations.md) for the full CLI
@@ -89,20 +89,20 @@ in [card-ladder.md → Logs](../../reference/school/card-ladder.md#logs).
 
 ```bash
 # Today's sittings, live and test
-node cli/school.mjs card-ladder trace --learner <learner-id>
+node tools/cli/school.mjs card-ladder trace --learner <learner-id>
 
 # One study day, live sittings only
-node cli/school.mjs card-ladder trace --learner <learner-id> --day YYYY-MM-DD --mode live
+node tools/cli/school.mjs card-ladder trace --learner <learner-id> --day YYYY-MM-DD --mode live
 
 # One sitting (the sittingId from a log line or the console's Words view)
-node cli/school.mjs card-ladder trace --learner <learner-id> --sitting <pkg>.<token>.<n>
+node tools/cli/school.mjs card-ladder trace --learner <learner-id> --sitting <pkg>.<token>.<n>
 
 # A grown-up's /test run
-node cli/school.mjs card-ladder trace --learner <learner-id> --mode test
+node tools/cli/school.mjs card-ladder trace --learner <learner-id> --mode test
 
 # Point it at the log store explicitly (default: $DAYLIGHT_LOGSTORE)
 DAYLIGHT_LOGSTORE={env.log_store_url} \
-  node cli/school.mjs card-ladder trace --learner <learner-id> --day YYYY-MM-DD
+  node tools/cli/school.mjs card-ladder trace --learner <learner-id> --day YYYY-MM-DD
 ```
 
 - **Ordering is by `seq` within a trace**, never by the store's `_time`
@@ -170,9 +170,9 @@ sentence took minutes. `school sentence-ladder trace` prints that learner's
 sittings for a day from the log store, one block per sentence and rung:
 
 ```bash
-node cli/school.mjs sentence-ladder trace --learner <learner-id> --day YYYY-MM-DD
-node cli/school.mjs sentence-ladder trace --learner <learner-id> --day YYYY-MM-DD --corpus <corpus-id>
-DAYLIGHT_LOGSTORE={env.log_store_url} node cli/school.mjs sentence-ladder trace --learner <learner-id>
+node tools/cli/school.mjs sentence-ladder trace --learner <learner-id> --day YYYY-MM-DD
+node tools/cli/school.mjs sentence-ladder trace --learner <learner-id> --day YYYY-MM-DD --corpus <corpus-id>
+DAYLIGHT_LOGSTORE={env.log_store_url} node tools/cli/school.mjs sentence-ladder trace --learner <learner-id>
 ```
 
 A sentence said in pieces reads like this (trimmed; a sitting from before 2026-09-23):

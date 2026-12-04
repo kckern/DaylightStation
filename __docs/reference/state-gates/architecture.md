@@ -1362,7 +1362,7 @@ claims/evidence. Domain code logs nothing. Event-bus output is always subscriber
 - startup reconciliation occurs before live ingress/publication;
 - supplied clock/timezone reach domain evaluation unchanged;
 - no transformation or policy logic in `5_composition`;
-- `node scripts/audit-layer-imports.mjs --domain-hierarchy-report` includes the new Level
+- `node tools/scripts/audit-layer-imports.mjs --domain-hierarchy-report` includes the new Level
   1 domain and remains clean;
 - FileIO/raw-filesystem audit remains at zero; and
 - API/application/domain/adapter import gates remain at zero hard findings.

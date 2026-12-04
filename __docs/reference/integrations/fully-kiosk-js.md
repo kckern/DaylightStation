@@ -117,7 +117,7 @@ FKB injects it before `<body>` exists.
 On 2026-11-17 the piano tablet was found carrying a forgotten
 `fully.setClipboardText(...)` debug probe there, one opaque error per page load
 for weeks. Clearing the setting stopped it. After an `inject`, `inject-file` or
-`fps` run from `cli/fkb.cli.mjs`, put the setting back: empty on the piano
+`fps` run from `tools/cli/fkb.cli.mjs`, put the setting back: empty on the piano
 tablet and the Shield, `back-script` on the Portal.
 
 ## Boot / Return-to-Launcher Pattern

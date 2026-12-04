@@ -1,6 +1,6 @@
 # Codex weekly usage gate
 
-Run `node cli/codex-usage.cli.mjs check --json` before delegating work, after each batch, and every minute while work is active. It reads live Codex app-server rate limits; it does not start a model turn, inspect local session history, read credentials, alter configuration, or consume reset credits.
+Run `node tools/cli/codex-usage.cli.mjs check --json` before delegating work, after each batch, and every minute while work is active. It reads live Codex app-server rate limits; it does not start a model turn, inspect local session history, read credentials, alter configuration, or consume reset credits.
 
 The gate measures only the `codex` 10,080-minute window. It takes the largest matching primary or secondary `usedPercent`, so token-activity summaries and daily buckets are never treated as a weekly denominator. A missing, malformed, expired, or contradictory weekly response is `STOP` (exit 3), as is a service failure. The hard stop is inclusive at 50% (exit 2); 48% through below 50% is `WARNING` but exits 0 so the caller can finish its current shell step without starting new work.
 

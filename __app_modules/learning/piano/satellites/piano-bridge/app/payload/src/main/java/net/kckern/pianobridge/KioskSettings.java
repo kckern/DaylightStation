@@ -17,7 +17,7 @@ import java.util.Map;
  * unlocked indefinitely. This class is the specification of "correct"; the acting half
  * is {@link KioskSettingsGuard}.
  *
- * <p>The desired set MIRRORS what {@code cli/fkb.cli.mjs} already applies via its
+ * <p>The desired set MIRRORS what {@code tools/cli/fkb.cli.mjs} already applies via its
  * {@code keepawake} and {@code recovery} commands, so the host CLI and the on-device
  * guard cannot disagree about what a healthy kiosk looks like. {@code kioskMode} is
  * the one addition — it is the setting that started all this.
@@ -61,7 +61,7 @@ public final class KioskSettings {
     /**
      * The kiosk-critical set. Insertion-ordered so repair logs read consistently.
      *
-     * <p>Sourced from {@code cli/fkb.cli.mjs} — {@code keepawake} (:214-219) and
+     * <p>Sourced from {@code tools/cli/fkb.cli.mjs} — {@code keepawake} (:214-219) and
      * {@code recovery} (:245-257) — plus {@code kioskMode}, plus {@code volumeLevels} for the
      * audio guard.
      */
@@ -88,7 +88,7 @@ public final class KioskSettings {
         // Asserted OFF ON PURPOSE — do not "fix" these to something non-zero.
         // Both reload a page that is working fine, which interrupts idle video
         // watching. Only reloadPageFailure (above) is wanted, because it fires solely
-        // on an actual load failure. See cli/fkb.cli.mjs:248-249.
+        // on an actual load failure. See tools/cli/fkb.cli.mjs:248-249.
         m.put("reloadOnIdle", str("0"));
         m.put("reloadEachSeconds", str("0"));
 

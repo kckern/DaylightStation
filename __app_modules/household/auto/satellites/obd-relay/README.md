@@ -494,8 +494,8 @@ samples:
 Migrating history written before this format:
 
 ```bash
-node cli/automotive.cli.mjs migrate            # dry run, prints the plan
-node cli/automotive.cli.mjs migrate --apply
+node tools/cli/automotive.cli.mjs migrate            # dry run, prints the plan
+node tools/cli/automotive.cli.mjs migrate --apply
 ```
 
 Repairing pre-schema-2 telemetry is a separate, idempotent operation. Apply
@@ -503,8 +503,8 @@ mode copies the complete automotive history root to
 `data/_backups/automotive/<timestamp>/` before atomically replacing any file:
 
 ```bash
-node cli/automotive.cli.mjs repair-telemetry            # dry run
-node cli/automotive.cli.mjs repair-telemetry --apply    # backup, then repair
+node tools/cli/automotive.cli.mjs repair-telemetry            # dry run
+node tools/cli/automotive.cli.mjs repair-telemetry --apply    # backup, then repair
 ```
 
 This corrects legacy A6 scaling, removes saturated 0x31 and malformed VIN

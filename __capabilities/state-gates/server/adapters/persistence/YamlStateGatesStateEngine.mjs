@@ -56,7 +56,7 @@ function mapKeys(value, mapper, parentKey = null) {
 
 /**
  * JSON (v2) state → the v1 YAML object a pre-JSON build reads. For a
- * deliberate rollback: `node cli/state-gates-legacy-yaml.cli.mjs`.
+ * deliberate rollback: `node tools/cli/state-gates-legacy-yaml.cli.mjs`.
  */
 export function toLegacyV1(state) {
   const { schema: ignoredSchema, ...rest } = state;

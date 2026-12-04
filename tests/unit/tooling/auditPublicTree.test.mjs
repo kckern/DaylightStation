@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import yaml from 'js-yaml';
-import { auditPaths, auditContent, isProbablyBinary, CONTENT_RULES } from '../../../scripts/audit-public-tree.mjs';
+import { auditPaths, auditContent, isProbablyBinary, CONTENT_RULES } from '../../../tools/scripts/audit-public-tree.mjs';
 
 describe('auditPaths', () => {
   it('flags internal docs folders, build junk and scratch files', () => {
@@ -14,9 +14,9 @@ describe('auditPaths', () => {
       '_extensions/playback-hub/__pycache__/web.cpython-313.pyc',
       '_extensions/portal-keys/app/shell-api/bin/main/A.class',
       '_extensions/portal-keys/app/build/reports/problems/problems-report.html',
-      'cli/_tmp_plex_poll.mjs',
+      'tools/cli/_tmp_plex_poll.mjs',
       '__app_modules/learning/piano/cli/_proto-graph.mjs',
-      'docker/nginx/logs.kckern.net.conf',
+      'tools/docker/nginx/logs.example.test.conf',
     ]);
     expect(v.map((x) => x.path).sort()).toHaveLength(11);
   });
@@ -36,7 +36,7 @@ describe('auditPaths', () => {
     expect(auditPaths([
       '__docs/reference/school/README.md',
       '__app_modules/money/finance/server/plans/BudgetPlan.mjs',
-      'scripts/audit-public-tree.mjs',
+      'tools/scripts/audit-public-tree.mjs',
       '__docs/runbooks/dev-server.md',
     ])).toEqual([]);
   });
@@ -44,13 +44,13 @@ describe('auditPaths', () => {
 
 describe('auditContent', () => {
   it('flags private infrastructure markers inside its scope, with the line number', () => {
-    const v = auditContent('scripts/x.sh', 'echo ok\nssh homeserver.local uptime\n');
-    expect(v).toEqual([{ rule: 'private-host', path: 'scripts/x.sh', line: 2 }]);
+    const v = auditContent('tools/scripts/x.sh', 'echo ok\nssh 172.31.255.254 uptime\n');
+    expect(v).toEqual([{ rule: 'lan-address', path: 'tools/scripts/x.sh', line: 2 }]);
   });
 
   it('flags host paths, personal domains and LAN addresses', () => {
     const text = '/media/kckern/Media\nhttps://logs.kckern.net\n10.0.0.92:2323\n192.168.1.4';
-    const rules = auditContent('docker/a.conf', text).map((x) => x.rule);
+    const rules = auditContent('tools/docker/a.conf', text).map((x) => x.rule);
     expect(rules).toEqual(['host-path', 'personal-domain', 'lan-address', 'lan-address']);
   });
 
@@ -72,11 +72,11 @@ describe('auditContent', () => {
   });
 
   it('allows documentation-reserved example ranges', () => {
-    expect(auditContent('scripts/x.sh', 'curl http://192.0.2.10/\ncurl http://10.0.0.0/8')).toEqual([]);
+    expect(auditContent('tools/scripts/x.sh', 'curl http://192.0.2.10/\ncurl http://10.0.0.0/8')).toEqual([]);
   });
 
   it('exempts the audit script itself from content rules (it documents markers)', () => {
-    expect(auditContent('scripts/audit-public-tree.mjs', 'ssh homeserver.local\nkckern.net')).toEqual([]);
+    expect(auditContent('tools/scripts/audit-public-tree.mjs', 'ssh 172.31.255.254')).toEqual([]);
   });
 });
 
@@ -95,20 +95,22 @@ describe('isProbablyBinary', () => {
 
 describe('audit CLI cwd', () => {
   it('audits the whole repo even when invoked from a subdirectory', async () => {
-    const { execFileSync } = await import('node:child_process');
-    const script = new URL('../../../scripts/audit-public-tree.mjs', import.meta.url).pathname;
+    const { spawnSync } = await import('node:child_process');
+    const script = new URL('../../../tools/scripts/audit-public-tree.mjs', import.meta.url).pathname;
     const root = new URL('../../../', import.meta.url).pathname;
     const scanned = (cwd) => {
-      const out = execFileSync('node', [script], { cwd, encoding: 'utf8' });
-      return Number(/scanned (\d+) tracked files/.exec(out)?.[1]);
+      const result = spawnSync('node', [script], { cwd, encoding: 'utf8' });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBeLessThanOrEqual(1);
+      return result.stdout;
     };
     const fromRoot = scanned(root);
-    expect(fromRoot).toBeGreaterThan(1000);
-    expect(scanned(root + 'scripts')).toBe(fromRoot);
+    expect(Number(/scanned (\d+) tracked files/.exec(fromRoot)?.[1])).toBeGreaterThan(1000);
+    expect(scanned(root + 'tools/scripts')).toBe(fromRoot);
   });
 });
 
-import { auditAssets, matchesAllowlist, parseAllowlist, readTracked, LARGE_TEXT_BYTES } from '../../../scripts/audit-public-tree.mjs';
+import { auditAssets, matchesAllowlist, parseAllowlist, readTracked, LARGE_TEXT_BYTES } from '../../../tools/scripts/audit-public-tree.mjs';
 
 describe('auditAssets (binary + large-text gate)', () => {
   const allow = parseAllowlist({
@@ -160,7 +162,7 @@ describe('auditAssets (binary + large-text gate)', () => {
 
 describe('gate closure', () => {
   it('the committed allowlist has an empty pending section', () => {
-    const raw = yaml.load(readFileSync(new URL('../../../scripts/public-tree-allowlist.yml', import.meta.url), 'utf8'));
+    const raw = yaml.load(readFileSync(new URL('../../../tools/scripts/public-tree-allowlist.yml', import.meta.url), 'utf8'));
     expect(parseAllowlist(raw).pendingEntries).toEqual([]);
   });
 

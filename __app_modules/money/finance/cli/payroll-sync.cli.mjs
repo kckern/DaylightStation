@@ -6,7 +6,7 @@
  * mirror; no docker exec required.
  *
  * Usage:
- *   node cli/payroll-sync.cli.mjs [token]   # token defaults to auth_cookie
+ *   node tools/cli/payroll-sync.cli.mjs [token]   # token defaults to auth_cookie
  */
 
 import yaml from 'js-yaml';

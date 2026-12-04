@@ -2,7 +2,7 @@
 
 A normal owner/guardian fingerprint scan immediately records a persistent Stop for the configured group. An explicit unlock-purpose scan remains an unlock operation. A scan while stopped does not implicitly release. Release requires a fresh parent command or explicit new release scan. Stop never expires automatically.
 
-The supervision owner durably stores intent, audit, publication outbox and monotonically increasing command revisions in `supervision/current.json`. State Gates evaluates `supervision.interactive`; its explicit false stop assertion is required for access. Publication failures and missing policy evidence deny admission. Custom household policy needs the additive `scripts/migrate-supervision-policy.mjs` migration, which validates and writes a separate candidate while preserving existing gates.
+The supervision owner durably stores intent, audit, publication outbox and monotonically increasing command revisions in `supervision/current.json`. State Gates evaluates `supervision.interactive`; its explicit false stop assertion is required for access. Publication failures and missing policy evidence deny admission. Custom household policy needs the additive `tools/scripts/migrate-supervision-policy.mjs` migration, which validates and writes a separate candidate while preserving existing gates.
 
 Every routed child surface sits inside an unmounting boundary. Detached audio/WebAudio and native consumers have lifecycle stop ports. Canonical access permits last at most five seconds; WebSocket events can revoke local access but cannot grant it. Regaining window focus or visibility re-checks access behind the open activity while its permit is still current (a deny or 403 closes it; a transient error does not), and closes it first only when the permit has run out, since a background tab's lease timer can be throttled past its deadline. While access is not open for any reason other than a parent's pause, the boundary draws the page's boot surface (`BootSurface`, see `__docs/reference/core/screen-framework.md`): plain for a check, "Can’t reach the server. Retrying…" for a connection fault, "This screen needs a parent to pair it." for an unpaired kiosk. "Paused by a parent" and "Ready when you are" stay the boundary's own. Parent controls remain available and suspend child handlers before password entry. Released content requires an explicit return to the menu.
 
@@ -51,7 +51,7 @@ writer:
 ```
 
 With no `writer` block the writer is the prod container, and all three must
-hold: `DAYLIGHT_ENV` is exactly `docker` (`docker/entrypoint.sh` exports it;
+hold: `DAYLIGHT_ENV` is exactly `docker` (`tools/docker/entrypoint.sh` exports it;
 unset does not count, or any Linux backend started without a `.env` would
 qualify), the platform is Linux, and `/.dockerenv` exists (the marker `app.mjs`
 already uses for the prod container). Any hostname is accepted there, since a

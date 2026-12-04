@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
-import { parseArgv } from "../../../../cli/_argv.mjs";
+import { parseArgv } from "../../../../tools/cli/_argv.mjs";
 
 const SCHEMA = 'school.math-svg/v1';
 const REF = /^school\/math\/[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/;
@@ -224,7 +224,7 @@ export function generateMathAssets({ target, dataDir, check = false } = {}) {
   return results;
 }
 
-const HELP = `school math-assets — deterministic SVG figures for paper math\n\nUsage:\n  node cli/school.mjs math-assets generate <spec.yml|dir> --data-dir <path>\n  node cli/school.mjs math-assets check <spec.yml|dir> --data-dir <path>\n`;
+const HELP = `school math-assets — deterministic SVG figures for paper math\n\nUsage:\n  node tools/cli/school.mjs math-assets generate <spec.yml|dir> --data-dir <path>\n  node tools/cli/school.mjs math-assets check <spec.yml|dir> --data-dir <path>\n`;
 export async function main(argv = process.argv.slice(2)) {
   const { subcommand, positional, flags, help } = parseArgv(argv);
   if (help || !subcommand) { process.stdout.write(HELP); return help ? 0 : 2; }

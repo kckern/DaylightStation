@@ -34,9 +34,9 @@ logical key.
 For operations:
 
 ```bash
-node cli/school.mjs ops completion learner3
-node cli/school.mjs ops status learner3
-node cli/school.mjs ops monitor learner3 learner4 --watch --interval 15
+node tools/cli/school.mjs ops completion learner3
+node tools/cli/school.mjs ops status learner3
+node tools/cli/school.mjs ops monitor learner3 learner4 --watch --interval 15
 ```
 
 ## Coins

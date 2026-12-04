@@ -2,7 +2,7 @@
 /**
  * `school` — the single entrypoint for every School command line tool.
  *
- * Each namespace below is a thin dispatch to a module in `cli/school/`, and
+ * Each namespace below is a thin dispatch to a module in `tools/cli/school/`, and
  * every one of those modules exports the same `main(argv) -> exitCode`
  * contract. This file adds no policy: it routes, prints help, and exits.
  *
@@ -41,7 +41,7 @@
  * rendered with a card attached prints a `Student No.` box and no on-page
  * bubbles; a hand-graded sheet is marked by circling the printed choice.
  *
- * Usage:  node cli/school.mjs <namespace> <command> [options]
+ * Usage:  node tools/cli/school.mjs <namespace> <command> [options]
  */
 
 import path from 'node:path';
@@ -123,7 +123,7 @@ const NAMESPACES = {
 const HELP = `school — School command line tools
 
 Usage:
-  node cli/school.mjs <namespace> <command> [options]
+  node tools/cli/school.mjs <namespace> <command> [options]
 
 Namespaces:
 ${Object.entries(NAMESPACES).filter(([, { alias }]) => !alias).map(([name, { blurb }]) => `  ${name.padEnd(10)} ${blurb}`).join('\n')}
@@ -151,7 +151,7 @@ Answers always ride a separate physical OMR card; sheets never print
 fillable bubbles.
 
 Run a namespace with --help for its own commands:
-  node cli/school.mjs docs --help
+  node tools/cli/school.mjs docs --help
 `;
 
 export async function main(argv = process.argv.slice(2)) {

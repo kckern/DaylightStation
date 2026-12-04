@@ -24,11 +24,11 @@ downloaded videos. Every command except `refresh-plex` (and
 
 ## Commands
 
-    node cli/karaoke-ingest.cli.mjs convert-seed --dry-run   # preview seed → setlist
-    node cli/karaoke-ingest.cli.mjs plan                     # dry-run: what would download
-    node cli/karaoke-ingest.cli.mjs ingest --limit 5         # download 5 pending
-    node cli/karaoke-ingest.cli.mjs discover --limit 3       # harvest siblings → candidates.tsv
-    node cli/karaoke-ingest.cli.mjs refresh-plex --section <id> --token <tkn>
+    node tools/cli/karaoke-ingest.cli.mjs convert-seed --dry-run   # preview seed → setlist
+    node tools/cli/karaoke-ingest.cli.mjs plan                     # dry-run: what would download
+    node tools/cli/karaoke-ingest.cli.mjs ingest --limit 5         # download 5 pending
+    node tools/cli/karaoke-ingest.cli.mjs discover --limit 3       # harvest siblings → candidates.tsv
+    node tools/cli/karaoke-ingest.cli.mjs refresh-plex --section <id> --token <tkn>
 
 Re-runs skip `downloaded` rows with an existing file; `--force` re-does them.
 Curate `candidates.tsv` by hand into `setlist.tsv` using the style profile in the spec.

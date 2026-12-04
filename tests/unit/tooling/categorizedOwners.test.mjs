@@ -3,8 +3,8 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { auditOwnerBoundaries } from '../../../scripts/audit-owner-boundaries.mjs';
-import { destinationServerPath, isDestinationServerFile } from '../../../scripts/audit-server-layout.mjs';
+import { auditOwnerBoundaries } from '../../../tools/scripts/audit-owner-boundaries.mjs';
+import { destinationServerPath, isDestinationServerFile } from '../../../tools/scripts/audit-server-layout.mjs';
 
 function audit(sources, publicEntries = new Set()) {
   const projectRoot = '/tmp/categorized-owner-test';

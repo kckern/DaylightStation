@@ -15,22 +15,22 @@ function fixture(t) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), source);
   };
-  let source = readFileSync(new URL('../../../scripts/audit-esm-links.mjs', import.meta.url), 'utf8');
+  let source = readFileSync(new URL('../../../tools/scripts/audit-esm-links.mjs', import.meta.url), 'utf8');
   for (const dependency of ['@babel/parser', '@babel/traverse']) {
     const original = `from '${dependency}'`;
     assert.equal(source.split(original).length, 2);
     source = source.replace(original, `from '${pathToFileURL(createRequire(import.meta.url).resolve(dependency)).href}'`);
   }
-  put('scripts/audit-esm-links.mjs', source);
-  put('scripts/index-snapshot.mjs', readFileSync(new URL('../../../scripts/index-snapshot.mjs', import.meta.url), 'utf8'));
-  put('package.json', JSON.stringify({ imports: { '#root': './cli/target.mjs' } }));
+  put('tools/scripts/audit-esm-links.mjs', source);
+  put('tools/scripts/index-snapshot.mjs', readFileSync(new URL('../../../tools/scripts/index-snapshot.mjs', import.meta.url), 'utf8'));
+  put('package.json', JSON.stringify({ imports: { '#root': './tools/cli/target.mjs' } }));
   put('__backend/package.json', JSON.stringify({ imports: { '#root': './src/target.mjs' } }));
-  put('cli/target.mjs', "export const rootValue = 1; throw new Error('Source never evaluated');");
+  put('tools/cli/target.mjs', "export const rootValue = 1; throw new Error('Source never evaluated');");
   put('__backend/src/target.mjs', "export const backendValue = 1; throw new Error('Source never evaluated');");
   put('__backend/src/consumer.mjs', "import { backendValue } from '#root'; throw new Error('Never evaluated');");
   execFileSync('git', ['init', '--quiet'], { cwd: root });
   return { root, put, stage(...files) { execFileSync('git', ['add', '--', ...(files.length ? files : ['.'])], { cwd: root }); }, run(staged = false) {
-    return spawnSync(process.execPath, [join(root, 'scripts/audit-esm-links.mjs'), ...(staged ? ['--staged'] : [])], { cwd: root, encoding: 'utf8' });
+    return spawnSync(process.execPath, [join(root, 'tools/scripts/audit-esm-links.mjs'), ...(staged ? ['--staged'] : [])], { cwd: root, encoding: 'utf8' });
   } };
 }
 const green = (result) => assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -85,9 +85,9 @@ for (const root of ['__app_modules', '__app_modules/personal', '__capabilities']
       assert.ok(stagedBroken.stderr.includes('removed'));
       f.stage(entry);
       green(f.run(true));
-      f.put('package.json', JSON.stringify({ imports: { '#root': './cli/missing.mjs' } }));
+      f.put('package.json', JSON.stringify({ imports: { '#root': './tools/cli/missing.mjs' } }));
       f.stage('package.json');
-      f.put('package.json', JSON.stringify({ imports: { '#root': './cli/target.mjs' } }));
+      f.put('package.json', JSON.stringify({ imports: { '#root': './tools/cli/target.mjs' } }));
       green(f.run());
       const aliasBroken = f.run(true);
       assert.equal(aliasBroken.status, 1);

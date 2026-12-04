@@ -108,7 +108,7 @@ async function defaultDependencies({
     HttpClient
   }, {
     createAiUsageLedger
-  }] = await Promise.all([import('../../../../cli/_bootstrap.mjs'), import('#system/logging/logger.mjs'), import('#domains/messaging/services/UserIdentityService.mjs'), import('#adapters/messaging/TelegramIdentityAdapter.mjs'), import('#adapters/ai/OpenAIAdapter.mjs'), import('#system/services/HttpClient.mjs'), import('#adapters/ai/AiUsageLedger.mjs')]);
+  }] = await Promise.all([import('../../../../tools/cli/_bootstrap.mjs'), import('#system/logging/logger.mjs'), import('#domains/messaging/services/UserIdentityService.mjs'), import('#adapters/messaging/TelegramIdentityAdapter.mjs'), import('#adapters/ai/OpenAIAdapter.mjs'), import('#system/services/HttpClient.mjs'), import('#adapters/ai/AiUsageLedger.mjs')]);
   const config = await getConfigService(),
     diagnostic = createLogger({
       source: 'cli',

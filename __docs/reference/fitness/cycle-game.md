@@ -142,7 +142,7 @@ Weekly ladder (frontend) ──────────────────�
                                                   GhostPicker and Ride It
 
 Verification ─────────────────────────────────────────────────────────────────────
-  tests/_scratch/cycle-game-harness/            backend-free visual harness (see "Verifying a change")
+  tests/manual-harnesses/cycle-game-harness/            backend-free visual harness (see "Verifying a change")
   tests/live/flow/fitness/cycle-game-*.runtime.test.mjs   live Playwright flows
   tests/_lib/cycleGameLog.mjs                   reads the session log for the live flows
 ```
@@ -1680,15 +1680,15 @@ Three levels, cheapest first.
 1. **Unit tests** (no services needed):
    `npx vitest run --config tests/_infrastructure/config/vitest.config.mjs __app_modules/wellness/fitness/browser/lib/cycleGame __app_modules/wellness/fitness/browser/widgets/CycleGame`
    Add the `nav/` and server folders when the change touches them.
-2. **The backend-free screenshot harness** (`tests/_scratch/cycle-game-harness/`).
+2. **The backend-free screenshot harness** (`tests/manual-harnesses/cycle-game-harness/`).
    It renders the presentational components (lobby, staging, countdown, race
    screen, menu, toast, results, pace delta) in a real browser with stubbed data
    and never starts the backend or calls `/api`. From the repo (or worktree) root:
-   - `node_modules/.bin/vite --config tests/_scratch/cycle-game-harness/vite.harness.config.mjs`
+   - `node_modules/.bin/vite --config tests/manual-harnesses/cycle-game-harness/vite.harness.config.mjs`
      starts a loopback-only dev server (`HARNESS_PORT` overrides its port);
-   - in another shell, `BASE_URL=<that server> node tests/_scratch/shoot-cycle-game.mjs`
+   - in another shell, `BASE_URL=<that server> node tests/manual-harnesses/shoot-cycle-game.mjs`
      screenshots every scene (`SCENES=a,b` limits the run, `VIEWPORT=WxH` forces
-     one size) into `tests/_scratch/out/cycle-game/` with a `metrics.json` of
+     one size) into `tests/manual-harnesses/out/cycle-game/` with a `metrics.json` of
      layout measurements;
    - stop the server afterwards.
    Its README has the details.

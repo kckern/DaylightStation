@@ -21,7 +21,7 @@ const PLUMBING_FRAME = /[\\/]1_adapters[\\/](?:ai|agents)[\\/]|[\\/]node_modules
 /**
  * Reduce an absolute frame path to a repo-relative form: strip through
  * `__backend/src/` (or legacy `backend/src/`), keep `__app_modules/…` and
- * `__capabilities/…` from their root, and `cli/…` from `cli/`.
+ * `__capabilities/…` from their root, and `tools/cli/…` from `tools/cli/`.
  * @param {string} path
  * @returns {string}
  */

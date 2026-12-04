@@ -4,7 +4,7 @@ How the Home button works on the living-room Shield while it runs Fully Kiosk
 (before the [Shield cutover](shield-cutover.md)), what to do when Home shows
 Android's "Select a Home app" chooser, and how to update Fully. Placeholders:
 `<serial>` is `{shield-address}:5555` and `{backend-id}` the Shield's id in the
-backend's `devices.yml` (both in `CLAUDE.local.md`), `fkb` is `node cli/fkb.cli.mjs`
+backend's `devices.yml` (both in `CLAUDE.local.md`), `fkb` is `node tools/cli/fkb.cli.mjs`
 pointed at the Shield.
 
 ## How it works today (since 2026-12-01)

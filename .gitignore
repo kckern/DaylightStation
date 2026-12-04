@@ -22,8 +22,8 @@ __backend/node_modules
 # Skyline Glider's bundled world (zones + acts) ships with the app; without this
 # a new zone or act is silently left out of the build.
 !/__app_modules/wellness/fitness/server/adapters/skylineGlider/**/*.yml
-!docker/docker-compose.test.yml
-!/docker/docker-compose.yml
+!tools/docker/docker-compose.test.yml
+!/tools/docker/docker-compose.yml
 /shared/gaming/fixtures/
 /shared/presentation/fixtures/
 !tests/_fixtures/**/*.yml
@@ -47,8 +47,8 @@ data/
 !**/DataService.test.mjs
 node_modules/*
 *.sh
-!docker/entrypoint.sh
-!cli/scripts/*.sh
+!tools/docker/entrypoint.sh
+!tools/cli/scripts/*.sh
 !_extensions/document-processor/src/post-consume.sh
 !_extensions/playback-hub/*.sh
 !_extensions/playback-hub/tests/*.sh
@@ -66,48 +66,48 @@ __backend/logs/
 config.app.yml
 config.secrets.yml
 config.app-local.yml
-/scripts/*
-!/scripts/git-hooks/
-!/scripts/git-hooks/lib/*.sh
-!scripts/migrate-supervision-policy.mjs
-!scripts/media-gate-runner.mjs
-!scripts/install-assets.mjs
-!scripts/public-tree-allowlist.yml
-!scripts/generate-elementary-math-course.mjs
-!scripts/generate-elementary-math-course.test.mjs
-!scripts/school/
-!scripts/school/build-course-posters.mjs
-!scripts/camera-archive/
-!scripts/bench/
-!scripts/port-manager.mjs
-!scripts/dev-server.sh
-!scripts/config/
-!scripts/test-env.sh
-!scripts/gen-sheet.mjs
-!scripts/audit-baseline.unit.txt
-!scripts/audit-layer-imports.mjs
-!scripts/audit-jeopardy-content.mjs
-!scripts/audit-server-layout.mjs
-!scripts/audit-baseline.json
-!scripts/gate-vitest.mjs
-!scripts/setup-owner-dependencies.mjs
-!scripts/audit-owner-boundaries.mjs
-!scripts/owner-entry-policy.mjs
-!scripts/audit-baseline.vitest.txt
-!scripts/build-daylight.sh
-!scripts/school-smoke.mjs
-!scripts/check-parse.mjs
-!scripts/check-scss-build.mjs
-!scripts/probe-printer-jobstate.mjs
-!scripts/audit-ui-tokens.mjs
-!scripts/audit-ui-tokens.baseline.json
-!scripts/audit-ui-school.baseline.json
-!scripts/audit-ui-tokens.test.mjs
-!scripts/audit-css-ownership.mjs
-!scripts/audit-css-ownership.baseline.json
-!scripts/audit-direct-fs-cli-baseline.json
-!scripts/audit-css-ownership.test.mjs
-!scripts/audit-public-tree.mjs
+/tools/scripts/*
+!/tools/scripts/git-hooks/
+!/tools/scripts/git-hooks/lib/*.sh
+!tools/scripts/migrate-supervision-policy.mjs
+!tools/scripts/media-gate-runner.mjs
+!tools/scripts/install-assets.mjs
+!tools/scripts/public-tree-allowlist.yml
+!tools/scripts/generate-elementary-math-course.mjs
+!tools/scripts/generate-elementary-math-course.test.mjs
+!tools/scripts/school/
+!tools/scripts/school/build-course-posters.mjs
+!tools/scripts/camera-archive/
+!tools/scripts/bench/
+!tools/scripts/port-manager.mjs
+!tools/scripts/dev-server.sh
+!tools/scripts/config/
+!tools/scripts/test-env.sh
+!tools/scripts/gen-sheet.mjs
+!tools/scripts/audit-baseline.unit.txt
+!tools/scripts/audit-layer-imports.mjs
+!tools/scripts/audit-jeopardy-content.mjs
+!tools/scripts/audit-server-layout.mjs
+!tools/scripts/audit-baseline.json
+!tools/scripts/gate-vitest.mjs
+!tools/scripts/setup-owner-dependencies.mjs
+!tools/scripts/audit-owner-boundaries.mjs
+!tools/scripts/owner-entry-policy.mjs
+!tools/scripts/audit-baseline.vitest.txt
+!tools/scripts/build-daylight.sh
+!tools/scripts/school-smoke.mjs
+!tools/scripts/check-parse.mjs
+!tools/scripts/check-scss-build.mjs
+!tools/scripts/probe-printer-jobstate.mjs
+!tools/scripts/audit-ui-tokens.mjs
+!tools/scripts/audit-ui-tokens.baseline.json
+!tools/scripts/audit-ui-school.baseline.json
+!tools/scripts/audit-ui-tokens.test.mjs
+!tools/scripts/audit-css-ownership.mjs
+!tools/scripts/audit-css-ownership.baseline.json
+!tools/scripts/audit-direct-fs-cli-baseline.json
+!tools/scripts/audit-css-ownership.test.mjs
+!tools/scripts/audit-public-tree.mjs
 *.log
 .github/copilot-instructions.md
 # Skill local configs
@@ -155,7 +155,7 @@ data/agents/*.db-shm
 # Scratch files staged for manual deletion (rm/mv are permission-blocked)
 _deleteme/
 .firecrawl/
-tests/_scratch/
+tests/manual-harnesses/out/
 
 # runtime logs (may contain PII) — never track
 dev.log*
@@ -245,7 +245,7 @@ recording-analysis/
 /js.json
 /swap-test.mjs
 
-!scripts/audit-owner-boundaries.mjs
+!tools/scripts/audit-owner-boundaries.mjs
 
 # Authored application fixtures, examples, and helper scripts.
 !/__app_modules/wellness/fitness/browser/widgets/ComponentShowcase/data/

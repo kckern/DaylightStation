@@ -594,8 +594,8 @@ minutes in is not a story read). `school ops read` is the manual-correction
 path — a book read on a lap, a mis-scanned sticker:
 
 ```bash
-node cli/school.mjs ops read user_5 --title="The Jungle Book" --content=plex:620681
-node cli/school.mjs ops read user_5 --title="The Jungle Book" --content=plex:620681 --apply
+node tools/cli/school.mjs ops read user_5 --title="The Jungle Book" --content=plex:620681
+node tools/cli/school.mjs ops read user_5 --title="The Jungle Book" --content=plex:620681 --apply
 ```
 
 The learner id is resolved against `school.yml` `students:` and an unknown one
@@ -826,19 +826,19 @@ counted".
 The complete operational contract is in [School operations](./operations.md).
 The examples below are the program-facing subset.
 
-`node cli/school.mjs ops` supports testing and household operations:
+`node tools/cli/school.mjs ops` supports testing and household operations:
 
 ```bash
 # Read only
-node cli/school.mjs ops status learner3
-node cli/school.mjs ops monitor learner3 learner4 --watch
+node tools/cli/school.mjs ops status learner3
+node tools/cli/school.mjs ops monitor learner3 learner4 --watch
 
 # Prints the request; does not write
-node cli/school.mjs ops enroll learner3 \
+node tools/cli/school.mjs ops enroll learner3 \
   --syllabus come-follow-me-ot-2026-lower --teacher kckern
 
 # Explicit mutation
-node cli/school.mjs ops rematerialize learner3 \
+node tools/cli/school.mjs ops rematerialize learner3 \
   --syllabus come-follow-me-ot-2026-lower --teacher kckern --apply
 ```
 

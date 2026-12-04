@@ -5,13 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 
-const script = fileURLToPath(new URL('../../../scripts/audit-ui-tokens.mjs', import.meta.url));
+const script = fileURLToPath(new URL('../../../tools/scripts/audit-ui-tokens.mjs', import.meta.url));
 const roots = [];
 function run(files, baseline = {}) {
   const cwd = mkdtempSync(path.join(tmpdir(), 'school-ui-guard-')); roots.push(cwd);
   const put = (name, value) => { const file = path.join(cwd, name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, value); };
-  put('scripts/audit-ui-tokens.baseline.json', '{}');
-  put('scripts/audit-ui-school.baseline.json', JSON.stringify({ files: baseline }));
+  put('tools/scripts/audit-ui-tokens.baseline.json', '{}');
+  put('tools/scripts/audit-ui-school.baseline.json', JSON.stringify({ files: baseline }));
   for (const [name, value] of Object.entries(files)) put(`__app_modules/learning/school/browser/${name}`, value);
   return spawnSync(process.execPath, [script], { cwd, encoding: 'utf8' });
 }

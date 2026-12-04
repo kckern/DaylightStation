@@ -218,11 +218,11 @@ body: { date?, printer?, dryRun?, force? }
 | `dryRun: true`         | Gather + consolidate + render, but return the receipt text instead of printing. |
 | `force: true`          | Bypass `on_empty: skip` (pair with `dryRun` to see rendered output even when empty). |
 
-**CLI** (`cli/newsreporter.cli.mjs`) POSTs to the endpoint (works locally or via
+**CLI** (`tools/cli/newsreporter.cli.mjs`) POSTs to the endpoint (works locally or via
 `docker exec`/ssh against a deployed app):
 
 ```
-node cli/newsreporter.cli.mjs <reporter-id> [options]
+node tools/cli/newsreporter.cli.mjs <reporter-id> [options]
   --date <YYYY-MM-DD>   run for a specific day
   --printer <name>      override printer sink target
   --dry-run             render to stdout, no paper
@@ -231,9 +231,9 @@ node cli/newsreporter.cli.mjs <reporter-id> [options]
   -h, --help
 
 # preview without printing:
-node cli/newsreporter.cli.mjs world-cup-reporter --dry-run --force
+node tools/cli/newsreporter.cli.mjs world-cup-reporter --dry-run --force
 # re-print a past day to a test printer:
-node cli/newsreporter.cli.mjs world-cup-reporter --date 2026-06-19 --printer downstairs
+node tools/cli/newsreporter.cli.mjs world-cup-reporter --date 2026-06-19 --printer downstairs
 ```
 
 The CLI prints the returned `status` + `sourceCounts`, plus the rendered receipt
@@ -303,7 +303,7 @@ __app_modules/media/newsreporter/
              AgentSourceAdapter, sourceRegistry}.mjs
     persistence/YamlReportRunDatastore.mjs
     persistence/YamlEditionDatastore.mjs # edition records + PNGs
-  cli/newsreporter.cli.mjs               # ad-hoc trigger (cli/newsreporter.cli.mjs re-exports it)
+  tools/cli/newsreporter.cli.mjs               # ad-hoc trigger (tools/cli/newsreporter.cli.mjs re-exports it)
 __backend/src/1_adapters/scheduling/CompositeJobDatastore.mjs
 data/household/newsreporter/config.yml   # reporter configs (data tree, not in git)
 data/household/newsreporter/editions/<id>/<date>.yml   # edition records
@@ -517,9 +517,9 @@ report-kind id on an edition route is a 404.
 ### CLI
 
 ```
-node cli/newsreporter.cli.mjs office-paper --compose --dry-run --out /tmp/paper.png
-node cli/newsreporter.cli.mjs office-paper --compose            # real compose; --out fetches the stored image
-node cli/newsreporter.cli.mjs office-paper --deliver [--printer upstairs] [--force] [--date YYYY-MM-DD]
+node tools/cli/newsreporter.cli.mjs office-paper --compose --dry-run --out /tmp/paper.png
+node tools/cli/newsreporter.cli.mjs office-paper --compose            # real compose; --out fetches the stored image
+node tools/cli/newsreporter.cli.mjs office-paper --deliver [--printer upstairs] [--force] [--date YYYY-MM-DD]
 ```
 
 ### Logs

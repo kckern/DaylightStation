@@ -8,10 +8,10 @@
  * alongside the familiar page-index lookup shape.
  *
  * Usage:
- *   node cli/bible-page-infer.mjs analyze [--out report.json]
- *   node cli/bible-page-infer.mjs estimate --out page-index.yml
- *   node cli/bible-page-infer.mjs validate --index page-index.yml
- *   node cli/bible-page-infer.mjs rewrite-course --index page-index.yml [--apply]
+ *   node tools/cli/bible-page-infer.mjs analyze [--out report.json]
+ *   node tools/cli/bible-page-infer.mjs estimate --out page-index.yml
+ *   node tools/cli/bible-page-infer.mjs validate --index page-index.yml
+ *   node tools/cli/bible-page-infer.mjs rewrite-course --index page-index.yml [--apply]
  */
 
 import fs from 'node:fs';

@@ -9,7 +9,7 @@
  * and reset gating while the old id haunts the pickers.
  *
  * Usage:
- *   node cli/school.mjs learner <oldId> <newId> [--data-dir <path>] [--apply]
+ *   node tools/cli/school.mjs learner <oldId> <newId> [--data-dir <path>] [--apply]
  *
  * DRY RUN BY DEFAULT: prints what would change; nothing moves without
  * --apply. Refuses when <newId> already exists in either root.

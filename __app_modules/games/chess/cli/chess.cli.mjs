@@ -227,8 +227,8 @@ function outcomeLine(outcome) {
 
 const USAGE = `Play a real game against the deployed chess engine.
 
-  node cli/chess.cli.mjs [options]
-  node cli/chess.cli.mjs analyze [review options]
+  node tools/cli/chess.cli.mjs [options]
+  node tools/cli/chess.cli.mjs analyze [review options]
 
 Options:
   --host <url>     Backend base URL (default ${DEFAULT_HOST})
@@ -293,7 +293,7 @@ export async function main(argv = process.argv.slice(2)) {
   // throws ERR_USE_AFTER_CLOSE once the pipe reaches EOF even when queued
   // lines are still waiting to be delivered. Iterating the interface drains
   // every buffered line first and only then ends, which is what both a
-  // human at a TTY and `printf '...' | node cli/chess.cli.mjs` need.
+  // human at a TTY and `printf '...' | node tools/cli/chess.cli.mjs` need.
   const rl = readline.createInterface({ input: process.stdin, output: options.json ? undefined : process.stdout, terminal: false });
   const showPrompt = () => { if (!options.json) process.stdout.write('\n> '); };
 

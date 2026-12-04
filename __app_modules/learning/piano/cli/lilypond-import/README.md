@@ -7,10 +7,10 @@ Offline batch tool. Nothing it depends on ships in the app image.
 
 ```bash
 pip install python-ly                                  # build-time dependency
-node cli/lilypond-import.cli.mjs --list
-node cli/lilypond-import.cli.mjs --all --out /tmp/scores --dry-run
-node cli/lilypond-import.cli.mjs --set burgmuller --out /tmp/scores
-LY_BIN=/path/to/venv/bin/ly node cli/lilypond-import.cli.mjs --all --out /tmp/scores
+node tools/cli/lilypond-import.cli.mjs --list
+node tools/cli/lilypond-import.cli.mjs --all --out /tmp/scores --dry-run
+node tools/cli/lilypond-import.cli.mjs --set burgmuller --out /tmp/scores
+LY_BIN=/path/to/venv/bin/ly node tools/cli/lilypond-import.cli.mjs --all --out /tmp/scores
 ```
 
 `--offline` re-runs from the download cache without touching the network.

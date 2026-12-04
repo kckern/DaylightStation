@@ -1,7 +1,7 @@
 // Review mode shows the whole transcript: a long memo gets the left-aligned,
 // top-anchored scrolling layout (--long) in a wider review panel; a short memo
 // keeps the centred layout. Layout itself is checked by the overlay harness
-// (tests/_scratch/shoot-fitness-overlays.mjs); this pins the class contract.
+// (tests/manual-harnesses/shoot-fitness-overlays.mjs); this pins the class contract.
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';

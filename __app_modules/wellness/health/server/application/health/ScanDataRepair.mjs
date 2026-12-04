@@ -2,7 +2,7 @@
  * ScanDataRepair - pure planners for the 2026-09-22 scan data-quality repair
  * (ops:docs/_wip/audits/2026-09-22-health-app-data-quality-audit.md).
  *
- * Nothing here reads or writes storage. `cli/health-scan-repair.cli.mjs`
+ * Nothing here reads or writes storage. `tools/cli/health-scan-repair.cli.mjs`
  * gathers the rows, the catalog and the placeholder photos, calls these, and
  * applies the result through the ledger's `mutateEntries` and the catalog
  * datastore's `save`.

@@ -47,10 +47,10 @@ without granting access for malformed work.
 
 The table below is generated from
 [`askSchema.js`](../../../frontend/src/modules/Piano/ask/askSchema.js). Run
-`node scripts/render-piano-challenge-grammar-doc.mjs` when intentionally
+`node tools/scripts/render-piano-challenge-grammar-doc.mjs` when intentionally
 updating this checked-in reference; its test prevents schema/document drift.
 
-<!-- generated:start — scripts/render-piano-challenge-grammar-doc.mjs -->
+<!-- generated:start — tools/scripts/render-piano-challenge-grammar-doc.mjs -->
 ## Grammar reference
 
 | Axis | Allowed values |
@@ -281,6 +281,6 @@ transition boundaries are deliberately separate.
 After changing the grammar, regenerate this page and run its drift test:
 
 ```sh
-node scripts/render-piano-challenge-grammar-doc.mjs
-npm run test:file -- scripts/render-piano-challenge-grammar-doc.test.mjs
+node tools/scripts/render-piano-challenge-grammar-doc.mjs
+npm run test:file -- tools/scripts/render-piano-challenge-grammar-doc.test.mjs
 ```

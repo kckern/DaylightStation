@@ -60,13 +60,13 @@ with five named exceptions that hold a file handle or stream a request/response
 helper cannot express:** `utils/exclusiveFileLock.mjs`, `http/streamFile.mjs` and
 the three log transports (`logging/transports/file.mjs`, `sessionFile.mjs`,
 `sessionEventsFile.mjs`). The list is `ALLOWED_FS_MODULES` in
-`scripts/audit-direct-fs-imports.mjs`; the rest of `0_system` is scanned like any
+`tools/scripts/audit-direct-fs-imports.mjs`; the rest of `0_system` is scanned like any
 other layer. Every other layer — adapters included — reaches the filesystem
 exclusively through FileIO's exported helpers. There is no exception for "just one read."
 
 Owner CLIs (`__app_modules/*/*/cli/`, `__capabilities/*/cli/`) operate on the live
 data tree and are held to the same rule. CLIs that predate the gate are frozen in
-`scripts/audit-direct-fs-cli-baseline.json`: a listed file may keep its import,
+`tools/scripts/audit-direct-fs-cli-baseline.json`: a listed file may keep its import,
 nothing new may join the list, and a listed file that no longer imports `fs` must
 be removed from it. `satellites/` and `scripts/` are standalone programs and are
 not scanned.
@@ -93,7 +93,7 @@ exemption migration.
 Public entry graphs, browser tooling and build inclusion require separate
 certification before relocating product source.
 The Vitest regression gate also inventories `__app_modules/` and `__capabilities/`.
-`node scripts/gate-vitest.mjs --list` emits a sorted JSON array using the gate's
+`node tools/scripts/gate-vitest.mjs --list` emits a sorted JSON array using the gate's
 actual ownership policy without launching tests or changing reports/baselines;
 `--list` takes precedence over `--update`. This inventory does not certify
 execution, resolver behavior, or build inclusion.

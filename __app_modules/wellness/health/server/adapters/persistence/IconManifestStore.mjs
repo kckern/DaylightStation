@@ -3,7 +3,7 @@
  * @module adapters/persistence/IconManifestStore
  *
  * The manifest is the SINGLE icon vocabulary (PRD F5.1). It is hand-reviewed,
- * drafted by `cli/curate-nutrition-icons.mjs`, and lives in the data mount at
+ * drafted by `tools/cli/curate-nutrition-icons.mjs`, and lives in the data mount at
  * `data/household/apps/health/icon-manifest.yml`:
  *
  *   icons:                       # the OFFERED vocabulary

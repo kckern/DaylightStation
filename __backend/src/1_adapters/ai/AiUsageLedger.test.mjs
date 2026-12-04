@@ -141,7 +141,7 @@ describe('callerFrame', () => {
 
   it('handles anonymous frames and CLI paths, and returns null when only plumbing remains', async () => {
     const { callerFrame } = await import('./AiUsageLedger.mjs');
-    expect(callerFrame('Error\n    at async file:///opt/x/cli/journalist-debrief-preview.cli.mjs:130:3')).toBe('cli/journalist-debrief-preview.cli.mjs:130');
+    expect(callerFrame('Error\n    at async file:///opt/x/cli/journalist-debrief-preview.cli.mjs:130:3')).toBe('tools/cli/journalist-debrief-preview.cli.mjs:130');
     expect(callerFrame('Error\n    at x (/app/backend/src/1_adapters/ai/OpenAIAdapter.mjs:1:1)')).toBeNull();
   });
 });

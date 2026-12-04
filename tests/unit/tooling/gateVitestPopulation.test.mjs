@@ -15,13 +15,13 @@ function fixture(t) {
   };
   // A copied gate scans only synthetic text. Any child launch is intercepted
   // before it could execute Vitest, npx, a product import, or a network command.
-  const source = readFileSync(new URL('../../../scripts/gate-vitest.mjs', import.meta.url), 'utf8');
-  put('scripts/gate-vitest.mjs', source.replace("from 'node:child_process'", "from './child-stub.mjs'"));
-  put('scripts/child-stub.mjs', "import { writeFileSync } from 'node:fs'; export function spawnSync() { writeFileSync(new URL('../child-started', import.meta.url), 'bad'); throw new Error('Child execution forbidden'); }");
-  const sentinels = ['scripts/audit-baseline.vitest.txt', 'tests/output/results.gate-vitest.json', 'tests/output/results.gate-vitest.json.prev'];
+  const source = readFileSync(new URL('../../../tools/scripts/gate-vitest.mjs', import.meta.url), 'utf8');
+  put('tools/scripts/gate-vitest.mjs', source.replace("from 'node:child_process'", "from './child-stub.mjs'"));
+  put('tools/scripts/child-stub.mjs', "import { writeFileSync } from 'node:fs'; export function spawnSync() { writeFileSync(new URL('../../child-started', import.meta.url), 'bad'); throw new Error('Child execution forbidden'); }");
+  const sentinels = ['tools/scripts/audit-baseline.vitest.txt', 'tests/output/results.gate-vitest.json', 'tests/output/results.gate-vitest.json.prev'];
   for (const file of sentinels) put(file, `sentinel:${file}`);
   return { root, put, list() {
-    const result = spawnSync(process.execPath, [join(root, 'scripts/gate-vitest.mjs'), '--list', '--update'], { cwd: root, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [join(root, 'tools/scripts/gate-vitest.mjs'), '--list', '--update'], { cwd: root, encoding: 'utf8' });
     assert.equal(result.status, 0, `stdout bytes=${Buffer.byteLength(result.stdout)}; stderr=${result.stderr.slice(0, 1000)}`);
     assert.equal(result.stderr, '');
     assert.equal(existsSync(join(root, 'child-started')), false);

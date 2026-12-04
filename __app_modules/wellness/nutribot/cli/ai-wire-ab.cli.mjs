@@ -4,13 +4,13 @@
  * JSON path and the TOON wire-layer path; compare items, kcal, reply size and
  * wall time. Exit 0 = TOON is equivalent; 1 = not; 2 = usage/setup error.
  *
- *   node cli/ai-wire-ab.cli.mjs --texts-b64 <base64 of newline-separated descriptions> [--runs 3]
+ *   node tools/cli/ai-wire-ab.cli.mjs --texts-b64 <base64 of newline-separated descriptions> [--runs 3]
  *
  * Calls are attributed to app ai-wire-ab, feature cli, with wire tags.
  */
 import axios from 'axios';
-import { getConfigService } from "../../../../cli/_bootstrap.mjs";
-import { createCliAiUsageLedger, cliUsageTags } from "../../../../cli/_aiUsage.mjs";
+import { getConfigService } from "../../../../tools/cli/_bootstrap.mjs";
+import { createCliAiUsageLedger, cliUsageTags } from "../../../../tools/cli/_aiUsage.mjs";
 import { runWithOrigin } from '#system/runtime/aiContext.mjs';
 import { summarize } from './ai-wire-ab.lib.mjs';
 

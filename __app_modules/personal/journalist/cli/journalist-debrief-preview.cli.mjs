@@ -13,7 +13,7 @@
  * conversation-context loader feed the use case in production.
  *
  * Usage:
- *   DAYLIGHT_BASE_PATH=/path node cli/journalist-debrief-preview.cli.mjs [YYYY-MM-DD]
+ *   DAYLIGHT_BASE_PATH=/path node tools/cli/journalist-debrief-preview.cli.mjs [YYYY-MM-DD]
  *   (inside Docker, DAYLIGHT_BASE_PATH is not needed)
  */
 
@@ -22,9 +22,9 @@ import { readFile, readdir } from 'node:fs/promises';
 import yaml from 'js-yaml';
 import axios from 'axios';
 
-import { getConfigService } from '../../../../cli/_bootstrap.mjs';
+import { getConfigService } from '../../../../tools/cli/_bootstrap.mjs';
 import { runWithOrigin } from '#system/runtime/aiContext.mjs';
-import { createCliAiUsageLedger, cliUsageTags } from '../../../../cli/_aiUsage.mjs';
+import { createCliAiUsageLedger, cliUsageTags } from '../../../../tools/cli/_aiUsage.mjs';
 import { GenerateMorningDebrief } from "../server/application/usecases/GenerateMorningDebrief.mjs";
 import { SendMorningDebrief } from "../server/application/usecases/SendMorningDebrief.mjs";
 

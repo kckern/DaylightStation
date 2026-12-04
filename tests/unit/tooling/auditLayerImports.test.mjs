@@ -8,7 +8,7 @@ import {
   CONTENT_RULES,
   AST_SEMANTIC_RULES,
   APPLICATION_INFRASTRUCTURE_RULES,
-} from '../../../scripts/audit-layer-imports.mjs';
+} from '../../../tools/scripts/audit-layer-imports.mjs';
 
 describe('audit-layer-imports', () => {
   it('flags a domain file importing an adapter', () => {
@@ -245,7 +245,7 @@ describe('audit-layer-imports', () => {
   it('counts CLI consumers but excludes test-only fake consumers', () => {
     const withCli = analyzePortGovernance([
       { file: '__backend/src/3_applications/x/ports/IFoo.mjs', content: 'export class IFoo {}' },
-      { file: 'cli/_bootstrap.mjs', content: "import { IFoo } from '#apps/x/ports/IFoo.mjs'; export const foo = IFoo;" },
+      { file: 'tools/cli/_bootstrap.mjs', content: "import { IFoo } from '#apps/x/ports/IFoo.mjs'; export const foo = IFoo;" },
     ]);
     expect(withCli.some((finding) => finding.rule === 'ports-zero-importers')).toBe(false);
 

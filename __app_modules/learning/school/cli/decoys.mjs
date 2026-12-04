@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
-import { parseArgv } from "../../../../cli/_argv.mjs";
+import { parseArgv } from "../../../../tools/cli/_argv.mjs";
 
 const EXIT_OK = 0;
 const EXIT_FAIL = 1;

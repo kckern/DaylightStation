@@ -687,7 +687,7 @@ test('a malformed tokens file is reported by line, never by quoting it', async (
   const file = join(dir, 'tokens.yml');
   writeFileSync(file, `portal:\n  host: 192.0.2.10\n  token: ${secret}\n  bad: [unclosed\n`);
   const repo = join(HERE, '..', '..', '..');
-  for (const cli of ['cli/daylight-acceptance.cli.mjs', 'cli/daylight-device.cli.mjs']) {
+  for (const cli of ['tools/cli/daylight-acceptance.cli.mjs', 'tools/cli/daylight-device.cli.mjs']) {
     const args = cli.includes('acceptance') ? [join(repo, cli), 'portal'] : [join(repo, cli), 'portal', 'status'];
     const r = spawnSync(process.execPath, args, { env: { ...process.env, DAYLIGHT_ANDROID_TOKENS: file }, encoding: 'utf8' });
     assert.equal(r.status, 1, cli);

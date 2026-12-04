@@ -347,7 +347,7 @@ export async function runOps({
       import("../server/application/usecases/RecordStoryRead.mjs"),
       import("../server/application/StoryTimeProgramLauncher.mjs"),
     ]);
-    const config = configService ?? await (await import("../../../../cli/_bootstrap.mjs")).getConfigService();
+    const config = configService ?? await (await import("../../../../tools/cli/_bootstrap.mjs")).getConfigService();
 
     // RESOLVE THE ID, DO NOT TRUST IT. `append` validates only the SHAPE of a
     // learner id, so a typo is a perfectly well-formed id: it creates a fresh

@@ -15,7 +15,7 @@
 
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import { printJson, printError, EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_CONFIG } from "../../../../cli/_output.mjs";
+import { printJson, printError, EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_CONFIG } from "../../../../tools/cli/_output.mjs";
 
 const HELP = `
 dscli concierge — agent satellite + transcript inspection

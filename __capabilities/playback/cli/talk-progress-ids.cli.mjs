@@ -6,8 +6,8 @@
 // carries, so those talks resume again. Series-less keys (`talk:ldsgc/15`) are left
 // alone: nothing says which conference they belong to.
 //
-//   node cli/talk-progress-ids.cli.mjs --file <data>/household/media/memory/talk.yml           # dry run (default)
-//   node cli/talk-progress-ids.cli.mjs --file <data>/household/media/memory/talk.yml --apply   # backup, then write
+//   node tools/cli/talk-progress-ids.cli.mjs --file <data>/household/media/memory/talk.yml           # dry run (default)
+//   node tools/cli/talk-progress-ids.cli.mjs --file <data>/household/media/memory/talk.yml --apply   # backup, then write
 //
 // Run --apply on the prod host, against the file the backend writes, never from the
 // laptop's Dropbox copy: a sync can race the backend's own writes and lose either side.

@@ -2,9 +2,9 @@
 //
 // One-shot migration of history/automotive/ to the current write format.
 //
-//   node cli/automotive.cli.mjs migrate            # dry run — prints the plan
-//   node cli/automotive.cli.mjs migrate --apply    # write it
-//   node cli/automotive.cli.mjs migrate --apply --keep-legacy   # leave originals
+//   node tools/cli/automotive.cli.mjs migrate            # dry run — prints the plan
+//   node tools/cli/automotive.cli.mjs migrate --apply    # write it
+//   node tools/cli/automotive.cli.mjs migrate --apply --keep-legacy   # leave originals
 //
 // What it does, per vehicle:
 //   • Day logs  — merges every YYYY-MM-DD.yml, re-buckets records by the
@@ -22,7 +22,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import yaml from 'js-yaml';
-import { parseArgv } from "../../../../cli/_argv.mjs";
+import { parseArgv } from "../../../../tools/cli/_argv.mjs";
 import { regroupByLocalDay, convertLegacyTrip, repairTelemetryDocument } from "./lib/lib.mjs";
 import { encodeAutomotiveTrip } from "../server/adapters/ingress/YamlAutomotiveTripStore.mjs";
 import { DEFAULT_TIMEZONE } from '#domains/core/utils/timezone.mjs';
@@ -171,7 +171,7 @@ async function repairTelemetry(root, dataDir, { apply }) {
 async function main() {
   const { subcommand, flags, help } = parseArgv(process.argv.slice(2));
   if (help || !['migrate', 'repair-telemetry'].includes(subcommand)) {
-    console.log('usage: node cli/automotive.cli.mjs <migrate|repair-telemetry> [--apply] [--keep-legacy] [--root <dir>] [--data-dir <dir>]');
+    console.log('usage: node tools/cli/automotive.cli.mjs <migrate|repair-telemetry> [--apply] [--keep-legacy] [--root <dir>] [--data-dir <dir>]');
     process.exit(help ? 0 : 1);
   }
 

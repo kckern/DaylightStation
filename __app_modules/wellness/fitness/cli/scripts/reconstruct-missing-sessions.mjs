@@ -9,11 +9,11 @@
  *   - Media memory (14_fitness.yml) for media played during each session
  *
  * Usage:
- *   node cli/scripts/reconstruct-missing-sessions.mjs \
+ *   node tools/cli/scripts/reconstruct-missing-sessions.mjs \
  *     <strava-dir> <media-yml> <sessions-dir> [--dry-run]
  *
  * Example:
- *   node cli/scripts/reconstruct-missing-sessions.mjs \
+ *   node tools/cli/scripts/reconstruct-missing-sessions.mjs \
  *     /path/to/lifelog/strava/ \
  *     /path/to/media_memory/plex/14_fitness.yml \
  *     /path/to/fitness/log/ \

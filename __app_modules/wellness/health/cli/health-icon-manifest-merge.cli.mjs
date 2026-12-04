@@ -8,8 +8,8 @@
 // touched: `icons` and `aliases` are verified unchanged after the write.
 //
 // Usage:
-//   node cli/health-icon-manifest-merge.cli.mjs --manifest PATH --food-names PATH
-//   node cli/health-icon-manifest-merge.cli.mjs --manifest PATH --food-names PATH --apply --backup NEW_PATH
+//   node tools/cli/health-icon-manifest-merge.cli.mjs --manifest PATH --food-names PATH
+//   node tools/cli/health-icon-manifest-merge.cli.mjs --manifest PATH --food-names PATH --apply --backup NEW_PATH
 //
 // The dry run prints what would be added or replaced. --apply copies the
 // manifest to --backup (never overwriting an existing file), writes the merge

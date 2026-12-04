@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// cli/karaoke-ingest.cli.mjs
+// tools/cli/karaoke-ingest.cli.mjs
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';

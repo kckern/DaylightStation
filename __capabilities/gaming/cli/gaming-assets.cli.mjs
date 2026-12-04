@@ -44,7 +44,7 @@ import { exportSkin, parseKey, renderSkinPreview, renderSliceReview, sliceSheet,
 const HELP = `gaming-assets — audit and preview private game-art catalogs
 
 Usage:
-  node cli/gaming-assets.cli.mjs <command> [options]
+  node tools/cli/gaming-assets.cli.mjs <command> [options]
 
 Commands:
   inventory  --root <common-dir> --out <inventory.yml> [--source sprites] [--reports-dir <dir>]

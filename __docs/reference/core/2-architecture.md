@@ -380,18 +380,18 @@ const { token } = auth;
 
 ```bash
 # Run all validation
-node cli/auth-validator.cli.mjs
+node tools/cli/auth-validator.cli.mjs
 
 # Test specific tier
-node cli/auth-validator.cli.mjs --tier system
-node cli/auth-validator.cli.mjs --tier household --hid default
-node cli/auth-validator.cli.mjs --tier user --username {username}
+node tools/cli/auth-validator.cli.mjs --tier system
+node tools/cli/auth-validator.cli.mjs --tier household --hid default
+node tools/cli/auth-validator.cli.mjs --tier user --username {username}
 
 # Dry-run (check files only, no API calls)
-node cli/auth-validator.cli.mjs --dry-run
+node tools/cli/auth-validator.cli.mjs --dry-run
 
 # JSON output for CI
-node cli/auth-validator.cli.mjs --json
+node tools/cli/auth-validator.cli.mjs --json
 ```
 
 ### Validation Categories

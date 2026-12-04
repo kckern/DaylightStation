@@ -10,7 +10,7 @@
  * `fitness.timelapse.ready` (or `.failed`) to see completion.
  *
  * Usage:
- *   node cli/regen-timelapse.cli.mjs <sessionId> [<sessionId> ...] [options]
+ *   node tools/cli/regen-timelapse.cli.mjs <sessionId> [<sessionId> ...] [options]
  *
  * Options:
  *   --household <id>     household id (omit for the default household)
@@ -19,10 +19,10 @@
  *
  * Examples:
  *   # locally / inside the container
- *   node cli/regen-timelapse.cli.mjs 20260617193446 20260612180809
+ *   node tools/cli/regen-timelapse.cli.mjs 20260617193446 20260612180809
  *   # against prod from inside the container
  *   ssh {env.prod_host} 'docker exec daylight-station \
- *     node cli/regen-timelapse.cli.mjs 20260617193446'
+ *     node tools/cli/regen-timelapse.cli.mjs 20260617193446'
  *
  * Note: only sessions whose raw screenshots still exist on disk can render — a
  * session whose frames were already cleaned up will come back `skipped`/`failed`.
@@ -48,7 +48,7 @@ function parse(argv) {
 
 function usage() {
   process.stdout.write(
-    'Usage: node cli/regen-timelapse.cli.mjs <sessionId>... [--household <id>] ' +
+    'Usage: node tools/cli/regen-timelapse.cli.mjs <sessionId>... [--household <id>] ' +
     `[--base-url <url>]\n  default base-url: ${DEFAULT_BASE}\n`
   );
 }

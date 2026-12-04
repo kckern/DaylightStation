@@ -11,41 +11,41 @@
  * ───────────────
  *
  *   # See all accounts and their IDs
- *   node cli/buxfer.cli.mjs accounts
+ *   node tools/cli/buxfer.cli.mjs accounts
  *
  *   # Recent transactions (last 30 days)
- *   node cli/buxfer.cli.mjs txns
+ *   node tools/cli/buxfer.cli.mjs txns
  *
  *   # Filter by account, tag, or date range
- *   node cli/buxfer.cli.mjs txns --account "Capital One" --limit 10
- *   node cli/buxfer.cli.mjs txns --tag Groceries --start 2026-01-01
+ *   node tools/cli/buxfer.cli.mjs txns --account "Capital One" --limit 10
+ *   node tools/cli/buxfer.cli.mjs txns --tag Groceries --start 2026-01-01
  *
  *   # Add a transaction (get accountId from `accounts` command)
- *   node cli/buxfer.cli.mjs add <accountId> -50.00 "Safeway" --tags Groceries
- *   node cli/buxfer.cli.mjs add <accountId> 8780.00 "Payroll Deposit" --tags Income --type income
+ *   node tools/cli/buxfer.cli.mjs add <accountId> -50.00 "Safeway" --tags Groceries
+ *   node tools/cli/buxfer.cli.mjs add <accountId> 8780.00 "Payroll Deposit" --tags Income --type income
  *
  *   # Transfer between accounts
- *   node cli/buxfer.cli.mjs add <fromAccountId> -5000 "Net Pay Transfer" --type transfer --to <toAccountId>
+ *   node tools/cli/buxfer.cli.mjs add <fromAccountId> -5000 "Net Pay Transfer" --type transfer --to <toAccountId>
  *
  *   # Rename/retag a transaction (get ID from `txns` output)
- *   node cli/buxfer.cli.mjs update <txnId> --desc "Renamed" --tags "Food,Dining" --type expense
+ *   node tools/cli/buxfer.cli.mjs update <txnId> --desc "Renamed" --tags "Food,Dining" --type expense
  *
  *   # Delete a transaction
- *   node cli/buxfer.cli.mjs delete <txnId>
+ *   node tools/cli/buxfer.cli.mjs delete <txnId>
  *
  *   # View latest paycheck breakdown
- *   node cli/buxfer.cli.mjs payroll
+ *   node tools/cli/buxfer.cli.mjs payroll
  *
  *   # View a specific paycheck or all paychecks summary
- *   node cli/buxfer.cli.mjs payroll 2026-01-17
- *   node cli/buxfer.cli.mjs payroll --all
+ *   node tools/cli/buxfer.cli.mjs payroll 2026-01-17
+ *   node tools/cli/buxfer.cli.mjs payroll --all
  *
  *   # Cached budget-tracked balances (from YAML, no API call)
- *   node cli/buxfer.cli.mjs bal
+ *   node tools/cli/buxfer.cli.mjs bal
  *
  *   # Any command with --json for machine-readable output
- *   node cli/buxfer.cli.mjs accounts --json
- *   node cli/buxfer.cli.mjs txns --tag Food --json
+ *   node tools/cli/buxfer.cli.mjs accounts --json
+ *   node tools/cli/buxfer.cli.mjs txns --tag Food --json
  *
  * TIP: Run `accounts` first to get your account IDs, then use them
  * with `add`, `txns --account`, etc.
@@ -584,7 +584,7 @@ function showHelp() {
 Buxfer CLI - Manage Buxfer financial data
 
 Usage:
-  node cli/buxfer.cli.mjs <command> [options]
+  node tools/cli/buxfer.cli.mjs <command> [options]
 
 Commands:
   accounts                          List all accounts with IDs and balances
@@ -625,17 +625,17 @@ Output:
   --json                            Output as JSON
 
 Examples:
-  node cli/buxfer.cli.mjs accounts
-  node cli/buxfer.cli.mjs txns --account "Checking" --start 2026-01-01
-  node cli/buxfer.cli.mjs txns --tag Groceries --limit 10
-  node cli/buxfer.cli.mjs add <accountId> -50.00 "Grocery Store" --tags Food,Groceries
-  node cli/buxfer.cli.mjs add <accountId> 8780.00 "Payroll" --tags Income --type income
-  node cli/buxfer.cli.mjs update <txnId> --desc "Renamed" --tags "Food"
-  node cli/buxfer.cli.mjs delete <txnId>
-  node cli/buxfer.cli.mjs payroll
-  node cli/buxfer.cli.mjs payroll 2026-01-17
-  node cli/buxfer.cli.mjs payroll --all
-  node cli/buxfer.cli.mjs accounts --json
+  node tools/cli/buxfer.cli.mjs accounts
+  node tools/cli/buxfer.cli.mjs txns --account "Checking" --start 2026-01-01
+  node tools/cli/buxfer.cli.mjs txns --tag Groceries --limit 10
+  node tools/cli/buxfer.cli.mjs add <accountId> -50.00 "Grocery Store" --tags Food,Groceries
+  node tools/cli/buxfer.cli.mjs add <accountId> 8780.00 "Payroll" --tags Income --type income
+  node tools/cli/buxfer.cli.mjs update <txnId> --desc "Renamed" --tags "Food"
+  node tools/cli/buxfer.cli.mjs delete <txnId>
+  node tools/cli/buxfer.cli.mjs payroll
+  node tools/cli/buxfer.cli.mjs payroll 2026-01-17
+  node tools/cli/buxfer.cli.mjs payroll --all
+  node tools/cli/buxfer.cli.mjs accounts --json
 `);
 }
 

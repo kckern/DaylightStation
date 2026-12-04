@@ -252,7 +252,7 @@ non-overlapping guard: a 2-day `sweep` + `tick` every 20 seconds (up to 20 due i
 `sweep` + `tick` every hour and at startup. Each pass reads the ledger once from the
 oldest day its items need, and the catalog once.
 
-**One-time full-history sweep.** `node cli/health-artwork-sweep.cli.mjs --user ID`
+**One-time full-history sweep.** `node tools/cli/health-artwork-sweep.cli.mjs --user ID`
 is a dry run: it prints broken rows, foods, and what the deterministic ladder would
 pick per food (`ai` = only the AI step is left; `stays-open` = exact-only with no
 art). `--apply` enqueues the findings for the server's tick to work; run it only
@@ -298,7 +298,7 @@ mutations remain behind Health's guarded cleanup service.
 
 ## Replay and selective recovery
 
-`node cli/health-reconciliation-preview.cli.mjs --live-model` runs the installed
+`node tools/cli/health-reconciliation-preview.cli.mjs --live-model` runs the installed
 Mastra runtime against synthetic incident data in disposable YAML stores. Supply
 `OPENAI_API_KEY` through the environment, never command text or logs. It validates
 repairs, applies them only to the fixture, then replays them to check idempotency.

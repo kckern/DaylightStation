@@ -239,7 +239,7 @@ The usage ledger row carries `wire` (`1_adapters/ai/usageAttribution.mjs`):
 
 ```bash
 curl -s {env.log_store_url}/select/logsql/query -d 'query="ai.wire.decode.fallback" AND _time:24h'
-node cli/openai-usage.cli.mjs ledger --by app,feature,wire
+node tools/cli/openai-usage.cli.mjs ledger --by app,feature,wire
 ```
 
 Compare `wire` values within one `app`/`feature` only. The `json` rows are the
@@ -247,12 +247,12 @@ control group for the `toon` rows.
 
 ### A/B check
 
-`cli/ai-wire-ab.cli.mjs` replays real food descriptions through
+`tools/cli/ai-wire-ab.cli.mjs` replays real food descriptions through
 `LogFoodFromText` on the JSON path and the TOON path and scores them
 (`__app_modules/wellness/nutribot/cli/ai-wire-ab.lib.mjs`). Run it inside the container:
 
 ```bash
-sudo docker exec daylight-station node cli/ai-wire-ab.cli.mjs \
+sudo docker exec daylight-station node tools/cli/ai-wire-ab.cli.mjs \
   --texts-b64 "$(printf '%s\n' 'two eggs and toast' 'a bowl of oatmeal' | base64 -w0)" --runs 3
 ```
 

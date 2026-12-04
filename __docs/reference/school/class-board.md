@@ -1,7 +1,7 @@
 # Class board → home notes
 
 For a learner who also attends an outside weekly class (a weekend language
-school, say), `cli/class-board.cli.mjs` turns the class's own board posts into
+school, say), `tools/cli/class-board.cli.mjs` turns the class's own board posts into
 home work: the homework the teacher assigned last class, and the read-ahead
 for the next one. Practice cards pair with it through a deck release calendar
 ([card ladder → Release calendar](./card-ladder.md#release-calendar-releases)).
@@ -13,10 +13,10 @@ to read a post, and the wording of the notes.
 ## Commands
 
 ```bash
-node cli/class-board.cli.mjs sync  --config <file>                   # archive posts
-node cli/class-board.cli.mjs notes --config <file> [--from D --to D]  # dated notes (default: next 7 days)
-node cli/class-board.cli.mjs deck  --config <file> [--day D]          # rebuild the class deck
-node cli/class-board.cli.mjs run   --config <file> [--day D]          # sync, deck, then that day's notes
+node tools/cli/class-board.cli.mjs sync  --config <file>                   # archive posts
+node tools/cli/class-board.cli.mjs notes --config <file> [--from D --to D]  # dated notes (default: next 7 days)
+node tools/cli/class-board.cli.mjs deck  --config <file> [--day D]          # rebuild the class deck
+node tools/cli/class-board.cli.mjs run   --config <file> [--day D]          # sync, deck, then that day's notes
 ```
 
 Every command is a dry run until `--apply`. `--base` (default

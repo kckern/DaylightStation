@@ -23,7 +23,7 @@
  * on.
  *
  * Usage:
- *   node cli/segment-timings.cli.mjs <media.mp4> <libretto.json> [out.json]
+ *   node tools/cli/segment-timings.cli.mjs <media.mp4> <libretto.json> [out.json]
  *
  * @module cli/segment-timings
  */

@@ -547,10 +547,10 @@ generators/loaders are committed. To grow or seed a fresh/other-household tree:
 
 | Goal | Tool |
 |---|---|
-| Ingest new loops (incl. grooves — detects channel-9 / GM-drum-range material, tags `type: groove`, `feel`, `bpm`) | `cli/midi-ingest.mjs` |
-| Enrich harmonic loops with timelines (the browse guardrail data) | `cli/loop-enrich.cli.mjs` (`--dry-run` reports analyzed/flagged/failed) |
-| Seed starter grooves (rock/pop/waltz/latin/brush, channel-9 MIDI) | `cli/make-starter-grooves.mjs` → then run `midi-ingest` |
-| Seed example stacks + songs (prefabs) | `cli/make-piano-prefabs.mjs` (re-reads + asserts every referenced slug exists before reporting success) |
+| Ingest new loops (incl. grooves — detects channel-9 / GM-drum-range material, tags `type: groove`, `feel`, `bpm`) | `tools/cli/midi-ingest.mjs` |
+| Enrich harmonic loops with timelines (the browse guardrail data) | `tools/cli/loop-enrich.cli.mjs` (`--dry-run` reports analyzed/flagged/failed) |
+| Seed starter grooves (rock/pop/waltz/latin/brush, channel-9 MIDI) | `tools/cli/make-starter-grooves.mjs` → then run `midi-ingest` |
+| Seed example stacks + songs (prefabs) | `tools/cli/make-piano-prefabs.mjs` (re-reads + asserts every referenced slug exists before reporting success) |
 
 Production lifecycle tools added by the 2026-08 remediation:
 

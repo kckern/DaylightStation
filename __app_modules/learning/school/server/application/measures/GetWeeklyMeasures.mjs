@@ -4,7 +4,7 @@
  *
  * WHY THIS EXISTS AS A USE CASE. The `/measures/weekly` router used to do this
  * inline, which meant `4_api` imported `#domains/measures/weeklyWindow.mjs`
- * directly — the `api-no-domains` rule `scripts/audit-layer-imports.mjs`
+ * directly — the `api-no-domains` rule `tools/scripts/audit-layer-imports.mjs`
  * ratchets, and one of the three imports that pushed that counter past its
  * baseline. The view is unchanged; only the layer it is computed in moved.
  *

@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import yaml from 'js-yaml';
 
-describe('cli/_bootstrap.mjs', () => {
+describe('tools/cli/_bootstrap.mjs', () => {
   let tmpRoot;
   let originalBasePath;
   let bootstrap;
@@ -48,7 +48,7 @@ describe('cli/_bootstrap.mjs', () => {
 
     // Re-import bootstrap fresh so its memoization is reset.
     const bustQuery = `?t=${Date.now()}_${Math.random()}`;
-    bootstrap = await import('../../../cli/_bootstrap.mjs' + bustQuery);
+    bootstrap = await import('../../../tools/cli/_bootstrap.mjs' + bustQuery);
   });
 
   afterEach(async () => {
@@ -84,7 +84,7 @@ describe('cli/_bootstrap.mjs', () => {
     const { resetConfigService } = await import('#system/config/index.mjs');
     resetConfigService();
     const bustQuery = `?t=${Date.now()}_${Math.random()}`;
-    const fresh = await import('../../../cli/_bootstrap.mjs' + bustQuery);
+    const fresh = await import('../../../tools/cli/_bootstrap.mjs' + bustQuery);
     await expect(fresh.getConfigService()).rejects.toThrow(/DAYLIGHT_BASE_PATH/);
   });
 

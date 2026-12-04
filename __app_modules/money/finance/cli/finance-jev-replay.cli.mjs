@@ -12,9 +12,9 @@
  * Stored descriptions are already cleaned friendly names, which is easier
  * than the raw descriptions Jev sees live: treat results as an upper bound.
  *
- * Usage: node cli/finance-jev-replay.cli.mjs [--period YYYY-MM-DD] [--limit 200] [--floor 0.8] [--household <id>]
+ * Usage: node tools/cli/finance-jev-replay.cli.mjs [--period YYYY-MM-DD] [--limit 200] [--floor 0.8] [--household <id>]
  *
- * Exit codes (cli/_output.mjs): 0 ok, 1 unexpected failure, 2 usage, 3 config
+ * Exit codes (tools/cli/_output.mjs): 0 ok, 1 unexpected failure, 2 usage, 3 config
  * (no Jev key, no validTags, no period), 4 every judgement failed (bad key, Jev down).
  */
 import fs from 'node:fs';
@@ -23,9 +23,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
 import { TransactionCategoryJudge } from "../server/application/TransactionCategoryJudge.mjs";
 import { runWithOrigin } from '#system/runtime/aiContext.mjs';
-import { EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_CONFIG, EXIT_BACKEND, printError } from "../../../../cli/_output.mjs";
+import { EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_CONFIG, EXIT_BACKEND, printError } from "../../../../tools/cli/_output.mjs";
 
-const USAGE = 'Usage: node cli/finance-jev-replay.cli.mjs [--period YYYY-MM-DD] [--limit 200] [--floor 0.8] [--household <id>]\n'
+const USAGE = 'Usage: node tools/cli/finance-jev-replay.cli.mjs [--period YYYY-MM-DD] [--limit 200] [--floor 0.8] [--household <id>]\n'
   + '  --period     budget period (default: the latest one with transactions)\n'
   + '  --limit      max tagged transactions to judge (default 200)\n'
   + '  --floor      confidence floor for coverage / agreementAtFloor (default 0.8)\n'
@@ -131,11 +131,11 @@ async function loadRealRuntime() {
   // _bootstrap reads DAYLIGHT_BASE_PATH but never loads .env; existing env wins.
   dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../.env"), quiet: true });
   const [{ getConfigService }, { YamlFinanceDatastore }, { JevAdapter }, { default: axios }, { createCliAiUsageLedger, cliUsageTags }] = await Promise.all([
-    import("../../../../cli/_bootstrap.mjs"),
+    import("../../../../tools/cli/_bootstrap.mjs"),
     import("../server/adapters/persistence/YamlFinanceDatastore.mjs"),
     import('#adapters/ai/JevAdapter.mjs'),
     import('axios'),
-    import("../../../../cli/_aiUsage.mjs"),
+    import("../../../../tools/cli/_aiUsage.mjs"),
   ]);
   const configService = await getConfigService();
   const datastore = new YamlFinanceDatastore({ configService });

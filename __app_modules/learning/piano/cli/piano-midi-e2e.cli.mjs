@@ -18,10 +18,10 @@
 // MIDI's fire-and-forget send() gives no delivery signal of its own.
 //
 // Usage:
-//   node cli/piano-midi-e2e.cli.mjs                 # read-only health probe
-//   node cli/piano-midi-e2e.cli.mjs --send          # ACTIVE test: reload the kiosk,
+//   node tools/cli/piano-midi-e2e.cli.mjs                 # read-only health probe
+//   node tools/cli/piano-midi-e2e.cli.mjs --send          # ACTIVE test: reload the kiosk,
 //                                                   # then prove ble.in climbed
-//   node cli/piano-midi-e2e.cli.mjs --json          # machine-readable
+//   node tools/cli/piano-midi-e2e.cli.mjs --json          # machine-readable
 //
 // Exit code is 0 only when both directions are healthy, so it can be scheduled.
 //
@@ -31,7 +31,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
-import { resolveDeviceHostOrExit } from '../../../../cli/_deviceHost.mjs';
+import { resolveDeviceHostOrExit } from '../../../../tools/cli/_deviceHost.mjs';
 
 const args = process.argv.slice(2);
 const ACTIVE = args.includes('--send');

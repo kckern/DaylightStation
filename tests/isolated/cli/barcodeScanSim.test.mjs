@@ -28,7 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   validateDataDir, runBarcodeScanSim, resolveScanSimPaths, runScan,
-} from '../../../cli/barcode-scan-sim.cli.mjs';
+} from '../../../tools/cli/barcode-scan-sim.cli.mjs';
 
 let tmpRoot;
 
@@ -118,7 +118,7 @@ describe('runBarcodeScanSim — data-dir gate', () => {
 
   it('reproduces the exact original bug scenario: no DAYLIGHT_BASE_PATH in the environment must not silently resolve to a nonexistent default', async () => {
     // This is the literal repro from the bug report: `node
-    // cli/barcode-scan-sim.cli.mjs card learner4` with no --data-dir and no
+    // tools/cli/barcode-scan-sim.cli.mjs card learner4` with no --data-dir and no
     // DAYLIGHT_BASE_PATH exported in the calling shell. Before the fix, this
     // fell back to the Docker-only '/usr/src/app/data' default and reported
     // `{ ok: true, sections: 0, offers: [], errors: [] }` on any host where

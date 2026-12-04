@@ -35,7 +35,7 @@ export async function runJournalistKnowledgePreview({username,timezone,extractio
  return {schema:'journalist-knowledge-render-preview/v1',dryRun:true,username,modelCalls:0,cachedFacts:true,previews};
 }
 async function dependencies(username){
- const [{getConfigService},{UserIdentityService},{TelegramIdentityAdapter},{createLogger}]=await Promise.all([import('../../../../cli/_bootstrap.mjs'),import('#domains/messaging/services/UserIdentityService.mjs'),import('#adapters/messaging/TelegramIdentityAdapter.mjs'),import('#system/logging/logger.mjs')]);
+ const [{getConfigService},{UserIdentityService},{TelegramIdentityAdapter},{createLogger}]=await Promise.all([import('../../../../tools/cli/_bootstrap.mjs'),import('#domains/messaging/services/UserIdentityService.mjs'),import('#adapters/messaging/TelegramIdentityAdapter.mjs'),import('#system/logging/logger.mjs')]);
  const config=await getConfigService(),diagnostic=createLogger({source:'cli',app:'journalist',context:{module:'knowledge-preview'}}),logger={...diagnostic,info(){},debug(){}},identity=new UserIdentityService(config.getIdentityMappings());
  const bots=Object.fromEntries(Object.entries(config.getSystemConfig('bots')??{}).filter(([,bot])=>bot?.telegram?.bot_id).map(([name,bot])=>[name,{botId:bot.telegram.bot_id}]));
  const telegram=new TelegramIdentityAdapter({userIdentityService:identity,botConfigs:bots,logger});

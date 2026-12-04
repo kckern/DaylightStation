@@ -31,7 +31,7 @@ Fitness's shared `PeopleDirectory` guest resolver must be installed before refer
 Supply the installed server URL and a household host bearer token through the environment. Avoid tokens in shell history. The CLI requires a private output path and refuses to overwrite an existing review.
 
 ```sh
-node cli/agenda.cli.mjs migration dry-run \
+node tools/cli/agenda.cli.mjs migration dry-run \
   --server "$DAYLIGHT_AGENDA_SERVER" --output "$PRIVATE_REVIEW_FILE"
 ```
 
@@ -42,7 +42,7 @@ Inspect roster/date, identity changes, preserved overlays, public-codec round-tr
 After independent review and explicit live-window authorization:
 
 ```sh
-node cli/agenda.cli.mjs migration apply \
+node tools/cli/agenda.cli.mjs migration apply \
   --server "$DAYLIGHT_AGENDA_SERVER" --manifest "$PRIVATE_REVIEW_FILE" \
   --review-digest "$REVIEW_DIGEST"
 ```
@@ -74,7 +74,7 @@ Private backups live under `<authority>.transactions/<digest>/backups/`; absence
 Choose the plan explicitly and prepare a new read-only review. The original migration manifest is not approval to export later Agenda edits. The preview binds the migration identity, selected plan ID, revision and etag, exact legacy list/rule bytes, and current destination hashes (including an absent legacy list). It preserves other current game-rule fields. No transaction or output is written during preview.
 
 ```sh
-node cli/agenda.cli.mjs migration backout-preview \
+node tools/cli/agenda.cli.mjs migration backout-preview \
   --server "$DAYLIGHT_AGENDA_SERVER" --manifest "$PRIVATE_REVIEW_FILE" \
   --review-digest "$REVIEW_DIGEST" --plan-id "$SELECTED_PLAN_ID" \
   --output "$PRIVATE_BACKOUT_REVIEW_FILE"
@@ -83,7 +83,7 @@ node cli/agenda.cli.mjs migration backout-preview \
 Independently review the private `agenda-backout-review/v1` preview. After explicit authorization for that backout, submit its separate digest:
 
 ```sh
-node cli/agenda.cli.mjs migration backout \
+node tools/cli/agenda.cli.mjs migration backout \
   --server "$DAYLIGHT_AGENDA_SERVER" --manifest "$PRIVATE_REVIEW_FILE" \
   --review-digest "$REVIEW_DIGEST" --plan-id "$SELECTED_PLAN_ID" \
   --backout-review "$PRIVATE_BACKOUT_REVIEW_FILE" --backout-digest "$BACKOUT_DIGEST"

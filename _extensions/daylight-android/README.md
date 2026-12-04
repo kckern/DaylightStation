@@ -50,7 +50,7 @@ tools/verify-build.mjs    checks a built APK against its device file (--legacy: 
 tools/legacy-permissions.yml  the permission ledger --legacy reads
 tools/port.sh             copies a file out of an old helper app and records it
 tools/port-check.mjs      checks the recorded copies against their sources
-cli/daylight-device.mjs   the fleet CLI (repo entry: cli/daylight-device.cli.mjs); `help` lists its commands
+cli/daylight-device.mjs   the fleet CLI (repo entry: tools/cli/daylight-device.cli.mjs); `help` lists its commands
 ```
 
 ## Shell and payload
@@ -275,7 +275,7 @@ also holds the backend's id for the Shield, `livingroom-tv`, as a copy of the
 The build finds the file through `-PcontrolTokens=<file>` or
 `$DAYLIGHT_ANDROID_TOKENS`. The CLI uses `$DAYLIGHT_ANDROID_TOKENS`, or
 `$DAYLIGHT_BASE_PATH/data/household/auth/daylight-android.yml` (legacy) when that
-is unset; `tools/private-from-infisical.sh node ../../cli/daylight-device.cli.mjs ...`
+is unset; `tools/private-from-infisical.sh node ../../tools/cli/daylight-device.cli.mjs ...`
 runs it from Infisical. A release keystore named under `placeholders:` resolves
 relative to the tokens file, which under the wrapper is a temp dir, so release
 signing still needs `-PcontrolTokens` pointing at a file beside its keystore.

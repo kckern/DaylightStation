@@ -208,18 +208,18 @@ a Samsung SM-T590 on Android 10) running **Fully Kiosk Browser** (FKB) pointed a
 `/piano` route. It is a separate device from the MIDI recorder above — the recorder
 captures notes; this tablet shows the UI.
 
-### Control: `cli/fkb.cli.mjs`
+### Control: `tools/cli/fkb.cli.mjs`
 
 FKB exposes a REST API on `:2323` that survives reboots (unlike ADB-over-WiFi). The CLI
 wraps it:
 
 ```bash
-node cli/fkb.cli.mjs info          # device info (RAM/battery/wifi)
-node cli/fkb.cli.mjs reload        # loadStartUrl (pick up a new frontend bundle)
-node cli/fkb.cli.mjs restart       # respawn the WebView/renderer
-node cli/fkb.cli.mjs get [key]     # dump all settings, or one value
-node cli/fkb.cli.mjs set <k> <v>   # change a setting (bool auto-detected)
-node cli/fkb.cli.mjs fps           # frame-rate jank probe -> screenshot
+node tools/cli/fkb.cli.mjs info          # device info (RAM/battery/wifi)
+node tools/cli/fkb.cli.mjs reload        # loadStartUrl (pick up a new frontend bundle)
+node tools/cli/fkb.cli.mjs restart       # respawn the WebView/renderer
+node tools/cli/fkb.cli.mjs get [key]     # dump all settings, or one value
+node tools/cli/fkb.cli.mjs set <k> <v>   # change a setting (bool auto-detected)
+node tools/cli/fkb.cli.mjs fps           # frame-rate jank probe -> screenshot
 ```
 
 Host comes from `FKB_HOST` (the tablet's `host:2323` from `devices.yml`); the password
@@ -243,7 +243,7 @@ Fix it with one idempotent command:
 
 ```bash
 # ADB lives in the container, not the host, so point FKB_ADB at it:
-FKB_ADB="sudo docker exec daylight-station adb" node cli/fkb.cli.mjs keepawake
+FKB_ADB="sudo docker exec daylight-station adb" node tools/cli/fkb.cli.mjs keepawake
 ```
 
 `keepawake` applies, and is safe to re-run:
@@ -255,7 +255,7 @@ FKB_ADB="sudo docker exec daylight-station adb" node cli/fkb.cli.mjs keepawake
   `wifi_sleep_policy=2` (never sleep WiFi) — the part FKB REST can't set.
 
 ADB-over-WiFi (`<ip>:5555`) must be enabled + authorized on the tablet. Run arbitrary
-shell with `node cli/fkb.cli.mjs adb "<cmd>"` (needs `FKB_ADB`).
+shell with `node tools/cli/fkb.cli.mjs adb "<cmd>"` (needs `FKB_ADB`).
 
 **Gotcha:** FKB's `resetWifiOnDisconnection` reports "Saved" but won't stick — **Android
 10+ blocks non-device-owner apps from toggling WiFi**. It's moot once the wake-locks stop
@@ -264,7 +264,7 @@ page.
 
 ### After a frontend deploy
 
-The tablet serves the cached bundle until reloaded: `node cli/fkb.cli.mjs reload`.
+The tablet serves the cached bundle until reloaded: `node tools/cli/fkb.cli.mjs reload`.
 
 ---
 

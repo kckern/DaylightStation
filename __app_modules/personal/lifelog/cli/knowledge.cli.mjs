@@ -97,7 +97,7 @@ export async function runKnowledgeCli({ argv, configService, store, evidence, ex
 async function defaultDependencies() {
   const [{getConfigService},{createLogger},{YamlKnowledgeStore},{JsonlKnowledgeLedger},{JournalKnowledgeEvidence},{GatewayKnowledgeExtractor},
     {UserIdentityService},{TelegramIdentityAdapter},{OpenAIAdapter},{HttpClient}] = await Promise.all([
-    import('../../../../cli/_bootstrap.mjs'),import('#system/logging/logger.mjs'),
+    import('../../../../tools/cli/_bootstrap.mjs'),import('#system/logging/logger.mjs'),
     import('../server/adapters/knowledge/YamlKnowledgeStore.mjs'),import('../server/adapters/knowledge/JsonlKnowledgeLedger.mjs'),
     import('../server/adapters/knowledge/JournalKnowledgeEvidence.mjs'),import('../server/adapters/knowledge/GatewayKnowledgeExtractor.mjs'),
     import('#domains/messaging/services/UserIdentityService.mjs'),import('#adapters/messaging/TelegramIdentityAdapter.mjs'),

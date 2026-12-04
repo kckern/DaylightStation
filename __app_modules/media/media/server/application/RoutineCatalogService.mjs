@@ -203,7 +203,7 @@ export class RoutineCatalogService {
 
   /**
    * Replace the stored snapshot with routines extracted elsewhere (where the
-   * HA config is readable — cli/media-routines.cli.mjs). Validated strictly:
+   * HA config is readable — tools/cli/media-routines.cli.mjs). Validated strictly:
    * a malformed import is refused whole, nothing stored.
    */
   async importSnapshot({ householdId, routines, source = 'import' } = {}) {

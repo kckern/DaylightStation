@@ -53,7 +53,7 @@ whether the reason is even recognized.
 | `PRINT_VALIDATE_FAILED` | Validate-Job refused even with every optional attribute stripped | The document/format itself is the problem, not an attribute — inspect the PDF |
 | `PRINT_SEND_FAILED` | Real Print-Job rejected | Check printer reachability/IPP status code from the error |
 | `PRINTER_STATUS_ERROR` / `PRINTER_HTTP_ERROR` | Can't reach the printer at all | Network/power — likely offline |
-| A worksheet's card allocation is stranded (print failed mid-issue) | Fit rejection or a jam during issue | `node cli/school.mjs docs release-card <cardId>` frees it for retry — this is logged loudly, never silently orphaned |
+| A worksheet's card allocation is stranded (print failed mid-issue) | Fit rejection or a jam during issue | `node tools/cli/school.mjs docs release-card <cardId>` frees it for retry — this is logged loudly, never silently orphaned |
 | Duplex "isn't working" on a `quiz`/`infopage` document | Expected — only the `worksheet` archetype gets alternating gutters; sidedness is device-wide anyway (see above) | Not a defect — see the print-documents.md link above before spending time on it |
 
 No automatic retry exists anywhere in this adapter — a failed job stays
@@ -183,9 +183,9 @@ before suspecting the card/scanner.
 **Housekeeping for stuck or misidentified cards:**
 
 ```bash
-node cli/school.mjs docs list-cards [--status <s>] [--older-than <Nd>]
-node cli/school.mjs docs release-card <cardId> [--rows a-b]
-node cli/school.mjs docs audit                 # integrity check, exit 1 on any real defect
+node tools/cli/school.mjs docs list-cards [--status <s>] [--older-than <Nd>]
+node tools/cli/school.mjs docs release-card <cardId> [--rows a-b]
+node tools/cli/school.mjs docs audit                 # integrity check, exit 1 on any real defect
 ```
 
 ## 5. Portal touchscreen kiosk

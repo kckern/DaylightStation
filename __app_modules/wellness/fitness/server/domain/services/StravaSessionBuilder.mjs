@@ -10,7 +10,7 @@
  *
  * Used by:
  * - FitnessActivityEnrichmentService (webhook pipeline, Strava-only sessions)
- * - cli/fitness.cli.mjs session reconstruct (backfill command)
+ * - tools/cli/fitness.cli.mjs session reconstruct (backfill command)
  *
  * @module domains/fitness/services/StravaSessionBuilder
  */

@@ -142,11 +142,11 @@ The HUD, the in-scene marks, the menus and the bike-button panel share one look:
 
 **Marks in the scene** are built in multiples of 3 scene units (`U`, one art pixel at `pixel_scale: 3`). A sign's word is pinned with `textLength`, so its plate is the same size in any font.
 
-**Seeing it.** `tests/_scratch/skyline-skin-harness/` renders every screen without a backend (`?scene=flight&act=…&zone=…&t=…&fx=…` for the HUD and marks over the real scene, `?scene=menu&phase=…` for each menu and the panel), and `tests/_scratch/shoot-skyline-ui.mjs` screenshots them all at kiosk size and half size:
+**Seeing it.** `tests/manual-harnesses/skyline-skin-harness/` renders every screen without a backend (`?scene=flight&act=…&zone=…&t=…&fx=…` for the HUD and marks over the real scene, `?scene=menu&phase=…` for each menu and the panel), and `tests/manual-harnesses/shoot-skyline-ui.mjs` screenshots them all at kiosk size and half size:
 
 ```bash
-HARNESS_PORT=5197 MEDIA_DIR=<media dir> node_modules/.bin/vite --config tests/_scratch/skyline-skin-harness/vite.harness.config.mjs
-BASE_URL=http://127.0.0.1:5197 OUT_DIR=<out dir> node tests/_scratch/shoot-skyline-ui.mjs
+HARNESS_PORT=5197 MEDIA_DIR=<media dir> node_modules/.bin/vite --config tests/manual-harnesses/skyline-skin-harness/vite.harness.config.mjs
+BASE_URL=http://127.0.0.1:5197 OUT_DIR=<out dir> node tests/manual-harnesses/shoot-skyline-ui.mjs
 ```
 
 ## Persistence

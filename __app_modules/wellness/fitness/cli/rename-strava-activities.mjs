@@ -12,10 +12,10 @@
  *   Phase 2 (--apply):   Rename on Strava (session-based primary, TSV fallback)
  *
  * Usage:
- *   node cli/rename-strava-activities.mjs                     # dry run preview
- *   node cli/rename-strava-activities.mjs --enrich            # fetch Plex metadata into TSV
- *   node cli/rename-strava-activities.mjs --apply             # rename on Strava
- *   node cli/rename-strava-activities.mjs --apply --limit 10  # rename first 10
+ *   node tools/cli/rename-strava-activities.mjs                     # dry run preview
+ *   node tools/cli/rename-strava-activities.mjs --enrich            # fetch Plex metadata into TSV
+ *   node tools/cli/rename-strava-activities.mjs --apply             # rename on Strava
+ *   node tools/cli/rename-strava-activities.mjs --apply --limit 10  # rename first 10
  */
 
 import { fileExists, readDirectory, readTextFromPath, writeFileAtomic } from '#system/utils/FileIO.mjs';

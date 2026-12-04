@@ -422,7 +422,7 @@ export async function verifyPianoChess(options, { onProgress = () => {} } = {}) 
 
 const USAGE = `Piano Chess playability verifier — plays a real move on the deployed page
 
-  node cli/piano-chess.cli.mjs [options]
+  node tools/cli/piano-chess.cli.mjs [options]
 
 Options:
   --url <url>          Game route (default ${DEFAULT_URL})

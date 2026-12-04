@@ -1033,15 +1033,15 @@ a shell built from this revision or later.
 
 ## The fleet CLI
 
-`cli/daylight-device.cli.mjs` talks to any device by name. It reads the device's
+`tools/cli/daylight-device.cli.mjs` talks to any device by name. It reads the device's
 address and token from `{private-tokens-file}` (`$DAYLIGHT_ANDROID_TOKENS`, or
 the legacy `$DAYLIGHT_BASE_PATH/data/household/auth/daylight-android.yml`) and the
 ports from the device file. To read it from Infisical, run it through the wrapper:
-`_extensions/daylight-android/tools/private-from-infisical.sh node cli/daylight-device.cli.mjs <device> ...`
+`_extensions/daylight-android/tools/private-from-infisical.sh node tools/cli/daylight-device.cli.mjs <device> ...`
 (with `DAYLIGHT_SKIP_KEYSTORE=1` when no build follows).
 
-`node cli/daylight-device.cli.mjs help` prints every command. `dd` below stands
-for `node cli/daylight-device.cli.mjs <device>`.
+`node tools/cli/daylight-device.cli.mjs help` prints every command. `dd` below stands
+for `node tools/cli/daylight-device.cli.mjs <device>`.
 
 | Command | Route |
 |---|---|
@@ -1092,7 +1092,7 @@ lines only.
 The token is sent as a header. It is never in a URL, and every line the CLI
 prints, errors included, has it removed.
 
-For someone coming from `cli/fkb.cli.mjs`:
+For someone coming from `tools/cli/fkb.cli.mjs`:
 
 | `fkb` | `daylight-device <device>` |
 |---|---|
@@ -1116,7 +1116,7 @@ What the CLI cannot do: OS-level globals that only ADB's shell user may change
 
 ### The acceptance runner
 
-`node cli/daylight-acceptance.cli.mjs <device> [options]` runs the roadmap's
+`node tools/cli/daylight-acceptance.cli.mjs <device> [options]` runs the roadmap's
 per-device acceptance list over the control API and prints one line per check:
 `PASS` or `FAIL` with what it saw, `MANUAL` with what a person has to do and what
 to look for, `SKIP` with the option the check needs. It exits 1 when any line is

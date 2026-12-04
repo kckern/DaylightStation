@@ -11,7 +11,7 @@ command; reading the review may start the film's check, as the Admin page does.
 2. Run, from a machine that can reach the app:
 
    ```bash
-   node cli/content-filter-rehearsal-check.cli.mjs --screen <screen> [--app <url>]
+   node tools/cli/content-filter-rehearsal-check.cli.mjs --screen <screen> [--app <url>]
    ```
 
    Without `--app` it uses the app port from the system config. Exit 0 = no FAIL, 1 = a FAIL, 2 = usage.

@@ -4,7 +4,7 @@
  *   household[-{id}]/media/routines.yml   { importedAt, source, routines: [...] }
  *
  * Written through `PUT /api/v1/media/routines/catalog` (by
- * cli/media-routines.cli.mjs, run where the Home Assistant config is
+ * tools/cli/media-routines.cli.mjs, run where the Home Assistant config is
  * readable). Read when the live source is not reachable from the app.
  */
 import path from 'path';

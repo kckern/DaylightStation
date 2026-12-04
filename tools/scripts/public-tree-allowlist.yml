@@ -1,0 +1,108 @@
+# Binary / large-text gate for tools/scripts/audit-public-tree.mjs (npm run audit:public).
+# Every tracked binary, and every text file >= 100 KB, must match one of the three
+# lists below by EXACT PATH or GLOB (* within a directory, ** across directories).
+# Never by extension: a new PNG anywhere else fails CI. Third-party assets belong
+# in __docs/assets/assets.manifest.yml, not here.
+
+# Binaries that legitimately stay in the repo: allowed fonts, app icons, gradle
+# wrappers, tiny synthetic fixtures (several "binaries" below are 8-byte text stubs).
+keep:
+  - frontend/public/fonts/surround/*.woff2
+  - frontend/public/fonts/atkinson-hyperlegible-next/*.woff2
+  - frontend/public/fonts/kongtext.ttf
+  # Skyline games' pixel faces; licences beside them (OFL-Press-Start-2P.txt, LICENSE-SNES-Mario-Paint.txt).
+  - frontend/public/fonts/arcade/*.ttf
+  - frontend/public/fonts/arcade/*.otf
+  - __backend/assets/fonts/roboto-condensed/*.ttf
+  - __backend/assets/fonts/atkinson-hyperlegible/*.ttf
+  - __backend/assets/fonts/kongtext/kongtext.ttf
+  - __docs/assets/branding/Gabarito-VariableFont_wght.ttf
+  - frontend/public/favicon.ico
+  # The Garmin watch app's launcher icon (103 bytes): the Connect IQ build needs it in resources/.
+  - _extensions/garmin-remote/resources/drawables/icon.png
+  - frontend/public/icon-192.png
+  - frontend/public/icon-512.png
+  - frontend/public/apple-touch-icon.png
+  - _extensions/audio-bridge/app/gradle/wrapper/gradle-wrapper.jar
+  - __app_modules/learning/piano/satellites/piano-bridge/app/gradle/wrapper/gradle-wrapper.jar
+  - _extensions/daylight-android/gradle/wrapper/gradle-wrapper.jar
+  - frontend/src/lib/audio/speex_aec.js
+  # Globs (not exact files) on purpose: these two trees are tiny synthetic stubs
+  # (1x1 images, 8-byte "mp4" text) whose names are the test's own contract.
+  - tests/_fixtures/exercise-library/**
+  - tests/_fixtures/media/**
+  - tests/_fixtures/midi/groove-*.mid
+  # School print goldens: 8-bit grey 150 dpi pages of our own renderer. Pixel tolerance
+  # means a hash cannot replace them; regenerate with UPDATE_GOLDEN=1 / UPDATE_PROOF=1.
+  - tests/isolated/rendering/school/golden/snapshots/*.png
+  - __app_modules/learning/school/server/application/documents/__proof__/phase-a/proof-standard-p02.png
+  - __app_modules/learning/school/server/application/documents/__proof__/phase-b/kitchen-sink-student-p01.png
+  - __app_modules/learning/school/server/application/documents/__proof__/phase-c/card-continuation-student-p01.png
+  # Synthetic JamCorder recording, built by make-jamcorder-fixture.mjs (1 KB).
+  - tests/fixtures/jamcorder/Jmx-A00005-Jan-02-2001.mid
+
+# Text >= 100 KB that legitimately stays: lockfiles, one authored GUI source, and
+# hand-written source/docs that are simply large (found by scanning HEAD; adding
+# to this list needs a reason, a new generated or data blob does not qualify).
+largeText:
+  - package-lock.json
+  - frontend/package-lock.json
+  - __backend/package-lock.json
+  - __app_modules/learning/school/satellites/ti86-app/gui/screens.yml
+  - __app_modules/learning/piano/browser/PianoApp.scss
+  # Hand-written, grown past 100 KB (2026-11-13): the school lifecycle composition,
+  # the cycle-game container and three reference docs.
+  - __app_modules/learning/school/server/composition/schoolLifecycle.mjs
+  - __app_modules/wellness/fitness/browser/widgets/CycleGame/CycleGameContainer.jsx
+  - __docs/reference/fitness/cycle-game.md
+  - __docs/reference/fitness/fitness-system-architecture.md
+  - __docs/reference/school/print-documents.md
+  # Grown past 100 KB (2026-11-20) when the sheet music admin section landed.
+  - __docs/reference/piano/sheet-music-player.md
+  # Engagement-audit calibration sittings (anonymised: labels, relative note times only).
+  - __app_modules/learning/piano/portable/practice/__fixtures__/audit-sittings.json
+  - __app_modules/learning/piano/browser/PianoKiosk/modes/Exercises/ExerciseRun.component.test.jsx
+  - __app_modules/learning/piano/browser/PianoKiosk/modes/Exercises/ExerciseRun.measure.test.jsx
+  - __app_modules/learning/piano/browser/PianoKiosk/modes/SheetMusic/ScorePlayer.jsx
+  - __app_modules/learning/piano/browser/PianoKiosk/modes/SheetMusic/ScorePlayer.test.jsx
+  - __app_modules/learning/school/browser/Programs/SentenceLadder/SentenceLadderProgram.test.jsx
+  - __app_modules/learning/school/browser/School.scss
+  # Authored reference doc (card ladder: decks, per-card ladder, review run, quiz fold); prose, not a data blob.
+  - __docs/reference/school/card-ladder.md
+  # Authored teacher-console styles; source is retained, not a generated/data blob.
+  - __app_modules/learning/school/browser/teacher/Teacher.scss
+  - __app_modules/learning/school/server/adapters/schoolcalc/ti86/Ti86SchoolCalcCodec.mjs
+  - __app_modules/media/media/browser/surround/modules/SegmentMap.jsx
+  - __app_modules/media/media/browser/surround/modules/SegmentMap.test.jsx
+  - __app_modules/wellness/fitness/browser/context/FitnessContext.jsx
+  - __app_modules/wellness/fitness/browser/hooks/fitness/FitnessSession.js
+  - __app_modules/wellness/fitness/browser/hooks/fitness/GovernanceEngine.js
+  - __app_modules/wellness/fitness/browser/player/FitnessPlayer.jsx
+  - __backend/src/app.mjs
+  - __capabilities/content-catalog/server/adapters/providers/plex/PlexAdapter.mjs
+  - __capabilities/gaming/cli/gaming-assets/lib.mjs
+  - __capabilities/playback/browser/player/Player.jsx
+  - __capabilities/playback/browser/surround/band.measure.test.jsx
+  - __capabilities/playback/server/adapters/surround/YamlSurroundStore.test.mjs
+  - __docs/reference/health/README.md
+  - __docs/reference/media/media-app-technical.md
+  - __docs/reference/school/README.md
+  # Hand-written, grown past 100 KB (2026-11-20): the piano exercise run, the
+  # agenda status board's tests and two reference docs. Authored, not data.
+  - __app_modules/learning/piano/browser/PianoKiosk/modes/Exercises/ExerciseRun.jsx
+  - __app_modules/learning/school/browser/status/AgendaStatusBoard.test.jsx
+  - __docs/reference/android/phone.md
+  - __docs/reference/economy/economy.md
+  - _extensions/playback-hub/playback-hub.sh
+  # Hand-written, grown past 100 KB (2026-11-28) with the phone build's native
+  # audio, Now playing and home screen, and the media app reference doc.
+  - __docs/reference/media/media-app.md
+  - _extensions/daylight-android/capabilities/media-service/payload/src/main/java/net/kckern/daylight/cap/mediaservice/MediaServiceCapability.java
+  - _extensions/daylight-android/capabilities/media-service/shell/src/main/java/net/kckern/daylight/cap/mediaservice/shell/BrowseActivity.java
+  - _extensions/daylight-android/capabilities/media-service/shell/src/main/java/net/kckern/daylight/cap/mediaservice/shell/KeepStore.java
+  - _extensions/daylight-android/capabilities/media-service/shell/src/main/java/net/kckern/daylight/cap/mediaservice/shell/NowPlayingActivity.java
+  - _extensions/daylight-android/capabilities/widgets/shell/src/main/java/net/kckern/daylight/cap/widgets/shell/PhoneHomeActivity.java
+
+# Tracked-but-scheduled-for-removal entries. Closed by task C6: must stay empty
+# (asserted by tests/unit/tooling/auditPublicTree.test.mjs). Delete, generate or externalize instead.
+pending: []

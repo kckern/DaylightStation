@@ -24,7 +24,7 @@
 //                                  aliased to the flat file, because the
 //                                  hi-res set is the exclusive icon set.
 //                                  Retired names on stored rows are re-iconed
-//                                  by data repair (cli/health-scan-repair.cli.mjs),
+//                                  by data repair (tools/cli/health-scan-repair.cli.mjs),
 //                                  never served.
 //
 // Traps this script encodes, each verified against the real tree on 2026-09-03:
@@ -45,9 +45,9 @@
 // regardless of readdir order. Every loser is reported.
 //
 // Usage:
-//   node cli/curate-nutrition-icons.mjs                      # draft to .reports/nutrition-icons/
-//   node cli/curate-nutrition-icons.mjs --out /tmp/draft.yml
-//   node cli/curate-nutrition-icons.mjs --media-root /path/to/media
+//   node tools/cli/curate-nutrition-icons.mjs                      # draft to .reports/nutrition-icons/
+//   node tools/cli/curate-nutrition-icons.mjs --out /tmp/draft.yml
+//   node tools/cli/curate-nutrition-icons.mjs --media-root /path/to/media
 
 import { readDirectory, getFileStats, fileExists, readTextFromPath, ensureDir, writeFileAtomic } from '#system/utils/FileIO.mjs';
 import path from 'node:path';
@@ -212,7 +212,7 @@ function main(argv) {
   const header = [
     '# Food icon manifest — the SINGLE icon vocabulary for the health app.',
     '#',
-    '# Drafted by cli/curate-nutrition-icons.mjs; reviewed by hand; installed at',
+    '# Drafted by tools/cli/curate-nutrition-icons.mjs; reviewed by hand; installed at',
     '# data/household/apps/health/icon-manifest.yml. Paths are relative to the',
     '# MEDIA root (ConfigService.getMediaDir()), never to the repo.',
     '#',

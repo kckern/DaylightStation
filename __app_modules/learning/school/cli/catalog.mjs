@@ -13,7 +13,7 @@ import {createDoNowActionValidators as surfaceValidatorsForCli} from '../../../h
  * domain validators, which carry their own tests.
  *
  * Usage:
- *   node cli/school.mjs catalog validate [--data-dir <path>] [--render-probe]
+ *   node tools/cli/school.mjs catalog validate [--data-dir <path>] [--render-probe]
  *
  * Flags:
  *   --data-dir <path>  data directory to validate (default: $DAYLIGHT_BASE_PATH/data,
@@ -33,8 +33,8 @@ import {createDoNowActionValidators as surfaceValidatorsForCli} from '../../../h
  *   2  usage error
  *
  * Manual run:
- *   node cli/school.mjs catalog validate
- *   node cli/school.mjs catalog validate --data-dir /tmp/fixture-data
+ *   node tools/cli/school.mjs catalog validate
+ *   node tools/cli/school.mjs catalog validate --data-dir /tmp/fixture-data
  *
  * @module cli/school-catalog
  */
@@ -44,8 +44,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
-import { parseArgv } from "../../../../cli/_argv.mjs";
-import { getConfigService } from "../../../../cli/_bootstrap.mjs";
+import { parseArgv } from "../../../../tools/cli/_argv.mjs";
+import { getConfigService } from "../../../../tools/cli/_bootstrap.mjs";
 import { YamlCurriculumDatastore } from "../server/adapters/persistence/YamlCurriculumDatastore.mjs";
 import { YamlSchoolDatastore } from "../server/adapters/persistence/YamlSchoolDatastore.mjs";
 import { ValidateCatalog } from "../server/application/usecases/ValidateCatalog.mjs";

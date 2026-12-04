@@ -21,8 +21,8 @@ import { createNutriLog } from "../server/nutrition-records.mjs";
 import { provisionalReview } from "../portable/contracts/nutrition/reviewLifecycle.mjs";
 import { createAgentUsageRecorder } from '#composition/agentUsageRecorder.mjs';
 import { runWithOrigin } from '#system/runtime/aiContext.mjs';
-import { getConfigService } from "../../../../cli/_bootstrap.mjs";
-import { createCliAiUsageLedger } from "../../../../cli/_aiUsage.mjs";
+import { getConfigService } from "../../../../tools/cli/_bootstrap.mjs";
+import { createCliAiUsageLedger } from "../../../../tools/cli/_aiUsage.mjs";
 
 export const PREVIEW_ORIGIN = 'cli:health-reconciliation-preview';
 export const PREVIEW_ATTRIBUTION = Object.freeze({ app: 'health', feature: 'reconciliation-preview' });

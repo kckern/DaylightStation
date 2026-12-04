@@ -4,7 +4,7 @@ import {
   SUPPORTING_ACCEPTED_CRITERIA,
   validateManifest,
   validateReport,
-} from '../../../scripts/media-stable-core-gate.mjs';
+} from '../../../tools/scripts/media-stable-core-gate.mjs';
 
 describe('media stable-core gate manifest', () => {
   it('accepts 11 fully accepted stories plus the four accepted partial-story criteria', () => {

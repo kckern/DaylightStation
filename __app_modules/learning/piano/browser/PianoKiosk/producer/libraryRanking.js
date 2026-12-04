@@ -11,7 +11,7 @@
  *   loud). Entries without a `timeline` or flagged `needsReview` are therefore
  *   excluded from guardrailed results BEFORE it is ever called.
  * - Index entries carry FLAT enrichment keys (timeline / timelineRoot /
- *   specificity — see cli/loop-enrich.cli.mjs); the {slots, root, specificity}
+ *   specificity — see tools/cli/loop-enrich.cli.mjs); the {slots, root, specificity}
  *   timeline shape is reconstructed here.
  * - Timelines are root-relative and key-conformed upstream (the app transposes
  *   loops to a shared root), so slot sets compare directly.

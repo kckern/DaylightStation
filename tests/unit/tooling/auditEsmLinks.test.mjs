@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { auditEsmLinks } from '../../../scripts/audit-esm-links.mjs';
+import { auditEsmLinks } from '../../../tools/scripts/audit-esm-links.mjs';
 
 function fixture(files, imports = { '#apps/*': './src/3_applications/*' }) {
   const projectRoot = '/repo';

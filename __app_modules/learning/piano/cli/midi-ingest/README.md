@@ -56,10 +56,10 @@ original/available keys, chords, roman numerals, degrees, mood, BPM, and source.
 ## Usage
 
 ```bash
-node cli/midi-ingest.mjs                       # dry-run over the whole tree (stats only)
-node cli/midi-ingest.mjs --limit=3000          # dry-run, sampled subset (fast iteration)
-node cli/midi-ingest.mjs --write               # write canonical tree + index.yml
-node cli/midi-ingest.mjs --src=PATH --out=PATH # override source / destination
+node tools/cli/midi-ingest.mjs                       # dry-run over the whole tree (stats only)
+node tools/cli/midi-ingest.mjs --limit=3000          # dry-run, sampled subset (fast iteration)
+node tools/cli/midi-ingest.mjs --write               # write canonical tree + index.yml
+node tools/cli/midi-ingest.mjs --src=PATH --out=PATH # override source / destination
 ```
 
 Dry-run is the default and writes nothing. `--src` defaults to
@@ -76,4 +76,4 @@ Dry-run is the default and writes nothing. `--src` defaults to
 Shared theory core (used by both this CLI and the kiosk UI):
 `shared/music/{chords,transpose,romanAnalysis,midiToScore}.mjs`.
 
-Tests: `node --test cli/midi-ingest/*.test.mjs shared/music/*.test.mjs`.
+Tests: `node --test tools/cli/midi-ingest/*.test.mjs shared/music/*.test.mjs`.

@@ -11,7 +11,7 @@ Code:
 | Jev category judge | `__backend/src/3_applications/finance/TransactionCategoryJudge.mjs` |
 | Wiring | `createFinanceServices` in `__backend/src/5_composition/bootstrap.mjs`, called from `__backend/src/app.mjs` |
 | Config read | `YamlFinanceDatastore.getCategorizationConfig` |
-| Offline replay | `cli/finance-jev-replay.cli.mjs` |
+| Offline replay | `tools/cli/finance-jev-replay.cli.mjs` |
 
 Callers: the hourly `FinanceHarvestService` (apply) and
 `POST /api/v1/finance/categorize` via `FinanceApiService.categorize`
@@ -208,7 +208,7 @@ the finance `gpt.yml`. No restart. Roll back with `mode: shadow`.
 ### Replay CLI
 
 ```bash
-node cli/finance-jev-replay.cli.mjs [--period YYYY-MM-DD] [--limit 200] [--floor 0.8] [--household <id>] [--descriptions <file.yml>]
+node tools/cli/finance-jev-replay.cli.mjs [--period YYYY-MM-DD] [--limit 200] [--floor 0.8] [--household <id>] [--descriptions <file.yml>]
 ```
 
 Runs the same judge over a budget period's already-tagged transactions (rows

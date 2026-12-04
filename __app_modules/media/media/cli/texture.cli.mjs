@@ -21,7 +21,7 @@
  * small window around a prediction — verification, not selection.
  *
  * Usage:
- *   node cli/texture.cli.mjs <bandFile...> --predictions <file.json>
+ *   node tools/cli/texture.cli.mjs <bandFile...> --predictions <file.json>
  *
  * @module cli/texture
  */

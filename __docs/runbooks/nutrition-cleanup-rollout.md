@@ -36,8 +36,8 @@ Verification entry points:
 
 ```sh
 npm run test:file -- tests/isolated/adapters/agents __backend/src/3_applications/nutrition frontend/src/modules/Health/cleanup tests/isolated/api/health-contract.test.mjs
-node scripts/audit-layer-imports.mjs
-node scripts/audit-ui-tokens.mjs
+node tools/scripts/audit-layer-imports.mjs
+node tools/scripts/audit-ui-tokens.mjs
 npm run build --prefix frontend
 node node_modules/@playwright/test/cli.js test --config=tests/_infrastructure/config/playwright.health-review.config.mjs
 ```

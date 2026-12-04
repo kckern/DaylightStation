@@ -32,7 +32,7 @@ function fakeMemory(initialState = {}) {
   };
 }
 
-describe('cli/commands/memory', () => {
+describe('tools/cli/commands/memory', () => {
   describe('get action', () => {
     it('emits JSON wrapping the value for an existing key', async () => {
       const { stdout, stderr } = makeBuffers();

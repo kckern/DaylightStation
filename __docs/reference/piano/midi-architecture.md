@@ -230,7 +230,7 @@ command) plus routing browser OUT through the WS.
 
 ## 8. Debugging playbook
 
-- **Start here: `node cli/piano-midi-e2e.cli.mjs`.** One command, both directions, a
+- **Start here: `node tools/cli/piano-midi-e2e.cli.mjs`.** One command, both directions, a
   verdict, and a non-zero exit when unhealthy (so it can be scheduled). It reads the two
   halves of the path from OPPOSITE ends — the JamCorder's counters and Android's
   `dumpsys midi` — because no single layer is trustworthy on its own: the browser reported
@@ -250,7 +250,7 @@ command) plus routing browser OUT through the WS.
   (carries `state`), `midi.output+holdinput-bound`, `midi.out.voice/cc/…` (carry
   `conn`/`state`), `midi.statechange`, `bridge.open`/`bridge.closed`. Discriminate the kiosk
   from dev clients by UA (SM-T590), not the proxy IP.
-- **Reload the kiosk** to pick up a new bundle: `cli/fkb.cli.mjs cmd clearCache` then
+- **Reload the kiosk** to pick up a new bundle: `tools/cli/fkb.cli.mjs cmd clearCache` then
   `reload`. `FKB_PW` comes from `data/household/auth/fullykiosk-piano.yml`.
 - **Never blank the APK `targetMac`** (releases BLE → browser can't hold it alone → "no keys").
   Keep `aa:bb:cc:00:10:01`.

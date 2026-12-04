@@ -16,8 +16,8 @@
 // it and Undo works); then a re-plan must come back empty.
 //
 // Usage:
-//   node cli/health-catalog-serving-repair.cli.mjs (--nutrition-dir DIR | --user ID) [--manifest ICON_MANIFEST.yml] [--json]
-//   node cli/health-catalog-serving-repair.cli.mjs ... --apply --backup NEW_DIR --offline
+//   node tools/cli/health-catalog-serving-repair.cli.mjs (--nutrition-dir DIR | --user ID) [--manifest ICON_MANIFEST.yml] [--json]
+//   node tools/cli/health-catalog-serving-repair.cli.mjs ... --apply --backup NEW_DIR --offline
 //
 // --user resolves $DAYLIGHT_BASE_PATH/data/users/ID/lifelog/nutrition; the
 // manifest defaults to $DAYLIGHT_BASE_PATH/data/household/apps/health/icon-manifest.yml.

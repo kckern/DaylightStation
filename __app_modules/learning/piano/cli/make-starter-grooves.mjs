@@ -11,7 +11,7 @@
  * tempo + time signature set, and the tempo repeated in the filename as
  * `_<bpm>BPM.mid` — the ingest's filename convention (loopMeta.extractBpm).
  * Files land in the RAW source tree (default `$DAYLIGHT_BASE_PATH/media/midi/
- * Starter_Grooves/`), i.e. upstream of `cli/midi-ingest.mjs`, which detects
+ * Starter_Grooves/`), i.e. upstream of `tools/cli/midi-ingest.mjs`, which detects
  * them as type 'groove' via shared/music/percussion.isDrumTrack and routes
  * them under percussion/ in the canonical tree.
  *
@@ -31,8 +31,8 @@
  * signature, note count) before the run reports success.
  *
  * Usage:
- *   node cli/make-starter-grooves.mjs                # write to the source tree
- *   node cli/make-starter-grooves.mjs --out=/path    # write elsewhere
+ *   node tools/cli/make-starter-grooves.mjs                # write to the source tree
+ *   node tools/cli/make-starter-grooves.mjs --out=/path    # write elsewhere
  */
 
 import path from 'path';
@@ -247,4 +247,4 @@ if (failed > 0) {
   process.exit(1);
 }
 console.log('\nAll grooves verified (channel 9, tempo, time signature, note counts).');
-console.log('Next: node cli/midi-ingest.mjs (dry-run), then --write to ingest.');
+console.log('Next: node tools/cli/midi-ingest.mjs (dry-run), then --write to ingest.');

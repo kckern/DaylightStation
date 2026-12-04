@@ -124,8 +124,8 @@ Nothing in this file names a real device. Substitute as you go.
 | `{build-host}`, `{port}` | A machine the device can reach over HTTP, serving the build outputs |
 | `<fully-home>` | Fully's home component on this device, read in stage 1 |
 | `<old-helper>` | The old helper app's package on this device |
-| `dd` | `node cli/daylight-device.cli.mjs <device>` |
-| `fkb` | `node cli/fkb.cli.mjs`, pointed at this device |
+| `dd` | `node tools/cli/daylight-device.cli.mjs <device>` |
+| `fkb` | `node tools/cli/fkb.cli.mjs`, pointed at this device |
 
 `dd` reads the device's address and token from the private device file. Since
 2026-12-01 that file lives only in Infisical (secret `DAYLIGHT_ANDROID_PRIVATE`

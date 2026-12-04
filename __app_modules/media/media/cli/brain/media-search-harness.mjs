@@ -8,10 +8,10 @@
  * and (optionally) asks an LLM judge whether the chosen item matches intent.
  *
  * Usage:
- *   node cli/brain/media-search-harness.mjs                     # default scenarios + endpoint
- *   node cli/brain/media-search-harness.mjs --scenarios <path>  # custom YAML
- *   node cli/brain/media-search-harness.mjs --endpoint <url>    # default http://localhost:3111
- *   node cli/brain/media-search-harness.mjs --token <bearer>    # default $DAYLIGHT_BRAIN_TOKEN_DEV
+ *   node tools/cli/brain/media-search-harness.mjs                     # default scenarios + endpoint
+ *   node tools/cli/brain/media-search-harness.mjs --scenarios <path>  # custom YAML
+ *   node tools/cli/brain/media-search-harness.mjs --endpoint <url>    # default http://localhost:3111
+ *   node tools/cli/brain/media-search-harness.mjs --token <bearer>    # default $DAYLIGHT_BRAIN_TOKEN_DEV
  *
  * Output:
  *   media/logs/brain-eval/<ISO>.json   (machine-readable report)

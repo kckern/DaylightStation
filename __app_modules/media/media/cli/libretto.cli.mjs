@@ -24,7 +24,7 @@
  * report rather than repair.
  *
  * Usage:
- *   node cli/libretto.cli.mjs <libretto.pdf> [out.json]
+ *   node tools/cli/libretto.cli.mjs <libretto.pdf> [out.json]
  *
  * @module cli/libretto
  */
@@ -291,7 +291,7 @@ export async function runCliEntry() {
   const fs = await import('node:fs');
   const pdf = process.argv[2];
   if (!pdf) {
-    console.error('Usage: node cli/libretto.cli.mjs <libretto.pdf> [out.json]');
+    console.error('Usage: node tools/cli/libretto.cli.mjs <libretto.pdf> [out.json]');
     process.exit(1);
   }
   // `-layout`, NOT `-raw`: this libretto is two-column and `-raw` interleaves

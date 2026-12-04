@@ -1,7 +1,7 @@
 # Testing Infrastructure
 
 **Related code:** `tests/`, `tests/_infrastructure/config/vitest.config.mjs`,
-`tests/_infrastructure/harnesses/`, `scripts/gate-vitest.mjs`, `scripts/test-related.mjs`
+`tests/_infrastructure/harnesses/`, `tools/scripts/gate-vitest.mjs`
 
 ## Overview
 
@@ -20,18 +20,17 @@ Which runner owns a file is decided by its imports: `from 'vitest'`, or bare
 | Command | Runs | When |
 |---------|------|------|
 | `npm test` | parse check + unit gate + integrated tier | before a big merge |
-| `npm run test:unit` (= `test:unit:vitest`) | the unit gate: every vitest-owned file under `tests/`, `__backend/`, `frontend/`, `shared/`, `__app_modules/`, `__capabilities/`, `cli/`, `scripts/` (not `tests/live`, `tests/integrated`, `tests/integration`) against the failing-file baseline | any change that could reach far |
+| `npm run test:unit` (= `test:unit:vitest`) | the unit gate: every vitest-owned file under `tests/`, `__backend/`, `frontend/`, `shared/`, `__app_modules/`, `__capabilities/`, `tools/cli/`, `tools/scripts/` (not `tests/live`, `tests/integrated`, `tests/integration`) against the failing-file baseline | any change that could reach far |
 | `npm run test:integrated` (= `test:integration`) | `tests/integrated/**` + `tests/integration/**` against the generated demo household | changes to routers, composition, persistence |
-| `npm run test:related [files]` | the tests that name the staged (or given) files: siblings and importers, capped at 40, 120 s budget | runs in the pre-commit hook |
 | `npm run test:isolated -- --only=<folders>` | one slice of `tests/isolated/` | scoped local runs |
 | `npm run test:file -- <paths>` | the given files | everyday |
 | `npm run test:live` | `tests/live/**` against a running backend (vitest for api/adapter, Playwright for flow) | by hand only; it drives real devices |
 
 ### The unit gate is a ratchet
 
-`scripts/gate-vitest.mjs` fails on a test file that fails and is not listed in
-`scripts/audit-baseline.vitest.txt`. A listed file that now passes is reported; run
-`node scripts/gate-vitest.mjs --update` to drop it from the baseline (the `#` prose
+`tools/scripts/gate-vitest.mjs` fails on a test file that fails and is not listed in
+`tools/scripts/audit-baseline.vitest.txt`. A listed file that now passes is reported; run
+`node tools/scripts/gate-vitest.mjs --update` to drop it from the baseline (the `#` prose
 above an entry travels with it, so say why a file is there). A full run takes
 about 90 minutes, so `--update --from-report` rewrites the baseline from the last
 run's `tests/output/results.gate-vitest.json` instead; it refuses a report that

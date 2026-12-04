@@ -762,7 +762,7 @@ async function main() {
 
   if (command === 'bulk-export') {
     if (!existsSync(MAP_PATH())) {
-      console.error('No map. Run:  node cli/contentfilter.cli.mjs catalog-sync && map --resolve');
+      console.error('No map. Run:  node tools/cli/contentfilter.cli.mjs catalog-sync && map --resolve');
       process.exit(1);
     }
     const va = new VidAngel(loadVidAngelAuth()); // tag-sets are token-gated
@@ -1120,7 +1120,7 @@ async function main() {
     // As refine does: the bootstrap needs it, and the filter worker's staged runs only set the data/media dirs
     // (2026-11-12: every worker-run scenes step failed "DAYLIGHT_BASE_PATH not set").
     if (!process.env.DAYLIGHT_BASE_PATH) process.env.DAYLIGHT_BASE_PATH = path.dirname(resolveDataDir());
-    const { getDecisionGateway } = await import('../../../../cli/_bootstrap.mjs');
+    const { getDecisionGateway } = await import('../../../../tools/cli/_bootstrap.mjs');
     const rk = String(cmdArgs[0] || '').replace(/[^0-9]/g, '');
     if (!rk) { console.error(SCENES_USAGE); process.exit(1); }
     try {
@@ -1175,7 +1175,7 @@ async function main() {
     }
     if (!keys.length) { console.error(`${REFINE_USAGE}\n  --all                Every title with an EDL (batch; skips done titles unless --force)`); process.exit(1); }
     if (!process.env.DAYLIGHT_BASE_PATH) process.env.DAYLIGHT_BASE_PATH = path.dirname(resolveDataDir());
-    const { getDecisionGateway } = await import('../../../../cli/_bootstrap.mjs');
+    const { getDecisionGateway } = await import('../../../../tools/cli/_bootstrap.mjs');
     const batch = keys.length > 1;
     const failed = [];
     for (const rk of keys) {
@@ -1201,9 +1201,9 @@ async function main() {
     const rk = String(cmdArgs[0] || '').replace(/[^0-9]/g, '');
     if (!rk) { console.error(SUBTITLES_USAGE); process.exit(1); }
     if (!process.env.DAYLIGHT_BASE_PATH) process.env.DAYLIGHT_BASE_PATH = path.dirname(resolveDataDir());
-    const { getConfigService } = await import('../../../../cli/_bootstrap.mjs');
+    const { getConfigService } = await import('../../../../tools/cli/_bootstrap.mjs');
     const { JevAdapter } = await import('#adapters/ai/JevAdapter.mjs');
-    const { createCliAiUsageLedger } = await import('../../../../cli/_aiUsage.mjs');
+    const { createCliAiUsageLedger } = await import('../../../../tools/cli/_aiUsage.mjs');
     const logger = createLogger({ source: 'cli', app: 'content-filter', context: { module: 'subtitles' } });
     const plex = () => loadPlexConfig();
     try {
@@ -1248,7 +1248,7 @@ async function main() {
       console.error(`Refusing to write a review file under ${overridesDir}: overrides are only edited by hand.`);
       process.exit(1);
     }
-    const { getDecisionGateway } = await import('../../../../cli/_bootstrap.mjs');
+    const { getDecisionGateway } = await import('../../../../tools/cli/_bootstrap.mjs');
     const logger = createLogger({ source: 'cli', app: 'content-filter', context: { module: 'cue-review' } });
 
     const wordList = loadWordList();
@@ -1303,7 +1303,7 @@ async function main() {
     // Title AND year (±1) and runtime; repairs stale EDL keys. See ./contentfilter/mapCommand.mjs.
     const { runMap, applyPlan, readEdlHeads, householdKeysIn, formatMapReport, guardMap, politeResolver } = await import('./contentfilter/mapCommand.mjs');
     if (!existsSync(CATALOG_PATH())) {
-      console.error('No catalog cache. Run:  node cli/contentfilter.cli.mjs catalog-sync');
+      console.error('No catalog cache. Run:  node tools/cli/contentfilter.cli.mjs catalog-sync');
       process.exit(1);
     }
     // One section would look like every other film left Plex: the index is built from all movie sections.
@@ -1358,7 +1358,7 @@ async function main() {
       const warn = h.va.yearMismatch ? `  ⚠ year ${h.va.year} (remake?)` : '';
       console.log(`  ✓ [${h.plex.ratingKey}] ${h.plex.title} (${h.plex.year}) -> ${h.va.title} tags=${h.va.tagCount} slug=${h.va.slug}${warn}`);
     }
-    console.log(`\n${hits.length} matches. Export one with: node cli/contentfilter.cli.mjs export <slug> --out <file>`);
+    console.log(`\n${hits.length} matches. Export one with: node tools/cli/contentfilter.cli.mjs export <slug> --out <file>`);
     return;
   }
 
@@ -1429,10 +1429,10 @@ Options:
   --section <id>        (match) limit to one Plex movie section
 
 Examples:
-  node cli/contentfilter.cli.mjs search "Top Gun"
-  node cli/contentfilter.cli.mjs tags top-gun-maverick-5ad0f
-  node cli/contentfilter.cli.mjs export plane-e8a36 --out /tmp/plane.edl.yml
-  node cli/contentfilter.cli.mjs match --section 6 --limit 50
+  node tools/cli/contentfilter.cli.mjs search "Top Gun"
+  node tools/cli/contentfilter.cli.mjs tags top-gun-maverick-5ad0f
+  node tools/cli/contentfilter.cli.mjs export plane-e8a36 --out /tmp/plane.edl.yml
+  node tools/cli/contentfilter.cli.mjs match --section 6 --limit 50
 
 Precision note: VidAngel tags are integer-SECOND approximations keyed to
 VidAngel's source recording — a good FIRST PASS / locator, but mute/bleep needs

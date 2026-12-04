@@ -4,8 +4,8 @@
 // the enriched index. Non-destructive to the canonical tree (only index.yml).
 //
 // Usage:
-//   node cli/midi-ingest/enrich-index.cli.mjs --dir=/path/to/midi/loops [--out=/tmp/index.yml] [--limit=N]
-//   node cli/midi-ingest/enrich-index.cli.mjs --dir=$DAYLIGHT_BASE_PATH/media/midi/loops --dry
+//   node tools/cli/midi-ingest/enrich-index.cli.mjs --dir=/path/to/midi/loops [--out=/tmp/index.yml] [--limit=N]
+//   node tools/cli/midi-ingest/enrich-index.cli.mjs --dir=$DAYLIGHT_BASE_PATH/media/midi/loops --dry
 //
 // --out defaults to <dir>/index.yml (in place). --dry prints stats only.
 import path from 'path';

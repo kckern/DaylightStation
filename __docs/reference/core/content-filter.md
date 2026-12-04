@@ -1,7 +1,7 @@
 # Content Filter
 
 **Status:** Implemented: model, API, player integration (default-on for certified titles) and
-the preview surround (below). Bulk authoring is CLI (`cli/contentfilter.cli.mjs`); a
+the preview surround (below). Bulk authoring is CLI (`tools/cli/contentfilter.cli.mjs`); a
 grown-up reviews and rules on a title from the preview surround while it plays. A subtitle
 cue review queue (`srt-review`, below) gives a grown-up a model's second opinion on
 word-list mutes; it never edits cues.

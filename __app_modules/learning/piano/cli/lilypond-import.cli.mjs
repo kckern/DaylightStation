@@ -6,10 +6,10 @@
  * Offline batch tool. Requires python-ly (`pip install python-ly`) on the
  * machine running it; nothing it depends on ships in the app image.
  *
- *   node cli/lilypond-import.cli.mjs --list
- *   node cli/lilypond-import.cli.mjs --set burgmuller --out /tmp/scores
- *   node cli/lilypond-import.cli.mjs --all --out /tmp/scores --dry-run
- *   LY_BIN=/path/to/venv/bin/ly node cli/lilypond-import.cli.mjs --all --out /tmp/scores
+ *   node tools/cli/lilypond-import.cli.mjs --list
+ *   node tools/cli/lilypond-import.cli.mjs --set burgmuller --out /tmp/scores
+ *   node tools/cli/lilypond-import.cli.mjs --all --out /tmp/scores --dry-run
+ *   LY_BIN=/path/to/venv/bin/ly node tools/cli/lilypond-import.cli.mjs --all --out /tmp/scores
  *
  * Design: ops:docs/superpowers/specs/2026-08-10-lilypond-musicxml-design.md
  */

@@ -99,7 +99,7 @@ curl -s {env.log_store_url}/select/logsql/query \
 
 ## Pairing a controller by hand (no menu)
 
-If the menu is unavailable, turn kiosk mode off with `node cli/fkb.cli.mjs set
+If the menu is unavailable, turn kiosk mode off with `node tools/cli/fkb.cli.mjs set
 kioskMode false` (with `FKB_HOST` and `FKB_PW` set for the device). Then open
 the pairing screen with `adb shell am start -f 0x10008000 -n
 com.android.tv.settings/.accessories.AddAccessoryActivity`, and restore kiosk

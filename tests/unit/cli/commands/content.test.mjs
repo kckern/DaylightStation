@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { Writable } from 'node:stream';
-import content from '../../../../cli/commands/content.mjs';
+import content from '../../../../tools/cli/commands/content.mjs';
 
 function makeBuffers() {
   const stdoutChunks = [];
@@ -13,7 +13,7 @@ function makeBuffers() {
   return { stdout, stderr };
 }
 
-describe('cli/commands/content', () => {
+describe('tools/cli/commands/content', () => {
   describe('search action', () => {
     it('emits JSON with results array and count', async () => {
       const { stdout, stderr } = makeBuffers();

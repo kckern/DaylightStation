@@ -7,7 +7,7 @@
  * the summary polyline carries no times. Dry-run unless --write. Paced like
  * repair-notes: one Strava call per session, --delay ms apart (default 10 s).
  *
- *   node cli/fitness.cli.mjs backfill-route-tracks [--days 365] [--write] [--delay 10000]
+ *   node tools/cli/fitness.cli.mjs backfill-route-tracks [--days 365] [--write] [--delay 10000]
  */
 import path from 'path';
 import { readDirectory as readdirSync } from '#system/utils/FileIO.mjs';

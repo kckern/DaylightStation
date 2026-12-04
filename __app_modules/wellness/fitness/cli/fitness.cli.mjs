@@ -9,8 +9,8 @@
  * operation, each exporting `{ spec, run(argv, ctx) }`.
  *
  * Usage:
- *   node cli/fitness.cli.mjs <group> <command> [args]
- *   node cli/fitness.cli.mjs <command> [args]        (when unambiguous)
+ *   node tools/cli/fitness.cli.mjs <group> <command> [args]
+ *   node tools/cli/fitness.cli.mjs <command> [args]        (when unambiguous)
  *
  * Environment:
  *   DAYLIGHT_BASE_PATH   Override the data root (default: container path, else repo)
@@ -147,8 +147,8 @@ function rootHelp() {
     'Fitness CLI — DaylightStation',
     '',
     'USAGE',
-    '  node cli/fitness.cli.mjs <group> <command> [args]',
-    '  node cli/fitness.cli.mjs <command> [args]          (when the name is unique)',
+    '  node tools/cli/fitness.cli.mjs <group> <command> [args]',
+    '  node tools/cli/fitness.cli.mjs <command> [args]          (when the name is unique)',
     '',
     'GROUPS',
   ];
@@ -162,8 +162,8 @@ function rootHelp() {
 
   lines.push(
     'HELP',
-    '  node cli/fitness.cli.mjs <group>                    List a group\'s commands',
-    '  node cli/fitness.cli.mjs <group> <command> --help   Full usage for one command',
+    '  node tools/cli/fitness.cli.mjs <group>                    List a group\'s commands',
+    '  node tools/cli/fitness.cli.mjs <group> <command> --help   Full usage for one command',
     '',
     'ENVIRONMENT',
     '  DAYLIGHT_BASE_PATH   Override the data root (default: container path, else repo)',
@@ -187,7 +187,7 @@ function groupHelp(groupName) {
   for (const name of names) {
     lines.push(`  ${name.padEnd(width)}  ${group.commands[name].spec.summary}`);
   }
-  lines.push('', `Run "node cli/fitness.cli.mjs ${groupName} <command> --help" for full usage.`);
+  lines.push('', `Run "node tools/cli/fitness.cli.mjs ${groupName} <command> --help" for full usage.`);
   return lines.join('\n');
 }
 

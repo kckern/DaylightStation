@@ -54,7 +54,7 @@ Ripper sheets have no frame data: frames sit on a key colour, often on coloured
 panels, among labels and credits.
 
 ```bash
-node cli/gaming-assets.cli.mjs slice --source sprites/<pack>/<sheet>.png \
+node tools/cli/gaming-assets.cli.mjs slice --source sprites/<pack>/<sheet>.png \
   --key '#009e00,#ff00ff' --out /tmp/frames.yml --review /tmp/review.png \
   --keyed-out assets/side-scroller/<pack>/<sheet>.png
 ```
@@ -188,15 +188,15 @@ zone to the base zone's sounds.
 
 ### Seeing it in the real renderer
 
-`tests/_scratch/skyline-skin-harness/` renders the real `FlightScene` for any
+`tests/manual-harnesses/skyline-skin-harness/` renders the real `FlightScene` for any
 act and zone, with the server's own `resolveAct` and the game's own
 `loadZoneAssets`, and no backend:
 
 ```bash
 MEDIA_DIR=$DAYLIGHT_BASE_PATH/media node_modules/.bin/vite \
-  --config tests/_scratch/skyline-skin-harness/vite.harness.config.mjs      # 127.0.0.1:5198
+  --config tests/manual-harnesses/skyline-skin-harness/vite.harness.config.mjs      # 127.0.0.1:5198
 SHOTS='mountain-pass:alpine:12,mountain-pass:<zone-id>:12,cloud-ridge:<zone-id>:22:0.4:hurt=1&damage=target-01' \
-  BROWSER=firefox node tests/_scratch/shoot-skyline-skin.mjs                # → tests/_scratch/out/skyline-skin/
+  BROWSER=firefox node tests/manual-harnesses/shoot-skyline-skin.mjs                # → tests/manual-harnesses/out/skyline-skin/
 ```
 
 Set `WORLD_DIR` to a built world (see the Skyline Glider reference, "Levels from

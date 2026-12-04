@@ -1,7 +1,7 @@
 /**
  * IRoutineSnapshotDatastore — port for the last imported routine catalog
  * (routines extracted where the routine config is readable, e.g. on the host,
- * and posted to the app; see cli/media-routines.cli.mjs).
+ * and posted to the app; see tools/cli/media-routines.cli.mjs).
  */
 export class IRoutineSnapshotDatastore {
   /** @param {string} [householdId] @returns {Promise<{routines:Object[], importedAt:string|null, source:string|null}|null>} */

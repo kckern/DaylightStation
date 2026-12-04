@@ -7,7 +7,7 @@
  * Auth is read from per-user YAML files via DataService.
  *
  * Usage:
- *   node cli/freshrss.cli.mjs <command> [options]
+ *   node tools/cli/freshrss.cli.mjs <command> [options]
  *
  * Commands:
  *   categories              List categories/folders
@@ -265,7 +265,7 @@ function showHelp() {
 FreshRSS CLI - Interact with FreshRSS via GReader API
 
 Usage:
-  node cli/freshrss.cli.mjs <command> [arguments] [options]
+  node tools/cli/freshrss.cli.mjs <command> [arguments] [options]
 
 Commands:
   categories              List categories/folders
@@ -284,13 +284,13 @@ Options:
   --title <title>         Title for subscribe command
 
 Examples:
-  node cli/freshrss.cli.mjs categories
-  node cli/freshrss.cli.mjs feeds
-  node cli/freshrss.cli.mjs feeds --json
-  node cli/freshrss.cli.mjs items "feed/1"
-  node cli/freshrss.cli.mjs items "user/-/label/Tech" --count 10 --unread-only
-  node cli/freshrss.cli.mjs read "tag:google.com,2005:reader/item/00000001"
-  node cli/freshrss.cli.mjs subscribe "https://example.com/rss" --folder News --title "Example"
+  node tools/cli/freshrss.cli.mjs categories
+  node tools/cli/freshrss.cli.mjs feeds
+  node tools/cli/freshrss.cli.mjs feeds --json
+  node tools/cli/freshrss.cli.mjs items "feed/1"
+  node tools/cli/freshrss.cli.mjs items "user/-/label/Tech" --count 10 --unread-only
+  node tools/cli/freshrss.cli.mjs read "tag:google.com,2005:reader/item/00000001"
+  node tools/cli/freshrss.cli.mjs subscribe "https://example.com/rss" --folder News --title "Example"
 `);
 }
 

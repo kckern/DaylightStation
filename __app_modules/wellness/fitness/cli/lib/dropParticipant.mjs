@@ -233,7 +233,7 @@ export async function run(argv) {
   if (report.wrote && removed.activityId) {
     console.log(
       `\nThe provider activity still carries the household title/description. Restore it with:\n`
-      + `  node cli/fitness.cli.mjs strava update ${removed.activityId} --name "<original title>" --description " "`
+      + `  node tools/cli/fitness.cli.mjs strava update ${removed.activityId} --name "<original title>" --description " "`
     );
   }
 

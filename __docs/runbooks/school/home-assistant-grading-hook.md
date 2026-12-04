@@ -183,12 +183,12 @@ curl -s {env.log_store_url}/select/logsql/query \
 
 # 2. If it fired, confirm HA received and can run the script at all,
 #    completely independent of a real scan:
-node cli/dscli.mjs ha state script.school_worksheet_scan_notification
+node tools/cli/dscli.mjs ha state script.school_worksheet_scan_notification
 
 # 3. Manually trigger the exact same call this repo makes, with fabricated
 #    variables, to test the HA script in isolation. "notification": null
 #    plays the siren without pushing a fake result to the phone:
-node cli/dscli.mjs ha call-service script school_worksheet_scan_notification \
+node tools/cli/dscli.mjs ha call-service script school_worksheet_scan_notification \
   --data '{"result":"passed","learner_id":"learner3","test_id":"9251793","session_id":"ses_test","percent":92,"earned":23,"total":25,"pending_review":null,"reasons":[],"items":[],"code":null,"notification":null}' \
   --allow-write
 ```
@@ -219,7 +219,7 @@ backward through the OMR pipeline trace in
 | Presence source: `card` (print-agenda taps) | `__app_modules/learning/school/server/application/workflows/LearnerCardActions.mjs` |
 | Presence source: `portal` (Express middleware on the school router) | `__app_modules/learning/school/server/api/presenceMiddleware.mjs` |
 | Portal device id (set once, sent as `X-Daylight-Device`) | `__app_modules/learning/school/browser/schoolDevice.js` |
-| Generic HA CLI (state/list/resolve/toggle/call-service) | `cli/commands/ha.mjs`, invoked as `node cli/dscli.mjs ha ...` |
+| Generic HA CLI (state/list/resolve/toggle/call-service) | `tools/cli/commands/ha.mjs`, invoked as `node tools/cli/dscli.mjs ha ...` |
 | Config | `data/household/school/school.yml` → `grading_hook:` / `piano_lesson_hook:` |
 | Phone copy (title, body, tag, channel) | `__backend/src/2_domains/school/notifications/schoolPush.mjs`, composed by the two callers above |
 | The actual sound/scene/announcement logic | **Home Assistant's own configuration — not in this repository** (`_includes/scripts/school_worksheet_scan_notification.yaml`) |
@@ -286,4 +286,4 @@ curl -s {env.log_store_url}/select/logsql/query \
    within the last `cooldownMinutes`.
 3. `skipped` with `backoff`, or `failed` / `circuit_open`: HA is flaky; see §4.
 4. `fired` but the lights stayed off: the fault is inside the HA script;
-   test it with `node cli/dscli.mjs ha state script.school_presence`.
+   test it with `node tools/cli/dscli.mjs ha state script.school_presence`.

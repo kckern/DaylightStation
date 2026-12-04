@@ -7,7 +7,7 @@
  * Auth from data/household/auth/buxfer.yml.
  */
 
-import { printJson, printError, EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_CONFIG, EXIT_BACKEND } from "../../../../cli/_output.mjs";
+import { printJson, printError, EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_CONFIG, EXIT_BACKEND } from "../../../../tools/cli/_output.mjs";
 
 function backendUrl() {
   return process.env.DSCLI_BACKEND_URL || 'http://localhost:3111';

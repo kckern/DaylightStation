@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Convert State Gates current.json (v2) back to the v1 current.yml a pre-JSON
 // build reads, for a deliberate rollback. Run inside the container:
-//   node cli/state-gates-legacy-yaml.cli.mjs data/household/state-gates/current.json data/household/state-gates/current.yml
+//   node tools/cli/state-gates-legacy-yaml.cli.mjs data/household/state-gates/current.json data/household/state-gates/current.yml
 // Then move current.json aside (never delete). See
 // __docs/reference/state-gates/integration-and-operations.md#rollback.
 import { readTextFromPath, saveYamlToPathAtomic } from '#system/utils/FileIO.mjs';

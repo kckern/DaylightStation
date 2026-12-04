@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Subprocess test of the dscli entry. Spawns `node cli/dscli.mjs ...` and
+ * Subprocess test of the dscli entry. Spawns `node tools/cli/dscli.mjs ...` and
  * asserts on exit code + stdout + stderr. Mirrors the pattern in
  * tests/unit/cli/ingest-health-archive.test.mjs.
  */
@@ -27,7 +27,7 @@ async function runDscli(args, env = {}) {
   }
 }
 
-describe('cli/dscli.mjs entry', () => {
+describe('tools/cli/dscli.mjs entry', () => {
   it('prints help and exits 0 with no args', async () => {
     const { exitCode, stdout } = await runDscli([]);
     expect(exitCode).toBe(0);

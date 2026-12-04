@@ -152,7 +152,7 @@ provider ids (below). Then three stages, each read top to bottom, first match wi
    KBYU, Brigham Young University) → BYUtv, ahead of the next rule because some BYU
    titles are in the LDS collection; collection Living Scriptures or LDS → Living
    Scriptures; studio MagellanTV, CuriosityStream → their own service. A show with no
-   studio in Plex gets one with `cli/plex.cli.mjs set <id> --studio "..." --lock`
+   studio in Plex gets one with `tools/cli/plex.cli.mjs set <id> --studio "..." --lock`
    (Relative Race → BYUtv), so rules stay on facts, not titles.
 2. **priority** groups rank the availability service's offers. Only subscription
    (`sub`) and free (`free`) listings count; rent and buy never do. Household:

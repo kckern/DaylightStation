@@ -90,7 +90,7 @@ export function diagnosticUrl(baseUrl, sessionId) {
 }
 
 function usage() {
-  process.stdout.write(`Usage: node cli/party-games.cli.mjs <command> [args] [options]
+  process.stdout.write(`Usage: node tools/cli/party-games.cli.mjs <command> [args] [options]
 
 Process-memory sessions never write gaming snapshots, journals, effects, or drawing files.
 They expire after four hours and disappear when the backend restarts.
