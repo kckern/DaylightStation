@@ -200,7 +200,7 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 ### Rules
 
 1. **Public reference docs stay in `__docs/reference/` and module `docs/` folders** - Update them in the same change as the code
-2. **Plans, audits, bugs, specs and archive go to `{env.ops_docs}`** - Subfolders `_wip/plans/`, `_wip/bugs/`, `_wip/audits/`, `_wip/refactors/`, `superpowers/specs|plans/`, `_archive/`; commit them in the ops repo, never in this one
+2. **Plans, audits, bugs, specs and archive go to `{env.ops_docs}`** - One home per kind: `superpowers/specs/` (designs), `superpowers/plans/` (implementation plans), `superpowers/handoffs/`, `_wip/audits/`, `_wip/bugs/` (long investigations only), `_wip/refactors/`, `marketing/`, `_archive/`. Do not create new `plans/`, `roadmap/` or `_wip/plans/` folders. Commit them in the ops repo, never in this one
    - A **refactor** spans plans, audits and bugs and needs a home of its own: one index page
      per initiative saying whether it is live, what has actually changed in the
      codebase, and where every plan and packet lives. Link the material, do not
@@ -210,6 +210,7 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 5. **Superpowers specs/plans default location** - `{env.ops_docs}/superpowers/specs/` and `{env.ops_docs}/superpowers/plans/`, not this repo
 6. **Keep reference docs current** - Update existing docs rather than creating new point-in-time snapshots
 7. **No instance-specific data** - Never include paths, hostnames, ports, or environment-specific values. Use placeholders like `{env.prod_host}` or reference `.claude/settings.local.json`. Identifiers specific to an installation are listed in `$DAYLIGHT_BASE_PATH/.claude/instance-patterns.txt`, which the secret guard and pre-push hook enforce alongside `.claude/secret-patterns.local.txt`.
+8. **Work tracking is private** - Task status, the work queue and the planning workflow live outside this repo, described in `{env.ops_docs}/runbooks/work-tracking.md`. Read it before starting planned work, and link each spec or plan to its task as it describes. Never add tracker names, IDs or tooling to this repo.
 
 ---
 
