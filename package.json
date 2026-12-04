@@ -1,4 +1,5 @@
 {
+  "name": "daylight-station",
   "engines": {
     "node": ">=22.13.0"
   },

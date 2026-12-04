@@ -546,7 +546,7 @@ Write `/etc/systemd/system/daylight-keypad.service`:
 ```ini
 [Unit]
 Description=Break-glass keypad remapper (garage fitness kiosk)
-Documentation=https://github.com/kckern/DaylightStation/blob/main/__docs/runbooks/fitness-keypad-remap.md
+Documentation=https://github.com/daylightstation/daylight-station/blob/main/__docs/runbooks/fitness-keypad-remap.md
 # Deliberately not ordered after graphical.target: chords are synthesised
 # through uinput, so the service is useful before anyone logs in and survives
 # X restarting underneath it.

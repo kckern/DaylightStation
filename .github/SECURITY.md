@@ -4,7 +4,7 @@
 
 Please report security issues privately using GitHub private vulnerability reporting:
 
-<https://github.com/kckern/DaylightStation/security/advisories/new>
+<https://github.com/daylightstation/daylight-station/security/advisories/new>
 
 Do not open a public issue for a vulnerability. Include what you found, how to reproduce it, and the version or commit affected. We will acknowledge the report and keep you informed as it is investigated and fixed.
 

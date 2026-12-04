@@ -11,7 +11,7 @@
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/kckern/DaylightStation.git
+git clone https://github.com/daylightstation/daylight-station.git
 cd DaylightStation
 npm ci --legacy-peer-deps
 cd frontend && npm ci --legacy-peer-deps && cd ..

@@ -280,4 +280,4 @@ To build the image from your checkout, first run `docker build -f tools/docker/D
 
 ## Project links
 
-[Development setup](.github/CONTRIBUTING.md) · [Repository layout](__docs/reference/core/project-layout.md) · [Module reference](__app_modules/README.md) · [Docker Hub](https://hub.docker.com/r/kckern/daylight-station) · [Report an issue](https://github.com/kckern/DaylightStation/issues) · [MIT license](LICENSE)
+[Development setup](.github/CONTRIBUTING.md) · [Repository layout](__docs/reference/core/project-layout.md) · [Module reference](__app_modules/README.md) · [Docker Hub](https://hub.docker.com/r/kckern/daylight-station) · [Report an issue](https://github.com/daylightstation/daylight-station/issues) · [MIT license](LICENSE)

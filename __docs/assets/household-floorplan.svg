@@ -282,62 +282,62 @@
 <circle cx="44" cy="1240" r="10" fill="#365b86" stroke="#fff" stroke-width="1.5"/>
 <text x="44" y="1244.5" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">A</text>
 <text x="60" y="1245" class="caption" style="font-weight:700;fill:#202e41">Office</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/frontend/src/composition/screens/ScreenRenderer.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/frontend/src/composition/screens/ScreenRenderer.jsx" target="_blank"><text x="60" y="1266" class="small" style="opacity:.72">ScreenRenderer</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/frontend/src/composition/screens/ScreenRenderer.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/frontend/src/composition/screens/ScreenRenderer.jsx" target="_blank"><text x="60" y="1266" class="small" style="opacity:.72">ScreenRenderer</text></a>
 <text x="60" y="1288" class="small" style="opacity:.86">Calendar · weather</text>
 <text x="60" y="1307" class="small" style="opacity:.86">Budget burndown</text>
 <text x="60" y="1326" class="small" style="opacity:.86">Doorbell preview</text>
 <circle cx="202" cy="1240" r="10" fill="#365b86" stroke="#fff" stroke-width="1.5"/>
 <text x="202" y="1244.5" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">B</text>
 <text x="218" y="1245" class="caption" style="font-weight:700;fill:#202e41">Living room</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/frontend/src/composition/screens/ScreenRenderer.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/frontend/src/composition/screens/ScreenRenderer.jsx" target="_blank"><text x="218" y="1266" class="small" style="opacity:.72">ScreenRenderer</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/frontend/src/composition/screens/ScreenRenderer.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/frontend/src/composition/screens/ScreenRenderer.jsx" target="_blank"><text x="218" y="1266" class="small" style="opacity:.72">ScreenRenderer</text></a>
 <text x="218" y="1288" class="small" style="opacity:.86">TV · custom breaks</text>
 <text x="218" y="1307" class="small" style="opacity:.86">ArtMode · doorbell video</text>
 <text x="218" y="1326" class="small" style="opacity:.86">Tap-to-play stories</text>
 <circle cx="360" cy="1240" r="10" fill="#365b86" stroke="#fff" stroke-width="1.5"/>
 <text x="360" y="1244.5" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">C</text>
 <text x="376" y="1245" class="caption" style="font-weight:700;fill:#202e41">Study</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/learning/school/browser/SchoolApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/learning/school/browser/SchoolApp.jsx" target="_blank"><text x="376" y="1266" class="small" style="opacity:.72">SchoolApp</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/learning/school/browser/SchoolApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/learning/school/browser/SchoolApp.jsx" target="_blank"><text x="376" y="1266" class="small" style="opacity:.72">SchoolApp</text></a>
 <text x="376" y="1288" class="small" style="opacity:.86">Agenda · flashcards</text>
 <text x="376" y="1307" class="small" style="opacity:.86">Language · reading</text>
 <text x="376" y="1326" class="small" style="opacity:.86">Worksheets · OMR grades</text>
 <circle cx="518" cy="1240" r="10" fill="#365b86" stroke="#fff" stroke-width="1.5"/>
 <text x="518" y="1244.5" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">D</text>
 <text x="534" y="1245" class="caption" style="font-weight:700;fill:#202e41">Music room</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/learning/piano/browser/PianoApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/learning/piano/browser/PianoApp.jsx" target="_blank"><text x="534" y="1266" class="small" style="opacity:.72">PianoApp</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/learning/piano/browser/PianoApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/learning/piano/browser/PianoApp.jsx" target="_blank"><text x="534" y="1266" class="small" style="opacity:.72">PianoApp</text></a>
 <text x="534" y="1288" class="small" style="opacity:.86">Lessons · sheet music</text>
 <text x="534" y="1307" class="small" style="opacity:.86">Live MIDI · recording</text>
 <text x="534" y="1326" class="small" style="opacity:.86">Backing tracks · games</text>
 <circle cx="676" cy="1240" r="10" fill="#365b86" stroke="#fff" stroke-width="1.5"/>
 <text x="676" y="1244.5" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">E</text>
 <text x="692" y="1245" class="caption" style="font-weight:700;fill:#202e41">Garage gym</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/wellness/fitness/browser/FitnessApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/wellness/fitness/browser/FitnessApp.jsx" target="_blank"><text x="692" y="1266" class="small" style="opacity:.72">FitnessApp</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/wellness/fitness/browser/FitnessApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/wellness/fitness/browser/FitnessApp.jsx" target="_blank"><text x="692" y="1266" class="small" style="opacity:.72">FitnessApp</text></a>
 <text x="692" y="1288" class="small" style="opacity:.86">Plex workouts · music</text>
 <text x="692" y="1307" class="small" style="opacity:.86">Live HR · cadence</text>
 <text x="692" y="1326" class="small" style="opacity:.86">Playback rules · games</text>
 <rect x="18" y="1358" width="804" height="157" rx="9" fill="#edf3fa" stroke="#abbac9"/>
 <text x="34" y="1383" class="subhead">BROWSER APPS</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/money/finance/browser/FinanceApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/money/finance/browser/FinanceApp.jsx" target="_blank"><text x="34" y="1411" class="caption" style="font-weight:700;fill:#202e41">Finance</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/money/finance/browser/FinanceApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/money/finance/browser/FinanceApp.jsx" target="_blank"><text x="34" y="1411" class="caption" style="font-weight:700;fill:#202e41">Finance</text></a>
 <text x="34" y="1428" class="small" style="opacity:.86">Transactions · budgets</text>
 <text x="34" y="1445" class="small" style="opacity:.86">Cash flow</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/household/home/browser/HomeApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/household/home/browser/HomeApp.jsx" target="_blank"><text x="232" y="1411" class="caption" style="font-weight:700;fill:#202e41">Home</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/household/home/browser/HomeApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/household/home/browser/HomeApp.jsx" target="_blank"><text x="232" y="1411" class="caption" style="font-weight:700;fill:#202e41">Home</text></a>
 <text x="232" y="1428" class="small" style="opacity:.86">Device controls</text>
 <text x="232" y="1445" class="small" style="opacity:.86">Scenes</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/personal/life/browser/LifeApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/personal/life/browser/LifeApp.jsx" target="_blank"><text x="430" y="1411" class="caption" style="font-weight:700;fill:#202e41">Life</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/personal/life/browser/LifeApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/personal/life/browser/LifeApp.jsx" target="_blank"><text x="430" y="1411" class="caption" style="font-weight:700;fill:#202e41">Life</text></a>
 <text x="430" y="1428" class="small" style="opacity:.86">Activity log</text>
 <text x="430" y="1445" class="small" style="opacity:.86">Personal plans</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/frontend/src/Apps/AdminApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/frontend/src/Apps/AdminApp.jsx" target="_blank"><text x="628" y="1411" class="caption" style="font-weight:700;fill:#202e41">Admin</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/frontend/src/Apps/AdminApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/frontend/src/Apps/AdminApp.jsx" target="_blank"><text x="628" y="1411" class="caption" style="font-weight:700;fill:#202e41">Admin</text></a>
 <text x="628" y="1428" class="small" style="opacity:.86">Device setup</text>
 <text x="628" y="1445" class="small" style="opacity:.86">Integrations</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/media/media/browser/MediaApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/media/media/browser/MediaApp.jsx" target="_blank"><text x="34" y="1473" class="caption" style="font-weight:700;fill:#202e41">Media</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/media/media/browser/MediaApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/media/media/browser/MediaApp.jsx" target="_blank"><text x="34" y="1473" class="caption" style="font-weight:700;fill:#202e41">Media</text></a>
 <text x="34" y="1490" class="small" style="opacity:.86">Browse libraries</text>
 <text x="34" y="1507" class="small" style="opacity:.86">Send playback to a screen</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/wellness/health/browser/HealthApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/wellness/health/browser/HealthApp.jsx" target="_blank"><text x="232" y="1473" class="caption" style="font-weight:700;fill:#202e41">Health</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/wellness/health/browser/HealthApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/wellness/health/browser/HealthApp.jsx" target="_blank"><text x="232" y="1473" class="caption" style="font-weight:700;fill:#202e41">Health</text></a>
 <text x="232" y="1490" class="small" style="opacity:.86">Meals · nutrition</text>
 <text x="232" y="1507" class="small" style="opacity:.86">Workouts · measurements</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/media/feed/browser/FeedApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/media/feed/browser/FeedApp.jsx" target="_blank"><text x="430" y="1473" class="caption" style="font-weight:700;fill:#202e41">Feed</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/media/feed/browser/FeedApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/media/feed/browser/FeedApp.jsx" target="_blank"><text x="430" y="1473" class="caption" style="font-weight:700;fill:#202e41">Feed</text></a>
 <text x="430" y="1490" class="small" style="opacity:.86">Subscriptions · headlines</text>
 <text x="430" y="1507" class="small" style="opacity:.86">Morning paper</text>
-<a href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/personal/notes/browser/NotesApp.jsx" xlink:href="https://github.com/kckern/DaylightStation/blob/main/__app_modules/personal/notes/browser/NotesApp.jsx" target="_blank"><text x="628" y="1473" class="caption" style="font-weight:700;fill:#202e41">Notes</text></a>
+<a href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/personal/notes/browser/NotesApp.jsx" xlink:href="https://github.com/daylightstation/daylight-station/blob/main/__app_modules/personal/notes/browser/NotesApp.jsx" target="_blank"><text x="628" y="1473" class="caption" style="font-weight:700;fill:#202e41">Notes</text></a>
 <text x="628" y="1490" class="small" style="opacity:.86">Capture and organize</text>
 <text x="628" y="1507" class="small" style="opacity:.86">Joplin notes</text>
 </svg>

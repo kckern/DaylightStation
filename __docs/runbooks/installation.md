@@ -97,7 +97,7 @@ mkdir -p data media
 Run this from the directory containing your `data` and `media` directories:
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/kckern/DaylightStation/main/docker/docker-compose.yml
+curl -fLO https://raw.githubusercontent.com/daylightstation/daylight-station/main/tools/docker/docker-compose.yml
 ```
 
 ### Step 4: Configure your installation
@@ -496,7 +496,7 @@ docker-compose up -d
 
 ### Check for Breaking Changes
 
-Before updating, check the [changelog](https://github.com/kckern/DaylightStation/releases) for breaking changes that might require config updates.
+Before updating, check the [changelog](https://github.com/daylightstation/daylight-station/releases) for breaking changes that might require config updates.
 
 ### Backup First
 
@@ -509,9 +509,9 @@ cp -r config/ config-backup-$(date +%Y%m%d)/
 
 ## Getting Help
 
-- **GitHub Issues:** [Report bugs or request features](https://github.com/kckern/DaylightStation/issues)
-- **Documentation:** [Full docs](https://github.com/kckern/DaylightStation/tree/main/docs)
-- **Source Code:** [Explore the codebase](https://github.com/kckern/DaylightStation)
+- **GitHub Issues:** [Report bugs or request features](https://github.com/daylightstation/daylight-station/issues)
+- **Documentation:** [Full docs](https://github.com/daylightstation/daylight-station/tree/main/__docs)
+- **Source Code:** [Explore the codebase](https://github.com/daylightstation/daylight-station)
 
 ---
 
