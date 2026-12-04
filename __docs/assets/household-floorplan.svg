@@ -120,7 +120,7 @@
 <path d="M179 760h228M179 913h228 M179 760v153 M407 760V873m0 27v13" class="wall"/>
 <path d="M407 900h-27a27 27 0 0 1 27 -27" class="door"/>
 <text x="194" y="789" class="room" text-anchor="start">Bedroom</text>
-<path d="M419 171v355m0 35v403h12M419 171H210v28M419 171h125v25M419 607h237v28" class="eth"/>
+<path d="M419 171v793h12M419 171H210v28M419 171h125v25M419 607h237v28" class="eth"/>
 <path d="M99 214h82" class="wire"/>
 <text x="139" y="206" class="small" text-anchor="middle">HDMI</text>
 <use xlink:href="#screen" transform="translate(72 214) scale(1)"/>
@@ -241,8 +241,6 @@
 <text x="347" y="863" class="caption" text-anchor="middle">Light switch</text>
 <use xlink:href="#brand-zigbee" transform="translate(327 880) scale(0.55)"/>
 <text x="355" y="885" class="small" text-anchor="middle">Zigbee</text>
-<rect x="18" y="527" width="804" height="33" rx="0" fill="#dbe4ec" stroke="none"/>
-<text x="418" y="550" class="room" text-anchor="middle">Household network</text>
 <rect x="431" y="917" width="391" height="142" rx="7" fill="#e9efea" stroke="#aabcb4"/>
 <text x="446" y="945" class="room" text-anchor="start">Outside the garage</text>
 <path d="M431 964h66v17h16" class="eth"/>
