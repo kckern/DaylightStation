@@ -109,6 +109,15 @@ You can start in a web browser. Add a dedicated screen or a physical control whe
 
 The lettered displays in the diagram show the apps and configured screens used in this installation.
 
+<details>
+<summary>View the kiosk and browser app source files</summary>
+
+[ScreenRenderer](frontend/src/composition/screens/ScreenRenderer.jsx) · [SchoolApp](__app_modules/learning/school/browser/SchoolApp.jsx) · [PianoApp](__app_modules/learning/piano/browser/PianoApp.jsx) · [FitnessApp](__app_modules/wellness/fitness/browser/FitnessApp.jsx)
+
+[Finance](__app_modules/money/finance/browser/FinanceApp.jsx) · [Home](__app_modules/household/home/browser/HomeApp.jsx) · [Life](__app_modules/personal/life/browser/LifeApp.jsx) · [Automations](__app_modules/household/auto/browser/AutoApp.jsx) · [Media](__app_modules/media/media/browser/MediaApp.jsx) · [Health](__app_modules/wellness/health/browser/HealthApp.jsx) · [Feed](__app_modules/media/feed/browser/FeedApp.jsx) · [Notes](__app_modules/personal/notes/browser/NotesApp.jsx)
+
+</details>
+
 The office mini PC runs Daylight Station in Docker, drives the office TV over HDMI, and hosts the Zigbee radio. The breakout shows example containers and a separate NAS for storage. Ethernet connects the living-room NVIDIA Shield, garage mini PC, and one outdoor Reolink camera. The other camera, tablets, printers, and ESP32 relays use Wi-Fi.
 
 Local links do different jobs. A Bluetooth MIDI relay passes piano notes to the mounted tablet. The hallway Raspberry Pi sends Bluetooth audio to the bedroom speaker bulb, which is on a Zigbee switch in this example. In the living room, the NFC reader sends a storybook tap through an ESP32 so Daylight Station can start the paired recording on the TV. [Reading sessions](__docs/reference/school/reading-sessions.md)
