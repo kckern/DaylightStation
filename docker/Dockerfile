@@ -65,7 +65,7 @@ RUN npm ci --include=dev --legacy-peer-deps \
     && find "$SF" -type f ! -name 'stockfish-18-lite-single.*' -delete \
     && du -sh "$SF"
 
-# Layer 7: Copy application source (uses .dockerignore)
+# Layer 7: Copy application source (uses Dockerfile.dockerignore)
 COPY --chown=node:node shared/ ./shared/
 COPY --chown=node:node __backend/ ./__backend/
 COPY --chown=node:node frontend/ ./frontend/

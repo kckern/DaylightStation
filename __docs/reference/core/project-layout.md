@@ -59,6 +59,8 @@ through `npm run test:jest -- <path>`.
 
 Project history lives in `ops:docs/project-history.md`; branding sources and
 font licenses live in `__docs/assets/branding/`. The local agent settings
-example is `__docs/ai-context/CLAUDE.local.example.md`. Root agent entry files,
-package manifests, Git/Docker ignore files, `.nvmrc`, and the environment
-example remain at the root where their tools and contributors expect them.
+example is `__docs/ai-context/CLAUDE.local.example.md`. Root agent entry files, package manifests, Git ignore files, and `.nvmrc`
+remain at the root. The environment template lives in
+[`__docs/configuration/`](../../configuration/.env.example), the optional VS Code
+workspace is [under `__docs/`](../../DaylightStation.code-workspace), and the
+main Docker build uses [`Dockerfile.dockerignore`](../../../docker/Dockerfile.dockerignore).

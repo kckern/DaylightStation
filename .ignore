@@ -2,3 +2,10 @@
 # Grep tool / `rg` in this repo. Keeps the test tree out of `@` autocomplete.
 # (Tests stay tracked in git; this only affects ripgrep-based file listing/search.)
 tests/
+
+# Also keep dependency, log, and Git internals out of repository searches.
+node_modules/
+frontend/node_modules/
+__backend/node_modules/
+logs/
+.git/

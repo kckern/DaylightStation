@@ -24,7 +24,7 @@ Git hooks are installed by the root npm installation. In an existing checkout, r
 ### 2. Configure for development
 
 ```bash
-cp .env.example .env
+cp __docs/configuration/.env.example .env
 # Set DAYLIGHT_DATA_PATH to your own configuration/data directory.
 # Set DAYLIGHT_ENV to the environment you configure there.
 ```
@@ -32,6 +32,8 @@ cp .env.example .env
 Use the [configuration reference](__docs/reference/core/configuration.md) for
 the system, household, and integration configuration layout. Credentials and
 personal data belong in that external directory.
+
+For the shared VS Code settings, open the [Daylight Station workspace](__docs/DaylightStation.code-workspace).
 
 ### 3. Start development servers
 
