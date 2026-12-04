@@ -21,7 +21,7 @@ model, the duck/restore lifecycle, and the edge cases. For the **config** (the
 
 > History: shipped 2026-06-05 on the (since-merged-and-deleted) branch
 > `feature/governance-audio-duck-cues`. Design spec:
-> `ops:docs/_wip/plans/2026-06-05-governance-audio-duck-cues-design.md`. Reworked
+> `ops:docs/superpowers/specs/2026-06-05-governance-audio-duck-cues-design.md`. Reworked
 > 2026-06-06 (`ops:docs/superpowers/plans/2026-06-06-audio-duck-volume-authority.md`): the duck
 > became a multiplier owned by the volume system (see *Single volume authority*).
 

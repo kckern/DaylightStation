@@ -218,7 +218,7 @@ equipment:
     ...
 ```
 
-Full design reference: `ops:docs/_wip/plans/2026-04-17-cycle-challenge-design.md`.
+Reference: [`__docs/reference/fitness/cycing-challenge.md`](../../../../../../__docs/reference/fitness/cycing-challenge.md). Implementation plan: `ops:docs/superpowers/plans/2026-04-17-cycle-challenge.md`.
 
 ## Participant Display
 

@@ -24,7 +24,7 @@
  * caller applies via the save-time series merge / participant rebuild.
  *
  * @see /ops:docs/_wip/audits/2026-05-26-guest-mode-ux-audit.md (Decisions §5 / §7)
- * @see /ops:docs/_wip/plans/2026-05-26-guest-mode-redesign-spec.md (W1.B)
+ * @see /ops:docs/superpowers/specs/2026-05-26-guest-mode-redesign-spec.md (W1.B)
  */
 
 /**

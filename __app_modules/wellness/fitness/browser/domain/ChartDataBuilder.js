@@ -13,7 +13,7 @@
  * - Activity mask generation from heart_rate
  * - Segment merging and gap detection
  * 
- * @see /ops:docs/notes/fitness-architecture-review.md Phase 3
+ * @see ops:docs/_archive/2026-01-cleanup/wip-old-audits/2025-12-23-fitness-architecture-review.md Phase 3
  */
 
 import {

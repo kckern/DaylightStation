@@ -5,7 +5,7 @@
  * These types serve as the single source of truth for key concepts
  * like participant status, activity periods, and chart segments.
  * 
- * @see /ops:docs/notes/fitness-architecture-review.md for rationale
+ * @see ops:docs/_archive/2026-01-cleanup/wip-old-audits/2025-12-23-fitness-architecture-review.md for rationale
  */
 
 /**

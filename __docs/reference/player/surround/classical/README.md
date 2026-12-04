@@ -7,7 +7,7 @@ screen fills with modules synchronized to the playhead. This document covers the
 piece to it.
 
 For the framework itself (seams, ports, module contract), see the design and spec
-in `ops:docs/_wip/plans/2026-08-18-player-surround-*.md`.
+in `ops:docs/superpowers/{specs,plans}/2026-08-18-player-surround-*.md`.
 
 **The look is opt-in.** The surround frame is neutral layout; the concert-hall
 look (curtain, programme stock, mahogany, the Garamonds) is the `classical`

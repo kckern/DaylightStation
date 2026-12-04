@@ -13,7 +13,7 @@
  *   IDLE → ACTIVE (resumed broadcasting)
  *   ACTIVE/IDLE → REMOVED (timeout exceeded)
  * 
- * @see /ops:docs/notes/fitness-architecture-review.md
+ * @see ops:docs/_archive/2026-01-cleanup/wip-old-audits/2025-12-23-fitness-architecture-review.md
  */
 
 import { 

@@ -9,7 +9,7 @@
  * - Tick timer management
  * - Session persistence to API
  * 
- * @see /ops:docs/notes/fitness-architecture-review.md Phase 4
+ * @see ops:docs/_archive/2026-01-cleanup/wip-old-audits/2025-12-23-fitness-architecture-review.md Phase 4
  */
 
 import { formatSessionId } from "./types.js";

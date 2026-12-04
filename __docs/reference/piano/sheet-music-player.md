@@ -1831,7 +1831,7 @@ credit**: the displayed/stored score is the base score scaled up, and can
 exceed 100 — that's the reward for playing faster than written.
 
 > The multiplier is under review. The
-> rubric design (ops:docs/_wip/audits/2026-08-12-assessment-rubric-design.md)
+> rubric design (ops:docs/superpowers/specs/2026-08-12-assessment-rubric-design.md)
 > argues speed should be a **gate** against the item's target tempo rather than a
 > score multiplier: weighting speed teaches a child to rush, and a multiplier
 > makes scores incomparable across runs, which is the one thing tier bests

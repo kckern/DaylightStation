@@ -10,7 +10,7 @@
  * Usage:
  *   npx playwright test tests/runtime/fitness-session/memory-leak.runtime.test.mjs --workers=1
  *
- * @see /ops:docs/_wip/plans/2026-01-12-fitness-session-memory-leak-test.md
+ * @see /ops:docs/_archive/2026-01-cleanup/wip-old-plans/2026-01-12-fitness-session-memory-leak-test.md
  */
 
 import { test, expect } from '@playwright/test';

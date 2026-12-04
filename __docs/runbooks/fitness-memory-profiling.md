@@ -289,4 +289,4 @@ npm run test -- tests/integration/fitness/memory-leak.test.mjs
 
 ## Related Audits
 
-- ops:docs/_wip/audits/2026-01-19-fitness-memory-audit.md - Memory leak investigation that led to this runbook
+- ops:docs/_archive/2026-01-cleanup/wip-old-audits/2026-01-19-fitness-memory-audit.md - Memory leak investigation that led to this runbook
