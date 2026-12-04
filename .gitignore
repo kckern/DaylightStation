@@ -24,6 +24,8 @@ __backend/node_modules
 !/__app_modules/wellness/fitness/server/adapters/skylineGlider/**/*.yml
 !tools/docker/docker-compose.test.yml
 !/tools/docker/compose.yaml
+# CI workflows are .yml; without this a new workflow is silently left out.
+!/.github/workflows/*.yml
 /shared/gaming/fixtures/
 /shared/presentation/fixtures/
 !tests/_fixtures/**/*.yml

@@ -1,0 +1,136 @@
+name: Release image
+
+# Publishes the server image to ghcr.io/daylightstation/daylight-station for
+# named releases only. Pushes to main do not build an image.
+#
+#   v2027.1.0-beta.1   ->  :2027.1.0-beta.1  :beta
+#   v2027.1.0          ->  :2027.1.0  :2027.1  :stable  :latest  :beta
+#
+# A stable release also moves :beta, so the beta channel always runs the newest
+# release of either kind. Each release also gets a draft GitHub Release with
+# tools/docker/compose.yaml attached. Procedure: __docs/runbooks/releasing.md
+#
+# Manual run: give a release tag to rebuild and republish it, or leave the tag
+# empty to build the selected branch as a check that pushes nothing.
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to rebuild and republish (empty = test build of the selected branch, nothing pushed)
+        required: false
+        default: ''
+
+concurrency:
+  group: release-image-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/daylightstation/daylight-station
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write   # draft the GitHub Release and attach compose.yaml
+      packages: write
+    steps:
+      - name: Resolve release
+        id: rel
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "push" ]; then tag="$REF_NAME"; else tag="$INPUT_TAG"; fi
+          if [ -z "$tag" ]; then
+            echo "Test build of $REF_NAME; nothing will be pushed."
+            { echo "push=false"; echo "ref=$GITHUB_REF"; echo "version=test"; echo "tags=$IMAGE:test"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # vYYYY.M.PATCH or vYYYY.M.PATCH-beta.N (CalVer, month without a leading zero)
+          if ! printf '%s' "$tag" | grep -Eq '^v20[0-9]{2}\.(1[0-2]|[1-9])\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$'; then
+            echo "::error::'$tag' is not a release tag. Use vYYYY.M.PATCH or vYYYY.M.PATCH-beta.N (for example v2027.1.0 or v2027.1.0-beta.1)."
+            exit 1
+          fi
+          version="${tag#v}"
+          if [ "${version#*-}" != "$version" ]; then
+            channel=beta
+            tags="$IMAGE:$version,$IMAGE:beta"
+          else
+            channel=stable
+            minor="${version%.*}"
+            tags="$IMAGE:$version,$IMAGE:$minor,$IMAGE:stable,$IMAGE:latest,$IMAGE:beta"
+          fi
+          echo "Release $tag on the $channel channel: $tags"
+          { echo "push=true"; echo "tag=$tag"; echo "channel=$channel"; echo "ref=refs/tags/$tag"; echo "version=$version"; echo "tags=$tags"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.rel.outputs.ref }}
+          persist-credentials: false
+
+      - name: Build metadata
+        id: meta
+        run: |
+          {
+            echo "time=$(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+            echo "created=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: steps.rel.outputs.push == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: tools/docker/Dockerfile
+          platforms: linux/amd64
+          push: ${{ steps.rel.outputs.push == 'true' }}
+          tags: ${{ steps.rel.outputs.tags }}
+          build-args: |
+            BUILD_TIME=${{ steps.meta.outputs.time }}
+            COMMIT_HASH=${{ steps.meta.outputs.sha }}
+          labels: |
+            org.opencontainers.image.title=Daylight Station
+            org.opencontainers.image.description=A self-hosted operating system for your household and lifestyle.
+            org.opencontainers.image.source=https://github.com/daylightstation/daylight-station
+            org.opencontainers.image.url=https://github.com/daylightstation/daylight-station
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ steps.rel.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.sha }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Draft the GitHub Release
+        if: steps.rel.outputs.push == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.rel.outputs.tag }}
+          VERSION: ${{ steps.rel.outputs.version }}
+          CHANNEL: ${{ steps.rel.outputs.channel }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" tools/docker/compose.yaml --clobber
+          else
+            pre=""; [ "$CHANNEL" = beta ] && pre="--prerelease"
+            gh release create "$TAG" tools/docker/compose.yaml --draft --verify-tag \
+              --title "Daylight Station $VERSION" --generate-notes $pre
+          fi
