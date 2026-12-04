@@ -45,6 +45,18 @@ ZERO=0000000000000000000000000000000000000000
 SCAN=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ -z "${local_sha:-}" ] && continue
+
+  # Local safety refs point at history from before the secret scrub. They must
+  # never reach the public remote, even through `git push --tags` or --mirror.
+  # Deleting one remotely is allowed.
+  if [ "$local_sha" != "$ZERO" ]; then
+    case "$_remote_ref" in
+      refs/tags/backup/*|refs/tags/_pre-*|refs/heads/backup/*|refs/heads/_pre-*|refs/gh-tags/*)
+        printf '\n\033[1;31mPUSH BLOCKED\033[0m — %s is a local safety ref (pre-scrub history).\n' "$_remote_ref" >&2
+        printf 'Push branches or release tags explicitly, e.g. `git push origin main` or `git push origin v2027.1.0`.\n\n' >&2
+        exit 1 ;;
+    esac
+  fi
   [ "$local_sha" = "$ZERO" ] && continue          # branch deletion — nothing to scan
 
   if [ "$remote_sha" = "$ZERO" ]; then
