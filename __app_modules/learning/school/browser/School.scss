@@ -3086,7 +3086,7 @@
 // the available height between them, whatever each card has to say. A card
 // with no plan keeps the same footprint — four matching cards are the point.
 .school-status-board {
-  &--personal-rewards &__coins { flex-direction: column; justify-content: center; gap: 0.1rem; }
+  &--personal-rewards &__coins { justify-content: center; }
   // The coin ceremony is absolutely placed over the board pane (never the keypad).
   position: relative;
   color: var(--school-board-ink);
@@ -3112,23 +3112,43 @@
     transition: border-color 400ms ease, background-color 400ms ease;
   }
   &--personal-rewards &__row {
-    grid-template-columns: minmax(6.5rem, 0.9fr) minmax(0, 1.35fr) clamp(4.25rem, 12cqi, 6.5rem) max-content;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.5fr) clamp(4.5rem, 13cqi, 8rem) max-content;
   }
   &__rail {
-    display: flex; align-items: center; gap: clamp(0.35rem, 1cqi, 0.75rem);
-    padding-inline-end: 0.5rem;
+    --portrait-size: min(clamp(3rem, 14vh, 9.5rem), 18cqi);
+    position: relative;
+    align-self: center;
+    display: grid;
+    justify-items: center;
     min-width: 0;
+    padding-block-end: 0.75rem;
 
     .piano-avatar {
-      width: clamp(2rem, 7cqi, 4.5rem); height: clamp(2rem, 7cqi, 4.5rem);
-      flex: none;
-      font-size: clamp(0.95rem, 2.4cqi, 1.65rem);
+      width: var(--portrait-size);
+      height: var(--portrait-size);
+      max-width: 100%;
+      font-size: clamp(1.25rem, 4vh, 2.2rem);
     }
   }
   &__name {
-    font-size: clamp(0.82rem, 2.05cqi, 1.45rem);
-    font-weight: 750; line-height: 1.15;
-    overflow-wrap: anywhere;
+    position: absolute;
+    inset-block-end: 0;
+    box-sizing: border-box;
+    max-inline-size: calc(100% - 0.25rem);
+    padding: 0.15em 0.55em;
+    border: 1px solid var(--school-border);
+    border-radius: 999px;
+    background: var(--school-surface);
+    font-size: clamp(0.8rem, 1.9vh, 1.1rem);
+    font-weight: 800;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  &__row[data-complete='true'] &__name {
+    border-color: var(--school-board-done);
+    background: color-mix(in srgb, var(--school-board-done) 22%, var(--school-surface));
   }
   // FOUR PARTITIONS, time widening left to right: who · today · coins ·
   // the days. Each is a column with its own number INSIDE it. The old card
@@ -3397,22 +3417,21 @@
 
   // The days cell as a door to the term popup: no button chrome, the squares
   // ARE the control.
-  &__door-label { color: var(--ds-text-mid); font-size: clamp(0.75rem, 1.4cqi, 1rem); line-height: 1; }
   &__days-door {
-    display: grid; justify-items: center; gap: 0.2rem; min-height: 44px;
-    padding: 0.2rem; border: 0; background: none; color: inherit; font: inherit;
-    cursor: pointer; border-radius: 6px;
-    // The panel's board pane is `pointer-events: none`; like the book door,
-    // this button alone takes taps back.
+    display: grid;
+    justify-items: center;
+    min-height: 44px;
+    padding: 0.2rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    border-radius: 6px;
     pointer-events: auto;
   }
 
-  &__coins .school-rewards-door, &__days &__days-door {
-    border: 1px solid var(--ds-border);
-    border-radius: 0.55rem;
-    background: var(--ds-background);
-  }
-  &__coins .school-rewards-door { width: auto; padding: 0.15rem; }
+  &__coins .school-rewards-chest { width: clamp(2.5rem, 9vh, 5.25rem); }
 
   // The coin cell as a door to the kid's bank screen: no button chrome, the coins
   // ARE the control. The board pane is `pointer-events: none`; this takes taps back.
@@ -3533,13 +3552,11 @@
 }
 @media (max-height: 30rem) {
   .school-status-board__rows { grid-auto-rows: minmax(4.8rem, 1fr); }
-  .school-status-board__pins { --room-h: calc(100cqh - 0.55rem); }
-}
-@container (max-width: 36rem) {
-  .school-status-board--personal-rewards .school-status-board__row {
-    grid-template-columns: minmax(7rem, 0.95fr) minmax(0, 1.25fr) 4.25rem max-content;
+  .school-status-board__rail {
+    --portrait-size: min(clamp(2.75rem, 11.5vh, 3.5rem), 18cqi);
+    padding-block-end: 0.6rem;
   }
-  .school-status-board__rail .piano-avatar { width: 2rem; height: 2rem; }
+  .school-status-board__pins { --room-h: calc(100cqh - 0.55rem); }
 }
 // THE COIN CEREMONY: a short pop-up over the BOARD PANE only (CoinCeremony.jsx).
 // The backdrop passes taps through; only the card takes them.

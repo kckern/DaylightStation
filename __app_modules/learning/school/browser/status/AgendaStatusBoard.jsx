@@ -1142,16 +1142,13 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
             </div>
             <div className="school-status-board__coins" data-testid="board-coins">
               {onOpenRewards ? (
-                <>
-                  <RewardsChest name={kid.name}
-                    disabled={Boolean((openingRewardsFor && openingRewardsFor !== kid.id) || (rewardsReady && !rewardsReady[kid.id]))}
-                    onBeginOpening={() => {
-                      schoolLog.selfService('board.rewards-opening', { learnerId: kid.id });
-                      setOpeningRewardsFor(kid.id);
-                    }}
-                    onOpen={() => { setOpeningRewardsFor(null); onOpenRewards(kid.id); }} />
-                  <span aria-hidden="true" className="school-status-board__door-label">Rewards</span>
-                </>
+                <RewardsChest name={kid.name}
+                  disabled={Boolean((openingRewardsFor && openingRewardsFor !== kid.id) || (rewardsReady && !rewardsReady[kid.id]))}
+                  onBeginOpening={() => {
+                    schoolLog.selfService('board.rewards-opening', { learnerId: kid.id });
+                    setOpeningRewardsFor(kid.id);
+                  }}
+                  onOpen={() => { setOpeningRewardsFor(null); onOpenRewards(kid.id); }} />
               ) : onOpenBank && (figureInWeek(earnings[kid.id], studyDay) || Number.isFinite(gold[kid.id])) ? (
                 // The coin cell is the door to this kid's bank screen: a real
                 // button, so keyboard/OK reach it. Opening the bank starts no
@@ -1187,7 +1184,6 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
                   onClick={() => openTerm(kid.id)}
                 >
                   <TwoWeeks term={terms[kid.id]} anchor={day ?? terms[kid.id]?.today} />
-                  <span aria-hidden="true" className="school-status-board__door-label">Term</span>
                 </SchoolButton>
               ) : (
                 <TwoWeeks term={terms[kid.id]} anchor={day ?? terms[kid.id]?.today} />
