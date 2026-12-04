@@ -10,7 +10,7 @@ __backend/node_modules
 /__capabilities/*/server/node_modules
 /__capabilities/*/browser/node_modules
 *.yml
-!/assets.manifest.yml
+!/__docs/assets/assets.manifest.yml
 # SchoolCalc GUI source assets are required to reproduce its native build.
 !/__app_modules/learning/school/satellites/ti86-app/gui/icons.yml
 !/__app_modules/learning/school/satellites/ti86-app/gui/design-system.yml
@@ -23,6 +23,7 @@ __backend/node_modules
 # a new zone or act is silently left out of the build.
 !/__app_modules/wellness/fitness/server/adapters/skylineGlider/**/*.yml
 !docker/docker-compose.test.yml
+!/docker/docker-compose.yml
 /shared/gaming/fixtures/
 /shared/presentation/fixtures/
 !tests/_fixtures/**/*.yml
@@ -51,7 +52,6 @@ node_modules/*
 !_extensions/document-processor/src/post-consume.sh
 !_extensions/playback-hub/*.sh
 !_extensions/playback-hub/tests/*.sh
-!.githooks/lib/*.sh
 __pycache__/
 *.pyc
 docker.local.sh
@@ -67,6 +67,8 @@ config.app.yml
 config.secrets.yml
 config.app-local.yml
 /scripts/*
+!/scripts/git-hooks/
+!/scripts/git-hooks/lib/*.sh
 !scripts/migrate-supervision-policy.mjs
 !scripts/media-gate-runner.mjs
 !scripts/install-assets.mjs

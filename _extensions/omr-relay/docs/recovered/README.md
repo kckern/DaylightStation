@@ -13,7 +13,7 @@ search engines.
 ## Installed, not tracked
 
 The PDFs are third-party documents, so they are not in the repo. `npm run install:assets`
-downloads them from the Wayback Machine (URLs and sha256 pinned in `assets.manifest.yml`)
+downloads them from the Wayback Machine (URLs and sha256 pinned in `__docs/assets/assets.manifest.yml`)
 into `media/vendor/omr/`.
 
 | File | Contents |

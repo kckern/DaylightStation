@@ -89,62 +89,29 @@ cd ~/daylight
 ### Step 2: Create Directory Structure
 
 ```bash
-mkdir -p config data media
+mkdir -p data media
 ```
 
-### Step 3: Download Docker Compose
+### Step 3: Download the Compose file
+
+Run this from the directory containing your `data` and `media` directories:
 
 ```bash
-curl -O https://raw.githubusercontent.com/kckern/DaylightStation/main/docker/docker-compose.yml
+curl -fLO https://raw.githubusercontent.com/kckern/DaylightStation/main/docker/docker-compose.yml
 ```
 
-### Step 4: Edit Docker Compose
+### Step 4: Configure your installation
 
-Open `docker-compose.yml` and update the volume paths:
+Set up `data/system/config/system.yml`, `data/household/household.yml`, and the admin’s `profile.yml` under their directory in `data/users/`. Set up credentials for the integrations you intend to use. The Compose file mounts `./data` and `./media` and publishes port 3111. [Configuration reference](../reference/core/configuration.md)
 
-```yaml
-services:
-  daylightstation:
-    image: kckern/daylight-station:latest
-    container_name: daylight-station
-    environment:
-      - NODE_ENV=production
-    ports:
-      - "3111:3111"   # Frontend
-      - "3112:3112"   # Backend API
-      - "3113:3113"   # WebSocket
-    volumes:
-      - ./data:/usr/src/app/data
-      - ./media:/usr/src/app/media
-    restart: unless-stopped
-```
-
-### Step 5: Create Configuration Files
+### Step 5: Start and verify
 
 ```bash
-curl -o config/secrets.yml https://raw.githubusercontent.com/kckern/DaylightStation/main/config/secrets.example.yml
-curl -o config/system.yml https://raw.githubusercontent.com/kckern/DaylightStation/main/config/system.example.yml
+docker compose up -d
+docker compose logs daylightstation
 ```
 
-### Step 6: Configure (See Configuration Section Below)
-
-Edit `config/secrets.yml` and `config/system.yml` with your credentials and settings.
-
-### Step 7: Start
-
-```bash
-docker-compose up -d
-```
-
-### Step 8: Verify
-
-```bash
-# Check logs
-docker logs daylight-station
-
-# Access frontend
-open http://localhost:3111
-```
+Open `http://localhost:3111/admin` on the Docker host, or use the host’s address from another device on your network.
 
 ---
 

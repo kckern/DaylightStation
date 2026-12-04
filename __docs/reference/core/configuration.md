@@ -1187,7 +1187,7 @@ Check directory name matches pattern: `household/` for default, `household-{name
 
 ## Third-party assets (`media/vendor`)
 
-Fonts, audio presets, shaders and vendor documents that are not ours to redistribute are not stored in the repo. They are listed in `assets.manifest.yml` (id, target, source, sha256, licence) and installed into `<media>/vendor/` by:
+Fonts, audio presets, shaders and vendor documents that are not ours to redistribute are not stored in the repo. They are listed in `__docs/assets/assets.manifest.yml` (id, target, source, sha256, licence) and installed into `<media>/vendor/` by:
 
 ```bash
 npm run install:assets                       # install everything missing, verify sha256
@@ -1195,7 +1195,7 @@ npm run install:assets -- --check            # report missing/mismatched; exit 1
 npm run install:assets -- --only <id> --media-dir <dir>
 ```
 
-- **Production install.** The container image has no `scripts/` directory and no `assets.manifest.yml` (`.dockerignore` drops `*.yml`), so `install:assets` cannot run inside it. Run it from a repo checkout on the host against the production media mount, or stage the files straight into the volume's `media/vendor/` tree (same relative `target` paths as the manifest):
+- **Production install.** The container image has no `scripts/` directory and no `__docs/assets/assets.manifest.yml` (`.dockerignore` drops `*.yml`), so `install:assets` cannot run inside it. Run it from a repo checkout on the host against the production media mount, or stage the files straight into the volume's `media/vendor/` tree (same relative `target` paths as the manifest):
 
   ```bash
   npm run install:assets -- --media-dir <host path of the media volume>

@@ -260,28 +260,13 @@ Set up the libraries and accounts your routines will use, then connect them in D
 
 Create `data` and `media` directories in your checkout. Before starting, configure `data/system/config/system.yml`, your household in `data/household/household.yml`, and the admin’s `profile.yml` in their user directory under `data/users/`. [System configuration](__docs/reference/core/configuration.md#system-configuration) · [Household and user profiles](__docs/reference/core/configuration.md#household-configuration)
 
-<details>
-<summary>Save as compose.yaml in the repository root</summary>
+From the repository root, start the Docker Hub image with the [Compose example](docker/docker-compose.yml):
 
-```yaml
-services:
-  daylight:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-    ports:
-      - "3111:3111"
-    volumes:
-      - ./data:/usr/src/app/data
-      - ./media:/usr/src/app/media
-    restart: unless-stopped
+```sh
+docker compose --project-directory . -f docker/docker-compose.yml up -d
 ```
 
-For the prebuilt image, replace the `build` block with `image: kckern/daylight-station:latest`.
-
-</details>
-
-Run `docker compose up --build -d`, then open `/admin` on your server at port `3111`. Pick a [starting point](#find-your-starting-point) to connect your first service.
+To build the image from your checkout, first run `docker build -f docker/Dockerfile -t kckern/daylight-station:latest .`, then use the same Compose command. Open `/admin` on your server at port `3111` and pick a [starting point](#find-your-starting-point).
 
 ## Architecture and builds
 

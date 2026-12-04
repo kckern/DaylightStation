@@ -4,7 +4,7 @@ import { parsePieceCode } from "../../../../__capabilities/gaming/portable/rules
  * Piece artwork, served from the media volume at `/vendor/chess/pieces/`.
  *
  * The 24 transparent Cburnett SVGs are third-party artwork and are NOT in the
- * repo: `npm run install:assets` installs them (assets.manifest.yml,
+ * repo: `npm run install:assets` installs them (__docs/assets/assets.manifest.yml,
  * `chess-piece-*`). The /vendor route serves them as static files, so a plain
  * `<img src>` renders them. A missing file is a broken image, not a build error.
  *

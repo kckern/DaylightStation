@@ -13,7 +13,7 @@ cd "$repo_root"
 #
 # The gates are independent and read-only, so they run at once and report in a
 # fixed order; the commit fails if any fails. Guarded per script:
-# core.hooksPath points every worktree at ONE .githooks copy, so a worktree cut
+# core.hooksPath points every worktree at ONE scripts/git-hooks copy, so a worktree cut
 # from an older main may not have a script yet.
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT

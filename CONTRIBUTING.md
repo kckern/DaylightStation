@@ -18,6 +18,9 @@ cd frontend && npm ci --legacy-peer-deps && cd ..
 cd __backend && npm ci --legacy-peer-deps && cd ..
 ```
 
+Git hooks are installed by the root npm installation. In an existing checkout, run
+`npm run hooks:install` after pulling the hook directory move to update `core.hooksPath`.
+
 ### 2. Configure for development
 
 ```bash

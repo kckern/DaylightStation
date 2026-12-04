@@ -5,7 +5,7 @@
  * `<media>/vendor/webaudiofont/` so the backend's /vendor route serves them
  * (OFFLINE at runtime — this script is the only thing that ever touches
  * surikov's CDN). `npm run install:assets` installs the same files from
- * assets.manifest.yml; this script is the dev-side way to (re)generate them.
+ * __docs/assets/assets.manifest.yml; this script is the dev-side way to (re)generate them.
  *
  * Filenames + preset-variable names are resolved with webaudiofont's own
  * loader catalog (findInstrument/instrumentInfo, findDrum/drumInfo), so they

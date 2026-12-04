@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HOOKS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.githooks');
+const RELATIVE_HOOKS = 'scripts/git-hooks';
+const HOOKS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..', RELATIVE_HOOKS);
 // Hermetic git: no inherited GIT_* (e.g. GIT_DIR from a hook), no user/system
 // config, no FKB password file.
 const ENV = {
@@ -143,17 +144,19 @@ describe('autopush hook', { timeout: 20000 }, () => {
   });
 
   it('works from a linked worktree with a relative hooksPath', () => {
-    // Server layout: core.hooksPath=.githooks (relative, resolved per worktree),
+    // Server layout: core.hooksPath=scripts/git-hooks (relative, resolved per worktree),
     // base checkout on another branch, main checked out in .worktrees/m.
-    ok(work, 'config', 'core.hooksPath', '.githooks');
-    symlinkSync(hooks, path.join(work, '.githooks'));
-    appendFileSync(path.join(work, '.git/info/exclude'), '.githooks\n.worktrees/\n');
+    ok(work, 'config', 'core.hooksPath', RELATIVE_HOOKS);
+    mkdirSync(path.join(work, 'scripts'));
+    symlinkSync(hooks, path.join(work, RELATIVE_HOOKS));
+    appendFileSync(path.join(work, '.git/info/exclude'), '/scripts/git-hooks\n.worktrees/\n');
     ok(work, 'checkout', '-q', '-b', 'base');
     ok(work, 'worktree', 'add', '-q', '.worktrees/m', 'main');
     const wt = path.join(work, '.worktrees/m');
-    // .githooks is tracked in the real repo; here it is an excluded symlink, so
+    // scripts/git-hooks is tracked in the real repo; here it is an excluded symlink, so
     // the worktree needs its own.
-    symlinkSync(hooks, path.join(wt, '.githooks'));
+    mkdirSync(path.join(wt, 'scripts'));
+    symlinkSync(hooks, path.join(wt, RELATIVE_HOOKS));
     optIn();
 
     expect(commit(wt, 'a.txt').status).toBe(0);

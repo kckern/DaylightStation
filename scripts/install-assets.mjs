@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// install:assets — fetch the third-party assets listed in assets.manifest.yml
+// install:assets — fetch the third-party assets listed in __docs/assets/assets.manifest.yml
 // into <media>/vendor, verifying each against its pinned sha256. The backend
 // serves that directory at /vendor. Idempotent: an entry whose file already
 // matches is skipped. A failed entry aborts only that entry (exit 1 overall).
@@ -91,7 +91,7 @@ export async function runInstaller(argv, io = { out: console.log, err: console.e
   let opts; let assets;
   try {
     opts = parseArgs(argv);
-    const manifestPath = opts.manifest || join(ROOT, 'assets.manifest.yml');
+    const manifestPath = opts.manifest || join(ROOT, '__docs/assets/assets.manifest.yml');
     assets = validateManifest(yaml.load(readFileSync(manifestPath, 'utf8')));
   } catch (e) { io.err(`install:assets: ${e.message}`); return 2; }
 

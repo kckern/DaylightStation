@@ -210,7 +210,7 @@ tracker push a `loopNotes` Set to `PianoKeyboard`.
 `gmSynth.js` self-hosts webaudiofont preset files on the media volume,
 served at `/vendor/webaudiofont/` — **the kiosk must work offline, no CDN at
 runtime.** `npm run install:assets` installs them (they are listed in
-`assets.manifest.yml`); the dev-side generator writes the same files:
+`__docs/assets/assets.manifest.yml`); the dev-side generator writes the same files:
 
 ```
 node frontend/scripts/fetch-webaudiofont-presets.mjs --out <media>/vendor/webaudiofont

@@ -11,7 +11,7 @@ import { GM_PROGRAMS, DRUM_NOTES } from './presetManifest.js';
  * manifest lists through the REAL installed webaudiofont catalog (the exact
  * resolution path both gmSynth.js and frontend/scripts/fetch-webaudiofont-
  * presets.mjs use) and asserts every resolved preset file is declared in
- * assets.manifest.yml, with no orphan webaudiofont entries. Fails when someone
+ * __docs/assets/assets.manifest.yml, with no orphan webaudiofont entries. Fails when someone
  * edits the preset lists without updating the asset manifest, or when a
  * webaudiofont upgrade changes which variant its catalog picks for a program.
  * That the files are actually INSTALLED is tests/live/adapter/
@@ -31,26 +31,26 @@ const loader = new WebAudioFontPlayer().loader;
 
 const fileFor = (url) => basename(new URL(url).pathname);
 
-const manifest = yaml.load(readFileSync(join(repoRoot, 'assets.manifest.yml'), 'utf8'));
+const manifest = yaml.load(readFileSync(join(repoRoot, '__docs/assets/assets.manifest.yml'), 'utf8'));
 const declared = new Set(
   (manifest.assets || manifest.entries || manifest)
     .map((e) => e.target)
     .filter((t) => typeof t === 'string' && t.startsWith('webaudiofont/'))
     .map((t) => basename(t)),
 );
-const MSG = (file) => `${file} is not declared in assets.manifest.yml (add it, then npm run install:assets)`;
+const MSG = (file) => `${file} is not declared in __docs/assets/assets.manifest.yml (add it, then npm run install:assets)`;
 
 describe('gmSynth preset catalog drift guard', () => {
   it('the asset manifest declares webaudiofont presets', () => {
     expect(declared.size).toBeGreaterThan(0);
   });
 
-  it.each(GM_PROGRAMS)('program %i resolves to a preset declared in assets.manifest.yml', (program) => {
+  it.each(GM_PROGRAMS)('program %i resolves to a preset declared in __docs/assets/assets.manifest.yml', (program) => {
     const file = fileFor(loader.instrumentInfo(loader.findInstrument(program)).url);
     expect(declared.has(file), MSG(file)).toBe(true);
   });
 
-  it.each(DRUM_NOTES)('drum pitch %i resolves to a preset declared in assets.manifest.yml', (pitch) => {
+  it.each(DRUM_NOTES)('drum pitch %i resolves to a preset declared in __docs/assets/assets.manifest.yml', (pitch) => {
     const file = fileFor(loader.drumInfo(loader.findDrum(pitch)).url);
     expect(declared.has(file), MSG(file)).toBe(true);
   });

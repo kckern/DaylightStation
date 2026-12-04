@@ -8,4 +8,4 @@ import { existsSync } from 'node:fs';
 // production image from being built.
 if (!existsSync('.git')) process.exit(0);
 
-execFileSync('git', ['config', 'core.hooksPath', '.githooks'], { stdio: 'inherit' });
+execFileSync('git', ['config', 'core.hooksPath', 'scripts/git-hooks'], { stdio: 'inherit' });

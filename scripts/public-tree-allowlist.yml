@@ -2,7 +2,7 @@
 # Every tracked binary, and every text file >= 100 KB, must match one of the three
 # lists below by EXACT PATH or GLOB (* within a directory, ** across directories).
 # Never by extension: a new PNG anywhere else fails CI. Third-party assets belong
-# in assets.manifest.yml, not here.
+# in __docs/assets/assets.manifest.yml, not here.
 
 # Binaries that legitimately stay in the repo: allowed fonts, app icons, gradle
 # wrappers, tiny synthetic fixtures (several "binaries" below are 8-byte text stubs).

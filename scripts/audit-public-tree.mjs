@@ -28,7 +28,7 @@ export const PATH_RULES = [
 ];
 
 // Sub-project A scope: tooling, config and root docs. B and F extend it.
-const A_SCOPE = ['.claude/', 'docker/', 'scripts/', '.github/', '.githooks/',
+const A_SCOPE = ['.claude/', 'docker/', 'scripts/', '.github/',
   'package.json', 'Readme.md', 'CONTRIBUTING.md', 'AGENTS.md', 'CLAUDE.md'];
 // Whole tree: a rule moves here once its area is scrubbed.
 const TREE = [''];
@@ -74,7 +74,7 @@ export function auditContent(path, text) {
 
 // ---- Binary / large-text gate -------------------------------------------------
 // Third-party and household binaries do not belong in the repo (see
-// assets.manifest.yml + npm run install:assets). Every tracked binary, and every
+// __docs/assets/assets.manifest.yml + npm run install:assets). Every tracked binary, and every
 // text file of 100 KB or more, must be named in scripts/public-tree-allowlist.yml
 // by exact path or glob — never by extension, so a new PNG anywhere fails.
 //   keep:      binaries that legitimately stay (fonts, app icons, tiny fixtures)

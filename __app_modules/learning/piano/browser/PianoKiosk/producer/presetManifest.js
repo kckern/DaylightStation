@@ -8,7 +8,7 @@
  * it in plain node, which is also why GM_DRUM below is imported by RELATIVE
  * path rather than the '@shared-music' vite alias. gmSynth.catalog.test.js
  * walks these lists through the real installed webaudiofont catalog and
- * asserts every resolved file is declared in assets.manifest.yml (the on-disk presence check is the live-tier test tests/live/adapter/webaudiofont-installed.test.mjs).
+ * asserts every resolved file is declared in __docs/assets/assets.manifest.yml (the on-disk presence check is the live-tier test tests/live/adapter/webaudiofont-installed.test.mjs).
  */
 
 import { GM_DRUM } from "../../../../../../__capabilities/music-notation/portable/percussion.mjs";
