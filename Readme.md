@@ -114,7 +114,7 @@ The lettered displays in the diagram show the apps and configured screens used i
 
 [ScreenRenderer](frontend/src/composition/screens/ScreenRenderer.jsx) · [SchoolApp](__app_modules/learning/school/browser/SchoolApp.jsx) · [PianoApp](__app_modules/learning/piano/browser/PianoApp.jsx) · [FitnessApp](__app_modules/wellness/fitness/browser/FitnessApp.jsx)
 
-[Finance](__app_modules/money/finance/browser/FinanceApp.jsx) · [Home](__app_modules/household/home/browser/HomeApp.jsx) · [Life](__app_modules/personal/life/browser/LifeApp.jsx) · [Automations](__app_modules/household/auto/browser/AutoApp.jsx) · [Media](__app_modules/media/media/browser/MediaApp.jsx) · [Health](__app_modules/wellness/health/browser/HealthApp.jsx) · [Feed](__app_modules/media/feed/browser/FeedApp.jsx) · [Notes](__app_modules/personal/notes/browser/NotesApp.jsx)
+[Finance](__app_modules/money/finance/browser/FinanceApp.jsx) · [Home](__app_modules/household/home/browser/HomeApp.jsx) · [Life](__app_modules/personal/life/browser/LifeApp.jsx) · [Admin](frontend/src/Apps/AdminApp.jsx) · [Media](__app_modules/media/media/browser/MediaApp.jsx) · [Health](__app_modules/wellness/health/browser/HealthApp.jsx) · [Feed](__app_modules/media/feed/browser/FeedApp.jsx) · [Notes](__app_modules/personal/notes/browser/NotesApp.jsx)
 
 </details>
 
