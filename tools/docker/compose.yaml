@@ -1,0 +1,28 @@
+# Daylight Station server, for `docker compose` (Compose Specification).
+#
+# Install: put this file in an empty folder, create `data` and `media` beside
+# it, configure `data/` (see __docs/runbooks/installation.md), then run:
+#
+#   docker compose up -d
+#
+# Optional settings go in a `.env` file next to this one:
+#   DAYLIGHT_CHANNEL=stable   stable (default) or beta
+#   DAYLIGHT_PORT=3111        port on the host
+#
+# No release has been published yet. Until the first one, build the image from
+# a checkout under the same name, then run the command above:
+#
+#   docker build -f tools/docker/Dockerfile -t ghcr.io/daylightstation/daylight-station:stable .
+
+name: daylight-station
+
+services:
+  daylight-station:
+    image: ghcr.io/daylightstation/daylight-station:${DAYLIGHT_CHANNEL:-stable}
+    container_name: daylight-station
+    ports:
+      - "${DAYLIGHT_PORT:-3111}:3111"
+    volumes:
+      - ./data:/usr/src/app/data
+      - ./media:/usr/src/app/media
+    restart: unless-stopped

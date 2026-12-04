@@ -260,13 +260,13 @@ Set up the libraries and accounts your routines will use, then connect them in D
 
 Create `data` and `media` directories in your checkout. Before starting, configure `data/system/config/system.yml`, your household in `data/household/household.yml`, and the admin’s `profile.yml` in their user directory under `data/users/`. [System configuration](__docs/reference/core/configuration.md#system-configuration) · [Household and user profiles](__docs/reference/core/configuration.md#household-configuration)
 
-From the repository root, start the Docker Hub image with the [Compose example](tools/docker/docker-compose.yml):
+Releases publish the server image to `ghcr.io/daylightstation/daylight-station`, on a `stable` and a `beta` channel. Put the [Compose file](tools/docker/compose.yaml) in the directory that holds `data` and `media`, then start it:
 
 ```sh
-docker compose --project-directory . -f tools/docker/docker-compose.yml up -d
+docker compose up -d
 ```
 
-To build the image from your checkout, first run `docker build -f tools/docker/Dockerfile -t kckern/daylight-station:latest .`, then use the same Compose command. Open `/admin` on your server at port `3111` and pick a [starting point](#find-your-starting-point).
+No release has been published yet. Until the first one, build the image from your checkout under the same name, then run the same command: `docker build -f tools/docker/Dockerfile -t ghcr.io/daylightstation/daylight-station:stable .` Open `/admin` on your server at port `3111` and pick a [starting point](#find-your-starting-point) to connect your first service. [Installation guide](__docs/runbooks/installation.md) · [Releases and channels](__docs/runbooks/releasing.md)
 
 ## Architecture and builds
 
@@ -276,8 +276,8 @@ To build the image from your checkout, first run `docker build -f tools/docker/D
 
 **Configuration-driven installs.** YAML describes your household, its users, connected services, and what each screen does. Device profiles select the capabilities and settings for a particular build. [Configuration reference](__docs/reference/core/configuration.md)
 
-**Built by developers and IoT tinkerers.** Build and flash ESP32 firmware, build Android APKs and desktop companions from source for your chosen profiles, and build Docker images for extensions you run as containers. The core Daylight Station server image on Docker Hub is the only prebuilt artifact we distribute. [ESP32 relay build](_extensions/kitchen-relay/README.md) · [Android builds](_extensions/daylight-android/README.md) · [Desktop builds](_extensions/daylight-desktop/README.md) · [Core Docker image](https://hub.docker.com/r/kckern/daylight-station)
+**Built by developers and IoT tinkerers.** Build and flash ESP32 firmware, build Android APKs and desktop companions from source for your chosen profiles, and build Docker images for extensions you run as containers. The core Daylight Station server image, published to GitHub's container registry with each release, is the only prebuilt artifact we distribute. [ESP32 relay build](_extensions/kitchen-relay/README.md) · [Android builds](_extensions/daylight-android/README.md) · [Desktop builds](_extensions/daylight-desktop/README.md) · [Server image](__docs/runbooks/releasing.md)
 
 ## Project links
 
-[Development setup](.github/CONTRIBUTING.md) · [Repository layout](__docs/reference/core/project-layout.md) · [Module reference](__app_modules/README.md) · [Docker Hub](https://hub.docker.com/r/kckern/daylight-station) · [Report an issue](https://github.com/daylightstation/daylight-station/issues) · [MIT license](LICENSE)
+[Development setup](.github/CONTRIBUTING.md) · [Repository layout](__docs/reference/core/project-layout.md) · [Module reference](__app_modules/README.md) · [Releases](https://github.com/daylightstation/daylight-station/releases) · [Report an issue](https://github.com/daylightstation/daylight-station/issues) · [MIT license](LICENSE)

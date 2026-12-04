@@ -97,7 +97,7 @@ mkdir -p data media
 Run this from the directory containing your `data` and `media` directories:
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/daylightstation/daylight-station/main/tools/docker/docker-compose.yml
+curl -fLO https://raw.githubusercontent.com/daylightstation/daylight-station/main/tools/docker/compose.yaml
 ```
 
 ### Step 4: Configure your installation
@@ -108,7 +108,7 @@ Set up `data/system/config/system.yml`, `data/household/household.yml`, and the 
 
 ```bash
 docker compose up -d
-docker compose logs daylightstation
+docker compose logs daylight-station
 ```
 
 Open `http://localhost:3111/admin` on the Docker host, or use the host’s address from another device on your network.
@@ -121,7 +121,7 @@ Open `http://localhost:3111/admin` on the Docker host, or use the host’s addre
 
 ```
 ~/daylight/
-├── docker-compose.yml
+├── compose.yaml
 ├── config/
 │   ├── secrets.yml        # API keys and credentials (NEVER commit)
 │   └── system.yml         # System settings
@@ -445,7 +445,7 @@ docker logs daylight-station
 ```
 
 Common issues:
-- **Port already in use:** Change ports in docker-compose.yml
+- **Port already in use:** Set `DAYLIGHT_PORT` in a `.env` file beside `compose.yaml`
 - **Volume permissions:** `chmod -R 777 data/` (not ideal, but works)
 - **Missing secrets.yml:** Must exist even if empty
 

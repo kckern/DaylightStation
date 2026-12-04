@@ -1,9 +1,0 @@
-services:
-  daylightstation:
-    image: kckern/daylight-station:latest
-    ports:
-      - "3111:3111"
-    volumes:
-      - ./data:/usr/src/app/data
-      - ./media:/usr/src/app/media
-    restart: unless-stopped

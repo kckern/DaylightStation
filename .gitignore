@@ -23,7 +23,7 @@ __backend/node_modules
 # a new zone or act is silently left out of the build.
 !/__app_modules/wellness/fitness/server/adapters/skylineGlider/**/*.yml
 !tools/docker/docker-compose.test.yml
-!/tools/docker/docker-compose.yml
+!/tools/docker/compose.yaml
 /shared/gaming/fixtures/
 /shared/presentation/fixtures/
 !tests/_fixtures/**/*.yml
