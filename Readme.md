@@ -105,7 +105,9 @@ You can start in a web browser. Add a dedicated screen or a physical control whe
 
 [![Example home network showing an office mini PC running Daylight Station with separate NAS storage, a living-room TV and storybook NFC reader, a music-room MIDI relay, a Study kiosk and paper workflow, a kitchen scale and printer, a garage gym, a hallway audio hub and bedroom speaker bulb, and two outdoor cameras.](__docs/assets/household-floorplan.svg)](__docs/assets/household-floorplan.svg)
 
-[Open the full-size floor plan](__docs/assets/household-floorplan.svg)
+[Open the full-size floor plan](__docs/assets/household-floorplan.svg) · [Screen framework](__docs/reference/core/screen-framework.md)
+
+The lettered displays in the diagram show the apps and configured screens used in this installation.
 
 The office mini PC runs Daylight Station in Docker, drives the office TV over HDMI, and hosts the Zigbee radio. The breakout shows example containers and a separate NAS for storage. Ethernet connects the living-room NVIDIA Shield, garage mini PC, and one outdoor Reolink camera. The other camera, tablets, printers, and ESP32 relays use Wi-Fi.
 
