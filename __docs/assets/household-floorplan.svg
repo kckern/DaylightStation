@@ -171,8 +171,8 @@
 <use xlink:href="#wifi-icon" transform="translate(358 397) scale(1)"/>
 <text x="331" y="453" class="caption" text-anchor="middle">Mounted tablet</text>
 <use xlink:href="#tablet" transform="translate(522 377) scale(1)"/>
-<circle cx="504" cy="356" r="10" fill="#365b86" stroke="#fff" stroke-width="1.5"/>
-<text x="504" y="360.5" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">C</text>
+<circle cx="544" cy="385" r="10" fill="#365b86" stroke="#fff" stroke-width="1.5"/>
+<text x="544" y="389.5" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">C</text>
 <use xlink:href="#wifi-icon" transform="translate(549 357) scale(1)"/>
 <text x="522" y="413" class="caption" text-anchor="middle">Kiosk</text>
 <use xlink:href="#receipt-printer" transform="translate(706 377) scale(1)"/>
