@@ -25,9 +25,9 @@ Genuinely unbuilt: the memo flow and the `fd:` food grammar — and no code has 
 off printed ink rather than rendered pixels. See [Implementation status](#implementation-status)
 before relying on anything here.
 Fusion design (quiet-commit, memo, ACK-on-refusal):
-`ops:docs/_wip/plans/2026-08-18-nutribot-input-fusion-design.md`. Design rationale:
-`ops:docs/plans/2026-07-21-scan-enriched-food-logging-design.md`.
-Task plan: `ops:docs/plans/2026-07-21-scan-enriched-food-logging.md`.
+`ops:docs/superpowers/specs/2026-08-18-nutribot-input-fusion-design.md`. Design rationale:
+`ops:docs/superpowers/specs/2026-07-21-scan-enriched-food-logging-design.md`.
+Task plan: `ops:docs/superpowers/plans/2026-07-21-scan-enriched-food-logging.md`.
 
 ---
 
@@ -680,7 +680,7 @@ window, and quiet-commit timing are unaffected and unrelated to it.
 - [`__docs/reference/barcode-scanning/README.md`](../barcode-scanning/README.md) — the scan
   ingest path. **Note:** that doc still describes `BarcodeScanService.handle`, which is retired;
   dispatch now goes through `triggerDispatchService.handleEvent`.
-- `ops:docs/plans/2026-07-10-food-scale-relay-design.md`
+- `ops:docs/superpowers/specs/2026-07-10-food-scale-relay-design.md`
   — scale protocol and frame decoding.
 - [`_extensions/kitchen-relay/README.md`](../../../_extensions/kitchen-relay/README.md)
   — firmware, flashing, and the scale-to-nutribot link.

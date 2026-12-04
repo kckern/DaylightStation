@@ -382,7 +382,7 @@ curl -s "http://$SHIELD_IP:2323/?cmd=setBooleanSetting&key=acousticScreenOn&valu
 ## Echo Cancellation (AEC)
 
 **Added:** 2026-02-23
-**Roadmap:** `ops:docs/roadmap/2026-02-23-software-aec-audio-bridge.md`
+**Roadmap:** `ops:docs/superpowers/specs/2026-02-23-software-aec-audio-bridge.md`
 
 ### Problem
 

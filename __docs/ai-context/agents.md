@@ -184,8 +184,8 @@ curl -X POST http://localhost:3112/agents/echo/run \
 
 ## Related Docs
 
-- Design: `ops:docs/_wip/plans/2026-01-26-ai-agents-architecture-design.md`
-- Agent Framework Design: `ops:docs/roadmap/2026-02-14-fitness-dashboard-health-agent-design.md`
-- Implementation Plan: `ops:docs/plans/2026-02-14-agent-framework.md`
-- Health Coach Plan: `ops:docs/plans/2026-02-14-health-coach-agent.md`
+- Design: `ops:docs/superpowers/specs/2026-01-26-ai-agents-architecture-design.md`
+- Agent Framework Design: `ops:docs/superpowers/specs/2026-02-14-fitness-dashboard-health-agent-design.md`
+- Implementation Plan: `ops:docs/superpowers/plans/2026-02-14-agent-framework.md`
+- Health Coach Plan: `ops:docs/superpowers/plans/2026-02-14-health-coach-agent.md`
 - Smoke test: `__docs/runbooks/agents-smoke-test.md`

@@ -731,6 +731,6 @@ satisfiedOnce && graceActive -> warning
 
 - `governance-engine.md` -- API reference, configuration, testing patterns
 - `governance-system-architecture.md` -- Event-driven architecture, SSoT boundaries, data flow sequences
-- `ops:docs/plans/2026-02-18-governance-remaining-fixes.md` -- Era 11 implementation plan
-- `ops:docs/plans/2026-03-04-fitness-mar04-audit-remediation.md` -- Era 12 implementation plan
+- `ops:docs/superpowers/plans/2026-02-18-governance-remaining-fixes.md` -- Era 11 implementation plan
+- `ops:docs/_wip/audits/2026-03-04-fitness-mar04-audit-remediation.md` -- Era 12 implementation plan
 - `ops:docs/_wip/audits/2026-03-04-fitness-session-mar04-audit.md` -- Mar 4 session audit (source for Era 12)

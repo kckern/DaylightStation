@@ -18,10 +18,10 @@
 >
 > **Requirements (the whole programme):** `ops:docs/superpowers/specs/2026-07-21-portal-homeschool-requirements.md`
 >
-> **Roadmap (candidate future work, categorized):** `ops:docs/roadmap/2026-07-21-school-module-roadmap.md`
+> **Roadmap (candidate future work, categorized):** `ops:docs/superpowers/specs/2026-07-21-school-module-roadmap.md`
 >
 > **Pen Pal — conversational language learning (proposed, not built):**
-> `ops:docs/roadmap/2026-09-11-conversational-language-program-design.md`
+> `ops:docs/superpowers/specs/2026-09-11-conversational-language-program-design.md`
 > — glossed agent chat over a shared lexicon service. Only its last phase is
 > School-specific; the chat, gloss and dictionary layers are app-wide.
 >
@@ -926,7 +926,7 @@ supplier is an adapter.
 | Per-user | `data/users/{id}/apps/school/language/{corpusId}/` (progress + append-only log) |
 | Media | `media/school/language/{corpusId}/` (audio + per-user recordings) |
 
-**Design spec:** `2026-07-21-glossika-program-design.md` (ops:docs/_wip/plans/2026-07-21-glossika-program-design.md)
+**Design spec:** `2026-07-21-glossika-program-design.md` (ops:docs/superpowers/specs/2026-07-21-glossika-program-design.md)
 
 ### Geography / interactive quizzes
 
@@ -1507,7 +1507,7 @@ one source. The block set is closed in code, the same posture as
 - Rendering is pure-JS in-process (pdfkit + MathJax→SVG + svg-to-pdfkit); no
   typesetting binary in the container. **Three svg-to-pdfkit normalizations are
   mandatory** and a fourth MathJax rule besides — see
-  the spike results (ops:docs/_wip/plans/2026-07-27-school-math-rendering-spike-results.md).
+  the spike results (ops:docs/superpowers/plans/2026-07-27-school-math-rendering-spike-results.md).
   Skipping any one produces silently wrong output, not an error.
 - **What was recorded is checked against what was printed.** The renderer writes
   each bubble's geometry into the form map and the grader reads that same

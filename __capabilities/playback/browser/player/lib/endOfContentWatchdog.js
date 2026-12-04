@@ -81,7 +81,7 @@ export function createEndOfContentWatchdog({
     // `paused === false` and `ended === false` (2026-07-10, plex:674553). What
     // actually distinguishes end-of-content from playback is that the clock has
     // not moved for the whole idle window.
-    // See ops:docs/_wip/plans/2026-07-10-player-resilience-soak-defects.md
+    // See ops:docs/superpowers/plans/2026-07-10-player-resilience-soak-defects.md
     const info = getMediaInfo();
     if (!info || !isAtDuration(info)) return;
     if (!Number.isFinite(armedAt) || Math.abs(info.currentTime - armedAt) > 0.05) {

@@ -223,7 +223,7 @@ class Session {
 
 New entities MUST NOT define `toJSON()` / `static fromJSON()`; datastores own
 hydration/dehydration (see the adapter-layer Hydration Pattern and
-`ops:docs/_wip/plans/2026-07-08-serialization-ownership-migration.md`). The storage
+`ops:docs/superpowers/plans/2026-07-08-serialization-ownership-migration.md`). The storage
 format is an adapter concern — an entity that serializes itself couples the
 domain model to the file shape.
 

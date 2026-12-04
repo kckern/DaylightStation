@@ -20,7 +20,7 @@ const rawHrFields = (rawData) => {
  * 0 bpm to null). Without this, a HR strap reading 0 bpm degrades to 'unknown'
  * equipment and becomes un-assignable. Profile strings observed in the garage
  * backend broadcasts: 'HR', 'CAD', 'PWR'.
- * See ops:docs/_wip/plans/2026-06-25-fitness-hr-profile-classification.md
+ * See ops:docs/superpowers/plans/2026-06-25-fitness-hr-profile-classification.md
  */
 const PROFILE_TYPE_MAP = {
   HR: 'heart_rate',
@@ -187,7 +187,7 @@ export class DeviceManager {
     // Monotonic counter bumped on any mutation that can change roster output
     // (device add/update/remove, inactive-state transitions). Read by
     // ParticipantRoster's roster cache to know when a rebuild is required.
-    // See ops:docs/_wip/plans/2026-07-17-fitness-context-rearchitecture.md (Stage 1).
+    // See ops:docs/superpowers/specs/2026-07-17-fitness-context-rearchitecture.md (Stage 1).
     this.mutationVersion = 0;
     // Wall-clock of the last packet from ANY device — the pipeline's liveness
     // signal. While it advances, one device's silence is that device (the

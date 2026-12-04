@@ -234,7 +234,7 @@ limits are documented in [Health coaching](coaching-system.md).
 
 ### The Today budget card — one job at a time
 
-Design: `ops:docs/_wip/plans/2026-09-25-health-budget-card-jobs.md`. The card is read
+Design: `ops:docs/superpowers/plans/2026-09-25-health-budget-card-jobs.md`. The card is read
 in four situations, and its headline answers whichever one applies
 (`today/budgetStory.js`, pinned by `budgetStory.test.js`):
 

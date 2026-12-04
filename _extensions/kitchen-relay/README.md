@@ -100,7 +100,7 @@ and `barcode-relay`.
 10-byte frame: `FF A5 | weight(uint16 BE) | mirror | b6 | b7 | unit(b8) | checksum`.
 Weight = grams (÷1); b6 `0xAA`=settled/`0xA0`=changing; b8 `0x00`=g/`0x02`=ml;
 checksum = `sum(b2..b8) & 0xFF`. Full write-up:
-`ops:docs/plans/2026-07-10-food-scale-relay-design.md`.
+`ops:docs/superpowers/specs/2026-07-10-food-scale-relay-design.md`.
 
 Backend dispatch (`__backend/src/3_applications/hardware/foodScaleRelay.mjs`)
 rebroadcasts and persists two record kinds:

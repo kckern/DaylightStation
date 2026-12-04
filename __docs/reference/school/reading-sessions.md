@@ -46,7 +46,7 @@
 > has the living-room screen open as `livingroom-tv` in a background tab. It
 > receives every presentation and logs `session-present` under the TV's device id,
 > but never paints, so it never ACKs. Tell the two apart by `context.userAgent`.
-> Implementation plans: `ops:docs/_wip/plans/2026-08-26-preschool-reading-03-livingroom-session-screen.md`,
+> Implementation plans: `ops:docs/superpowers/plans/2026-08-26-preschool-reading-03-livingroom-session-screen.md`,
 > `ops:docs/_archive/2026-09-11-reading-launch-card-and-timeout-race.md`.
 > This document is the authority on *behaviour*; the plan is the authority on *how*.
 
@@ -637,7 +637,7 @@ One known gap remains deliberate:
 
 The full taxonomy — the jobs, which element owns each, and which are
 deliberately absent from which surface — is
-`ops:docs/_wip/plans/2026-09-09-reading-information-taxonomy.md`.
+`ops:docs/superpowers/plans/2026-09-09-reading-information-taxonomy.md`.
 The short version:
 
 | Surface | Its question | Carries |

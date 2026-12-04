@@ -25,7 +25,7 @@ Knowledge and performance live in **separate trees**, and the pixels in a third.
 The split is deliberate: the corpus is subject-neutral reference data that a future
 School music-appreciation projection reads on the same terms the player does, and
 one work commonly has more than one recording. See
-`ops:docs/_wip/plans/2026-08-19-classical-library-corpus-design.md` for the rationale.
+`ops:docs/superpowers/specs/2026-08-19-classical-library-corpus-design.md` for the rationale.
 
 ```text
 data/content/library/classical/            THE CORPUS — knowledge only

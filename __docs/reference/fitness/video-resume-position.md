@@ -178,6 +178,6 @@ Key log events during recovery:
 | Document | Relevance |
 |----------|-----------|
 | `ops:docs/_wip/audits/2026-03-07-video-resume-position-loss-audit.md` | Full incident timeline and root cause analysis |
-| `ops:docs/plans/2026-03-07-video-resume-position-loss-fix.md` | Implementation plan (6 tasks) |
+| `ops:docs/superpowers/plans/2026-03-07-video-resume-position-loss-fix.md` | Implementation plan (6 tasks) |
 | `ops:docs/_wip/audits/2026-02-27-video-playback-failure-audit.md` | Earlier audit: `seeked` at t=0 terminal state, SourceBuffer orphans |
 | `ops:docs/_wip/audits/2026-03-05-media-player-ux-design-audit.md` | Infinite seek-retry loop (200+ retries) |

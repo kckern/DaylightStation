@@ -310,7 +310,7 @@ death. And the whole SPA (and its telemetry) dies if the bridge process it depen
 
 The fix for that blind spot: move health-sensing to the one process that **survives** WebView
 failure — the piano-bridge APK — and give it authority to act. See
-`ops:docs/_wip/plans/2026-07-03-piano-kiosk-out-of-process-watchdog.md`.
+`ops:docs/superpowers/plans/2026-07-03-piano-kiosk-out-of-process-watchdog.md`.
 
 - **Heartbeat (page → bridge).** `useRenderWatchdog` POSTs a per-second beat
   (`{fps, visibility, url}`) to `http://localhost:8770/kiosk/beat`. Beat *silence* is itself the

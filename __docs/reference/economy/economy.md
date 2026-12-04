@@ -5,9 +5,9 @@ Weekly earnings preview: 2026-09-26. School economy slice 1 (2026-10): three
 currencies, payouts, the Sunday week close, the early pass, the bank, and the
 School and piano surfaces that read them.
 **Design & plans (private docs):**
-`ops:docs/_wip/plans/2026-07-17-household-economy-design.md` and `…-implementation.md`;
-`ops:docs/_wip/plans/2026-09-14-household-economy-taxonomy.md`;
-`ops:docs/_wip/plans/2026-09-26-school-economy-earnings-preview.md`;
+`ops:docs/superpowers/specs/2026-07-17-household-economy-design.md` and `…-implementation.md`;
+`ops:docs/superpowers/plans/2026-09-14-household-economy-taxonomy.md`;
+`ops:docs/_wip/audits/2026-09-26-school-economy-earnings-preview.md`;
 `ops:docs/superpowers/specs/2026-10-19-school-economy-slice-1-design.md` and
 `ops:docs/superpowers/plans/2026-10-19-school-economy-slice-1.md`.
 

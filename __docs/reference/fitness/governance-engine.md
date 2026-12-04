@@ -1197,8 +1197,8 @@ zones:
 - `ops:docs/_wip/bugs/2026-02-03-governance-test-flakiness.md` - Bug investigation
 - `ops:docs/_wip/bugs/2026-02-03-governance-test-skipped-items.md` - Skipped test details
 - `ops:docs/_wip/bugs/2026-09-22-fitness-play-repaused-by-stale-governance-closure.md` - Play re-paused after unlock by a stale closure
-- `ops:docs/plans/2026-02-03-governance-test-hysteresis-fix.md` - Implementation plan (historical: the 500ms engine hold it worked around was later removed)
-- `ops:docs/plans/2026-02-17-governance-ghost-oscillation-fix.md` - Removal of the engine hysteresis/relock logic
+- `ops:docs/superpowers/plans/2026-02-03-governance-test-hysteresis-fix.md` - Implementation plan (historical: the 500ms engine hold it worked around was later removed)
+- `ops:docs/superpowers/plans/2026-02-17-governance-ghost-oscillation-fix.md` - Removal of the engine hysteresis/relock logic
 
 ## Warning overlay observability
 

@@ -112,5 +112,5 @@ If any step fails, file a bug in `ops:docs/_wip/bugs/` with:
 - WS broadcast stream from browser console (`window.DAYLIGHT_LOG_LEVEL = 'debug'`)
 - The `devices.yml` state on the hub (`ssh {env.playback_hub_host} 'cat ~/playback-hub/devices.yml'`)
 
-See `ops:docs/_wip/plans/2026-05-27-playback-hub-admin-impl.md` for the full design
+See `ops:docs/superpowers/plans/2026-05-27-playback-hub-admin-impl.md` for the full design
 and bounded-context tour.

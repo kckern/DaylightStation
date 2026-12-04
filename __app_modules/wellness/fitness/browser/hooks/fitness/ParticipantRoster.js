@@ -73,7 +73,7 @@ export class ParticipantRoster {
     // changes (tracked via mutationVersion stamps on DeviceManager/UserManager)
     // or the TTL backstop expires. Collapses the ~34 rebuilds/sec render-storm
     // (2026-07-17 incident) down to ~data rate. See
-    // ops:docs/_wip/plans/2026-07-17-fitness-context-rearchitecture.md (Stage 1).
+    // ops:docs/superpowers/specs/2026-07-17-fitness-context-rearchitecture.md (Stage 1).
     this._cachedRoster = null;
     this._cacheVersion = 0;
     this._cachedKey = null; // `${deviceMutationVersion}:${userMutationVersion}`

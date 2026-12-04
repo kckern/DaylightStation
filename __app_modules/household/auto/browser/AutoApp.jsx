@@ -11,7 +11,7 @@
 // tab bar (thumb reach) IS the mobile layout, and the desktop rail is what it
 // becomes CSS-side, rather than a TV layout squeezed down.
 //
-// Design: ops:docs/_wip/plans/2026-08-12-auto-app-design.md
+// Design: ops:docs/superpowers/specs/2026-08-12-auto-app-design.md
 // The auto theme pack carries its Roboto Condensed typography through the
 // shared theme provider.
 

@@ -1,6 +1,6 @@
 /**
  * Phase A acceptance sweep — spec §12 items tagged `[A]` (see
- * `ops:docs/_wip/plans/2026-08-04-print-design-system-requirements.md`).
+ * `ops:docs/superpowers/specs/2026-08-04-print-design-system-requirements.md`).
  *
  * This is a falsifiability sweep, not a unit suite: every item below is
  * exercised through the REAL pipeline (`RenderPrintDocument`, the actual

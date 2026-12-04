@@ -860,7 +860,7 @@ than per tick, so a persistently broken config costs two lines per session.
 > climb then ran to the top rung. On 2026-09-16 a rider holding a steady 134bpm
 > against a warm threshold of 140 was celebrated for reaching Fire, and the same
 > committed zone pays rings and coins.
-> Design: `ops:docs/_wip/plans/2026-09-16-zone-ladder-validation-design.md`
+> Design: `ops:docs/superpowers/specs/2026-09-16-zone-ladder-validation-design.md`
 
 ---
 

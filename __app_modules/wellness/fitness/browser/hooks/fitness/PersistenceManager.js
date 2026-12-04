@@ -1002,7 +1002,7 @@ export class PersistenceManager {
     // (set in the payload build) so a mid-workout crash/reload can resume it via
     // /resumable instead of forking and losing the opening minutes (2026-07-17).
     // The junk gates below (insufficient-ticks, no-meaningful-data, no-participants)
-    // still keep noise out. See ops:docs/_wip/plans/2026-07-17-fitness-context-rearchitecture.md (Stage 3).
+    // still keep noise out. See ops:docs/superpowers/specs/2026-07-17-fitness-context-rearchitecture.md (Stage 3).
     if (sessionData.durationMs < 60000) {
       return { ok: false, reason: 'session-too-short', durationMs: sessionData.durationMs };
     }
