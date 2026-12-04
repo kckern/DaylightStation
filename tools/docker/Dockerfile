@@ -58,7 +58,7 @@ COPY tools/scripts/setup-owner-dependencies.mjs ./tools/scripts/setup-owner-depe
 # with no argument), which is what the worker does.
 RUN npm ci --include=dev --legacy-peer-deps \
     && cd frontend && npm ci --legacy-peer-deps \
-    && cd ../../__backend && npm ci --legacy-peer-deps \
+    && cd ../__backend && npm ci --legacy-peer-deps \
     && SF=/usr/src/app/node_modules/stockfish/bin \
     && test -f "$SF/stockfish-18-lite-single.js" \
     && test -f "$SF/stockfish-18-lite-single.wasm" \
