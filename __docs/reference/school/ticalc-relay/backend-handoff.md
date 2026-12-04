@@ -5,7 +5,7 @@
 > result importer described here. The canonical v1 application flow adds
 > agenda-issued study sessions, code resolution, and device-bound
 > prescriptions as specified in
-> [`../../ti86-app/docs/schoolcalc-v1-requirements.md`](../../ti86-app/docs/schoolcalc-v1-requirements.md).
+> [`../../ti86-app/docs/schoolcalc-v1-requirements.md`](../ti86-app/schoolcalc-v1-requirements.md).
 > Catalog/profile/progress/tutor use cases remain source/reference material and
 > are not the default learner release.
 
@@ -367,7 +367,7 @@ connected calculator. Fleet telemetry may mirror the relay's named phase and
 verified-peer age over WebSocket, but durable success is still proven only by
 record validation, backend ledger outcomes, `DSSYNC`, and the calculator's next
 committed observation. The exact awareness contract is
-[`../../ti86-app/docs/transport-awareness.md`](../../ti86-app/docs/transport-awareness.md).
+[`../../ti86-app/docs/transport-awareness.md`](../ti86-app/transport-awareness.md).
 
 Calculator-initiated foreground sync is likewise an adapter concern. The idle
 relay TI task accepts `SCF1 HELLO` locally and then invokes the same

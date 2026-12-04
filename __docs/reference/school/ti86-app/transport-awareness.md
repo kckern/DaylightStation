@@ -76,11 +76,11 @@ phase and an activity indicator are used. A timeout always changes the screen
 to a terminal error—never an endless busy state.
 
 The full-canvas golden screens are
-[`sync-waiting.png`](./gui/sync-waiting.png),
-[`sync-sending.png`](./gui/sync-sending.png),
-[`sync-receiving.png`](./gui/sync-receiving.png),
-[`sync-validating.png`](./gui/sync-validating.png), and
-[`sync-error.png`](./gui/sync-error.png).
+[`sync-waiting.png`](../../../../__app_modules/learning/school/satellites/ti86-app/docs/gui/sync-waiting.png),
+[`sync-sending.png`](../../../../__app_modules/learning/school/satellites/ti86-app/docs/gui/sync-sending.png),
+[`sync-receiving.png`](../../../../__app_modules/learning/school/satellites/ti86-app/docs/gui/sync-receiving.png),
+[`sync-validating.png`](../../../../__app_modules/learning/school/satellites/ti86-app/docs/gui/sync-validating.png), and
+[`sync-error.png`](../../../../__app_modules/learning/school/satellites/ti86-app/docs/gui/sync-error.png).
 
 ## Two transport ownership modes
 

@@ -302,7 +302,7 @@ git rev-parse HEAD > {env.ops_docs}/docs-last-updated.txt
 | Content filter Admin workshop (library, Make filter runs + filter worker, review list, nudges, review marks, parent sign-off, films started from their subtitles: Read its subtitles, Jev word + situation passes, `subtitle-pass.yml`, `subtitles` run kind) | `__docs/reference/core/content-filter.md` (Admin workshop) |
 | Content filter review page (one film: stage rail, part card with three verbs Keep it filtered `F` / Let it play `L` / Fix it `E`, the Filtered \| Original pill `W`, effect and right-click part menus, timing strip with drafts + waveform from worker-cut peaks, I / O that edit the part in hand near it and mark a new part away from it, timeline, bleep volume household / film / cue, review keys, review clips: worker-cut 480p clips around each part played instead of the live transcode; TV rehearsal: the Media remote jumps the steered screen 4 s before each filtered part, grown-up timing flag, "Flagged on TV" first in the workshop) | `__docs/reference/core/content-filter-review-page.md` ("Flagged on TV"), `__docs/reference/media/media-app.md` (Filter rehearsal), `__docs/reference/core/content-filter.md` (TV rehearsal flags) |
 | Content filter TV rehearsal before family viewing (readiness CLI `tools/cli/content-filter-rehearsal-check.cli.mjs`, flag round-trip, what each FAIL means) | `__docs/runbooks/content-filter-tv-rehearsal.md` |
-| Participant launches (agenda activities on a screen: screens never sign in, identified from devices.yml; admin edits require sign-in; names and photos from the household directory; engaged-game resume rule; no launch UI on auto-start) | `__capabilities/content-catalog/docs/participant-launch.md` |
+| Participant launches (agenda activities on a screen: screens never sign in, identified from devices.yml; admin edits require sign-in; names and photos from the household directory; engaged-game resume rule; no launch UI on auto-start) | `__docs/reference/content/participant-launch.md` |
 | Webapp design system (tokens, primitives, packs) | `__docs/reference/frontend/design-system.md` |
 | DaylightStation Android (one codebase, per-device APKs: device YAML, capabilities, shell + payload, control API and error codes, every setting, helper capabilities, lifeline, fleet CLI `tools/cli/daylight-device.cli.mjs`) | `__docs/reference/android/README.md` |
 | DaylightStation Android kiosk (replaces Fully: `webview-host` and the `window.daylight` page bridge, `lockdown` modes per device, `screen-power`, `volume`, `app-launcher`, `debug-tools` routes with error codes, response statuses that changed, coexistence switches, the disabled HOME alias, `lockdown.required`, owner release and transfer, one-time ADB grants, differences from Fully; the backend default-HOME watchdog: `device_control.home` `{component, watch}`, 5-min ADB read + `set-home-activity` repair, repair cap, `device.home.*` logs) | `__docs/reference/android/kiosk.md` |
@@ -370,7 +370,7 @@ On Shield TV (API 30), **a foreground service whose start is requested from the 
 
 ### AudioBridge Design Doc
 
-Full architecture and known issues: `_extensions/audio-bridge/DESIGN.md`
+Full architecture and known issues: `__docs/reference/integrations/audio-bridge.md`
 
 ---
 

@@ -2,13 +2,13 @@
 
 **Status:** implemented two-lane emulator/semantic acceptance harness.  
 **Updated:** 2026-08-03  
-**Applies to:** [`../firmware`](../firmware), [`../../ti86-app`](../../ti86-app),
+**Applies to:** [`../firmware`](../../../../__app_modules/learning/school/satellites/ticalc-relay/firmware), [`../../ti86-app`](../../../../__app_modules/learning/school/satellites/ti86-app),
 and the SchoolCalc backend API.
 
 Normative companion documents are the [relay v1 protocol](./v1-protocol.md),
-[transport-awareness contract](../../ti86-app/docs/transport-awareness.md),
-[calculator durable-storage contract](../../ti86-app/docs/durable-storage.md),
-and [TI-86 emulator gate](../../ti86-app/docs/emulator-testing.md).
+[transport-awareness contract](../ti86-app/transport-awareness.md),
+[calculator durable-storage contract](../ti86-app/durable-storage.md),
+and [TI-86 emulator gate](../ti86-app/emulator-testing.md).
 
 ## 1. Purpose
 

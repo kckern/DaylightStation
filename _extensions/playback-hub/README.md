@@ -139,7 +139,7 @@ states, backoff, keeper, Fix, pairing).
 An independent root timer can recover IPv4 lease loss and local network failures
 without depending on the playback daemon. It checks the LAN, reconnects Wi-Fi
 after repeated failures, and escalates to restarting NetworkManager with bounded
-commands and cooldown. See [network recovery setup and limits](docs/network-recovery.md).
+commands and cooldown. See [network recovery setup and limits](../../__docs/reference/player/network-recovery.md).
 
 ## Cache self-heal tiers
 

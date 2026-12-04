@@ -4,7 +4,7 @@
 > foreground framing, CRC rules, result queue, acknowledgements, and write-last
 > commit behavior remain infrastructure for SchoolCalc Adaptive Study v1. The
 > canonical product contract is
-> [`../../ti86-app/docs/schoolcalc-v1-requirements.md`](../../ti86-app/docs/schoolcalc-v1-requirements.md).
+> [`../../ti86-app/docs/schoolcalc-v1-requirements.md`](../ti86-app/schoolcalc-v1-requirements.md).
 > Its `DSENTRY`/`SCE1`, `DSSTUDY`/`SCSP`, `DSSTDNEW`, and compact adaptive-result
 > additions supersede the learner-facing `DSCODE`/Catalog/profile route here.
 > Existing record tables describe the implemented v0 transport baseline until
@@ -70,7 +70,7 @@ foreground timing. The relay must transport the record byte-for-byte and must
 not substitute its own uptime, NTP clock, or HTTP time. The backend assigns a
 separate `receivedAt` to every import observation. Exact device-local order is
 the 24-bit result sequence. See
-[`../../ti86-app/docs/time-model.md`](../../ti86-app/docs/time-model.md).
+[`../../ti86-app/docs/time-model.md`](../ti86-app/time-model.md).
 
 ## Calculator variables
 
@@ -205,7 +205,7 @@ The foreground listener distinguishes `safety_disabled`, `disabled`,
 connection evidence separately exposes `unknown_idle`, `line_activity_only`,
 `negotiating`, or `verified_session`. It never infers `connected` from line
 levels. The normative state/safety contract is
-[`../../ti86-app/docs/transport-awareness.md`](../../ti86-app/docs/transport-awareness.md).
+[`../../ti86-app/docs/transport-awareness.md`](../ti86-app/transport-awareness.md).
 
 ## Identity and a shared relay
 

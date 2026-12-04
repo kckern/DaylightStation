@@ -712,7 +712,7 @@ export async function createApp({ server, logger, configPaths, configExists, ena
   // 3b. screenIdentityResolver: screens never sign in. A declared screen (devices.yml,
   //     the Fleet rule `content_control || fleet === true`) sending its fleet device id
   //     over the house network gets req.screen — never req.user. Only routes that opt in
-  //     via screenOrUserViewerFor accept it. __capabilities/content-catalog/docs/participant-launch.md
+  //     via screenOrUserViewerFor accept it. __docs/reference/content/participant-launch.md
   app.use('/api/v1', screenIdentityResolver({
     isDeclaredScreen: (id, hid) => {
       const device = configService.getHouseholdDevices(hid ?? null)?.devices?.[id];

@@ -121,7 +121,7 @@ and never creates a second set of attempts. See
 
 > This is a legacy `DS1:R` density experiment, not a production `SCR1` result.
 
-[`tools/generate-quiz-result.mjs`](../tools/generate-quiz-result.mjs) produces
+[`tools/generate-quiz-result.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/generate-quiz-result.mjs) produces
 the screen-filling test record now installed as `QKRESULT.86p`:
 
 ```

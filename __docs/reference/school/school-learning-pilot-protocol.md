@@ -99,7 +99,7 @@ first response. A quiz remains one pass.
 
 Stage A must also run the extension-owned protected link, memory-pressure,
 dynamic-QR, native-return, battery-loss, and three-calculator fleet gates named
-in `_extensions/ti86-app/docs/hardware-test-gates.md`.
+in `__docs/reference/school/ti86-app/hardware-test-gates.md`.
 
 ## Measures
 

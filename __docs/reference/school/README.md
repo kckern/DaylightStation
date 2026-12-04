@@ -696,7 +696,7 @@ alongside Catalog browsing, a reader, local quiz scoring, durable result
 queueing, and QR display. This is transport/client conformance evidence only;
 it is not evidence of learning efficacy or physical relay readiness. The
 reproducible harness is
-[`_extensions/ti86-app/docs/emulator-testing.md`](../../../_extensions/ti86-app/docs/emulator-testing.md).
+[`__docs/reference/school/ti86-app/emulator-testing.md`](../../../__docs/reference/school/ti86-app/emulator-testing.md).
 
 This tree is intentionally evidence-backed. Evidence for one lesson does not
 prove that every authored lesson in its unit exists in the selected window, so

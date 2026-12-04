@@ -334,7 +334,7 @@ _time:1h AND context.component:useWebRTCPeer    # the TV's pc-created, or its ab
   is off. Call preparation now sets it on every dispatch; if it still fails,
   check the Android-level CAMERA grant for `de.ozerov.fully`. The microphone is
   deliberately NOT granted to the WebView — it belongs to the native audio
-  bridge (`_extensions/audio-bridge/DESIGN.md`).
+  bridge (`__docs/reference/integrations/audio-bridge.md`).
 
 For a wake failure, follow the lease's `dispatchId` into `wake-and-load.*`
 events. For a blank or partial call, compare `peerRevision`, signaling

@@ -66,9 +66,9 @@ result QR. That gives the relay a proven peer-side application contract, but
 does not verify this ESP32's electrical protection, TRS timing, Wi-Fi, or
 backend credentials; those remain the relay's physical acceptance gates.
 The permanent electrical and protocol contract is documented in
-[`../ti86-app/docs/direct-link-relay.md`](../ti86-app/docs/direct-link-relay.md).
+[`direct-link-relay.md`](../../../../../__docs/reference/school/ti86-app/direct-link-relay.md).
 The before/during/after user and evidence contract is in
-[`../ti86-app/docs/transport-awareness.md`](../ti86-app/docs/transport-awareness.md).
+[`transport-awareness.md`](../../../../../__docs/reference/school/ti86-app/transport-awareness.md).
 
 ## Transport contract — do not regress
 
@@ -111,25 +111,25 @@ queue-retirement transaction. Do not claim TilEm completes a MAME-resumed
 TI-OS VAT service call: that is a cross-emulator-state limitation, not a
 SchoolCalc 1.4 compatibility failure. Stock MAME has no TI-86 port-7 peer.
 
-The recommended cable/interface wiring is in [`__docs/wiring.md`](./docs/wiring.md).
+The recommended cable/interface wiring is in [`wiring.md`](../../../../../__docs/reference/school/ticalc-relay/wiring.md).
 The exact bill of materials, switched-jack presence detector, status evidence
 contract, and safe build sequence are in [`HARDWARE.md`](./HARDWARE.md).
 The locked product requirements and remaining decisions are in
-[`__docs/requirements.md`](./docs/requirements.md).
+[`requirements.md`](../../../../../__docs/reference/school/ticalc-relay/requirements.md).
 The backend implementation handoff is in
-[`__docs/backend-handoff.md`](./docs/backend-handoff.md).
+[`backend-handoff.md`](../../../../../__docs/reference/school/ticalc-relay/backend-handoff.md).
 The concrete calculator-variable, HTTP, and sync contract is in
-[`__docs/v1-protocol.md`](./docs/v1-protocol.md).
+[`v1-protocol.md`](../../../../../__docs/reference/school/ticalc-relay/v1-protocol.md).
 The deterministic host transaction lane is available with
 `node firmware/tools/test-virtual-relay.mjs`; the owned-ROM emulator and
 keyboard/UI coverage is documented in
-[`__docs/virtual-relay.md`](./docs/virtual-relay.md).
+[`virtual-relay.md`](../../../../../__docs/reference/school/ticalc-relay/virtual-relay.md).
 The local telemetry schema and failure runbooks are in
-[`__docs/operations-and-diagnostics.md`](./docs/operations-and-diagnostics.md).
+[`operations-and-diagnostics.md`](../../../../../__docs/reference/school/ticalc-relay/operations-and-diagnostics.md).
 The approved decisions and unresolved design gaps are in
-[`__docs/v1-design.md`](./docs/v1-design.md).
+[`v1-design.md`](../../../../../__docs/reference/school/ticalc-relay/v1-design.md).
 The plain-language ATOM Lite build and first-test guide is
-[`__docs/hardware-build.md`](./docs/hardware-build.md).
+[`hardware-build.md`](../../../../../__docs/reference/school/ticalc-relay/hardware-build.md).
 The OMR relay's operational conventions are followed here: generated config,
 LAN health diagnostics, and a non-blocking retry-oriented device loop.
 
@@ -163,7 +163,7 @@ be pulled down so reset releases the calculator bus.
 
 Verify the actual M5 brick pinout and change the generated configuration
 before attaching a calculator. The default sink pins are held released; the
-bring-up firmware never asserts them. See [`__docs/wiring.md`](./docs/wiring.md)
+bring-up firmware never asserts them. See [`wiring.md`](../../../../../__docs/reference/school/ticalc-relay/wiring.md)
 before making the cable connection.
 
 ## Build and flash

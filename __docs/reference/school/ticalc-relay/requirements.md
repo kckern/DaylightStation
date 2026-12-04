@@ -5,7 +5,7 @@
 > roster/progress, install/remove, and tutor workflows below are retained v0
 > research rather than active learner routes. The canonical code-resolution
 > and staged-prescription contract is
-> [`../../ti86-app/docs/schoolcalc-v1-requirements.md`](../../ti86-app/docs/schoolcalc-v1-requirements.md).
+> [`../../ti86-app/docs/schoolcalc-v1-requirements.md`](../ti86-app/schoolcalc-v1-requirements.md).
 
 Status: requirements locked, implementation in progress. Updated 2026-08-02.
 

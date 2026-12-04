@@ -88,7 +88,7 @@ link:
 
 `bss138_level_shifter` is the required new interface name. GPIO 32 and GPIO
 33 become unused by this build; they are retained only for the discrete
-prototype circuit in [`__docs/hardware-build.md`](./docs/hardware-build.md).
+prototype circuit in [`__docs/hardware-build.md`](../../../../../__docs/reference/school/ticalc-relay/hardware-build.md).
 
 ## Pin allocation
 
@@ -257,5 +257,5 @@ power before changing wiring.
   WebSocket, and LED animation must not stretch a link edge.
 
 For software and endpoint detail, see [`README.md`](./README.md),
-[`__docs/wiring.md`](./docs/wiring.md), and
-[`__docs/operations-and-diagnostics.md`](./docs/operations-and-diagnostics.md).
+[`__docs/wiring.md`](../../../../../__docs/reference/school/ticalc-relay/wiring.md), and
+[`__docs/operations-and-diagnostics.md`](../../../../../__docs/reference/school/ticalc-relay/operations-and-diagnostics.md).

@@ -324,7 +324,7 @@ runs as a real **foreground service** (`startForegroundService` + `startForegrou
 WebView is backgrounded. audio-bridge deliberately avoids `startForeground()`
 because on Android 11 a foreground service started from a background context loses
 mic access — Piano Bridge uses no mic, so that restriction does not apply. See
-`_extensions/audio-bridge/DESIGN.md` for the audio-bridge rationale and this
+`__docs/reference/integrations/audio-bridge.md` for the audio-bridge rationale and this
 project's `DESIGN.md` "Service lifecycle" for the divergence.
 
 ---

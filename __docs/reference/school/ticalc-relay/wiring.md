@@ -81,4 +81,4 @@ ground and ESP32 ground common through the black conductor.
    packet transmission until the line levels are stable.
 
 The TI-86 link timing and packet protocol are specified in
-[`../../ti86-app/docs/direct-link-relay.md`](../../ti86-app/docs/direct-link-relay.md).
+[`../../ti86-app/docs/direct-link-relay.md`](../ti86-app/direct-link-relay.md).

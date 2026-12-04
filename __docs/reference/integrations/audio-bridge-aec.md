@@ -2,7 +2,7 @@
 
 Software echo cancellation for the native audio bridge on Shield TV. During video calls, the TV speakers play the remote caller's voice, the USB microphone picks it up, and the bridge streams it back — creating audible echo for the remote caller. AEC removes this echo through three complementary strategies.
 
-**Depends on:** Native Audio Bridge (`_extensions/audio-bridge/DESIGN.md`), WebRTC calling
+**Depends on:** Native Audio Bridge (`__docs/reference/integrations/audio-bridge.md`), WebRTC calling
 
 ---
 

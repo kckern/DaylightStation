@@ -43,4 +43,4 @@ geometry is generated directly from the immutable result record.
 
 The layout rules, component taxonomy, key behavior, scrolling, wrapping, and
 truncation contracts are defined in
-[`gui-design-system.md`](../docs/gui-design-system.md).
+[`gui-design-system.md`](../../../../../../__docs/reference/school/ti86-app/gui-design-system.md).

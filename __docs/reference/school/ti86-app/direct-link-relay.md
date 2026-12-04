@@ -96,7 +96,7 @@ identity or grading outcome.
 > below documents an earlier compact-envelope experiment. New relay, shell, and
 > backend work must use the `SCR1` envelope implemented by
 > `Ti86SchoolCalcCodec` and specified in
-> [`../../ticalc-relay/docs/v1-protocol.md`](../../ticalc-relay/docs/v1-protocol.md).
+> [`../../ticalc-relay/docs/v1-protocol.md`](../ticalc-relay/v1-protocol.md).
 
 `DSQ` is an append-only local result queue. Every completed quiz/drill creates
 one immutable record before showing its QR code:

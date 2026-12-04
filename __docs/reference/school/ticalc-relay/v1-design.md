@@ -3,7 +3,7 @@
 > **Superseded product boundary:** The broad Catalog-first design below is
 > retained architecture research. SchoolCalc Adaptive Study v1 is canonically
 > defined by
-> [`../../ti86-app/docs/schoolcalc-v1-requirements.md`](../../ti86-app/docs/schoolcalc-v1-requirements.md).
+> [`../../ti86-app/docs/schoolcalc-v1-requirements.md`](../ti86-app/schoolcalc-v1-requirements.md).
 > Reuse its immutable artifacts, result importer, queues, authenticated relay,
 > and crash-safe commits; Catalog/profile/progress/tutor learner routes are
 > inactive in the default release.
@@ -187,7 +187,7 @@ without manual pre-arming. Direction, item progress, phase age, and exactly one
 of keep connected/safe to unplug are visible throughout the transaction. Silent
 Link provides live state on the relay; cooperative `SCF1` foreground mode keeps
 the calculator's Sync screen live. See
-[`../../ti86-app/docs/transport-awareness.md`](../../ti86-app/docs/transport-awareness.md).
+[`../../ti86-app/docs/transport-awareness.md`](../ti86-app/transport-awareness.md).
 
 ### 10. Electrical boundary
 

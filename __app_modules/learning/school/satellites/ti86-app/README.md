@@ -10,9 +10,9 @@ Agenda task -> six-digit code -> one-time relay resolution
 
 The canonical product, UX, state, content, relay, result, and acceptance
 contract is
-[`__docs/schoolcalc-v1-requirements.md`](./docs/schoolcalc-v1-requirements.md).
+[`__docs/schoolcalc-v1-requirements.md`](../../../../../__docs/reference/school/ti86-app/schoolcalc-v1-requirements.md).
 The earlier broad
-[`__docs/schoolcalc-requirements.md`](./docs/schoolcalc-requirements.md) is
+[`__docs/schoolcalc-requirements.md`](../../../../../__docs/reference/school/ti86-app/schoolcalc-requirements.md) is
 superseded reference material.
 
 ## v1 release boundary
@@ -63,22 +63,22 @@ duplicate cable acknowledgement.
 
 ## Documentation map
 
-- [Adaptive Study v1 requirements](./docs/schoolcalc-v1-requirements.md) —
+- [Adaptive Study v1 requirements](../../../../../__docs/reference/school/ti86-app/schoolcalc-v1-requirements.md) —
   canonical behavior and acceptance
-- [Delivery matrix](./docs/delivery-matrix.md) — v1 implementation/proof status
-- [Packaging contract](./docs/schoolcalc-packaging.md) — default install and
+- [Delivery matrix](../../../../../__docs/reference/school/ti86-app/delivery-matrix.md) — v1 implementation/proof status
+- [Packaging contract](../../../../../__docs/reference/school/ti86-app/schoolcalc-packaging.md) — default install and
   inactive-source boundary
-- [CLI test plan](./docs/cli-test-plan.md) — named exact-binary scenarios and
+- [CLI test plan](../../../../../__docs/reference/school/ti86-app/cli-test-plan.md) — named exact-binary scenarios and
   decoded-result inspection
-- [GUI design system](./docs/gui-design-system.md) — retained visual
+- [GUI design system](../../../../../__docs/reference/school/ti86-app/gui-design-system.md) — retained visual
   infrastructure plus the v1 interaction profile
-- [Direct-link relay](./docs/direct-link-relay.md) — retained electrical and
+- [Direct-link relay](../../../../../__docs/reference/school/ti86-app/direct-link-relay.md) — retained electrical and
   transaction boundary plus v1 resolution ordering
-- [Durable storage](./docs/durable-storage.md) — alternating state and
+- [Durable storage](../../../../../__docs/reference/school/ti86-app/durable-storage.md) — alternating state and
   backup-first queue foundations
-- [QR outbound channel](./docs/qr-outbound-channel.md) — proven optical channel
-- [Hardware test gates](./docs/hardware-test-gates.md) — physical safety gates
-- [Emulator testing](./docs/emulator-testing.md) — exact-binary MAME workflow
+- [QR outbound channel](../../../../../__docs/reference/school/ti86-app/qr-outbound-channel.md) — proven optical channel
+- [Hardware test gates](../../../../../__docs/reference/school/ti86-app/hardware-test-gates.md) — physical safety gates
+- [Emulator testing](../../../../../__docs/reference/school/ti86-app/emulator-testing.md) — exact-binary MAME workflow
 
 Relay-specific documents live under [`../ticalc-relay/docs`](../ticalc-relay/docs).
 Those documents distinguish retained link/API infrastructure from inactive v0

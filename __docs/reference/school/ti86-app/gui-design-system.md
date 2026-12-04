@@ -184,7 +184,7 @@ at least 6,112 bytes remain. Low memory is reported before settings change.
 ### Typography
 
 SchoolCalc uses a custom bitmap family from
-[`type.yml`](../gui/type.yml):
+[`type.yml`](../../../../__app_modules/learning/school/satellites/ti86-app/gui/type.yml):
 
 | Face | Glyph and advance | Use |
 | --- | --- | --- |
@@ -231,7 +231,7 @@ from its answers or silently clips authored content.
 ### Iconography
 
 Icons are authored as 7×7 one-bit glyphs in
-[`icons.yml`](../gui/icons.yml). The families are:
+[`icons.yml`](../../../../__app_modules/learning/school/satellites/ti86-app/gui/icons.yml). The families are:
 
 - contextual actions: info, install, search, sync, queue, mark, flip, QR;
 - decisions: check and close;
@@ -590,11 +590,11 @@ School scan dispatch must distinguish canonical opaque tokens from the reserved
 `r1:` record form before invoking the corresponding use case.
 
 The host generator is
-[`generate-schoolcalc-qr.mjs`](../tools/generate-schoolcalc-qr.mjs), backed by
-[`schoolcalc-qr.mjs`](../tools/lib/schoolcalc-qr.mjs). The calculator reference
+[`generate-schoolcalc-qr.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/generate-schoolcalc-qr.mjs), backed by
+[`schoolcalc-qr.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/lib/schoolcalc-qr.mjs). The calculator reference
 and structural-asset generator is
-[`ti86-result-qr-v5.mjs`](../tools/lib/ti86-result-qr-v5.mjs); the matching Z80
-runtime is [`runtime-qr.asm`](../src/runtime-qr.asm). The runtime reads only the
+[`ti86-result-qr-v5.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/lib/ti86-result-qr-v5.mjs); the matching Z80
+runtime is [`runtime-qr.asm`](../../../../__app_modules/learning/school/satellites/ti86-app/src/runtime-qr.asm). The runtime reads only the
 newest validated queued record and never writes or acknowledges `DSQ`. Its
 sparse F1 `MARK` action may set one ordinal in the calculator-private
 `DSQOUT`/`SCO1` receipt map; F5 `LATER` leaves that ordinal pending for the
@@ -643,15 +643,15 @@ The detailed contract is in
 
 | Asset | Purpose |
 | --- | --- |
-| [`design-system.yml`](../gui/design-system.yml) | Machine-readable regions, components, layouts, interaction rules, QR profile, and required templates |
-| [`type.yml`](../gui/type.yml) | Reviewable custom glyph maps |
-| [`icons.yml`](../gui/icons.yml) | Reviewable semantic icon maps |
-| [`screens.yml`](../gui/screens.yml) | Complete 128×64 golden screens |
-| [`generate-gui.mjs`](../tools/generate-gui.mjs) | Deterministic layout composition |
-| [`lint-gui.mjs`](../tools/lint-gui.mjs) | Semantic component/template/interaction and exact-pixel layout gate |
-| [`render-gui.mjs`](../tools/render-gui.mjs) | Lint-gated schema validation and PNG previews |
-| [`generate-schoolcalc-qr.mjs`](../tools/generate-schoolcalc-qr.mjs) | Action/result QR framebuffer generator |
-| [`build-qr-runtime.mjs`](../tools/build-qr-runtime.mjs) | Dynamic Z80 result-QR runtime and fixed structural assets |
+| [`design-system.yml`](../../../../__app_modules/learning/school/satellites/ti86-app/gui/design-system.yml) | Machine-readable regions, components, layouts, interaction rules, QR profile, and required templates |
+| [`type.yml`](../../../../__app_modules/learning/school/satellites/ti86-app/gui/type.yml) | Reviewable custom glyph maps |
+| [`icons.yml`](../../../../__app_modules/learning/school/satellites/ti86-app/gui/icons.yml) | Reviewable semantic icon maps |
+| [`screens.yml`](../../../../__app_modules/learning/school/satellites/ti86-app/gui/screens.yml) | Complete 128×64 golden screens |
+| [`generate-gui.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/generate-gui.mjs) | Deterministic layout composition |
+| [`lint-gui.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/lint-gui.mjs) | Semantic component/template/interaction and exact-pixel layout gate |
+| [`render-gui.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/render-gui.mjs) | Lint-gated schema validation and PNG previews |
+| [`generate-schoolcalc-qr.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/generate-schoolcalc-qr.mjs) | Action/result QR framebuffer generator |
+| [`build-qr-runtime.mjs`](../../../../__app_modules/learning/school/satellites/ti86-app/tools/build-qr-runtime.mjs) | Dynamic Z80 result-QR runtime and fixed structural assets |
 
 The registry currently defines 56 components and 27 required templates, all
 covered by 33 exact full-frame compositions. Golden checks cover exact

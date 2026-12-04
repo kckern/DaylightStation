@@ -82,7 +82,7 @@ Screens (TVs, kiosks) never sign in. A screen is identified by its declared devi
 `devices.yml` (`content_control` or `fleet: true`) through the `X-Daylight-Device:
 fleet:<name>` header on the house network, and acts as the participant id
 `screen:<name>`. That identity is not a sign-in: it can show an agenda and start its
-activities, never edit. See `__capabilities/content-catalog/docs/participant-launch.md`
+activities, never edit. See `__docs/reference/content/participant-launch.md`
 (Screens and sign-in).
 
 ---
