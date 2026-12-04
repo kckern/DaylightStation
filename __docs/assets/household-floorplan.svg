@@ -105,21 +105,21 @@
 <path d="M431 511h27a27 27 0 0 0 -27 -27" class="door"/>
 <text x="446" y="354" class="room" text-anchor="start">Study</text>
 <rect x="18" y="563" width="389" height="197" rx="0" fill="#eaf0e9" stroke="none"/>
-<path d="M18 563h389M18 760h389 M18 563v197 M407 563V720m0 27v13" class="wall"/>
+<path d="M18 563h389M18 760h322m32 0h35 M18 563v197 M407 563V720m0 27v13" class="wall"/>
 <path d="M407 747h-27a27 27 0 0 1 27 -27" class="door"/>
 <text x="33" y="592" class="room" text-anchor="start">Kitchen</text>
 <rect x="431" y="563" width="391" height="350" rx="0" fill="#e9edf0" stroke="none"/>
 <path d="M431 563h391M431 913h391 M822 563v350 M431 563V873m0 27v13" class="wall"/>
 <path d="M431 900h27a27 27 0 0 0 -27 -27" class="door"/>
 <text x="446" y="592" class="room" text-anchor="start">Garage gym</text>
-<rect x="18" y="760" width="161" height="153" rx="0" fill="#edf0f3" stroke="none"/>
-<path d="M18 760h161M18 913h161 M18 760v153 M179 760V873m0 27v13" class="wall"/>
-<path d="M179 900h-27a27 27 0 0 1 27 -27" class="door"/>
-<text x="33" y="789" class="room" text-anchor="start">Hallway</text>
-<rect x="179" y="760" width="228" height="153" rx="0" fill="#e6edf6" stroke="none"/>
-<path d="M179 760h228M179 913h228 M179 760v153 M407 760V873m0 27v13" class="wall"/>
-<path d="M407 900h-27a27 27 0 0 1 27 -27" class="door"/>
-<text x="194" y="789" class="room" text-anchor="start">Bedroom</text>
+<rect x="18" y="760" width="228" height="153" fill="#e6edf6"/>
+<rect x="246" y="760" width="161" height="153" fill="#edf0f3"/>
+<path d="M18 760v153h389 M246 760v113m0 27v13 M407 760v113m0 27v13" class="wall"/>
+<path d="M246 900h-27a27 27 0 0 1 27-27" class="door"/>
+<path d="M407 900h-27a27 27 0 0 1 27-27" class="door"/>
+<path d="M340 760v-32a32 32 0 0 1 32 32" class="door"/>
+<text x="33" y="789" class="room" text-anchor="start">Bedroom</text>
+<text x="261" y="789" class="room" text-anchor="start">Hallway</text>
 <path d="M419 171v793h12M419 171H210v28M419 171h125v25M419 607h237v28" class="eth"/>
 <path d="M99 214h82" class="wire"/>
 <text x="139" y="206" class="small" text-anchor="middle">HDMI</text>
@@ -228,21 +228,21 @@
 <text x="668" y="868" class="caption" text-anchor="start">LED lights</text>
 <rect x="454" y="882" width="346" height="22" rx="5" fill="#dbe4ef"/>
 <text x="627" y="898" class="small" text-anchor="middle">Plex workout library · Music playback · Games</text>
-<path d="M118 827h121" class="radio" marker-end="url(#midi-arrow)"/>
-<use xlink:href="#brand-bluetooth" transform="translate(201 812) scale(0.72)"/>
-<use xlink:href="#hub" transform="translate(94 827) scale(1.1)"/>
-<use xlink:href="#wifi-icon" transform="translate(121 807) scale(1)"/>
-<rect x="84" y="816" width="20" height="20" rx="3" fill="#edf2f8" stroke="none"/>
-<use xlink:href="#brand-raspberrypi" transform="translate(94 826) scale(0.72)"/>
-<text x="94" y="865" class="caption" text-anchor="middle">Playback Hub</text>
-<text x="94" y="885" class="small" text-anchor="middle">Raspberry Pi</text>
-<use xlink:href="#bulb" transform="translate(247 827) scale(1)"/>
-<text x="247" y="865" class="caption" text-anchor="middle">Speaker bulb</text>
-<path d="M263 827h71" class="wire"/>
-<use xlink:href="#switch" transform="translate(347 827) scale(1)"/>
-<text x="347" y="863" class="caption" text-anchor="middle">Light switch</text>
-<use xlink:href="#brand-zigbee" transform="translate(327 880) scale(0.55)"/>
-<text x="355" y="885" class="small" text-anchor="middle">Zigbee</text>
+<path d="M294 827H200" class="radio" marker-end="url(#midi-arrow)"/>
+<use xlink:href="#brand-bluetooth" transform="translate(221 812) scale(0.72)"/>
+<use xlink:href="#hub" transform="translate(320 827) scale(1.1)"/>
+<use xlink:href="#wifi-icon" transform="translate(347 807) scale(1)"/>
+<rect x="310" y="816" width="20" height="20" rx="3" fill="#edf2f8"/>
+<use xlink:href="#brand-raspberrypi" transform="translate(320 826) scale(0.72)"/>
+<text x="320" y="865" class="caption" text-anchor="middle">Playback Hub</text>
+<text x="320" y="885" class="small" text-anchor="middle">Raspberry Pi</text>
+<use xlink:href="#bulb" transform="translate(182 827)"/>
+<text x="182" y="865" class="caption" text-anchor="middle">Speaker bulb</text>
+<path d="M85 827h81" class="wire"/>
+<use xlink:href="#switch" transform="translate(72 827)"/>
+<text x="72" y="863" class="caption" text-anchor="middle">Light switch</text>
+<use xlink:href="#brand-zigbee" transform="translate(52 880) scale(0.55)"/>
+<text x="80" y="885" class="small" text-anchor="middle">Zigbee</text>
 <rect x="431" y="917" width="391" height="142" rx="7" fill="#e9efea" stroke="#aabcb4"/>
 <text x="446" y="945" class="room" text-anchor="start">Outside the garage</text>
 <path d="M431 964h66v17h16" class="eth"/>
